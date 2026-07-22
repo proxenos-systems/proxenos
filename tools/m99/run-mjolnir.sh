@@ -1,30 +1,25 @@
 #!/usr/bin/env bash
-# byzantion/9.9 -- the VHDX-rootdisk boot runner (A4 + the backward-compat leg).
+# byzantion/9.9 -- the VHDX-rootdisk boot runner (A4).
 # Runs ON THE MAC, driving Mjolnir over tools/fleet/win-pwsh (the m98/m74 idiom):
-# one `cargo test` invocation per arm ON MJOLNIR (no cargo-nextest there -- plain
-# `cargo test`, the sanctioned fallback; cmd-style redirection so PowerShell never
-# wraps cargo stderr), per-arm transcripts scp'd back (CRLF + ANSI stripped), marker
-# greps, and ONE record appended to docs/prds/byzantion/results/M9.9.jsonl (the
+# a `cargo test` invocation ON MJOLNIR (no cargo-nextest there -- plain `cargo
+# test`, the sanctioned fallback; cmd-style redirection so PowerShell never wraps
+# cargo stderr), the transcript scp'd back (CRLF + ANSI stripped), marker greps,
+# and ONE record appended to docs/prds/byzantion/results/M9.9.jsonl (the
 # M9.8/M9.6/M8.5 schema).
 #
-# Two arms prove BOTH boot paths stay green (archive-selects-boot, byzantion/9.9):
-#   a4       -- live_hcs_vhdx_rootdisk_boot : boot from rootdisk.vhdx (SCSI ->
-#               /dev/sda, root=/dev/sda ro, initrd-less); assert /dev/sda ext4 RO,
-#               a write to / denied, /scratch tmpfs writable, booted at 1 GiB (the
-#               memory dividend over the fat initramfs's 2 GiB floor).
-#   a4legacy -- vm_create_exec_destroy_round_trip : an OLD initramfs archive still
-#               boots + round-trips an exec (the backward-compat leg; the legacy arm
-#               is removed only at byzantion/9.10 after the flagship re-runs).
+# One arm (the fat-initramfs boot arm was retired at byzantion/9.10):
+#   a4 -- live_hcs_vhdx_rootdisk_boot : boot from rootdisk.vhdx (SCSI -> /dev/sda,
+#         root=/dev/sda ro, initrd-less); assert /dev/sda ext4 RO, a write to /
+#         denied, /scratch tmpfs writable, booted at 1 GiB (the memory dividend
+#         over the retired fat initramfs's 2 GiB floor).
 #
 # Deferred-never-masks-pass, MECHANIZED (the m98 idiom): an arm whose test
 # self-skipped (a `skipping <test>` marker) records status:"deferred", pass:false.
 #
 # Prerequisites (the PRD 9.9 spec + the Mjolnir runbook, phase-7 PRD):
 #   - the VHDX guest staged on Mjolnir at $M99_GUEST_DIR (bzImage + rootdisk.vhdx),
-#     built on Odin via assets/windows-guest/build.sh; AND an OLD initramfs archive
-#     at $M99_LEGACY_GUEST_DIR (bzImage + initrd.img) for the backward-compat leg.
-#     The preflight re-applies the S-1-5-83-0:(RX) icacls grant per staged artifact
-#     (needed after EVERY overwrite -- now up to four files across two dirs).
+#     built on Odin via assets/windows-guest/build.sh. The preflight re-applies the
+#     S-1-5-83-0:(RX) icacls grant per staged artifact (needed after EVERY overwrite).
 #   - the branch pushed; the Mjolnir checkout reset to it (the preflight VERIFIES
 #     the HEAD match but never resets for you -- never pull, never commit on Mjolnir).
 #   - an elevated SSH session (the Mjolnir default; vmcompute is auto-start).
@@ -37,10 +32,9 @@
 #
 # Env (all optional; forward-slash Windows paths):
 #   M99_WIN_REPO           (C:/Users/dustin/workspace/proxenos)
-#   M99_GUEST_DIR          (C:/Users/Public/proxenos-windows-guest)          # VHDX arm
-#   M99_LEGACY_GUEST_DIR   (C:/Users/Public/proxenos-windows-guest-legacy)   # legacy arm
+#   M99_GUEST_DIR          (C:/Users/Public/proxenos-windows-guest)   # VHDX arm
 #   M99_LOG_DIR            (C:/Users/dustin/m99-logs)
-#   M99_KERNEL_SHA256 / M99_VHDX_SHA256 / M99_LEGACY_INITRD_SHA256   # Odin pins; verified if set
+#   M99_KERNEL_SHA256 / M99_VHDX_SHA256   # Odin pins; verified if set
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -51,7 +45,7 @@ mkdir -p "$transcripts"
 win_pwsh="${here}/../fleet/win-pwsh"
 [[ -x "$win_pwsh" ]] || { echo "error: ${win_pwsh} missing or not executable" >&2; exit 1; }
 
-[[ $# -eq 0 ]] || { echo "error: this runner takes no args (the milestone record is the two boot arms)" >&2; exit 2; }
+[[ $# -eq 0 ]] || { echo "error: this runner takes no args (the milestone record is the a4 boot arm)" >&2; exit 2; }
 
 # The scp host must match win-pwsh's (it sources fleet.env itself).
 env_file="${here}/../fleet/fleet.env"
@@ -61,12 +55,10 @@ WIN_HOST="${FLEET_WIN_HOST:-mjolnir}"
 
 M99_WIN_REPO="${M99_WIN_REPO:-C:/Users/dustin/workspace/proxenos}"
 M99_GUEST_DIR="${M99_GUEST_DIR:-C:/Users/Public/proxenos-windows-guest}"
-M99_LEGACY_GUEST_DIR="${M99_LEGACY_GUEST_DIR:-C:/Users/Public/proxenos-windows-guest-legacy}"
 M99_LOG_DIR="${M99_LOG_DIR:-C:/Users/dustin/m99-logs}"
 # Backslash forms for PowerShell/cmd (icacls and cmd /d cd want them).
 repo_bs="${M99_WIN_REPO//\//\\}"
 guest_bs="${M99_GUEST_DIR//\//\\}"
-legacy_bs="${M99_LEGACY_GUEST_DIR//\//\\}"
 log_bs="${M99_LOG_DIR//\//\\}"
 
 # CRLF + ANSI strip before any matching (the m74/m98 idiom: the seat colors
@@ -100,15 +92,7 @@ foreach (\$f in @('$guest_bs\\bzImage', '$guest_bs\\rootdisk.vhdx')) {
   Write-Output "PREFLIGHT: sha256 vhdx-arm \$n=\$h"
   icacls \$f /grant "*S-1-5-83-0:(RX)" | Out-Null
 }
-# Legacy arm: bzImage + initrd.img (an OLD archive; may reuse the same bzImage).
-foreach (\$f in @('$legacy_bs\\bzImage', '$legacy_bs\\initrd.img')) {
-  if (-not (Test-Path \$f)) { Write-Output "PREFLIGHT-FAIL: staged legacy-arm artifact missing: \$f"; exit 1 }
-  \$h = (Get-FileHash -Algorithm SHA256 \$f).Hash.ToLower()
-  \$n = [System.IO.Path]::GetFileName(\$f)
-  Write-Output "PREFLIGHT: sha256 legacy-arm \$n=\$h"
-  icacls \$f /grant "*S-1-5-83-0:(RX)" | Out-Null
-}
-Write-Output "PREFLIGHT: icacls RX re-applied on both arms' artifacts"
+Write-Output "PREFLIGHT: icacls RX re-applied on the a4 artifacts"
 New-Item -ItemType Directory -Force -Path '$log_bs' | Out-Null
 \$orphans = Get-Process -Name vmwp,proxd -ErrorAction SilentlyContinue
 if (\$orphans) {
@@ -129,7 +113,6 @@ if [[ "$remote_head" != "$local_head" ]]; then
 fi
 kernel_sha="$(grep -o 'PREFLIGHT: sha256 vhdx-arm bzImage=[0-9a-f]*' "$preflight_log" | head -1 | cut -d= -f2)"
 vhdx_sha="$(grep -o 'PREFLIGHT: sha256 vhdx-arm rootdisk.vhdx=[0-9a-f]*' "$preflight_log" | head -1 | cut -d= -f2)"
-legacy_initrd_sha="$(grep -o 'PREFLIGHT: sha256 legacy-arm initrd.img=[0-9a-f]*' "$preflight_log" | head -1 | cut -d= -f2)"
 win_build="$(grep -o 'PREFLIGHT: host=[^ ]* build=[0-9]*' "$preflight_log" | head -1 | grep -o 'build=[0-9]*' | cut -d= -f2)"
 # tr, not ${var,,}: the Mac's stock bash is 3.2 (no case expansion).
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -141,7 +124,6 @@ check_pin() { # $1 = actual sha, $2 = pin env value, $3 = label
 }
 check_pin "$kernel_sha" "${M99_KERNEL_SHA256:-}" "vhdx-arm bzImage"
 check_pin "$vhdx_sha" "${M99_VHDX_SHA256:-}" "rootdisk.vhdx"
-check_pin "$legacy_initrd_sha" "${M99_LEGACY_INITRD_SHA256:-}" "legacy initrd.img"
 
 # ---- build (compile once, before the arms) -----------------------------------
 echo ">> building the test binary on ${WIN_HOST} (cargo test --no-run; log: ${M99_LOG_DIR}/build.log)"
@@ -234,22 +216,12 @@ if grep -qiE 'kernel panic|Oops:' "${transcripts}/M9.9-a4.log"; then
   notes+=("\"a4: WARNING -- 'kernel panic'/'Oops' seen in the a4 transcript; read it before trusting the record\"")
 fi
 
-# ---- a4legacy: an OLD initramfs archive still boots (backward-compat) --------
-drive_arm a4legacy vm_create_exec_destroy_round_trip \
-  "$legacy_bs\\bzImage" PROXENOS_WINDOWS_GUEST_INITRD "$legacy_bs\\initrd.img"
-# rc-only + the cargo single-test pass line (the general round-trip test emits no
-# HCS-* marker of its own; its passing IS the "old archive still boots" proof).
-eval_arm "M9.9.A4-legacy" a4legacy vm_create_exec_destroy_round_trip \
-  "test result: ok"
-
 # ---- the record --------------------------------------------------------------
 verdict="PASS"
 for c in "${criteria[@]}"; do
   [[ "$c" == *'"pass":true'* ]] || verdict="PARTIAL"
 done
 notes+=("\"vhdx arm: bzImage sha256=${kernel_sha} rootdisk.vhdx sha256=${vhdx_sha} (staged at ${M99_GUEST_DIR})\"")
-notes+=("\"legacy arm: initrd.img sha256=${legacy_initrd_sha} (staged at ${M99_LEGACY_GUEST_DIR})\"")
-notes+=("\"both boot paths green => archive-selects-boot proven; the legacy arm is removed at byzantion/9.10\"")
 notes+=("\"HEAD: ${local_head}\"")
 
 # BSD date has no %N; seconds + RANDOM suffices for a run id on the Mac.
@@ -261,7 +233,7 @@ record="{\"hypothesis\":\"M9.9\",\"run_id\":\"${run_id}\",\"host\":\"${WIN_HOST}
 printf '%s\n' "$record" >> "${results_dir}/M9.9.jsonl"
 echo ""
 echo ">> ${verdict} -- record appended to docs/prds/byzantion/results/M9.9.jsonl"
-echo ">> transcripts under docs/prds/byzantion/results/transcripts/ (M9.9-a4/a4legacy.log)"
+echo ">> transcript under docs/prds/byzantion/results/transcripts/ (M9.9-a4.log)"
 if [[ "$verdict" != "PASS" ]]; then
   echo ">> PARTIAL: read the failing arm's transcript before rerunning (a genuine boot regression, not a flake)"
 fi

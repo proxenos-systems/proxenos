@@ -2416,17 +2416,18 @@ mod tests {
     fn parse_cmdline_windows_hcs_shape() {
         // Mirrors the cmdline the Windows HCS backend's `create()` emits (see
         // crates/proxenos-sandbox/src/backend/native_windows_vm.rs): `console=ttyS0`,
-        // `rdinit=` (initramfs-only — no `root=`), `transport=hvsock`, and the
-        // namespaced `proxenos.env.<i>=` tokens.
+        // the VHDX boot tokens `root=/dev/sda ro rootwait init=/sbin/proxenos-init`,
+        // `transport=hvsock`, and the namespaced `proxenos.env.<i>=` tokens.
         let cmd = "console=ttyS0 \
                    proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
                    proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
-                   proxenos.transport=hvsock rdinit=/sbin/proxenos-init \
+                   proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init \
                    proxenos.env.0=FOO=bar";
         let m = parse_cmdline(cmd);
         assert_eq!(m.get("proxenos.transport"), Some(&"hvsock"));
         assert_eq!(m.get("console"), Some(&"ttyS0"));
-        assert_eq!(m.get("rdinit"), Some(&"/sbin/proxenos-init"));
+        assert_eq!(m.get("root"), Some(&"/dev/sda"));
+        assert_eq!(m.get("init"), Some(&"/sbin/proxenos-init"));
         assert!(is_vm_transport(&m));
         // hvsock routes through the same transport-agnostic identity builder as
         // vsock — the dial target is host CID 2:52000 either way.

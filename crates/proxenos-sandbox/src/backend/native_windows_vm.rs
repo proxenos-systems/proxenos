@@ -142,9 +142,9 @@ pub(super) struct ActiveUvm {
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
 /// passed positionally (clippy `too_many_arguments`); mirrors
-/// [`super::native_macos_vm`]'s deps struct. As of byzantion/9.9 it carries a
-/// `guest_rootdisk` (the read-only VHDX arm) beside `guest_initrd` (the legacy
-/// initramfs arm) — the archive ships exactly one; its contents select the boot.
+/// [`super::native_macos_vm`]'s deps struct. The guest boots from a read-only VHDX
+/// rootdisk (`guest_rootdisk`) attached over SCSI (byzantion/9.9); the fat
+/// initramfs boot arm was retired at byzantion/9.10.
 pub struct NativeWindowsVmBackendDeps {
     /// `${state_dir}` — sandbox bundles, UVM state, and per-sandbox files hang off
     /// this directory.
@@ -162,14 +162,10 @@ pub struct NativeWindowsVmBackendDeps {
     /// Path to the Linux kernel the HCS `LinuxKernelDirect` document loads
     /// (`${state_dir}/windows-guest/bzImage`).
     pub guest_kernel: PathBuf,
-    /// The legacy single-file initramfs paired with `guest_kernel`
-    /// (`${state_dir}/windows-guest/initrd.img`). `Some` selects the initramfs
-    /// boot arm (`rdinit=`, `InitRdPath` set); `None` on the VHDX arm.
-    pub guest_initrd: Option<PathBuf>,
-    /// The read-only VHDX rootdisk (`${state_dir}/windows-guest/rootdisk.vhdx`).
-    /// `Some` selects the VHDX boot arm (byzantion/9.9): attached over SCSI so the
-    /// guest boots `root=/dev/sda ro`, initrd-less. The archive ships exactly one
-    /// of `guest_initrd`/`guest_rootdisk` (archive-selects-boot).
+    /// The read-only VHDX rootdisk (`${state_dir}/windows-guest/rootdisk.vhdx`),
+    /// attached over SCSI so the guest boots `root=/dev/sda ro`, initrd-less
+    /// (byzantion/9.9). The sole boot medium — the fat-initramfs arm was retired at
+    /// byzantion/9.10.
     pub guest_rootdisk: Option<PathBuf>,
     /// Host principals (SDDL SID strings) permitted to BIND the per-UVM control
     /// HvSocket listener. Production default is LocalSystem + the per-VM worker
@@ -232,9 +228,8 @@ pub struct NativeWindowsVmBackend {
     attribution: Arc<Attribution>,
     /// Linux kernel image path (`${state_dir}/windows-guest/bzImage`).
     guest_kernel: PathBuf,
-    /// Legacy initramfs image path (`Some` = the initramfs boot arm).
-    guest_initrd: Option<PathBuf>,
-    /// Read-only VHDX rootdisk path (`Some` = the VHDX boot arm, byzantion/9.9).
+    /// Read-only VHDX rootdisk path — the guest boots `root=/dev/sda ro` off it
+    /// (byzantion/9.9; the sole boot medium after the 9.10 initramfs retirement).
     guest_rootdisk: Option<PathBuf>,
     /// Host SDDL principals allowed to bind the control HvSocket listener (see
     /// [`NativeWindowsVmBackendDeps::control_service_principals`]).
@@ -308,7 +303,6 @@ impl NativeWindowsVmBackend {
             audit: deps.audit.clone(),
             attribution: deps.attribution,
             guest_kernel: deps.guest_kernel,
-            guest_initrd: deps.guest_initrd,
             guest_rootdisk: deps.guest_rootdisk,
             control_service_principals: deps.control_service_principals,
             bind_principal_sid,
@@ -449,16 +443,12 @@ impl NativeWindowsVmBackend {
         // `proxenos.env.<i>=` tokens (the AVF v1.0/4.7 fix — raw `NAME=value`
         // never reaches PID 1).
         //
-        // Boot-mechanism tokens branch on the archive (byzantion/9.9): the VHDX
-        // arm mounts the read-only SCSI rootdisk as the real root and execs
-        // proxenos-init directly (no initramfs, no switch_root — the trampoline
-        // self-mounts /proc /dev /sys; `rootwait` covers the storvsc async probe);
-        // the legacy arm loads the initramfs into guest RAM via `rdinit=`.
-        let boot_tokens = if self.guest_rootdisk.is_some() {
-            "root=/dev/sda ro rootwait init=/sbin/proxenos-init"
-        } else {
-            "rdinit=/sbin/proxenos-init"
-        };
+        // Boot mechanism (byzantion/9.9): the guest mounts the read-only SCSI VHDX
+        // rootdisk as the real root and execs proxenos-init directly (no initramfs,
+        // no switch_root — the trampoline self-mounts /proc /dev /sys; `rootwait`
+        // covers the storvsc async probe). The fat-initramfs arm was retired at
+        // byzantion/9.10.
+        let boot_tokens = "root=/dev/sda ro rootwait init=/sbin/proxenos-init";
         let mut cmdline = format!(
             "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
              proxenos.transport=hvsock {boot_tokens}"
@@ -495,20 +485,12 @@ impl NativeWindowsVmBackend {
         }
         let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
         let com0_pipe = format!(r"\\.\pipe\proxenos-com0-{vm_id}");
-        // The VHDX arm passes an empty initrd string (InitRdPath omitted) and
-        // attaches the read-only rootdisk over SCSI; the legacy arm passes the
-        // real initramfs path and no rootdisk (byzantion/9.9, archive-selects-boot).
-        let init_rd_path = self
-            .guest_initrd
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        // The sandbox boots off the read-only VHDX rootdisk (attached via
+        // `.scsi_rootdisk()` below), so it never calls `.initrd()` — `InitRdPath` is
+        // omitted from the document. (The `.initrd()` builder is the control-only
+        // HCS smoke test's path, which this VHDX boot does not use.)
         let mut doc_builder = ComputeSystemDocument::new("proxenos")
-            .kernel(
-                self.guest_kernel.to_string_lossy().into_owned(),
-                init_rd_path,
-                cmdline,
-            )
+            .kernel(self.guest_kernel.to_string_lossy().into_owned(), cmdline)
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
             .service(&control_svc, true, &bind_principals);
@@ -1295,10 +1277,9 @@ mod tests {
             attribution: Arc::new(Attribution::new()),
             broker,
             guest_kernel: tmp.path().join("bzImage"),
-            // The synthetic handshake tests drive a loopback `Connection` and
-            // never boot a UVM, so the legacy initramfs arm is arbitrary here.
-            guest_initrd: Some(tmp.path().join("initrd.img")),
-            guest_rootdisk: None,
+            // The synthetic handshake tests drive a loopback `Connection` and never
+            // boot a UVM, so the rootdisk path is arbitrary here (never opened).
+            guest_rootdisk: Some(tmp.path().join("rootdisk.vhdx")),
             // The synthetic handshake tests use a TCP-loopback `Connection`, never a
             // real HvSocket bind, so the production default suffices (no `BA`).
             control_service_principals:

@@ -165,9 +165,9 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
 }
 
 /// M12.6a: the seeded `claude-code` recipe launches into a real HCS UVM on the
-/// FAT-initramfs flagship guest — the setup `npm install -g @anthropic-ai/claude-code`
+/// VHDX flagship guest — the setup `npm install -g @anthropic-ai/claude-code`
 /// completes over the CONNECT egress, and `claude --version` runs in-guest off the
-/// writable `/harness` mount. The recipe-launch proof of the milestone, on the
+/// writable `/harness` tmpfs mount. The recipe-launch proof of the milestone, on the
 /// daemon-mediated path (LaunchRecipe over the named pipe). Layers the
 /// real-internet gate on top of the HCS opt-in.
 #[tokio::test]
@@ -407,8 +407,7 @@ async fn run_recipe_launch() -> Result<()> {
     // a throwaway tempdir (a vp9fs share on this tier); /harness is guest tmpfs
     // scratch. This proves the launch + in-guest Claude Code (M12.6a).
     let workspace = TempDir::new().context("workspace tempdir")?;
-    let launched =
-        send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
+    let launched = send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
     assert!(
         !launched.sandbox_id.is_empty(),
         "launch returned no sandbox id"
@@ -447,7 +446,8 @@ async fn run_recipe_launch() -> Result<()> {
 
     // ---- In-guest proof: `claude --version` runs off the writable /harness ---
     // npm's global prefix is /harness/.npm-global (the recipe env), so the bin
-    // lands at /harness/.npm-global/bin/claude on the writable initramfs root.
+    // lands at /harness/.npm-global/bin/claude on the writable /harness tmpfs
+    // (a guest tmpfs on the read-only VHDX root).
     match sandbox_exec(
         &mut conn,
         &launched.sandbox_id,
@@ -533,8 +533,7 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
     // Claude Code edit lands here, observed host-side below); /harness stays
     // guest tmpfs (see `launch_realization`). Mirrors the FC 9.6 flagship shape.
     let workspace = TempDir::new().context("workspace tempdir")?;
-    let launched =
-        send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
+    let launched = send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
     assert!(
         !launched.sandbox_id.is_empty(),
         "launch returned no sandbox id"

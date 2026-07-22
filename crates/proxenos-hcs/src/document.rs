@@ -76,9 +76,9 @@ struct SchemaVersion {
 #[serde(rename_all = "PascalCase")]
 struct LinuxKernelDirect {
     kernel_file_path: String,
-    // Omitted from the wire when `None` (the byzantion/9.9 VHDX arm boots
-    // initrd-less off `root=/dev/sda ro`; the legacy initramfs arm sets it).
-    // Mirrors the `Devices.plan9` skip-if-none idiom.
+    // Omitted from the wire when `None` (a VHDX/rootdisk boot is initrd-less off
+    // `root=/dev/sda ro`; an initrd boot — e.g. the control-plane smoke test —
+    // sets it). Mirrors the `Devices.plan9` skip-if-none idiom.
     #[serde(skip_serializing_if = "Option::is_none")]
     init_rd_path: Option<String>,
     kernel_cmd_line: String,
@@ -190,8 +190,8 @@ struct Devices {
     // shares — a skip-if-none (byzantion/9.7).
     #[serde(skip_serializing_if = "Option::is_none")]
     plan9: Option<Plan9>,
-    // Absent (no `Scsi` key) on the legacy initramfs boot arm; present with the
-    // read-only VHDX rootdisk on the byzantion/9.9 arm — the twin skip-if-none.
+    // Absent (no `Scsi` key) when the guest boots an initrd; present with the
+    // read-only VHDX rootdisk (byzantion/9.9) — the twin skip-if-none.
     #[serde(skip_serializing_if = "Option::is_none")]
     scsi: Option<BTreeMap<String, Scsi>>,
 }
@@ -219,7 +219,8 @@ struct Document {
 /// ```ignore
 /// let svc = proxenos_hcs::service_guid_for_port(52000);
 /// let json = ComputeSystemDocument::new("proxenos")
-///     .kernel(r"C:\Users\Public\kernel", r"C:\Users\Public\initrd.cpio.gz", cmdline)
+///     .kernel(r"C:\Users\Public\kernel", cmdline)
+///     .initrd(r"C:\Users\Public\initrd.cpio.gz")
 ///     .resources(1024, 2)
 ///     .com0_named_pipe(r"\\.\pipe\proxenos-com0")
 ///     .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
@@ -256,20 +257,27 @@ impl ComputeSystemDocument {
         }
     }
 
-    /// Set the direct-boot kernel, initramfs, and kernel command line. An empty
-    /// `init_rd_path` OMITS `InitRdPath` from the wire (the byzantion/9.9
-    /// initrd-less VHDX boot; the legacy initramfs arm passes a real path). The
-    /// cmdline is caller-supplied (it carries `proxenos.sandbox_id`/
-    /// `proxenos.nonce` in production).
+    /// Set the direct-boot kernel and kernel command line. `InitRdPath` is omitted
+    /// from the wire unless [`Self::initrd`] is also called (the byzantion/9.9
+    /// initrd-less VHDX boot leaves it unset; the control-plane smoke test adds an
+    /// initrd). The cmdline is caller-supplied (it carries
+    /// `proxenos.sandbox_id`/`proxenos.nonce` in production).
     pub fn kernel(
         mut self,
         kernel_file_path: impl Into<String>,
-        init_rd_path: impl Into<String>,
         kernel_cmd_line: impl Into<String>,
     ) -> Self {
         self.kernel_file_path = kernel_file_path.into();
-        self.init_rd_path = init_rd_path.into();
         self.kernel_cmd_line = kernel_cmd_line.into();
+        self
+    }
+
+    /// Attach a single-file initramfs (`LinuxKernelDirect.InitRdPath`), loaded into
+    /// guest RAM — the initrd boot arm (the control-only M12.2 HCS smoke test). The
+    /// twin of [`Self::scsi_rootdisk`]; a document declares at most one. Omitted
+    /// from the wire when never called (the VHDX rootdisk boot).
+    pub fn initrd(mut self, init_rd_path: impl Into<String>) -> Self {
+        self.init_rd_path = init_rd_path.into();
         self
     }
 
@@ -340,7 +348,7 @@ impl ComputeSystemDocument {
     /// read-only (byzantion/9.9 ledger 8 — the read-only-root posture); pairs with
     /// an empty `init_rd_path` (the initrd-less LCOW boot). Materializes as
     /// `Devices.Scsi["0"].Attachments["0"] = {Type:"VirtualDisk", Path, ReadOnly:
-    /// true}`; absent when never called (the legacy initramfs arm).
+    /// true}`; absent when never called (an initrd-only boot, e.g. the smoke test).
     pub fn scsi_rootdisk(mut self, vhdx_path: impl Into<String>) -> Self {
         self.scsi_rootdisk = Some(vhdx_path.into());
         self
@@ -427,11 +435,8 @@ mod tests {
     fn sample_json() -> String {
         let svc = crate::service_guid_for_port(52000);
         ComputeSystemDocument::new("proxenos")
-            .kernel(
-                r"C:\Users\Public\kernel",
-                r"C:\Users\Public\initrd.cpio.gz",
-                "console=ttyS0 rdinit=/init",
-            )
+            .kernel(r"C:\Users\Public\kernel", "console=ttyS0 rdinit=/init")
+            .initrd(r"C:\Users\Public\initrd.cpio.gz")
             .resources(1024, 2)
             .com0_named_pipe(r"\\.\pipe\proxenos-com0")
             .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
@@ -506,7 +511,8 @@ mod tests {
     #[test]
     fn plan9_shares_carry_exact_flags_and_field_names() {
         let json = ComputeSystemDocument::new("proxenos")
-            .kernel(r"C:\k", r"C:\i", "console=ttyS0")
+            .kernel(r"C:\k", "console=ttyS0")
+            .initrd(r"C:\i")
             .plan9_share("proxenos_mount_0", r"C:\host\ws", false)
             .plan9_share("proxenos_mount_1", r"C:\host\ro", true)
             .to_json();
@@ -565,12 +571,12 @@ mod tests {
 
     #[test]
     fn scsi_rootdisk_carries_exact_attachment_shape() {
-        // The byzantion/9.9 VHDX arm: an empty initrd (InitRdPath omitted) plus a
-        // read-only SCSI VirtualDisk at controller 0 / LUN 0 (-> guest /dev/sda).
+        // The byzantion/9.9 VHDX arm: no initrd (InitRdPath omitted — `.initrd()`
+        // never called) plus a read-only SCSI VirtualDisk at controller 0 / LUN 0
+        // (-> guest /dev/sda).
         let json = ComputeSystemDocument::new("proxenos")
             .kernel(
                 r"C:\Users\Public\bzImage",
-                "",
                 "console=ttyS0 root=/dev/sda ro rootwait init=/sbin/proxenos-init",
             )
             .scsi_rootdisk(r"C:\Users\Public\rootdisk.vhdx")
@@ -592,8 +598,9 @@ mod tests {
 
     #[test]
     fn no_rootdisk_omits_the_scsi_device() {
-        // The legacy initramfs arm declares no rootdisk: no `Scsi` device on the
-        // wire, and InitRdPath present (the skip-if-none twin of the Plan9 rule).
+        // An initrd boot (e.g. the control-plane smoke test) declares no rootdisk:
+        // no `Scsi` device on the wire, and InitRdPath present (the skip-if-none
+        // twin of the Plan9 rule).
         let json = sample_json();
         let v: Value = serde_json::from_str(&json).unwrap();
         assert!(v["VirtualMachine"]["Devices"].get("Scsi").is_none());

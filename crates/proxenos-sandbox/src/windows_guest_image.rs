@@ -8,23 +8,17 @@
 //! unpacks it to `${state_dir}/windows-guest/` on first run, or re-unpacks
 //! whenever the on-disk `.hash` sentinel diverges from the embedded
 //! archive's SHA-256. This is the structural twin of
-//! [`crate::macos_guest_image`]. As of byzantion/9.9 the archive carries
-//! `bzImage` plus EXACTLY ONE boot medium — its contents select the boot arm
-//! (archive-selects-boot, no runtime flag):
+//! [`crate::macos_guest_image`]. The archive carries `bzImage` plus the
+//! `rootdisk.vhdx` boot medium (byzantion/9.9; the fat initramfs arm was retired
+//! at byzantion/9.10, `docs/future/0037`):
 //!
 //! - `bzImage` — the Linux kernel HCS loads via
 //!   `VirtualMachine.Chipset.LinuxKernelDirect.KernelFilePath` (built with the
-//!   `hv_sock` + storage config delta; see `assets/windows-guest/`). Always
-//!   present.
-//! - `rootdisk.vhdx` — the VHDX arm (byzantion/9.9): a read-only ext4-in-VHDX
-//!   rootdisk attached over SCSI (`Devices.Scsi`) so the guest enumerates it as
-//!   `/dev/sda` and boots `root=/dev/sda ro` (initrd-less). Demand-paged over
-//!   storvsc with a shared host page cache — retires the fat initramfs's 2 GiB
-//!   memory floor and re-establishes the read-only-root posture.
-//! - `initrd.img` — the legacy arm: the single-file gzip-cpio initramfs loaded
-//!   via `LinuxKernelDirect.InitRdPath` (HCS loads it into guest RAM; a writable
-//!   tmpfs root). Retained for backward-compat — an old archive still boots —
-//!   until the byzantion/9.10 cleanup. See `docs/future/0037`.
+//!   `hv_sock` + storage config delta; see `assets/windows-guest/`).
+//! - `rootdisk.vhdx` — a read-only ext4-in-VHDX rootdisk attached over SCSI
+//!   (`Devices.Scsi`) so the guest enumerates it as `/dev/sda` and boots
+//!   `root=/dev/sda ro` (initrd-less). Demand-paged over storvsc with a shared
+//!   host page cache — the read-only-root posture, no fat-initramfs memory floor.
 //!
 //! After [`unpack_if_needed`] returns, [`guest_image_paths`] hands back
 //! deterministic paths the HCS backend wires into
@@ -35,8 +29,8 @@
 //! [`crate::base_image::UnpackOutcome::NotApplicable`].
 //!
 //! **Permissions discipline (Windows ACLs, not Unix modes).** Unlike the
-//! macOS module's `chmod` block, the unpacked kernel + boot medium (initrd.img
-//! or rootdisk.vhdx) are read by the per-UVM HCS worker virtual account
+//! macOS module's `chmod` block, the unpacked kernel + `rootdisk.vhdx` are read
+//! by the per-UVM HCS worker virtual account
 //! (`NT VIRTUAL MACHINE\Virtual Machines`, `S-1-5-83-0`), not the daemon user —
 //! the files land under the daemon's own `%LOCALAPPDATA%`, whose default DACL
 //! excludes that account. So after unpacking, [`unpack_if_needed`] grants
@@ -72,20 +66,16 @@ pub const WINDOWS_GUEST_IMAGE_TARBALL: &[u8] = &[];
 
 /// Deterministic paths to the files the HCS backend wires into a UVM at create
 /// time. Returned by [`guest_image_paths`]; stable for the lifetime of a
-/// state-dir. The archive ships `bzImage` plus exactly one of `initrd`/
-/// `rootdisk` (archive-selects-boot, byzantion/9.9).
+/// state-dir. The archive ships `bzImage` plus the `rootdisk.vhdx` boot medium
+/// (byzantion/9.9).
 #[derive(Debug, Clone)]
 pub struct WindowsGuestPaths {
     /// Linux kernel binary (`bzImage`), loaded via `LinuxKernelDirect`. Always
     /// present.
     pub kernel: PathBuf,
-    /// The legacy single-file gzip-cpio initramfs (`initrd.img`), loaded via
-    /// `LinuxKernelDirect.InitRdPath`. `Some` iff the archive shipped it — the
-    /// backward-compat boot arm (byzantion/9.9).
-    pub initrd: Option<PathBuf>,
     /// The read-only ext4-in-VHDX rootdisk (`rootdisk.vhdx`), attached over SCSI
     /// (`Devices.Scsi`) so the guest boots `root=/dev/sda ro`. `Some` iff the
-    /// archive shipped it — the VHDX boot arm (byzantion/9.9).
+    /// archive shipped it (byzantion/9.9).
     pub rootdisk: Option<PathBuf>,
 }
 
@@ -146,8 +136,8 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     let dir = state_dir.join("windows-guest");
     // Wipe-and-recreate semantics: same as base_image / macos_guest_image. We
     // never partially merge a new image over an old one — HCS always sees a
-    // coherent kernel + boot-medium pair (never a stale initrd.img left beside a
-    // fresh rootdisk.vhdx). The wipe is best-effort (ENOENT is fine).
+    // coherent kernel + rootdisk.vhdx pair (never stale image files). The wipe is
+    // best-effort (ENOENT is fine).
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
             .map_err(|e| SandboxError::Backend(format!("wipe {}: {e}", dir.display())))?;
@@ -167,10 +157,8 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
         .map_err(|e| SandboxError::Backend(format!("tar unpack into {}: {e}", dir.display())))?;
 
     let paths = guest_image_paths(state_dir);
-    // bzImage is mandatory on every archive; the boot medium is exactly one of
-    // initrd.img (legacy initramfs arm) or rootdisk.vhdx (VHDX arm) — at least
-    // one must be present (byzantion/9.9; a fresh archive omits initrd.img, so
-    // the old hard-require on initrd.img would false-fail it).
+    // Every archive ships bzImage + rootdisk.vhdx; both must be present
+    // (byzantion/9.9; the fat-initramfs arm was retired at 9.10).
     if !paths.kernel.exists() {
         return Err(SandboxError::Backend(format!(
             "Windows guest image archive unpacked but bzImage is missing at {} -- \
@@ -178,24 +166,20 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
             paths.kernel.display()
         )));
     }
-    if paths.initrd.is_none() && paths.rootdisk.is_none() {
+    if paths.rootdisk.is_none() {
         return Err(SandboxError::Backend(format!(
-            "Windows guest image archive unpacked but neither initrd.img nor \
-             rootdisk.vhdx is present under {} -- archive layout drift; rebuild \
-             the image",
+            "Windows guest image archive unpacked but rootdisk.vhdx is missing \
+             under {} -- archive layout drift; rebuild the image",
             dir.display()
         )));
     }
 
-    // Grant the per-UVM HCS worker virtual account read+execute on each present
-    // artifact. Without this the VM worker process (running as
+    // Grant the per-UVM HCS worker virtual account read+execute on each artifact.
+    // Without this the VM worker process (running as
     // `NT VIRTUAL MACHINE\Virtual Machines`) cannot open the files under the
     // daemon's `%LOCALAPPDATA%` and the UVM fails to boot. See the module doc.
     // The rootdisk is attached read-only, so RX (not write) is correct.
     grant_vm_worker_read(&paths.kernel)?;
-    if let Some(initrd) = &paths.initrd {
-        grant_vm_worker_read(initrd)?;
-    }
     if let Some(rootdisk) = &paths.rootdisk {
         grant_vm_worker_read(rootdisk)?;
     }
@@ -230,17 +214,14 @@ fn grant_vm_worker_read(path: &Path) -> Result<(), SandboxError> {
 }
 
 /// Deterministic paths to the image files inside `${state_dir}/windows-guest/`.
-/// `kernel` is fixed; `initrd`/`rootdisk` are `Some` iff the corresponding file
-/// exists on disk — the archive-selects-boot probe (byzantion/9.9). Call AFTER
-/// [`unpack_if_needed`] so the probe is meaningful (before unpack the dir is
-/// empty and both are `None`).
+/// `kernel` is fixed; `rootdisk` is `Some` iff `rootdisk.vhdx` exists on disk.
+/// Call AFTER [`unpack_if_needed`] so the probe is meaningful (before unpack the
+/// dir is empty and `rootdisk` is `None`).
 pub fn guest_image_paths(state_dir: &Path) -> WindowsGuestPaths {
     let dir = state_dir.join("windows-guest");
-    let initrd = dir.join("initrd.img");
     let rootdisk = dir.join("rootdisk.vhdx");
     WindowsGuestPaths {
         kernel: dir.join("bzImage"),
-        initrd: initrd.exists().then_some(initrd),
         rootdisk: rootdisk.exists().then_some(rootdisk),
     }
 }

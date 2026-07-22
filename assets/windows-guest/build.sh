@@ -2,8 +2,8 @@
 # Build the Proxenos Windows HCS guest IMAGE (bzImage + rootdisk.vhdx, packed as
 # proxenos-windows-guest.tar.zst) for the native-Windows backend
 # (v1.0/phase-12 first booted a control-only initramfs M12.4, the fat Node 24 +
-# Bun flagship userland M12.6; byzantion/9.9 retires the fat initramfs for a
-# demand-paged VHDX rootdisk — see the Containerfile + docs/future/0037).
+# Bun flagship userland M12.6; byzantion/9.9-9.10 replaces the fat initramfs with
+# a demand-paged VHDX rootdisk — see the Containerfile + docs/future/0037).
 #
 # The guest now boots initrd-less from a read-only ext4-in-VHDX rootdisk (HCS
 # attaches it over SCSI -> /dev/sda; the kernel mounts it `root=/dev/sda ro` and

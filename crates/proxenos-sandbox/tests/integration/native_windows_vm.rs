@@ -10,18 +10,16 @@
 //!
 //! These tests drive the backend end-to-end: real `Store`, `AuditLog`,
 //! `IdentityStore`, `CapabilityEngineImpl`, `BrokerImpl` (memory backend), and a
-//! real UVM booted from the M12.4 Debian-trixie initramfs + the (WSL2) kernel.
+//! real UVM booted from the byzantion/9.9 VHDX rootdisk + the (WSL2) kernel.
 //!
 //! ## Gates (opt-in + serial, mirroring the AVF + proxenos-hcs suites)
 //!
 //! - `PROXENOS_RUN_WINDOWS_HCS_TESTS` must be set (these bind a real HvSocket and
 //!   boot a UVM, which needs an elevated token — they false-pass nowhere).
-//! - `PROXENOS_WINDOWS_GUEST_KERNEL` must point at the staged kernel, and AT
-//!   LEAST ONE of `PROXENOS_WINDOWS_GUEST_INITRD` (the legacy initramfs arm) /
-//!   `PROXENOS_WINDOWS_GUEST_ROOTDISK` (the byzantion/9.9 VHDX arm) at the staged
-//!   boot medium — archive-selects-boot (the host stages + env-points, the smoke
-//!   convention). A missing KERNEL panics loudly; the VHDX boot test additionally
-//!   requires ROOTDISK — a misconfigured run never green-falsely skips.
+//! - `PROXENOS_WINDOWS_GUEST_KERNEL` + `PROXENOS_WINDOWS_GUEST_ROOTDISK` must point
+//!   at the staged kernel + read-only VHDX rootdisk (the fat-initramfs arm was
+//!   retired at byzantion/9.10). A missing var panics loudly — a misconfigured run
+//!   never green-falsely skips (the smoke convention).
 //! - `create()` binds the per-UVM control service scoped to LocalSystem + the
 //!   per-VM worker account; an elevated-admin test process must add Builtin
 //!   Admins (`"BA"`) to bind, else the bind is denied (WSAEACCES). The round-trip
@@ -91,16 +89,6 @@ fn required_guest_path(var: &str) -> PathBuf {
     }
 }
 
-/// Read an optional absolute-path env var, `None` when unset/empty. The
-/// archive-selects-boot companion of [`required_guest_path`] (byzantion/9.9): the
-/// boot medium (initrd.img OR rootdisk.vhdx) is env-selected per arm.
-fn optional_guest_path(var: &str) -> Option<PathBuf> {
-    match std::env::var(var) {
-        Ok(v) if !v.is_empty() => Some(PathBuf::from(v)),
-        _ => None,
-    }
-}
-
 /// Build the backend wired to an in-process privileged helper (M12.5b). The
 /// control-service bind SDDL no longer needs `BA`: the backend appends the
 /// daemon's own user SID at `create()` time (the slice-A E1 finding — the user
@@ -119,17 +107,9 @@ async fn build_harness() -> Harness {
     let state_dir = tmp.path().to_path_buf();
 
     let guest_kernel = required_guest_path("PROXENOS_WINDOWS_GUEST_KERNEL");
-    // Archive-selects-boot (byzantion/9.9): set INITRD for the legacy initramfs
-    // arm OR ROOTDISK for the VHDX arm (at least one); the backend branches on
-    // whichever is present.
-    let guest_initrd = optional_guest_path("PROXENOS_WINDOWS_GUEST_INITRD");
-    let guest_rootdisk = optional_guest_path("PROXENOS_WINDOWS_GUEST_ROOTDISK");
-    assert!(
-        guest_initrd.is_some() || guest_rootdisk.is_some(),
-        "PROXENOS_RUN_WINDOWS_HCS_TESTS is set but neither \
-         PROXENOS_WINDOWS_GUEST_INITRD nor PROXENOS_WINDOWS_GUEST_ROOTDISK is set \
-         — point at the staged initramfs (legacy arm) or rootdisk.vhdx (VHDX arm)."
-    );
+    // The guest boots from the read-only VHDX rootdisk (byzantion/9.9; the fat
+    // initramfs arm was retired at 9.10).
+    let guest_rootdisk = Some(required_guest_path("PROXENOS_WINDOWS_GUEST_ROOTDISK"));
 
     let store = Store::open(&state_dir).await.unwrap();
     let pool = store.pool().clone();
@@ -183,7 +163,6 @@ async fn build_harness() -> Harness {
         attribution: attribution.clone(),
         broker: broker.clone(),
         guest_kernel,
-        guest_initrd,
         guest_rootdisk,
         control_service_principals: NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS
             .to_vec(),
@@ -275,16 +254,11 @@ fn minimal_spec() -> SandboxSpec {
     SandboxSpec {
         kind_requested: SandboxKindRequest::Native,
         limits: ResourceLimits {
-            // The LEGACY initramfs arm is a RAM-loaded initramfs (no rootdisk):
-            // the M12.6 FAT image (Debian + Node + Bun + git) unpacks to ~0.5 GiB
-            // in the rootfs tmpfs, which the kernel caps at RAM/2 — at the old
-            // 1 GiB (the M12.5 slim-guest value) the unpack dies with "Initramfs
-            // unpacking failed: write error" and late-cpio dirs like /workspace
-            // never materialize (surfaced by the 9.8 A1 run). 2 GiB gives the
-            // unpack a 1 GiB rootfs ceiling with headroom. The byzantion/9.9 VHDX
-            // arm is demand-paged (no initramfs unpack) so its test overrides this
-            // to 1 GiB — the recorded memory dividend.
-            memory_bytes: 2 * 1024 * 1024 * 1024,
+            // The VHDX rootdisk is demand-paged over storvsc (no initramfs unpack),
+            // so 1 GiB suffices — the memory dividend the fat-initramfs arm's 2 GiB
+            // floor (a RAM/2 rootfs-tmpfs unpack ceiling) forced before its 9.10
+            // retirement.
+            memory_bytes: 1024 * 1024 * 1024,
             cpu_millicores: 1000,
             pids_max: None,
             wall_time: Duration::from_secs(120),
@@ -311,8 +285,8 @@ fn opt_in() -> bool {
     std::env::var_os("PROXENOS_RUN_WINDOWS_HCS_TESTS").is_some()
 }
 
-/// The M12.4 proof: boot a real HCS UVM from the Debian-trixie initramfs, complete
-/// the `SandboxControlHello` nonce handshake over HvSocket, run an exec whose
+/// The M12.4 proof: boot a real HCS UVM from the VHDX rootdisk, complete the
+/// `SandboxControlHello` nonce handshake over HvSocket, run an exec whose
 /// `ExecutionReport` comes back over the control channel, and tear down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_create_exec_destroy_round_trip() {
@@ -320,7 +294,7 @@ async fn vm_create_exec_destroy_round_trip() {
         eprintln!(
             "skipping vm_create_exec_destroy_round_trip: opt-in — set \
              PROXENOS_RUN_WINDOWS_HCS_TESTS=1 (boots a real HCS UVM; needs an \
-             elevated token + staged PROXENOS_WINDOWS_GUEST_KERNEL/_INITRD)."
+             elevated token + staged PROXENOS_WINDOWS_GUEST_KERNEL/_ROOTDISK)."
         );
         return;
     }
@@ -341,7 +315,7 @@ async fn vm_create_exec_destroy_round_trip() {
 
     // Poll the live-control-channel map: success means the guest entrypoint dialed
     // host CID 2:52000 over hv_sock and completed the nonce handshake. A cold
-    // Debian initramfs boot is slower than the AVF rootdisk path — allow 30s.
+    // HCS UVM boot is slower than the AVF rootdisk path — allow 30s.
     let handshake_deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut reached = false;
     while std::time::Instant::now() < handshake_deadline {
@@ -511,8 +485,8 @@ fn echo_hello() -> ExecCommand {
 // ---------------------------------------------------------------------------
 
 /// Poll until the guest completes the hv_sock handshake — the same 30s window
-/// the round-trip tests use (a cold Debian initramfs boot is slower than the
-/// AVF rootdisk path).
+/// the round-trip tests use (a cold HCS UVM boot is slower than the AVF rootdisk
+/// path).
 async fn wait_for_hvsock_handshake(harness: &Harness, id: proxenos_types::SandboxId) {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
@@ -576,7 +550,7 @@ fn spec_with_mounts(mounts: Vec<Mount>, wall_time: Duration, name_hint: &str) ->
 
 /// Grant the Hyper-V virtual-machines group (`S-1-5-83-0` — the per-VM vmwp
 /// worker accounts vp9fs serves under) Modify on a host share directory: the
-/// share-dir analogue of `windows_guest_image.rs`'s kernel/initrd `(RX)` grant
+/// share-dir analogue of `windows_guest_image.rs`'s kernel/rootdisk `(RX)` grant
 /// (a user-profile dir does not admit the worker account by default).
 /// `PROXENOS_M98_SKIP_ICACLS=1` skips it — the one-off probe of whether the
 /// grant is load-bearing; the marker records which way it ran.
@@ -1183,13 +1157,12 @@ echo "CASE files=$N content_a=$C verdict=$V"
 // byzantion/9.9 — the VHDX rootdisk boot (A4).
 //
 // Boot a real HCS UVM from the read-only ext4-in-VHDX rootdisk (SCSI -> /dev/sda,
-// `root=/dev/sda ro`, initrd-less) instead of the fat initramfs, and assert the
-// read-only-root posture + the memory dividend. Driven on Mjolnir by
-// tools/m99/run-mjolnir.sh (env-pointed at PROXENOS_WINDOWS_GUEST_ROOTDISK), which
-// greps the HCS-A4-* markers into results/M9.9.jsonl; runnable standalone under the
-// same env gate. The legacy initramfs boot arm is proven by the a4legacy leg
-// (vm_create_exec_destroy_round_trip against an old archive) — both boot paths
-// stay green until the 9.10 legacy-arm removal.
+// `root=/dev/sda ro`, initrd-less) and assert the read-only-root posture + the
+// memory dividend. Driven on Mjolnir by tools/m99/run-mjolnir.sh (env-pointed at
+// PROXENOS_WINDOWS_GUEST_ROOTDISK), which greps the HCS-A4-* markers into
+// results/M9.9.jsonl; runnable standalone under the same env gate. The VHDX
+// rootdisk is the sole boot medium (the fat-initramfs arm was retired at
+// byzantion/9.10).
 // ---------------------------------------------------------------------------
 
 /// byzantion/9.9 **A4** — boot from the read-only VHDX rootdisk (no initramfs):
@@ -1207,7 +1180,7 @@ async fn live_hcs_vhdx_rootdisk_boot() {
         );
         return;
     }
-    // Fail loudly if pointed at the initramfs arm rather than the VHDX arm — this
+    // The VHDX rootdisk must be staged (build_harness also requires it) — this
     // test asserts the VHDX-specific read-only-root posture.
     assert!(
         std::env::var_os("PROXENOS_WINDOWS_GUEST_ROOTDISK").is_some(),
@@ -1218,10 +1191,10 @@ async fn live_hcs_vhdx_rootdisk_boot() {
     let harness = build_harness().await;
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
 
-    // The memory dividend: the VHDX is demand-paged (not RAM-resident), so 1 GiB
-    // suffices where the fat initramfs needed a 2 GiB floor (byzantion/9.8). A
-    // tmpfs /scratch supplies the one writable mount the read-only root lacks.
-    let mut spec = spec_with_mounts(
+    // A tmpfs /scratch supplies the one writable mount the read-only root lacks.
+    // Memory stays at minimal_spec's 1 GiB (the VHDX is demand-paged, not the fat
+    // initramfs's RAM-resident unpack) — the recorded memory dividend.
+    let spec = spec_with_mounts(
         vec![Mount::Tmpfs {
             guest: "/scratch".into(),
             size_bytes: 1 << 30,
@@ -1229,7 +1202,6 @@ async fn live_hcs_vhdx_rootdisk_boot() {
         Duration::from_secs(300),
         "m99-a4-vhdx",
     );
-    spec.limits.memory_bytes = 1024 * 1024 * 1024;
 
     let sandbox = harness
         .backend

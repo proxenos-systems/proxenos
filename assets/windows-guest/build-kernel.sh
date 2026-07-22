@@ -11,7 +11,7 @@
 #
 # Run MANUALLY on a Linux box with a container engine (typically Odin via
 # podman) -- a Windows host cannot build a Linux kernel. `build.sh` invokes
-# this if `$OUT_DIR/bzImage` is absent, then packs bzImage + initrd.img into
+# this if `$OUT_DIR/bzImage` is absent, then packs bzImage + rootdisk.vhdx into
 # the embedded `proxenos-windows-guest.tar.zst`.
 #
 # Inputs (env, optional):

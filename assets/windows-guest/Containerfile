@@ -17,8 +17,8 @@
 # a shared host page cache — it boots at <=1 GiB. It also re-establishes the
 # read-only-root posture the macOS/Linux backends already enforce (harness writes
 # — `npm install -g`, the npm cache, TMPDIR, `~/.claude` — land on the writable
-# `/harness`/`/scratch` mounts, not the root). The legacy initramfs boot arm is
-# retained for backward-compat (an old archive still boots) until byzantion/9.10.
+# `/harness`/`/scratch` mounts, not the root). The fat initramfs boot arm was
+# retired at byzantion/9.10 — the VHDX rootdisk is the sole boot medium.
 #
 # Four stages:
 #   0.  `node`   — Node.js 24 LTS donor (COPY'd into rootfs).
@@ -54,7 +54,7 @@ FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35f
 # 1.3.14); resolves the amd64 manifest under `--platform linux/amd64`.
 FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
 
-# ---- Stage 1: rootfs (packed into the initramfs) ----
+# ---- Stage 1: rootfs (packed into the ext4-in-VHDX rootdisk) ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -103,11 +103,11 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # requirement — `mkdir -p` on the read-only root at boot would fail otherwise).
 RUN mkdir -p /workspace /scratch /harness /proc /dev /sys
 
-# The PID-1 trampoline, serving BOTH boot arms. Unlike Debian initramfs-tools
-# (which pre-mounts /proc, /dev, /sys before `switch_root`), the kernel execs us
-# directly as PID 1 with NOTHING mounted — on the VHDX arm via
-# `init=/sbin/proxenos-init` (real-root init off `root=/dev/sda ro`, no
-# switch_root) and on the legacy initramfs arm via `rdinit=/sbin/proxenos-init`.
+# The PID-1 trampoline. Unlike Debian initramfs-tools (which pre-mounts /proc,
+# /dev, /sys before `switch_root`), the kernel execs us directly as PID 1 with
+# NOTHING mounted — via `init=/sbin/proxenos-init` (real-root init off
+# `root=/dev/sda ro`, no switch_root; the fat initramfs arm was retired at
+# byzantion/9.10).
 # proxenos-agent-entrypoint reads /proc/cmdline for its identity (and
 # `read_proc_cmdline` silently treats an unmounted /proc as empty, falling through
 # to a usage error), so the trampoline MUST mount the pseudo-filesystems itself
@@ -118,7 +118,7 @@ RUN mkdir -p /workspace /scratch /harness /proc /dev /sys
 # mounted" if the kernel auto-mounted /dev via CONFIG_DEVTMPFS_MOUNT.
 RUN printf '%s\n' \
         '#!/bin/sh' \
-        '# Proxenos HCS init trampoline (VHDX root or legacy initramfs): mount' \
+        '# Proxenos HCS init trampoline (VHDX root): mount' \
         '# the pseudo-filesystems the entrypoint needs, then exec PID 1.' \
         'mkdir -p /proc /dev /sys' \
         'mount -t proc     proc /proc 2>/dev/null' \
@@ -128,9 +128,9 @@ RUN printf '%s\n' \
     > /sbin/proxenos-init \
  && chmod 0755 /sbin/proxenos-init
 
-# The cmdline names the trampoline explicitly (`init=` on the VHDX arm,
-# `rdinit=` on the legacy arm), so /init is only insurance against a path
-# mismatch (the kernel's default init search).
+# The cmdline names the trampoline explicitly (`init=/sbin/proxenos-init`), so
+# /init is only insurance against a path mismatch (the kernel's default init
+# search).
 RUN ln -s /sbin/proxenos-init /init
 
 # ---- Stage 2: builder (ext4 + VHDX packer; never shipped) ----
