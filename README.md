@@ -224,7 +224,11 @@ LM Studio is the proven local engine there.
 `cargo build --workspace` works once a few build-time system packages are present:
 
 - **`protoc`** — protobuf compiler, for the `proxenos-proto` build script (all
-  platforms).
+  platforms). **≥ 3.15** (Feb 2021 — the workspace uses standard proto3
+  `optional` fields, byzantion/9.11): every current distro qualifies EXCEPT
+  Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
+  from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
+  instead (CI's 22.04 app-build lane does the same).
 - **`libz3`** — the Z3 solver, linked by `proxenos-prover` (the bundled-solver feature
   is deliberately off). On Windows the common idiom is to skip the prover instead
   (`--exclude proxenos-prover`, which is what CI's Windows lane does).
