@@ -779,6 +779,59 @@ close text; the number sets `future/0049`'s recast trigger. *Exit:*
 `results/M9.6.jsonl` recorded (deferred-never-masks-pass); the threshold
 written into `future/0049`.
 
+**9.6 close (Odin, live-recorded 2026-07-21).** The Linux-arc merge-gate
+half (`results/M9.6.jsonl` verdict PASS on both arms; the Windows 9.10
+flagship is the other leg).
+
+*As-built.* The flagship launches WORKSPACE-ONLY, not the "workspace/harness
+TempDirs" the §9.6 sketch above wrote — the byzantion/9.5 per-role seam makes a
+supplied harness path a typed `bad_request` on linux × `NativeVm` (the harness
+role is guest tmpfs ALWAYS). The new `recipe_launch_workspace_share_or_skip`
+helper submits one `MountRoleWorkspace` mount; the hermetic
+`fc_vm_floor_launch_refusals_*` test already pinned that shape. Per
+[[feedback_asbuilt_beats_staged_annotations]]. Two live-run gotchas, recorded:
+(1) Claude Code **refuses `--dangerously-skip-permissions` as root** ("cannot be
+used with root/sudo privileges") and the FC guest runs as root — the model-driven
+edit uses `--permission-mode acceptEdits` (auto-accepts file edits headlessly).
+(2) the milestone record carries only its two live deliverables; the both-lane
+hermetic-gate attestation is a phase-close concern (9.10 + merge), not a
+per-milestone criterion.
+
+*The exit proof (recorded).* `live_fc_recipe_launch_claude_code_workspace_rw`
+(vLLM `gpt-oss-120b`): sandbox `9a8da2ce-dbba-418f-9cf9-2262caaea5d5`
+(`kind=native_linux_vm`) launched with a 9p `/workspace` share. In-sandbox
+Claude Code 2.1.217 wrote `/workspace/flagship.txt` model-driven; the marker
+`PROXENOS-9P-FLAGSHIP-OK` was observed HOST-SIDE in the backing dir. `npm
+install` of a bin-bearing package (`cowsay`) completed ON the share, its
+`node_modules/.bin/cowsay` a host-visible SYMLINK that executed in-guest (the
+ADR-0027 headline, end-to-end through a real recipe launch — exec-driven, so the
+gate does not hinge on the model choosing npm). `route.decided
+sandbox:9a8da2ce-… → alias proxenos/default → pool 1b237cbf-…` attributed the
+edit's inference.
+
+*The benchmark (`live_fc_workspace_bench_9p_tmpfs_native`).* Three fs workloads
+across {9p share, guest tmpfs, host native} in one run — two FC launches
+(workspace-only → 9p share; no-host-paths → guest tmpfs, same guest path
+`/workspace/bench`) plus the same scripts on Odin's NVMe. Medians:
+
+| workload | 9p share | guest tmpfs | host native | 9p / tmpfs | 9p / native |
+|---|---|---|---|---|---|
+| repo generation (2,000 files) | 1644 ms | 63 ms | 34 ms | 26.1× | 48.4× |
+| `git status --porcelain` | 411 ms | 2 ms | 4 ms | 205.5× | 102.8× |
+| 200-iteration edit loop | 974 ms | 78 ms | 73 ms | 12.5× | 13.3× |
+| `npm install` (express, 67 pkgs) | 677 ms | 403 ms | (no host npm) | 1.7× | — |
+
+The ratios are brutal on metadata-fast ops (`git status` 102.8× native) but
+**every 9p absolute time is under 1.7 s**, and the recipe-realistic `npm install`
+is 1.7× its tmpfs control — so ratio alone is not the pain signal. The one
+workload in the PRD's expected 5–20× band is the edit loop (13.3×). That number
+sets `future/0049` §2's Cloud-Hypervisor recast trigger as an ABSOLUTE floor
+(an npm/build-class share install over 120 s with a sub-15 s tmpfs control, or a
+metadata op over 10 s at >20× native, after in-9p tuning) — measured, not vibes
+(acceptance #11); no trigger fires today. The native `npm install` arm is `na`
+(Odin's host has no npm — the honest fallback; the in-VM tmpfs control is the
+baseline). Kinds stay 51; no new IPC tag, proto, migration, dep, or `unsafe`.
+
 **byzantion/9.7 — the HCS Plan9 device + share wiring (Windows arc
 trunk; parallel to 9.3–9.6 after 9.1).** *What lands where:*
 `proxenos-hcs/src/document.rs` — `Plan9Share`/`Plan9` serde structs, the

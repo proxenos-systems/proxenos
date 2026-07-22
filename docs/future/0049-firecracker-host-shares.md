@@ -14,11 +14,15 @@
 > 9p** stays open, for which Cloud Hypervisor remains the recorded virtio-fs
 > revisit path (ADR 0023 alternatives), now behind a measured threshold rather
 > than a capability gap.
-> **Trigger:** (2) is the byzantion/9.6 benchmark exceeding its
-> recorded threshold on real harness workloads — numbers first, per the
-> VM-pooling precedent; the threshold is written into this note at 9.6, and
-> until then "9p feels slow" is not a trigger. (This doc stays Open on (2)
-> alone; (1) is retained as the resolved record.)
+> **Trigger:** (2) is a recipe-realistic workload crossing the §2 measured
+> ABSOLUTE floor — an npm/build-class install over **120 s** on a share (tmpfs
+> control under **15 s**), or a metadata-heavy op over **10 s** on a share at
+> >20× native — after in-9p tuning is shown insufficient. Measured at
+> byzantion/9.6 (2026-07-21): every 9p wall time was under 1.7 s and npm was
+> 1.7× tmpfs, so NO trigger fires today (numbers first, per the VM-pooling
+> precedent; the ratios are high on metadata-fast ops but the absolutes are
+> not). (This doc stays Open on (2) alone; (1) is retained as the resolved
+> record.)
 > **Note:** Recorded at the byzantion/phase-8 kickoff, 2026-07-16. (Original
 > Severity:) Feature gap, deliberate — v1 of the tier shipped RO-rootdisk +
 > tmpfs only (ADR 0023 decision 6; the phase-8 PRD ledger 11).
@@ -100,8 +104,37 @@ mmap-exec working and absorbs some read traffic, but metadata-heavy workloads �
 `npm install`, a large `git status`, a recursive build — are the shape most
 likely to hurt.
 
-When the byzantion/9.6 benchmark says the ceiling is real, the recorded options,
-in rough preference order:
+**Measured at byzantion/9.6** (Odin, firecracker v1.16.1, guest node v24.16.0,
+git 2.47.3; medians via the `date +%s%N` in-shell methodology of
+`live_fc_workspace_bench_9p_tmpfs_native`, transcript
+`results/transcripts/M9.6-bench.log`):
+
+| workload | 9p share | guest tmpfs | host native | 9p / native |
+|---|---|---|---|---|
+| repo generation (2,000 files) | 1644 ms | 63 ms | 34 ms | 48.4× |
+| `git status --porcelain` | 411 ms | 2 ms | 4 ms | 102.8× |
+| 200-iteration edit loop | 974 ms | 78 ms | 73 ms | 13.3× |
+| `npm install` (express, 67 pkgs, warm `--prefer-offline`) | 677 ms | 403 ms | (no host npm) | 1.7× vs tmpfs |
+
+The ratios are brutal on metadata-fast operations (`git status` 102.8× native,
+205.5× tmpfs) but **every measured 9p wall time is under 1.7 s**, and the
+recipe-realistic `npm install` is only 1.7× its tmpfs control — so *ratio alone
+is not the signal*: a 100× multiplier on a 4 ms operation is not pain. The one
+workload inside the PRD's expected 5–20× band is the edit loop (13.3×); the
+metadata ratios sit above it only because native is near-instant. The honest
+conclusion is that 9p is usably fast for these workloads today, and the trigger
+must be ABSOLUTE.
+
+**The Cloud-Hypervisor recast trigger (measured, not vibes):** revisit CH/virtio-fs
+when, AFTER option 1 (in-9p tuning) has been tried and shown insufficient, a
+recipe-realistic workload crosses an absolute floor — an `npm install`/build-class
+run exceeding **120 s** on a share while the same-guest tmpfs control stays under
+**15 s** (today 0.68 s / 0.40 s), OR a metadata-heavy operation (`git status`,
+recursive stat) on a real project exceeding **10 s** on the share with a >20×
+native ratio (today 0.41 s at 102.8× — the ratio is met, the absolute is not, so
+no trigger). Below those floors the recorded wall-times are the accepted cost of
+the live host view (the WSL2 `/mnt/c` precedent); "9p feels slow" remains not a
+trigger. The recorded options, in rough preference order:
 
 1. **Tune within 9p first** — `msize`, cache mode, and per-share connection
    concurrency are all in our hands and cost no dependency change. The cheapest
