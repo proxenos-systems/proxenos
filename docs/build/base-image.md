@@ -270,8 +270,10 @@ change):
 #     the static x86_64-musl entrypoint + the /sbin/proxenos-init trampoline.
 #     An initramfs is a writable tmpfs root (NOTE the RAM floor: it unpacks to
 #     ~0.5 GiB and the rootfs tmpfs caps at RAM/2, so sandboxes need >= 2 GiB
-#     — the 9.8 run-surfaced finding); a VHDX rootdisk is the
-#     production-hardening follow-up (docs/future/0037, byzantion/9.9).
+#     — the 9.8 run-surfaced finding). The VHDX rootdisk LANDED at byzantion/9.9
+#     (docs/future/0037; A4 recorded, results/M9.9.jsonl): this fat initramfs is
+#     now the LEGACY backward-compat boot arm — staged separately (…-legacy),
+#     NOT in the 9.9 archive — and its boot arm is removed at byzantion/9.10.
 #     Supersedes 256f0b65… (147,702,108 bytes, 2026-06-30), the M12.5a
 #     control-only initrd (7e0f45ac…, 30,255,870 bytes, NO Node/Bun), and the
 #     pre-selftest M12.4 dcc659cb….
@@ -294,29 +296,38 @@ change):
 #     (CONFIG_HYPERV / HYPERV_VSOCKETS / SERIAL_8250(_CONSOLE) / BLK_DEV_INITRD
 #     + RD_GZIP / DEVTMPFS(_MOUNT)) — reproducing ADR 0013's Stage-B kernel so
 #     the Windows tier is self-contained (its own kernel, NOT the host's WSL2
-#     copy). M12.5a embeds bzImage + initrd.img together as
-#     proxenos-windows-guest.tar.zst via windows_guest_image.rs (mirroring the
-#     macOS embed; .hash-sentinel unpack + an icacls S-1-5-83-0 RX grant), and
-#     build.rs consumes it through PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the
-#     Linux kernel + initramfs are unbuildable on a Windows host).
+#     copy). byzantion/9.9's archive embeds bzImage + rootdisk.vhdx together as
+#     proxenos-windows-guest.tar.zst via windows_guest_image.rs (M12.5a shipped
+#     bzImage + initrd.img; mirroring the macOS embed; .hash-sentinel unpack + an
+#     icacls S-1-5-83-0 RX grant), and build.rs consumes it through
+#     PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the Linux kernel + ext4/VHDX rootdisk
+#     are unbuildable on a Windows host).
 #
 #   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — RE-CAPTURED
 #     2026-07-22 on x86_64 Odin via assets/windows-guest/build.sh at the
-#     byzantion/9.8 re-pin (was e0db63ff…, 158,733,454 bytes, 2026-06-30):
-#       896ce18c5eca748d7d769fd3472dec8ac3234ea96137846eed451947dc68f08f
-#     158,775,437 bytes. bzImage (byte-identical, above) + the re-captured
-#     mount9p-capable initrd.img packed together (zstd -19) — the artifact
-#     windows_guest_image.rs embeds + unpacks. LIVE-PROVEN on Mjolnir
-#     2026-07-22 (results/M9.8.jsonl PASS on all seven criteria, bare-backend):
-#     A1 a real picked folder round-trips through a vp9fs Plan9 share both
-#     directions incl. a MID-FLIGHT host edit; A2 host-side RO survives a
-#     guest `mount -o remount,rw` retry (layer=host-vp9fs); A3 the decisive
-#     semantics matrix — exec bits, symlinks, git, npm .bin symlinks, and the
-#     case probe (fired the S3 rung-1 CaseSensitive flag; share flags now
-#     12/13). Supersedes the M12.5a control-only archive (167c4387…,
-#     42,730,184 bytes; its DAEMON-PROVEN 2026-06-29 detail now in git
-#     history). The fat guest's recipe-launch flagship proof rides the 9.10
-#     close. Doc baselines only (the runtime net is the .hash sentinel).
+#     byzantion/9.9 VHDX cutover (was 896ce18c…, 158,775,437 bytes — the 9.8 FAT
+#     initramfs archive):
+#       4063af8b92cacbaf81a156965afda4f359ad647dff3626e310c9f8380a9f002b
+#     114,778,039 bytes. bzImage (byte-identical, above) + a read-only
+#     ext4-in-VHDX rootdisk packed together (zstd -19) — the artifact
+#     windows_guest_image.rs embeds + unpacks; the guest boots initrd-less from
+#     it (HCS attaches the VHDX over SCSI -> /dev/sda, root=/dev/sda ro). The
+#     rootdisk is demand-paged (no RAM-resident initramfs unpack), so the Windows
+#     tier's memory floor drops to 1 GiB (the 9.9 dividend over the 2 GiB floor).
+#       - rootdisk.raw (ext4)  sha256 = 88e623c3268a3cdfcc9441668f93312ec999ca6aa7ff9e80edd71c3c680f7851
+#         the BYTE-STABLE anchor: reproducible mkfs.ext4 -d output; NOT shipped.
+#       - rootdisk.vhdx        sha256 = 2faf766fe061cdcf29e594156da74cbf5bd68b602819c4b33f45830b4d4d72f0
+#         461,373,440 bytes — PER-CAPTURE: qemu-img -O vhdx stamps random header
+#         GUIDs, so the .vhdx and the archive that wraps it are NOT byte-stable;
+#         the ext4 anchor above is what a rebuild reproduces.
+#     LIVE-PROVEN on Mjolnir 2026-07-22 (results/M9.9.jsonl PASS, bare-backend
+#     A4): boots from the VHDX at 1 GiB, /dev/sda ext4 RO, a write to / refused
+#     (EROFS), /scratch tmpfs writable, clean COM0 console — and the legacy
+#     initramfs archive (staged at …-legacy) still boots (archive-selects-boot,
+#     removed at byzantion/9.10). The brokered recipe-launch flagship on the VHDX
+#     guest rides the 9.10 close (results/M9.10.jsonl). Supersedes the 9.8 FAT
+#     archive (896ce18c…; its A1–A3 vp9fs-share detail now in git history). Doc
+#     baselines only (the runtime net is the .hash sentinel).
 #
 #   * Firecracker guest kernel (vmlinux) — CAPTURED 2026-07-17 on x86_64 Odin
 #     via assets/firecracker-guest/build-kernel.sh; UNCHANGED at byzantion/9.4:

@@ -949,6 +949,31 @@ each present artifact; `proxenos-hcs` — `Attachment`/`Scsi` structs +
 tmpfs writable; clean COM0 console. *Exit:* A4 recorded; both boot
 paths green (an old archive still boots).
 
+**9.9 close (Odin VHDX build + Mjolnir A4, live-recorded 2026-07-22).**
+Four commits: `55935f2`/`04b0db6`/`fc32f74` (pipeline/HCS-device/boot,
+above) + this recorded close (`results/M9.9.jsonl` PASS, Mjolnir build
+26200, bare-backend). *The Odin build.* `assets/windows-guest/build.sh`
+produced `proxenos-windows-guest.tar.zst` (`4063af8b…`, 114,778,039 B) =
+bzImage (`e224dcfb…`, BYTE-IDENTICAL to the 9.8 kernel — the storage
+config was already `=y`) + a read-only ext4-in-VHDX rootdisk. The **ext4
+is the byte-stable anchor** (`88e623c3…`, reproducible `mkfs.ext4 -d`,
+NOT shipped); the **`.vhdx` is per-capture** (`2faf766f…`, 461,373,440 B
+— `qemu-img -O vhdx` stamps random header GUIDs, so the vhdx and the
+archive that wraps it are NOT byte-stable), re-pinned in
+`docs/build/base-image.md`. *A4 (both arms PASS, archive-selects-boot).*
+The VHDX arm boots initrd-less from `/dev/sda` (`root=/dev/sda ro`,
+SCSI/storvsc) at **1 GiB** — the memory dividend over the fat
+initramfs's 2 GiB floor: `/dev/sda` ext4 RO, a write to `/` refused
+(EROFS), `/scratch` tmpfs writable, clean COM0. The legacy arm (an OLD
+initramfs archive staged at `…-legacy`) still boots + round-trips an
+exec — the A/B that isolates VHDX-specific failures, retained through
+9.9 and removed at 9.10. *As-built carried into 9.10:* the VHDX root is
+read-only, so the seeded recipe's harness writes need a writable mount —
+`launch_realization` must give the Windows HCS harness role a guest
+tmpfs (9.10's first task; vp9fs carries symlinks, so the workspace share
+is unaffected). Kinds stay 51; no wire/proto/migration/dep/version
+change.
+
 **byzantion/9.10 — the Windows flagship + the `future/0037` close.**
 *What lands where:* the M12.6b-style brokered flagship re-run on the
 VHDX guest **with a workspace share** (`claude -p` → the inference
