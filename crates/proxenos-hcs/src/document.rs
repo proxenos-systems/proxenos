@@ -268,8 +268,8 @@ impl ComputeSystemDocument {
     /// Add a `vp9fs` Plan9 share exposing host `host_path` to the guest, muxed on
     /// [`PLAN9_PORT`] under `aname` (the guest's 9p `aname`, carried as `AccessName`
     /// and echoed in the `proxenos.mount9p` cmdline token). `readonly` sets the
-    /// host-side [`PLAN9_FLAG_READ_ONLY`]; every share carries
-    /// [`PLAN9_FLAG_LINUX_METADATA`]. Multiple shares append (they materialize as
+    /// host-side `PLAN9_FLAG_READ_ONLY`; every share carries
+    /// `PLAN9_FLAG_LINUX_METADATA`. Multiple shares append (they materialize as
     /// `Devices.Plan9.Shares[]`); the caller also adds the [`PLAN9_PORT`] service
     /// entry (scoped, never World) via [`Self::service`]. (byzantion/9.7)
     pub fn plan9_share(
