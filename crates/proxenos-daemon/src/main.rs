@@ -761,8 +761,8 @@ async fn main() -> anyhow::Result<()> {
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
             tracing::warn!(
                 "Windows HCS backend disabled: embedded guest image is empty (no \
-                 bzImage/initrd.img in OUT_DIR). Sandbox create() calls will return \
-                 'unavailable' until a build supplies a non-empty \
+                 bzImage + initrd.img/rootdisk.vhdx in OUT_DIR). Sandbox create() \
+                 calls will return 'unavailable' until a build supplies a non-empty \
                  proxenos-windows-guest.tar.zst via \
                  PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE — see assets/windows-guest/build.sh."
             );
@@ -810,6 +810,7 @@ async fn main() -> anyhow::Result<()> {
                 broker: broker.clone(),
                 guest_kernel: paths.kernel,
                 guest_initrd: paths.initrd,
+                guest_rootdisk: paths.rootdisk,
                 control_service_principals,
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),

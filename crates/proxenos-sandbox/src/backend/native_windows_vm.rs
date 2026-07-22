@@ -142,9 +142,9 @@ pub(super) struct ActiveUvm {
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
 /// passed positionally (clippy `too_many_arguments`); mirrors
-/// [`super::native_macos_vm`]'s deps struct, minus the AVF-only `guest_rootdisk`
-/// (the control-only guest is a kernel + single-file initramfs loaded into guest
-/// memory — no rootfs disk; see the windows-guest scaffold §4).
+/// [`super::native_macos_vm`]'s deps struct. As of byzantion/9.9 it carries a
+/// `guest_rootdisk` (the read-only VHDX arm) beside `guest_initrd` (the legacy
+/// initramfs arm) — the archive ships exactly one; its contents select the boot.
 pub struct NativeWindowsVmBackendDeps {
     /// `${state_dir}` — sandbox bundles, UVM state, and per-sandbox files hang off
     /// this directory.
@@ -162,9 +162,15 @@ pub struct NativeWindowsVmBackendDeps {
     /// Path to the Linux kernel the HCS `LinuxKernelDirect` document loads
     /// (`${state_dir}/windows-guest/bzImage`).
     pub guest_kernel: PathBuf,
-    /// Path to the single-file initramfs paired with `guest_kernel`
-    /// (`${state_dir}/windows-guest/initrd.img`).
-    pub guest_initrd: PathBuf,
+    /// The legacy single-file initramfs paired with `guest_kernel`
+    /// (`${state_dir}/windows-guest/initrd.img`). `Some` selects the initramfs
+    /// boot arm (`rdinit=`, `InitRdPath` set); `None` on the VHDX arm.
+    pub guest_initrd: Option<PathBuf>,
+    /// The read-only VHDX rootdisk (`${state_dir}/windows-guest/rootdisk.vhdx`).
+    /// `Some` selects the VHDX boot arm (byzantion/9.9): attached over SCSI so the
+    /// guest boots `root=/dev/sda ro`, initrd-less. The archive ships exactly one
+    /// of `guest_initrd`/`guest_rootdisk` (archive-selects-boot).
+    pub guest_rootdisk: Option<PathBuf>,
     /// Host principals (SDDL SID strings) permitted to BIND the per-UVM control
     /// HvSocket listener. Production default is LocalSystem + the per-VM worker
     /// account (`[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]`); an elevated-admin
@@ -226,8 +232,10 @@ pub struct NativeWindowsVmBackend {
     attribution: Arc<Attribution>,
     /// Linux kernel image path (`${state_dir}/windows-guest/bzImage`).
     guest_kernel: PathBuf,
-    /// Initramfs image path (`${state_dir}/windows-guest/initrd.img`).
-    guest_initrd: PathBuf,
+    /// Legacy initramfs image path (`Some` = the initramfs boot arm).
+    guest_initrd: Option<PathBuf>,
+    /// Read-only VHDX rootdisk path (`Some` = the VHDX boot arm, byzantion/9.9).
+    guest_rootdisk: Option<PathBuf>,
     /// Host SDDL principals allowed to bind the control HvSocket listener (see
     /// [`NativeWindowsVmBackendDeps::control_service_principals`]).
     control_service_principals: Vec<&'static str>,
@@ -301,6 +309,7 @@ impl NativeWindowsVmBackend {
             attribution: deps.attribution,
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
+            guest_rootdisk: deps.guest_rootdisk,
             control_service_principals: deps.control_service_principals,
             bind_principal_sid,
             helper: deps.helper,
@@ -433,16 +442,26 @@ impl NativeWindowsVmBackend {
             crate::codec::translate_windows_mounts(&spec.mounts, proxenos_hcs::PLAN9_PORT)?;
 
         // Kernel cmdline. `console=ttyS0` pairs with the COM0 named pipe (vs AVF's
-        // virtio `hvc0`); initramfs-only so `rdinit=` and NO `root=/dev/vda`;
-        // `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the guest's `hv_sock`
-        // driver still presents `AF_VSOCK` dialing host CID 2:52000, so the dial is
-        // identical to AVF, but the token lets M12.4's entrypoint branch on
-        // platform. Literal env rides as namespaced `proxenos.env.<i>=` tokens (the
-        // AVF v1.0/4.7 fix — raw `NAME=value` never reaches PID 1). The final
-        // guest-consumed form is M12.4's to finalize.
+        // virtio `hvc0`); `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the
+        // guest's `hv_sock` driver still presents `AF_VSOCK` dialing host CID
+        // 2:52000, so the dial is identical to AVF, but the token lets the
+        // entrypoint branch on platform. Literal env rides as namespaced
+        // `proxenos.env.<i>=` tokens (the AVF v1.0/4.7 fix — raw `NAME=value`
+        // never reaches PID 1).
+        //
+        // Boot-mechanism tokens branch on the archive (byzantion/9.9): the VHDX
+        // arm mounts the read-only SCSI rootdisk as the real root and execs
+        // proxenos-init directly (no initramfs, no switch_root — the trampoline
+        // self-mounts /proc /dev /sys; `rootwait` covers the storvsc async probe);
+        // the legacy arm loads the initramfs into guest RAM via `rdinit=`.
+        let boot_tokens = if self.guest_rootdisk.is_some() {
+            "root=/dev/sda ro rootwait init=/sbin/proxenos-init"
+        } else {
+            "rdinit=/sbin/proxenos-init"
+        };
         let mut cmdline = format!(
             "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
-             proxenos.transport=hvsock rdinit=/sbin/proxenos-init"
+             proxenos.transport=hvsock {boot_tokens}"
         );
         for (i, lit) in literal_env.iter().enumerate() {
             cmdline.push(' ');
@@ -476,15 +495,26 @@ impl NativeWindowsVmBackend {
         }
         let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
         let com0_pipe = format!(r"\\.\pipe\proxenos-com0-{vm_id}");
+        // The VHDX arm passes an empty initrd string (InitRdPath omitted) and
+        // attaches the read-only rootdisk over SCSI; the legacy arm passes the
+        // real initramfs path and no rootdisk (byzantion/9.9, archive-selects-boot).
+        let init_rd_path = self
+            .guest_initrd
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut doc_builder = ComputeSystemDocument::new("proxenos")
             .kernel(
                 self.guest_kernel.to_string_lossy().into_owned(),
-                self.guest_initrd.to_string_lossy().into_owned(),
+                init_rd_path,
                 cmdline,
             )
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
             .service(&control_svc, true, &bind_principals);
+        if let Some(rootdisk) = &self.guest_rootdisk {
+            doc_builder = doc_builder.scsi_rootdisk(rootdisk.to_string_lossy().into_owned());
+        }
         if egress_wired {
             doc_builder = doc_builder.service(
                 &proxenos_hcs::service_guid_for_port(Self::EGRESS_PORT),
@@ -1265,7 +1295,10 @@ mod tests {
             attribution: Arc::new(Attribution::new()),
             broker,
             guest_kernel: tmp.path().join("bzImage"),
-            guest_initrd: tmp.path().join("initrd.img"),
+            // The synthetic handshake tests drive a loopback `Connection` and
+            // never boot a UVM, so the legacy initramfs arm is arbitrary here.
+            guest_initrd: Some(tmp.path().join("initrd.img")),
+            guest_rootdisk: None,
             // The synthetic handshake tests use a TCP-loopback `Connection`, never a
             // real HvSocket bind, so the production default suffices (no `BA`).
             control_service_principals:
