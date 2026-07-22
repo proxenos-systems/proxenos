@@ -1589,7 +1589,46 @@ following are normative.
   the `SandboxControlFrame` body, never a port. cmdline divergence from AVF:
   `console=ttyS0` (the COM0 pipe — also the `proxenos::guest_console` boot-console
   reader), initramfs-only `rdinit=` (no root disk), `proxenos.transport=hvsock` (the
-  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000).
+  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000). (The 564
+  Plan9 share plane below is the tier's one justified data-plane addition.)
+
+- **Host `Bind`s ride vp9fs Plan9 shares on HvSocket port 564 (byzantion/9.7–9.8).**
+  The PLATFORM serves, not the daemon — the AVF-twin shape: each `Bind` becomes a
+  `Plan9Share { Name, AccessName, Path, Port: 564, Flags }` entry in the creation
+  document's `Devices.Plan9.Shares[]` (skip-if-none), and Windows' vp9fs (the vmwp
+  virtual account) serves 9P2000.L over HvSocket; the daemon runs no file server
+  and binds no 564 listener. All of a UVM's shares MUX on the ONE port,
+  distinguished by the per-share `AccessName` (the guest's 9p `aname`,
+  `proxenos_mount_<i>`) — unlike the Firecracker tier's port-per-share 52003–52006.
+  The no-nonce attribution is structural: the 564 service entry is per-UVM by
+  construction (the 52001/52002 model) and the share set is fixed in the creation
+  document, immutable after create. The entry is added IFF the sandbox has shares,
+  scoped `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)` — never World, and NO daemon SID
+  (unlike control/egress/inference: the daemon is not a party on this plane — the
+  recorded S2 set, probed on Mjolnir 2026-07-21). `Flags = LinuxMetadata (0x4) |
+  CaseSensitive (0x8) | ReadOnly (0x1 iff ro)` — rw→12, ro→13; CaseSensitive is
+  ALWAYS set (the S3 ladder's rung 1: under LinuxMetadata alone NTFS
+  case-insensitivity shows through — `touch a A` yields ONE file — silently
+  corrupting Linux workloads; the flag alone flips it, live-proven, no NTFS
+  per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
+  HOST-side by vp9fs (A2: a root `mount -o remount,rw` retry genuinely remounts —
+  the tier arms no in-guest seccomp — and the post-remount write still refuses,
+  `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
+  `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
+  realization is the SAME `proxenos.mount9p.<i>` entrypoint branch as FC (dial CID
+  2:564 over hv_sock, `trans=fd`, `version=9p2000.L`, msize 1 MiB, `cache=mmap`;
+  the `aname` selects the share; guest dests must be pre-baked mountpoints — the
+  entrypoint never mkdirs), with `CONFIG_NET_9P`/`NET_9P_FD`/`9P_FS` held by
+  build-kernel.sh's mandatory-config assertion loop (byzantion/9.8 — the ONE
+  rebuild that also carries the 9.9 VHDX storage set). Audit coverage is the
+  create-time mount record (`realization = "9p"`), never per-IO. **The S3
+  semantics verdict (Mjolnir 2026-07-22, `results/M9.8.jsonl` PASS on all
+  seven):** exec bits round-trip (via a second attach of the same host dir),
+  symlinks create/readlink/resolve and materialize as REAL NTFS symlinks
+  host-side (vp9fs admits absolute + root-escaping targets — its policy, not
+  ours; recorded, unlike the FC p9 server's ADR-0027 containment), `git clone` +
+  clean status, npm `.bin` symlinks execute, and the case probe reads
+  case-sensitive under the rung-1 flag.
 
 - **HCS lifecycle ordering is create → bind → start (load-bearing).** The host
   HvSocket bind addresses the compute-system `VmId`, which must EXIST first (binding
@@ -1637,8 +1676,11 @@ following are normative.
   writable mount or host-share device, reusing the proven M12.4 boot (no storage
   enumeration / `switch_root`). The pinned from-source kernel (`linux-6.6.87` + the
   `hv_sock` delta, built-in) + the fat initramfs are embedded, SHA-256-validated at
-  unpack (with the `S-1-5-83-0:(RX)` icacls grant). A VHDX rootdisk + host-visible
-  workspace shares are the named production-hardening follow-up (`docs/future/0037`).
+  unpack (with the `S-1-5-83-0:(RX)` icacls grant). The fat image unpacks to ~0.5 GiB
+  in the rootfs tmpfs (capped at RAM/2), so sandboxes need a ≥ 2 GiB memory floor
+  (the 9.8 run-surfaced finding). A VHDX rootdisk is the named production-hardening
+  follow-up (`docs/future/0037`, byzantion/9.9); the host-visible workspace-share
+  half landed at byzantion/9.7–9.8 (the Plan9 bullet above).
 
 - **The merge-gate flagship is recorded (M12.6b).** Claude Code in an HCS UVM brokers
   a real `claude -p` through the per-UVM inference data-plane (HvSocket 52002) → the

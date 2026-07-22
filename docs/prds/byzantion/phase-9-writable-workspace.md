@@ -849,6 +849,25 @@ token-emission tests (all lanes; `windows` lane clippy+check).
 *Milestone non-goals:* guest kernel (9.8), VHDX (9.9). *Exit:* hermetic
 green; S1/S2 findings recorded (fallbacks per ledger 9 if fired).
 
+**9.7 close (hermetic; Mjolnir clippy + the repurposed refusal test).**
+Two code-only commits — `d7e3d32` (the proxenos-hcs Plan9 device:
+`PLAN9_PORT = 564`, `Plan9Share` flags rw→4 / ro→5 =
+LinuxMetadata|ReadOnly, `Devices.Plan9` skip-if-none) and `6ffcd3f`
+(`translate_windows_mounts` + the backend wiring + ONE 564 service
+entry iff shares) — their bodies are the close detail; recorded here so
+every milestone carries its close. As-built recasts: ledger 9's staged
+564 principal set DROPPED the daemon SID (the daemon binds no 564
+listener — vp9fs serves; `[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]`,
+never World — the recorded S2 set); the mount→(token, share-plan)
+translation is pure codec, unit-tested and EXECUTED on the linux+macos
+lanes (the hosted `windows` lane runs no tests). S1/S2 were
+pre-resolved by the 2026-07-21 Mjolnir probe (`e80b244` — the risk
+table below); the guest-side mount proof was deferred to 9.8. (The 9.8
+run then recast the S2 note's premise: the guest KERNEL always had
+NET_9P/9P_FS — the blocker was the pre-9.8 initrd's entrypoint, which
+predated the 9.4 `proxenos.mount9p` branch.) Kinds stay 51; no
+wire/proto/migration/dep/version change.
+
 **byzantion/9.8 — the Windows guest kernel + the decisive semantics
 matrix.** *What lands where:* `assets/windows-guest/build-kernel.sh` —
 `CONFIG_SCSI, BLK_DEV_SD, HYPERV_STORAGE, EXT4_FS, NET_9P, 9P_FS` +
@@ -862,6 +881,59 @@ clone` + clean `git status`, `npm install` with executing
 `node_modules/.bin` symlinks, the `touch a A` case probe. *Exit:* A1–A3
 recorded; the S3 verdict written into this PRD (fallback ladder per the
 risk table if any arm fails).
+
+**9.8 close (Odin rebuild + Mjolnir matrix, live-recorded 2026-07-22).**
+Four commits: `7f47f08` (a 9.7 doc-gate repair), `3fe9680` (1/2 — the
+config delta + the A1–A3 harness: three env-gated live tests in
+`native_windows_vm.rs` + `tools/m98/run-mjolnir.sh`, the m96 arm/record
+shape over the m74 win-pwsh transport), the two run-surfaced fixes
+`bd5b129`/`847ed7b` (below), and this recorded close (2/2).
+
+*The rebuild + re-pin (Odin 2026-07-22).* `build-kernel.sh` gained the
+config delta (+ `CONFIG_NET_9P_FD` — linux ≥ 5.17 split the `trans=fd`
+transport into its own symbol; both guest scripts now pin it, the FC
+9.4 comment recast) and the FC-style mandatory-config loop. The bzImage
+came back **BYTE-IDENTICAL** (`e224dcfb…`) — all seven symbols already
+=y (defconfig members; `HYPERV_STORAGE` `default HYPERV`;
+`NET_9P_FD` `default NET_9P`), so the kernel change is assertion-only,
+the FC-9.4 finding's twin — and the S2-note premise is RECAST: the
+kernel was never the shares blocker; the initrd was (its entrypoint
+predated the 9.4 `mount9p` branch), so the initrd + archive moved
+(`99925726…` / `896ce18c…`, re-pinned in `docs/build/base-image.md`).
+
+*Run-surfaced fixes.* (1) The fat initramfs does not unpack at the
+M12.5-era 1 GiB spec (rootfs tmpfs caps at RAM/2; "Initramfs unpacking
+failed: write error", late-cpio dirs missing → the misleading 30s
+handshake panic) — the live specs moved to a 2 GiB floor (`bd5b129`).
+(2) **The S3 verdict — the case probe fired the ladder's rung 1**: under
+LinuxMetadata alone the share is case-INSENSITIVE (`touch a A` → ONE
+file, contents collide); hcsshim's `Plan9FlagCaseSensitive` (0x8) is now
+ALWAYS set (flags rw→12 / ro→13, `847ed7b`) and the flag ALONE flips it
+— no NTFS per-dir fsutil attribute needed, live-proven before commit.
+
+*A1–A3 (Mjolnir build 26200, `results/M9.8.jsonl` — PASS on all seven
+criteria, zero deferrals; transcripts `transcripts/M9.8-{a1,a2,a3}.log`).*
+**A1**: the picked folder (`C:\Users\dustin\m98-workspace`) round-trips
+both directions incl. a MID-FLIGHT host edit; nested mkdir+write lands
+host-side; per-run nonce contents (a rerun is never satisfied by stale
+artifacts). **A2**: ro read OK, rw control OK, write refused pre-remount,
+`mount -o remount,rw` SUCCEEDS (rc=0 — no in-guest seccomp on this
+tier), the post-remount write still refuses → `layer=host-vp9fs` (the
+decisive host-side attribution); the host dir byte-unchanged. **A3**:
+chmod 755 round-trips through a SECOND attach of the same host dir and
+execve's; symlinks create/readlink/resolve — and materialize as REAL
+NTFS symlinks host-side, with absolute + root-escaping targets ADMITTED
+(vp9fs's policy, not ours — recorded; contrast the FC p9 ADR-0027
+containment); `git clone` + clean `git status` over a seed carrying a
+100755 file AND a 120000 symlink; npm installs by local path with an
+executing `.bin` symlink; the case probe reads `files=2 content_a=one
+verdict=case-sensitive` under the rung-1 flag. As-built notes: guest
+mount dests must be PRE-BAKED mountpoints (/workspace, /harness,
+/scratch — the entrypoint's raw `mount(2)` never mkdirs; surfaced by the
+pre-commit adversarial review, which also error-chained every probe's
+cwd setup so a failed `cd` can never false-pass a probe off-share).
+Kinds stay 51; no wire/proto/migration/dep change; no version bump (the
+phase closes at 0.21.0 at 9.10).
 
 **byzantion/9.9 — the VHDX rootdisk (droppable with 9.10's VHDX half;
 three commits: pipeline, hcs device, boot).** *What lands where:*
@@ -988,6 +1060,13 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   to tmpfs (workspace share kept — the goal survives) → worst case the
   Windows tier ships workspace-shares-only as a recorded limitation.
   Run at 9.8; probe manually earlier.
+  **RUN on Mjolnir 2026-07-22 — RESOLVED at rung 1 (the 9.8 close):**
+  exec bits, symlinks, git, and npm ALL pass under `LinuxMetadata`
+  alone; ONLY the case probe failed (case-insensitive — NTFS showing
+  through). `CaseSensitive` (0x8) is now ALWAYS set (rw→12 / ro→13,
+  `847ed7b`) and the flag alone flips the probe to case-sensitive with
+  every other arm still green (`results/M9.8.jsonl` PASS on all seven).
+  Rungs 2–3 never fired: `/harness` keeps riding the share on Windows.
 - **S1 — static `Plan9.Shares` at create** is off hcsshim's trodden path
   (they hot-add). Fallback: the narrow `ModifyUvm` helper op (ledger 9).
   **PROBED on Mjolnir 2026-07-21 — RESOLVED, no fallback: `HcsCreateComputeSystem`
@@ -1053,7 +1132,10 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
 - **9.5:** `future/0049` recast (Resolved-for-9p; CH = the measured
   trigger); the tier-aware role-mounts invariant recast per-launch.
 - **9.8:** the Windows-section share lines (Plan9 device, 564 scoped
-  SDDL, host-side RO, the semantics verdict).
+  SDDL, host-side RO, the semantics verdict) — APPLIED at the 9.8 close
+  (as-built: flags carry the rung-1 CaseSensitive, rw→12/ro→13; the
+  fat-initramfs clause gained the 2 GiB floor + the shares-landed
+  recast; the 9.10 rewrite of the VHDX half stands).
 - **9.10:** `future/0037` → Resolved; the Windows-section
   fat-initramfs clause → VHDX + shares rewrite.
 - **9.11 (iff it lands):** the capability-section writable-axis line;

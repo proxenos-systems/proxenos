@@ -256,26 +256,41 @@ change):
 #     digests match assets/macos-guest/Containerfile (bumped in lockstep);
 #     the macOS AVF guest baseline is recorded above.
 #
-#   * Windows HCS guest (initrd.img) — CAPTURED 2026-06-30 on x86_64 Odin
-#     (the Linux build devbox), via assets/windows-guest/build.sh:
-#       256f0b65fb5b4b5e5aa9e1799d5cb350e93d114d1dcb02b087b7a7131c04f4ca
-#     147,702,108 bytes. The M12.6 FAT flagship initramfs: a gzip-cpio (newc)
-#     image of the Debian-trixie-slim rootfs + Node 24 + Bun +
-#     curl/git/ca-certificates + the static x86_64-musl entrypoint + the
-#     /sbin/proxenos-init trampoline. An initramfs is a writable tmpfs root, so the
-#     seeded recipe's harness writes (npm install -g, npm cache, TMPDIR, ~/.claude)
-#     need no separate writable mount; a VHDX rootdisk is the production-hardening
-#     follow-up (docs/future/0037). Supersedes the M12.5a control-only initrd
-#     (7e0f45ac1b927543c63debbd2f777fcb2044c8dcf7bde3c7a9ca6d95a6ce3af3,
-#     30,255,870 bytes, NO Node/Bun; and the pre-selftest M12.4
-#     dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3).
+#   * Windows HCS guest (initrd.img) — RE-CAPTURED 2026-07-22 on x86_64 Odin
+#     at the byzantion/9.8 re-pin (was 256f0b65…, 2026-06-30), via
+#     assets/windows-guest/build.sh:
+#       9992572642a56025c810c41f0d80601cf9b64d67a00311f84479f8d01f3ec6f2
+#     147,743,051 bytes. The SHA moved because the embedded entrypoint moved
+#     since 2026-06-30: the byzantion/9.4 `proxenos.mount9p` guest-mount
+#     branch (the branch the 9.7 vp9fs share tokens target — REQUIRED for the
+#     9.8 A1 mount; the Windows twin of the FC 9.4 rootdisk move below) plus
+#     the byzantion/8.2 MAC-stack arming in the same crate. Still the M12.6
+#     FAT flagship initramfs: a gzip-cpio (newc) image of the
+#     Debian-trixie-slim rootfs + Node 24 + Bun + curl/git/ca-certificates +
+#     the static x86_64-musl entrypoint + the /sbin/proxenos-init trampoline.
+#     An initramfs is a writable tmpfs root (NOTE the RAM floor: it unpacks to
+#     ~0.5 GiB and the rootfs tmpfs caps at RAM/2, so sandboxes need >= 2 GiB
+#     — the 9.8 run-surfaced finding); a VHDX rootdisk is the
+#     production-hardening follow-up (docs/future/0037, byzantion/9.9).
+#     Supersedes 256f0b65… (147,702,108 bytes, 2026-06-30), the M12.5a
+#     control-only initrd (7e0f45ac…, 30,255,870 bytes, NO Node/Bun), and the
+#     pre-selftest M12.4 dcc659cb….
 #
-#   * Windows HCS guest kernel (bzImage) — REBUILT 2026-06-30 on x86_64 Odin for
-#     the fat guest, BYTE-IDENTICAL to the M12.5a build (build-kernel.sh is
-#     deterministic and the fat-initramfs needs NO kernel change), via
-#     assets/windows-guest/build-kernel.sh:
+#   * Windows HCS guest kernel (bzImage) — REBUILT 2026-07-22 on x86_64 Odin
+#     at byzantion/9.8 with the shares+rootdisk config delta (CONFIG_SCSI /
+#     BLK_DEV_SD / HYPERV_STORAGE / EXT4_FS / NET_9P / NET_9P_FD / 9P_FS added
+#     to the --enable list AND the FC-style mandatory-config assertion loop),
+#     and found BYTE-IDENTICAL to the 2026-06-30 build:
 #       e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
-#     13,067,264 bytes. linux-6.6.87, x86_64 defconfig + the hv_sock delta
+#     13,067,264 bytes. All seven were ALREADY =y in the resolved config —
+#     defconfig members (the FC 9.4 NET_9P/9P_FS finding's twin), with
+#     HYPERV_STORAGE `default HYPERV` (on ever since the M12.5a delta enabled
+#     CONFIG_HYPERV) and NET_9P_FD `default NET_9P` — so the 9.8 change is
+#     assertion-only: it guards against a future defconfig silently dropping
+#     shares (9.7/9.8) or VHDX-rootdisk (9.9) support; ONE kernel serves both
+#     arcs. (Recast of the S2-era premise: the kernel was NEVER the shares
+#     blocker — the pre-9.8 initrd's entrypoint, which predated the mount9p
+#     branch, was.) linux-6.6.87, x86_64 defconfig + the hv_sock delta
 #     (CONFIG_HYPERV / HYPERV_VSOCKETS / SERIAL_8250(_CONSOLE) / BLK_DEV_INITRD
 #     + RD_GZIP / DEVTMPFS(_MOUNT)) — reproducing ADR 0013's Stage-B kernel so
 #     the Windows tier is self-contained (its own kernel, NOT the host's WSL2
@@ -285,22 +300,23 @@ change):
 #     build.rs consumes it through PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the
 #     Linux kernel + initramfs are unbuildable on a Windows host).
 #
-#   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — CAPTURED
-#     2026-06-30 on x86_64 Odin via assets/windows-guest/build.sh:
-#       e0db63ff3db8d6230ce997eda322282a248dcf67ed3501c741ccc6efa6c7bb65
-#     158,733,454 bytes. The bzImage + the FAT initrd.img above packed together
-#     (zstd -19) — the artifact windows_guest_image.rs embeds + unpacks (the M12.6
-#     fat flagship guest). Supersedes the M12.5a control-only archive
-#     (167c4387ee72906bb76ca203635c1dd8eae639ddf58b6b1cf60780dd8391a4a8,
-#     42,730,184 bytes), which was DAEMON-PROVEN 2026-06-29 on Mjolnir for the
-#     control-only create -> exec -> destroy + both per-UVM data-planes
-#     (windows_daemon_e2e::windows_daemon_create_exec_destroy_with_dataplanes —
-#     egress CONNECT denied + network.connection_denied audited, inference
-#     GET /v1/models -> 200; plus the in-process registry round-trip
-#     native_windows_vm::vm_registry_create_exec_destroy_round_trip). The fat
-#     guest's M12.6a recipe-launch proof on Mjolnir (npm install -g
-#     @anthropic-ai/claude-code + claude --version in a real HCS UVM) is PENDING.
-#     Doc baselines only (the runtime net is the .hash sentinel).
+#   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — RE-CAPTURED
+#     2026-07-22 on x86_64 Odin via assets/windows-guest/build.sh at the
+#     byzantion/9.8 re-pin (was e0db63ff…, 158,733,454 bytes, 2026-06-30):
+#       896ce18c5eca748d7d769fd3472dec8ac3234ea96137846eed451947dc68f08f
+#     158,775,437 bytes. bzImage (byte-identical, above) + the re-captured
+#     mount9p-capable initrd.img packed together (zstd -19) — the artifact
+#     windows_guest_image.rs embeds + unpacks. LIVE-PROVEN on Mjolnir
+#     2026-07-22 (results/M9.8.jsonl PASS on all seven criteria, bare-backend):
+#     A1 a real picked folder round-trips through a vp9fs Plan9 share both
+#     directions incl. a MID-FLIGHT host edit; A2 host-side RO survives a
+#     guest `mount -o remount,rw` retry (layer=host-vp9fs); A3 the decisive
+#     semantics matrix — exec bits, symlinks, git, npm .bin symlinks, and the
+#     case probe (fired the S3 rung-1 CaseSensitive flag; share flags now
+#     12/13). Supersedes the M12.5a control-only archive (167c4387…,
+#     42,730,184 bytes; its DAEMON-PROVEN 2026-06-29 detail now in git
+#     history). The fat guest's recipe-launch flagship proof rides the 9.10
+#     close. Doc baselines only (the runtime net is the .hash sentinel).
 #
 #   * Firecracker guest kernel (vmlinux) — CAPTURED 2026-07-17 on x86_64 Odin
 #     via assets/firecracker-guest/build-kernel.sh; UNCHANGED at byzantion/9.4:
