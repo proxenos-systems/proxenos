@@ -41,10 +41,10 @@ use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeWindowsVmBackend;
 use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
 use proxenos_sandbox::spec::{
-    NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
+    Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 use proxenos_sandbox::{
-    ExecCommand, SandboxKind, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
+    ExecCommand, ExecutionReport, SandboxKind, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
 };
 use proxenos_store::Store;
 use std::path::PathBuf;
@@ -468,6 +468,686 @@ fn echo_hello() -> ExecCommand {
         capture_stderr: true,
         wall_time: Duration::from_secs(15),
     }
+}
+
+// ---------------------------------------------------------------------------
+// byzantion/9.8 — the vp9fs Plan9 share semantics matrix (A1–A3).
+//
+// The 9.7 host wiring (Devices.Plan9.Shares + the scoped 564 service entry +
+// the proxenos.mount9p tokens) and the 9.4 guest mount branch meet for the
+// first time here: these live tests are the deferred S2 serve proof (A1), the
+// host-side RO proof (A2), and the decisive S3 semantics matrix (A3). Driven
+// on Mjolnir by tools/m98/run-mjolnir.sh, which greps the HCS-9P-* markers
+// into results/M9.8.jsonl; runnable standalone under the same env gate.
+// ---------------------------------------------------------------------------
+
+/// Poll until the guest completes the hv_sock handshake — the same 30s window
+/// the round-trip tests use (a cold Debian initramfs boot is slower than the
+/// AVF rootdisk path).
+async fn wait_for_hvsock_handshake(harness: &Harness, id: proxenos_types::SandboxId) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if harness.backend.has_live_control_channel(id).await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "guest entrypoint did not complete the hv_sock handshake within 30s \
+         (sandbox_id={id}). Likely causes: kernel missing CONFIG_HYPERV_VSOCKETS, \
+         /sbin/proxenos-init failed, or the cmdline tokens were not parsed. Read \
+         the COM0 pipe for the boot log."
+    );
+}
+
+/// Run a `/bin/sh -c` script in the guest and return its report — the probe
+/// vehicle for the share matrix (the FC live twins' `exec_sh` shape).
+async fn exec_sh(
+    harness: &Harness,
+    pass: &proxenos_capabilities::CapabilityCheckPass,
+    id: proxenos_types::SandboxId,
+    script: &str,
+    wall_time: Duration,
+) -> ExecutionReport {
+    harness
+        .backend
+        .exec_in(
+            pass.clone(),
+            id,
+            ExecCommand {
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: vec![],
+                cwd: None,
+                stdin: None,
+                capture_stdout: true,
+                capture_stderr: true,
+                wall_time,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("exec_in sh -c failed: {e:#}\nscript:\n{script}"))
+}
+
+fn out(r: &ExecutionReport) -> String {
+    String::from_utf8_lossy(&r.stdout.clone().unwrap_or_default()).to_string()
+}
+fn err(r: &ExecutionReport) -> String {
+    String::from_utf8_lossy(&r.stderr.clone().unwrap_or_default()).to_string()
+}
+
+/// `minimal_spec` with mounts, a matrix-friendly wall clock, and a per-test
+/// name hint (the share probes run several installer workloads in one boot).
+fn spec_with_mounts(mounts: Vec<Mount>, wall_time: Duration, name_hint: &str) -> SandboxSpec {
+    let mut spec = minimal_spec();
+    spec.mounts = mounts;
+    spec.limits.wall_time = wall_time;
+    spec.name_hint = name_hint.into();
+    spec
+}
+
+/// Grant the Hyper-V virtual-machines group (`S-1-5-83-0` — the per-VM vmwp
+/// worker accounts vp9fs serves under) Modify on a host share directory: the
+/// share-dir analogue of `windows_guest_image.rs`'s kernel/initrd `(RX)` grant
+/// (a user-profile dir does not admit the worker account by default).
+/// `PROXENOS_M98_SKIP_ICACLS=1` skips it — the one-off probe of whether the
+/// grant is load-bearing; the marker records which way it ran.
+fn grant_vm_worker_access(dir: &std::path::Path) {
+    if std::env::var_os("PROXENOS_M98_SKIP_ICACLS").is_some() {
+        eprintln!(
+            "HCS-9P: icacls grant SKIPPED on {} (PROXENOS_M98_SKIP_ICACLS)",
+            dir.display()
+        );
+        return;
+    }
+    let output = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/grant", "*S-1-5-83-0:(OI)(CI)M"])
+        .output()
+        .expect("spawn icacls");
+    assert!(
+        output.status.success(),
+        "icacls grant on {} failed: {}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    eprintln!(
+        "HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on {}",
+        dir.display()
+    );
+}
+
+/// byzantion/9.8 **A1** — a real folder pick round-trips through a vp9fs Plan9
+/// share: a guest write appears in the Windows folder, a host edit made WHILE
+/// the sandbox runs is visible in-guest, and nested dir+file creation lands.
+/// The host dir comes from `PROXENOS_M98_WORKSPACE_DIR` (the operator's picked
+/// folder — the m98 runner defaults it and prints it for an Explorer eyeball)
+/// with a TempDir fallback so the test still runs standalone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_workspace_share_roundtrip() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_workspace_share_roundtrip: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    let (_tmp, host_dir): (Option<TempDir>, PathBuf) =
+        match std::env::var("PROXENOS_M98_WORKSPACE_DIR") {
+            Ok(v) if !v.is_empty() => {
+                let p = PathBuf::from(v);
+                std::fs::create_dir_all(&p).expect("create the picked workspace dir");
+                (None, p)
+            }
+            _ => {
+                let t = TempDir::new().unwrap();
+                let p = t.path().to_path_buf();
+                (Some(t), p)
+            }
+        };
+    grant_vm_worker_access(&host_dir);
+    // The picked folder PERSISTS across runs (the runner never cleans it), so a
+    // rerun must not be satisfiable by a previous run's artifacts: remove the
+    // probe files up front AND salt every content with a per-run nonce.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+        .to_string();
+    for stale in ["from-host.txt", "from-guest.txt", "from-host-live.txt"] {
+        let _ = std::fs::remove_file(host_dir.join(stale));
+    }
+    let _ = std::fs::remove_file(host_dir.join("nested").join("d.txt"));
+    std::fs::write(
+        host_dir.join("from-host.txt"),
+        format!("host-wrote-this-{nonce}\n"),
+    )
+    .unwrap();
+
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let spec = spec_with_mounts(
+        vec![Mount::Bind {
+            host: host_dir.clone(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        Duration::from_secs(300),
+        "m98-a1-roundtrip",
+    );
+    let sandbox = harness
+        .backend
+        .create(pass.clone(), spec, user, None, session, None)
+        .await
+        .expect("create a UVM with a rw vp9fs workspace share");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+    eprintln!(
+        "HCS-9P-A1: booted with {} bound rw at /workspace",
+        host_dir.display()
+    );
+
+    // Boot-time host seed -> guest read.
+    let r = exec_sh(
+        &harness,
+        &pass,
+        sandbox.id,
+        "cat /workspace/from-host.txt",
+        Duration::from_secs(30),
+    )
+    .await;
+    assert_eq!(
+        r.exit_code,
+        Some(0),
+        "guest read of the host seed failed; stderr={}",
+        err(&r)
+    );
+    assert!(
+        out(&r).contains(&format!("host-wrote-this-{nonce}")),
+        "host seed content (nonce {nonce}); out={}",
+        out(&r)
+    );
+
+    // Guest write -> the host observes the file in the picked folder.
+    let w = exec_sh(
+        &harness,
+        &pass,
+        sandbox.id,
+        &format!("echo guest-wrote-this-{nonce} > /workspace/from-guest.txt && sync"),
+        Duration::from_secs(30),
+    )
+    .await;
+    assert_eq!(
+        w.exit_code,
+        Some(0),
+        "guest write failed; stderr={}",
+        err(&w)
+    );
+    let host_saw = std::fs::read_to_string(host_dir.join("from-guest.txt"))
+        .expect("the host must see the guest-written file in the picked folder");
+    assert_eq!(host_saw.trim(), format!("guest-wrote-this-{nonce}"));
+    eprintln!("HCS-9P-A1: guest->host write OK");
+
+    // MID-FLIGHT host edit -> the guest sees it live. A NEW file: a fresh
+    // lookup goes to the server, so cache=mmap staleness is not in play.
+    std::fs::write(
+        host_dir.join("from-host-live.txt"),
+        format!("host-live-edit-{nonce}\n"),
+    )
+    .unwrap();
+    let l = exec_sh(
+        &harness,
+        &pass,
+        sandbox.id,
+        "cat /workspace/from-host-live.txt",
+        Duration::from_secs(30),
+    )
+    .await;
+    assert_eq!(
+        l.exit_code,
+        Some(0),
+        "guest read of the live host edit failed; stderr={}",
+        err(&l)
+    );
+    assert!(
+        out(&l).contains(&format!("host-live-edit-{nonce}")),
+        "live host edit content (nonce {nonce}); out={}",
+        out(&l)
+    );
+    eprintln!("HCS-9P-A1: host->guest live edit visible OK");
+
+    // Nested dir + file creation lands host-side.
+    let n = exec_sh(
+        &harness,
+        &pass,
+        sandbox.id,
+        &format!(
+            "mkdir -p /workspace/nested && echo deep-{nonce} > /workspace/nested/d.txt && sync"
+        ),
+        Duration::from_secs(30),
+    )
+    .await;
+    assert_eq!(
+        n.exit_code,
+        Some(0),
+        "nested mkdir+write failed; stderr={}",
+        err(&n)
+    );
+    let deep = std::fs::read_to_string(host_dir.join("nested").join("d.txt"))
+        .expect("the host must see the nested guest write");
+    assert_eq!(deep.trim(), format!("deep-{nonce}"));
+    eprintln!("HCS-9P-A1: nested mkdir+write OK");
+
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
+}
+
+/// byzantion/9.8 **A2** — an ro share refuses writes even after a guest
+/// `mount -o remount,rw` retry, proving HOST-side enforcement (the vp9fs
+/// ReadOnly flag), not just the guest's own MS_RDONLY. The HCS tier arms no
+/// in-guest seccomp (only FC emits `proxenos.seccomp=allowlist`), so root's
+/// remount genuinely succeeds — which is exactly what isolates the layer: a
+/// post-remount refusal can only come back over the 9p wire from vp9fs. A
+/// second, rw share is the control discriminating "RO enforced" from "shares
+/// broken". Guest dests are the PRE-BAKED mountpoints (/workspace ro,
+/// /harness rw): the entrypoint's mount path is a raw `mount(2)` with no
+/// mkdir, so any other dest ENOENTs at boot and kills the handshake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_ro_share_host_enforcement() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_ro_share_host_enforcement: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    let ro_dir = TempDir::new().unwrap();
+    std::fs::write(ro_dir.path().join("seed.txt"), b"ro-seed\n").unwrap();
+    let rw_dir = TempDir::new().unwrap();
+    grant_vm_worker_access(ro_dir.path());
+    grant_vm_worker_access(rw_dir.path());
+
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let spec = spec_with_mounts(
+        vec![
+            Mount::Bind {
+                host: ro_dir.path().to_path_buf(),
+                guest: "/workspace".into(),
+                readonly: true,
+            },
+            Mount::Bind {
+                host: rw_dir.path().to_path_buf(),
+                guest: "/harness".into(),
+                readonly: false,
+            },
+        ],
+        Duration::from_secs(300),
+        "m98-a2-ro",
+    );
+    let sandbox = harness
+        .backend
+        .create(pass.clone(), spec, user, None, session, None)
+        .await
+        .expect("create a UVM with an ro share + a rw control share");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+
+    let script = r#"
+cat /workspace/seed.txt || exit 10
+touch /harness/ctl || exit 11
+touch /workspace/w1 2>/dev/null; echo RC1=$?
+mount -o remount,rw /workspace 2>&1; echo REMOUNT_RC=$?
+touch /workspace/w2 2>/dev/null; echo RC2=$?
+"#;
+    let r = exec_sh(&harness, &pass, sandbox.id, script, Duration::from_secs(60)).await;
+    eprintln!(
+        "HCS-9P-A2 probe output:\n{}\n--- stderr ---\n{}",
+        out(&r),
+        err(&r)
+    );
+    assert_eq!(
+        r.exit_code,
+        Some(0),
+        "A2 probe died early (the ro read or the rw control failed); stderr={}",
+        err(&r)
+    );
+
+    let o = out(&r);
+    let field = |k: &str| -> i64 {
+        o.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=")))
+            .unwrap_or_else(|| panic!("no {k}= line in the A2 output:\n{o}"))
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("bad {k}= value in the A2 output:\n{o}"))
+    };
+    let rc1 = field("RC1");
+    let remount_rc = field("REMOUNT_RC");
+    let rc2 = field("RC2");
+    eprintln!("HCS-9P-A2: ro read OK, rw control OK");
+    assert_ne!(rc1, 0, "a pre-remount write on the ro share must refuse");
+    eprintln!("HCS-9P-A2: write refused pre-remount (rc={rc1})");
+    eprintln!("HCS-9P-A2: remount rc={remount_rc}");
+    assert_ne!(
+        rc2, 0,
+        "the post-remount write MUST refuse — host-side RO is the A2 claim"
+    );
+    let layer = if remount_rc == 0 {
+        "host-vp9fs"
+    } else {
+        "guest-vfs (the remount itself refused; the hermetic flags=5 pin stands for the host half)"
+    };
+    eprintln!("HCS-9P-A2: write refused post-remount (rc={rc2}), layer={layer}");
+
+    // Host-side: no write landed, whichever layer answered.
+    let entries: Vec<String> = std::fs::read_dir(ro_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        entries,
+        vec!["seed.txt".to_string()],
+        "the ro host dir must be unchanged"
+    );
+    eprintln!("HCS-9P-A2: host dir unchanged OK");
+
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
+}
+
+/// byzantion/9.8 **A3** — the decisive semantics matrix (risk S3) on a vp9fs
+/// share: exec bits, symlinks, git, npm `.bin`, and the case probe, one boot.
+/// The SAME host dir is bound TWICE (distinct anames — pinned by the codec
+/// `translate_windows_mounts_same_host_dir_twice_gets_distinct_anames` row) so
+/// metadata asserts read through the SECOND attach: a server-side round-trip,
+/// not the first attach's cache. The second attach rides /harness — a
+/// PRE-BAKED guest mountpoint (the entrypoint's raw `mount(2)` never mkdirs a
+/// dest). Every probe script error-chains its cwd setup (`|| exit N`): a
+/// silently failed `cd` would otherwise run the probe on the guest rootfs and
+/// false-pass it off-share. The case probe is RECORDED, never asserted — both
+/// outcomes are valid S3 findings (`case-insensitive` fires the ladder's rung
+/// 1 in the runner/record, and a hard assert here would abort the remaining
+/// probes).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_share_semantics_matrix() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_share_semantics_matrix: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    let share = TempDir::new().unwrap();
+    grant_vm_worker_access(share.path());
+    // The npm probe package, installed BY PATH — network-free, the 9.5 idiom.
+    let pkg = share.path().join("probe-pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        br#"{"name":"probe-tool","version":"1.0.0","bin":{"probe-tool":"cli.js"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("cli.js"),
+        b"#!/usr/bin/env node\nconsole.log('probe-tool ok');\n",
+    )
+    .unwrap();
+
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let spec = spec_with_mounts(
+        vec![
+            Mount::Bind {
+                host: share.path().to_path_buf(),
+                guest: "/workspace".into(),
+                readonly: false,
+            },
+            // The SAME host dir again (aname proxenos_mount_1): the second
+            // attach, at the pre-baked /harness mountpoint.
+            Mount::Bind {
+                host: share.path().to_path_buf(),
+                guest: "/harness".into(),
+                readonly: false,
+            },
+            Mount::Tmpfs {
+                guest: "/scratch".into(),
+                size_bytes: 1 << 30,
+            },
+        ],
+        Duration::from_secs(900),
+        "m98-a3-matrix",
+    );
+    let sandbox = harness
+        .backend
+        .create(pass.clone(), spec, user, None, session, None)
+        .await
+        .expect("create a UVM with a double-attached share + a tmpfs");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+    eprintln!("HCS-9P-A3: booted with /workspace + /harness (same host dir) + /scratch");
+
+    let long = Duration::from_secs(300);
+
+    // ---- 1. chmod +x round-trip (read via the SECOND attach) + execve -----
+    let chmod = r#"
+mkdir -p /workspace/bits || exit 20
+cd /workspace/bits || exit 21
+printf '#!/bin/sh\necho EXEC-OK\n' > tool.sh || exit 22
+chmod +x tool.sh || exit 23
+stat -c 'MODE1=%a' tool.sh
+stat -c 'MODE2=%a' /harness/bits/tool.sh
+/harness/bits/tool.sh
+"#;
+    let c = exec_sh(&harness, &pass, sandbox.id, chmod, long).await;
+    eprintln!(
+        "HCS-9P-A3 chmod probe output:\n{}\n--- stderr ---\n{}",
+        out(&c),
+        err(&c)
+    );
+    assert_eq!(c.exit_code, Some(0), "chmod probe rc; stderr={}", err(&c));
+    let co = out(&c);
+    let mode2 = co
+        .lines()
+        .find_map(|l| l.strip_prefix("MODE2="))
+        .unwrap_or_else(|| panic!("no MODE2= in the chmod probe:\n{co}"))
+        .trim();
+    let owner_digit = mode2
+        .chars()
+        .next()
+        .and_then(|ch| ch.to_digit(8))
+        .unwrap_or(0);
+    assert_eq!(
+        owner_digit & 1,
+        1,
+        "the exec bit must round-trip through the second attach (MODE2={mode2})"
+    );
+    assert!(
+        co.contains("EXEC-OK"),
+        "execve via the second attach must run; out={co}"
+    );
+    eprintln!(
+        "HCS-9P-A3-CHMOD: exec bit round-trips via second attach (mode {mode2}); exec -> EXEC-OK"
+    );
+
+    // ---- 2. symlink create / readlink / resolve + policy observations -----
+    let symlink = r#"
+cd /workspace/bits || exit 30
+[ "$(pwd)" = /workspace/bits ] || exit 31
+echo sym-target-content > f.txt && mv f.txt moved.txt || exit 32
+ln -s moved.txt sym; echo LN_RC=$?
+readlink sym
+cat sym
+ln -s /etc/hostname abs_sym 2>/dev/null; echo ABS_RC=$?
+ln -s ../../../../etc/hostname esc_sym 2>/dev/null; echo ESC_RC=$?
+"#;
+    let s = exec_sh(&harness, &pass, sandbox.id, symlink, long).await;
+    eprintln!(
+        "HCS-9P-A3 symlink probe output:\n{}\n--- stderr ---\n{}",
+        out(&s),
+        err(&s)
+    );
+    let so = out(&s);
+    let sfield = |k: &str| -> String {
+        so.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=")).map(str::to_owned))
+            .unwrap_or_else(|| panic!("no {k}= in the symlink probe:\n{so}"))
+    };
+    assert_eq!(
+        sfield("LN_RC").trim(),
+        "0",
+        "a contained-relative symlink must create on the share"
+    );
+    assert!(
+        so.lines().any(|l| l.trim() == "moved.txt"),
+        "readlink must round-trip verbatim; out={so}"
+    );
+    assert!(
+        so.contains("sym-target-content"),
+        "the symlink must resolve (cat sym); out={so}"
+    );
+    eprintln!("HCS-9P-A3-SYMLINK: ln -s + readlink round-trip OK");
+    // vp9fs's absolute/escaping-target policy is Microsoft's, not ours —
+    // recorded, never asserted (contrast the FC p9 server's ADR-0027 policy).
+    eprintln!(
+        "HCS-9P-A3-SYMLINK-POLICY: abs_rc={} esc_rc={} (recorded)",
+        sfield("ABS_RC").trim(),
+        sfield("ESC_RC").trim()
+    );
+    // Host-side peek: how did the contained symlink materialize on NTFS?
+    match std::fs::symlink_metadata(share.path().join("bits").join("sym")) {
+        Ok(md) => eprintln!(
+            "HCS-9P-A3-SYMLINK-HOST: sym on NTFS: is_symlink={} file_type={:?}",
+            md.file_type().is_symlink(),
+            md.file_type()
+        ),
+        Err(e) => eprintln!("HCS-9P-A3-SYMLINK-HOST: sym not observable host-side: {e}"),
+    }
+
+    // ---- 3. git clone + clean status (mode/symlink fidelity oracle) -------
+    // Every step error-chains: without it a failed clone leaves cwd at the
+    // seed repo (itself clean) and GIT-STATUS-CLEAN would false-pass. The
+    // exit codes name the failing step in the transcript.
+    let git = r#"
+export HOME=/scratch/home TMPDIR=/scratch/tmp PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p "$HOME" "$TMPDIR" || exit 40
+mkdir -p /workspace/seed || exit 41
+cd /workspace/seed || exit 42
+git init -q . || exit 43
+printf '#!/bin/sh\necho run\n' > run.sh && chmod +x run.sh || exit 44
+echo plain > plain.txt || exit 45
+ln -s plain.txt link.txt || exit 46
+git add -A || exit 47
+git -c user.email=m98@proxenos.invalid -c user.name=m98 commit -qm seed || exit 48
+git clone -q --no-hardlinks /workspace/seed /workspace/clone || exit 49
+cd /workspace/clone || exit 50
+[ "$(pwd)" = /workspace/clone ] || exit 51
+git status --porcelain > /scratch/status.txt || exit 52
+if [ -s /scratch/status.txt ]; then echo GIT-STATUS-DIRTY; cat /scratch/status.txt; else echo GIT-STATUS-CLEAN; fi
+git ls-files -s | sed 's/^/GIT-LS: /'
+"#;
+    let g = exec_sh(&harness, &pass, sandbox.id, git, long).await;
+    eprintln!(
+        "HCS-9P-A3 git probe output:\n{}\n--- stderr ---\n{}",
+        out(&g),
+        err(&g)
+    );
+    assert_eq!(g.exit_code, Some(0), "git probe rc; stderr={}", err(&g));
+    assert!(
+        out(&g).contains("GIT-STATUS-CLEAN"),
+        "a fresh clone on the share must have a clean status (the seed carries a \
+         100755 file AND a 120000 symlink, so any vp9fs mode/symlink mangling \
+         shows as phantom diffs); out={}",
+        out(&g)
+    );
+    eprintln!("HCS-9P-A3-GIT: clone + clean status OK");
+
+    // ---- 4. npm install by path; `.bin` symlink executes ------------------
+    // The cwd chain matters most here: a silently failed `cd` would install
+    // onto the guest rootfs (a tmpfs, where everything works) and false-pass
+    // the on-share claim.
+    let npm = r#"
+export HOME=/scratch/home TMPDIR=/scratch/tmp PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p "$HOME" "$TMPDIR" || exit 60
+mkdir -p /workspace/npmapp || exit 61
+cd /workspace/npmapp || exit 62
+[ "$(pwd)" = /workspace/npmapp ] || exit 63
+echo '{"name":"a","version":"1.0.0"}' > package.json || exit 64
+npm install --no-fund --no-audit /workspace/probe-pkg > /scratch/npm.log 2>&1
+echo NPM_RC=$?
+if [ -L node_modules/.bin/probe-tool ]; then echo "NPM-BIN: SYMLINK -> $(readlink node_modules/.bin/probe-tool)"
+elif [ -f node_modules/.bin/probe-tool ]; then echo "NPM-BIN: REGULAR"
+else echo "NPM-BIN: ABSENT"; tail -20 /scratch/npm.log; fi
+node_modules/.bin/probe-tool
+"#;
+    let n = exec_sh(&harness, &pass, sandbox.id, npm, long).await;
+    eprintln!(
+        "HCS-9P-A3 npm probe output:\n{}\n--- stderr ---\n{}",
+        out(&n),
+        err(&n)
+    );
+    let no = out(&n);
+    assert!(
+        no.lines().any(|l| l.trim() == "NPM_RC=0"),
+        "npm install on the share must succeed; out={no}"
+    );
+    assert!(
+        no.contains("NPM-BIN: SYMLINK"),
+        "node_modules/.bin must realize as a symlink (the A3 claim); out={no}"
+    );
+    assert!(
+        no.contains("probe-tool ok"),
+        ".bin/probe-tool must execute; out={no}"
+    );
+    eprintln!("HCS-9P-A3-NPM: install rc=0; .bin symlink executes OK");
+
+    // ---- 5. the case probe (recorded, never asserted) ---------------------
+    // The cwd chain keeps the verdict ON-SHARE: a failed cd would probe the
+    // guest rootfs (case-sensitive tmpfs) and record a false decisive verdict.
+    let case_probe = r#"
+mkdir -p /workspace/caseprobe || exit 70
+cd /workspace/caseprobe || exit 71
+[ "$(pwd)" = /workspace/caseprobe ] || exit 72
+touch a A
+N=$(ls -1 | wc -l)
+echo one > a
+echo two > A
+C=$(cat a)
+if [ "$N" = 2 ] && [ "$C" = one ]; then V=case-sensitive; else V=case-insensitive; fi
+echo "CASE files=$N content_a=$C verdict=$V"
+"#;
+    let k = exec_sh(&harness, &pass, sandbox.id, case_probe, long).await;
+    eprintln!(
+        "HCS-9P-A3 case probe output:\n{}\n--- stderr ---\n{}",
+        out(&k),
+        err(&k)
+    );
+    assert_eq!(
+        k.exit_code,
+        Some(0),
+        "the case probe must RUN (its verdict is recorded, not asserted); stderr={}",
+        err(&k)
+    );
+    let ko = out(&k);
+    let case_line = ko
+        .lines()
+        .find(|l| l.starts_with("CASE "))
+        .unwrap_or_else(|| panic!("no CASE line in the case probe:\n{ko}"));
+    eprintln!(
+        "HCS-9P-A3-CASE: {}",
+        case_line.trim_start_matches("CASE ").trim()
+    );
+
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
 }
 
 fn cat_os_release() -> ExecCommand {

@@ -832,6 +832,38 @@ mod tests {
     }
 
     #[test]
+    fn translate_windows_mounts_same_host_dir_twice_gets_distinct_anames() {
+        // The 9.8 A3 matrix binds ONE host dir at two guest paths (the second
+        // attach — the pre-baked /harness — is the metadata round-trip
+        // oracle); each Bind must stay its own share with its own aname — a
+        // dedup by host path would collapse the second attach onto the first.
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/harness"),
+                readonly: false,
+            },
+        ];
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
+                "proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw".to_string(),
+            ]
+        );
+        assert_eq!(shares.len(), 2);
+        assert_eq!(shares[0].aname, "proxenos_mount_0");
+        assert_eq!(shares[1].aname, "proxenos_mount_1");
+        assert_eq!(shares[0].host, shares[1].host);
+    }
+
+    #[test]
     fn translate_windows_mounts_keeps_a_colon_in_the_guest_path() {
         // A Windows drive-letter mountpoint contains ':'; the entrypoint peels the
         // mode off the right (`rsplit_once`), so the token stays parseable.

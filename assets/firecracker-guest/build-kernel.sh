@@ -117,6 +117,7 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
             --enable CONFIG_SECURITY_LANDLOCK \
             --enable CONFIG_MEMCG \
             --enable CONFIG_NET_9P \
+            --enable CONFIG_NET_9P_FD \
             --enable CONFIG_9P_FS
         make olddefconfig
         # Fail loudly if a load-bearing option did not survive dependency
@@ -125,11 +126,15 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         # tier: no virtio => no disk/host; no SECCOMP_FILTER/LANDLOCK => the
         # in-guest MAC stack is a no-op (a security regression a naive boot test
         # would not catch); no MEMCG => the 8.4 VM-OOM read has no memory.events;
-        # no NET_9P/9P_FS => a writable host Bind (byzantion/9.4) cannot mount
-        # (`trans=fd` is 9pnet core, so no separate transport symbol is needed).
+        # no NET_9P/NET_9P_FD/9P_FS => a writable host Bind (byzantion/9.4)
+        # cannot mount. (NET_9P_FD added at byzantion/9.8: linux >= 5.17 split
+        # the trans=fd transport out of 9pnet core into its own symbol --
+        # default NET_9P, so the built vmlinux already carried it =y (the
+        # recorded `strings vmlinux` 9pnet_fd finding); pin the symbol the
+        # mount branch depends on, not its default.)
         for opt in CONFIG_VIRTIO_MMIO CONFIG_VIRTIO_BLK CONFIG_VIRTIO_VSOCKETS \
                    CONFIG_SECCOMP_FILTER CONFIG_SECURITY_LANDLOCK CONFIG_MEMCG \
-                   CONFIG_NET_9P CONFIG_9P_FS; do
+                   CONFIG_NET_9P CONFIG_NET_9P_FD CONFIG_9P_FS; do
             if ! grep -q "^${opt}=y" .config; then
                 echo "FATAL: ${opt} did not enable (dependency off, or dropped by olddefconfig)" >&2
                 exit 1
