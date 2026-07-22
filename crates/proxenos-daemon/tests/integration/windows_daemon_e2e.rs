@@ -403,19 +403,12 @@ async fn run_recipe_launch() -> Result<()> {
     eprintln!("windows_daemon_e2e: launching seeded recipe claude-code ({recipe_id})");
 
     // ---- Launch: provisions a UVM, pre-issues caps, runs the npm-install setup
-    // over the CONNECT egress. The host mount dirs are throwaway tempdirs — the
-    // brokered flagship needs no real project, and M12.6a proves the launch +
-    // in-guest Claude Code, not a worktree bind (host shares are future/0037).
+    // over the CONNECT egress. WORKSPACE-ONLY (byzantion/9.10): /workspace binds
+    // a throwaway tempdir (a vp9fs share on this tier); /harness is guest tmpfs
+    // scratch. This proves the launch + in-guest Claude Code (M12.6a).
     let workspace = TempDir::new().context("workspace tempdir")?;
-    let harness = TempDir::new().context("harness tempdir")?;
-    let launched = send_launch_recipe(
-        &mut conn,
-        &recipe_cap,
-        &recipe_id,
-        workspace.path(),
-        harness.path(),
-    )
-    .await?;
+    let launched =
+        send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
     assert!(
         !launched.sandbox_id.is_empty(),
         "launch returned no sandbox id"
@@ -526,16 +519,12 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
     // ---- Launch the seeded `claude-code` recipe UNEDITED --------------------
     let recipe_id = send_list_recipes_find(&mut conn, &recipe_cap, "claude-code").await?;
     eprintln!("windows_daemon_e2e: launching seeded recipe claude-code ({recipe_id})");
+    // WORKSPACE-ONLY: /workspace is a vp9fs share of this host dir (the guest's
+    // Claude Code edit lands here, observed host-side below); /harness stays
+    // guest tmpfs (see `launch_realization`). Mirrors the FC 9.6 flagship shape.
     let workspace = TempDir::new().context("workspace tempdir")?;
-    let harness = TempDir::new().context("harness tempdir")?;
-    let launched = send_launch_recipe(
-        &mut conn,
-        &recipe_cap,
-        &recipe_id,
-        workspace.path(),
-        harness.path(),
-    )
-    .await?;
+    let launched =
+        send_launch_recipe(&mut conn, &recipe_cap, &recipe_id, workspace.path()).await?;
     assert!(
         !launched.sandbox_id.is_empty(),
         "launch returned no sandbox id"
@@ -600,32 +589,41 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
         "windows_daemon_e2e: broker env translated in-guest -> ANTHROPIC_BASE_URL=http://127.0.0.1:52002"
     );
 
-    // ---- The flagship `claude -p` round-trip (brokered over HvSocket 52002) --
-    // claude writes its answer to stdout (asserted non-empty + exit 0, matching the
-    // UDS driver) and its `--debug` stream to stderr (captured into the transcript).
-    // NOTE: the LM Studio model must be loaded with enough context for Claude Code's
-    // ~20k-token system prompt + tools — LM Studio's default 8k context 500s every
-    // request ("n_keep >= n_ctx"), which claude retries then fails. 300s wall.
-    let claude_script = "claude --debug -p 'Reply with exactly the single word: proxenos' \
-         --output-format text >/harness/claude-stdout.txt 2>/harness/claude-stderr.txt; rc=$?; \
-         cat /harness/claude-stdout.txt; \
-         { echo \"claude_exit=$rc\"; echo '--- stderr tail ---'; tail -30 /harness/claude-stderr.txt; \
-           echo '--- debug tail ---'; \
-           tail -40 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" 2>/dev/null; } >&2; \
-         exit $rc";
+    // ---- The flagship: Claude Code EDITS the vp9fs /workspace share ----------
+    // The marker file the model must write into the shared workspace, verified
+    // host-side after the run through the vp9fs backing dir.
+    const EDIT_FILE: &str = "flagship.txt";
+    const EDIT_MARKER: &str = "PROXENOS-VHDX-FLAGSHIP-OK";
+    // Model-driven (the spec proof, byzantion/9.10): the brokered `claude -p`
+    // goes over HvSocket 52002 AND writes the workspace share. `--permission-mode
+    // acceptEdits` auto-accepts file edits headlessly — `--dangerously-skip-
+    // permissions` is REFUSED as root ("cannot be used with root/sudo
+    // privileges") and the HCS guest runs as root. The `--debug` stream rides the
+    // transcript; `sync` flushes the vp9fs write before the host reads the
+    // backing dir. NOTE: the LM Studio model must be loaded with enough context
+    // for Claude Code's ~20k-token system prompt + tools — LM Studio's default 8k
+    // context 500s every request ("n_keep >= n_ctx"). 300s wall.
+    let edit_script = format!(
+        "cd /workspace && claude --debug --permission-mode acceptEdits \
+         -p 'Create a file at /workspace/{EDIT_FILE} whose entire contents are exactly \
+         the single line {EDIT_MARKER} and nothing else. Use your file-writing tool.' \
+         --output-format text 2>/harness/claude-stderr.txt; rc=$?; sync; \
+         tail -30 /harness/claude-stderr.txt >&2; \
+         tail -40 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" 2>/dev/null >&2; \
+         exit $rc"
+    );
     let claude = match sandbox_exec_sh(
         &mut conn,
         &sandbox_id,
-        claude_script,
+        &edit_script,
         300_000,
         &launched.exec_capability_id,
     )
     .await?
     {
         ExecOutcome::Report(r) => r,
-        ExecOutcome::Err(e) => bail!("claude -p exec error: {e:?}"),
+        ExecOutcome::Err(e) => bail!("claude -p (workspace edit) exec error: {e:?}"),
     };
-    let reply = String::from_utf8_lossy(&claude.stdout).trim().to_string();
     eprintln!(
         "windows_daemon_e2e: claude -p --debug stream ------------------------------\n{}\n\
          ------------------------------------------------------------------------------",
@@ -633,11 +631,35 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
     );
     assert!(
         claude.has_exit_code && claude.exit_code == 0,
-        "claude -p failed (exit {}); reply={reply:?}",
-        claude.exit_code
+        "claude -p (workspace edit) failed (exit {}): {}",
+        claude.exit_code,
+        String::from_utf8_lossy(&claude.stderr)
     );
-    assert!(!reply.is_empty(), "claude -p produced no answer");
-    eprintln!("windows_daemon_e2e: claude -p replied: {reply}");
+
+    // ---- Observe the edit HOST-SIDE through the vp9fs backing dir ------------
+    // The host reads the real backing directory; the guest `sync` flushed the
+    // vp9fs write. A short bounded retry absorbs any writeback lag.
+    let host_edit_path = workspace.path().join(EDIT_FILE);
+    let mut observed = false;
+    for _ in 0..25 {
+        if let Ok(contents) = std::fs::read_to_string(&host_edit_path) {
+            if contents.contains(EDIT_MARKER) {
+                observed = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        observed,
+        "WORKSPACE-RW: the guest's Claude Code edit did not appear host-side at \
+         {host_edit_path:?} carrying {EDIT_MARKER} — the vp9fs workspace share did not \
+         carry the write through"
+    );
+    eprintln!(
+        "windows_daemon_e2e: WORKSPACE-RW host observed edit — Claude Code wrote {EDIT_MARKER} \
+         to /workspace/{EDIT_FILE}, visible in the Windows host backing dir"
+    );
 
     // ---- route.decided: the brokered request was attributed to THIS sandbox
     // and landed on the LM Studio pool via the seeded `Any` alias. The structural
@@ -838,11 +860,10 @@ fn build_exec_sh_payload(script: &str, wall_ms: u64) -> Vec<u8> {
 
 fn minimal_limits() -> sbx::ResourceLimitsProto {
     sbx::ResourceLimitsProto {
-        // The RAM-loaded FAT initramfs needs a 2 GiB floor (mirrors the
-        // native_windows_vm spec): the rootfs tmpfs caps at RAM/2 and the
-        // M12.6 image unpacks to ~0.5 GiB — at 1 GiB the unpack truncates
-        // ("Initramfs unpacking failed: write error", the 9.8 A1 finding).
-        memory_bytes: 2 * 1024 * 1024 * 1024,
+        // The byzantion/9.9 VHDX rootdisk is demand-paged (no RAM-resident
+        // initramfs unpack), so 1 GiB is enough — the memory dividend over the
+        // fat initramfs's 2 GiB floor (A4 booted the VHDX guest at 1 GiB).
+        memory_bytes: 1024 * 1024 * 1024,
         cpu_millicores: 1000,
         pids_max: 0,
         wall_time_ms: 120_000,
@@ -1055,23 +1076,21 @@ async fn send_launch_recipe(
     recipe_cap: &str,
     recipe_id: &str,
     workspace: &Path,
-    harness: &Path,
 ) -> Result<proto::LaunchRecipeResponse> {
     let body = round_trip(
         conn,
         proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
             capability_id: recipe_cap.into(),
             recipe_id: recipe_id.into(),
-            mounts: vec![
-                proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                    host_path: workspace.display().to_string(),
-                },
-                proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
-                    host_path: harness.display().to_string(),
-                },
-            ],
+            // WORKSPACE-ONLY (byzantion/9.10): on the Windows HCS VM floor the
+            // harness role realizes as guest tmpfs (see `launch_realization`),
+            // so a supplied harness path is a typed `bad_request`. Only
+            // /workspace is a vp9fs share; /harness is zero-config scratch —
+            // the Firecracker 9.6 launch shape.
+            mounts: vec![proto::RecipeLaunchMount {
+                role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                host_path: workspace.display().to_string(),
+            }],
         }),
     )
     .await?;

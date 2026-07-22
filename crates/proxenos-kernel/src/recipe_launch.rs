@@ -88,34 +88,42 @@ const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 /// knowledge of platform × tier lives in the kernel, `proxenos-recipes`
 /// stays cfg-free.
 ///
-/// Linux × `NativeVm` (the Firecracker tier) is the only cell that is not
-/// uniformly `HostBind`, and it splits by role:
+/// The read-only-root VM tiers — Linux `NativeVm` (Firecracker) and Windows
+/// `NativeVm` (HCS) — are the only cells that are not uniformly `HostBind`;
+/// they split by role. Every OTHER platform × tier binds throughout: macOS
+/// AVF realizes `Bind` as virtio-fs, youki as an OCI bind mount, both of
+/// which carry symlinks AND give the harness a writable home.
 ///
-/// - **Workspace** binds the supplied host path — a 9p share as of
-///   byzantion/9.3 — and falls back to guest tmpfs scratch when none is
-///   supplied, which is the byzantion/8.3 zero-config launch preserved.
-/// - **Harness** is ALWAYS guest tmpfs scratch. Its job is to hold a
-///   provisioned harness, and provisioning writes symlinks: npm AND bun
-///   both realize `node_modules/.bin` entries as symlinks, which this
-///   tier's 9p plane refuses outright (the `p9` server answers `TSYMLINK`
-///   with `EACCES` as a matter of policy — measured in
-///   `live_fc_share_link_semantics_and_installers`). A shared `/harness`
-///   would be a `HOME` no package manager can install into. The
-///   configuration escapes were measured and rejected rather than
-///   assumed: `--no-bin-links` buys a successful install at the price of a
-///   `node_modules` nothing can execute out of, and the override would
-///   leak onto the host through the very share it was meant to enable.
-///
-/// Every other platform × tier binds throughout — macOS AVF realizes Bind
-/// as virtio-fs, youki as an OCI bind mount, both of which carry symlinks.
+/// - **Workspace** binds the supplied host path — a 9p share (Firecracker,
+///   byzantion/9.3) or a vp9fs share (Windows HCS, byzantion/9.7) — and
+///   falls back to guest tmpfs scratch when none is supplied, which is the
+///   byzantion/8.3 zero-config launch preserved.
+/// - **Harness** is ALWAYS guest tmpfs scratch, for two tier-specific
+///   reasons that converge on the same answer. On Firecracker, provisioning
+///   writes symlinks (npm AND bun realize `node_modules/.bin` as symlinks),
+///   which the tier's `p9` plane refuses outright (`TSYMLINK` → `EACCES` by
+///   policy — measured in `live_fc_share_link_semantics_and_installers`), so
+///   a shared `/harness` would be a `HOME` no package manager can install
+///   into (`--no-bin-links` buys an install at the price of a `node_modules`
+///   nothing can execute out of, and would leak onto the host through the
+///   very share it was meant to enable). On Windows HCS the vp9fs plane DOES
+///   carry symlinks (byzantion/9.8 A3), but the VHDX root is read-only and no
+///   host path is supplied for the harness, so it needs a zero-config
+///   writable tmpfs `HOME`; binding a host dir would only leak the
+///   provisioned harness onto the host. Either way a supplied harness path is
+///   refused by the pure layer, never dropped.
 fn launch_realization(
     linux: bool,
+    windows: bool,
     kind: SandboxKindRequest,
     role: MountRole,
     path_supplied: bool,
 ) -> MountRealization {
-    if !(linux && kind == SandboxKindRequest::NativeVm) {
-        // Every other tier's share vehicle carries symlinks.
+    // The read-only-root VM tiers whose harness role needs a writable guest
+    // tmpfs: Linux Firecracker and Windows HCS. Everything else binds
+    // throughout (its share vehicle carries symlinks and the harness has a
+    // writable home).
+    if kind != SandboxKindRequest::NativeVm || !(linux || windows) {
         return MountRealization::HostBind;
     }
     match role {
@@ -266,10 +274,11 @@ pub async fn recipe_launch(
     // byzantion/9.5: role-mount realization is platform × tier × role ×
     // whether a path was supplied for that role (see `launch_realization`).
     let linux = cfg!(target_os = "linux");
+    let windows = cfg!(target_os = "windows");
     let kind = recipe.kind_requested;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
-        launch_realization(linux, kind, role, supplied(role))
+        launch_realization(linux, windows, kind, role, supplied(role))
     })?;
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
@@ -533,48 +542,57 @@ fn stderr_tail(report: &ExecutionReport) -> String {
 mod tests {
     use super::*;
 
-    /// byzantion/9.5: the per-role realization matrix. Table-driven over
-    /// the `linux` parameter rather than `cfg!`, so the Linux rows are
-    /// covered on the macOS lane too — the point of taking the platform as
-    /// an argument.
+    /// byzantion/9.5 (+ the Windows arm, byzantion/9.10): the per-role
+    /// realization matrix. Table-driven over the `linux`/`windows`
+    /// parameters rather than `cfg!`, so every platform's rows are covered
+    /// on every lane — the point of taking the platform as arguments.
     #[test]
     fn launch_realization_is_per_role() {
         use MountRealization::{GuestTmpfs, HostBind};
         use MountRole::{Harness, Workspace};
         use SandboxKindRequest::{Native, NativeVm, Wasm};
 
-        // (linux, kind, role, path_supplied) → realization
+        // (linux, windows, kind, role, path_supplied) → realization
         let cases = [
-            // --- the Firecracker tier: the only split cell ---------------
+            // --- the Firecracker tier: a split cell (byzantion/9.5) ------
             // Workspace shares when asked to (a 9p share, byzantion/9.3)...
-            (true, NativeVm, Workspace, true, HostBind),
+            (true, false, NativeVm, Workspace, true, HostBind),
             // ...and is the preserved 8.3 scratch launch when not.
-            (true, NativeVm, Workspace, false, GuestTmpfs),
+            (true, false, NativeVm, Workspace, false, GuestTmpfs),
             // Harness is scratch EITHER WAY: npm and bun both symlink
             // node_modules/.bin, which the 9p plane refuses, so a shared
             // /harness would be a HOME nothing can install into. A supplied
             // path is then refused by the pure layer, never dropped.
-            (true, NativeVm, Harness, false, GuestTmpfs),
-            (true, NativeVm, Harness, true, GuestTmpfs),
+            (true, false, NativeVm, Harness, false, GuestTmpfs),
+            (true, false, NativeVm, Harness, true, GuestTmpfs),
+            // --- the Windows HCS tier: the second split cell (9.10) ------
+            // vp9fs carries symlinks, so /workspace shares; the RO VHDX root
+            // has no writable home, so /harness is zero-config guest tmpfs.
+            (false, true, NativeVm, Workspace, true, HostBind),
+            (false, true, NativeVm, Workspace, false, GuestTmpfs),
+            (false, true, NativeVm, Harness, false, GuestTmpfs),
+            (false, true, NativeVm, Harness, true, GuestTmpfs),
             // --- every other cell binds throughout ----------------------
             // The container tier always had host binds (the pure layer
             // refuses a HostBind role that is missing its path).
-            (true, Native, Workspace, true, HostBind),
-            (true, Native, Harness, false, HostBind),
-            (true, Wasm, Workspace, false, HostBind),
-            // A non-Linux VM floor has a share vehicle that carries
-            // symlinks (AVF virtio-fs), so the tier does not decide here.
-            (false, NativeVm, Workspace, true, HostBind),
-            (false, NativeVm, Harness, true, HostBind),
-            (false, NativeVm, Harness, false, HostBind),
-            (false, Native, Workspace, false, HostBind),
+            (true, false, Native, Workspace, true, HostBind),
+            (true, false, Native, Harness, false, HostBind),
+            (true, false, Wasm, Workspace, false, HostBind),
+            // macOS AVF is a non-Linux VM floor whose share vehicle carries
+            // symlinks (virtio-fs) AND whose harness is a host bind, so it
+            // does NOT enter the split (neither linux nor windows) — the
+            // deliberate asymmetry with Windows HCS above.
+            (false, false, NativeVm, Workspace, true, HostBind),
+            (false, false, NativeVm, Harness, true, HostBind),
+            (false, false, NativeVm, Harness, false, HostBind),
+            (false, false, Native, Workspace, false, HostBind),
         ];
 
-        for (linux, kind, role, supplied, want) in cases {
+        for (linux, windows, kind, role, supplied, want) in cases {
             assert_eq!(
-                launch_realization(linux, kind, role, supplied),
+                launch_realization(linux, windows, kind, role, supplied),
                 want,
-                "linux={linux} kind={kind:?} role={role:?} path_supplied={supplied}"
+                "linux={linux} windows={windows} kind={kind:?} role={role:?} path_supplied={supplied}"
             );
         }
     }
