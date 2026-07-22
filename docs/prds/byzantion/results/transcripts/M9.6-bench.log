@@ -1,0 +1,61 @@
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID cea07b8b-467b-4e7d-97b5-ca6ec2d86420 with nextest profile: default
+    Starting 1 test across 1 binary (46 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_workspace_bench_9p_tmpfs_native
+
+running 1 test
+[2m2026-07-22T00:50:10.648422Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-22T00:50:10.648468Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=repo_gen rep=1 ms=1644
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=git_status rep=1 ms=471
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=git_status rep=2 ms=406
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=git_status rep=3 ms=411
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_META substrate=9p stage=repo files=2000 node=v24.16.0 git=2.47.3
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=edit_loop rep=1 ms=1017
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=edit_loop rep=2 ms=974
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=edit_loop rep=3 ms=971
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=9p workload=npm_install rep=1 ms=677 rc=0 pkgs=67
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_META substrate=9p stage=npm npm=11.13.0 pkg=express@4
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=repo_gen rep=1 ms=63
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=git_status rep=1 ms=2
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=git_status rep=2 ms=2
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=git_status rep=3 ms=2
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_META substrate=tmpfs stage=repo files=2000 node=v24.16.0 git=2.47.3
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=edit_loop rep=1 ms=81
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=edit_loop rep=2 ms=78
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=edit_loop rep=3 ms=78
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=tmpfs workload=npm_install rep=1 ms=403 rc=0 pkgs=67
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_META substrate=tmpfs stage=npm npm=11.13.0 pkg=express@4
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=repo_gen rep=1 ms=34
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=git_status rep=1 ms=4
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=git_status rep=2 ms=4
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=git_status rep=3 ms=5
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_META substrate=native stage=repo files=2000 node=none git=2.54.0
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=edit_loop rep=1 ms=81
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=edit_loop rep=2 ms=73
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=edit_loop rep=3 ms=72
+live_fc_workspace_bench_9p_tmpfs_native: BENCH substrate=native workload=npm_install rep=1 ms=-1 skipped=no_npm
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_SUMMARY workload=repo_gen 9p_ms=1644 tmpfs_ms=63 native_ms=34 9p_over_tmpfs=26.1x 9p_over_native=48.4x
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_SUMMARY workload=git_status 9p_ms=411 tmpfs_ms=2 native_ms=4 9p_over_tmpfs=205.5x 9p_over_native=102.8x
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_SUMMARY workload=edit_loop 9p_ms=974 tmpfs_ms=78 native_ms=73 9p_over_tmpfs=12.5x 9p_over_native=13.3x
+live_fc_workspace_bench_9p_tmpfs_native: BENCH_SUMMARY workload=npm_install 9p_ms=677 tmpfs_ms=403 native_ms=na 9p_over_tmpfs=1.7x 9p_over_native=nax
+live_fc_workspace_bench_9p_tmpfs_native: benchmark complete — 24 samples recorded
+test recipes_live_e2e::live_fc_workspace_bench_9p_tmpfs_native ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 30.05s
+
+        PASS [  30.053s] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_workspace_bench_9p_tmpfs_native
+────────────
+     Summary [  30.054s] 1 test run: 1 passed, 46 skipped

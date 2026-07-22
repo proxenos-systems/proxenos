@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the pinned Linux kernel (bzImage) for the Proxenos Windows HCS guest
-# (v1.0/phase-12 M12.5a).
+# (v1.0/phase-12 M12.5a; byzantion/9.8 grew the shares + VHDX-rootdisk delta).
 #
 # The Windows guest needs the `hv_sock` transport built in -- distinct from the
 # `CONFIG_VIRTIO_VSOCKETS` the macOS/Linux guests use. ADR 0013 (Stage B)
@@ -11,7 +11,7 @@
 #
 # Run MANUALLY on a Linux box with a container engine (typically Odin via
 # podman) -- a Windows host cannot build a Linux kernel. `build.sh` invokes
-# this if `$OUT_DIR/bzImage` is absent, then packs bzImage + initrd.img into
+# this if `$OUT_DIR/bzImage` is absent, then packs bzImage + rootdisk.vhdx into
 # the embedded `proxenos-windows-guest.tar.zst`.
 #
 # Inputs (env, optional):
@@ -71,9 +71,22 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         tar -xf linux.tar.xz
         cd "linux-$V"
         # x86_64 defconfig already carries HYPERVISOR_GUEST / PARAVIRT / VSOCKETS
-        # / SERIAL_8250 / BLK_DEV_INITRD+RD_GZIP / DEVTMPFS(_MOUNT); the load-bearing
-        # delta (vs the AVF/Linux guests) is HYPERV + HYPERV_VSOCKETS (the hv_sock
-        # transport) + the 8250 console for COM0. Enable the full set defensively.
+        # / SERIAL_8250 / BLK_DEV_INITRD+RD_GZIP / DEVTMPFS(_MOUNT). The
+        # load-bearing deltas are:
+        #   - hv_sock (M12.5a): HYPERV + HYPERV_VSOCKETS (the AF_VSOCK transport
+        #     every proxenos plane rides) + the 8250 console for COM0.
+        #   - shares + rootdisk (byzantion/9.8): NET_9P + 9P_FS + NET_9P_FD so
+        #     the guest can mount vp9fs Plan9 shares (the 9.7 host Binds;
+        #     linux >= 5.17 split the trans=fd transport into its own
+        #     NET_9P_FD symbol -- default NET_9P, but the symbol the mount
+        #     branch depends on gets pinned, not its default), SCSI + BLK_DEV_SD +
+        #     HYPERV_STORAGE (storvsc) + EXT4_FS so the 9.9 VHDX rootdisk can
+        #     enumerate as /dev/sda and mount as the ext4 root -- ONE rebuild
+        #     serves both arcs. Several of these are defconfig members already;
+        #     HYPERV_STORAGE sits under the default-y SCSI_LOWLEVEL menu and is
+        #     default HYPERV, so it may already resolve =y -- the assertion loop
+        #     below is the ground truth either way.
+        # Enable the full set defensively.
         make defconfig
         ./scripts/config \
             --enable CONFIG_HYPERV \
@@ -86,14 +99,34 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
             --enable CONFIG_BLK_DEV_INITRD \
             --enable CONFIG_RD_GZIP \
             --enable CONFIG_DEVTMPFS \
-            --enable CONFIG_DEVTMPFS_MOUNT
+            --enable CONFIG_DEVTMPFS_MOUNT \
+            --enable CONFIG_SCSI \
+            --enable CONFIG_BLK_DEV_SD \
+            --enable CONFIG_HYPERV_STORAGE \
+            --enable CONFIG_EXT4_FS \
+            --enable CONFIG_NET_9P \
+            --enable CONFIG_NET_9P_FD \
+            --enable CONFIG_9P_FS
         make olddefconfig
-        # Fail loudly if the load-bearing option did not stick (a kernel without
-        # HYPERV_VSOCKETS cannot reach the host -- the whole point).
-        if ! grep -q "^CONFIG_HYPERV_VSOCKETS=y" .config; then
-            echo "FATAL: CONFIG_HYPERV_VSOCKETS did not enable" >&2
-            exit 1
-        fi
+        # Fail loudly if a load-bearing option did not survive dependency
+        # resolution (scripts/config --enable only writes the line; olddefconfig
+        # proves it sticks). A kernel missing any of these silently breaks the
+        # tier: no HYPERV_VSOCKETS => the guest cannot reach the host (every
+        # control/egress/inference/9p plane rides hv_sock -- the whole point);
+        # no NET_9P/NET_9P_FD/9P_FS => a host Bind vp9fs Plan9 share
+        # (byzantion/9.7) cannot mount (trans=fd IS NET_9P_FD on >= 5.17); no
+        # SCSI/BLK_DEV_SD/HYPERV_STORAGE/EXT4_FS => the byzantion/9.9 VHDX
+        # rootdisk cannot enumerate (/dev/sda via storvsc) or mount as the
+        # ext4 root.
+        for opt in CONFIG_HYPERV_VSOCKETS \
+                   CONFIG_SCSI CONFIG_BLK_DEV_SD CONFIG_HYPERV_STORAGE \
+                   CONFIG_EXT4_FS CONFIG_NET_9P CONFIG_NET_9P_FD \
+                   CONFIG_9P_FS; do
+            if ! grep -q "^${opt}=y" .config; then
+                echo "FATAL: ${opt} did not enable (dependency off, or dropped by olddefconfig)" >&2
+                exit 1
+            fi
+        done
         log "compiling bzImage (-j$(nproc))"
         make -j"$(nproc)" bzImage >/dev/null
         cp arch/x86/boot/bzImage /out/bzImage

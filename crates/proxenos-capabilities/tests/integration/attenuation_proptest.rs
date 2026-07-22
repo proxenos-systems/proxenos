@@ -173,8 +173,14 @@ proptest! {
     }
 
     #[test]
-    fn sandbox_lifecycle_reflexive(tiers in tier_set_strategy()) {
-        let g = CapabilityGrant::SandboxLifecycle { allowed_tiers: tiers };
+    fn sandbox_lifecycle_reflexive(
+        tiers in tier_set_strategy(),
+        allow_writable_binds in any::<bool>(),
+    ) {
+        let g = CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: tiers,
+            allow_writable_binds,
+        };
         prop_assert!(g.is_at_most_as_permissive_as(&g));
     }
 
@@ -318,13 +324,24 @@ proptest! {
     fn sandbox_lifecycle_subset_is_at_most(
         parent in tier_set_strategy(),
         child in tier_set_strategy(),
+        parent_writable in any::<bool>(),
+        child_writable in any::<bool>(),
     ) {
         // The lattice's defining property: child ≤ parent IFF the child's
-        // tiers are a subset of the parent's. This holds both directions
-        // (narrowing accepted, widening rejected) for every generated pair.
-        let child_is_subset = child.iter().all(|t| parent.contains(t));
-        let cg = CapabilityGrant::SandboxLifecycle { allowed_tiers: child };
-        let pg = CapabilityGrant::SandboxLifecycle { allowed_tiers: parent };
+        // tiers are a subset of the parent's AND the writable-binds axis
+        // narrows (true ≥ false, byzantion/9.11 — a writable child needs
+        // a writable parent). This holds both directions (narrowing
+        // accepted, widening rejected) for every generated pair.
+        let child_is_subset = child.iter().all(|t| parent.contains(t))
+            && (!child_writable || parent_writable);
+        let cg = CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: child,
+            allow_writable_binds: child_writable,
+        };
+        let pg = CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: parent,
+            allow_writable_binds: parent_writable,
+        };
         prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
     }
 

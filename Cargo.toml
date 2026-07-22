@@ -6,11 +6,12 @@ resolver = "3"
 # conventional layout), but it IS a workspace member: same gate, same
 # version, same license header rules as every crates/* member.
 members = ["crates/*", "app/src-tauri"]
-# third_party/arcbox-vz is a vendored, locally-patched copy of arcbox-vz
-# 0.1.6 wired in via [patch.crates-io] at the end of this file. Exclude it
-# from the workspace so the acceptance gate (clippy -D warnings, test, doc)
-# never lints third-party code. See third_party/arcbox-vz-queue-affinity.patch.
-exclude = ["third_party/arcbox-vz"]
+# third_party/* are vendored, locally-patched copies of published crates,
+# wired in via [patch.crates-io] at the end of this file. Excluded from the
+# workspace so the acceptance gate (clippy -D warnings, test, doc) never
+# lints third-party code. Each carries a sibling .patch file with the diff +
+# rationale: arcbox-vz-queue-affinity.patch, p9-symlink-policy.patch.
+exclude = ["third_party/arcbox-vz", "third_party/p9"]
 
 [workspace.package]
 # Per docs/versioning.md (short rule in CLAUDE.md "Versioning conventions"):
@@ -24,7 +25,7 @@ exclude = ["third_party/arcbox-vz"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -184,6 +185,32 @@ getrandom = "0.4"
 # (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
 # library — a security-review-flagged dep like libcontainer/arcbox-vz.
 seccompiler = { version = "0.5", default-features = false }
+# byzantion/9.3 (ADR 0026, Firecracker writable host shares): google/rust-p9,
+# crosvm's 9P2000.L server — the daemon serves each writable `Bind` as a 9p
+# share over the guest hybrid-vsock mux (Firecracker has no virtio-fs). Wired
+# ONLY into proxenos-sandbox's `cfg(target_os = "linux")` deps; the daemon host
+# builds it on linux-gnu/musl (the crate is pure `libc`/`serde` + its own
+# `p9_wire_format_derive` proc-macro, no crosvm deps). License BSD-3-Clause
+# (deny.toml allow-listed). A security-review-flagged dep like
+# libcontainer/seccompiler: it parses 9P2000.L off a potentially-hostile guest,
+# so path confinement is asserted by our own escape tests (the crate does not
+# self-confine — it is designed to run inside a minijail; we substitute a
+# per-thread landlock). Pinned to the 0.3 line.
+#
+# INTERIM VENDORED PATCH (ADR 0027): upstream answers TSYMLINK with an
+# unconditional EACCES — a crosvm/Crostini policy choice, not a protocol
+# limit — which breaks any package install (npm/bun realize
+# `node_modules/.bin` as symlinks) in a shared workspace. Vendored under
+# `third_party/p9` (version stays 0.3.2, satisfying this pin) via the
+# `[patch.crates-io]` stanza at the end of this file: `Config` gains a
+# default-OFF `allow_symlinks` knob; when enabled, TSYMLINK is implemented
+# under a target-containment policy (absolute + lexically-escaping targets
+# refuse; the fc_shares.rs call site is the only opt-in). Drop the vendor
+# when an upstream release carries an equivalent knob — upstream HEAD
+# (2026-07-21) still refuses, and Crostini itself chose refusal, so this
+# may be long-lived. See `third_party/p9-symlink-policy.patch` for the
+# diff + rationale; threat model in ADR 0027.
+p9 = "0.3"
 # Phase 4.5b: vsock socket transport. Cross-platform (Linux +
 # macOS); Linux exposes the full `VMADDR_CID_LOCAL` constant via
 # its target-specific module while macOS uses the same socket
@@ -339,6 +366,7 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 # release (see the dep comment above re: upstream divergence from 0.1.6).
 [patch.crates-io]
 arcbox-vz = { path = "third_party/arcbox-vz" }
+p9 = { path = "third_party/p9" }
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
 # scalar math made the crypto-heavy mesh tests bind on ECDSA (the agora

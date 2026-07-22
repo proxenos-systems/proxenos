@@ -426,6 +426,125 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
     proto::MountProto { mount: Some(inner) }
 }
 
+/// Map a spec's mounts to the audit mount records carried by
+/// `sandbox.created` (byzantion/9.1, ADR 0026 decision 7).
+///
+/// `bind_realization` names the calling backend's `Bind` vehicle
+/// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
+/// append-only); `Tmpfs` always records `"tmpfs"`.
+/// `DaemonSocket`/`InferenceSocket` are channels, not filesystem mounts —
+/// skipped. `role` stays empty here: roles exist only at the recipe
+/// layer, so `recipe.launched` fills them.
+pub fn mount_records(
+    mounts: &[Mount],
+    bind_realization: &str,
+) -> Vec<proxenos_proto::audit::MountRecordProto> {
+    mounts
+        .iter()
+        .filter_map(|m| match m {
+            Mount::Bind {
+                host,
+                guest,
+                readonly,
+            } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: host.to_string_lossy().into_owned(),
+                read_write: !readonly,
+                realization: bind_realization.to_string(),
+                role: String::new(),
+            }),
+            Mount::Tmpfs { guest, .. } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: String::new(),
+                read_write: true,
+                realization: "tmpfs".to_string(),
+                role: String::new(),
+            }),
+            Mount::DaemonSocket | Mount::InferenceSocket => None,
+        })
+        .collect()
+}
+
+/// The maximum number of host `Bind` shares a native-Windows HCS sandbox serves
+/// (parity with the Firecracker tier's `MAX_P9_SHARES`; the phase-9 "no more than
+/// 4 shares per sandbox" invariant). (byzantion/9.7)
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) const MAX_PLAN9_SHARES: usize = 4;
+
+/// One resolved native-Windows Plan9 share: what the backend hands to
+/// `proxenos_hcs::ComputeSystemDocument::plan9_share`. `aname` is the generated
+/// 9p `aname` (== the device `AccessName` == the token's aname); `host` is the
+/// shared directory. (byzantion/9.7)
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) struct Plan9SharePlan {
+    pub aname: String,
+    pub host: PathBuf,
+    pub readonly: bool,
+}
+
+/// Translate a native-Windows sandbox's mounts into (a) the kernel cmdline tokens
+/// the guest entrypoint parses and (b) the Plan9 shares the backend adds to the
+/// compute-system document. `Tmpfs` -> a `proxenos.tmpfs.<n>` token; a writable/ro
+/// `Bind` -> a `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>` token (all
+/// shares mux on `plan9_port`, distinguished by the generated `proxenos_mount_<i>`
+/// aname) plus a [`Plan9SharePlan`]; the daemon-socket / inference channels are not
+/// filesystem mounts and emit nothing.
+///
+/// More than [`MAX_PLAN9_SHARES`] `Bind`s is a typed refusal, returned before the
+/// caller touches HCS (so no compute system is created). The guest mountpoint may
+/// contain `:` (a Windows drive letter on the shared arm) — the entrypoint peels
+/// the mode off the right, so the token stays unambiguous.
+///
+/// Pure + platform-neutral (string grammar + a count), so its unit tests run on
+/// every CI lane; the sole caller is the `cfg(windows)` backend, which passes
+/// `proxenos_hcs::PLAN9_PORT` (the single authority for 564). (byzantion/9.7)
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn translate_windows_mounts(
+    mounts: &[Mount],
+    plan9_port: u32,
+) -> Result<(Vec<String>, Vec<Plan9SharePlan>), SandboxError> {
+    let mut tokens = Vec::new();
+    let mut shares = Vec::new();
+    let mut tmpfs_n = 0usize;
+    for m in mounts {
+        match m {
+            Mount::Bind {
+                host,
+                guest,
+                readonly,
+            } => {
+                let i = shares.len();
+                if i >= MAX_PLAN9_SHARES {
+                    return Err(SandboxError::FeatureUnsupported(format!(
+                        "the native-Windows HCS tier serves at most {MAX_PLAN9_SHARES} \
+                         host Bind shares per sandbox (byzantion/9.7); the spec has more"
+                    )));
+                }
+                let aname = format!("proxenos_mount_{i}");
+                let mode = if *readonly { "ro" } else { "rw" };
+                tokens.push(format!(
+                    "proxenos.mount9p.{i}={plan9_port}:{aname}:{}:{mode}",
+                    guest.display()
+                ));
+                shares.push(Plan9SharePlan {
+                    aname,
+                    host: host.clone(),
+                    readonly: *readonly,
+                });
+            }
+            Mount::Tmpfs { guest, size_bytes } => {
+                tokens.push(format!(
+                    "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                    guest.display()
+                ));
+                tmpfs_n += 1;
+            }
+            Mount::DaemonSocket | Mount::InferenceSocket => {}
+        }
+    }
+    Ok((tokens, shares))
+}
+
 fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
     use proto::mount_proto::Mount as M;
     match p.mount {
@@ -637,6 +756,144 @@ fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
 mod tests {
     use super::*;
     use crate::spec::EnvValue;
+
+    #[test]
+    fn mount_records_maps_binds_and_tmpfs_and_skips_channels() {
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from("/home/op/project"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: PathBuf::from("/home/op/ref"),
+                guest: PathBuf::from("/ref"),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: PathBuf::from("/scratch"),
+                size_bytes: 1 << 30,
+            },
+            Mount::DaemonSocket,
+            Mount::InferenceSocket,
+        ];
+        let records = mount_records(&mounts, "virtiofs");
+        assert_eq!(records.len(), 3, "channels are never recorded as mounts");
+        assert_eq!(records[0].guest_path, "/workspace");
+        assert_eq!(records[0].host_path, "/home/op/project");
+        assert!(records[0].read_write);
+        assert_eq!(records[0].realization, "virtiofs");
+        assert!(records[0].role.is_empty());
+        assert!(!records[1].read_write);
+        assert_eq!(records[2].guest_path, "/scratch");
+        assert_eq!(records[2].host_path, "");
+        assert!(records[2].read_write);
+        assert_eq!(records[2].realization, "tmpfs");
+    }
+
+    #[test]
+    fn translate_windows_mounts_emits_tokens_and_share_plans() {
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ref"),
+                guest: PathBuf::from("/ref"),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: PathBuf::from("/scratch"),
+                size_bytes: 67_108_864,
+            },
+            Mount::DaemonSocket,
+            Mount::InferenceSocket,
+        ];
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564).unwrap();
+
+        // The 9p shares self-index; tmpfs has its own counter; channels emit nothing.
+        assert_eq!(
+            tokens,
+            vec![
+                "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
+                "proxenos.mount9p.1=564:proxenos_mount_1:/ref:ro".to_string(),
+                "proxenos.tmpfs.0=/scratch:67108864".to_string(),
+            ]
+        );
+        assert_eq!(shares.len(), 2);
+        assert_eq!(shares[0].aname, "proxenos_mount_0");
+        assert_eq!(shares[0].host, PathBuf::from(r"C:\host\ws"));
+        assert!(!shares[0].readonly);
+        assert_eq!(shares[1].aname, "proxenos_mount_1");
+        assert_eq!(shares[1].host, PathBuf::from(r"C:\host\ref"));
+        assert!(shares[1].readonly);
+    }
+
+    #[test]
+    fn translate_windows_mounts_same_host_dir_twice_gets_distinct_anames() {
+        // The 9.8 A3 matrix binds ONE host dir at two guest paths (the second
+        // attach — the pre-baked /harness — is the metadata round-trip
+        // oracle); each Bind must stay its own share with its own aname — a
+        // dedup by host path would collapse the second attach onto the first.
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: PathBuf::from(r"C:\host\ws"),
+                guest: PathBuf::from("/harness"),
+                readonly: false,
+            },
+        ];
+        let (tokens, shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
+                "proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw".to_string(),
+            ]
+        );
+        assert_eq!(shares.len(), 2);
+        assert_eq!(shares[0].aname, "proxenos_mount_0");
+        assert_eq!(shares[1].aname, "proxenos_mount_1");
+        assert_eq!(shares[0].host, shares[1].host);
+    }
+
+    #[test]
+    fn translate_windows_mounts_keeps_a_colon_in_the_guest_path() {
+        // A Windows drive-letter mountpoint contains ':'; the entrypoint peels the
+        // mode off the right (`rsplit_once`), so the token stays parseable.
+        let mounts = vec![Mount::Bind {
+            host: PathBuf::from(r"C:\host\ws"),
+            guest: PathBuf::from("/mnt/c:data"),
+            readonly: false,
+        }];
+        let (tokens, _shares) = translate_windows_mounts(&mounts, 564).unwrap();
+        assert_eq!(
+            tokens,
+            vec!["proxenos.mount9p.0=564:proxenos_mount_0:/mnt/c:data:rw".to_string()]
+        );
+    }
+
+    #[test]
+    fn translate_windows_mounts_refuses_more_than_max_shares() {
+        // MAX_PLAN9_SHARES + 1 writable Binds -> typed refusal, before any HCS call.
+        let mounts: Vec<Mount> = (0..=MAX_PLAN9_SHARES)
+            .map(|n| Mount::Bind {
+                host: PathBuf::from(format!(r"C:\host\{n}")),
+                guest: PathBuf::from(format!("/ws{n}")),
+                readonly: false,
+            })
+            .collect();
+        assert!(matches!(
+            translate_windows_mounts(&mounts, 564),
+            Err(SandboxError::FeatureUnsupported(_))
+        ));
+    }
 
     #[test]
     fn exec_command_round_trips_with_all_fields() {

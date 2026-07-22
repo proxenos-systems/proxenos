@@ -151,9 +151,14 @@ gate_criterion() {
 
 cd "$repo_root"
 
-# Arm (c): the two typed refusals, hermetic (binary path stubbed by the test).
+# Arm (c): the typed refusals, hermetic (binary path stubbed by the test).
+# byzantion/9.5 recast the first marker in lockstep with the test: supplying
+# host paths no longer refuses `bad_request` (they realize as 9p shares), so
+# that leg now proves the launch reached the tier check. The m85 evidence
+# recorded in results/M8.5.jsonl is untouched — this runner is the live
+# reproducer and tracks current behaviour.
 run_arm "refusals" "fc_vm_floor_launch_refusals_bad_request_and_unavailable" \
-  "Bind × floor refused: bad_request" \
+  "Bind × floor reached the tier check: unavailable" \
   "tier-less VM-floor launch refused: unavailable"
 
 # Arm (d): orphan-kill under a real daemon crash (the surviving VMM reaped).

@@ -154,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // v1.0/phase-12 M12.5a: unpack the bundled Windows HCS guest image
-    // (bzImage + initrd.img) if the embedded archive's hash differs from the
+    // (bzImage + rootdisk.vhdx) if the embedded archive's hash differs from the
     // on-disk `.hash`. The Windows HCS backend wires the two files into every
     // UVM it spawns; unpack also grants the per-UVM worker virtual account
     // read+execute on them (icacls). On non-Windows daemons this is a no-op.
@@ -761,8 +761,8 @@ async fn main() -> anyhow::Result<()> {
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
             tracing::warn!(
                 "Windows HCS backend disabled: embedded guest image is empty (no \
-                 bzImage/initrd.img in OUT_DIR). Sandbox create() calls will return \
-                 'unavailable' until a build supplies a non-empty \
+                 bzImage + rootdisk.vhdx in OUT_DIR). Sandbox create() \
+                 calls will return 'unavailable' until a build supplies a non-empty \
                  proxenos-windows-guest.tar.zst via \
                  PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE — see assets/windows-guest/build.sh."
             );
@@ -809,7 +809,7 @@ async fn main() -> anyhow::Result<()> {
                 attribution: attribution.clone(),
                 broker: broker.clone(),
                 guest_kernel: paths.kernel,
-                guest_initrd: paths.initrd,
+                guest_rootdisk: paths.rootdisk,
                 control_service_principals,
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),

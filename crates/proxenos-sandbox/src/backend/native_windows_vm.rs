@@ -82,6 +82,14 @@ use time::OffsetDateTime;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+/// The scoped principals for the port-564 Plan9 service-table entry: LocalSystem +
+/// the vmwp virtual account (`SID_VIRTUAL_MACHINES`) that vp9fs serves under — the
+/// recorded S2 set (Mjolnir 2026-07-21), NEVER World. Unlike the daemon-bound
+/// control/egress/inference entries, this omits the daemon's own user SID: the
+/// daemon binds no listener on 564 (vp9fs serves the share host-side), so it is not
+/// a party on this plane. (byzantion/9.7; the as-built recast of ledger 9.)
+const PLAN9_SERVICE_PRINCIPALS: &[&str] = &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES];
+
 /// Per-sandbox runtime state held by the backend after a successful `create()`.
 /// Dropped from the map by `destroy()` after the UVM has been shut down, or by the
 /// supervisor task when it observes the wall-clock cap.
@@ -134,9 +142,9 @@ pub(super) struct ActiveUvm {
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
 /// passed positionally (clippy `too_many_arguments`); mirrors
-/// [`super::native_macos_vm`]'s deps struct, minus the AVF-only `guest_rootdisk`
-/// (the control-only guest is a kernel + single-file initramfs loaded into guest
-/// memory — no rootfs disk; see the windows-guest scaffold §4).
+/// [`super::native_macos_vm`]'s deps struct. The guest boots from a read-only VHDX
+/// rootdisk (`guest_rootdisk`) attached over SCSI (byzantion/9.9); the fat
+/// initramfs boot arm was retired at byzantion/9.10.
 pub struct NativeWindowsVmBackendDeps {
     /// `${state_dir}` — sandbox bundles, UVM state, and per-sandbox files hang off
     /// this directory.
@@ -154,9 +162,11 @@ pub struct NativeWindowsVmBackendDeps {
     /// Path to the Linux kernel the HCS `LinuxKernelDirect` document loads
     /// (`${state_dir}/windows-guest/bzImage`).
     pub guest_kernel: PathBuf,
-    /// Path to the single-file initramfs paired with `guest_kernel`
-    /// (`${state_dir}/windows-guest/initrd.img`).
-    pub guest_initrd: PathBuf,
+    /// The read-only VHDX rootdisk (`${state_dir}/windows-guest/rootdisk.vhdx`),
+    /// attached over SCSI so the guest boots `root=/dev/sda ro`, initrd-less
+    /// (byzantion/9.9). The sole boot medium — the fat-initramfs arm was retired at
+    /// byzantion/9.10.
+    pub guest_rootdisk: Option<PathBuf>,
     /// Host principals (SDDL SID strings) permitted to BIND the per-UVM control
     /// HvSocket listener. Production default is LocalSystem + the per-VM worker
     /// account (`[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]`); an elevated-admin
@@ -218,8 +228,9 @@ pub struct NativeWindowsVmBackend {
     attribution: Arc<Attribution>,
     /// Linux kernel image path (`${state_dir}/windows-guest/bzImage`).
     guest_kernel: PathBuf,
-    /// Initramfs image path (`${state_dir}/windows-guest/initrd.img`).
-    guest_initrd: PathBuf,
+    /// Read-only VHDX rootdisk path — the guest boots `root=/dev/sda ro` off it
+    /// (byzantion/9.9; the sole boot medium after the 9.10 initramfs retirement).
+    guest_rootdisk: Option<PathBuf>,
     /// Host SDDL principals allowed to bind the control HvSocket listener (see
     /// [`NativeWindowsVmBackendDeps::control_service_principals`]).
     control_service_principals: Vec<&'static str>,
@@ -292,7 +303,7 @@ impl NativeWindowsVmBackend {
             audit: deps.audit.clone(),
             attribution: deps.attribution,
             guest_kernel: deps.guest_kernel,
-            guest_initrd: deps.guest_initrd,
+            guest_rootdisk: deps.guest_rootdisk,
             control_service_principals: deps.control_service_principals,
             bind_principal_sid,
             helper: deps.helper,
@@ -411,38 +422,36 @@ impl NativeWindowsVmBackend {
             ));
         }
 
-        // Translate spec mounts into cmdline tokens. M12.3: no virtio-fs/Plan9 host
-        // share device is wired in the HCS document yet, so `Bind` mounts are
-        // deferred to M12.4 (with the guest image); only `Tmpfs` tokens (guest-side,
-        // no host device) are emitted. `DaemonSocket` is vsock-only (never
-        // bind-mounted, ADR-0007 D1); `InferenceSocket` gates the deferred inference
-        // data-plane, not a mount.
-        let mut mount_tokens: Vec<String> = Vec::new();
-        let mut tmpfs_n = 0usize;
-        for m in &spec.mounts {
-            match m {
-                Mount::Tmpfs { guest, size_bytes } => {
-                    mount_tokens.push(format!(
-                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
-                        guest.display(),
-                    ));
-                    tmpfs_n += 1;
-                }
-                Mount::Bind { .. } | Mount::DaemonSocket | Mount::InferenceSocket => {}
-            }
-        }
+        // Translate spec mounts into cmdline tokens + Plan9 shares (byzantion/9.7).
+        // `Tmpfs` -> a guest-side `proxenos.tmpfs.<n>` token; a writable/ro `Bind`
+        // -> a `proxenos.mount9p.<i>=564:<aname>:<guest>:<ro|rw>` token plus a Plan9
+        // share the document carries (Windows' vp9fs serves it host-side over
+        // HvSocket port 564 — the AVF-twin shape; the daemon binds no 564 listener).
+        // `DaemonSocket` is vsock-only (never bind-mounted, ADR-0007 D1);
+        // `InferenceSocket` gates the inference data-plane, not a mount. More than
+        // MAX_PLAN9_SHARES Binds is a typed refusal here — returned before any HCS
+        // call, so no compute system is created (this replaces the 9.1 groundwork's
+        // blanket Bind refusal / the former M12.3 silent drop).
+        let (mount_tokens, plan9_shares) =
+            crate::codec::translate_windows_mounts(&spec.mounts, proxenos_hcs::PLAN9_PORT)?;
 
         // Kernel cmdline. `console=ttyS0` pairs with the COM0 named pipe (vs AVF's
-        // virtio `hvc0`); initramfs-only so `rdinit=` and NO `root=/dev/vda`;
-        // `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the guest's `hv_sock`
-        // driver still presents `AF_VSOCK` dialing host CID 2:52000, so the dial is
-        // identical to AVF, but the token lets M12.4's entrypoint branch on
-        // platform. Literal env rides as namespaced `proxenos.env.<i>=` tokens (the
-        // AVF v1.0/4.7 fix — raw `NAME=value` never reaches PID 1). The final
-        // guest-consumed form is M12.4's to finalize.
+        // virtio `hvc0`); `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the
+        // guest's `hv_sock` driver still presents `AF_VSOCK` dialing host CID
+        // 2:52000, so the dial is identical to AVF, but the token lets the
+        // entrypoint branch on platform. Literal env rides as namespaced
+        // `proxenos.env.<i>=` tokens (the AVF v1.0/4.7 fix — raw `NAME=value`
+        // never reaches PID 1).
+        //
+        // Boot mechanism (byzantion/9.9): the guest mounts the read-only SCSI VHDX
+        // rootdisk as the real root and execs proxenos-init directly (no initramfs,
+        // no switch_root — the trampoline self-mounts /proc /dev /sys; `rootwait`
+        // covers the storvsc async probe). The fat-initramfs arm was retired at
+        // byzantion/9.10.
+        let boot_tokens = "root=/dev/sda ro rootwait init=/sbin/proxenos-init";
         let mut cmdline = format!(
             "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
-             proxenos.transport=hvsock rdinit=/sbin/proxenos-init"
+             proxenos.transport=hvsock {boot_tokens}"
         );
         for (i, lit) in literal_env.iter().enumerate() {
             cmdline.push(' ');
@@ -476,15 +485,18 @@ impl NativeWindowsVmBackend {
         }
         let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
         let com0_pipe = format!(r"\\.\pipe\proxenos-com0-{vm_id}");
+        // The sandbox boots off the read-only VHDX rootdisk (attached via
+        // `.scsi_rootdisk()` below), so it never calls `.initrd()` — `InitRdPath` is
+        // omitted from the document. (The `.initrd()` builder is the control-only
+        // HCS smoke test's path, which this VHDX boot does not use.)
         let mut doc_builder = ComputeSystemDocument::new("proxenos")
-            .kernel(
-                self.guest_kernel.to_string_lossy().into_owned(),
-                self.guest_initrd.to_string_lossy().into_owned(),
-                cmdline,
-            )
+            .kernel(self.guest_kernel.to_string_lossy().into_owned(), cmdline)
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
             .service(&control_svc, true, &bind_principals);
+        if let Some(rootdisk) = &self.guest_rootdisk {
+            doc_builder = doc_builder.scsi_rootdisk(rootdisk.to_string_lossy().into_owned());
+        }
         if egress_wired {
             doc_builder = doc_builder.service(
                 &proxenos_hcs::service_guid_for_port(Self::EGRESS_PORT),
@@ -497,6 +509,27 @@ impl NativeWindowsVmBackend {
                 &proxenos_hcs::service_guid_for_port(crate::inference::INFERENCE_PORT),
                 true,
                 &bind_principals,
+            );
+        }
+        // Plan9 shares (byzantion/9.7): each host `Bind` rides the document as a
+        // `Devices.Plan9.Shares[]` entry muxed on port 564 (vp9fs serves host-side).
+        // The single 564 service-table entry is scoped to `PLAN9_SERVICE_PRINCIPALS`
+        // (LocalSystem + the vmwp virtual account — the recorded S2 set, never
+        // World) and DELIBERATELY omits the daemon's own SID that the
+        // control/egress/inference entries carry: the daemon binds no listener on
+        // 564, so it is not a party on the share plane.
+        for s in &plan9_shares {
+            doc_builder = doc_builder.plan9_share(
+                s.aname.clone(),
+                s.host.to_string_lossy().into_owned(),
+                s.readonly,
+            );
+        }
+        if !plan9_shares.is_empty() {
+            doc_builder = doc_builder.service(
+                &proxenos_hcs::service_guid_for_port(proxenos_hcs::PLAN9_PORT),
+                true,
+                PLAN9_SERVICE_PRINCIPALS,
             );
         }
         let document = doc_builder.to_json();
@@ -748,6 +781,10 @@ impl NativeWindowsVmBackend {
             },
         );
 
+        // Mount records are backend truth (byzantion/9.1): each writable/ro `Bind`
+        // records `realization = "9p"` (the vp9fs Plan9 share wired at byzantion/9.7),
+        // `Tmpfs` records "tmpfs"; the daemon-socket / inference channels are not
+        // filesystem mounts and are skipped.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
@@ -756,6 +793,7 @@ impl NativeWindowsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "9p"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
@@ -1177,15 +1215,18 @@ async fn handshake_one_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec::{ResourceLimits, WasiFeatures};
     use proxenos_audit::SqliteAuditLog;
     use proxenos_capabilities::{
-        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
     };
     use proxenos_credentials::BrokerImpl;
     use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
     use std::os::windows::io::OwnedSocket;
+    use std::time::Duration;
     use tempfile::TempDir;
     use time::format_description::well_known::Rfc3339;
 
@@ -1236,7 +1277,9 @@ mod tests {
             attribution: Arc::new(Attribution::new()),
             broker,
             guest_kernel: tmp.path().join("bzImage"),
-            guest_initrd: tmp.path().join("initrd.img"),
+            // The synthetic handshake tests drive a loopback `Connection` and never
+            // boot a UVM, so the rootdisk path is arbitrary here (never opened).
+            guest_rootdisk: Some(tmp.path().join("rootdisk.vhdx")),
             // The synthetic handshake tests use a TCP-loopback `Connection`, never a
             // real HvSocket bind, so the production default suffices (no `BA`).
             control_service_principals:
@@ -1253,6 +1296,118 @@ mod tests {
             capabilities,
             backend,
         }
+    }
+
+    /// byzantion/9.7: a create requesting more than `MAX_PLAN9_SHARES` host `Bind`
+    /// shares is a typed refusal, fired while translating cmdline tokens — before
+    /// ANY stateful work: no helper call, no HvSocket bind, no row. (Writable Binds
+    /// within the cap are realized as Plan9 shares now; that positive path is covered
+    /// hermetically by the `codec::translate_windows_mounts` tests + live at
+    /// 9.8/9.10.) Mirrors the Firecracker twin's share-cap refusal.
+    #[tokio::test]
+    async fn create_refuses_more_than_max_shares_before_any_hcs_call() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+
+        let audit: Arc<dyn AuditLog> =
+            Arc::new(SqliteAuditLog::open(env.pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(env.pool.clone(), audit));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "S-1-5-21-unit-test".into(),
+                username: "hcs-unit".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "hcs-unit".into(),
+                    version: "0".into(),
+                    host: "mjolnir".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::sandbox_lifecycle_all(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+                "test.hcs_share_cap".into(),
+            )
+            .await
+            .unwrap();
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &CapabilityGrant::sandbox_lifecycle_all(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.hcs_share_cap".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::Native,
+            limits: ResourceLimits {
+                memory_bytes: 128 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            // One more than the cap -> the typed refusal, before any HCS call.
+            mounts: (0..=crate::codec::MAX_PLAN9_SHARES)
+                .map(|n| Mount::Bind {
+                    host: PathBuf::from(format!(r"C:\Users\op\project{n}")),
+                    guest: PathBuf::from(format!("/workspace{n}")),
+                    readonly: false,
+                })
+                .collect(),
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "hcs-share-cap".into(),
+            name_hint: "hcs".into(),
+        };
+
+        let err = env
+            .backend
+            .create(pass, spec, user.id, None, session.id, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains("at most")),
+            "expected a max-shares refusal, got {err:?}"
+        );
+        assert!(
+            SandboxStore::new(env.pool.clone())
+                .list_active_native_windows()
+                .await
+                .unwrap()
+                .is_empty(),
+            "an over-cap create must leave no row"
+        );
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback

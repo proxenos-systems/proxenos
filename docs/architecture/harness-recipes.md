@@ -24,7 +24,7 @@ harness-specific bits:
 |---|---|
 | `name`, `recipe_version`, `enabled` | Identity + the operator kill-switch (`UNIQUE(name)` among enabled). |
 | `kind_requested`, `limits` | The sandbox shape (`SandboxKindRequest`, `ResourceLimits`) — passed through to create. |
-| `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Project`, `Work`) are bound to host paths at **launch time** — the recipe never stores host paths. |
+| `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Workspace`, `Harness`) are bound to host paths at **launch time** — the recipe never stores host paths. |
 | `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
@@ -54,14 +54,17 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 
 ## `resolve_launch`: the pure half
 
-`proxenos_recipes::resolve_launch(recipe, params) -> ResolvedLaunch` is a pure
-function from a recipe + launch params to a foundation `SandboxSpec` +
-`owning_task`:
+`proxenos_recipes::resolve_launch(recipe, params, realization) -> ResolvedLaunch`
+is a pure function from a recipe + launch params + a caller-computed
+[realization](#mount-realization) to a foundation `SandboxSpec` + `owning_task`:
 
-- **Mounts** are all-or-nothing and loud: every `mount_spec` role needs exactly
-  one absolute host path in the params; a duplicate, missing, or unreferenced
-  role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`. After the
-  recipe's binds, resolution appends `Mount::DaemonSocket` — the control
+- **Mounts** consult the realization PER ROLE, so one launch may mix both arms.
+  A `HostBind` role needs exactly one absolute host path in the params and
+  becomes a `Mount::Bind`; a duplicate, missing, or unreferenced role is
+  `InvalidLaunchParams`. A `GuestTmpfs` role becomes a 1 GiB `Mount::Tmpfs` and
+  accepts NO host path — one supplied for it is refused, never dropped (a
+  read-only role refuses too; tmpfs has no ro arm).
+  After the role mounts, resolution appends `Mount::DaemonSocket` — the control
   channel is platform plumbing a recipe never declares: native-Linux realizes
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
   `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
@@ -82,6 +85,56 @@ function from a recipe + launch params to a foundation `SandboxSpec` +
 
 Being pure, the resolution is unit-tested exhaustively in
 `proxenos-recipes/src/launch.rs` without any sandbox machinery.
+
+### Mount realization
+
+`MountRealization` is computed by the CALLER, not by this crate — which is why
+`proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
+kernel's `launch_realization(linux, kind, role, path_supplied)` decides it **per
+role** (byzantion/9.5, ADR 0026 decision 6 as amended):
+
+| platform × tier | role | path supplied | realization | vehicle |
+|---|---|---|---|---|
+| Linux × `NativeVm` | workspace | yes | `HostBind` | 9p share (byzantion/9.3) |
+| Linux × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
+| Linux × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux × `Native` | any | required | `HostBind` | OCI bind mount |
+| macOS × any | any | required | `HostBind` | virtio-fs share |
+
+So a seeded VM-floor recipe launches with zero configuration *and* accepts a
+real host workspace when one is offered — the same recipe, two shapes, chosen at
+launch.
+
+**Why the harness role never shares on the micro-VM tier.** Historically this
+was forced: provisioning writes symlinks — npm and bun both realize
+`node_modules/.bin` entries as symlinks — and the 9p share plane refused
+`TSYMLINK` outright, so a shared `/harness` was a `HOME` no package manager
+could install into. As of ADR 0027 that forcing constraint is gone: the
+vendored `p9` server creates symlinks under a target-containment policy, so a
+package install onto a share now succeeds (proven live in
+`live_fc_share_link_semantics_and_installers` — the same test that once
+recorded the failure). The harness role stays guest tmpfs anyway, now as
+POLICY rather than necessity: VM-tier harness state is per-launch by design and
+`future/0015` §1 (a pre-baked harness layer) removes the ~3 s reinstall cost
+entirely when it matters; making `/harness` a share is a separate product
+decision, deliberately not taken with ADR 0027 (whose scope is the workspace
+role). A supplied `--harness` path is refused rather than dropped, because a
+dropped path means the operator's directory silently fails to appear.
+
+**The shared workspace, post-ADR-0027.** A project's own `npm install` in a
+shared `/workspace` now works (proven live on Odin): the vendored server admits
+a contained-relative `.bin` symlink and refuses only absolute or root-escaping
+targets (and `mknod`). npm is the supported installer; bun's `file:`-dependency
+install still fails on the share for a bun-specific reason (its `.bin` link is
+relative-contained too, so it is NOT the policy refusing it) — recorded, not
+chased. The containment check is creation-time and
+lexical — a later `rename` can re-point a contained `..`-target, the recorded
+ADR 0027 residual — with the per-thread landlock remaining the sole boundary
+for every operation the server performs. `future/0049` §1 records the decision;
+§2 (the 9p performance ceiling) is the remaining open item on this tier.
+
+Off-tier the supply is all-or-nothing: every declared role needs its path, which
+keeps "I forgot the second folder" from silently becoming a half-scratch sandbox.
 
 ## `recipe_launch`: pre-issuance + the shared create core
 

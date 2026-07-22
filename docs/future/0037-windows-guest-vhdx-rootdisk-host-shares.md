@@ -1,7 +1,12 @@
 # future/0037 — Windows guest: VHDX rootdisk + host-visible workspace shares (the fat-initramfs follow-up)
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-feature
+> **Resolved:** byzantion/9.7–9.10 (2026-07-22) — in full: the vp9fs Plan9
+> share plane (9.7/9.8, `results/M9.8.jsonl`), the VHDX read-only rootdisk
+> (9.9, `results/M9.9.jsonl` — the memory floor fell 2 GiB → 1 GiB), and the
+> recorded workspace-share brokered flagship + the fat-initramfs boot-arm
+> removal (9.10, `results/M9.10.jsonl`; VHDX-only).
 > **Blocking:** A production-hardening migration deferred out of v1.0/phase-12
 > M12.6. The fat flagship guest ships as a fat gzip-cpio initramfs (a writable
 > tmpfs root → the recipe's harness writes need no host-share; reuses the

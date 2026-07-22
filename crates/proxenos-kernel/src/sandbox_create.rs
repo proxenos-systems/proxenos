@@ -23,7 +23,9 @@ use crate::Kernel;
 use proxenos_capabilities::{
     CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
 };
-use proxenos_sandbox::{NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec};
+use proxenos_sandbox::{
+    Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec,
+};
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
 use thiserror::Error;
 use uuid::Uuid;
@@ -174,6 +176,20 @@ pub(crate) async fn create_sandbox_in_process(
     // tier set (the recipe-declared floor) is denied `permission_denied`
     // if it does not admit this tier. The tier is host-agnostic here; the
     // registry resolves availability (a KVM-less host → `unavailable`).
+    // byzantion/9.11: the required grant also names whether the spec
+    // carries a WRITABLE host bind (the sandbox→host write window), so a
+    // cap attenuated to `allow_writable_binds: false` refuses such a
+    // create with the same standing idiom. Only writable `Bind`s claim
+    // the axis — tmpfs/ro-bind/socket mounts open no host write surface.
+    let has_writable_bind = spec.mounts.iter().any(|m| {
+        matches!(
+            m,
+            Mount::Bind {
+                readonly: false,
+                ..
+            }
+        )
+    });
     let pass = match check_supplied_capability_value(
         kernel,
         user_id,
@@ -181,6 +197,7 @@ pub(crate) async fn create_sandbox_in_process(
         lifecycle_capability_id,
         &CapabilityGrant::SandboxLifecycle {
             allowed_tiers: vec![tier_of(spec.kind_requested)],
+            allow_writable_binds: has_writable_bind,
         },
         "sandbox_create",
     )

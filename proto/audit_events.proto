@@ -8,6 +8,9 @@ package proxenos.audit.v1;
 // proxenos-audit that links each emitted event_kind string to its payload
 // type, and a build-time check rejects drift. Do not strip these markers;
 // they are not noise.
+//
+// One exception (byzantion/9.1): `MountRecordProto` is a marker-less
+// shared sub-record embedded in two payloads, not a payload itself.
 
 // AUDITED: kind = "session.opened"
 message SessionOpenedPayload {
@@ -172,6 +175,19 @@ message CredentialResolvedPayload {
 // ones are never renamed or removed. The full set is documented in CLAUDE.md
 // at the 4.4 close.
 
+// One realized (sandbox.created — backend truth) or intended
+// (recipe.launched — launch intent) filesystem mount. NOT a payload:
+// no AUDITED marker; embedded `repeated` in the two payloads
+// (byzantion/9.1, ADR 0026 decision 7). `DaemonSocket`/`InferenceSocket`
+// are channels, not filesystem mounts — never recorded here.
+message MountRecordProto {
+  string guest_path = 1;
+  string host_path = 2;                  // empty for tmpfs
+  bool read_write = 3;
+  string realization = 4;                // append-only: 'bind' | 'virtiofs' | '9p' | 'tmpfs'
+  string role = 5;                       // recipe layer only ('workspace' | 'harness'); empty on sandbox.created
+}
+
 // AUDITED: kind = "sandbox.created"
 message SandboxCreatedPayload {
   string sandbox_id = 1;
@@ -181,6 +197,7 @@ message SandboxCreatedPayload {
   string authorizing_capability = 5;     // CapabilityId of the SandboxLifecycle cap
   uint32 effective_cpu_millicores = 6;   // may differ from requested (macOS rounding)
   string label = 7;
+  repeated MountRecordProto mounts = 8;  // backend truth (byzantion/9.1); legacy events decode empty
 }
 
 // AUDITED: kind = "sandbox.create_failed"
@@ -435,6 +452,11 @@ message RecipeLaunchedPayload {
   // The per-sandbox SandboxExec capability minted for the setup command
   // and returned for the interactive entrypoint exec.
   string exec_capability_id = 6;
+  // Launch intent (byzantion/9.1): the resolved role mounts with `role`
+  // filled and `realization` from the chosen MountRealization; the
+  // backend's ground truth rides sandbox.created. Legacy events decode
+  // empty.
+  repeated MountRecordProto mounts = 7;
 }
 
 // v1.0/phase-6 routing — the route-alias registry kinds (6.1). Both carry the

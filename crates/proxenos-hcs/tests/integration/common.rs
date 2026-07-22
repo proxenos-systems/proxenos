@@ -73,7 +73,8 @@ pub fn boot_uvm(cmdline_extra: &str) -> (ComputeSystem, HvSocketListener, Guid) 
     }
 
     let document = ComputeSystemDocument::new("proxenos-hcs-smoke")
-        .kernel(kernel, initrd, cmdline)
+        .kernel(kernel, cmdline)
+        .initrd(initrd)
         .resources(1024, 2)
         .com0_named_pipe(unique_pipe_name())
         // The BindSecurityDescriptor gates which HOST principal may bind the listener.

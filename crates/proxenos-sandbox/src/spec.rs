@@ -82,18 +82,25 @@ pub struct ResourceLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Mount {
-    /// Bind-mount a host path into the container. `readonly = true`
-    /// is the default and strongly recommended; writable mounts
-    /// require `SandboxLifecycle` issued with a narrower capability
-    /// template flagging writability.
+    /// Bind-mount a host path into the sandbox. `readonly = true` is the
+    /// recommended default. Each backend realizes `Bind` with its
+    /// platform's share primitive (youki: OCI bind; AVF: virtio-fs; the
+    /// FC/HCS 9p vehicles land across byzantion/phase-9) or refuses
+    /// typed at create — never a silent drop (ADR 0026).
     Bind {
         /// Path in the host filesystem (must exist and be
         /// accessible to the daemon).
         host: PathBuf,
-        /// Path inside the container.
+        /// Path inside the sandbox.
         guest: PathBuf,
-        /// `true` mounts read-only; `false` requires the cap to
-        /// have been issued with the `writable_mounts` attenuation.
+        /// `true` mounts read-only (enforcement is per-backend: OCI
+        /// `ro` + landlock, host-side share flags, or a typed refusal
+        /// where the platform cannot enforce it — the ADR 0026 matrix).
+        /// `false` is capability-gated (byzantion/9.11): the create
+        /// core's required `SandboxLifecycle` grant claims
+        /// `allow_writable_binds` iff the spec carries a writable
+        /// `Bind`, so a cap attenuated to `false` refuses the create
+        /// `permission_denied`.
         readonly: bool,
     },
     /// A tmpfs scoped to the container.

@@ -30,11 +30,14 @@
 //! - **The supervisor owns the child** and gets a REAL exit signal
 //!   (`wait()`), racing the wall-clock — see
 //!   `super::fc_supervisor_task`.
-//! - **No host-visible `Bind` mounts** (ledger 11, `future/0049`):
-//!   Firecracker has no virtio-fs, deliberately. `Bind` is a typed
-//!   refusal at create; `Tmpfs` rides the existing `proxenos.tmpfs.<i>`
-//!   tokens; `DaemonSocket`/`InferenceSocket` are vsock, never mounts
-//!   (the AVF arm).
+//! - **Writable host `Bind` mounts ride a 9p share** (byzantion/9.3, ADR
+//!   0026): Firecracker has no virtio-fs, so each writable `Bind` is
+//!   served in-daemon as a 9P2000.L share over the guest mux (one extra
+//!   listener per share, `v.sock_5200{3+i}`; see the `fc_shares`
+//!   module). A read-only `Bind` is a typed refusal (the
+//!   phase-9 PRD — the crate's server is rw-only). `Tmpfs` rides the
+//!   existing `proxenos.tmpfs.<i>` tokens; `DaemonSocket`/`InferenceSocket`
+//!   are vsock, never mounts (the AVF arm).
 //!
 //! The egress (52001) and inference (52002) mux listeners are bound
 //! with control (guest-ABI stability). As of byzantion/8.4 their
@@ -73,7 +76,7 @@ use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
@@ -231,7 +234,8 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
 /// `NAME=colon:joined:paths` literals) the guest entrypoint reads to arm
 /// its in-guest landlock ruleset (byzantion/8.2, ADR 0023 decision 5): the
 /// RO surface is the rootfs `/` (the RO ext4 rootdisk is `EROFS`); the RW
-/// surfaces are exactly the tmpfs mounts.
+/// surfaces are the tmpfs mounts and (byzantion/9.3) the writable-`Bind`
+/// 9p-share mountpoints.
 ///
 /// This deliberately does NOT reuse the container tier's
 /// `landlock::compute_paths`: that helper also pushes `/run/proxenos` into
@@ -256,8 +260,16 @@ fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
         .iter()
         .filter_map(|m| match m {
             Mount::Tmpfs { guest, .. } => Some(guest.clone()),
-            // Bind is refused before create on this tier; DaemonSocket /
-            // InferenceSocket are vsock, not filesystem mounts.
+            // byzantion/9.3: a writable Bind mounts a 9p share at `guest`;
+            // its mountpoint joins the RW set so the in-guest landlock pass
+            // admits writes. A read-only Bind is refused at create on this
+            // tier and never reaches here. DaemonSocket / InferenceSocket
+            // are vsock channels, not filesystem mounts.
+            Mount::Bind {
+                guest,
+                readonly: false,
+                ..
+            } => Some(guest.clone()),
             _ => None,
         })
         .collect();
@@ -311,6 +323,12 @@ pub(super) struct ActiveVm {
     /// inference channel when wired (`Mount::InferenceSocket` + a
     /// sink); the drop loop otherwise.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// Per-writable-`Bind` 9p-share-mux accept loops (`_5200{3+i}`,
+    /// byzantion/9.3). Each serves the `p9::Server` on dedicated
+    /// landlocked threads; aborted on teardown like the other mux loops
+    /// (the serving threads themselves exit when the VMM's death closes
+    /// the UDS peers).
+    p9_share_tasks: Vec<tokio::task::JoinHandle<()>>,
     /// The per-sandbox socket dir, removed on teardown.
     sandbox_dir: PathBuf,
 }
@@ -325,6 +343,9 @@ impl ActiveVm {
             t.abort();
         }
         if let Some(t) = &self.inference_task {
+            t.abort();
+        }
+        for t in &self.p9_share_tasks {
             t.abort();
         }
     }
@@ -488,24 +509,70 @@ impl FirecrackerBackend {
             });
         }
 
-        // Mount translation, with the ledger-11 posture: `Bind` is a
-        // typed refusal (Firecracker has no virtio-fs — deliberately;
-        // Bind recipes stay on the container tier), `Tmpfs` rides the
-        // existing cmdline tokens, `DaemonSocket`/`InferenceSocket`
-        // are vsock, never mounts (ADR-0007 D1, the AVF arm). NO
-        // `proxenos.mount.<i>` token is ever emitted by this backend
-        // (those are virtiofs-specific in the entrypoint).
+        // Mount translation (byzantion/9.3, ADR 0026 — the ledger-11
+        // "no host mounts" posture relaxed for writable shares): a
+        // writable `Bind` is served as a 9p share (`proxenos.mount9p.<i>`
+        // token + a per-share mux listener bound below); a read-only
+        // `Bind` is a typed refusal (the crate's server is rw-only — the
+        // phase-9 PRD); `Tmpfs` rides the existing `proxenos.tmpfs.<i>`
+        // tokens; `DaemonSocket`/`InferenceSocket` are vsock, never mounts
+        // (ADR-0007 D1, the AVF arm). NO `proxenos.mount.<i>` token is ever
+        // emitted by this backend (those are virtiofs-specific).
+        //
+        // Fail-closed on a landlock-less host: the p9 crate does not
+        // confine paths itself (ADR 0026 as-built — it is designed to run
+        // inside a minijail), so the daemon's per-thread landlock is the
+        // sole filesystem-confinement boundary for a share. A host without
+        // Landlock v2 cannot serve a writable share safely, so it is
+        // refused at create rather than served unconfined. Probed once, up
+        // front, only when a Bind is present.
+        let landlock_v2_for_shares = spec.mounts.iter().any(|m| matches!(m, Mount::Bind { .. }))
+            && crate::backend::kernel_features::KernelFeatures::probe().landlock_v2;
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;
+        // Each writable Bind: (share index, host root). Bound + served
+        // after the socket dir exists, below; the guest mountpoint is
+        // consumed inline into the cmdline token.
+        let mut p9_shares: Vec<(usize, PathBuf)> = Vec::new();
         for m in &spec.mounts {
             match m {
-                Mount::Bind { host, .. } => {
-                    return Err(SandboxError::FeatureUnsupported(format!(
-                        "host Bind mounts are not supported under the Linux micro-VM tier \
-                         (docs/future/0049): the request binds {}; keep Bind-mount recipes \
-                         on the container tier",
-                        host.display()
-                    )));
+                Mount::Bind {
+                    host,
+                    guest,
+                    readonly,
+                } => {
+                    if *readonly {
+                        return Err(SandboxError::FeatureUnsupported(format!(
+                            "read-only host Bind mounts are not supported under the Linux \
+                             micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
+                             read-only. Writable Binds are served as 9p shares; keep read-only \
+                             Bind recipes on the container tier.",
+                            host.display()
+                        )));
+                    }
+                    let index = p9_shares.len();
+                    if index >= super::fc_shares::MAX_P9_SHARES as usize {
+                        return Err(SandboxError::FeatureUnsupported(format!(
+                            "too many writable Bind shares for the Linux micro-VM 9p tier: the \
+                             maximum is {} per sandbox (ports 52003–52006)",
+                            super::fc_shares::MAX_P9_SHARES
+                        )));
+                    }
+                    if !landlock_v2_for_shares {
+                        return Err(SandboxError::FeatureUnsupported(
+                            "writable host Bind shares require Landlock v2 (kernel >= 5.19) on \
+                             the Linux micro-VM tier: the daemon's 9p share server relies on a \
+                             per-thread landlock restriction for filesystem confinement, so a \
+                             host without it is refused rather than served unconfined"
+                                .to_string(),
+                        ));
+                    }
+                    let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
+                    mount_tokens.push(format!(
+                        "proxenos.mount9p.{index}={port}:proxenos_share_{index}:{}:rw",
+                        guest.display(),
+                    ));
+                    p9_shares.push((index, host.clone()));
                 }
                 Mount::Tmpfs { guest, size_bytes } => {
                     mount_tokens.push(format!(
@@ -615,7 +682,15 @@ impl FirecrackerBackend {
         let dir = self.sandbox_dir(sandbox_id);
         let api_sock = dir.join("api.sock");
         let vsock_uds = dir.join("v.sock");
-        let longest = dir.join(format!("v.sock_{}", Self::INFERENCE_PORT));
+        // The longest mux socket name is the highest port ever bound. With
+        // 9p shares (byzantion/9.3) that is `v.sock_52006`
+        // (`P9_SHARE_PORT_BASE + MAX_P9_SHARES - 1`); every mux port is 5
+        // digits, so this is the same length as the inference port — an
+        // exact, self-documenting upper bound on the AF_UNIX path.
+        let longest = dir.join(format!(
+            "v.sock_{}",
+            super::fc_shares::P9_SHARE_PORT_BASE + super::fc_shares::MAX_P9_SHARES - 1
+        ));
         if longest.as_os_str().len() > 107 {
             return Err(SandboxError::Backend(format!(
                 "state dir too deep for the per-sandbox vsock mux socket: {} exceeds the \
@@ -649,6 +724,25 @@ impl FirecrackerBackend {
                 return Err(err);
             }
         };
+
+        // byzantion/9.3: one more mux listener per writable Bind (the 9p
+        // share plane, `v.sock_5200{3+i}`), bound BEFORE InstanceStart like
+        // the trio. Carries `(listener, host root, share index)` for the
+        // accept loops spawned after the VMM configures.
+        let mut p9_listeners: Vec<(UnixListener, PathBuf, usize)> =
+            Vec::with_capacity(p9_shares.len());
+        for (index, host_root) in &p9_shares {
+            let port = super::fc_shares::P9_SHARE_PORT_BASE + *index as u32;
+            match bind_mux(port) {
+                Ok(listener) => p9_listeners.push((listener, host_root.clone(), *index)),
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
+                        .await;
+                    return Err(err);
+                }
+            }
+        }
 
         // Pre-start registration: nonce + CID + pending credentials,
         // so a fast-booting guest can't race the inserts.
@@ -924,6 +1018,24 @@ impl FirecrackerBackend {
             _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
         });
 
+        // byzantion/9.3: one 9p-share accept loop per writable Bind. All
+        // share loops of this sandbox share a serving-thread counter so
+        // the total is bounded at MAX_P9_SHARES (the counter lives only as
+        // long as the loops; the loops are aborted on teardown).
+        let p9_inflight = Arc::new(AtomicUsize::new(0));
+        let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
+            .into_iter()
+            .map(|(listener, host_root, index)| {
+                tokio::spawn(super::fc_shares::run_p9_share_accept_loop(
+                    listener,
+                    host_root,
+                    Arc::clone(&p9_inflight),
+                    sandbox_id,
+                    index,
+                ))
+            })
+            .collect();
+
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
@@ -934,10 +1046,15 @@ impl FirecrackerBackend {
                 control_accept_task,
                 egress_task,
                 inference_task,
+                p9_share_tasks,
                 sandbox_dir: dir,
             },
         );
 
+        // Mount records are backend truth (byzantion/9.1). byzantion/9.3
+        // flipped the Bind arm: a writable Bind is served as a 9p share, so
+        // its record now flows with the "9p" realization (tmpfs records
+        // share the vehicle). No new audit kind — the count stays 51.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinuxVm).to_string(),
@@ -946,6 +1063,7 @@ impl FirecrackerBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "9p"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);

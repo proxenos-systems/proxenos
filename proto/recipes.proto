@@ -48,7 +48,10 @@ message CredentialHandleRefProto {
 
 // One mount STRUCTURE entry: the guest-side shape is baked into the recipe;
 // the host path for each role is supplied at launch time (`launch_params`),
-// never stored. Always realized as a bind mount at launch.
+// never stored. How it realizes is decided per launch (byzantion/9.5): a
+// host bind wherever paths are supplied — 9p shares on the Linux micro-VM
+// tier, virtio-fs on AVF, an OCI bind on youki — or guest-local tmpfs
+// scratch when a Linux micro-VM launch supplies none.
 message RecipeMountProto {
   MountRoleProto role = 1;
   string guest_path = 2;           // absolute path inside the sandbox

@@ -681,7 +681,8 @@ impl NativeLinuxBackend {
         // termination.
         let _ = std::fs::remove_file(bundle_path.join("config.json"));
 
-        // sandbox.created audit.
+        // sandbox.created audit. Mount records are backend truth
+        // (byzantion/9.1): OCI binds realize Bind verbatim.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinux).to_string(),
@@ -690,6 +691,7 @@ impl NativeLinuxBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores: spec.limits.cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "bind"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);

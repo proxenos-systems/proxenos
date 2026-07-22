@@ -476,14 +476,29 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
     Ok(())
 }
 
-/// byzantion/8.5 arm (c), the hermetic half: on Linux the VM-floor seeded
-/// recipe refuses BOTH ways at the daemon door on a tier-less host. The
-/// firecracker binary path is stubbed to a nonexistent file so the probe
-/// fails deterministically on ANY Linux host (KVM or not, embedded guest or
-/// not): (i) a supplied host path is the `bad_request` GuestTmpfs refusal
-/// naming `docs/future/0049` — raised BEFORE the tier-availability check;
-/// (ii) the bare no-mounts launch is the typed `unavailable` naming the
-/// probe finding — never a silent container downgrade (ADR 0008/0023).
+/// byzantion/8.5 arm (c), the hermetic half — recast at byzantion/9.5 for
+/// the per-launch realization seam. On Linux the VM-floor seeded recipe is
+/// driven three ways on a tier-less host; the firecracker binary path is
+/// stubbed to a nonexistent file so the probe fails deterministically on ANY
+/// Linux host (KVM or not, embedded guest or not):
+///
+/// (i) a `--harness` path is REFUSED `bad_request` naming the scratch
+/// realization: on this tier the harness role is always guest tmpfs
+/// (byzantion/9.5 — npm and bun both symlink `node_modules/.bin` and the 9p
+/// plane refuses symlinks), so a supplied path is turned away rather than
+/// silently dropped.
+///
+/// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
+/// scratch arm, `unavailable` here because the tier itself is absent; never a
+/// silent container downgrade (ADR 0008/0023).
+///
+/// (iii) a WORKSPACE-ONLY launch — the shape the tier actually supports — gets
+/// past resolution (workspace binds as a 9p share, harness stays scratch) and
+/// reaches the tier check, so it surfaces `unavailable` rather than any
+/// `bad_request`. That is the hermetic proof the per-role decision fired, on
+/// every Linux lane, with no VM in sight: before byzantion/9.5 this same
+/// request was the all-or-nothing "no host path supplied" refusal.
+///
 /// The tier's absence is a first-class tested state, not a skip; this runs
 /// green on the hosted no-KVM lanes and creates no sandbox.
 #[cfg(target_os = "linux")]
@@ -512,8 +527,8 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         "the seeded claude-code requests the VM floor (byzantion/8.3)"
     );
 
-    // (i) Bind × floor: host paths on a VM-floor launch refuse bad_request
-    // (the GuestTmpfs realization), BEFORE any tier check.
+    // (i) a supplied harness path is refused: that role is guest scratch on
+    // this tier whatever the caller passes (byzantion/9.5).
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -538,21 +553,21 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         proto::server_frame::Body::Error(e) => {
             anyhow::ensure!(
                 e.code == "bad_request",
-                "Bind × floor should refuse bad_request; got {} {}",
+                "a supplied harness path must refuse bad_request on this tier; got {} {}",
                 e.code,
                 e.message
             );
             anyhow::ensure!(
-                e.message.contains("guest tmpfs") && e.message.contains("0049"),
-                "the refusal names the GuestTmpfs realization + future/0049: {}",
+                e.message.contains("guest tmpfs scratch"),
+                "the refusal names the realization that rejected it: {}",
                 e.message
             );
             eprintln!(
-                "{test_name}: Bind × floor refused: {} {}",
+                "{test_name}: harness path refused: {} {}",
                 e.code, e.message
             );
         }
-        other => anyhow::bail!("expected the Bind × floor refusal; got {other:?}"),
+        other => anyhow::bail!("expected the harness-path refusal; got {other:?}"),
     }
 
     // (ii) the tier-less bare launch: typed unavailable naming the probe
@@ -587,6 +602,47 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             );
         }
         other => anyhow::bail!("expected the tier-less refusal; got {other:?}"),
+    }
+
+    // (iii) workspace-only — the shape this tier supports. It must get PAST
+    // resolution (no bad_request) to the tier check, which is the hermetic
+    // proof the per-role decision fired: pre-9.5 this refused as an
+    // all-or-nothing missing-path error.
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.clone(),
+            recipe_id: seed.id.clone(),
+            mounts: vec![proto::RecipeLaunchMount {
+                role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                host_path: "/tmp".into(),
+            }],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "unavailable",
+                "a workspace-only launch must reach the tier check, not refuse \
+                 at resolution; got {} {}",
+                e.code,
+                e.message
+            );
+            anyhow::ensure!(
+                !e.message.contains("no host path supplied"),
+                "the pre-9.5 all-or-nothing refusal must NOT fire when only the \
+                 workspace path is supplied (the per-role seam): {}",
+                e.message
+            );
+            eprintln!(
+                "{test_name}: workspace-only launch reached the tier check: {} {}",
+                e.code, e.message
+            );
+        }
+        other => anyhow::bail!("expected the tier-less refusal past resolution; got {other:?}"),
     }
     Ok(())
 }

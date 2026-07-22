@@ -174,9 +174,11 @@
       // /harness is the one convention for the harness-role default (the
       // seeded recipes' Harness mount since v1.0/8.6): /workspace is the
       // project the harness works ON; /harness is the harness's own
-      // home (config, caches, installed tools). Both are pre-baked AVF
-      // guest mountpoints (a hard requirement — the rootdisk is RO;
-      // /scratch is the third baked path for recipes that want one).
+      // home (config, caches, installed tools). Both are pre-baked guest
+      // mountpoints in the AVF *and* Firecracker images (a hard
+      // requirement — the rootdisk is RO, so nothing can mkdir one at
+      // boot; they are also where 9p shares land on the VM tier since
+      // byzantion/9.5. /scratch is the third baked path.)
       mount_spec: [
         { role: "workspace", guest_path: "/workspace", read_write: true },
         { role: "harness", guest_path: "/harness", read_write: true },
@@ -276,36 +278,44 @@
     }
   }
 
+  function clearPath(role: string) {
+    delete launchPaths[role];
+  }
+
   const launchRoles: string[] = $derived.by(() =>
     launching
       ? Array.from(new Set(launching.mount_spec.map((m) => m.role)))
       : [],
   );
-  /** The tier-aware skip (byzantion/8.4b): on Linux a `native_vm`
-   * recipe's role mounts realize as VM-private tmpfs and the daemon
-   * refuses any supplied host path, so the dialog offers no pickers.
-   * Every other platform × kind keeps host Bind mounts (macOS AVF /
-   * Windows HCS share the picked folders). Mirrors the kernel's
-   * mount-realization predicate in
+  /** The Linux micro-VM tier (byzantion/8.4b, reshaped at 9.5). There the
+   * harness role is ALWAYS VM-private scratch — its provisioning writes
+   * symlinks, which the tier's 9p share plane refuses — so only the
+   * workspace folder can be shared, and even that is optional. Everywhere
+   * else host Bind mounts are the only shape and every role needs a
+   * folder. Mirrors the kernel's `launch_realization` in
    * `proxenos-kernel/src/recipe_launch.rs`. */
-  const vmScratch = $derived.by(
+  const vmTier = $derived.by(
     () => hostPlatform === "linux" && launching?.kind_requested === "native_vm",
   );
+  /** Roles the operator can actually pick a folder for. */
+  const pickableRoles = $derived(
+    vmTier ? launchRoles.filter((r) => r !== "harness") : launchRoles,
+  );
+  /** Off-tier the rule is all-or-nothing, mirroring `resolve_launch`; on the
+   * VM tier the one pickable folder is simply optional. */
   const launchReady = $derived(
-    vmScratch ||
-      (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
+    vmTier || (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
   );
 
   async function submitLaunch(thenAttach: boolean) {
     if (!launching) return;
     busy = true;
     dialogError = null;
-    const mounts: LaunchMountArg[] = vmScratch
-      ? []
-      : launchRoles.map((role) => ({
-          role,
-          host_path: launchPaths[role],
-        }));
+    // Only ever send paths for pickable roles: a harness path on the VM tier
+    // is a daemon-side `bad_request`, so the surface must not offer one.
+    const mounts: LaunchMountArg[] = pickableRoles
+      .filter((role) => launchPaths[role])
+      .map((role) => ({ role, host_path: launchPaths[role] }));
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
@@ -563,12 +573,15 @@
 <dialog bind:this={launchEl} class="editor">
   {#if launching}
     <h3>Launch <span class="mono">{launching.name}</span></h3>
-    {#if vmScratch}
+    {#if vmTier}
       <p class="hint">
-        This recipe runs in its own micro-VM. Its folders are
-        VM-private scratch — they start empty inside the VM and are
-        freed when the sandbox is destroyed. Nothing on this machine
-        is shared with it, so there are no folders to pick.
+        This recipe runs in its own micro-VM. Sharing a
+        <span class="mono">workspace</span> folder is optional — pick one and
+        the sandbox edits those files in place; leave it empty and it gets
+        VM-private scratch that starts empty and is freed when the sandbox
+        is destroyed. The harness's own home is always VM-private on this
+        tier, so its tools are reinstalled per launch (a few seconds) and
+        nothing of it lands on this machine.
       </p>
     {:else}
       <p class="hint">
@@ -592,16 +605,31 @@
             </span>
           </span>
           <div class="pick-row">
-            {#if vmScratch}
-              <span class="picked">VM-private scratch (starts empty)</span>
-            {:else}
-              <span class="mono picked">
-                {launchPaths[role] ?? "no folder chosen"}
-              </span>
-              <button class="btn small" onclick={() => pickPath(role)}>
-                Choose…
-              </button>
-            {/if}
+            <span class="mono picked">
+              {launchPaths[role] ??
+                (vmTier ? "VM-private (starts empty)" : "no folder chosen")}
+            </span>
+            <!-- Both buttons are ALWAYS rendered (no-CLS) and disabled where
+                 they do not apply: a role the tier pins to scratch cannot be
+                 picked, and without a Clear a VM-tier user who picks a
+                 workspace folder has no way back to the scratch launch. -->
+            <button
+              class="btn small"
+              disabled={!pickableRoles.includes(role)}
+              title={pickableRoles.includes(role)
+                ? "Share a host folder with the sandbox"
+                : "Always VM-private on this tier"}
+              onclick={() => pickPath(role)}
+            >
+              Choose…
+            </button>
+            <button
+              class="btn small"
+              disabled={!launchPaths[role]}
+              onclick={() => clearPath(role)}
+            >
+              Clear
+            </button>
           </div>
         </div>
       {/each}
@@ -711,8 +739,8 @@
       launch; the recipe stores the guest side. By convention
       <span class="mono">/workspace</span> is the project the harness
       works on, and <span class="mono">/harness</span> is the harness's
-      own home — its config, caches, and installed tools. Both persist
-      on this Mac as the folders you pick.
+      own home — its config, caches, and installed tools. Both persist on
+      this machine as the folders you pick at launch.
     </p>
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">

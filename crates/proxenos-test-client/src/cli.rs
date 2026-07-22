@@ -334,6 +334,12 @@ pub enum SandboxCommand {
         /// Name hint for the sandbox (informs the generated name).
         #[arg(long, default_value = "")]
         name_hint: String,
+        /// Bind mount as `host:guest:ro|rw`; repeatable (byzantion/9.2).
+        /// The mode and guest path parse from the RIGHT, so a Windows
+        /// host path's drive colon survives. On VM tiers the guest path
+        /// must be a pre-baked role dir (/workspace, /harness, /scratch).
+        #[arg(long = "bind")]
+        bind: Vec<String>,
     },
     /// Run a one-shot command inside an existing sandbox.
     Exec {
@@ -613,10 +619,10 @@ pub enum RecipeCommand {
         /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
         /// Linux hosts. `separate-kernel` requests the micro-VM floor (the
         /// seeded defaults' posture): on Linux it requires the Firecracker
-        /// tier (role mounts become guest tmpfs — `--workspace` at launch is
-        /// refused), on macOS/Windows it resolves to the platform VM.
-        /// Rejected with `--interactive` (that runbook is the config-dir
-        /// Bind-mount pattern, container-only — `docs/future/0049`).
+        /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
+        /// `--harness` supply host paths at launch — byzantion/9.5), on
+        /// macOS/Windows it resolves to the platform VM. Rejected with
+        /// `--interactive` (that runbook is recorded container-only).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
     },
@@ -635,19 +641,20 @@ pub enum RecipeCommand {
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`separate-kernel`) recipe, where the roles are
-    /// guest-local tmpfs scratch: OMIT both there, a supplied host path is
-    /// refused (byzantion/8.3, `docs/future/0049`). On macOS/Windows a
-    /// VM-floor recipe still takes host paths (the platform VM has host
-    /// shares).
+    /// for a VM-floor (`separate-kernel`) recipe (byzantion/9.5), where
+    /// `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch,
+    /// supply it to share the directory in over 9p) and `--harness` is
+    /// REFUSED: that role is always VM-private there, because harness
+    /// provisioning writes symlinks and the 9p share plane has none.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `workspace` mount role. Omit for
-        /// a Linux VM-floor recipe (guest tmpfs — a supplied path refuses).
+        /// Host path bound at the recipe's `workspace` mount role. Optional
+        /// on a Linux VM-floor recipe (omit for guest tmpfs scratch).
         #[arg(long)]
         workspace: Option<String>,
-        /// Host path bound at the recipe's `harness` mount role, if it has one.
+        /// Host path bound at the recipe's `harness` mount role, if it has
+        /// one. Refused on a Linux VM-floor recipe (always VM-private there).
         #[arg(long)]
         harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id
@@ -1106,6 +1113,34 @@ mod tests {
                 assert_eq!(kind, "native");
                 assert_eq!(task, "");
                 assert_eq!(cpu_millicores, 1000);
+            }
+            other => panic!("expected Sandbox Create, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_sandbox_create_with_binds() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "sandbox",
+            "create",
+            "--lifecycle-cap",
+            "00000000-0000-0000-0000-000000000001",
+            "--bind",
+            "/home/op/proj:/workspace:rw",
+            "--bind",
+            "/home/op/ref:/harness:ro",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Sandbox(SandboxCommand::Create { bind, .. }) => {
+                assert_eq!(
+                    bind,
+                    vec![
+                        "/home/op/proj:/workspace:rw".to_string(),
+                        "/home/op/ref:/harness:ro".to_string(),
+                    ]
+                );
             }
             other => panic!("expected Sandbox Create, got {other:?}"),
         }

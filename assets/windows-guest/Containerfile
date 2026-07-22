@@ -1,25 +1,24 @@
 # Proxenos Windows HCS guest image (v1.0/phase-12). Built for linux/amd64 —
 # Mjolnir (the Windows fleet box) is x86_64, and HCS boots an x86_64 Linux UVM.
 #
-# This is the **fat flagship guest** (M12.6): the real Debian-trixie userland
-# that runs Claude Code — Node 24 + Bun + curl/git/ca-certificates on top of the
-# minimal control-only guest M12.4 first booted. It is still delivered as a
-# SINGLE-FILE gzip-cpio INITRAMFS, NOT a kernel+initrd+rootdisk bundle: HCS
-# `LinuxKernelDirect` loads the initramfs into guest memory and the kernel execs
-# `/sbin/proxenos-init` directly as PID 1 via `rdinit=` (no rootfs disk, no
-# `root=/dev/sda`, no switch_root). See ADR 0013 §3 and the windows-guest
-# scaffold §4.
+# This is the **fat flagship guest**: the real Debian-trixie userland that runs
+# Claude Code — Node 24 + Bun + curl/git/ca-certificates on top of the minimal
+# control-only guest M12.4 first booted. As of byzantion/9.9 the `rootfs` stage
+# is packed into a read-only ext4-in-VHDX rootdisk (build.sh: mkfs.ext4 -d ->
+# qemu-img): HCS attaches it over SCSI (Devices.Scsi, ReadOnly) so it enumerates
+# as `/dev/sda`, and the kernel mounts it `root=/dev/sda ro` and execs
+# `/sbin/proxenos-init` directly as PID 1 (initrd-less; no switch_root — the
+# trampoline self-mounts the pseudo-filesystems). See ADR 0013 §3 and
+# docs/future/0037.
 #
-# Why a FAT INITRAMFS and not a VHDX rootdisk: an initramfs is a writable tmpfs
-# root, so the seeded `claude-code` recipe's harness writes (`npm install -g`,
-# the npm cache, TMPDIR, `~/.claude` — all redirected to `/harness` because the
-# rootfs is read-only on the other backends) just work without a separate
-# writable mount or a Plan9/virtio-fs host-share device. It also reuses the
-# M12.4 boot that already works on Mjolnir (no storage-device enumeration / no
-# switch_root). The cost is per-UVM RAM (the whole userland is resident,
-# uncompressed). A VHDX rootdisk + host-visible workspace shares are the
-# production-hardening follow-up (trigger: production fleet density / a
-# read-only-root posture requirement) — docs/future/0037.
+# Why a VHDX rootdisk and not the fat initramfs: the initramfs is loaded whole
+# into guest RAM (resident, uncompressed, per UVM), which byzantion/9.8 showed
+# forces a 2 GiB memory floor. A read-only VHDX is demand-paged over storvsc with
+# a shared host page cache — it boots at <=1 GiB. It also re-establishes the
+# read-only-root posture the macOS/Linux backends already enforce (harness writes
+# — `npm install -g`, the npm cache, TMPDIR, `~/.claude` — land on the writable
+# `/harness`/`/scratch` mounts, not the root). The fat initramfs boot arm was
+# retired at byzantion/9.10 — the VHDX rootdisk is the sole boot medium.
 #
 # Four stages:
 #   0.  `node`   — Node.js 24 LTS donor (COPY'd into rootfs).
@@ -27,9 +26,10 @@
 #   1.  `rootfs` — the shipped userland: Debian-trixie-slim + Node/Bun +
 #                  curl/git/ca-certificates + the static x86_64-musl
 #                  proxenos-agent-entrypoint + the /sbin/proxenos-init trampoline.
-#   2.  `builder`— extends `rootfs` with cpio + findutils, used ONLY by build.sh
-#                  to pack the rootfs into the initramfs. cpio never ships in the
-#                  image (build.sh cpio's a tar EXPORT of the `rootfs` stage).
+#   2.  `builder`— extends `rootfs` with e2fsprogs + qemu-utils + findutils, used
+#                  ONLY by build.sh to pack the rootfs into the ext4/VHDX
+#                  rootdisk. None of those tools ship in the image (build.sh runs
+#                  them against a tar EXPORT of the `rootfs` stage).
 #
 # Kernel: this image ships NO kernel in the Containerfile; build.sh builds the
 # pinned 6.6.87 kernel (build-kernel.sh) with `CONFIG_HYPERV_VSOCKETS=y` built in
@@ -54,7 +54,7 @@ FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35f
 # 1.3.14); resolves the amd64 manifest under `--platform linux/amd64`.
 FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
 
-# ---- Stage 1: rootfs (packed into the initramfs) ----
+# ---- Stage 1: rootfs (packed into the ext4-in-VHDX rootdisk) ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -94,27 +94,32 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
 RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 
-# Pre-provisioned mount points for the recipe's workspace/harness mounts + tmpfs
-# scratch. Unlike the read-only-rootdisk backends (where `mount` must overlay an
-# existing empty dir), this initramfs root is writable, so these dirs are
-# directly writable — the seeded recipe redirects npm/Claude writes to /harness.
-# Bake the canonical set for parity with the macOS/Linux guests.
-RUN mkdir -p /workspace /scratch /harness
+# Pre-provisioned mount points. The VHDX rootdisk is read-only, so every mount
+# overlays a PRE-BAKED empty dir — the in-guest mount code never mkdirs (parity
+# with the macOS/Linux read-only-root backends). Two sets: /workspace /scratch
+# /harness for the recipe's workspace/harness mounts + tmpfs scratch (the seeded
+# recipe redirects npm/Claude writes to /harness); and /proc /dev /sys for the
+# /sbin/proxenos-init trampoline (Debian's base already carries them, but pin the
+# requirement — `mkdir -p` on the read-only root at boot would fail otherwise).
+RUN mkdir -p /workspace /scratch /harness /proc /dev /sys
 
-# The `rdinit=` PID-1 trampoline. The macOS AVF trampoline only modprobes the
-# transport modules, because Debian initramfs-tools pre-mounts /proc, /dev, /sys
-# before `switch_root` into the rootdisk. THIS guest is initramfs-only: the
-# kernel execs us directly as PID 1 with NOTHING mounted. proxenos-agent-entrypoint
-# reads /proc/cmdline for its identity (and `read_proc_cmdline` silently treats an
-# unmounted /proc as empty, falling through to a usage error), so the trampoline
-# MUST mount the pseudo-filesystems itself before exec'ing the entrypoint —
-# mirroring the M12.2 smoke `init.c`. No modprobe: the pinned kernel ships hv_sock
-# built-in (CONFIG_HYPERV_VSOCKETS=y). `2>/dev/null` swallows the harmless
-# "already mounted" if the kernel auto-mounted /dev via CONFIG_DEVTMPFS_MOUNT.
+# The PID-1 trampoline. Unlike Debian initramfs-tools (which pre-mounts /proc,
+# /dev, /sys before `switch_root`), the kernel execs us directly as PID 1 with
+# NOTHING mounted — via `init=/sbin/proxenos-init` (real-root init off
+# `root=/dev/sda ro`, no switch_root; the fat initramfs arm was retired at
+# byzantion/9.10).
+# proxenos-agent-entrypoint reads /proc/cmdline for its identity (and
+# `read_proc_cmdline` silently treats an unmounted /proc as empty, falling through
+# to a usage error), so the trampoline MUST mount the pseudo-filesystems itself
+# before exec'ing the entrypoint. `mkdir -p` is a no-op on the read-only VHDX root
+# (the dirs are pre-baked above), and `mount` does not need a writable underlying
+# dir. No modprobe: the pinned kernel ships hv_sock built-in
+# (CONFIG_HYPERV_VSOCKETS=y). `2>/dev/null` swallows the harmless "already
+# mounted" if the kernel auto-mounted /dev via CONFIG_DEVTMPFS_MOUNT.
 RUN printf '%s\n' \
         '#!/bin/sh' \
-        '# Proxenos HCS init trampoline (initramfs-only rdinit boot): mount the' \
-        '# pseudo-filesystems the entrypoint needs, then exec PID 1.' \
+        '# Proxenos HCS init trampoline (VHDX root): mount' \
+        '# the pseudo-filesystems the entrypoint needs, then exec PID 1.' \
         'mkdir -p /proc /dev /sys' \
         'mount -t proc     proc /proc 2>/dev/null' \
         'mount -t devtmpfs dev  /dev  2>/dev/null' \
@@ -123,17 +128,20 @@ RUN printf '%s\n' \
     > /sbin/proxenos-init \
  && chmod 0755 /sbin/proxenos-init
 
-# `rdinit=/sbin/proxenos-init` is explicit on the cmdline, so /init is only
-# insurance against an rdinit path mismatch (the kernel's default init search).
+# The cmdline names the trampoline explicitly (`init=/sbin/proxenos-init`), so
+# /init is only insurance against a path mismatch (the kernel's default init
+# search).
 RUN ln -s /sbin/proxenos-init /init
 
-# ---- Stage 2: builder (cpio packer; never shipped) ----
-# build.sh runs this against a tar EXPORT of the `rootfs` stage, so cpio/findutils
-# live only here and never enter the packed initramfs.
+# ---- Stage 2: builder (ext4 + VHDX packer; never shipped) ----
+# build.sh runs this against a tar EXPORT of the `rootfs` stage, so
+# e2fsprogs (mkfs.ext4), qemu-utils (qemu-img), and findutils (the find/touch
+# passes) live only here and never enter the shipped rootdisk.
 FROM rootfs AS builder
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        cpio \
+        e2fsprogs \
+        qemu-utils \
         findutils \
  && rm -rf /var/lib/apt/lists/*

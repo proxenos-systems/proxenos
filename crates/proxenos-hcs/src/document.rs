@@ -38,6 +38,28 @@ pub fn scoped_dacl(principals: &[&str]) -> String {
     s
 }
 
+/// The fixed HvSocket service port Windows' `vp9fs` serves Plan9 (9P2000.L) shares
+/// on. All of a UVM's host `Bind` shares mux on this ONE port, distinguished by the
+/// per-share `AccessName` (the guest's 9p `aname`) — unlike the Firecracker tier's
+/// port-per-share. The daemon runs no listener here: `vp9fs` (the vmwp worker
+/// account `SID_VIRTUAL_MACHINES`) serves. (byzantion/9.7)
+pub const PLAN9_PORT: u32 = 564;
+
+/// hcsshim `Plan9FlagLinuxMetadata` — `vp9fs` serves Linux uid/gid/mode metadata
+/// over the share (required for the Linux guest). The recorded S1 probe used `4`.
+const PLAN9_FLAG_LINUX_METADATA: i32 = 0x4;
+
+/// hcsshim `Plan9FlagReadOnly` — host-side write refusal: `vp9fs` rejects writes
+/// regardless of the guest's own mount flags (the ledger-5 RO enforcement).
+const PLAN9_FLAG_READ_ONLY: i32 = 0x1;
+
+/// hcsshim `Plan9FlagCaseSensitive` — case-sensitive name handling on the share.
+/// Always set (byzantion/9.8, the S3 ladder's rung 1): under `LinuxMetadata`
+/// alone NTFS case-insensitivity shows through (`touch a A` yields ONE file and
+/// the contents collide — the recorded A3 case-probe finding), which silently
+/// corrupts Linux workloads that carry case-differing names.
+const PLAN9_FLAG_CASE_SENSITIVE: i32 = 0x8;
+
 // ---- The serde model of the SchemaVersion-2.1 document. ----
 // Field idents are snake_case; `rename_all = "PascalCase"` renders the HCS names.
 // Only `SizeInMB` needs an explicit rename (an all-caps acronym PascalCase would
@@ -54,7 +76,11 @@ struct SchemaVersion {
 #[serde(rename_all = "PascalCase")]
 struct LinuxKernelDirect {
     kernel_file_path: String,
-    init_rd_path: String,
+    // Omitted from the wire when `None` (a VHDX/rootdisk boot is initrd-less off
+    // `root=/dev/sda ro`; an initrd boot — e.g. the control-plane smoke test —
+    // sets it). Mirrors the `Devices.plan9` skip-if-none idiom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    init_rd_path: Option<String>,
     kernel_cmd_line: String,
 }
 
@@ -113,11 +139,61 @@ struct ComPort {
     named_pipe: String,
 }
 
+/// A single `vp9fs` Plan9 share in the compute-system document. All shares mux on
+/// [`PLAN9_PORT`]; `access_name` is the guest's 9p `aname` (and the `proxenos.mount9p`
+/// token's aname). The recorded S1 probe shape: `{Name, AccessName, Path, Port, Flags}`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct Plan9Share {
+    name: String,
+    access_name: String,
+    path: String,
+    port: u32,
+    flags: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Plan9 {
+    shares: Vec<Plan9Share>,
+}
+
+/// A single SCSI attachment. The byzantion/9.9 VHDX rootdisk is
+/// `{ Type: "VirtualDisk", Path: "...rootdisk.vhdx", ReadOnly: true }` — HCS
+/// attaches it read-only so the guest enumerates it as `/dev/sda` and boots
+/// `root=/dev/sda ro`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct Attachment {
+    // `Type` would PascalCase-mangle from a renamed ident (and `type` is a
+    // keyword), so pin the wire name explicitly.
+    #[serde(rename = "Type")]
+    attachment_type: String,
+    path: String,
+    read_only: bool,
+}
+
+/// A SCSI controller with LUN-indexed attachments (the hcsshim shape:
+/// `Devices.Scsi["0"].Attachments["0"] = Attachment`).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct Scsi {
+    attachments: BTreeMap<String, Attachment>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Devices {
     hv_socket: HvSocket,
     com_ports: BTreeMap<String, ComPort>,
+    // Absent from the wire (no `Plan9` key) when the sandbox declares no host `Bind`
+    // shares — a skip-if-none (byzantion/9.7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan9: Option<Plan9>,
+    // Absent (no `Scsi` key) when the guest boots an initrd; present with the
+    // read-only VHDX rootdisk (byzantion/9.9) — the twin skip-if-none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scsi: Option<BTreeMap<String, Scsi>>,
 }
 
 #[derive(Serialize)]
@@ -143,7 +219,8 @@ struct Document {
 /// ```ignore
 /// let svc = proxenos_hcs::service_guid_for_port(52000);
 /// let json = ComputeSystemDocument::new("proxenos")
-///     .kernel(r"C:\Users\Public\kernel", r"C:\Users\Public\initrd.cpio.gz", cmdline)
+///     .kernel(r"C:\Users\Public\kernel", cmdline)
+///     .initrd(r"C:\Users\Public\initrd.cpio.gz")
 ///     .resources(1024, 2)
 ///     .com0_named_pipe(r"\\.\pipe\proxenos-com0")
 ///     .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
@@ -158,6 +235,8 @@ pub struct ComputeSystemDocument {
     processor_count: u32,
     com0_named_pipe: String,
     services: BTreeMap<String, ServiceConfig>,
+    plan9_shares: Vec<Plan9Share>,
+    scsi_rootdisk: Option<String>,
 }
 
 impl ComputeSystemDocument {
@@ -173,21 +252,32 @@ impl ComputeSystemDocument {
             processor_count: 2,
             com0_named_pipe: String::new(),
             services: BTreeMap::new(),
+            plan9_shares: Vec::new(),
+            scsi_rootdisk: None,
         }
     }
 
-    /// Set the direct-boot kernel, initramfs, and kernel command line. The cmdline
-    /// is caller-supplied (it carries `proxenos.sandbox_id`/`proxenos.nonce` in
-    /// production).
+    /// Set the direct-boot kernel and kernel command line. `InitRdPath` is omitted
+    /// from the wire unless [`Self::initrd`] is also called (the byzantion/9.9
+    /// initrd-less VHDX boot leaves it unset; the control-plane smoke test adds an
+    /// initrd). The cmdline is caller-supplied (it carries
+    /// `proxenos.sandbox_id`/`proxenos.nonce` in production).
     pub fn kernel(
         mut self,
         kernel_file_path: impl Into<String>,
-        init_rd_path: impl Into<String>,
         kernel_cmd_line: impl Into<String>,
     ) -> Self {
         self.kernel_file_path = kernel_file_path.into();
-        self.init_rd_path = init_rd_path.into();
         self.kernel_cmd_line = kernel_cmd_line.into();
+        self
+    }
+
+    /// Attach a single-file initramfs (`LinuxKernelDirect.InitRdPath`), loaded into
+    /// guest RAM — the initrd boot arm (the control-only M12.2 HCS smoke test). The
+    /// twin of [`Self::scsi_rootdisk`]; a document declares at most one. Omitted
+    /// from the wire when never called (the VHDX rootdisk boot).
+    pub fn initrd(mut self, init_rd_path: impl Into<String>) -> Self {
+        self.init_rd_path = init_rd_path.into();
         self
     }
 
@@ -225,6 +315,45 @@ impl ComputeSystemDocument {
         self
     }
 
+    /// Add a `vp9fs` Plan9 share exposing host `host_path` to the guest, muxed on
+    /// [`PLAN9_PORT`] under `aname` (the guest's 9p `aname`, carried as `AccessName`
+    /// and echoed in the `proxenos.mount9p` cmdline token). `readonly` sets the
+    /// host-side `PLAN9_FLAG_READ_ONLY`; every share carries
+    /// `PLAN9_FLAG_LINUX_METADATA` + `PLAN9_FLAG_CASE_SENSITIVE` (byzantion/9.8
+    /// — the recorded A3 case-probe finding). Multiple shares append (they materialize as
+    /// `Devices.Plan9.Shares[]`); the caller also adds the [`PLAN9_PORT`] service
+    /// entry (scoped, never World) via [`Self::service`]. (byzantion/9.7)
+    pub fn plan9_share(
+        mut self,
+        aname: impl Into<String>,
+        host_path: impl Into<String>,
+        readonly: bool,
+    ) -> Self {
+        let aname = aname.into();
+        let flags = PLAN9_FLAG_LINUX_METADATA
+            | PLAN9_FLAG_CASE_SENSITIVE
+            | if readonly { PLAN9_FLAG_READ_ONLY } else { 0 };
+        self.plan9_shares.push(Plan9Share {
+            name: aname.clone(),
+            access_name: aname,
+            path: host_path.into(),
+            port: PLAN9_PORT,
+            flags,
+        });
+        self
+    }
+
+    /// Attach `vhdx_path` as the read-only SCSI rootdisk (controller 0, LUN 0 —
+    /// the guest enumerates it as `/dev/sda`, booting `root=/dev/sda ro`). Always
+    /// read-only (byzantion/9.9 ledger 8 — the read-only-root posture); pairs with
+    /// an empty `init_rd_path` (the initrd-less LCOW boot). Materializes as
+    /// `Devices.Scsi["0"].Attachments["0"] = {Type:"VirtualDisk", Path, ReadOnly:
+    /// true}`; absent when never called (an initrd-only boot, e.g. the smoke test).
+    pub fn scsi_rootdisk(mut self, vhdx_path: impl Into<String>) -> Self {
+        self.scsi_rootdisk = Some(vhdx_path.into());
+        self
+    }
+
     /// Serialize to the HCS compute-system-document JSON.
     pub fn to_json(&self) -> String {
         let mut com_ports = BTreeMap::new();
@@ -243,7 +372,9 @@ impl ComputeSystemDocument {
                 chipset: Chipset {
                     linux_kernel_direct: LinuxKernelDirect {
                         kernel_file_path: self.kernel_file_path.clone(),
-                        init_rd_path: self.init_rd_path.clone(),
+                        // Omit InitRdPath when empty (the VHDX arm passes "").
+                        init_rd_path: (!self.init_rd_path.is_empty())
+                            .then(|| self.init_rd_path.clone()),
                         kernel_cmd_line: self.kernel_cmd_line.clone(),
                     },
                 },
@@ -270,6 +401,23 @@ impl ComputeSystemDocument {
                         },
                     },
                     com_ports,
+                    plan9: (!self.plan9_shares.is_empty()).then(|| Plan9 {
+                        shares: self.plan9_shares.clone(),
+                    }),
+                    scsi: self.scsi_rootdisk.as_ref().map(|path| {
+                        let mut attachments = BTreeMap::new();
+                        attachments.insert(
+                            "0".to_string(),
+                            Attachment {
+                                attachment_type: "VirtualDisk".to_string(),
+                                path: path.clone(),
+                                read_only: true,
+                            },
+                        );
+                        let mut scsi = BTreeMap::new();
+                        scsi.insert("0".to_string(), Scsi { attachments });
+                        scsi
+                    }),
                 },
             },
         };
@@ -287,11 +435,8 @@ mod tests {
     fn sample_json() -> String {
         let svc = crate::service_guid_for_port(52000);
         ComputeSystemDocument::new("proxenos")
-            .kernel(
-                r"C:\Users\Public\kernel",
-                r"C:\Users\Public\initrd.cpio.gz",
-                "console=ttyS0 rdinit=/init",
-            )
+            .kernel(r"C:\Users\Public\kernel", "console=ttyS0 rdinit=/init")
+            .initrd(r"C:\Users\Public\initrd.cpio.gz")
             .resources(1024, 2)
             .com0_named_pipe(r"\\.\pipe\proxenos-com0")
             .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
@@ -360,6 +505,110 @@ mod tests {
         assert_eq!(
             scoped_dacl(&[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]),
             "D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)"
+        );
+    }
+
+    #[test]
+    fn plan9_shares_carry_exact_flags_and_field_names() {
+        let json = ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "console=ttyS0")
+            .initrd(r"C:\i")
+            .plan9_share("proxenos_mount_0", r"C:\host\ws", false)
+            .plan9_share("proxenos_mount_1", r"C:\host\ro", true)
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let shares = v["VirtualMachine"]["Devices"]["Plan9"]["Shares"]
+            .as_array()
+            .expect("Plan9.Shares is an array");
+        assert_eq!(shares.len(), 2);
+
+        // Flags math (byzantion/9.8 — CaseSensitive always set, the S3 rung 1):
+        // rw = LinuxMetadata|CaseSensitive (12); ro = +ReadOnly (13).
+        assert_eq!(shares[0]["Flags"], 12);
+        assert_eq!(shares[1]["Flags"], 13);
+
+        // The recorded S1-probe field names, the single port-564 mux, and
+        // aname == AccessName == Name.
+        assert_eq!(shares[0]["Name"], "proxenos_mount_0");
+        assert_eq!(shares[0]["AccessName"], "proxenos_mount_0");
+        assert_eq!(shares[0]["Path"], r"C:\host\ws");
+        assert_eq!(shares[0]["Port"], 564);
+        assert_eq!(shares[1]["AccessName"], "proxenos_mount_1");
+        assert_eq!(shares[1]["Path"], r"C:\host\ro");
+        assert_eq!(shares[1]["Port"], 564);
+    }
+
+    #[test]
+    fn plan9_service_entry_is_scoped_never_world() {
+        // The recorded S2 set: LocalSystem + the vmwp virtual account, never World,
+        // no daemon SID (the daemon binds no listener on 564 — vp9fs serves).
+        let svc = crate::service_guid_for_port(PLAN9_PORT);
+        let json = ComputeSystemDocument::new("proxenos")
+            .plan9_share("proxenos_mount_0", r"C:\host\ws", false)
+            .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        // 564 == 0x234 -> Data1 big-endian.
+        let entry = &v["VirtualMachine"]["Devices"]["HvSocket"]["HvSocketConfig"]["ServiceTable"]["00000234-facb-11e6-bd58-64006a7986d3"];
+        let scoped = "D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)";
+        assert_eq!(entry["BindSecurityDescriptor"], scoped);
+        assert_eq!(entry["ConnectSecurityDescriptor"], scoped);
+        assert!(
+            !json.contains("D:P(A;;FA;;;WD)"),
+            "the 564 vp9fs service descriptor must never be World"
+        );
+    }
+
+    #[test]
+    fn no_plan9_shares_omits_the_device() {
+        // A sandbox declaring no host Bind shares emits no `Plan9` device (the
+        // crate's skip-if-none): no `Plan9` key on the wire at all.
+        let json = sample_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert!(v["VirtualMachine"]["Devices"].get("Plan9").is_none());
+        assert!(!json.contains("\"Plan9\""));
+    }
+
+    #[test]
+    fn scsi_rootdisk_carries_exact_attachment_shape() {
+        // The byzantion/9.9 VHDX arm: no initrd (InitRdPath omitted — `.initrd()`
+        // never called) plus a read-only SCSI VirtualDisk at controller 0 / LUN 0
+        // (-> guest /dev/sda).
+        let json = ComputeSystemDocument::new("proxenos")
+            .kernel(
+                r"C:\Users\Public\bzImage",
+                "console=ttyS0 root=/dev/sda ro rootwait init=/sbin/proxenos-init",
+            )
+            .scsi_rootdisk(r"C:\Users\Public\rootdisk.vhdx")
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+
+        // InitRdPath is omitted entirely (the initrd-less LCOW boot).
+        let lkd = &v["VirtualMachine"]["Chipset"]["LinuxKernelDirect"];
+        assert!(lkd.get("InitRdPath").is_none());
+        assert!(!json.contains("InitRdPath"));
+
+        let att = &v["VirtualMachine"]["Devices"]["Scsi"]["0"]["Attachments"]["0"];
+        assert_eq!(att["Type"], "VirtualDisk");
+        assert_eq!(att["Path"], r"C:\Users\Public\rootdisk.vhdx");
+        assert_eq!(att["ReadOnly"], true);
+        // The Windows path is backslash-escaped on the wire.
+        assert!(json.contains(r"C:\\Users\\Public\\rootdisk.vhdx"));
+    }
+
+    #[test]
+    fn no_rootdisk_omits_the_scsi_device() {
+        // An initrd boot (e.g. the control-plane smoke test) declares no rootdisk:
+        // no `Scsi` device on the wire, and InitRdPath present (the skip-if-none
+        // twin of the Plan9 rule).
+        let json = sample_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert!(v["VirtualMachine"]["Devices"].get("Scsi").is_none());
+        assert!(!json.contains("\"Scsi\""));
+        // sample_json() sets a non-empty initrd, so InitRdPath is present.
+        assert_eq!(
+            v["VirtualMachine"]["Chipset"]["LinuxKernelDirect"]["InitRdPath"],
+            r"C:\Users\Public\initrd.cpio.gz"
         );
     }
 }

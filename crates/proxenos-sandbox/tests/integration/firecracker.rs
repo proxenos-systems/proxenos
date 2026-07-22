@@ -1084,25 +1084,41 @@ async fn control_mux_rejects_wrong_nonce() {
         .await;
 }
 
+/// byzantion/9.3 (ADR 0026): the Bind arm flips — a READ-ONLY host Bind is
+/// a typed refusal (the crate's 9p server is rw-only; the phase-9 PRD), and
+/// a WRITABLE Bind is served as a 9p share. The refusal fires before the
+/// sandbox id is allocated (no VMM, no row). The acceptance emits the
+/// `proxenos.mount9p.<i>` cmdline token, adds the guest mountpoint to the
+/// landlock RW set, and binds the share mux (`v.sock_52003`) before start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn create_refuses_bind_mount_before_any_spawn() {
+async fn create_ro_bind_refused_writable_bind_accepted() {
+    use proxenos_sandbox::backend::kernel_features::KernelFeatures;
+
     let fx = build_fixture().await;
-    let mut spec = native_vm_spec();
-    spec.mounts = vec![Mount::Bind {
+
+    // A read-only Bind is refused (naming the phase-9 PRD), before any
+    // spawn — no row written. This arm is independent of landlock.
+    let mut ro_spec = native_vm_spec();
+    ro_spec.mounts = vec![Mount::Bind {
         host: "/etc".into(),
         guest: "/host-etc".into(),
         readonly: true,
     }];
     let err = fx
         .backend
-        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .create(
+            fx.mint_pass().await,
+            ro_spec,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
         .await
         .unwrap_err();
-    // The Bind refusal (future/0049) fires before the sandbox id is
-    // even allocated — so no VMM was spawned and no row was written.
     assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("0049")),
-        "expected a future/0049 Bind refusal, got {err:?}"
+        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("phase-9")),
+        "expected a phase-9 read-only-Bind refusal, got {err:?}"
     );
     assert!(
         fx.store
@@ -1110,8 +1126,66 @@ async fn create_refuses_bind_mount_before_any_spawn() {
             .await
             .unwrap()
             .is_empty(),
-        "a refused Bind create must leave no row"
+        "a refused read-only Bind create must leave no row"
     );
+
+    // A writable Bind is served as a 9p share — but only on a Landlock-v2
+    // host (fail-closed: the per-thread landlock is the sole fs confinement
+    // for a share). On an older kernel the writable Bind is itself refused,
+    // so the acceptance arm has nothing to prove; skip it there.
+    if !KernelFeatures::probe().landlock_v2 {
+        eprintln!(
+            "landlock v2 unavailable: skipping the writable-Bind acceptance arm \
+             (production refuses it at create on this kernel)"
+        );
+        return;
+    }
+
+    let host_share = fx.state_dir.join("share-host");
+    std::fs::create_dir_all(&host_share).unwrap();
+    let mut rw_spec = native_vm_spec();
+    rw_spec.mounts = vec![Mount::Bind {
+        host: host_share.clone(),
+        guest: "/workspace".into(),
+        readonly: false,
+    }];
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            rw_spec,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("writable Bind create over the fake VMM");
+
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    let capture = std::fs::read_to_string(dir.join("fc-fake-vmm-capture.log"))
+        .expect("fake VMM should have captured the API requests");
+    // The 9p share token rides the /boot-source cmdline (share 0 → 52003).
+    assert!(
+        capture.contains("proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw"),
+        "the cmdline must carry the 9p share token; captured:\n{capture}"
+    );
+    // The guest mountpoint joins the landlock RW set (this spec's only
+    // RW surface — native_vm_spec's /tmp tmpfs was replaced above).
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace"),
+        "the writable Bind guest path must join the landlock RW set; captured:\n{capture}"
+    );
+    // The share mux was bound before InstanceStart (bind-before-start).
+    assert!(
+        dir.join("v.sock_52003").exists(),
+        "the 9p share mux (v.sock_52003) must be bound before start"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1293,6 +1367,117 @@ fn out(r: &ExecutionReport) -> String {
 }
 fn err(r: &ExecutionReport) -> String {
     String::from_utf8_lossy(&r.stderr.clone().unwrap_or_default()).to_string()
+}
+
+/// The byzantion/9.4 live lane: a REAL Firecracker micro-VM with a writable
+/// host `Bind` served as a 9p share (byzantion/9.3), proving the round-trip
+/// both directions and the S8 mmap-exec property (execve out of a `cache=mmap`
+/// 9p mount). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image
+/// built from a tree carrying the 9.4 `proxenos.mount9p` entrypoint branch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_writable_bind_roundtrip() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+
+    // A real host directory bound rw at /workspace (a pre-baked guest role dir).
+    let host_share = TempDir::new().unwrap();
+    std::fs::write(
+        host_share.path().join("from-host.txt"),
+        b"host-wrote-this\n",
+    )
+    .unwrap();
+
+    let spec = SandboxSpec {
+        mounts: vec![Mount::Bind {
+            host: host_share.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .await
+        .expect("create a real Firecracker sandbox with a writable 9p Bind");
+    wait_for_handshake(&fx, sandbox.id).await;
+    eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
+
+    // Round-trip A: the guest writes -> the host observes the file on the share.
+    let w = exec_sh(
+        &fx,
+        sandbox.id,
+        "echo guest-wrote-this > /workspace/from-guest.txt && sync",
+    )
+    .await;
+    assert_eq!(
+        w.exit_code,
+        Some(0),
+        "guest write failed; stderr={}",
+        err(&w)
+    );
+    let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
+        .expect("the host must see the guest-written file on the 9p share");
+    assert_eq!(
+        host_saw.trim(),
+        "guest-wrote-this",
+        "guest->host 9p content"
+    );
+    eprintln!("FC-LIVE-9P: guest->host write OK");
+
+    // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
+    let r = exec_sh(&fx, sandbox.id, "cat /workspace/from-host.txt").await;
+    assert_eq!(
+        r.exit_code,
+        Some(0),
+        "guest read failed; stderr={}",
+        err(&r)
+    );
+    assert!(
+        out(&r).contains("host-wrote-this"),
+        "the guest must read the host-written file; out={} stderr={}",
+        out(&r),
+        err(&r)
+    );
+    eprintln!("FC-LIVE-9P: host->guest read OK");
+
+    // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
+    // execve it out of the mount. `cache=none` would refuse the mmap the ELF
+    // loader needs; this proves `cache=mmap` admits execve/dlopen from the
+    // workspace — the property the phase-9 S8 probe cares about (a harness
+    // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
+    // real dynamically-linked binary (it also dlopens libs from the rootfs),
+    // so `node --version` from the share exercises both. Network-free, so it
+    // runs on every live pass; no `cache=loose` fallback is needed.
+    let x = exec_sh(
+        &fx,
+        sandbox.id,
+        "cp \"$(command -v node)\" /workspace/node-fromshare && /workspace/node-fromshare --version",
+    )
+    .await;
+    assert_eq!(
+        x.exit_code,
+        Some(0),
+        "S8 mmap-exec: a binary on the cache=mmap 9p share must execve; stderr={}",
+        err(&x)
+    );
+    eprintln!(
+        "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
+        out(&x).trim()
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
 }
 
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
@@ -1709,4 +1894,384 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
         "expected sandbox.unexpected_termination with memory_limit_exceeded"
     );
     eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
+}
+
+/// Characterization: WHICH link operations the 9p share plane admits, and
+/// whether `npm`/`bun` installs SUCCEED on a share.
+///
+/// History: byzantion/9.5 measured the motivating FAILURE here — launching the
+/// seeded VM-floor `claude-code` recipe with host paths mounted the shares, npm
+/// wrote real files onto them, then died creating ONE bin symlink (the `p9`
+/// crate refused `TSYMLINK` unconditionally). ADR 0027 fixed it: the vendored
+/// server creates symlinks under a target-containment policy (absolute and
+/// root-escaping targets still refuse; `mknod` still refused). npm — whose
+/// `node_modules/.bin` entries are contained relative links — now installs
+/// cleanly on a share (the SUPPORTED path). bun's `file:`-dependency install
+/// still does not yield a usable `.bin` on the share, for a bun-specific
+/// reason: its `.bin` target is ALSO relative-contained (the mechanism arm
+/// shows it, so the containment policy is NOT what refuses it) yet its install
+/// reports "Failed to install"; this test RECORDS that divergence rather than
+/// chasing it. The old blanket-failure lines are git history, not current
+/// truth.
+///
+/// Mounts BOTH a 9p share (/workspace) and a guest tmpfs (/scratch) so the
+/// same VM gives the mechanism (what TARGET each installer creates for a
+/// `node_modules/.bin` / package entry) beside the outcome (npm install
+/// SUCCEEDS on the share, `.bin` executes) and the policy (absolute/escaping
+/// targets refused on the share only). Network-free — the fixture package is
+/// built host-side and installed by path/tarball — so this runs on every live
+/// pass like the S8 probe. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_share_link_semantics_and_installers() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+
+    // A tiny local package with a `bin` — installing it by PATH keeps the
+    // whole probe network-free while still exercising the `.bin` entry that
+    // the real npm failure died on.
+    let host_share = TempDir::new().unwrap();
+    let pkg = host_share.path().join("probe-pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        br#"{"name":"probe-tool","version":"1.0.0","bin":{"probe-tool":"cli.js"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("cli.js"),
+        b"#!/usr/bin/env node\nconsole.log('probe-tool ok');\n",
+    )
+    .unwrap();
+
+    let spec = SandboxSpec {
+        mounts: vec![
+            Mount::Bind {
+                host: host_share.path().to_path_buf(),
+                guest: "/workspace".into(),
+                readonly: false,
+            },
+            // The control surface: a guest-local tmpfs where every link op
+            // works, so a failure on /workspace is attributable to 9p alone.
+            Mount::Tmpfs {
+                guest: "/scratch".into(),
+                size_bytes: 1 << 30,
+            },
+        ],
+        limits: ResourceLimits {
+            wall_time: Duration::from_secs(900),
+            ..live_vm_spec().limits
+        },
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .await
+        .expect("create a Firecracker sandbox with a 9p share + a tmpfs");
+    wait_for_handshake(&fx, sandbox.id).await;
+    eprintln!("FC-LIVE-LINKS: booted with /workspace (9p) + /scratch (tmpfs)");
+
+    let long = Duration::from_secs(300);
+
+    // ---- 1. the raw link-op matrix, share vs tmpfs -----------------------
+    let matrix = r#"
+probe() {  # $1 = dir label, $2 = dir
+  cd "$2" || return
+  rm -rf probe && mkdir -p probe && cd probe || return
+  echo hi > f.txt              && echo "$1 REGULAR:  OK" || echo "$1 REGULAR:  FAIL"
+  mkdir -p sub                 && echo "$1 MKDIR:    OK" || echo "$1 MKDIR:    FAIL"
+  ln f.txt hard.txt 2>/dev/null && echo "$1 HARDLINK: OK" || echo "$1 HARDLINK: FAIL"
+  mv f.txt moved.txt 2>/dev/null && echo "$1 RENAME:   OK" || echo "$1 RENAME:   FAIL"
+  ln -s moved.txt sym 2>/dev/null && echo "$1 SYMLINK:  OK" || echo "$1 SYMLINK:  FAIL"
+  mkfifo fifo 2>/dev/null      && echo "$1 MKFIFO:   OK" || echo "$1 MKFIFO:   FAIL"
+}
+probe SHARE /workspace
+probe TMPFS /scratch
+# The share's symlink CONTAINMENT policy (ADR 0027), SHARE-only — the tmpfs
+# admits every target, so these arms only make sense on the 9p plane. cwd is
+# /workspace/probe (holds `moved.txt` + the contained `sym` from probe()).
+cd /workspace/probe
+ln -s /etc/hostname abs_sym 2>/dev/null && echo "SHARE ABS-SYMLINK: OK" || echo "SHARE ABS-SYMLINK: FAIL"
+ln -s ../../../../../etc/hostname esc_sym 2>/dev/null && echo "SHARE ESC-SYMLINK: OK" || echo "SHARE ESC-SYMLINK: FAIL"
+[ "$(readlink sym)" = moved.txt ] && echo "SHARE READLINK: OK" || echo "SHARE READLINK: FAIL"
+cat sym >/dev/null 2>&1 && echo "SHARE SYMREAD: OK" || echo "SHARE SYMREAD: FAIL"
+"#;
+    let m = exec_with_wall(&fx, sandbox.id, &["sh", "-c", matrix], vec![], long).await;
+    eprintln!("FC-LIVE-LINKS: link matrix:\n{}", out(&m));
+    let mo = out(&m);
+
+    // Whitespace-insensitive: the probe pads its labels for readability.
+    let verdict = |surface: &str, op: &str| -> String {
+        mo.lines()
+            .find(|l| {
+                let mut w = l.split_whitespace();
+                w.next() == Some(surface) && w.next() == Some(&format!("{op}:"))
+            })
+            .and_then(|l| l.split_whitespace().last().map(str::to_string))
+            .unwrap_or_else(|| panic!("no {surface} {op} line in matrix:\n{mo}"))
+    };
+
+    // The share admits every ordinary content op...
+    for op in ["REGULAR", "MKDIR", "HARDLINK", "RENAME"] {
+        assert_eq!(verdict("SHARE", op), "OK", "the 9p share must admit {op}");
+    }
+    // ...and now ADMITS a contained-relative symlink (ADR 0027), matching the
+    // tmpfs control surface.
+    assert_eq!(
+        verdict("SHARE", "SYMLINK"),
+        "OK",
+        "a contained-relative symlink must be admitted on the share (ADR 0027)"
+    );
+    assert_eq!(
+        verdict("TMPFS", "SYMLINK"),
+        "OK",
+        "the tmpfs control surface must admit symlink"
+    );
+    // The containment policy refuses absolute and root-escaping targets on the
+    // share (they never reach the tmpfs control surface — that admits any
+    // target — so these are SHARE-only).
+    assert_eq!(
+        verdict("SHARE", "ABS-SYMLINK"),
+        "FAIL",
+        "an absolute-target symlink must be refused on the share"
+    );
+    assert_eq!(
+        verdict("SHARE", "ESC-SYMLINK"),
+        "FAIL",
+        "a symlink whose target escapes the share root must be refused"
+    );
+    // A host-created symlink still reads back verbatim and resolves in-share.
+    assert_eq!(
+        verdict("SHARE", "READLINK"),
+        "OK",
+        "readlink must round-trip"
+    );
+    assert_eq!(
+        verdict("SHARE", "SYMREAD"),
+        "OK",
+        "an in-share symlink must resolve"
+    );
+    // mkfifo fails on BOTH surfaces, so it is the in-guest seccomp denying
+    // mknod rather than anything 9p-specific — recorded so a future reader
+    // does not misattribute it to the share plane.
+    assert_eq!(verdict("TMPFS", "MKFIFO"), "FAIL");
+
+    // ---- 2. mechanism: what does each installer CREATE for `.bin`? -------
+    // Measured on tmpfs, where nothing is refused, so the answer is the
+    // installer's own strategy rather than the share's policy.
+    let mech = r#"
+export HOME=/scratch/home; export TMPDIR=/scratch/tmp
+# A raw backend exec inherits no recipe PATH, and npm's CLI is a
+# `#!/usr/bin/env node` script — without this it dies rc=127 before it can
+# tell us anything (the same shebang/PATH trap the 9.4 close recorded).
+export PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p "$HOME" "$TMPDIR"
+cp -r /workspace/probe-pkg /scratch/probe-pkg
+classify() {  # $1 = label, $2 = path
+  # Print the symlink TARGET too: it shows both installers realize `.bin` as a
+  # relative-contained link (so the containment policy admits both), which is
+  # what makes bun's separate share-install failure attributable to something
+  # OTHER than the symlink policy.
+  if [ -L "$2" ]; then echo "$1: SYMLINK -> $(readlink "$2")"
+  elif [ -f "$2" ]; then echo "$1: REGULAR (links=$(stat -c %h "$2"), $(head -c 24 "$2" | tr -d '\0' | tr '\n' ' '))"
+  elif [ -e "$2" ]; then echo "$1: OTHER"
+  else echo "$1: ABSENT"; fi
+}
+mkdir -p /scratch/npmapp && cd /scratch/npmapp && echo '{"name":"a","version":"1.0.0"}' > package.json
+npm install --no-fund --no-audit --silent /scratch/probe-pkg >/dev/null 2>&1
+echo "npm-tmpfs rc=$?"
+classify "NPM-BIN " /scratch/npmapp/node_modules/.bin/probe-tool
+classify "NPM-PKG " /scratch/npmapp/node_modules/probe-tool
+
+mkdir -p /scratch/bunapp && cd /scratch/bunapp && echo '{"name":"b","version":"1.0.0"}' > package.json
+bun add /scratch/probe-pkg >/dev/null 2>&1
+echo "bun-tmpfs rc=$?"
+classify "BUN-BIN " /scratch/bunapp/node_modules/.bin/probe-tool
+classify "BUN-PKG " /scratch/bunapp/node_modules/probe-tool
+ls -la /scratch/bunapp/node_modules/.bin/ 2>&1 | head -5
+"#;
+    let me_ = exec_with_wall(&fx, sandbox.id, &["sh", "-c", mech], vec![], long).await;
+    eprintln!(
+        "FC-LIVE-LINKS: installer MECHANISM on tmpfs:\n{}\n--- stderr ---\n{}",
+        out(&me_),
+        err(&me_)
+    );
+
+    // ---- 3. outcome: does npm install SUCCEED on the 9p share? ----------
+    // npm is the supported installer on a share: it realizes both the package
+    // link (for a path dep) and the `.bin` link with CONTAINED RELATIVE
+    // targets, which the containment policy admits. bun's `file:`-dep install
+    // still fails on the share — but NOT because of the symlink policy (its
+    // `.bin` target is relative-contained too, per the mechanism arm); the
+    // cause is bun-specific and undiagnosed here. Recorded, not chased.
+    let outcome = r#"
+export HOME=/scratch/home; export TMPDIR=/scratch/tmp
+export PATH=/usr/local/bin:/usr/bin:/bin
+mkdir -p /workspace/npmapp && cd /workspace/npmapp && echo '{"name":"a","version":"1.0.0"}' > package.json
+npm install --no-fund --no-audit /workspace/probe-pkg >/scratch/npm.log 2>&1
+echo "NPM-ON-SHARE rc=$?"
+tail -4 /scratch/npm.log
+ls -la node_modules/.bin/ 2>&1 | head -3
+[ -L node_modules/.bin/probe-tool ] && echo "NPM-SHARE-BIN: SYMLINK" || echo "NPM-SHARE-BIN: $([ -e node_modules/.bin/probe-tool ] && echo OTHER || echo ABSENT)"
+[ -x node_modules/.bin/probe-tool ] && node_modules/.bin/probe-tool 2>&1 | head -2
+
+mkdir -p /workspace/bunapp && cd /workspace/bunapp && echo '{"name":"b","version":"1.0.0"}' > package.json
+# Redirect to a log so $? is BUN's own rc, not a pipeline tail's.
+bun add /workspace/probe-pkg >/scratch/bun.log 2>&1
+echo "BUN-ON-SHARE rc=$?"
+tail -6 /scratch/bun.log
+ls -la node_modules/.bin/ 2>&1 | head -3
+[ -x node_modules/.bin/probe-tool ] && echo "BUN-SHARE-BIN: USABLE" || echo "BUN-SHARE-BIN: ABSENT"
+"#;
+    let o = exec_with_wall(&fx, sandbox.id, &["sh", "-c", outcome], vec![], long).await;
+    eprintln!(
+        "FC-LIVE-LINKS: installer OUTCOME on the 9p share:\n{}\n--- stderr ---\n{}",
+        out(&o),
+        err(&o)
+    );
+
+    // ---- 4. candidate workarounds ---------------------------------------
+    // (a) npm's own escape hatch (`--no-bin-links`) — does the install pass,
+    //     and what does it cost? (b) shadowing node_modules with a guest
+    //     tmpfs so the install target is not the share at all, leaving only
+    //     the project SOURCE shared.
+    let workarounds = r#"
+export HOME=/scratch/home; export TMPDIR=/scratch/tmp
+export PATH=/usr/local/bin:/usr/bin:/bin
+
+# A TARBALL dependency, not a path one: npm symlinks a path dep's package
+# directory regardless of bin-links (the mechanism arm showed NPM-PKG:
+# SYMLINK), which would confound the bin-links question entirely. A tarball
+# install EXTRACTS, so the only symlink left is the `.bin` entry.
+cd /scratch && npm pack /scratch/probe-pkg >/dev/null 2>&1
+TGZ=$(ls /scratch/probe-tool-*.tgz 2>/dev/null | head -1)
+echo "TARBALL: ${TGZ:-MISSING}"
+
+echo "--- (a0) tarball WITH bin-links (registry-shaped positive control)"
+mkdir -p /workspace/bl && cd /workspace/bl
+echo '{"name":"c0","version":"1.0.0"}' > package.json
+npm install --no-fund --no-audit "$TGZ" >/scratch/bl.log 2>&1
+echo "TARBALL-BINLINKS rc=$?"
+
+echo "--- (a) tarball with --no-bin-links on the share"
+mkdir -p /workspace/nbl && cd /workspace/nbl
+echo '{"name":"c","version":"1.0.0","scripts":{"run-it":"probe-tool"}}' > package.json
+npm install --no-fund --no-audit --no-bin-links "$TGZ" >/scratch/nbl.log 2>&1
+echo "NOBINLINKS-INSTALL rc=$?"
+tail -2 /scratch/nbl.log
+[ -d node_modules/probe-tool ] && echo "NOBINLINKS-PKG: PRESENT" || echo "NOBINLINKS-PKG: ABSENT"
+[ -e node_modules/.bin/probe-tool ] && echo "NOBINLINKS-BIN: PRESENT" || echo "NOBINLINKS-BIN: ABSENT"
+npm run run-it >/scratch/nbl-run.log 2>&1
+echo "NOBINLINKS-SCRIPT rc=$?"
+tail -2 /scratch/nbl-run.log
+
+echo "--- (b) guest tmpfs shadowing node_modules"
+mkdir -p /workspace/shadow/node_modules && cd /workspace/shadow
+echo '{"name":"d","version":"1.0.0","scripts":{"run-it":"probe-tool"}}' > package.json
+mount -t tmpfs tmpfs /workspace/shadow/node_modules 2>/scratch/mount.log
+echo "SHADOW-MOUNT rc=$?"; tail -1 /scratch/mount.log
+npm install --no-fund --no-audit /workspace/probe-pkg >/scratch/shadow.log 2>&1
+echo "SHADOW-INSTALL rc=$?"
+tail -2 /scratch/shadow.log
+[ -L node_modules/.bin/probe-tool ] && echo "SHADOW-BIN: SYMLINK" || echo "SHADOW-BIN: ABSENT"
+npm run run-it >/scratch/shadow-run.log 2>&1
+echo "SHADOW-SCRIPT rc=$?"; tail -2 /scratch/shadow-run.log
+echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
+"#;
+    let w = exec_with_wall(&fx, sandbox.id, &["sh", "-c", workarounds], vec![], long).await;
+    eprintln!(
+        "FC-LIVE-LINKS: WORKAROUNDS:\n{}\n--- stderr ---\n{}",
+        out(&w),
+        err(&w)
+    );
+    let wo = out(&w);
+    // (a0) The registry-shaped positive control: a tarball install with
+    // bin-links ON now SUCCEEDS on the share (npm's `.bin` link is relative +
+    // contained, so the containment policy admits it). This hedges the
+    // path-install arm — a `file:` dep could in principle write a differently
+    // shaped link — by proving the ordinary registry-install shape works.
+    assert!(
+        wo.contains("TARBALL-BINLINKS rc=0"),
+        "a tarball install with bin-links must now succeed on the share \
+         (ADR 0027); workarounds were:\n{wo}"
+    );
+    // (a) `--no-bin-links` is retained purely as CHARACTERIZATION of npm's flag
+    // (no longer a workaround we need): the install passes but creates no
+    // `.bin`, so package.json scripts cannot resolve a dependency binary
+    // (rc=127). True regardless of symlink support — it is npm flag semantics.
+    assert!(
+        wo.contains("NOBINLINKS-INSTALL rc=0") && wo.contains("NOBINLINKS-PKG: PRESENT"),
+        "--no-bin-links still lets the install through; workarounds were:\n{wo}"
+    );
+    assert!(
+        wo.contains("NOBINLINKS-BIN: ABSENT") && wo.contains("NOBINLINKS-SCRIPT rc=127"),
+        "--no-bin-links leaves no executable .bin (npm flag semantics); \
+         workarounds were:\n{wo}"
+    );
+    // (b) Shadowing node_modules with a guest tmpfs from an exec'd process is
+    // still impossible (rc=32) — an independent guest-security property (only
+    // the entrypoint at boot can mount), retained as characterization.
+    assert!(
+        wo.contains("SHADOW-MOUNT rc=32"),
+        "an exec'd guest process must not be able to mount; workarounds:\n{wo}"
+    );
+
+    // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers
+    // realize `node_modules/.bin` entries as symlinks — which is why the
+    // containment policy (not a blanket refusal) is what unblocks the case that
+    // works. The classify() lines carry the TARGET, so the npm-relative vs
+    // bun-absolute divergence is visible in the transcript.
+    let mech = out(&me_);
+    assert!(
+        mech.contains("NPM-BIN : SYMLINK"),
+        "npm creates .bin entries as symlinks; mechanism was:\n{mech}"
+    );
+    assert!(
+        mech.contains("BUN-BIN : SYMLINK"),
+        "bun ALSO creates .bin entries as symlinks; mechanism was:\n{mech}"
+    );
+    // Outcome — npm is the SUPPORTED installer on a share: the install
+    // succeeds, its `.bin` lands as a real symlink, and it EXECUTES end-to-end
+    // through the share (`cli.js` prints "probe-tool ok").
+    let oo = out(&o);
+    assert!(
+        oo.contains("NPM-ON-SHARE rc=0"),
+        "npm install must succeed on the 9p share (ADR 0027); outcome was:\n{oo}"
+    );
+    assert!(
+        oo.contains("NPM-SHARE-BIN: SYMLINK"),
+        "npm's .bin entry must land as a real symlink on the share; \
+         outcome was:\n{oo}"
+    );
+    assert!(
+        oo.contains("probe-tool ok"),
+        "npm's .bin must execute through the share; outcome was:\n{oo}"
+    );
+    // The registry-shaped path is proven independently by the (a0) tarball
+    // control above (`TARBALL-BINLINKS rc=0`) — extract + relative `.bin`.
+    //
+    // bun is CHARACTERIZED, not required: its `file:`/path-dependency install
+    // yields no usable `.bin` on the share. This is NOT the containment policy
+    // (the mechanism arm shows bun's `.bin` target is relative-contained, like
+    // npm's) — it is a bun-specific share-install failure left undiagnosed
+    // here (npm is the supported installer). If a future bun succeeds it flips
+    // to USABLE and this record gets updated (not a silent regression).
+    assert!(
+        oo.contains("BUN-SHARE-BIN: ABSENT"),
+        "recorded: bun's file:-dep install yields no usable .bin on the share; \
+         outcome was:\n{oo}"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "probe done".into())
+        .await
+        .expect("destroy");
 }

@@ -948,6 +948,7 @@ async fn sandbox_dispatch(
             wall_time_ms,
             label,
             name_hint,
+            bind,
         } => {
             // ONE mapping, loud on an unknown kind — a catch-all here would
             // be the silent tier movement the isolation contract forbids
@@ -963,6 +964,10 @@ async fn sandbox_dispatch(
                     ));
                 }
             };
+            let mounts = bind
+                .iter()
+                .map(|b| parse_bind(b))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let spec_payload = build_spec_payload(
                 kind_requested,
                 *memory_bytes,
@@ -970,6 +975,7 @@ async fn sandbox_dispatch(
                 *wall_time_ms,
                 label,
                 name_hint,
+                mounts,
             );
             sandbox_create(conn, spec_payload, task, lifecycle_cap).await
         }
@@ -1007,9 +1013,35 @@ async fn sandbox_dispatch(
     }
 }
 
-/// Build a minimal `SandboxSpecProto` payload. Mounts/env/networking
-/// are left at their inert defaults — enough to exercise the create
-/// RPC end-to-end; richer specs are a daemon-side concern.
+/// Parse a `--bind host:guest:ro|rw` value into a Bind mount
+/// (byzantion/9.2). The mode and the guest path split from the RIGHT so
+/// a Windows host path's drive colon survives; guest paths are absolute
+/// and colon-free by convention.
+fn parse_bind(value: &str) -> anyhow::Result<sbx::MountProto> {
+    let err = || anyhow!("--bind must be host:guest:ro|rw (got {value:?})");
+    let (rest, mode) = value.rsplit_once(':').ok_or_else(err)?;
+    let readonly = match mode {
+        "ro" => true,
+        "rw" => false,
+        _ => return Err(err()),
+    };
+    let (host, guest) = rest.rsplit_once(':').ok_or_else(err)?;
+    if host.is_empty() || guest.is_empty() {
+        return Err(err());
+    }
+    Ok(sbx::MountProto {
+        mount: Some(sbx::mount_proto::Mount::Bind(sbx::BindMountProto {
+            host: host.to_string(),
+            guest: guest.to_string(),
+            readonly,
+        })),
+    })
+}
+
+/// Build a minimal `SandboxSpecProto` payload. Env/networking are left
+/// at their inert defaults — enough to exercise the create RPC
+/// end-to-end; mounts carry any `--bind` binds (byzantion/9.2); richer
+/// specs are a daemon-side concern.
 fn build_spec_payload(
     kind_requested: sbx::SandboxKindRequestProto,
     memory_bytes: u64,
@@ -1017,6 +1049,7 @@ fn build_spec_payload(
     wall_time_ms: u64,
     label: &str,
     name_hint: &str,
+    mounts: Vec<sbx::MountProto>,
 ) -> Vec<u8> {
     let spec = sbx::SandboxSpecProto {
         kind_requested: kind_requested as i32,
@@ -1028,7 +1061,7 @@ fn build_spec_payload(
             wasm_fuel: 0,
             wasm_epoch_deadline_ms: 0,
         }),
-        mounts: vec![],
+        mounts,
         env: vec![],
         networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
         wasm_module_id: String::new(),
@@ -2386,12 +2419,16 @@ async fn recipe_register(
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
-    // pattern (ledger 11) — container-only by construction.
+    // pattern (ledger 11) — recorded container-only. (The micro-VM tier
+    // does now carry host mounts, over 9p — byzantion/9.3 — but the
+    // runbook itself is normative and interactive-only; widening it is a
+    // decision, not a side effect of the share plane existing.)
     if interactive && tier == cli::TierArg::SeparateKernel {
         return Err(anyhow!(
             "--interactive is container-tier only (its config-dir Bind-mount \
-             runbook needs host mounts, which the micro-VM tier does not \
-             offer — docs/future/0049); drop --tier separate-kernel"
+             runbook is recorded container-only — see the \
+             claude-code-subscription runbook in harness-recipes.md); drop \
+             --tier separate-kernel"
         ));
     }
     let kind_for_tier = match tier {
@@ -2618,10 +2655,12 @@ async fn recipe_launch(
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // Both roles are optional at the CLI (byzantion/8.3): a Linux VM-floor
-    // recipe takes NO host paths (guest tmpfs scratch) — the daemon refuses
-    // a supplied one, and a container-tier launch missing a declared role
-    // is refused server-side too (one enforcement point, resolve_launch).
+    // Both roles are optional at the CLI (byzantion/9.5). The daemon decides
+    // per role: on a Linux VM-floor recipe a supplied workspace binds as a 9p
+    // share (omitted ⇒ guest tmpfs scratch) while a supplied harness path is
+    // REFUSED, since that role is always VM-private there. Off-tier every
+    // declared role still needs its path. One enforcement point either way —
+    // resolve_launch, not here.
     let mut mounts = Vec::new();
     if let Some(w) = workspace {
         mounts.push(proto::RecipeLaunchMount {
@@ -3175,6 +3214,54 @@ fn filter_stage_str(i: i32) -> &'static str {
         P::FilterStagePeerUnreachable => "peer_unreachable",
         P::FilterStageCapabilityGate => "capability_gate",
         P::FilterStageUnspecified => "unspecified",
+    }
+}
+
+#[cfg(test)]
+mod bind_flag_tests {
+    //! `--bind host:guest:ro|rw` parsing (byzantion/9.2): right-anchored
+    //! splits so a Windows drive colon in the host path survives.
+
+    use super::*;
+
+    fn unpack(m: sbx::MountProto) -> sbx::BindMountProto {
+        match m.mount {
+            Some(sbx::mount_proto::Mount::Bind(b)) => b,
+            other => panic!("expected a Bind mount, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_rw_and_ro_binds() {
+        let b = unpack(parse_bind("/home/op/proj:/workspace:rw").unwrap());
+        assert_eq!(b.host, "/home/op/proj");
+        assert_eq!(b.guest, "/workspace");
+        assert!(!b.readonly);
+
+        let b = unpack(parse_bind("/home/op/ref:/harness:ro").unwrap());
+        assert!(b.readonly);
+    }
+
+    #[test]
+    fn windows_drive_colon_survives() {
+        let b = unpack(parse_bind(r"C:\Users\op\proj:/workspace:rw").unwrap());
+        assert_eq!(b.host, r"C:\Users\op\proj");
+        assert_eq!(b.guest, "/workspace");
+        assert!(!b.readonly);
+    }
+
+    #[test]
+    fn malformed_binds_are_refused() {
+        for bad in [
+            "",
+            "/only-host",
+            "/host:/guest",
+            "/host:/guest:rwx",
+            ":/guest:rw",
+            "/host::rw",
+        ] {
+            assert!(parse_bind(bad).is_err(), "should refuse {bad:?}");
+        }
     }
 }
 

@@ -67,8 +67,10 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # entrypoint cannot mkdir a mount point at boot — but `mount` overlays an
 # existing empty dir even on a read-only rootfs, so bake the canonical ones
 # here (the AVF pre-baked-mountpoint rule):
-#   /workspace /scratch /harness -- the recipe tmpfs scratch + the seeded
-#     harness's Work mount (proxenos-recipes/src/defaults.rs);
+#   /workspace /scratch /harness -- the seeded harness's role mounts
+#     (proxenos-recipes/src/defaults.rs). These are the destinations for BOTH
+#     realizations: the tmpfs scratch launch and, since byzantion/9.5, the 9p
+#     shares a launch with host paths mounts here. Deleting one breaks both.
 #   /run/proxenos -- a mountpoint the base userland expects to exist (on the
 #     micro-VM tier the daemon socket + inference are vsock, not bind-mounts,
 #     so nothing is mounted here — but it exists so the landlock pass and any

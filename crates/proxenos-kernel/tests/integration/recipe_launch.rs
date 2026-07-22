@@ -520,11 +520,14 @@ async fn launch_provisions_pre_issues_and_emits() {
         .expect("lifecycle cap exists");
     // byzantion/8.3: direct-scoped to the recipe's tier (this recipe is
     // Native → Container), NOT the maximal owner template, and labeled by
-    // the launch (not the template prefix).
+    // the launch (not the template prefix). byzantion/9.11: the writable
+    // axis is claimed because the resolved spec carries the supplied
+    // workspace path as a writable HostBind on this platform × tier.
     assert_eq!(
         lifecycle.grant,
         CapabilityGrant::SandboxLifecycle {
             allowed_tiers: vec![IsolationTier::Container],
+            allow_writable_binds: true,
         }
     );
     assert!(
@@ -651,6 +654,17 @@ async fn launch_provisions_pre_issues_and_emits() {
         payload.exec_capability_id,
         outcome.exec_capability_id.0.to_string()
     );
+    // byzantion/9.1: launch-intent mount records — role joined from the
+    // recipe's mount_spec, realization following the chosen
+    // MountRealization (HostBind here ⇒ "bind"); the DaemonSocket
+    // channel is never recorded as a mount.
+    assert_eq!(payload.mounts.len(), 1);
+    let m = &payload.mounts[0];
+    assert_eq!(m.guest_path, "/workspace");
+    assert_eq!(m.host_path, host_proj().to_string_lossy().into_owned());
+    assert!(m.read_write);
+    assert_eq!(m.realization, "bind");
+    assert_eq!(m.role, "workspace");
     // The three pre-issues each emitted their own capability.issued.
     assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
 }

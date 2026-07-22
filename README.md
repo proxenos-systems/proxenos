@@ -224,7 +224,11 @@ LM Studio is the proven local engine there.
 `cargo build --workspace` works once a few build-time system packages are present:
 
 - **`protoc`** — protobuf compiler, for the `proxenos-proto` build script (all
-  platforms).
+  platforms). **≥ 3.15** (Feb 2021 — the workspace uses standard proto3
+  `optional` fields, byzantion/9.11): every current distro qualifies EXCEPT
+  Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
+  from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
+  instead (CI's 22.04 app-build lane does the same).
 - **`libz3`** — the Z3 solver, linked by `proxenos-prover` (the bundled-solver feature
   is deliberately off). On Windows the common idiom is to skip the prover instead
   (`--exclude proxenos-prover`, which is what CI's Windows lane does).
@@ -290,11 +294,13 @@ coordinator state), a **relay-selection editor** — one of exactly two daemon-c
 the app may write (the endpoint's `http_listen` is the other; key-scoped,
 format-preserving, applied through a real in-app daemon restart) — and an in-app
 **ceremony composer** for relay changes, where the phone remains the only signer.
-Recipe launch is isolation-tier-aware: container vs micro-VM labels, with Linux micro-VM
-launches taking VM-private scratch space instead of host folder mounts. The fleet
-surfaces were live-proven driving the real fleet from the app on both macOS and Linux;
-the tier-aware micro-VM launch was recorded live from the app on Linux, where the tier
-exists.
+Recipe launch is isolation-tier-aware: container vs micro-VM labels, and on the Linux
+micro-VM tier sharing a workspace folder is optional — pick one and the sandbox edits
+those files in place over a 9p share plane (Firecracker has no virtio-fs), or leave it
+empty for VM-private scratch. The harness's own home stays VM-private on that tier, so
+its tools are reinstalled per launch. The fleet surfaces were
+live-proven driving the real fleet from the app on both macOS and Linux; the tier-aware
+micro-VM launch was recorded live from the app on Linux, where the tier exists.
 
 Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-contained
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because

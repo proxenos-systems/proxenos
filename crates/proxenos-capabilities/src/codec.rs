@@ -130,14 +130,19 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
 
         // Always encode to the tag-26 tiered form (byzantion/phase-8);
         // tag 6 (`UnitGrant`) is retained decode-only for legacy blobs.
-        CapabilityGrant::SandboxLifecycle { allowed_tiers } => {
-            V::SandboxLifecycleTiered(proto::SandboxLifecycleGrant {
-                allowed_tiers: allowed_tiers
-                    .iter()
-                    .map(|t| tier_to_proto(*t) as i32)
-                    .collect(),
-            })
-        }
+        // The writable-binds field is always EMITTED (byzantion/9.11):
+        // presence distinguishes a current-era encode from a pre-9.11
+        // blob, whose absent field decodes to true below.
+        CapabilityGrant::SandboxLifecycle {
+            allowed_tiers,
+            allow_writable_binds,
+        } => V::SandboxLifecycleTiered(proto::SandboxLifecycleGrant {
+            allowed_tiers: allowed_tiers
+                .iter()
+                .map(|t| tier_to_proto(*t) as i32)
+                .collect(),
+            allow_writable_binds: Some(*allow_writable_binds),
+        }),
         CapabilityGrant::SandboxExec { sandbox_patterns } => {
             V::SandboxExec(proto::SandboxExecGrant {
                 sandbox_patterns: sandbox_patterns.clone(),
@@ -252,8 +257,8 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         }
         V::CredentialManage(_) => CapabilityGrant::CredentialManage,
 
-        // Legacy pre-8.3 unit grant → the MAXIMAL allowed-tier set
-        // (the old unit grant was unrestricted). Distinguishable from an
+        // Legacy pre-8.3 unit grant → MAXIMAL on both axes (the old
+        // unit grant was unrestricted). Distinguishable from an
         // explicit empty (bottom) set by tag: legacy is tag 6, the
         // explicit form is tag 26.
         V::SandboxLifecycle(_) => CapabilityGrant::sandbox_lifecycle_all(),
@@ -263,6 +268,10 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
                 .into_iter()
                 .map(proto_to_tier)
                 .collect::<Result<_, _>>()?,
+            // Absent ⇒ true (byzantion/9.11): a pre-9.11 tag-26 blob
+            // carried no writable-binds field and was unrestricted on
+            // the axis — never bottom, mirroring the tag-6 rule.
+            allow_writable_binds: g.allow_writable_binds.unwrap_or(true),
         },
         V::SandboxExec(g) => CapabilityGrant::SandboxExec {
             sandbox_patterns: g.sandbox_patterns,
@@ -723,25 +732,32 @@ mod tests {
     #[test]
     fn roundtrip_sandbox_lifecycle_tiered() {
         // Full set, each single-tier set, and the empty (bottom) set all
-        // round-trip through the tag-26 form.
+        // round-trip through the tag-26 form — on both values of the
+        // writable-binds axis (byzantion/9.11).
         roundtrip(CapabilityGrant::sandbox_lifecycle_all());
-        roundtrip(CapabilityGrant::SandboxLifecycle {
-            allowed_tiers: vec![IsolationTier::Container],
-        });
-        roundtrip(CapabilityGrant::SandboxLifecycle {
-            allowed_tiers: vec![IsolationTier::SeparateKernel],
-        });
-        roundtrip(CapabilityGrant::SandboxLifecycle {
-            allowed_tiers: vec![],
-        });
+        for allow_writable_binds in [true, false] {
+            roundtrip(CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![IsolationTier::Container],
+                allow_writable_binds,
+            });
+            roundtrip(CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![IsolationTier::SeparateKernel],
+                allow_writable_binds,
+            });
+            roundtrip(CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![],
+                allow_writable_binds,
+            });
+        }
     }
 
     #[test]
     fn legacy_unit_sandbox_lifecycle_decodes_to_all_tiers() {
         // A pre-8.3 blob encoded the empty `UnitGrant` at tag 6. That
-        // exact wire form must decode to the MAXIMAL set so the persisted
-        // owner template keeps full authority across the upgrade — never
-        // to the bottom (empty) set, which tag 26's empty means.
+        // exact wire form must decode MAXIMAL on both axes (all tiers +
+        // writable binds) so the persisted owner template keeps full
+        // authority across the upgrade — never to a bottom value, which
+        // tag 26 expresses explicitly.
         let legacy = proto::CapabilityGrantProto {
             variant: Some(proto::capability_grant_proto::Variant::SandboxLifecycle(
                 proto::UnitGrant {},
@@ -753,7 +769,38 @@ mod tests {
         assert_ne!(
             decoded,
             CapabilityGrant::SandboxLifecycle {
-                allowed_tiers: vec![]
+                allowed_tiers: vec![],
+                allow_writable_binds: false,
+            }
+        );
+    }
+
+    #[test]
+    fn tiered_blob_without_writable_field_decodes_to_allowed() {
+        // A pre-9.11 tag-26 blob carries NO writable-binds field; the
+        // absent field must decode to TRUE (that era's grant was
+        // unrestricted on the axis) — never to false, which would read
+        // a historical grant as narrower than it was. An explicit false
+        // stays distinguishable because the encoder always emits the
+        // field (`roundtrip_sandbox_lifecycle_tiered` pins that leg).
+        let pre = proto::CapabilityGrantProto {
+            variant: Some(
+                proto::capability_grant_proto::Variant::SandboxLifecycleTiered(
+                    proto::SandboxLifecycleGrant {
+                        allowed_tiers: vec![
+                            proto::IsolationTierProto::IsolationTierSeparateKernel as i32,
+                        ],
+                        allow_writable_binds: None,
+                    },
+                ),
+            ),
+        };
+        let decoded = decode_grant(&pre.encode_to_vec()).unwrap();
+        assert_eq!(
+            decoded,
+            CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![IsolationTier::SeparateKernel],
+                allow_writable_binds: true,
             }
         );
     }
@@ -779,6 +826,7 @@ mod tests {
                 proto::capability_grant_proto::Variant::SandboxLifecycleTiered(
                     proto::SandboxLifecycleGrant {
                         allowed_tiers: vec![999],
+                        allow_writable_binds: None,
                     },
                 ),
             ),

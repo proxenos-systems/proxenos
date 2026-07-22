@@ -46,6 +46,12 @@ mod fc_api;
 // only by the sibling `firecracker` module + its supervisor.
 #[cfg(target_os = "linux")]
 mod fc_cgroup;
+// byzantion/9.3 (ADR 0026): the in-daemon 9P2000.L file-share server for
+// writable host `Bind`s on the Firecracker tier — the `p9` crate + a
+// per-thread landlock restriction. Used only by the sibling `firecracker`
+// module.
+#[cfg(target_os = "linux")]
+mod fc_shares;
 // byzantion/8.1: the per-Firecracker-VM supervisor (owns the VMM
 // child; a real `wait()` exit signal racing the wall-clock).
 #[cfg(target_os = "linux")]

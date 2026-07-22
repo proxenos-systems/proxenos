@@ -79,6 +79,18 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   deliberately adds NO kind — `route.decided` already fires per request
   with the remote attribution fields). New
   kinds extend the registry; they never rename or renumber.
+- **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
+  decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
+  all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
+  launch intent, `role` filled and the realization following the chosen
+  `MountRealization`) carry `repeated MountRecordProto`, the proto file's ONE
+  marker-less shared sub-record — NOT a payload, so no new kind (the registered
+  count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
+  `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
+  discriminants. `DaemonSocket`/`InferenceSocket` are channels, not filesystem
+  mounts — never recorded. Legacy blobs decode to an empty list (pinned by
+  `legacy_blobs_without_mounts_decode_to_empty_mount_lists`); host paths in the
+  operator-local audit log are accepted (the FC refusal-detail precedent).
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
@@ -153,7 +165,8 @@ See also `docs/architecture/capabilities.md`,
   and stays so.)
 - **`SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3,
   ADR 0023 D4).** The grant is `SandboxLifecycle { allowed_tiers:
-  Vec<IsolationTier> }` — `IsolationTier { Container, SeparateKernel }`, a
+  Vec<IsolationTier>, allow_writable_binds: bool }` — `IsolationTier {
+  Container, SeparateKernel }`, a
   self-contained capability-domain enum (the crate cannot see
   `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
   `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
@@ -173,6 +186,33 @@ See also `docs/architecture/capabilities.md`,
   must extend together (the `all_contains_every_isolation_tier` guard +
   `roundtrip_sandbox_lifecycle_tiered` / `legacy_unit_sandbox_lifecycle_decodes_to_all_tiers`
   pin this; attenuation proptest + table carry the lattice).
+- **`SandboxLifecycle` carries the writable-binds axis (byzantion/9.11).**
+  `allow_writable_binds: bool` is the grant's second attenuation axis — whether
+  the holder may CREATE a sandbox carrying a **writable host bind mount**
+  (`Mount::Bind { readonly: false }`, the sandbox→host write window opened by
+  ADR 0026). Boolean lattice `true ≥ false`, AND'd with the tier subset (the
+  axes are independent; giving one up never buys back the other). The gate
+  covers ONLY writable `Bind`s — tmpfs, read-only binds, and socket mounts open
+  no host write surface and pass regardless. The create core's required grant
+  claims the axis iff the spec actually carries a writable `Bind` (mirroring
+  the tier: computed from the request, never caller-asserted); the refusal is
+  the standing `grant_exceeded` → `permission_denied` idiom, fired BEFORE the
+  backend-availability guard. `recipe_launch` pre-issues the axis from the
+  RESOLVED spec (a tmpfs-realized role mount claims nothing); the owner seed
+  stays `sandbox_lifecycle_all()` (maximal on both axes; single-seat inert);
+  the destroy/signal transient (`sandbox_lifecycle_any()`) is bottom on both.
+  **Wire (encoding decision, recorded):** `optional bool allow_writable_binds
+  = 2` on the tag-26 `SandboxLifecycleGrant`; the encoder ALWAYS emits it, and
+  an ABSENT field decodes to `true` — a pre-9.11 blob was unrestricted on the
+  axis, so absent-⇒-maximal keeps forensic decodes of historical
+  `capability.issued` blobs (and version-skewed encodes) from under-reporting
+  granted authority, mirrors the tag-6 legacy rule, and keeps explicit-`false`
+  distinguishable from absent by PRESENCE (never by overloading the proto3
+  default — the same delegation-safety property as the tier axis). Pinned by
+  `tiered_blob_without_writable_field_decodes_to_allowed` +
+  `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
+  controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
+  guard).
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -1006,29 +1046,54 @@ See also `docs/architecture/sandboxing.md`,
   the created sandbox + an error carrying its id — evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
   the `recipes_live_e2e{,_macos}` daemon suites.)
-- **VM-floor role mounts realize as guest tmpfs; a supplied host path is a typed
-  refusal, never a silent drop (byzantion/8.3 — ledger 11's `recipe_launch` arm, recast
-  as-built).** `resolve_launch` takes a caller-computed `MountRealization`: the kernel
-  maps Linux × `NativeVm` ⇒ `GuestTmpfs` (Firecracker has no virtio-fs — ADR 0023 D6,
-  `future/0049`); every other platform × kind keeps `HostBind` (macOS AVF realizes Bind
-  as virtio-fs — ledger 12's "semantic no-op" holds; HCS keeps its recorded skip). Under
-  `GuestTmpfs` each role mount becomes `Mount::Tmpfs` at its declared guest path (1 GiB
-  cap per role, riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW
-  set), and BOTH a supplied host path for a role and a read-only role mount (tmpfs has no
-  ro arm; realizing one would silently widen it writable) are `InvalidLaunchParams` →
-  `bad_request` naming `future/0049`. The recipe path can therefore never present a Bind
-  to the FC backend; the backend's own create-time raw-Bind refusal (8.1, hermetically
-  tested) stays the defense-in-depth arm for non-recipe callers — acceptance-5's two
-  enforcement points. The realization knowledge lives in the KERNEL caller so
-  `proxenos-recipes` stays cfg-free and every arm (refusals included) unit-tests on every
-  CI lane.
+- **Role-mount realization is decided PER ROLE; the harness role is scratch-only on the
+  Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
+  recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
+  caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
+  role, and the kernel's `launch_realization(linux, kind, role, path_supplied)` is that
+  function. It takes the platform as an ARGUMENT rather than reading `cfg!` inline so the
+  Linux arms unit-test on every CI lane, and it lives in the KERNEL caller so
+  `proxenos-recipes` stays cfg-free. The matrix:
+  - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
+    byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
+  - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
+    Originally a MEASURED constraint (byzantion/9.5: the `p9` server refused `TSYMLINK`, so
+    a shared `/harness` was a `HOME` no package manager could install into); as of ADR 0027
+    that forcing constraint is GONE — the vendored server creates symlinks under a
+    containment policy and `npm` installs into a share. The rule PERSISTS as policy,
+    not necessity: VM-tier harness state is per-launch by design, `future/0015` §1 removes
+    the harness install cost entirely when it matters, and reverting the harness role to a
+    share is a separate product decision (not taken with ADR 0027, whose scope is the
+    workspace role). `live_fc_share_link_semantics_and_installers` pins the link matrix and
+    the now-succeeding shared-workspace install.
+  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF realizes Bind as
+    virtio-fs (ledger 12's "semantic no-op" holds), youki as an OCI bind mount, both of
+    which carry symlinks. HCS refuses Bind TYPED naming `future/0037` as of byzantion/9.1 —
+    the recorded M12.3 silent drop is dead, the Plan9 realization lands at 9.7.
+
+  Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
+  riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
+  host path supplied FOR THAT ROLE and a read-only role mount (tmpfs has no ro arm;
+  realizing one would silently widen it writable) are `InvalidLaunchParams` →
+  `bad_request`. The first of those is how a `--harness <dir>` is turned away on the FC
+  tier — refused, never silently dropped, because a dropped path means the operator's
+  directory just fails to appear. Under `HostBind` a role's path is REQUIRED (a missing one
+  refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
+  create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
+  `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
+  layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
+  present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
+  RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
 - **The seeded brokered recipes request the VM floor; the flip generation is
   update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
   `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
   silently inherit the floor; `--tier separate-kernel` is the explicit opt-in,
   `--interactive --tier separate-kernel` is refused — the Bind-mount runbook is
-  container-only). Existing installs flip via the `default-recipes-vm-floor.seeded`
+  recorded container-only. Since byzantion/9.3 that refusal is a NORMATIVE choice
+  about the runbook, not a capability limit: a writable config-dir Bind would in
+  fact realize on the VM tier as a 9p share, so widening the runbook is its own
+  decision rather than a consequence of the share plane existing). Existing installs flip via the `default-recipes-vm-floor.seeded`
   generation calling `reseed_recipes` — the update-only companion to the insert-only
   `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
   (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
@@ -1551,8 +1616,50 @@ following are normative.
   attributes by the per-sandbox listener), parity with AVF. New control ops extend
   the `SandboxControlFrame` body, never a port. cmdline divergence from AVF:
   `console=ttyS0` (the COM0 pipe — also the `proxenos::guest_console` boot-console
-  reader), initramfs-only `rdinit=` (no root disk), `proxenos.transport=hvsock` (the
-  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000).
+  reader), the VHDX rootdisk boot `root=/dev/sda ro rootwait
+  init=/sbin/proxenos-init` (byzantion/9.9–9.10 — SCSI/storvsc attachment, no
+  initrd; the pre-9.9 fat-initramfs `rdinit=` arm is REMOVED),
+  `proxenos.transport=hvsock` (the
+  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000). (The 564
+  Plan9 share plane below is the tier's one justified data-plane addition.)
+
+- **Host `Bind`s ride vp9fs Plan9 shares on HvSocket port 564 (byzantion/9.7–9.8).**
+  The PLATFORM serves, not the daemon — the AVF-twin shape: each `Bind` becomes a
+  `Plan9Share { Name, AccessName, Path, Port: 564, Flags }` entry in the creation
+  document's `Devices.Plan9.Shares[]` (skip-if-none), and Windows' vp9fs (the vmwp
+  virtual account) serves 9P2000.L over HvSocket; the daemon runs no file server
+  and binds no 564 listener. All of a UVM's shares MUX on the ONE port,
+  distinguished by the per-share `AccessName` (the guest's 9p `aname`,
+  `proxenos_mount_<i>`) — unlike the Firecracker tier's port-per-share 52003–52006.
+  The no-nonce attribution is structural: the 564 service entry is per-UVM by
+  construction (the 52001/52002 model) and the share set is fixed in the creation
+  document, immutable after create. The entry is added IFF the sandbox has shares,
+  scoped `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)` — never World, and NO daemon SID
+  (unlike control/egress/inference: the daemon is not a party on this plane — the
+  recorded S2 set, probed on Mjolnir 2026-07-21). `Flags = LinuxMetadata (0x4) |
+  CaseSensitive (0x8) | ReadOnly (0x1 iff ro)` — rw→12, ro→13; CaseSensitive is
+  ALWAYS set (the S3 ladder's rung 1: under LinuxMetadata alone NTFS
+  case-insensitivity shows through — `touch a A` yields ONE file — silently
+  corrupting Linux workloads; the flag alone flips it, live-proven, no NTFS
+  per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
+  HOST-side by vp9fs (A2: a root `mount -o remount,rw` retry genuinely remounts —
+  the tier arms no in-guest seccomp — and the post-remount write still refuses,
+  `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
+  `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
+  realization is the SAME `proxenos.mount9p.<i>` entrypoint branch as FC (dial CID
+  2:564 over hv_sock, `trans=fd`, `version=9p2000.L`, msize 1 MiB, `cache=mmap`;
+  the `aname` selects the share; guest dests must be pre-baked mountpoints — the
+  entrypoint never mkdirs), with `CONFIG_NET_9P`/`NET_9P_FD`/`9P_FS` held by
+  build-kernel.sh's mandatory-config assertion loop (byzantion/9.8 — the ONE
+  rebuild that also carries the 9.9 VHDX storage set). Audit coverage is the
+  create-time mount record (`realization = "9p"`), never per-IO. **The S3
+  semantics verdict (Mjolnir 2026-07-22, `results/M9.8.jsonl` PASS on all
+  seven):** exec bits round-trip (via a second attach of the same host dir),
+  symlinks create/readlink/resolve and materialize as REAL NTFS symlinks
+  host-side (vp9fs admits absolute + root-escaping targets — its policy, not
+  ours; recorded, unlike the FC p9 server's ADR-0027 containment), `git clone` +
+  clean status, npm `.bin` symlinks execute, and the case probe reads
+  case-sensitive under the rung-1 flag.
 
 - **HCS lifecycle ordering is create → bind → start (load-bearing).** The host
   HvSocket bind addresses the compute-system `VmId`, which must EXIST first (binding
@@ -1594,14 +1701,26 @@ following are normative.
   virtualization` gates the tier on capability (vmcompute/HCS presence + firmware
   virt) not edition.
 
-- **The flagship guest is a fat INITRAMFS, not a VHDX rootdisk.** ADR 0013 §3's
-  disk-less LinuxKernelDirect contract grown: a writable tmpfs root, so the harness's
-  `npm install -g` / cache / `~/.claude` writes to `/harness` need no separate
-  writable mount or host-share device, reusing the proven M12.4 boot (no storage
-  enumeration / `switch_root`). The pinned from-source kernel (`linux-6.6.87` + the
-  `hv_sock` delta, built-in) + the fat initramfs are embedded, SHA-256-validated at
-  unpack (with the `S-1-5-83-0:(RX)` icacls grant). A VHDX rootdisk + host-visible
-  workspace shares are the named production-hardening follow-up (`docs/future/0037`).
+- **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
+  `future/0037` discharged in full).** The pinned from-source kernel
+  (`linux-6.6.87` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
+  rootdisk are embedded together, SHA-256-validated at unpack (with the
+  `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
+  (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with
+  `root=/dev/sda ro`. The rootdisk is demand-paged — no RAM-resident initramfs
+  unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
+  fat initramfs's 2 GiB). On the RO root the role mounts split per
+  `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
+  per-role arm): the HARNESS role is a writable guest tmpfs ALWAYS (the
+  `npm install -g` / cache / `~/.claude` home), the WORKSPACE role a vp9fs
+  share when a path is supplied (the Plan9 bullet above) and guest tmpfs when
+  not; macOS AVF stays HostBind throughout (deliberate asymmetry — its share
+  vehicle gives the harness a writable home). The pre-9.9 fat-initramfs boot
+  arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
+  a general chainable builder for the control-only M12.2 smoke test, and the
+  sandbox backend never calls it). The `.vhdx` artifact is per-capture
+  (`qemu-img -O vhdx` stamps random header GUIDs); the raw ext4 image is the
+  byte-stable reproducibility anchor (`docs/build/base-image.md`).
 
 - **The merge-gate flagship is recorded (M12.6b).** Claude Code in an HCS UVM brokers
   a real `claude -p` through the per-UVM inference data-plane (HvSocket 52002) → the
@@ -1694,7 +1813,9 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   maximal set) decides who may request which tier; `recipe_launch` pre-issues
   at the recipe's declared tier; under-floor requests die at the capability
   check with the standing denial idiom (`grant_exceeded` →
-  `permission_denied`).
+  `permission_denied`). The same grant's `allow_writable_binds` axis
+  (byzantion/9.11) gates writable host binds with the same idiom — full text
+  in the capability section above.
 
 - **Both tiers stay first-class.** The youki container is not legacy debt:
   KVM-less hosts, Bind-mount recipes, and density workloads are its permanent
@@ -1709,9 +1830,53 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   this transport the CID is implied by the accepting socket, not
   hypervisor-stamped — the nonce does real work). New control ops extend
   `SandboxControlFrame.body`, never a port; a fourth port needs the standing
-  data-plane justification. Control rides the shared `control_host.rs`
+  data-plane justification (the 9p share plane below is the first such
+  addition). Control rides the shared `control_host.rs`
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
   time).
+
+- **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
+  ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
+  in-daemon as a 9P2000.L share (the `p9` crate — google/rust-p9, crosvm's
+  server) over one more per-VM mux listener: `P9_SHARE_PORT_BASE = 52003`,
+  `MAX_P9_SHARES = 4`, so `_52003`.._52006`, one per share, bound BEFORE
+  `InstanceStart` like the trio. This IS the standing data-plane justification
+  the three-port bullet reserves — bulk file I/O would head-of-line-block
+  control frames (the egress/inference reasoning) — and the no-nonce
+  attribution is *stronger* than egress: the per-(VM, share) listener is not
+  merely sandbox-scoped, it IS the share binding — one listener, one
+  `(sandbox_id, host_root)` pair fixed at create. Audit coverage is the
+  create-time mount record (`realization = "9p"`, byzantion/9.1), never
+  per-IO. A read-only `Bind` is a typed refusal naming the phase-9 PRD (the
+  crate's server is rw-only); more than `MAX_P9_SHARES` is a typed create-time
+  error. **Confinement is the daemon's, not the crate's.** The `p9` server
+  does NOT clamp `..` and follows in-share symlinks out through
+  `/proc/self/fd` on open (it is written to run inside a minijail); so each
+  accepted connection runs on a dedicated `std::thread` that
+  **landlock-self-restricts to its share root before reading the first
+  frame** — the SOLE filesystem-confinement boundary on this tier, asserted by
+  our own symlink/`..` escape tests against the REAL server on every Linux
+  lane (verified, never trusted from the dep). **Symlink CREATION** is admitted
+  (ADR 0027) under a vendored `p9` containment policy — the default-off
+  `Config.allow_symlinks` knob is on for this call site — that refuses absolute
+  and lexically-root-escaping targets (and out-of-root parent fids) before the
+  `symlinkat`; upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun`
+  installs in a shared workspace (`node_modules/.bin` links). The check is
+  creation-time and lexical (a later `rename` can re-point a contained
+  `..`-target — the recorded residual; a rename-TOCTOU test asserts the server
+  still follows nothing out of root), so landlock stays the boundary for every
+  server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
+  (a self-restricted pooled thread poisons the pool); serving threads are
+  bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
+  the peers. **Fail-closed:** a writable `Bind` is refused at create on a host
+  without Landlock v2 (kernel ≥ 5.19) rather than served unconfined. The
+  uid/gid map is `{daemon-euid/egid → 0}` (the root-running guest sees the
+  operator's files as root-owned — git's dubious-ownership; `getattr` display
+  only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
+  out-of-process landlocked sidecar per share root; the shipped serving half
+  is a pure function of `(stream, share_root)`, so a future flip moves only
+  *who* calls it. Guest realization: the `proxenos.mount9p.<i>` entrypoint
+  branch (byzantion/9.4).
 
 - **CID hygiene.** The guest-facing CID allocator is monotonic per daemon
   lifetime; listener teardown precedes any possible reuse. If CIDs ever
@@ -1730,11 +1895,18 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via two stacked seccompiler filters —
   `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
-  paths = the tmpfs mounts only; NNP); the applier is `all(linux, x86_64)`.
+  paths = the tmpfs mounts plus (byzantion/9.3) the writable-`Bind`
+  9p-share mountpoints; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
-  mounts realize as guest tmpfs — a supplied host path / an ro role mount is
-  `bad_request` naming `future/0049`, checked BEFORE tier availability (full
-  text in the sandboxing section above).
+  mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
+  when a host path is supplied and guest tmpfs when not, while the harness
+  role is guest tmpfs always (originally because the 9p plane refused symlinks;
+  since ADR 0027 the plane creates them, so this is now policy — a shared
+  harness is a separate product decision, not a share-plane limit). A supplied
+  harness path and an ro role mount are both
+  `bad_request`, checked BEFORE tier availability; under the share arm an ro
+  `Bind` is the backend's own typed refusal (full text in the sandboxing
+  section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (rootless: the systemd user transient

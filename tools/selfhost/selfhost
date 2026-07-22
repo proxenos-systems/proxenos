@@ -469,7 +469,11 @@ build_app() {
     (
         cd "$REPO_ROOT/app"
         [ -d node_modules ] || bun install
-        bunx tauri build --bundles app
+        # The control-plane GUI is behind the OFF-by-default `desktop` cargo
+        # feature (v1.0/phase-10); without it this builds the featureless shim.
+        # `--features` is a first-class tauri-build flag (the
+        # build-app-appimage-linux.sh idiom), NOT a post-`--` cargo arg.
+        bunx tauri build --features desktop --bundles app
     ) || die "app build failed"
     [ -d "$APP_BUNDLE_SRC" ] || die "app bundle not found at $APP_BUNDLE_SRC"
 }

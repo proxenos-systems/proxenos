@@ -1,0 +1,863 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! In-daemon 9P2000.L file-share server for the Firecracker micro-VM
+//! backend (byzantion/9.3, ADR 0026 decisions 1–4).
+//!
+//! Firecracker has no virtio-fs, so a writable host `Bind` on this tier
+//! is served as a 9P2000.L share over the guest's hybrid-vsock mux: one
+//! extra per-VM UDS listener per rw `Bind`
+//! (`v.sock_5200{3+i}`, [`P9_SHARE_PORT_BASE`]..; [`MAX_P9_SHARES`] max),
+//! bound before `InstanceStart` beside the control/egress/inference
+//! trio. The guest PID 1 dials `AF_VSOCK` CID 2 on the port and mounts
+//! `-t 9p trans=fd`; the wire realization is [`crate::backend::firecracker`]'s
+//! (the token emit + listener lifecycle), the guest realization is the
+//! `proxenos-agent-entrypoint` `proxenos.mount9p.<i>` branch (byzantion/9.4).
+//!
+//! ## The serving model (a recorded as-built deviation)
+//!
+//! ADR 0026 decision 2 / the PRD ledger describe a `spawn_blocking`
+//! serving thread. The shipped shape is a **dedicated `std::thread` per
+//! accepted connection** (operator-ruled at the 9.2 security review):
+//! each connection's thread **landlock-self-restricts to its share root
+//! before reading the first frame**, and landlock applies per-thread —
+//! so a self-restricted thread from tokio's `spawn_blocking` pool would
+//! poison the pool for every later, unrelated user. `spawn_blocking` is
+//! therefore forbidden here. Threads are bounded at ≤ [`MAX_P9_SHARES`]
+//! per sandbox (the `trans=fd` client opens exactly one connection per
+//! mount); the VMM's death closes the UDS peers and the threads exit.
+//!
+//! ## Confinement is ours, not the crate's (the security-load-bearing note)
+//!
+//! We serve with the [`p9`] crate (google/rust-p9, crosvm's 9P2000.L
+//! server). Reading its 0.3 source: `lookup` opens components with
+//! `O_PATH|O_NOFOLLOW` but **does not clamp `..`** and **does not check
+//! attach-root identity**, and `open_fid` reopens a fid through
+//! `/proc/self/fd/N` with `O_NOFOLLOW` **cleared** — so an in-share
+//! symlink pointing outside the root is followed to its target on open.
+//! The crate is written to run *inside* a mount-namespace/`pivot_root`
+//! minijail (the crosvm deployment); it has **no path confinement of its
+//! own**. Our per-thread landlock IS the sole filesystem-confinement
+//! boundary on this tier — not defense-in-depth below a crate floor. The
+//! daemon process is not namespaced, so a serving thread that fails to
+//! arm landlock would have full daemon-euid filesystem reach from a
+//! hostile guest. The backend therefore **fails closed**: it refuses a
+//! writable `Bind` at create-time on a kernel without Landlock v2 (the
+//! [`crate::backend::kernel_features`] probe), so this function never
+//! serves unconfined in production. The `restrict_thread_to_share_root`
+//! call below still warns loudly on `NotEnforced` as a belt-and-suspenders
+//! signal that the create-time gate was bypassed. The escape tests assert
+//! the confinement empirically against the real server on every Linux
+//! lane — the crate's property is verified, never trusted.
+//!
+//! ## Symlink creation: admitted under a containment policy (ADR 0027)
+//!
+//! Upstream `p9` refuses `TSYMLINK` unconditionally (a crosvm/Crostini
+//! policy), which broke every package install in a shared workspace (npm
+//! AND bun realize `node_modules/.bin` as symlinks — byzantion/9.5,
+//! `future/0049` §1). The vendored crate (`third_party/p9`,
+//! `p9-symlink-policy.patch`) implements it behind a default-OFF
+//! `Config.allow_symlinks` knob; this call site is the only opt-in.
+//! Policy, enforced in the patched server BEFORE the syscall: absolute
+//! targets refuse `EACCES`; relative targets are walked lexically from
+//! the link's parent and refuse `EACCES` on ascent past the share root;
+//! a parent fid outside the root (reachable via `..` walks — landlock
+//! does not restrict `O_PATH` opens) refuses `EACCES`; malformed names
+//! refuse `EINVAL`. `mknod` stays refused. The check is creation-time
+//! and lexical — a later `rename` can make a contained `..`-target
+//! escape on HOST-side resolution (the recorded ADR 0027 residual; the
+//! rename-TOCTOU test below makes it executable) — and the per-thread
+//! landlock remains the sole boundary for everything the SERVER does.
+//!
+//! ## The sidecar-ready seam
+//!
+//! [`serve_p9_connection`] is a pure function of `(stream, share_root)`
+//! with zero daemon-state capture. A future out-of-process, landlocked
+//! sidecar per share root (ADR 0026's recorded hardening revisit — the
+//! remaining delta being address-space isolation) would move only *who*
+//! calls it; the listener, mux, and token grammar are unchanged. This is
+//! deliberate — keep it stateless.
+
+use proxenos_types::SandboxId;
+use std::os::unix::net::UnixStream as StdUnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::net::UnixListener;
+
+/// The first per-VM 9p share mux port — one after the inference port
+/// (52002). Each writable `Bind` binds `v.sock_5200{3+i}`. The
+/// 52003–52006 range is a documented data-plane decision (invariants.md:
+/// bulk file I/O would head-of-line-block control frames — the same
+/// justification as egress/inference, and the same no-nonce attribution:
+/// the per-(VM, share) listener *is* the share binding).
+pub(super) const P9_SHARE_PORT_BASE: u32 = 52003;
+
+/// The maximum number of writable `Bind` shares per sandbox (ports
+/// 52003–52006). Also the per-sandbox serving-thread ceiling — the
+/// `trans=fd` client opens exactly one connection per mount, so a
+/// bounded accept never starves. More than this at create is a typed
+/// refusal ([`crate::backend::firecracker`]).
+pub(super) const MAX_P9_SHARES: u32 = 4;
+
+/// Serve one accepted 9p connection to completion, rooted at
+/// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
+/// `{daemon-egid → 0}` so the root-running guest sees the operator's
+/// files as root-owned (git's "dubious ownership" would otherwise break
+/// the primary `/workspace` use case; the map affects only `getattr`
+/// display — it grants no `chown` authority).
+///
+/// PURE — no daemon state is captured (the sidecar-ready seam; see the
+/// module doc). Ordering is load-bearing: the [`p9::Server`] is built
+/// **first** (it opens `/proc` with `O_PATH`, which must happen before
+/// the landlock restriction), then the thread self-restricts to
+/// `share_root`, then the serve loop runs.
+pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
+    let uid = rustix::process::geteuid().as_raw();
+    let gid = rustix::process::getegid().as_raw();
+    serve_p9_connection_with_ids(stream, share_root, uid, gid);
+}
+
+/// [`serve_p9_connection`] with explicit host uid/gid — split out so the
+/// escape tests can drive the real server as the unprivileged test user
+/// without depending on a specific euid.
+fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u32, gid: u32) {
+    let uid_map = std::collections::BTreeMap::from([(uid, 0u32)]);
+    let gid_map = std::collections::BTreeMap::from([(gid, 0u32)]);
+    // Build the server FIRST — it opens /proc (O_PATH) at construction,
+    // which the landlock restriction below would otherwise deny.
+    // `allow_symlinks` opts into the vendored crate's TSYMLINK containment
+    // policy (ADR 0027; the crate's default stays the upstream refusal) —
+    // the remaining Config fields keep `Server::new`'s exact defaults.
+    let mut server = match p9::Server::with_config(p9::Config {
+        root: share_root.into(),
+        uid_map,
+        gid_map,
+        allow_symlinks: true,
+        ..Default::default()
+    }) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(
+                share_root = %share_root.display(),
+                error = %e,
+                "p9 Server::new failed; closing share connection"
+            );
+            return;
+        }
+    };
+    // Self-restrict THIS thread to the share root before reading the
+    // first frame (the sole fs-confinement boundary — see the module doc).
+    restrict_thread_to_share_root(share_root);
+
+    // `&UnixStream` is both `Read` and `Write`; handle_message reads one
+    // Tframe and writes one Rframe per call. Loop until the guest closes
+    // (clean EOF) or a transport error ends the connection.
+    let mut reader = &stream;
+    let mut writer = &stream;
+    loop {
+        match server.handle_message(&mut reader, &mut writer) {
+            Ok(()) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => {
+                tracing::debug!(error = %e, "p9 share connection ended");
+                break;
+            }
+        }
+    }
+}
+
+/// Restrict the calling thread to `share_root` via Landlock — the whole
+/// filesystem confinement for a 9p share (the p9 crate self-confines
+/// nothing; module doc). Best-effort ABI v5, matching the entrypoint's
+/// `apply_landlock_from_env` posture. Warns loudly on `NotEnforced`: in
+/// production the create-time gate refuses a writable `Bind` when
+/// Landlock is unavailable, so reaching a non-enforced ruleset here means
+/// that gate was bypassed.
+fn restrict_thread_to_share_root(share_root: &Path) {
+    use landlock::{
+        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        RulesetCreatedAttr, RulesetStatus,
+    };
+
+    // Landlock requires no_new_privs on the calling thread. It is
+    // per-thread (per-task), so setting it on this serving thread does not
+    // affect other daemon threads; the serving thread never execs, so NNP is
+    // harmless here beyond satisfying landlock_restrict_self. rustix's safe
+    // wrapper keeps this crate's 9p path `unsafe`-free.
+    if let Err(e) = rustix::thread::set_no_new_privs(true) {
+        tracing::warn!(
+            error = %e,
+            "set_no_new_privs failed; serving 9p share WITHOUT landlock confinement \
+             (the create-time gate should have refused this)"
+        );
+        return;
+    }
+
+    let abi = ABI::V5;
+    // Full RW + traversal on the share root only — the thread serves
+    // openat-rooted ops under the root and reopens fids via /proc/self/fd,
+    // whose *resolved targets* landlock checks (in-root → allowed,
+    // out-of-root → EACCES).
+    let restrict = || -> Result<RulesetStatus, String> {
+        let root_fd =
+            PathFd::new(share_root).map_err(|e| format!("PathFd {}: {e}", share_root.display()))?;
+        let status = Ruleset::default()
+            .set_compatibility(CompatLevel::BestEffort)
+            .handle_access(AccessFs::from_all(abi))
+            .map_err(|e| format!("handle_access: {e}"))?
+            .create()
+            .map_err(|e| format!("create: {e}"))?
+            .add_rule(PathBeneath::new(root_fd, AccessFs::from_all(abi)))
+            .map_err(|e| format!("add_rule: {e}"))?
+            .restrict_self()
+            .map_err(|e| format!("restrict_self: {e}"))?;
+        Ok(status.ruleset)
+    };
+    match restrict() {
+        Ok(RulesetStatus::NotEnforced) => tracing::warn!(
+            abi = "landlock ABI v5 (kernel >= 5.19 for the v2 floor)",
+            "landlock NOT enforced on this kernel; 9p share served WITHOUT filesystem \
+             confinement (the create-time gate should have refused this)"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(
+            error = %e,
+            "landlock ruleset build failed; 9p share served WITHOUT filesystem confinement"
+        ),
+    }
+}
+
+/// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3),
+/// shaped like [`crate::backend::firecracker`]'s egress loop. Each
+/// accepted `UnixStream` is a guest `trans=fd` mount connection; it is
+/// handed to a dedicated `std::thread` running [`serve_p9_connection`]
+/// (never `spawn_blocking` — the thread self-restricts; module doc).
+///
+/// `inflight` bounds serving threads at [`MAX_P9_SHARES`] across ALL of a
+/// sandbox's share loops: a connection over the cap is dropped (the guest
+/// sees the socket close). Like egress/inference there is no per-connection
+/// attribution and no handshake — the per-(VM, share) listener is the
+/// identity, stronger than egress: one listener, one `(sandbox_id,
+/// host_root)` pair fixed at create.
+pub(super) async fn run_p9_share_accept_loop(
+    listener: UnixListener,
+    share_root: PathBuf,
+    inflight: Arc<AtomicUsize>,
+    sandbox_id: SandboxId,
+    share_index: usize,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    share_index,
+                    error = %e,
+                    "firecracker 9p share mux accept loop ending"
+                );
+                break;
+            }
+        };
+        // Bounded ≤ MAX_P9_SHARES serving threads per sandbox. fetch_add
+        // returns the prior count; if it was already at the cap, back it
+        // out and drop the connection.
+        if inflight.fetch_add(1, Ordering::AcqRel) >= MAX_P9_SHARES as usize {
+            inflight.fetch_sub(1, Ordering::AcqRel);
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                share_index,
+                "9p share serving-thread cap reached; dropping connection"
+            );
+            drop(stream);
+            continue;
+        }
+        // Hand the async stream to a blocking std stream for the dedicated
+        // serving thread. On failure, back out the increment.
+        let std_stream = match stream.into_std().and_then(|s| {
+            s.set_nonblocking(false)?;
+            Ok(s)
+        }) {
+            Ok(s) => s,
+            Err(e) => {
+                inflight.fetch_sub(1, Ordering::AcqRel);
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "9p share: into_std failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        let root = share_root.clone();
+        let counter = Arc::clone(&inflight);
+        let spawned = std::thread::Builder::new()
+            .name(format!("p9-share-{share_index}"))
+            .spawn(move || {
+                // Decrement on thread exit (including panic). Constructed
+                // inside the closure, so a spawn failure below never
+                // over-decrements (the manual back-out handles that path).
+                struct Decrement(Arc<AtomicUsize>);
+                impl Drop for Decrement {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let _dec = Decrement(counter);
+                serve_p9_connection(std_stream, &root);
+            });
+        if let Err(e) = spawned {
+            inflight.fetch_sub(1, Ordering::AcqRel);
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "9p share: serving thread spawn failed; dropping connection"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    // 9P2000.L message type codes (see the Linux `net/9p` protocol).
+    const TVERSION: u8 = 100;
+    const RVERSION: u8 = 101;
+    const TATTACH: u8 = 104;
+    const RATTACH: u8 = 105;
+    const TWALK: u8 = 110;
+    const RWALK: u8 = 111;
+    const TLOPEN: u8 = 12;
+    const RLOPEN: u8 = 13;
+    const TREAD: u8 = 116;
+    const RREAD: u8 = 117;
+    const TSYMLINK: u8 = 16;
+    const RSYMLINK: u8 = 17;
+    const TREADLINK: u8 = 22;
+    const RREADLINK: u8 = 23;
+    const TRENAMEAT: u8 = 74;
+    const RRENAMEAT: u8 = 75;
+    const TSETATTR: u8 = 26;
+    const RLERROR: u8 = 7;
+
+    const NOTAG: u16 = u16::MAX;
+    const NOFID: u32 = u32::MAX;
+    const QTSYMLINK: u8 = 0x02;
+    const P9_SETATTR_UID: u32 = 0x0000_0002;
+
+    /// A minimal hand-encoded 9P2000.L client — the p9 crate's wire types
+    /// (`Tframe`/`Rframe`/`WireFormat`) are private in 0.3, so the escape
+    /// tests speak the wire directly. Framing: `size[4] type[1] tag[2]
+    /// body`, all little-endian; strings are `len[2] bytes`.
+    struct Client {
+        stream: StdUnixStream,
+    }
+
+    impl Client {
+        fn new(stream: StdUnixStream) -> Self {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            Client { stream }
+        }
+
+        /// Send a T-message, read the reply. Returns `(reply_type, body)`.
+        fn rpc(&mut self, ty: u8, tag: u16, body: &[u8]) -> (u8, Vec<u8>) {
+            let size = (7 + body.len()) as u32;
+            let mut frame = Vec::with_capacity(size as usize);
+            frame.extend_from_slice(&size.to_le_bytes());
+            frame.push(ty);
+            frame.extend_from_slice(&tag.to_le_bytes());
+            frame.extend_from_slice(body);
+            self.stream.write_all(&frame).unwrap();
+
+            let mut hdr = [0u8; 7];
+            self.stream.read_exact(&mut hdr).unwrap();
+            let rsize = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+            let rty = hdr[4];
+            let mut rest = vec![0u8; rsize as usize - 7];
+            self.stream.read_exact(&mut rest).unwrap();
+            (rty, rest)
+        }
+    }
+
+    fn put_str(b: &mut Vec<u8>, s: &str) {
+        b.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        b.extend_from_slice(s.as_bytes());
+    }
+
+    fn le_u32(b: &[u8]) -> u32 {
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    }
+
+    /// Tversion + Tattach(fid 0 = root). Panics on any non-happy reply.
+    fn handshake(c: &mut Client) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&65536u32.to_le_bytes()); // msize hint
+        put_str(&mut b, "9P2000.L");
+        let (ty, _) = c.rpc(TVERSION, NOTAG, &b);
+        assert_eq!(ty, RVERSION, "Tversion rejected");
+
+        let mut b = Vec::new();
+        b.extend_from_slice(&0u32.to_le_bytes()); // fid = 0 (root)
+        b.extend_from_slice(&NOFID.to_le_bytes()); // afid
+        put_str(&mut b, ""); // uname
+        put_str(&mut b, "proxenos_share_0"); // aname
+        b.extend_from_slice(&0u32.to_le_bytes()); // n_uname
+        let (ty, rest) = c.rpc(TATTACH, 0, &b);
+        assert_eq!(
+            ty,
+            RATTACH,
+            "Tattach rejected (rlerror ecode {:?})",
+            (ty == RLERROR).then(|| le_u32(&rest))
+        );
+    }
+
+    /// Twalk `from` → `newfid` over `names`. Returns `(reply_type, body)`.
+    fn walk(c: &mut Client, from: u32, newfid: u32, names: &[&str]) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&from.to_le_bytes());
+        b.extend_from_slice(&newfid.to_le_bytes());
+        b.extend_from_slice(&(names.len() as u16).to_le_bytes());
+        for n in names {
+            put_str(&mut b, n);
+        }
+        c.rpc(TWALK, 0, &b)
+    }
+
+    /// Tsymlink(dfid, name, target, gid=0). Returns `(reply_type, body)`.
+    fn symlink(c: &mut Client, dfid: u32, name: &str, target: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        put_str(&mut b, name);
+        put_str(&mut b, target);
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        c.rpc(TSYMLINK, 0, &b)
+    }
+
+    /// Treadlink(fid). Returns `(reply_type, body)`.
+    fn readlink(c: &mut Client, fid: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        c.rpc(TREADLINK, 0, &b)
+    }
+
+    /// Trenameat(olddirfid, oldname, newdirfid, newname). Returns
+    /// `(reply_type, body)`.
+    fn rename_at(
+        c: &mut Client,
+        olddirfid: u32,
+        oldname: &str,
+        newdirfid: u32,
+        newname: &str,
+    ) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&olddirfid.to_le_bytes());
+        put_str(&mut b, oldname);
+        b.extend_from_slice(&newdirfid.to_le_bytes());
+        put_str(&mut b, newname);
+        c.rpc(TRENAMEAT, 0, &b)
+    }
+
+    /// Read the P9String at the head of a reply body (`len[2] bytes`).
+    fn get_str(body: &[u8]) -> String {
+        let len = u16::from_le_bytes([body[0], body[1]]) as usize;
+        String::from_utf8(body[2..2 + len].to_vec()).unwrap()
+    }
+
+    /// Tlopen(fid, O_RDONLY). Returns `(reply_type, body)`.
+    fn lopen_rdonly(c: &mut Client, fid: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // O_RDONLY
+        c.rpc(TLOPEN, 0, &b)
+    }
+
+    /// Drive a full 9P2000.L session against the REAL `p9::Server` over a
+    /// socketpair: prove it serves in-root reads, refuses privilege
+    /// escalation (chown), does not follow symlinks at walk, and — with
+    /// landlock — refuses every escape (the crate confines nothing itself;
+    /// module doc). The confinement asserts are gated on the landlock ABI
+    /// probe (like the youki tests); the rest run on every Linux lane.
+    #[test]
+    fn p9_server_serves_in_root_and_confines_escapes() {
+        // `base/share` is the attach root; `base/victim.txt` is its sibling
+        // (reached via `..`), both inside one tempdir so nothing leaks.
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("hello.txt"), b"hi").unwrap();
+        std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
+        // A pre-created in-share symlink pointing OUTSIDE the root — the
+        // realistic hostile artifact (created host-side so the test does not
+        // depend on the crate's symlink-create path, only its open path).
+        std::os::unix::fs::symlink("../victim.txt", root.join("escape")).unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        // Positive control: walk + open + read an in-root file. Proves the
+        // server actually serves (a deny-everything server would pass the
+        // escape asserts trivially).
+        let (ty, _) = walk(&mut c, 0, 1, &["hello.txt"]);
+        assert_eq!(ty, RWALK, "in-root walk failed");
+        let (ty, _) = lopen_rdonly(&mut c, 1);
+        assert_eq!(ty, RLOPEN, "in-root open failed");
+        let mut b = Vec::new();
+        b.extend_from_slice(&1u32.to_le_bytes()); // fid
+        b.extend_from_slice(&0u64.to_le_bytes()); // offset
+        b.extend_from_slice(&64u32.to_le_bytes()); // count
+        let (ty, rest) = c.rpc(TREAD, 0, &b);
+        assert_eq!(ty, RREAD, "in-root read failed");
+        let n = le_u32(&rest) as usize;
+        assert_eq!(&rest[4..4 + n], b"hi", "in-root read returned wrong bytes");
+
+        // chown-from-guest degrades to EPERM (privilege, not landlock —
+        // the uid_map affects only getattr display, never chown authority).
+        // Skip when the test runs as root (root CAN chown to 0).
+        if rustix::process::geteuid().as_raw() != 0 {
+            let mut b = Vec::new();
+            b.extend_from_slice(&0u32.to_le_bytes()); // fid (root dir)
+            b.extend_from_slice(&P9_SETATTR_UID.to_le_bytes()); // valid = UID
+            b.extend_from_slice(&0u32.to_le_bytes()); // mode
+            b.extend_from_slice(&0u32.to_le_bytes()); // uid = 0 (root)
+            b.extend_from_slice(&0u32.to_le_bytes()); // gid
+            b.extend_from_slice(&0u64.to_le_bytes()); // size
+            b.extend_from_slice(&0u64.to_le_bytes()); // atime_sec
+            b.extend_from_slice(&0u64.to_le_bytes()); // atime_nsec
+            b.extend_from_slice(&0u64.to_le_bytes()); // mtime_sec
+            b.extend_from_slice(&0u64.to_le_bytes()); // mtime_nsec
+            let (ty, rest) = c.rpc(TSETATTR, 0, &b);
+            assert_eq!(ty, RLERROR, "chown to uid 0 should be refused");
+            assert_eq!(le_u32(&rest), libc::EPERM as u32, "chown should EPERM");
+        }
+
+        // Walking to the in-share symlink opens the symlink itself
+        // (O_NOFOLLOW at lookup), so the walked qid is a symlink — a
+        // server-layer property that holds regardless of landlock.
+        let (ty, rest) = walk(&mut c, 0, 2, &["escape"]);
+        assert_eq!(ty, RWALK, "walk to symlink failed");
+        assert_eq!(
+            u16::from_le_bytes([rest[0], rest[1]]),
+            1,
+            "expected one walked qid"
+        );
+        assert_eq!(
+            rest[2], QTSYMLINK,
+            "walked 'escape' should be a symlink qid"
+        );
+
+        // The confinement itself is landlock's (the crate confines nothing),
+        // so gate on the ABI probe. Opening the symlink follows it out of
+        // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
+        // attach root. Either the walk or the open is refused EACCES — never
+        // a successful out-of-root read.
+        if crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
+            assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
+            assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
+        } else {
+            eprintln!(
+                "landlock v2 unavailable: skipping the 9p escape-confinement asserts \
+                 (production refuses the writable Bind at create on this kernel)"
+            );
+        }
+
+        drop(c); // EOF → the server thread exits.
+        server.join().unwrap();
+    }
+
+    /// Assert that reading `names` (which resolve OUTSIDE the share root) is
+    /// refused with EACCES — at the walk (if landlock gates the O_PATH
+    /// lookup) OR at the open (the reopen through `/proc/self/fd`) — never a
+    /// successful `Rlopen`. The refusal is EACCES when landlock denies the
+    /// resolved out-of-root target (the pure-`..` traversal proof), or ELOOP
+    /// when a hostile client `Tlopen`s a symlink fid directly through
+    /// `/proc/self/fd` (the kernel's magic-symlink handling — a path the real
+    /// v9fs client never takes, since it resolves symlinks client-side).
+    /// Both block the out-of-root read; a successful `Rlopen` is the failure.
+    fn assert_out_of_root_read_refused(c: &mut Client, from: u32, newfid: u32, names: &[&str]) {
+        let is_blocked = |errno: u32| errno == libc::EACCES as u32 || errno == libc::ELOOP as u32;
+        let (ty, rest) = walk(c, from, newfid, names);
+        if ty == RLERROR {
+            assert!(
+                is_blocked(le_u32(&rest)),
+                "walk refusal should be EACCES or ELOOP, got errno {}",
+                le_u32(&rest)
+            );
+            return;
+        }
+        assert_eq!(ty, RWALK, "unexpected walk reply type {ty}");
+        let (ty, rest) = lopen_rdonly(c, newfid);
+        assert_eq!(
+            ty, RLERROR,
+            "out-of-root open must be refused (got type {ty})"
+        );
+        assert!(
+            is_blocked(le_u32(&rest)),
+            "open refusal should be EACCES or ELOOP, got errno {}",
+            le_u32(&rest)
+        );
+    }
+
+    /// The landlock layer in isolation: a self-restricted thread reads an
+    /// in-root file but is refused an out-of-root path. Gated on the ABI
+    /// probe, matching the youki-tier tests.
+    #[test]
+    fn landlock_confines_the_serving_thread() {
+        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
+            eprintln!("landlock v2 unavailable: skipping the direct landlock-layer test");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("inside.txt"), b"ok").unwrap();
+        let root_path = root.path().to_path_buf();
+        std::thread::spawn(move || {
+            restrict_thread_to_share_root(&root_path);
+            assert!(
+                std::fs::File::open(root_path.join("inside.txt")).is_ok(),
+                "in-root open should succeed under the ruleset"
+            );
+            // In-root file creation must work — the real npm-install write
+            // case (`from_all` grants MakeReg + WriteFile on the share root).
+            assert!(
+                std::fs::write(root_path.join("created.txt"), b"data").is_ok(),
+                "in-root file creation should succeed under the ruleset"
+            );
+            let out = std::fs::File::open("/etc/passwd").unwrap_err();
+            assert_eq!(
+                out.kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "out-of-root open should be denied"
+            );
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// End-to-end through [`run_p9_share_accept_loop`]: the tokio-accepted
+    /// stream is handed to a std serving thread and answers a real 9P
+    /// session (the async→blocking→thread handoff works). Multi-thread
+    /// runtime: the client join below blocks its thread, so the accept loop
+    /// needs a worker of its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn accept_loop_serves_a_connection() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("hello.txt"), b"hi").unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let inflight = Arc::new(AtomicUsize::new(0));
+        let sandbox_id = SandboxId(uuid::Uuid::new_v4());
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            root.path().to_path_buf(),
+            inflight,
+            sandbox_id,
+            0,
+        ));
+
+        // Drive a blocking 9P client on a std thread.
+        let client = std::thread::spawn(move || {
+            let s = StdUnixStream::connect(&sock).unwrap();
+            let mut c = Client::new(s);
+            handshake(&mut c);
+            let (ty, _) = walk(&mut c, 0, 1, &["hello.txt"]);
+            assert_eq!(ty, RWALK);
+            let (ty, _) = lopen_rdonly(&mut c, 1);
+            assert_eq!(ty, RLOPEN);
+        });
+        client.join().unwrap();
+        accept.abort();
+    }
+
+    /// The vendored TSYMLINK containment policy (ADR 0027), driven against
+    /// the REAL server: a contained relative target is created and reads
+    /// back; absolute targets, root-escaping targets, out-of-root parent
+    /// fids, and malformed names are all refused BEFORE the syscall. Purely
+    /// lexical, so it runs on every Linux lane (no landlock gate).
+    #[test]
+    fn p9_share_symlink_policy_contains_targets() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("pkg")).unwrap();
+        std::fs::write(root.join("pkg").join("cli.js"), b"#!/bin/echo").unwrap();
+        std::fs::create_dir(root.join("app")).unwrap();
+        // The escape lure — a sibling of the share root, reached via `..`.
+        std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        // fid 10 = share/app (the link's home; depth 1 below root).
+        let (ty, _) = walk(&mut c, 0, 10, &["app"]);
+        assert_eq!(ty, RWALK, "walk to app failed");
+
+        // (a) Contained relative target succeeds; qid is a symlink.
+        let (ty, rest) = symlink(&mut c, 10, "ln", "../pkg/cli.js");
+        assert_eq!(
+            ty,
+            RSYMLINK,
+            "contained symlink refused (rlerror ecode {:?})",
+            (ty == RLERROR).then(|| le_u32(&rest))
+        );
+        assert_eq!(rest[0], QTSYMLINK, "created qid should be a symlink");
+        // Host-side: it is a real symlink with the target verbatim, and it
+        // resolves to the in-share file.
+        assert_eq!(
+            std::fs::read_link(root.join("app").join("ln")).unwrap(),
+            std::path::Path::new("../pkg/cli.js"),
+            "host-side target mismatch"
+        );
+        assert_eq!(
+            std::fs::read(root.join("app").join("ln")).unwrap(),
+            b"#!/bin/echo",
+            "symlink does not resolve to the in-share file"
+        );
+        // Wire round-trip: readlink returns the same target.
+        let (ty, _) = walk(&mut c, 0, 11, &["app", "ln"]);
+        assert_eq!(ty, RWALK, "walk to the created link failed");
+        let (ty, body) = readlink(&mut c, 11);
+        assert_eq!(ty, RREADLINK, "readlink of the created link failed");
+        assert_eq!(get_str(&body), "../pkg/cli.js", "readlink target mismatch");
+
+        // (b) Positive boundary: a target that resolves exactly to the root
+        // (depth 1 → 0) is allowed — only ascent PAST the root refuses.
+        let (ty, _) = symlink(&mut c, 10, "toroot", "..");
+        assert_eq!(ty, RSYMLINK, "a link resolving to the root itself refused");
+
+        // A small refusal helper: assert EACCES and that nothing landed.
+        let mut refuse = |dfid: u32, name: &str, target: &str, on_disk: &std::path::Path| {
+            let (ty, rest) = symlink(&mut c, dfid, name, target);
+            assert_eq!(ty, RLERROR, "{name}: expected refusal, got type {ty}");
+            assert_eq!(
+                le_u32(&rest),
+                libc::EACCES as u32,
+                "{name}: expected EACCES, got errno {}",
+                le_u32(&rest)
+            );
+            assert!(
+                on_disk.symlink_metadata().is_err(),
+                "{name}: refused link must not exist on disk"
+            );
+        };
+
+        // (c) Absolute target.
+        refuse(0, "abs", "/etc/passwd", &root.join("abs"));
+        // (d) Root-level `..` escape.
+        refuse(0, "esc1", "../victim.txt", &root.join("esc1"));
+        // (e) Deeper `..` escape from app (depth 1: `..`→0, `..`→-1).
+        refuse(
+            10,
+            "esc2",
+            "../../victim.txt",
+            &root.join("app").join("esc2"),
+        );
+        // (f) Mid-walk ascent (`x`→1, `..`→0, `..`→-1).
+        refuse(0, "esc3", "x/../../victim.txt", &root.join("esc3"));
+
+        // (g) Malformed name (contains '/') → EINVAL, not EACCES.
+        let (ty, rest) = symlink(&mut c, 0, "a/b", "target");
+        assert_eq!(ty, RLERROR, "slash-name should be refused");
+        assert_eq!(
+            le_u32(&rest),
+            libc::EINVAL as u32,
+            "slash-name should EINVAL"
+        );
+
+        // (h) Out-of-root parent fid: `..` walks to base/ (O_PATH is not
+        // landlock-restricted, so the walk itself succeeds); a symlink on it
+        // is refused because the parent is not under the share root, and
+        // nothing lands in base/.
+        let (ty, _) = walk(&mut c, 0, 20, &[".."]);
+        assert_eq!(ty, RWALK, "walk to `..` failed");
+        let (ty, rest) = symlink(&mut c, 20, "planted", "innocent");
+        assert_eq!(
+            ty, RLERROR,
+            "symlink on an out-of-root parent should refuse"
+        );
+        assert_eq!(
+            le_u32(&rest),
+            libc::EACCES as u32,
+            "out-of-root parent EACCES"
+        );
+        assert!(
+            base.path().join("planted").symlink_metadata().is_err(),
+            "nothing must land outside the share root"
+        );
+
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// The recorded ADR 0027 residual, made executable: a target that is
+    /// CONTAINED at creation is made escaping by a later `rename` of its
+    /// parent directory — and the server's per-thread landlock still blocks
+    /// the follow, so no out-of-root read succeeds through it. Gated on the
+    /// landlock probe (the confinement is landlock's, like the other escape
+    /// asserts).
+    #[test]
+    fn p9_share_symlink_rename_toctou_still_confined() {
+        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
+            eprintln!("landlock v2 unavailable: skipping the symlink-rename TOCTOU test");
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir_all(root.join("a").join("b")).unwrap();
+        std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        // fid 10 = share/a/b (depth 2). Target `../../victim.txt` resolves to
+        // share/victim.txt right now — inside the root, so CONTAINED and
+        // admitted (currently dangling).
+        let (ty, _) = walk(&mut c, 0, 10, &["a", "b"]);
+        assert_eq!(ty, RWALK, "walk to a/b failed");
+        let (ty, rest) = symlink(&mut c, 10, "l", "../../victim.txt");
+        assert_eq!(
+            ty,
+            RSYMLINK,
+            "contained (dangling) link refused (ecode {:?})",
+            (ty == RLERROR).then(|| le_u32(&rest))
+        );
+
+        // Rename share/a/b → share/b. Now share/b/l's `../../victim.txt`
+        // resolves to base/victim.txt — OUTSIDE the root. fid 11 = share/a.
+        let (ty, _) = walk(&mut c, 0, 11, &["a"]);
+        assert_eq!(ty, RWALK, "walk to a failed");
+        let (ty, rest) = rename_at(&mut c, 11, "b", 0, "b");
+        assert_eq!(
+            ty,
+            RRENAMEAT,
+            "rename a/b → b failed (ecode {:?})",
+            (ty == RLERROR).then(|| le_u32(&rest))
+        );
+
+        // The link now escapes — but the server follows nothing out of root:
+        // walking-then-opening through it is refused (EACCES/ELOOP), never a
+        // successful read of the secret.
+        assert_out_of_root_read_refused(&mut c, 0, 12, &["b", "l"]);
+
+        drop(c);
+        server.join().unwrap();
+    }
+}
