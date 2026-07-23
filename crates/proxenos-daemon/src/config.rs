@@ -112,10 +112,13 @@ pub struct MeshFileConfig {
     /// PLURAL from birth; a single agora ships). The daemon polls each for
     /// membership over `proxenos/coord/1` and answers reconciliation.
     pub coordinators: Option<Vec<MeshCoordinatorEntry>>,
-    /// mDNS LAN discovery (byzantion/2.1). **Absent = ON** when `[mesh]` is
-    /// present; `lan_discovery = false` disables the local-segment
-    /// announce/resolve (a stated broadcast concession, admission-gated so
-    /// safety-neutral).
+    /// mDNS LAN discovery (byzantion/2.1). **Absent = the platform default**
+    /// when `[mesh]` is present: ON everywhere EXCEPT macOS (fix/macos-mdns),
+    /// where the private 5353 socket collides with the system `mDNSResponder`
+    /// and breaks all Bonjour. `lan_discovery = false` disables the
+    /// local-segment announce/resolve (a stated broadcast concession,
+    /// admission-gated so safety-neutral); `lan_discovery = true` opts back in
+    /// on macOS. See `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
     pub lan_discovery: Option<bool>,
     /// Serve fleet inference (byzantion/4.2). **Absent = OFF** (the
     /// byte-identical-daemon default): `true` serves the `query_pools` a2a
@@ -404,7 +407,7 @@ mod tests {
         assert!(mesh.coordinators.is_none());
         assert!(
             mesh.lan_discovery.is_none(),
-            "absent = ON, applied at wiring"
+            "absent in file; the platform default is applied at wiring"
         );
         assert!(
             mesh.serve_inference.is_none(),
