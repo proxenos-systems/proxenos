@@ -498,7 +498,13 @@ executor flags either way in the PR).
 warming_secs (default 120), sweep_slack_secs (default 86400) }` as
 `Option` on `RelaySection` (`deny_unknown_fields`; startup error if set
 without `[coordinator]` — a gate with no slot-fill channel strands every
-slot empty); `slots.rs` — `MeshSlot { root_pub_sec1, shared
+slot empty). **`issuer_pubs` pins WHATEVER issuer the operator trusts,
+never a Proxenos-hardcoded one** — the property that makes a
+self-hosted multi-tenant relay (own issuer, own entitlement service, no
+Proxenos involvement) the sovereign twin of the managed tier; the field's
+docs must carry the corresponding footgun in one line: *pinning the
+Proxenos issuer key makes your box free infrastructure for every paying
+Proxenos mesh — pin your own.* `slots.rs` — `MeshSlot { root_pub_sec1, shared
 AuthorizedSet, installed, per-slot coord state, entitlement_expiry
 ratchet, created_at }` + `SlotRegistry` keyed by `root_pub_hash` (the
 recorded pre-5.4 map, returned); `access.rs` — the entitlement path in
@@ -796,7 +802,14 @@ on all lanes.
   trickle throttles, Stripe, durable relay-side usage records, a
   relay-side exemption/allowlist or any second admission flavor, a new
   audit kind, or a new IPC tag ⇒ stop and record; those are the named
-  non-goals and descopes.
+  non-goals and descopes. **Specifically at 10.2**, with `auth_token`
+  carriage newly in hand, a static shared-secret token for self-hosted
+  relay "privacy" is the shaped temptation to refuse: it is a second
+  admission flavor, and a bearer secret is strictly weaker than the
+  membership gate it would sit beside (a BYO relay is ALREADY private —
+  `access.rs`'s never-an-open-relay membership admission, unchanged
+  since byzantion/1.1; the voucher gates who PAYS, membership gates who
+  gets IN).
 
 ## Staged annotations (applied at the named close; recast as-built per the standing rule)
 
@@ -812,7 +825,13 @@ on all lanes.
   membership, the singular predicate — NO exempt path; the boot-seeded
   slot as membership bootstrap only; RAM-only + the ADR-0020 reopening
   rule; the warming bound; the deny grammar; the never-an-open-relay
-  recast); CLAUDE.md checklist one-liner.
+  recast) — **including the BYO-privacy sentence, written as-built**: a
+  self-hosted relay's privacy is the MEMBERSHIP gate, not the voucher
+  (phone-signed endpoint identity; no shared secret to leak), so
+  entitlement mode changes nothing about it; the honest limit is that a
+  relay's EXISTENCE stays discoverable (public DNS/TLS + ADR 0015's
+  liveness-to-any-prober concession) — discovery is possible, use is
+  not. CLAUDE.md checklist one-liner.
 - **10.3:** `invariants.md` "Licensing & contribution" recast from
   future-tense to live (`deny.toml` carries the LicenseRef; the `ee`
   CI job + the positive header check named; the one-way-edge proof
