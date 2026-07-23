@@ -5846,11 +5846,13 @@ dependencies = [
 name = "proxenos-mesh-cert"
 version = "0.21.0"
 dependencies = [
+ "base64 0.22.1",
  "ed25519-dalek 2.2.0",
  "p256",
  "proptest",
  "prost",
  "rand_core 0.6.4",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
  "url",

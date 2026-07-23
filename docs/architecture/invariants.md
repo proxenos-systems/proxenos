@@ -2235,6 +2235,33 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   and any further trust-affecting change is a v3 + a new ADR
   (`0042`-class riders fold in). The capability envelope is untouched
   (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
+- **The relay-entitlement voucher is the FOURTH `LABEL || payload`
+  root-signed artifact (byzantion/10.1, ADR 0028 decision 3).**
+  `proxenos-mesh-cert/voucher.rs` — P-256/RFC 6979 over
+  `labeled(VOUCHER_DOMAIN_LABEL, payload)`, the same lib.rs root-artifact
+  idiom (its own per-type, per-version, NUL-terminated label
+  `proxenos-relay-voucher-v1\0`; a v2 is a NEW label constant, never an
+  edit; the append-only freeze discipline above covers it), with the
+  external-custody `voucher_signing_bytes`/`assemble_voucher` seam and
+  `VerifiedVoucher`'s no-public-constructor from birth. The one novelty is
+  the **inverted trust direction**: unlike cert/snapshot/revocation (signed
+  by the authority they name), a voucher is signed by a **Proxenos issuer
+  key** and the mesh root it entitles (`root_pub_sec1`, the FULL 65-byte
+  SEC1 — never a hash, verified at exactly 65 bytes so the derived
+  `root_pub_hash` = `SHA-256(SEC1)` slot key is unambiguous) is **payload
+  data**. Verification is offline/stateless/fail-closed against a *plural*
+  pinned issuer-key set (rotation = pin both, rotate mint, unpin old),
+  selecting by the 8-byte `SHA-256`-prefix `issuer_key_id` (a
+  non-authoritative hint — the full pinned SEC1 key does the verifying, so
+  the JWT-`jwk`-header embedded-key failure class is structurally
+  unreachable); max-validity + forward-skew guards enforced at mint AND
+  verify; presented as a base64url-no-pad Bearer token. ADR 0019 decision 2
+  is UPHELD — the voucher is a parallel artifact that never reads or rides
+  the membership snapshot. The `sha2`/`base64` deps are graph-neutral
+  (`sha2` already transitive via `p256`; `base64url` is a distinct engine of
+  the workspace-registered `base64`); neither is on the signature-trust
+  path (byte-exact P-256 over full SEC1 keys). Kinds stay 51; no IPC tag,
+  grant, proto, or migration. Golden-vectored in the DEFAULT gate.
 - **External-signer minting keeps the ⑥ stamping discipline
   (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
   force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
