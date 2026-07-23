@@ -920,8 +920,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   byzantion/1.4 (debug-level telemetry; the event registry is append-only);
   byzantion/2.1 added the coordinator source beside the file source into the
   ONE install gate, derived dialing (membership ∩ directory; static list =
-  override), and default-on mDNS (`lan_discovery = false` to disable; service
-  name `proxenosv1`, append-only) — full text in invariants.md.
+  override), and mDNS with a PLATFORM default (ON except macOS, where the
+  private 5353 socket breaks system Bonjour — fix/macos-mdns; `lan_discovery`
+  overrides either way; service name `proxenosv1`, append-only) — full text in
+  invariants.md.
 - The base coordinator `proxenos-agora` (byzantion/2.1) is distribution +
   naming, never enforcement/signing — ordinary-member admission, RAM-only ZDR
   state, verify-on-ingest + caller-owned install-iff-greater, push never the

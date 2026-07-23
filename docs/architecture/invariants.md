@@ -2415,9 +2415,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   serving seat's OWN directory feeds it too, and coordinator fetch targets
   derive the same way — membership ∩ directory-`coord`, static
   `[[mesh.coordinators]]` demoted to bootstrap + manual override); mDNS
-  LAN discovery default-on when mesh is on (`lan_discovery = false` to
-  disable) — a stated local-segment broadcast concession, admission-gated;
-  the service name `proxenosv1` is append-only like the ALPN registry.
+  LAN discovery defaults to the PLATFORM default when mesh is on — ON
+  everywhere EXCEPT macOS, where a private 5353 socket collides with the
+  always-running system `mDNSResponder` and breaks all Bonjour (fix/macos-mdns;
+  `LAN_DISCOVERY_DEFAULT`); `lan_discovery = false` disables it anywhere and
+  `lan_discovery = true` opts back in on macOS — a stated local-segment
+  broadcast concession, admission-gated; the fleet never depends on it (peers
+  are found via the relay + coordinator). The service name `proxenosv1` is
+  append-only like the ALPN registry. The macOS-native delegated responder
+  (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
+  `future/0054`.
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no

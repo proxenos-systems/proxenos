@@ -23,6 +23,28 @@ use proxenos_proto::audit as audit_proto;
 
 use crate::config::MeshFileConfig;
 
+/// The platform default for mDNS LAN discovery when `[mesh]` is present and
+/// `lan_discovery` is absent (fix/macos-mdns).
+///
+/// OFF on macOS: the system `mDNSResponder` is the single, always-running
+/// Bonjour stack that owns UDP 5353 for the whole host, and Darwin's
+/// `SO_REUSEPORT` load-balances unicast replies across the reuse group — so a
+/// second private 5353 listener (`iroh-mdns-address-lookup` → `swarm-discovery`)
+/// silently starves system discovery (AirPrint/AirPlay/`.local`). No amount of
+/// socket-option tuning fixes it on Darwin; the correct macOS approach is to
+/// delegate to the system responder (`DNSServiceRegister`/`Browse`), tracked as
+/// `future/0054`.
+///
+/// ON elsewhere: Linux servers typically run no mDNS responder at all (LAN
+/// discovery is useful and harmless there), and the Windows native responder is
+/// designed to share 5353 (multicast delivered to all joined sockets). Both
+/// platforms still carry a milder residual risk where a responder IS present
+/// (desktop `avahi-daemon`, Apple Bonjour on Windows) — `lan_discovery = false`
+/// opts out there, and `lan_discovery = true` opts back in on macOS.
+///
+/// The fleet never depends on this: peers are found via the relay + coordinator.
+const LAN_DISCOVERY_DEFAULT: bool = !cfg!(target_os = "macos");
+
 /// Resolve the `[mesh]` table against `<state_dir>` defaults. The transport
 /// key path is NOT configurable — it lives at
 /// `<state_dir>/mesh/transport.key` beside the rest of the daemon's state.
@@ -109,9 +131,14 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         poll_interval: Duration::from_secs(file.snapshot_poll_secs.unwrap_or(5).max(1)),
         static_peers,
         coordinators,
-        // Absent = ON when [mesh] is present (the ratified rider); the
-        // explicit opt-out is `lan_discovery = false`.
-        lan_discovery: file.lan_discovery.unwrap_or(true),
+        // Absent = the platform default (the ratified rider, macOS-scoped at
+        // fix/macos-mdns): ON everywhere EXCEPT macOS, where proxd's private
+        // mDNS 5353 socket collides with the always-running system
+        // `mDNSResponder` and silently breaks ALL Bonjour (AirPrint/AirPlay/
+        // `.local`). See LAN_DISCOVERY_DEFAULT. Either default is overridable
+        // in-file: `lan_discovery = false` opts out on Linux/Windows,
+        // `lan_discovery = true` opts back in on macOS (accepting the trade).
+        lan_discovery: file.lan_discovery.unwrap_or(LAN_DISCOVERY_DEFAULT),
         // Absent = OFF (byzantion/4.2 — the byte-identical-daemon default):
         // the flag publishes only beside a configured a2a handler (the
         // supervisor's honest-signal AND).
@@ -288,14 +315,25 @@ mod tests {
     }
 
     #[test]
-    fn defaults_enable_lan_discovery_and_no_coordinators() {
+    fn lan_discovery_default_is_platform_scoped_and_overridable() {
+        // fix/macos-mdns: absent = the platform default (OFF on macOS to avoid
+        // the system-mDNSResponder 5353 collision, ON elsewhere).
         let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
         assert!(cfg.coordinators.is_empty());
-        assert!(cfg.lan_discovery, "absent = ON when [mesh] is present");
+        assert_eq!(
+            cfg.lan_discovery,
+            !cfg!(target_os = "macos"),
+            "absent = OFF on macOS, ON elsewhere"
+        );
 
+        // The file value always wins, in both directions, on every platform.
         let mut t = empty_table();
         t.lan_discovery = Some(false);
         assert!(!config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
+
+        let mut t = empty_table();
+        t.lan_discovery = Some(true);
+        assert!(config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
     }
 
     #[test]
