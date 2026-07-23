@@ -29,7 +29,11 @@
 > data plane is iroh (QUIC/TLS 1.3), not WireGuard, and addressing is
 > dial-by-`EndpointId` (`mesh_ip` removed). The boundary enumeration itself survives
 > transport-neutrally; inline ⚠ notes restate the affected bullets. The DERP-relay
-> bullet stays literally true (iroh-relay is a DERP descendant).
+> bullet stays literally true (iroh-relay is a DERP descendant). Also by
+> [ADR 0028](0028-relay-entitlement-and-subscription-tiering.md) (2026-07-22) —
+> §2 gains the billing conceded entry (*"root X is paid"*, held only at the
+> `ee/` entitlement service, never at the relay/coordinator); inline ⚠ note in
+> §2. The hard boundary (§1) is untouched.
 
 ## Context
 
@@ -104,6 +108,15 @@ revocation alone.
 > discloses **liveness** to any prober (the TLS handshake completes before rejection),
 > where WireGuard was silent. Both within this section's conceded envelope; the
 > go-with-mitigations posture is coordinator-mediated private discovery by default.
+
+> ⚠ **ADR 0028 (billing, 2026-07-22):** one conceded entry is added — the linkage
+> **"root X is paid"** (`root_pub_hash ↔ rail_subscription_id`), the minimum
+> metadatum for paid infrastructure, held ONLY at the `ee/` entitlement service,
+> never at the relay/coordinator. The voucher-refresh path additionally shows that
+> service per-root fetch timing (liveness metadata — recorded in the phase-10 PRD's
+> data-inventory contract). The relay itself learns only the presented voucher's
+> `{root, tier, expiry}` — RAM-only, gone at disconnect; customer identity
+> (name/email/payment) exists only at Apple, never at Proxenos.
 
 ### 3. The pluggable-allocator rule
 

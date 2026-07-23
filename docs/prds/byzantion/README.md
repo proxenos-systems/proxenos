@@ -10,7 +10,8 @@
 > discovery phase was inserted as phase-5 at the phase-4 kickoff, shifting
 > fleet UI and billing to 6 and 7; the Windows seat took 7 at its kickoff,
 > shifting billing to 8; the Firecracker tier took 8, shifting billing
-> to 9).
+> to 9); **phase-10 OPEN** (2026-07-22 — the billing PRD ratified, ADR
+> 0028 Accepted; closes at `0.22.0`).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -217,14 +218,26 @@ twins. ADR
 creation under target containment); close texts in the PRD milestone
 sections.
 
-### byzantion/phase-10 — Billing and subscription (sketch; shifted from 9 at the phase-9 kickoff)
+### byzantion/phase-10 — Billing & subscription — **OPEN** (PRD ratified 2026-07-22, ADR 0028) ([PRD](phase-10-billing-and-subscription.md))
 
-Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
-cost model is the input; ADR 0005's pricing precondition). Recorded direction:
-relay entitlement with zero customer identity — Apple receipt → a signed voucher
-bound to the mesh `root_pub_hash`, validated offline relay-side; the gate
-mechanism stays AGPL, the entitlement source is `ee/`
-([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md));
-the free-traversal/paid-fallback tier split, the verified gate mechanism, and
-the hosted multi-tenancy shape are recorded in
-[`future/0046`](../../future/0046-hosted-relay-tiering-and-free-tier-gate.md).
+Relay entitlement with zero customer identity, **subscription-or-nothing**
+([ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)):
+$2.99/mo · $29.99/yr per mesh (14-day introductory trial) for
+Proxenos-managed relays; else BYO relay; else LAN-only — NO free/throttled
+Proxenos-relay tier (`future/0046` §2–§4 descoped to a binary admission
+check, preserved there as the recorded fallback; ADR 0005's pricing
+precondition held against phase-1's H3c numbers). The voucher (P-256,
+domain-separated, golden-vectored from birth; carries the full SEC1 root
+key) is minted by the first `ee/` crate — `proxenos-entitlementd`, the
+StoreKit-in-Root rail under a bounded-egress exception, Apple holding ALL
+customer identity, the rail-agnostic store (Stripe later) — and validated
+offline in the AGPL agora gate: `root_pub_hash → MeshSlot` multi-tenancy,
+admission = voucher AND membership with NO exempt path (the config pair
+recast to membership bootstrap; the operator's own mesh rides the `comp`
+rail — operator-granted, time-limited $0 subscriptions, the
+friends/family/beta path), the {7 d validity / daily refresh / 24 h
+slack} expiry triple. Zero new wire
+surface — audit kinds stay 51; the tag-98 four-field append is the one UI
+signal. Capstone: the recorded fsn1 traversal under `Production` + the SE
+root with a sandbox payment leg (`results/M10.6.jsonl`); App Store go-live
+rides the ADR-0009 go-public gate. Closes at `0.22.0`.

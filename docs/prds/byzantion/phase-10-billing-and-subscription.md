@@ -1,0 +1,843 @@
+# PRD: byzantion/phase-10 — Billing & subscription (relay entitlement with zero customer identity: the voucher, the AGPL gate, the multi-tenant slot registry, the first `ee/` crate)
+
+> **Status: OPEN** — scope authored + ratified 2026-07-22. [ADR
+> 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)
+> is **Accepted** (ratified at byzantion/10.0 — the ADR-0023/0026 pattern:
+> operator sign-off on the resolved-decisions ledger below WAS the PRD
+> greenlight AND the ratification act). Billing arrives after four shifts
+> (6→7→8→9→10, the README records the lineage); this is its first
+> structured artifact. Milestones follow the executable-spec pattern (each
+> milestone section is the spec the implementation session executes; close
+> texts append inline).
+> **Read first (verify against the tree — don't trust this PRD's
+> summaries):** ADR 0028 (the durable decisions this phase implements) +
+> ADR 0012 §2 (the conceded-metadata inventory, amended this phase), ADR
+> 0019 decision 2 (the voucher never reads the snapshot), ADR 0020 (the
+> ZDR guard + the relay persona the gate lives inside),
+> [`future/0046`](../../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
+> (Resolved at this kickoff — its §5/§6 shapes and iroh-relay 1.0.1
+> appendix verdicts are this phase's build inputs; its §2–§4 are the
+> descoped fallback), [`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)
+> §5, `crates/proxenos-agora/src/access.rs` (the gate site) + `store.rs`
+> (the single installed slot the registry re-expands — the pre-5.4
+> per-authority map, collapsed with a recorded return note),
+> `crates/proxenos-mesh-cert/src/lib.rs` + `envelope.rs` (the two signed-
+> artifact idioms; the voucher clones the root-signed P-256 one),
+> `crates/proxenos-mesh/src/supervisor.rs` (`RelayOp` + the ordered
+> executor the refresh cycle rides), `crates/proxenos-daemon/src/config.rs`
+> (`MeshFileConfig` — the `[mesh.entitlement]` keys land there),
+> `proto/ipc.proto` `QueryMeshStatusResponse` (the tag-98 append's
+> carrier), the phase-2 PRD's "agora data inventory" section (the template
+> the data-inventory contract below follows).
+> **Sequencing:** 10.0 (ratify + amend) gates everything. 10.1 (the
+> voucher artifact) is the trunk. 10.2 (the relay gate) and 10.3 (the
+> `ee/` bring-up) parallelize after 10.1; 10.4 needs 10.3 plus the App
+> Store Connect ops; 10.5 needs 10.1 (fixtures) and meets 10.2 in the
+> local-twin e2e; 10.6 (production flip + capstone) is last and needs
+> everything. Live validation serializes on operator presence: the phone
+> (sandbox purchases) and fsn1 (the production relay).
+> **Version:** NO bump during the phase (bump-at-close only). Close
+> version: **`0.22.0`**. **Audit kinds STAY 51 — this phase adds ZERO
+> kinds, deliberately** (agora's JSONL event stream is operational
+> telemetry, not the audit chain; entitlement transitions as durable audit
+> entries would record subscription posture per tick, against the ADR-0020
+> retention-minimization grain).
+
+## Phase summary
+
+Standing commitments this phase inherits:
+
+1. **The voucher design is recorded, not invented here.** `future/0043` §5
+   fixed the shape (a signed voucher binding the mesh root to
+   `{tier, expiry}`; offline, stateless relay-side validation against a
+   pinned issuer key; no account, no email, no PII) and `future/0046`
+   verified the mechanism against the pinned iroh-relay 1.0.1: connect-time
+   Bearer carriage end-to-end (`ClientRequest::auth_token()` /
+   `RelayConfig::with_auth_token`), typed connect-time deny reaching the
+   seat (`ServerDeniesAuth { reason }` via `home_relay_status()`), refresh
+   without rebind (`insert_relay` replace semantics riding the supervisor's
+   existing `RelayOp` reconcile), and the per-root slot registry with
+   voucher-as-registration. Those verdicts are inherited as
+   implementability facts.
+2. **The operator's subscription-or-nothing model supersedes the free-tier
+   framing** (ADR 0028 decision 1): no free/throttled Proxenos-relay tier,
+   so `future/0046` §2–§4 — the grace windows, token buckets, and CGNAT
+   policy, the hardest third of the recorded design — collapse to a binary
+   admission check needing zero upstream iroh work. The grace design is
+   preserved in 0046 as the recorded fallback; any work toward it in this
+   phase is a scope-creep tripwire.
+3. **The `ee/` boundary is scaffolded and waiting** (byzantion/phase-2,
+   ledger 6): `ee/` exists with `COMMERCIAL-LICENSE.md` + `README.md` and
+   NO crates; the CI license job already polices the SPDX boundary both
+   directions; `deny.toml` deliberately carries no `LicenseRef` until the
+   first crate. This phase lands that crate and the full apparatus.
+4. **The multi-tenant seam is anticipated**: agora's per-authority
+   snapshots map was collapsed to the single installed slot at
+   byzantion/5.4 with the recorded note "the map returns when a second
+   authority is real." Hosted multi-tenancy is that return.
+5. **The zero-knowledge floor is non-negotiable** (ADRs 0010/0012/0020):
+   the gate mechanism stays AGPL in the relay persona; the relay holds
+   nothing durable per-mesh; the phase introduces exactly ONE new conceded
+   metadatum — *"root X is paid"* — held only at the `ee/` entitlement
+   service, never at the relay.
+
+The phase lands billing in seven moves: **(10.0)** ratify ADR 0028 + amend
+the standing docs; **(10.1)** the voucher artifact in `proxenos-mesh-cert`
+— the trust primitive, golden-vectored from birth; **(10.2)** the relay-side
+admission gate + the multi-tenant slot registry in `proxenos-agora`;
+**(10.3)** the `ee/` workspace bring-up + the entitlement service core +
+the boundary apparatus; **(10.4)** the App Store rail + Proxenos Root's
+bounded StoreKit pane + the deployable artifact; **(10.5)** the seat's
+voucher fetch/attach/refresh + the desktop app's tier signal; **(10.6)**
+the production fsn1 flip + the recorded capstone. Close at `0.22.0`.
+
+## Goals
+
+1. **The voucher trust primitive** (10.1): a new root-signed-family
+   artifact in `proxenos-mesh-cert` — P-256/RFC 6979 over the
+   domain-separated payload `{format_version, root_pub_sec1, tier,
+   issued_at, expires_at, issuer_key_id}`, offline verification against a
+   plural pinned issuer-key set, golden vectors + freeze rows + tamper
+   proptests from birth, the external-custody signing seam included.
+2. **The binary admission gate + hosted multi-tenancy** (10.2):
+   `[relay.entitlement]` flips agora from one installed slot to a
+   `root_pub_hash → MeshSlot` registry; admission = voucher AND
+   membership — the SINGULAR predicate, no exempt path (the house slot
+   recast to boot-seeded membership bootstrap); the entitlement-horizon
+   ratchet + sweep; entitlement-absent behavior byte-identical to today,
+   proven by the unchanged pre-existing test corpus.
+3. **The first `ee/` crate + the boundary apparatus** (10.3):
+   `proxenos-entitlementd` in its own workspace — rail-agnostic
+   subscription store, the software `VoucherSigner`, the voucher endpoint
+   — plus the `LicenseRef` headers, `ee/deny.toml`, the root `deny.toml`
+   entry, and the CI split; the one-way edge proven by building the root
+   workspace with `ee/` deleted.
+4. **The IAP rail with zero customer identity at Proxenos** (10.4): Apple
+   JWS transaction verification + App Store Server Notifications V2 fold;
+   Proxenos Root's StoreKit pane under the bounded-egress exception;
+   sandbox-environment support end-to-end; the self-hostable container.
+5. **The seat + desktop surface** (10.5): daemon-side voucher
+   fetch/cache/attach scoped to managed-suffix relays; the refresh cycle
+   that ratchets the slot horizon; the tag-98 four-field proto3 append +
+   the Fleet pane's tier badge and honest gated-relay copy.
+6. **The recorded capstone on real infrastructure** (10.6): a
+   sandbox-purchase-backed paying mesh relaying through fsn1 under
+   `Production` + the SE root; a voucherless seat denied typed; the
+   multi-tenant, expiry, BYO, and LAN-only arms — `results/M10.6.jsonl`,
+   runtime-computed PASS. **Merge gate.**
+
+## Non-goals (each with its recorded trigger)
+
+- **A free/throttled Proxenos-relay tier** — descoped by ADR 0028
+  decision 1; `future/0046` §2–§4 is the preserved fallback design.
+  Trigger: a deliberate product decision to add a funnel tier (then the
+  grace/token-bucket machinery + the named upstream iroh asks fire).
+  Operator-granted access is NOT this — the `comp` rail (named,
+  per-mesh, time-boxed, operator-signed-off) is the one granting
+  mechanism.
+- **A relay-side exemption/allowlist (`exempt_roots`) or ANY second
+  admission flavor** — rejected with the voucher-exempt house slot (the
+  ledger rider records why: cross-box drift, a second path to test
+  forever, seat UX incoherence, the "universal key" posture). Trigger:
+  entitlementd proving operationally fragile enough that a
+  bootstrap-independent grant path is worth a second admission flavor.
+- **Stripe** — both the consumer yearly rail (trigger: the yearly mix at
+  scale, where 3.9% vs 15% bites) and commercial-tier invoicing (trigger:
+  the `ee/` multi-user/auditing launch). The rail-agnostic store (10.3) is
+  the ready seam; no Stripe module, key, or webhook lands this phase.
+- **Play Billing / Android** — trigger: the Android root app (StrongBox),
+  which is its own phase.
+- **App Store go-live + public selling** — everything in-phase runs
+  Apple's sandbox; the App Store release is public selling and gates on
+  the ADR-0009 legal checklist ("nothing sells until the CLA is in
+  force") plus App Review. Trigger: the go-public checklist clearing.
+- **Hardware issuer-key custody (KMS/HSM)** — the seam ships (10.1/10.3);
+  the backend does not. Trigger: the first external customer or the
+  public launch (ADR 0028 decision 6; `future/0038`).
+- **`future/0039`'s activation-gate machinery** — self-gating the
+  entitlement source is circular; 0039 stays Open. Trigger: the second
+  `ee/` crate (the first customer-deployed `ee/` feature).
+- **Durable per-mesh usage records at the relay** — forbidden by the
+  ADR-0020 ZDR posture; needing one is an explicit ADR-0020 reopening
+  event, never a detail to absorb. Trigger: that reopening, deliberately.
+- **Per-connection byte metering / upstream iroh-relay changes** — the
+  binary gate needs none of the 0046-named asks (counters, typed
+  mid-session status, per-connection limits). Trigger: the free-tier
+  fallback firing, or observed abuse the binary gate can't answer.
+- **Voucher-fetch member-cert authentication** (0046 §11 Q3) — the fetch
+  presents the full root key (the hash preimage), so a leaked hash alone
+  cannot fetch; stronger auth is deliberately deferred. Trigger: evidence
+  that paid-status disclosure to root-key holders matters in practice.
+- **WASM-tier anything** — tags 46–49 stay reserved; nothing here touches
+  them. Trigger: `future/0017`'s own.
+
+## The resolved decisions ledger (operator sign-off 2026-07-22)
+
+Eight forks were resolved in the planning session (three exploration
+passes verified the kickoff brief against the tree first; the fork-3
+reversal was argued live). Recorded here with rationale so the
+implementation sessions never re-derive them. ADR 0028 carries 1–8 as the
+durable record; the riders are PRD-local.
+
+**1 — META: build the full phase now** (not mechanism-only, not a fifth
+deferral). Rejected: mechanism-only (fork 1b — the voucher round-trip
+without a payment rail; kept as the structured fallback if the rail
+stalls); another deferral (the descope makes the phase cheap; the
+`ee/`-boundary structural cost is one-time and context is fresh). The
+payment leg of the capstone runs Apple's **sandbox** — real Apple-signed
+JWS through the full pipeline, zero dollars — because live IAP requires an
+App-Review-approved store build, which is public selling, which the
+ADR-0009 CLA gate blocks regardless. Revisit: none; the go-public
+checklist owns the live flip.
+
+**2 — Tier model: subscription-or-nothing** (ADR 0028 decision 1). Paid
+sub for Proxenos-managed relays; else BYO relay; else LAN-only. The
+sharpened consequence is recorded in the ADR and repeated in the app copy
+requirement (10.5): no free establishment assist — an unpaid mesh gets
+nothing from managed relays. Rejected: 0046's free-P2P/paid-fallback split
+(the grace machinery is the hardest third of the build and every
+free-relay byte is unpaid COGS; preserved as the fallback). Revisit
+trigger: the funnel-tier product decision.
+
+**3 — Payment rail: IAP-first, StoreKit in Proxenos Root, bounded**
+(ADR 0028 decision 5 — reverses the kickoff brief's web/Stripe lean;
+restores `future/0043` §5's recorded shape; resolves `future/0046` §7
+option A and the purchase-surface half of `future/0041` §1). The operator's
+call on the air-gap trade: the FFI shim is well-quarantined, two apps is
+awkward, and the purchase belongs in the app that owns the root — Root
+computes `root_pub_hash` locally and binds in one call. Normative bounds:
+egress ONLY to StoreKit + the entitlement origin; signing/ceremony paths
+untouched, still offline. Why IAP beats Stripe here: the SE root makes an
+iPhone a mesh prerequisite already; Apple holds ALL customer identity
+(the entitlement service sees a pseudonymous `originalTransactionId` —
+strictly better for the zero-customer-identity thesis than a
+Proxenos-owned Stripe customer record); per-Apple-ID introductory offers
+are the trial-abuse bound, free; the monthly cut is a wash (SBP 15% vs
+~13%). Stripe returns for consumer yearly + commercial invoicing over the
+rail-agnostic store. Rejected: web/Stripe now (loses the Apple-held
+identity + the trial bound; adds a payment-identity surface at Proxenos);
+a companion purchase app (preserves the air-gap but doubles distribution
+and splits UX — the operator declined the trade).
+
+**4 — Issuer custody: software P-256 + the seam from birth** (ADR 0028
+decision 6). `VoucherSigner` trait, signing-bytes/assemble split, plural
+relay-side pinning. Today's leak blast radius is free egress on one box,
+rotation-recoverable. Rejected: cloud KMS now (a cloud dependency on the
+mint path before any external customer); YubiHSM now (hardware + ops for
+the same pre-revenue posture). Revisit trigger: first external customer /
+public launch ⇒ KMS/HSM.
+
+**5 — The first `ee/` crate lands, thin** (ADR 0028 decision 4).
+`proxenos-entitlementd` + the full boundary apparatus; the deployed
+service stays a self-hostable container (Amendment 03 / Principle 15).
+The rail-agnostic store ships with TWO rails from birth: `app_store` and
+**`comp`** — operator-granted, time-limited $0 subscriptions
+(friends/family and the beta program; before App Store go-live the ONLY
+external access path), administered by an on-box CLI writing the store
+directly (NO admin HTTP endpoint — the public surface stays the three
+routes). A comp mints ordinary `tier=paid` vouchers, so the relay cannot
+distinguish a granted mesh from a paying one — it learns strictly
+nothing new. This does not reopen fork 2: a comp is named, per-mesh,
+operator-signed-off, time-boxed — "every Proxenos-relay byte is paid"
+generalizes to "every byte is operator-authorized"; the anonymous
+self-serve machinery stays dead.
+`future/0039`'s activation gate deliberately NOT built (circular); its
+boundary apparatus IS discharged. Rejected: keeping the service fully
+out-of-repo (forfeits the one-time boundary cost while context is fresh;
+ADR 0010 permits either). Revisit: the second `ee/` crate re-triggers
+0039.
+
+**6 — Zero new wire surface.** No new IPC tag (99 stays free), no new
+grant (27 stays free), no root-workspace migration (0007 stays free),
+**audit kinds stay 51**. The UI signal is a proto3 tail-append of FOUR
+fields `{gated, gate_reason, tier, tier_expiry}` (0046 §6's actual set)
+on the tag-98 reply's per-relay message. The `ee/` workspace's own
+SQLite migrations are its own store, outside the root count. Rejected: a
+`MeshEvent`/audit-kind for entitlement transitions (durably records
+subscription posture per tick — against ADR 0020's grain; 0046 §6 already
+ruled it out).
+
+**7 — Failure posture: the {7 d / daily / 24 h} triple + the slot-horizon
+ratchet** (ADR 0028 decision 7). Voucher validity 7 days (bounds the
+post-cancel free ride to ~8 days worst case); seat refresh daily with
+hourly retry (≈6 days of entitlement-service-outage headroom before a
+paying mesh blips); relay sweep slack 24 h past the slot horizon (absorbs
+one missed refresh cycle). Expiry is enforced per-SLOT, not
+per-connection: a live iroh connection never re-presents its token, so
+the slot ratchets its horizon on every admitted connect and the seat's
+refresh deliberately cycles managed-relay connections (Remove+Insert) to
+feed the ratchet — a correctness dependency, named as a deterministic
+test in 10.5. The fetch failure posture SPLITS typed-refusal from
+transport failure: a typed refusal ("no active subscription for this
+root") backs off to the daily cadence, quiet — right for every
+non-subscriber whose ceiling contains a managed relay; a transport
+failure retries hourly (a paying mesh needs the headroom). Typed deny
+grammar is parsing-stable: `entitlement: missing
+voucher` · `entitlement: invalid voucher (<why>)` · `entitlement: voucher
+expired`, beside the existing `unauthorized: endpoint not in mesh
+membership`. Rejected: per-connection expiry kills (sweeps healthy paying
+customers whose token record aged); shorter vouchers (thinner outage
+headroom for marginal refund-exposure gain); the 0039-style offline-grace
+window on an activation gate (no activation gate exists — decision 5).
+
+**8 — Capstone: the real traversal** (ADR 0028 consequences; arms below).
+On fsn1 under `Production` + the SE root, sandbox payment leg, denial and
+isolation arms, `results/M10.6.jsonl` runtime-computed. Rejected: the
+mechanism-only round-trip capstone (fork 1b's fallback — fires only if
+the rail stalls).
+
+**Riders (PRD-local, operator-ratified):**
+- **Price**: **$2.99/mo · $29.99/yr, 14-day introductory-offer trial**;
+  the unit is the mesh (`root_pub_hash`); one sub unlocks all seats; tier
+  never keys on seat count. ADR 0028 supersedes ADR 0004's price sketch.
+- **The voucher carries the full 65-byte SEC1 root key** (as-built recast
+  of the recorded `{root_pub_hash,…}` field shape): slots self-bootstrap
+  from the voucher alone; the hash stays the external identifier and is
+  derived by the one recorded recipe (SHA-256 over the SEC1 bytes — the
+  app's fingerprint recipe).
+- **NO voucher-exempt admission path — the house slot is membership
+  bootstrap only** (operator call, in-session: no "universal key" flavor
+  associated with the operator's mesh; fewer admission flavors). The
+  configured `{root_pub, boot_snapshot}` pair pre-creates and pre-fills
+  that root's slot at startup (the standing SIGHUP ops contract; the
+  slot never needs warming) but its admission is voucher-gated like
+  every slot; the operator's own fleet rides an open-ended `comp` row —
+  visible, revocable, and the production canary for the whole
+  fetch→mint→present→ratchet pipeline. Rejected: the voucher-exempt
+  house slot (a second admission flavor, and the one-entry precedent
+  for a relay-side allowlist) and an `exempt_roots` config list
+  (cross-box drift; a second path to test forever; seat-side UX
+  incoherence — a traversing mesh whose app renders tierless). The
+  exemption's one job — surviving an entitlementd outage — is answered
+  without it: 7-day cached vouchers make the degradation window
+  >7–8 days (and only to direct-P2P/LAN, relay being fallback), and the
+  escape hatch is the config revert (`[relay.entitlement]` off ⇒
+  byte-identical single-mesh mode, the 10.2 guarantee).
+- **Fetch gating**: the seat's voucher-refresh task runs ONLY when the
+  effective relay ceiling contains a managed-suffix relay — LAN-only and
+  pure-BYO seats never contact the entitlement service, which is what
+  makes the baked-in default service URL defensible.
+- **The refresh-liveness concession**: the entitlement service observes
+  per-root fetch timing (liveness metadata) via the refresh path —
+  recorded in the data-inventory contract below, bounded to the `ee/`
+  service, never at the relay.
+- **`COMMERCIAL-LICENSE.md` text is untouched this phase**; any change is
+  a legal artifact needing explicit operator sign-off as a merge gate
+  (the phase-2 ledger-6 precedent).
+
+## Architecture
+
+```
+ iPhone — Proxenos Root (SE root; the bounded StoreKit pane)
+   │  purchase: StoreKit sheet ───────────► Apple
+   │                                        (holds ALL customer identity;
+   │                                         never sees the mesh root)
+   │  bind: POST /v1/subscribe
+   │        {JWS transaction, root_pub_sec1}
+   ▼
+ proxenos-entitlementd (ee/ — the ONE holder of
+   root_pub_hash ↔ rail_subscription_id; rail-agnostic store;
+   VoucherSigner: software P-256, seam for KMS/HSM)
+   ▲
+   │  POST /v1/voucher {root_pub_sec1} ──► 7-day signed voucher
+   │
+ seat proxd (daemon fetch task: daily, gated on a managed-suffix
+   relay in the ceiling; cache <state_dir>/mesh/voucher.b64;
+   per-URL RelayConfig::with_auth_token on managed suffixes only;
+   refresh = Remove+Insert cycle via the RelayOp executor)
+   │  connect-time Bearer voucher
+   ▼
+ proxenos-agora relay (AGPL gate, [relay.entitlement] mode:
+   offline verify vs pinned issuer keys → slot get-or-create →
+   membership → Allow — the SINGULAR predicate, no exempt path
+   (the boot-seeded house slot is membership bootstrap only);
+   horizon ratchet + entitlement sweep; RAM-only, nothing durable
+   per-mesh)
+   │
+   ▼  fleet traffic (opaque E2E QUIC/TLS — unchanged)
+```
+
+Trust posture: the relay can deny service and observe the conceded
+connection metadata — it cannot mint vouchers (no issuer key), forge
+membership (no root key), or read traffic (no session keys). The
+entitlement service can mint vouchers (free egress until rotation) and
+knows which roots pay and when they fetch — it cannot join a mesh, forge
+membership, or identify a customer (Apple holds the identity). Apple knows
+an Apple ID subscribed to Proxenos relay service — it never sees a
+root-derived value. The seat holds the voucher (non-secret by
+membership-binding) and its own keys, as today.
+
+## The voucher/entitlement contract (normative for the phase claim; seeds the invariants text)
+
+1. **The voucher is a parallel connect-time artifact.** It never reads —
+   or rides — the membership snapshot (ADR 0019 decision 2); presentation
+   is the Bearer token on the relay connection, nothing else.
+2. **Verification is offline, stateless, fail-closed.** Pinned plural
+   issuer keys; unknown `issuer_key_id`, unknown `tier`, unknown
+   `format_version`, expired, not-yet-valid, over-max-validity, or any
+   byte tamper ⇒ invalid, typed. The domain label is per-type,
+   per-version, NUL-terminated (`proxenos-relay-voucher-v1\0`); a v2 is a
+   new label constant, never an edit.
+3. **Admission = voucher AND membership — the singular predicate.** No
+   endpoint is admitted to a hosted relay without a valid `tier=paid`
+   voucher naming a phone-rooted mesh AND (outside the bounded warming
+   window) membership in that mesh's verified snapshot. There is NO
+   voucher-exempt admission path: the configured `{root_pub,
+   boot_snapshot}` pair pre-creates and pre-fills that root's slot
+   (membership bootstrap, the standing SIGHUP ops contract — the slot
+   never warms) but its admission is voucher-gated like every slot; the
+   operator's own mesh rides a `comp` rail row.
+   `[relay.entitlement]` absent ⇒ byte-identical single-mesh behavior.
+4. **The relay retains nothing.** Per-slot state (root pub, verified
+   membership, horizon, live-connection attribution) is RAM-only and gone
+   at disconnect/restart; no durable per-mesh usage record exists —
+   needing one is an explicit ADR-0020 reopening event. Served traffic is
+   never audited; the new agora JSONL kinds are operational telemetry,
+   not audit kinds.
+5. **The durable linkage lives ONLY at the entitlement service** — the
+   ADR-0012 §2 conceded row (`root_pub_hash ↔ rail_subscription_id`),
+   plus the recorded refresh-liveness metadata. Neither exists at the
+   relay, in any AGPL crate, or at Apple.
+6. **The gate mechanism is AGPL forever; the entitlement source is
+   `ee/`-only.** One-way edge: the open core builds, tests, and runs with
+   `ee/` absent; voucher verification is structurally self-contained.
+7. **The deny-reason grammar is parsing-stable** (the seat classifies by
+   prefix): `entitlement:` and `unauthorized:` prefixes are append-only.
+8. **BYO and LAN-only are untouched.** A self-hosted agora (no
+   `[relay.entitlement]`) behaves byte-identically to today; the voucher
+   attaches only to managed-suffix relay URLs (BYO relays never learn
+   paid status); a seat with no managed relay in its ceiling makes zero
+   entitlement HTTP calls.
+9. **Zero new wire surface** (ledger 6): kinds stay 51; no new IPC tag,
+   grant, or root-workspace migration; the tag-98 append is proto3
+   tail-only and old writers decode cleanly.
+10. **Root's StoreKit exception is bounded**: network egress only to
+    StoreKit and the entitlement origin; the signing/ceremony paths are
+    untouched and remain fully offline; no root-derived value is sent to
+    Apple.
+
+### The data inventory (per party; the phase-2 template, extended to prove zero customer identity)
+
+1. **The hosted relay (agora, `[relay.entitlement]` mode).** *Holds
+   (RAM-only):* per-slot root public key + verified membership (via the
+   existing Publish ingest, per-slot), the entitlement horizon, live-
+   connection slot attribution; the pinned issuer PUBLIC keys. *Enables:*
+   admission, the sweeps. *Compromise impact:* the paying-roster metadata
+   (which roots, when connected — inside ADR 0012 §2's conceded
+   envelope), denial of service. It cannot mint (no issuer private key),
+   forge membership, or decrypt. Restart ⇒ empty; seats re-present and
+   re-publish (the phase-2 restart posture, per slot).
+2. **The entitlement service (`ee/`, the ONE durable holder).** *Holds:*
+   the subscriptions table — `{root_pub_hash, rail,
+   rail_subscription_id, plan, status, current_period_end, updated_at}` —
+   THE conceded row (rails `app_store` | `comp`; a comp row is the same
+   conceded class — "root X is operator-granted"); the issuer private
+   key; per-root fetch timing (the recorded liveness concession). *Enables:* minting, renewal fold.
+   *Compromise impact:* mints free-egress vouchers (bounded by rotation:
+   plural pinning); reveals which roots pay. **Structurally absent:**
+   names, emails, cards, Apple IDs — Apple never sends them and the
+   service never asks.
+3. **Apple.** *Holds:* the customer identity, payment instrument, and
+   subscription state for the product. *Never sees:* any root-derived
+   value — the transaction↔root binding happens at the entitlement
+   service; no `appAccountToken` or metadata carries mesh identity.
+4. **The seat.** *Holds:* its voucher (cached durably — seat-side custody
+   is the seat's own; the voucher is non-secret by membership-binding)
+   and everything it held before.
+
+**Structurally absent everywhere at Proxenos:** customer names, emails,
+payment instruments; the voucher in any snapshot; durable relay-side
+usage; any entitlement audit kind.
+
+## Implementation plan (milestones — each section is the executable spec)
+
+**byzantion/10.0 — ratify + amend (gate; no code).** ADR 0028 lands
+Accepted (operator ratification recorded in the header; the ledger above
+signed off as the same act). Same commit: the ADR 0012 §2 conceded-row
+addendum; `future/0046` → Resolved (promoted; descope + fallback note;
+stale phase-8/-9 references fixed); `future/0043` Blocking updated (§5
+resolved here; §3/§6 remain); `future/0041` §1 note (purchase-surface half
+resolved); `future/0039` note (boundary apparatus discharges at 10.3;
+activation gate stays Open); the byzantion README phase-10 row → OPEN +
+PRD link; the versioning `0.22.0` PLANNED row; CLAUDE.md's track-table row
+(`10 billing (open)`); `tracker.mjs index` regenerated. *Exit:* ADR
+Accepted; tracker lint green; docs coherent; zero code; no
+status-snapshot entry until the close bump (the CI version lockstep).
+
+**byzantion/10.1 — the voucher artifact (AGPL trunk).** *What lands
+where:* `crates/proxenos-mesh-cert/src/voucher.rs` — `RelayVoucherPayload`
+(prost: `format_version = 1` / `root_pub_sec1` / `tier` / `issued_at_unix`
+/ `expires_at_unix` / `issuer_key_id`, tags 1–6) + `RelayVoucher
+{ payload, signature }`; consts `VOUCHER_FORMAT_VERSION = 1`,
+`VOUCHER_DOMAIN_LABEL = b"proxenos-relay-voucher-v1\0"`,
+`VOUCHER_TIER_PAID = 1`, `VOUCHER_MAX_VALIDITY_SECS` (30 d),
+`VOUCHER_FORWARD_SKEW_SECS = 300`; `mint_voucher` (stamps the version;
+enforces max validity), `verify_voucher(bytes, issuers, now_unix) ->
+VerifiedVoucher` (no public constructor; accessors `root_pub_sec1()`,
+`root_pub_hash()` computed, `tier()`, `expires_at_unix()`), the custody
+seam `voucher_signing_bytes` / `assemble_voucher` (the external-cert
+idiom), base64url-no-pad token encode/decode. Golden vectors
+(`tests/vectors/voucher{,-payload,-sig}.bin` + `voucher-issuer-pub.sec1`)
+regenerated by the `--ignored` test; freeze-table rows; a tamper proptest
+(flip any byte ⇒ refuse). *Resolved shapes:* P-256/RFC 6979 over
+`labeled(VOUCHER_DOMAIN_LABEL, payload_bytes)` — the lib.rs root-artifact
+idiom, NOT the envelope's Ed25519 (custody compatibility, ADR 0028
+decision 3); signature over stored payload bytes, never a re-encode.
+*Test matrix:* the full refusal matrix (expired / not-yet / future
+version / unknown tier / unknown key_id / payload tamper / sig tamper /
+foreign issuer / over-max-validity at mint AND verify), token round-trip,
+vector determinism. *Milestone non-goals:* agora, `ee/`, seat. *Exit:*
+freeze suite green incl. vectors committed; the refusal matrix total;
+zero new root-workspace deps (base64url handling reuses a
+workspace-registered dep if present, else lives minimal in-crate —
+executor flags either way in the PR).
+
+**byzantion/10.2 — the relay gate + the slot registry
+(`proxenos-agora` + the ipc admission seam).** *What lands where:*
+`config.rs` — `EntitlementSection { issuer_pubs: Vec<PathBuf>,
+warming_secs (default 120), sweep_slack_secs (default 86400) }` as
+`Option` on `RelaySection` (`deny_unknown_fields`; startup error if set
+without `[coordinator]` — a gate with no slot-fill channel strands every
+slot empty); `slots.rs` — `MeshSlot { root_pub_sec1, shared
+AuthorizedSet, installed, per-slot coord state, entitlement_expiry
+ratchet, created_at }` + `SlotRegistry` keyed by `root_pub_hash` (the
+recorded pre-5.4 map, returned); `access.rs` — the entitlement path in
+`on_connect` (token → offline verify → get-or-create slot, THE
+registration → ratchet → membership → warming → typed deny), live-record
+slot attribution, the entitlement sweep (sibling of the revocation sweep,
+same tick: disconnect slots past horizon + slack) + sweep-on-fill for
+warming admits + slot prune (no live conns AND horizon + 7 d past); the
+boot-seeded slot: the config pair pre-creates + pre-fills that root's
+slot at startup (SIGHUP re-read preserved; never warms) — voucher-gated
+like every slot, NO exempt branch in `on_connect`;
+the coordinator serving half resolves slots per-session (the
+fetch-first `authority_key_sec1` claim routes the subsequent Publish —
+zero coord wire changes; Publish-before-Fetch refused); the
+`AdmissionHook` membership check generalizes behind a small
+`MembershipView` seam ("member of any slot ∪ any-endpoint-while-a-slot-
+warms" in hosted mode) — the ONE recast, named in ADR 0028 decision 7.
+New JSONL kinds: `entitlement_deny`, `entitlement_disconnect`,
+`slot_created`, `slot_filled`, `warming_expired`, `slot_pruned`. The deny
+grammar doc-commented parsing-stable. *Test matrix:* the admission unit
+matrix (voucher × membership 2×2; warming lifecycle incl. sweep-on-fill
+and lapse; ratchet monotonicity; slack sweep; the boot-seeded slot —
+pre-filled, never warms, and **the no-exempt arm: a voucher-less connect
+from a boot-seeded member DENIES typed**; poisoned-lock fail-closed); slot isolation (mesh-A's snapshot never installs into slot
+B; per-slot install-iff-greater; cross-slot fetch/directory scoping); the
+two-mesh integration arms over one hosted agora (tokens presented via
+iroh-relay's client auth API); the config parse matrix; **the
+byte-identical arm: the ENTIRE pre-existing agora test corpus runs
+unchanged with entitlement absent.** *Milestone non-goals:* seat
+plumbing; any grace/throttle machinery (tripwire). *Exit:* a local twin
+admits two vouchered meshes with correct isolation; the entitlement-
+absent proof; ZDR deny-step still green (no store/audit edge grew).
+
+**byzantion/10.3 — the `ee/` bring-up + the service core (no rail).**
+*What lands where:* `ee/Cargo.toml` (its own workspace, own committed
+lock) + `ee/deny.toml` (root allow-list + `LicenseRef-Proxenos-
+Commercial`); `ee/crates/proxenos-entitlementd/` — axum service skeleton
+(`/healthz`; `POST /v1/voucher` — body carries the FULL SEC1 root key,
+never the bare hash: sha256 match → active subscription → mint via the
+10.1 path; hash-preimage mismatch and inactive-subscription refusals),
+`SubscriptionRepo` trait + SQLite impl + the rail-agnostic
+`subscriptions` migration (the `ee/` workspace's own store — the root
+migration count is untouched) with BOTH rail discriminants from birth
+(`app_store` | `comp`) + the on-box `comp add <root_pub_hash>
+--until <date|never> | list | remove` CLI (writes the store directly —
+NO admin HTTP endpoint), `VoucherSigner` trait + the software
+P-256 signer (key file 0600, zeroized), config + env-provided secrets;
+`LicenseRef-Proxenos-Commercial` SPDX headers on every `ee/` source; the
+root `deny.toml` gains the LicenseRef allow entry (commented: `ee/`
+workspace's); CI — the new `ee` job (fmt/clippy/test/`cargo deny`,
+`--manifest-path ee/Cargo.toml`, ubuntu-only) + the license job's new
+POSITIVE check (every `ee/**.rs` carries the commercial header); the
+`ee/README.md` update. *Resolved shapes:* Cargo `license =
+"LicenseRef-Proxenos-Commercial"` preferred; `license-file` fallback if
+cargo validation balks (mechanical, resolve at build). *Test matrix:*
+repo unit tests; the cross-workspace round-trip (seeded active row →
+minted token → the 10.1 verifier accepts); refusal arms; the comp arms
+(a comp row mints an ordinary `tier=paid` voucher, byte-indistinguishable
+from a paid rail's; a dated comp stops minting past `current_period_end`;
+the CLI round-trip). *Milestone
+non-goals:* any rail; any activation gate (0039 stays Open, per the
+ledger); Docker (10.4). *Exit:* the root gate green with `ee/` untouched
+AND with `ee/` deleted (the one-way edge proven); the `ee` job green; a
+seeded subscription yields a verifying voucher; a comp'd root mints one
+byte-indistinguishable from it.
+
+**byzantion/10.4 — the App Store rail + Root's purchase pane + the
+deployable.** *What lands where:* entitlementd — `POST /v1/subscribe`
+(StoreKit 2 `jwsRepresentation` + `root_pub_sec1`: verify the x5c chain
+to the pinned Apple Root CA, check bundle id / product id / environment,
+bind `originalTransactionId ↔ root_pub_hash`), `POST
+/v1/appstore/notifications` (Server Notifications V2, JWS-verified; fold
+SUBSCRIBED / DID_RENEW / EXPIRED / DID_CHANGE_RENEWAL_STATUS / REFUND
+into the repo), the App Store Server API client for status re-check
+(ES256 `.p8`, env-provided), sandbox-environment support (the
+`environment` claim recorded per row; a dev mode pins the exported
+local-StoreKit test certificate for hermetic fixtures); the Dockerfile +
+compose example (self-hostable, Amendment 03); the issuer-key generation
+ceremony runbook + the relay pinning format. `ios/` — Proxenos Root's
+subscription pane: StoreKit 2, ONE subscription group (monthly $2.99 +
+yearly $29.99, 14-day introductory offer), purchase → POST
+`/v1/subscribe` with the locally-computed root key; **the bounded-egress
+exception implemented and asserted** (the pane adds exactly two origins;
+signing/ceremony code paths untouched — the diff proves it). *Test
+matrix:* JWS verification vectors (recorded sandbox artifacts as
+committed fixtures + the local test-chain dev mode); notification
+event-fold table tests; the scripted sandbox rehearsal (purchase →
+notification → active row → voucher; cancel → refusal at next mint).
+*Milestone non-goals:* Stripe; App Review; go-live. *Exit:* a real
+sandbox purchase on the operator's phone reaches an active row and a
+minted voucher; cancellation stops minting; the ASC runbook (app record,
+products, Paid Apps agreement, sandbox tester, sandbox notification URL,
+request-test-notification) is written and was followed.
+
+**byzantion/10.5 — the seat + the desktop app.** *What lands where:*
+`crates/proxenos-daemon/src/config.rs` — `[mesh.entitlement] { url
+(default `https://entitlement.proxenos.systems`), managed_suffixes
+(default `["relay.proxenos.systems"]`), refresh_secs (default 86400) }`
+on `MeshFileConfig` (file-only); the daemon's `voucher_refresh_task`
+(daily; the failure posture split — transport failure retries hourly, a
+TYPED refusal backs off to the daily cadence, quiet; **gated on a
+managed-suffix relay in the effective ceiling** — otherwise fully
+dormant, zero HTTP; POSTs the root
+key; atomic temp+rename cache write to `<state_dir>/mesh/voucher.b64`);
+`crates/proxenos-mesh` — `bind_endpoint`/`relay_mode` grow the optional
+relay-auth (per-URL `RelayConfig::with_auth_token` on suffix-matched URLs
+only), `IrohTransport::insert_relay` carries the token, the supervisor
+core gains `set_relay_auth` (on change: enqueue the Remove+Insert cycle
+for live managed relays through the ordered `RelayOp` executor — **the
+ratchet feed, correctness-relevant**; a build-time probe records whether
+`insert_relay` replacement alone re-dials, and the Remove half drops iff
+it does), the RAM-only per-relay `RelayHealth` (fed by the cached voucher
+— decoded WITHOUT verification, display-only, the seat pins no issuer key
+— and an `on_tick` sample of `home_relay_status()` classified by the
+`entitlement:`/`unauthorized:` prefixes); `proto/ipc.proto` — the
+four-field proto3 tail-append on the per-relay message of the tag-98
+reply; `app/src-tauri/src/fleet.rs` + regenerated bindings; the Fleet
+pane — relay tier badge, the gated banner rendering `gate_reason`, and
+the honest copy (in substance: *"Proxenos relays serve subscribed meshes.
+Subscribe on your phone, use your own relay, or run LAN-only."*).
+*Test matrix:* deterministic supervisor-core tests (suffix-scoped attach;
+the cycle ordering exactly Remove-then-Insert per managed URL; **the
+named ratchet-cycle test**; health fold from injected reasons); the
+daemon config matrix (absent table = all defaults = dormant) + the
+backoff split (typed refusal ⇒ daily quiet; unreachable ⇒ hourly); cache
+round-trip; proto old-writer decode; `svelte-check` + bindings drift.
+*Milestone non-goals:* any new root-workspace dep (none needed — the
+Subscribe affordance is copy + the phone, not a browser open).
+*Exit:* the local-twin e2e — a fixture-vouchered seat relays through a
+gated local agora; a voucherless seat renders the typed `entitlement:`
+reason in the Fleet pane.
+
+**byzantion/10.6 — the production flip + the recorded capstone
+(+ close).** First half, the LOAD-BEARING deploy order: the production issuer
+ceremony (key minted per the 10.4 runbook; pubkey pinned on fsn1 —
+production pins ONLY the production issuer) → entitlementd deployed
+(target: the operator's call at execution — default proposal a separate
+small instance at `entitlement.proxenos.systems`, keeping the issuer key
+off the relay box; fsn1-colocated is the recorded fallback) →
+`comp add` the house root (open-ended) → VERIFY the fleet's seats hold
+fetched vouchers → fsn1 flipped to `[relay.entitlement]` (rollback =
+config revert, safe by 10.2's byte-identical guarantee); house-mesh
+continuity watched across the flip — the fleet's own daily fetch is the
+production pipeline canary from this point on. Second half: the recorded capstone
+(arms below) → `results/M10.6.jsonl`; then the close: version `0.22.0`
++ CLAUDE.md status snapshot + phase-table row + versioning PLANNED-marker
+drop + README phase-10 CLOSED + the staged invariants text applied
+as-built. *Exit:* capstone PASS runtime-computed; the close commit green
+on all lanes.
+
+## Runbook (the load-bearing ops facts)
+
+- **App Store Connect (10.4 prerequisite):** Root needs an app record +
+  bundle id (`systems.proxenos.ProxenosRoot` anchors the keychain — the
+  record publishes nothing); the subscription group + both products + the
+  14-day introductory offer; **the Paid Applications agreement + tax/
+  banking must be ACTIVE or sandbox products silently return empty** (the
+  classic blocker); a Sandbox Tester Apple ID (ASC → Users and Access);
+  the SEPARATE sandbox Server-Notifications URL; verify webhook wiring
+  with the request-a-test-notification endpoint before any purchase.
+  Sandbox renewals accelerate (a month ≈ 5 minutes, a year ≈ 1 hour;
+  rate/count configurable) — the cancel/lapse arms use this.
+- **Local StoreKit testing (dev loop):** the `.storekit` configuration in
+  the Xcode project + `SKTestSession` for automated purchase/refund/
+  expiry; local transactions sign with the Xcode test chain — entitlementd
+  accepts them ONLY in the dev mode pinning the exported test cert.
+- **The issuer ceremony (10.4 runbook, executed at 10.6):** generate
+  P-256 (file, 0600), derive `issuer_key_id` (8-byte SHA-256 prefix),
+  record the pubkey in the fsn1 pinning config; rotation = pin both,
+  rotate mint, unpin old. The key never enters the repo.
+- **fsn1 (the production flip):** the 10.6 deploy order is load-bearing
+  (issuer ceremony → entitlementd → `comp add` the house root → verify
+  the fleet's seats hold vouchers → flip); `chown proxenos:proxenos` any
+  root-installed snapshot per the standing ops note; rollback is the
+  config revert.
+- **The capstone drive:** one session; the phone (sandbox purchase) → the
+  paying-mesh seat → fsn1 arms; the local twin runs the accelerated
+  expiry/isolation arms; every arm lands in `results/M10.6.jsonl` with
+  PASS computed at runtime, deferred-never-masks-pass.
+
+## Testing strategy
+
+- **Hermetic (hosted CI, all lanes):** the 10.1 freeze suite (vectors,
+  refusal matrix, tamper proptest); the 10.2 admission/slot/config
+  matrices + the byte-identical corpus arm; the proto old-writer decode;
+  the deterministic supervisor-core tests (attach scoping, the ratchet
+  cycle, health fold); bindings drift + `svelte-check`; the ZDR
+  `cargo tree` deny-step and the `ee/` boundary checks (both directions,
+  now with a real crate on the far side).
+- **The `ee` lane (new CI job):** fmt/clippy/test/`cargo deny` over the
+  `ee/` workspace; the cross-workspace voucher round-trip.
+- **Local twin (env-gated live):** the two-mesh hosted agora isolation
+  arms; the accelerated expiry/warming/sweep arms (seconds-scale
+  validity/slack via config).
+- **The phone (operator-driven):** the sandbox purchase → notification →
+  mint pipeline; the bounded-egress assertion.
+- **fsn1 (operator-driven):** the traversal + denial arms under
+  `Production` + the SE root; house-mesh continuity across the flip.
+- **Recorded-live:** `results/M10.6.jsonl`; transcript blocks in the
+  close texts.
+
+## Acceptance criteria
+
+1. The recorded capstone PASS on all arms, runtime-computed
+   (`results/M10.6.jsonl`) — **merge gate**: `paid_voucher_admitted`
+   (fsn1, a sandbox-purchase-backed subscription),
+   `no_voucher_denied_at_connect` (typed reason surfaced in the app),
+   `expired_voucher_swept` + `voucher_refresh_ratchet` (accelerated,
+   twin), `slot_warming_admits_then_membership_binds`,
+   `multi_tenant_isolation`, `comped_mesh_admitted_and_lapses` (the
+   second-rail lapse proof), `no_exempt_admission_path` (a voucher-less
+   connect from a boot-seeded member denies typed),
+   `byo_relay_ungated`, `lan_only_unaffected`
+   (zero entitlement HTTP calls), `relay_learns_only_root_tier_expiry`,
+   `voucher_never_rides_snapshot`, `ee_absent_builds_green`,
+   `audit_kinds_stay_51` / `no_new_ipc_tag` / `no_new_migration`,
+   `sandbox_purchase_to_voucher`, `sandbox_cancel_stops_minting`,
+   `production_policy_and_se_root_named`, `house_mesh_unaffected_by_flip`,
+   `typed_reason_prefix_stable`.
+2. The entitlement-absent configuration is byte-identical to pre-phase
+   behavior, proven by the unchanged agora corpus (10.2); BYO and
+   LAN-only postures untouched (contract 8).
+3. The one-way `ee/` edge holds with a real crate behind it: the root
+   workspace builds/tests green with `ee/` deleted; the boundary CI
+   checks (both directions) and the new `ee` job are live and green
+   (10.3).
+4. The data-inventory contract holds as written: the relay retains
+   nothing durable per-mesh; the conceded row exists only at
+   entitlementd; no customer name/email/card exists anywhere at Proxenos;
+   Apple never receives a root-derived value (10.4).
+5. The voucher artifact is golden-vectored, freeze-tabled, and
+   tamper-propertied from birth; the refusal matrix is total (10.1).
+6. The expiry design is proven end-to-end: the ratchet cycle feeds the
+   slot horizon (the named deterministic test) and the accelerated
+   twin arms show sweep + typed reconnect denial (10.2/10.5).
+7. The sandbox rail is proven end-to-end on real Apple-signed artifacts:
+   purchase → notification fold → mint; cancellation stops minting
+   (10.4).
+8. Root's StoreKit pane respects the bounded-egress exception — exactly
+   two origins added, signing/ceremony paths untouched by diff (10.4).
+9. Zero new wire surface: audit kinds 51 (CI-checked citations
+   unchanged until close), IPC tag 99 free, grant 27 free, root
+   migrations end at 0006; the tag-98 append decodes old-writer (10.5).
+10. The docs are coherent at every milestone: ADR 0028 Accepted; the
+    ADR 0012 §2 addendum; futures 0046/0043/0041/0039 updated; tracker
+    lint + index green (10.0, re-verified at close).
+11. Gates green on all lanes every commit; the version bumps ONCE at
+    close to `0.22.0` with the CLAUDE.md citation moving in the same
+    commit.
+
+## Risks and open questions
+
+- **Bootstrap entanglement (the honesty item):** binary deny means unpaid
+  meshes get no establishment assist from managed relays — pairs that
+  would have gone direct after relay-assisted hole-punching may fail to
+  establish at all. Accepted by ledger 2; the mitigation is honest copy
+  (10.5) + the genuinely-usable free modes (LAN-only, BYO). Watch for
+  funnel evidence; the fallback design is preserved.
+- **The ratchet-by-reconnect dependency:** a healthy single-seat paying
+  mesh is swept at validity + slack if the refresh cycle regresses.
+  Mitigated by the named deterministic test + generous slack; the one
+  moving part worth watching.
+- **The `insert_relay` re-dial unknown:** whether live replacement
+  re-presents the token without the Remove half — neutralized by the
+  Remove+Insert plan of record + a build-time probe (10.5).
+- **Post-lapse reconnect churn:** a swept mesh's seats retry and collect
+  per-attempt denies. Deny is cheap (one ECDSA verify + lookup) and iroh
+  backs off; watched, no machinery built.
+- **Warming is a bounded paid-voucher-shaped hole:** a stranger replaying
+  a valid voucher can squat an EMPTY slot for ≤ warming_secs around
+  relay restarts. Bounded by sweep-on-fill + purchase-gated vouchers;
+  recorded in ADR 0028.
+- **Wall-clock admission at the relay:** expiry checks make relay NTP
+  hygiene admission-affecting; the forward-skew allowance absorbs the
+  rest.
+- **Apple-side externalities:** the Paid Apps agreement + ASC setup are
+  in-phase ops (runbook'd); App Review is deliberately OUT of phase
+  (go-live rides the go-public checklist); Small Business Program
+  enrollment is an ops item before live pricing math holds.
+- **JWS fixture sourcing:** hermetic rail tests need committed
+  Apple-signed sandbox artifacts (recorded during 10.4) + the local
+  test-chain dev mode; a fixture-drift on Apple chain rotation is a
+  known, cheap re-record.
+- **entitlementd hosting:** the deployment target is the operator's call
+  at 10.6 (separate small instance recommended; fsn1-colocated
+  fallback recorded — colocating puts the issuer key on the relay box,
+  the custody caveat to weigh).
+- **The own-fleet outage tail (accepted, ledger rider):** with no exempt
+  admission path, an entitlementd outage longer than ~7–8 days (cached
+  voucher validity + slack) degrades the operator's own fleet to
+  direct-P2P/LAN — relay is fallback, and recovery is service restore
+  or the config revert. The fleet's daily fetch is the pipeline canary
+  that makes a quiet breakage visible long before the tail.
+- **Scope-creep tripwire:** ANY work toward grace windows, token buckets,
+  trickle throttles, Stripe, durable relay-side usage records, a
+  relay-side exemption/allowlist or any second admission flavor, a new
+  audit kind, or a new IPC tag ⇒ stop and record; those are the named
+  non-goals and descopes.
+
+## Staged annotations (applied at the named close; recast as-built per the standing rule)
+
+- **10.0:** ADR 0028 → Accepted; the ADR 0012 §2 addendum; futures
+  0046 (Resolved) / 0043 / 0041 / 0039 updated; README phase-10 row →
+  OPEN; versioning `0.22.0` PLANNED row; CLAUDE.md track-table row —
+  all land with the authoring commit; 10.0 verifies them coherent.
+- **10.1:** `invariants.md` mesh-cert bullet gains the voucher artifact
+  family (the fourth root-signed label; the append-only-versioned rule
+  restated to cover it).
+- **10.2:** `invariants.md` "Mesh coordinator & device identity" gains
+  the entitlement-gate block (the slot registry; admission = voucher AND
+  membership, the singular predicate — NO exempt path; the boot-seeded
+  slot as membership bootstrap only; RAM-only + the ADR-0020 reopening
+  rule; the warming bound; the deny grammar; the never-an-open-relay
+  recast); CLAUDE.md checklist one-liner.
+- **10.3:** `invariants.md` "Licensing & contribution" recast from
+  future-tense to live (`deny.toml` carries the LicenseRef; the `ee`
+  CI job + the positive header check named; the one-way-edge proof
+  restated as CI fact).
+- **10.4:** `invariants.md` gains Root's bounded-egress line (the scoped
+  StoreKit exception; egress allow-list; signing/ceremony offline —
+  beside the mesh phone-app lines); the `future/0039` note re-verified
+  (activation gate still Open, deliberately).
+- **10.5:** the tag-98 append recorded beside the byzantion/6.1
+  mesh-status invariant (four fields, proto3 tail, advisory).
+- **Close:** CLAUDE.md status snapshot + phase table; `versioning.md`
+  PLANNED marker dropped; byzantion README phase-10 CLOSED; the
+  data-inventory contract's final as-built pass.
+
+## What this phase does NOT cover
+
+A free/throttled Proxenos-relay tier (the preserved `future/0046` §2–§4
+fallback — its own product decision), Stripe in any form (consumer yearly
++ commercial invoicing ride the rail-agnostic seam later), Play
+Billing/Android (the Android root's phase), App Store go-live + public
+selling (the ADR-0009 go-public checklist), hardware issuer custody
+(`future/0038`'s trigger), `future/0039`'s activation-gate machinery (the
+second `ee/` crate's trigger), durable relay-side usage records (an
+explicit ADR-0020 reopening event), per-connection byte metering + the
+named upstream iroh-relay asks (the free-tier fallback's toolbox), and
+multi-region entitlement replication (the `future/0043` §3 second-region
+trigger owns agora identity at scale; entitlementd is single-instance
+this phase).
