@@ -21,8 +21,9 @@
 //!   seat can ride a relay connection to (re)publish its snapshot; when the
 //!   snapshot installs, the membership sweep evicts the squatters
 //!   (`revocation_disconnect`), and if the window lapses still-empty the
-//!   provisional admits are dropped (`warming_expired`). A boot-seeded slot is
-//!   pre-filled, so it never warms.
+//!   provisional admits are dropped (`warming_expired`). Warming admits are
+//!   per-connection-bounded at [`WARMING_MAX_CONCURRENT`] (hardening H4). A
+//!   boot-seeded slot is pre-filled, so it never warms.
 //! - **the entitlement horizon ratchet**: expiry is per-SLOT, not
 //!   per-connection (a live iroh connection never re-presents its token). Every
 //!   admitted connect ratchets the slot's monotonic horizon to the max voucher
@@ -31,7 +32,10 @@
 //!
 //! Slot creation is purchase-gated: only the voucher-verified relay path
 //! ([`SlotRegistry::get_or_create`]) or the boot seed creates a slot; the
-//! coordinator only ever fills existing ones.
+//! coordinator only ever fills existing ones. A (re)created slot's install
+//! gate floors at the max epoch EVER installed for its root this process
+//! lifetime (hardening H3 — the floor survives prune, NOT restart; the
+//! recorded ZDR cost).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +58,16 @@ use crate::store::{AgoraState, IngestSource, InstallOutcome};
 /// until its entitlement horizon plus this slack.
 const PRUNE_SLACK_SECS: u64 = 7 * 24 * 3600;
 
+/// Maximum concurrent warming admits per slot (byzantion/10.2 hardening H4).
+/// `/v1/voucher` is unauthenticated and root keys are semi-public, so a
+/// voucher-holder is not the same as a member — and prune→recreate renews the
+/// warming window. The cap bounds what a squatter can occupy: a warming SEAT,
+/// never the window's whole concurrency, leaving a bootstrapping (CGNAT)
+/// member a seat beside one squatter. (The ~`warming_secs` free-transit
+/// residual per prune cycle on a MEMBERLESS slot is recorded in the PRD —
+/// bounded by this cap plus the TTL, deliberately not eliminated.)
+pub const WARMING_MAX_CONCURRENT: usize = 2;
+
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
 /// horizon, and its live relay connections. See the module docs.
 pub struct MeshSlot {
@@ -74,21 +88,26 @@ pub struct MeshSlot {
     /// Fired on every successful install so the run loop sweeps promptly
     /// (sweep-on-fill for squatters; per-slot revocation).
     wake: Arc<Notify>,
+    /// The registry's process-lifetime `root_pub_hash → max epoch ever
+    /// installed` map (hardening H3), shared by every slot: read as this
+    /// slot's install floor, advanced on every successful install, NEVER
+    /// cleared by prune.
+    epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
 }
 
 impl MeshSlot {
+    /// A fresh slot wired to its registry's shared pieces (policy, event
+    /// sink, sweep wake, and the process-lifetime epoch-floor map).
     fn new(
+        registry: &SlotRegistry,
         root_pub_hash: [u8; 32],
         root_pub_sec1: Vec<u8>,
-        policy: VerifierPolicy,
         now: u64,
         boot_seeded: bool,
-        events: Arc<EventLog>,
-        wake: Arc<Notify>,
     ) -> Self {
         let state = Arc::new(AgoraState::new(
             root_pub_sec1,
-            policy,
+            registry.policy,
             Arc::new(RwLock::new(AuthorizedSet::default())),
         ));
         Self {
@@ -98,8 +117,9 @@ impl MeshSlot {
             created_at: now,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
-            events,
-            wake,
+            events: registry.events.clone(),
+            wake: registry.wake.clone(),
+            epoch_floors: registry.epoch_floors.clone(),
         }
     }
 
@@ -130,6 +150,15 @@ impl MeshSlot {
         self.state.is_member(id)
     }
 
+    /// This slot's live relay connection count — the input to the warming
+    /// concurrency cap ([`WARMING_MAX_CONCURRENT`], hardening H4).
+    pub fn live_conn_count(&self) -> usize {
+        self.live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     /// The warming predicate: not boot-seeded, membership still empty, and
     /// inside the window. A boot-seeded slot is pre-filled ⇒ never empty ⇒ never
     /// warms; a poisoned membership lock reports non-empty (fail closed — a
@@ -141,13 +170,31 @@ impl MeshSlot {
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
-    /// root + install-iff-greater), then the empty→non-empty `slot_filled`
-    /// telemetry and a sweep wake (a fill evicts squatters; a revocation sweeps
-    /// — both ride the run loop's next sweep, bounded by one `sweep_secs`).
+    /// root + install-iff-greater), floored at the max epoch EVER installed
+    /// for this root this process lifetime (hardening H3 — a slot recreated
+    /// after a prune refuses a revoked ex-member's retained stale snapshot;
+    /// the floor resets only at process restart, recorded as the ZDR cost),
+    /// then the empty→non-empty `slot_filled` telemetry and a sweep wake (a
+    /// fill evicts squatters; a revocation sweeps — both ride the run loop's
+    /// next sweep, bounded by one `sweep_secs`).
     fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
+        let floor = *self
+            .epoch_floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.root_pub_hash)
+            .unwrap_or(&0);
         let was_empty = self.state.membership_is_empty();
-        let outcome = self.state.install(bytes, source);
-        if let InstallOutcome::Installed { .. } = &outcome {
+        let outcome = self.state.install_floored(bytes, source, floor);
+        if let InstallOutcome::Installed { epoch, .. } = &outcome {
+            {
+                let mut floors = self
+                    .epoch_floors
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let max = floors.entry(self.root_pub_hash).or_insert(0);
+                *max = (*max).max(*epoch);
+            }
             if was_empty && !self.state.membership_is_empty() {
                 self.events
                     .emit_slot("slot_filled", None, None, Some(self.root_pub_hash), None);
@@ -203,6 +250,15 @@ pub struct SlotRegistry {
     events: Arc<EventLog>,
     /// Woken on any slot install so the run loop sweeps promptly.
     wake: Arc<Notify>,
+    /// Process-lifetime `root_pub_hash → max epoch ever installed` (hardening
+    /// H3). NEVER cleared — [`prune`](Self::prune) drops the slot, not the
+    /// memory — so a recreated slot's install gate floors at the epoch the
+    /// pruned one reached (a stale self-including snapshot cannot re-seed
+    /// it). Honest limit: this survives PRUNE, not process RESTART — a hosted
+    /// relay's revocation view is best-effort and resets at restart (the ZDR
+    /// cost); the SEAT's own admission, not the relay's, is the security
+    /// boundary.
+    epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
 }
 
 impl std::fmt::Debug for SlotRegistry {
@@ -235,6 +291,7 @@ impl SlotRegistry {
             sweep_slack_secs,
             events,
             wake: Arc::new(Notify::new()),
+            epoch_floors: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -265,15 +322,7 @@ impl SlotRegistry {
             match w.get(&key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new(MeshSlot::new(
-                        key,
-                        root_pub_sec1.to_vec(),
-                        self.policy,
-                        now,
-                        false,
-                        self.events.clone(),
-                        self.wake.clone(),
-                    ));
+                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, false));
                     w.insert(key, s.clone());
                     (s, true)
                 }
@@ -302,15 +351,7 @@ impl SlotRegistry {
             match w.get(&key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new(MeshSlot::new(
-                        key,
-                        root_pub_sec1.to_vec(),
-                        self.policy,
-                        now,
-                        true,
-                        self.events.clone(),
-                        self.wake.clone(),
-                    ));
+                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, true));
                     w.insert(key, s.clone());
                     (s, true)
                 }
@@ -462,6 +503,8 @@ impl SlotRegistry {
     /// live connections AND (its warming window has lapsed while still empty, OR
     /// its entitlement horizon plus `PRUNE_SLACK_SECS` has elapsed). The
     /// boot-seeded slot is never pruned. Returns the pruned keys.
+    /// `epoch_floors` deliberately survives every prune (hardening H3) — a
+    /// recreated slot must not restart at epoch 0's install gate.
     pub fn prune(&self, now: u64) -> Vec<[u8; 32]> {
         let mut pruned = Vec::new();
         {
@@ -788,6 +831,74 @@ mod tests {
         );
         assert_eq!(reg.slot_count(), 2);
         assert!(reg.resolve(&b.root_pub_hash()).is_some());
+    }
+
+    #[test]
+    fn stale_snapshot_replay_refused_by_epoch_floor() {
+        // Hardening H3: a revoked ex-member holding a retained stale
+        // (self-including) snapshot + a free voucher must not re-seed a slot
+        // that was pruned and recreated — the registry's process-lifetime
+        // floor refuses any epoch ≤ the max ever installed for that root.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (legit, ex_member) = (idv[0], idv[1]);
+        let both = [(legit, "dev-l"), (ex_member, "dev-x")];
+        let legit_only = [(legit, "dev-l")];
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1); // a short entitlement → prunable soon
+        assert!(matches!(
+            slot.install(&snapshot_bytes(&root, 1, &both, &[]), IngestSource::Publish),
+            InstallOutcome::Installed { epoch: 1, .. }
+        ));
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 2, &legit_only, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 2, .. }
+        ));
+
+        // Idle past horizon + slack ⇒ pruned (no live conns).
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+
+        // Recreated: fresh, empty, warming — but the floor survived the prune.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(recreated.state.membership_is_empty());
+        assert!(recreated.is_warming(later, WARMING));
+
+        // The ex-member's retained epoch-1 snapshot (self-including) refuses
+        // against the remembered floor, not the fresh slot's epoch 0 …
+        assert!(matches!(
+            recreated.install(&snapshot_bytes(&root, 1, &both, &[]), IngestSource::Publish),
+            InstallOutcome::RollbackRefused {
+                current: 2,
+                candidate: 1
+            }
+        ));
+        // … and equal-to-floor refuses too (install-iff-greater semantics).
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 2, &legit_only, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 2,
+                candidate: 2
+            }
+        ));
+        assert!(!recreated.is_member(&ex_member), "the replay never seeded");
+        // A genuinely fresher epoch installs normally.
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 3, &legit_only, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 3, .. }
+        ));
     }
 
     #[test]

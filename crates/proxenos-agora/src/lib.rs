@@ -285,7 +285,9 @@ mod run_loop {
     /// The hosted multi-tenant run path (byzantion/10.2, ADR 0028): an N-slot
     /// gate keyed by `root_pub_hash`. The operator's own mesh is a boot-seeded
     /// slot (membership bootstrap — still voucher-gated, no exempt path);
-    /// paying meshes create slots on a verified voucher. Startup is the SAME
+    /// paying meshes create slots on a verified voucher; the gate's one
+    /// structural self-admission is the relay's OWN colocated coordinator
+    /// endpoint (hardening H2 — never an operator exempt-root). Startup is the SAME
     /// hard gate (a verifying boot snapshot required before anything binds);
     /// the loop sweeps the registry on every install AND the periodic tick, and
     /// prunes dead slots on the tick. `[relay]` and `[coordinator]` are both
@@ -352,12 +354,21 @@ mod run_loop {
             ),
         }
 
+        // The coordinator's own transport identity, loaded BEFORE the relay
+        // gate: the gate self-admits exactly this endpoint (hardening H2 —
+        // the colocated coordinator dials this relay voucher-less over
+        // `coord.relay_urls`; the relay recognizing ITSELF, never an
+        // operator exempt-root).
+        let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
+        let endpoint_id = key.endpoint_id();
+
         // The relay half — the hosted entitlement gate (voucher + membership).
         let gate = Arc::new(MeshAccessControl::with_entitlement(
             events.clone(),
             registry.clone(),
             issuers,
             ent.warming_secs,
+            endpoint_id,
         ));
         let mut server = crate::relay::spawn(relay_section, gate.clone()).await?;
         tracing::info!(
@@ -373,8 +384,6 @@ mod run_loop {
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
         let shutdown = CancellationToken::new();
-        let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
-        let endpoint_id = key.endpoint_id();
         let view: Arc<dyn MembershipView> = registry.clone();
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(

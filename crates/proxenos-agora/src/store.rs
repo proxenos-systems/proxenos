@@ -186,6 +186,23 @@ impl AgoraState {
     /// Every intake channel routes here; hygiene, not trust — consumers
     /// re-verify (H9).
     pub fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
+        self.install_floored(bytes, source, 0)
+    }
+
+    /// [`install`](Self::install) under an external epoch floor (byzantion/10.2
+    /// hardening H3): install-iff-greater compares the candidate against
+    /// `max(installed epoch, floor)`, so a hosted slot recreated after a prune
+    /// refuses any candidate at or below the epoch its registry remembers ever
+    /// installing for this root — a revoked ex-member's retained stale
+    /// (self-including) snapshot cannot re-seed the fresh, empty slot. Floor 0
+    /// (every single-mesh caller, via `install`) is behavior-identical to the
+    /// pre-floor gate.
+    pub fn install_floored(
+        &self,
+        bytes: &[u8],
+        source: IngestSource,
+        floor: u64,
+    ) -> InstallOutcome {
         let candidate = match crate::boot::verify_snapshot_bytes(
             self.coord.authority(),
             bytes,
@@ -214,8 +231,12 @@ impl AgoraState {
 
         let (epoch, members, removed) = {
             let mut cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
-            if candidate.epoch() <= cur.epoch() {
-                let (current, cand) = (cur.epoch(), candidate.epoch());
+            // `current` is the EFFECTIVE floor: the installed epoch or the
+            // caller's remembered one, whichever is higher (H3 — honest in
+            // the refusal too: a recreated slot reports the remembered max).
+            let current = cur.epoch().max(floor);
+            if candidate.epoch() <= current {
+                let cand = candidate.epoch();
                 drop(cur);
                 tracing::warn!(
                     target: "agora",

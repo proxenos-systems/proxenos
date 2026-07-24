@@ -2537,6 +2537,43 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Proxenos issuer key donates your box to every paying Proxenos mesh (pin your
   own). No IPC tag, grant, proto, migration, or new dep; version stays 0.21.0 (a
   milestone, not a phase close).
+- **The 10.2 hosted-gate hardening (post-review 2026-07-23; the PRD's H1–H4).**
+  Four residuals folded into the as-built above, each normative:
+  **(H1 — no paid-status enumeration oracle.)** The hosted coord router
+  (`serve_conn_routed` Phase 1) answers a fetch that resolves a real slot the
+  peer is NOT admitted to **byte-identically to the unknown-authority arm**
+  (`fetch_unknown_authority()`, loop continued) — never a close — so a
+  non-member cannot distinguish "root X has a slot" (= is a customer) from "no
+  slot"; slot existence stays an ADR 0012 §2 operator-only concession.
+  `CLOSE_REVOKED` is reserved for Phase 2's epoch-advance teardown of an
+  already-bound member.
+  **(H2 — the relay self-admits its OWN colocated coordinator.)** In hosted
+  mode the coordinator endpoint dials its own relay voucher-less; the gate
+  short-circuits `admit_entitlement` to Allow for EXACTLY the process's own
+  coordinator transport `endpoint_id` (threaded from `run_hosted` into
+  `with_entitlement`), before the voucher check. NOT an operator exempt-root —
+  the id is the relay recognizing ITSELF, never configuration — so ADR 0028
+  decision 7's no-exempt-ROOT rule is intact. The local twin
+  `colocated_coordinator_survives_the_flip` runs BEFORE the fsn1 flip in the
+  10.6 order (without it, the flip kills fleet-wide membership distribution).
+  **(H3 — a (re)created slot's epoch floor survives prune.)** `SlotRegistry`
+  keeps a process-lifetime `root_pub_hash → max epoch ever installed` map that
+  `prune()` NEVER clears; a slot's install gate refuses any candidate at or
+  below the remembered max (`AgoraState::install_floored`; floor 0 — every
+  single-mesh caller — is behavior-identical to plain `install`), so a revoked
+  ex-member's retained stale self-including snapshot + a free voucher cannot
+  re-seed a pruned-then-recreated slot. **Honest limit: the floor survives
+  PRUNE, not process RESTART** — a hosted relay's revocation view is
+  best-effort and resets at restart (the ZDR cost); the SEAT's own admission,
+  not the relay's, is the security boundary.
+  **(H4 — warming is per-connection-bounded.)** A voucher-holder is not a
+  member (`/v1/voucher` is unauthenticated, root keys are semi-public), so
+  warming admits are capped at `WARMING_MAX_CONCURRENT = 2` live connections
+  per slot (`unauthorized: warming window at capacity`, a `deny` event — the
+  `unauthorized:` family; the parsing-stable grammar gains no new prefix). The
+  cap never applies to members. The recorded residual stands: ~`warming_secs`
+  of relay transit per prune→recreate cycle on a MEMBERLESS slot — bounded,
+  deliberately not eliminated.
 - **A BYO self-hosted relay is private by construction — privacy is the
   membership gate, not the voucher (byzantion/10.2, as-built).** There is no
   allow-all path: `MeshAccessControl` admits only endpoints in the phone-signed

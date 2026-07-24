@@ -1200,4 +1200,73 @@ mod hosted_multitenant {
 
         agora.stop().await;
     }
+
+    /// Hardening H1 — no paid-status enumeration oracle: a member of slot A
+    /// that fetches slot B (B exists, the peer ∉ B) on an UNBOUND session
+    /// receives the SAME answer as fetching a nonexistent authority — same
+    /// refusal frame, no connection close — so "root X has a slot" (= is a
+    /// customer) stays an ADR 0012 §2 operator-only concession, never
+    /// another customer's inference.
+    #[tokio::test]
+    async fn foreign_slot_fetch_is_indistinguishable_from_unknown_authority() {
+        use proxenos_mesh::coord_server::{CoordInstallSink, InstallDisposition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let member_a = *secret(0xa2).public().as_bytes();
+        let member_b = *secret(0xb2).public().as_bytes();
+        let now = now_unix();
+        let auth_a = root_a.root_public_sec1();
+        let auth_b = root_b.root_public_sec1();
+        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
+        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+
+        // Both slots exist and are FILLED (a filled B makes member_a a real
+        // non-member of a real slot), via the per-slot install sink.
+        agora.registry.get_or_create(&auth_a, now);
+        agora.registry.get_or_create(&auth_b, now);
+        let slot_a = agora.registry.resolve_by_authority(&auth_a).unwrap();
+        let slot_b = agora.registry.resolve_by_authority(&auth_b).unwrap();
+        assert!(matches!(
+            slot_a.publish(snap_a.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+        assert!(matches!(
+            slot_b.publish(snap_b.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Member A dials (transport admission: a member of slot A).
+        let (_ta, conn) = dial(0xa2, set_from(&snap_a, &auth_a), &agora).await;
+
+        // Phase-1 probes on the unbound session: the filled foreign slot vs a
+        // nonexistent authority must answer byte-identically.
+        let refused_reason = |body: Option<coord_response::Body>| match body {
+            Some(coord_response::Body::FetchRefused(r)) => r.reason,
+            other => panic!("expected a fetch refusal, got {other:?}"),
+        };
+        let foreign = refused_reason(request(&conn, fetch(&auth_b, 0)).await.body);
+        let unknown = refused_reason(
+            request(&conn, fetch(&MeshRoot::generate().root_public_sec1(), 0))
+                .await
+                .body,
+        );
+        assert_eq!(
+            foreign, unknown,
+            "slot existence must not be distinguishable to a non-member"
+        );
+
+        // The connection survived BOTH probes (the old CLOSE_REVOKED arm would
+        // have killed it on the first) and still binds to its own slot.
+        assert!(matches!(
+            request(&conn, fetch(&auth_a, 1)).await.body,
+            Some(coord_response::Body::NotNewer(_))
+        ));
+
+        agora.stop().await;
+    }
 }

@@ -391,7 +391,10 @@ pub struct ResolvedSlot {
     /// The connection-liveness predicate: keep the coord connection while the
     /// peer is a member of this slot OR the slot is warming (a warming squatter
     /// that becomes a non-member is closed on the next epoch advance). The
-    /// resolver captures `now` / `warming_secs` inside.
+    /// resolver captures `now` / `warming_secs` inside. In Phase 1 a refusal
+    /// WITHHOLDS the slot (answered exactly like an unknown authority — H1);
+    /// only the Phase-2 epoch-advance recheck of an already-bound member
+    /// closes with `CLOSE_REVOKED`.
     pub admits: Arc<dyn Fn(&MeshId) -> bool + Send + Sync>,
 }
 
@@ -411,10 +414,13 @@ pub trait CoordSlotResolver: Send + Sync {
 /// the session's slot from the FIRST fetch's authority claim and routes every
 /// subsequent request to it; `Publish`/directory before a successful fetch are
 /// refused, and a fetch for an unknown authority is refused (a slot is never
-/// created here). Once bound, the session serves exactly one authority — a
-/// fetch for a different authority is refused by the bound state's byte-check.
-/// The per-request semantics reuse [`dispatch`] verbatim, so a slot's isolation
-/// is the resolver's routing plus each slot's own install gate.
+/// created here). A fetch that resolves a slot the peer is NOT admitted to is
+/// answered byte-identically to the unknown-authority arm and the session
+/// stays in Phase 1 — no paid-status enumeration oracle (H1). Once bound, the
+/// session serves exactly one authority — a fetch for a different authority is
+/// refused by the bound state's byte-check. The per-request semantics reuse
+/// [`dispatch`] verbatim, so a slot's isolation is the resolver's routing plus
+/// each slot's own install gate.
 pub async fn serve_conn_routed(
     resolver: Arc<dyn CoordSlotResolver>,
     conn: Arc<dyn MeshConn>,
@@ -425,8 +431,9 @@ pub async fn serve_conn_routed(
 
     // Phase 1 — accept streams until the FIRST fetch binds a slot. There is no
     // epoch arm yet (no slot to watch). Publish/directory before a successful
-    // fetch are refused; an unknown-authority fetch is refused and Phase 1
-    // continues (a later fetch may name a real slot).
+    // fetch are refused; an unknown-authority fetch — and, indistinguishably,
+    // a fetch for a slot the peer is not admitted to (H1) — is refused and
+    // Phase 1 continues (a later fetch may name an admitting slot).
     let (bound, mut epoch_rx) = loop {
         tokio::select! {
             biased;
@@ -470,9 +477,18 @@ pub async fn serve_conn_routed(
                         // caught here; a later one fires the watch (Phase 2).
                         let _ = *rx.borrow_and_update();
                         if !(rs.admits)(&peer) {
-                            tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
-                            conn.close(CLOSE_REVOKED, b"revoked");
-                            return;
+                            // A resolved slot the peer is not admitted to is
+                            // WITHHELD: the same frame as the None arm, loop
+                            // continued — byte-identical on the wire, so a
+                            // non-member cannot distinguish "root X has a
+                            // slot" (= is a customer) from "no slot" (H1 —
+                            // slot existence is an ADR 0012 §2 operator-only
+                            // concession). CLOSE_REVOKED stays reserved for
+                            // Phase 2's epoch-advance teardown of an
+                            // already-bound member.
+                            tracing::debug!(target: "agora", peer = %hex(&peer), "coord fetch withheld (peer not admitted to the resolved slot)");
+                            let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
+                            continue;
                         }
                         match dispatch(&rs.state, rs.sink.as_ref(), peer, request).await {
                             Some(r) => {
@@ -561,7 +577,10 @@ fn refused_before_fetch(directory: bool) -> CoordResponse {
     }
 }
 
-/// A fetch named an authority with no purchase-gated slot.
+/// A fetch named an authority with no purchase-gated slot — also the WITHHELD
+/// answer when the named slot exists but the peer is not admitted to it (H1:
+/// the two cases must stay byte-identical, or slot existence becomes a
+/// paid-status oracle).
 fn fetch_unknown_authority() -> CoordResponse {
     CoordResponse {
         body: Some(coord_response::Body::FetchRefused(FetchRefused {

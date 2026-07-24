@@ -35,11 +35,15 @@
 //! with [`MeshAccessControl::with_entitlement`], admission generalizes to the
 //! singular predicate — a valid `tier=paid` relay-voucher for a phone-rooted
 //! mesh AND membership in that mesh's per-slot verified snapshot (the
-//! [`crate::slots`] registry) — with a bounded warming window. The single-mesh
-//! `authorized`/`live`/`sweep` path above is untouched and used verbatim when
-//! `entitlement` is absent. The hosted kinds add `entitlement_deny` here (plus
-//! the registry's `slot_created` / `slot_filled` / `warming_expired` /
-//! `entitlement_disconnect` / `slot_pruned`), and the `allow`/`deny`/
+//! [`crate::slots`] registry) — with a bounded warming window
+//! (per-connection-capped, hardening H4). The ONE structural exception is the
+//! relay's OWN colocated coordinator endpoint, self-admitted voucher-less
+//! (hardening H2 — the relay recognizing itself, never an operator
+//! exempt-root). The single-mesh `authorized`/`live`/`sweep` path above is
+//! untouched and used verbatim when `entitlement` is absent. The hosted kinds
+//! add `entitlement_deny` here (plus the registry's `slot_created` /
+//! `slot_filled` / `warming_expired` / `entitlement_disconnect` /
+//! `slot_pruned`), and the `allow`/`deny`/
 //! `disconnect`/`revocation_disconnect` lines gain a `slot` attribution field.
 
 use std::collections::{HashMap, HashSet};
@@ -52,7 +56,7 @@ use iroh_relay::server::{Access, AccessControl, ClientRequest, ConnectionId};
 use proxenos_mesh_cert::{AuthorizedSet, VoucherError, decode_token, verify_voucher};
 
 use crate::events::EventLog;
-use crate::slots::SlotRegistry;
+use crate::slots::{SlotRegistry, WARMING_MAX_CONCURRENT};
 
 /// The AuthorizedSet-backed relay gate. See the module docs.
 #[derive(Debug)]
@@ -80,6 +84,16 @@ struct Entitlement {
     /// Pinned issuer SEC1 public keys; a voucher is admitted if ANY signed it.
     issuers: Vec<Vec<u8>>,
     warming_secs: u64,
+    /// The relay's OWN colocated coordinator endpoint (hardening H2): in
+    /// hosted mode the coordinator dials this very relay as a relay client,
+    /// voucher-less, and without self-admission the `[relay.entitlement]`
+    /// flip would deny it (`entitlement: missing voucher`) and kill
+    /// fleet-wide membership distribution. NOT an operator exempt-root —
+    /// structurally this is the relay recognizing ITSELF: the id is the
+    /// process's own coordinator transport key (threaded from `run_hosted`),
+    /// never configuration, so ADR 0028 decision 7's no-exempt-ROOT rule is
+    /// intact.
+    own_coordinator_id: [u8; 32],
 }
 
 impl MeshAccessControl {
@@ -97,14 +111,17 @@ impl MeshAccessControl {
     /// The hosted multi-tenant gate (byzantion/10.2): admission is a valid
     /// `tier=paid` relay-voucher (signed by one of `issuers`) naming a
     /// phone-rooted mesh AND membership in that mesh's per-slot verified
-    /// snapshot. The `events` sink is shared with the `registry` so all
-    /// telemetry lands in one stream; the single-mesh `authorized`/`live` fields
-    /// are vestigial in this mode.
+    /// snapshot. `own_coordinator_id` is the relay's OWN colocated coordinator
+    /// endpoint, self-admitted voucher-less (hardening H2 — see the
+    /// `Entitlement` field docs). The `events` sink is shared with the
+    /// `registry` so all telemetry lands in one stream; the single-mesh
+    /// `authorized`/`live` fields are vestigial in this mode.
     pub fn with_entitlement(
         events: Arc<EventLog>,
         registry: Arc<SlotRegistry>,
         issuers: Vec<Vec<u8>>,
         warming_secs: u64,
+        own_coordinator_id: [u8; 32],
     ) -> Self {
         Self {
             authorized: Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -114,6 +131,7 @@ impl MeshAccessControl {
                 registry,
                 issuers,
                 warming_secs,
+                own_coordinator_id,
             }),
         }
     }
@@ -193,8 +211,9 @@ impl MeshAccessControl {
     /// held across an await. The typed deny grammar is parsing-stable (the seat
     /// classifies by the `entitlement:` / `unauthorized:` prefix): a voucher
     /// failure is `entitlement: …` + an `entitlement_deny` event; a valid
-    /// voucher whose endpoint is not a member is `unauthorized: …` + a `deny`
-    /// event (the "AND membership" arm).
+    /// voucher whose endpoint is not a member — or a warming window at its
+    /// concurrency cap (hardening H4) — is `unauthorized: …` + a `deny` event
+    /// (the "AND membership" arm).
     fn admit_entitlement(
         &self,
         ent: &Entitlement,
@@ -203,6 +222,22 @@ impl MeshAccessControl {
         request: &ClientRequest,
     ) -> Access {
         let now = crate::boot::now_unix();
+
+        // 0. the relay admitting its OWN coordinator endpoint (hardening H2)
+        //    — before the voucher check: the colocated coordinator carries no
+        //    voucher, and denying it at the flip would kill membership
+        //    distribution. NOT an operator exempt-root; structurally the
+        //    relay recognizing itself (see the `Entitlement` field docs).
+        if id == ent.own_coordinator_id {
+            self.events.emit_slot(
+                "allow",
+                Some(id),
+                Some(cid),
+                None,
+                Some("self-admission: the relay's own coordinator endpoint".to_string()),
+            );
+            return Access::Allow;
+        }
 
         // 1. token present? (there is no `VoucherError` for absence — a
         //    10.2-level condition, before decode.)
@@ -241,7 +276,7 @@ impl MeshAccessControl {
         slot.ratchet(verified.expires_at_unix());
 
         // 5. admission = membership OR warming (the bounded provisional window).
-        if slot.is_member(&id) || slot.is_warming(now, ent.warming_secs) {
+        if slot.is_member(&id) {
             ent.registry.record_live(&slot, id, cid);
             self.events.emit_slot(
                 "allow",
@@ -250,19 +285,45 @@ impl MeshAccessControl {
                 Some(slot.root_pub_hash()),
                 None,
             );
-            Access::Allow
-        } else {
-            // Valid paid voucher, filled slot, not a member — the membership arm.
+            return Access::Allow;
+        }
+        if slot.is_warming(now, ent.warming_secs) {
+            // Warming admits are per-connection-bounded (hardening H4): a
+            // free voucher makes the window reachable by anyone, so the cap
+            // keeps a squatter from monopolizing an empty slot's bootstrap
+            // seats against a real (CGNAT) member.
+            if slot.live_conn_count() >= WARMING_MAX_CONCURRENT {
+                self.events.emit_slot(
+                    "deny",
+                    Some(id),
+                    Some(cid),
+                    Some(slot.root_pub_hash()),
+                    Some("warming window at capacity".to_string()),
+                );
+                return Access::Deny {
+                    reason: Some("unauthorized: warming window at capacity".into()),
+                };
+            }
+            ent.registry.record_live(&slot, id, cid);
             self.events.emit_slot(
-                "deny",
+                "allow",
                 Some(id),
                 Some(cid),
                 Some(slot.root_pub_hash()),
                 None,
             );
-            Access::Deny {
-                reason: Some("unauthorized: endpoint not in mesh membership".into()),
-            }
+            return Access::Allow;
+        }
+        // Valid paid voucher, filled slot, not a member — the membership arm.
+        self.events.emit_slot(
+            "deny",
+            Some(id),
+            Some(cid),
+            Some(slot.root_pub_hash()),
+            None,
+        );
+        Access::Deny {
+            reason: Some("unauthorized: endpoint not in mesh membership".into()),
         }
     }
 
@@ -475,6 +536,12 @@ mod tests {
         )
     }
 
+    /// The relay's own colocated coordinator endpoint (a fixed id no test
+    /// member uses — `test_ids` seeds start at 1).
+    fn own_coord_id() -> [u8; 32] {
+        *iroh::SecretKey::from_bytes(&[0xC0; 32]).public().as_bytes()
+    }
+
     fn hosted_gate(issuers: &[Vec<u8>]) -> (Arc<SlotRegistry>, MeshAccessControl) {
         let events = Arc::new(EventLog::new(None));
         let registry = Arc::new(SlotRegistry::new(
@@ -488,6 +555,7 @@ mod tests {
             registry.clone(),
             issuers.to_vec(),
             WARMING,
+            own_coord_id(),
         );
         (registry, gate)
     }
@@ -606,6 +674,84 @@ mod tests {
         );
         // Member, valid voucher ⇒ admitted.
         let token = token_for(&iss, &root, now, 3600);
+        assert!(matches!(
+            gate.on_connect(&request_with_token(member, Some(&token)))
+                .await,
+            Access::Allow
+        ));
+    }
+
+    #[tokio::test]
+    async fn colocated_coordinator_survives_the_flip() {
+        // Hardening H2 (gates the 10.6 fsn1 flip — run this arm's live twin
+        // BEFORE flipping [relay.entitlement] on): the relay admits its OWN
+        // coordinator endpoint voucher-less — the relay recognizing itself,
+        // never an operator exempt-root; every other voucher-less endpoint
+        // stays denied typed, unchanged.
+        let iss = issuer();
+        let (_reg, gate) = hosted_gate(&[iss.public_sec1()]);
+
+        assert!(matches!(
+            gate.on_connect(&request_with_token(own_coord_id(), None))
+                .await,
+            Access::Allow
+        ));
+        assert_eq!(
+            deny_reason(
+                gate.on_connect(&request_with_token(test_ids(1)[0], None))
+                    .await
+            ),
+            "entitlement: missing voucher"
+        );
+    }
+
+    #[tokio::test]
+    async fn warming_admits_are_connection_bounded() {
+        // Hardening H4: K concurrent warming admits fill the window; the
+        // (K+1)th is denied typed. Once the squatters lapse (disconnect) a
+        // real bootstrapping member still binds, and after the slot fills it
+        // binds by membership (the cap never applies to members).
+        let iss = issuer();
+        let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let idv = test_ids(WARMING_MAX_CONCURRENT + 1);
+        let member = *idv.last().expect("K+1 ids");
+        let root = MeshRoot::generate();
+        let now = crate::boot::now_unix();
+        let token = token_for(&iss, &root, now, 3600);
+
+        // K squatters occupy the empty slot's warming seats.
+        let mut squatter_reqs = Vec::new();
+        for squatter in &idv[..WARMING_MAX_CONCURRENT] {
+            let req = request_with_token(*squatter, Some(&token));
+            assert!(matches!(gate.on_connect(&req).await, Access::Allow));
+            squatter_reqs.push((*squatter, req.connection_id()));
+        }
+        // The (K+1)th warming admit — the bootstrapping member — is denied.
+        assert_eq!(
+            deny_reason(
+                gate.on_connect(&request_with_token(member, Some(&token)))
+                    .await
+            ),
+            "unauthorized: warming window at capacity"
+        );
+
+        // The squatters lapse; the member's retry lands a warming seat.
+        for (squatter, cid) in squatter_reqs {
+            gate.on_disconnect(EndpointId::from_bytes(&squatter).unwrap(), cid);
+        }
+        assert!(matches!(
+            gate.on_connect(&request_with_token(member, Some(&token)))
+                .await,
+            Access::Allow
+        ));
+
+        // Filled slot ⇒ the member binds by MEMBERSHIP; the cap is
+        // warming-only.
+        reg.seed_boot_slot(
+            &root.root_public_sec1(),
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")]),
+            now,
+        );
         assert!(matches!(
             gate.on_connect(&request_with_token(member, Some(&token)))
                 .await,

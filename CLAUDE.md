@@ -966,10 +966,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `[relay.entitlement]` ⇒ single-mesh, byte-identical) is an N-slot registry keyed
   by `root_pub_hash`; admission is the SINGULAR predicate — a `tier=paid` voucher
   for root R AND membership in R's verified snapshot, NO exempt path/no universal
-  key (the boot-seeded operator slot stays voucher-gated) — with a per-slot warming
-  window + `AtomicU64` horizon ratchet; a BYO relay is private by construction
-  (membership gates USE, existence stays discoverable); RAM-only, ZDR-green; kinds
-  STAY 51, no tag/grant/proto/migration/dep — full text in invariants.md.
+  key (the boot-seeded operator slot stays voucher-gated; the ONE structural
+  self: the relay admits its OWN colocated coordinator endpoint, H2) — with a
+  per-slot warming window (capped at 2 concurrent connections, H4) + `AtomicU64`
+  horizon ratchet + a prune-surviving per-root epoch floor (H3 — restart resets
+  it, recorded) + no slot-existence oracle to non-members (H1); a BYO relay is
+  private by construction (membership gates USE, existence stays discoverable);
+  RAM-only, ZDR-green; kinds STAY 51, no tag/grant/proto/migration/dep — full
+  text in invariants.md (incl. the 10.2 hardening bullet).
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the
