@@ -388,12 +388,16 @@ membership-binding) and its own keys, as today.
    never warms) but its admission is voucher-gated like every slot; the
    operator's own mesh rides a `comp` rail row.
    `[relay.entitlement]` absent ⇒ byte-identical single-mesh behavior.
-4. **The relay retains nothing.** Per-slot state (root pub, verified
-   membership, horizon, live-connection attribution) is RAM-only and gone
-   at disconnect/restart; no durable per-mesh usage record exists —
-   needing one is an explicit ADR-0020 reopening event. Served traffic is
-   never audited; the new agora JSONL kinds are operational telemetry,
-   not audit kinds.
+4. **The relay retains nothing durable across a restart.** Per-slot state
+   (root pub, verified membership, horizon, live-connection attribution)
+   is RAM-only and **gone at RESTART**; no durable per-mesh usage record
+   exists — needing one is an explicit ADR-0020 reopening event. (Correction,
+   post-review 2026-07-23: NOT "gone at disconnect" — the entitlement horizon
+   by design outlives the connection that set it, and `prune` retains an idle
+   slot until `horizon + PRUNE_SLACK_SECS` (~14 days worst case), so a departed
+   mesh's root pub + membership linger in RAM until pruned. The mechanism is
+   correct; the earlier phrasing was not.) Served traffic is never audited; the
+   new agora JSONL kinds are operational telemetry, not audit kinds.
 5. **The durable linkage lives ONLY at the entitlement service** — the
    ADR-0012 §2 conceded row (`root_pub_hash ↔ rail_subscription_id`),
    plus the recorded refresh-liveness metadata. Neither exists at the
@@ -448,6 +452,113 @@ membership-binding) and its own keys, as today.
 **Structurally absent everywhere at Proxenos:** customer names, emails,
 payment instruments; the voucher in any snapshot; durable relay-side
 usage; any entitlement audit kind.
+
+## Security hardening (normative; post-review 2026-07-23)
+
+An adversarial security review after 10.1/10.2 confirmed the trust primitive
+and the admission isolation are sound — the voucher's domain separation,
+fail-closed unknown tier/version, verify-over-stored-bytes, and the per-slot
+`admits` binding (a member of slot A cannot read slot B) all held under
+attack — but surfaced the hardening items below. Each is normative for the
+milestone named; the kickoff addresses the 10.2 items against the existing
+code, and the 10.3–10.5 items land with those milestones.
+
+**H1 — No paid-status enumeration oracle (10.2).** The hosted coord router
+must NOT let a non-member distinguish "this root has a slot" (= is a
+customer) from "no slot": in `serve_conn_routed` Phase 1, a Fetch that
+resolves to a real slot but whose peer fails `admits` must return
+`fetch_unknown_authority()` and CONTINUE — byte-identical to the unknown-
+authority arm — never `CLOSE_REVOKED`. `CLOSE_REVOKED` is reserved for the
+Phase-2 epoch-advance revocation of an already-bound member. (Slot-existence
+is an ADR-0012 §2 operator-only concession; leaking it to other customers is
+out of envelope.) Test: a non-member Fetch of an existing foreign slot is
+indistinguishable from an unknown authority.
+
+**H2 — The relay's own colocated coordinator is self-admitted (10.2; gates
+10.6).** In hosted mode the coordinator endpoint opens a relay-client
+connection to its own relay (`coord.relay_urls`), which hits `on_connect`
+and — having no voucher — is denied `entitlement: missing voucher`, killing
+fleet-wide membership distribution at the flip. `run_hosted` knows its own
+`endpoint_id`; pass it to `with_entitlement` and short-circuit
+`admit_entitlement` to `Allow` for exactly that id — the relay admitting its
+OWN coordinator, structurally distinct from an operator allowlist (doc-comment
+it inside decision 7, no exempt ROOT). Local-twin arm
+`colocated_coordinator_survives_the_flip`, run BEFORE the fsn1 flip in the
+10.6 order.
+
+**H3 — A (re)created slot gets an epoch floor that survives prune (10.2).** A
+lazily-created slot starts at epoch 0 with an empty set, so a revoked
+ex-member holding a retained stale (self-including) snapshot + a free voucher
+can seed it during warming and re-admit itself until a fresher epoch is
+published on that relay. Keep a process-lifetime `root_pub_hash →
+max_epoch_ever_installed` map that OUTLIVES prune and floors a re-created
+slot; additionally require the publishing peer to be self-included when
+filling an EMPTY slot. Record honestly (invariants text): a hosted relay's
+revocation view is best-effort and resets at process restart (the ZDR cost) —
+the SEAT's own admission, not the relay's, remains the security boundary.
+
+**H4 — Warming is per-connection-bounded; the free-transit residual is
+recorded (10.2).** `/v1/voucher` is unauthenticated and root keys are
+semi-public, so a voucher-holder is not the same as a member — "purchase-
+gated" bounds slot CREATION, not who holds a valid voucher. Cap concurrent
+warming admits per slot (K ≈ 2) alongside the per-connection TTL, so a
+squatter can occupy a warming seat but cannot monopolize the window against a
+bootstrapping (CGNAT) member. Record the residual truthfully: an attacker can
+harvest ~`warming_secs` of relay transit per prune→recreate cycle on a
+MEMBERLESS slot under a victim's root (bounded, not theft of a paying mesh's
+service); optionally rate-limit `/v1/voucher` per source at 10.3.
+
+**H5 — Bind uniqueness + proof-of-possession (10.3/10.4).** One Apple
+transaction must bind at most one mesh, and only the mesh's own root may bind
+it. (a) 10.3 birth migration: `UNIQUE(rail, rail_subscription_id)` (nullable
+for `comp`); `/v1/subscribe` treats a second bind of an existing
+`rail_subscription_id` as an explicit REBIND — deactivate the prior row in the
+same transaction, record `rebind_count`/`rebound_at`, refuse past a small rate
+(≈3/period). (b) 10.4: `/v1/subscribe` requires a root-signed proof-of-
+possession over a server nonce —
+`labeled(b"proxenos-subscribe-bind-v1\0", nonce || sha256(jws) ||
+root_pub_sec1)`, verified with the supplied `root_pub_sec1` before any row is
+written (Root signs it in the same tap as the purchase; the `labeled` +
+per-type NUL-label discipline already exists in `proxenos-mesh-cert`). Without
+both, one $0 trial replays across N meshes (revenue defeated) and any mesh
+whose semi-public root key is known is hijackable. Capstone arm
+`one_transaction_binds_one_mesh`.
+
+**H6 — The Apple JWS predicate is complete and enforced (10.4).** "Chains to
+the Apple Root CA" is insufficient. Specify and test negatively: pin root AND
+intermediate; require the leaf App-Store-server signing OID
+`1.2.840.113635.100.6.11.1`; enforce `notBefore`/`notAfter` on every cert
+against the transaction `signedDate`; hard-code `alg = ES256` (never read the
+JWS header's choice) and reject any header carrying `jwk`/`jku`/`x5u`; and
+ENFORCE `environment == Production` in production (not merely record it) —
+the local-StoreKit dev-cert path is compile-gated and mutually exclusive with
+the production root. Negative fixtures: wrong-Apple-leaf, expired chain,
+`alg:none`, `jwk`-header, and a Sandbox transaction rejected in prod.
+
+**H7 — An entitlement deny forces one refresh; no silent 24 h stall (10.5).**
+The typed-refusal daily backoff must not swallow the paid-activation / deploy /
+rotation transitions. When the seat's classifier observes an
+`entitlement:`-prefixed deny on a managed relay, it clears the backoff and
+schedules ONE immediate refetch, rate-limited (≤ 1 forced fetch / 10 min /
+relay) so a permanently-unpaid mesh cannot hot-loop. (No new IPC tag — this is
+seat-local, honoring ledger 6.) Test
+`entitlement_deny_forces_refresh_once_then_rate_limits`.
+
+**H8 — `gate_reason` is untrusted relay-supplied text (10.5). MEDIUM.**
+`gate_reason` is filled by whichever relay answers, and a BYO/third-party
+relay authorized into the ceiling is a semi-trusted operator (threat 3), so
+the Fleet pane must treat it as untrusted DATA, not authoritative copy:
+length-bound it (truncate, e.g. ~200 chars — an unbounded reason otherwise
+reflows the pane and buries the app's only write surface), render it as text
+(never markup — the pinned CSP + Svelte auto-escape already stop script, so
+the residual is text-level social engineering), and prefer classifying the
+deny into a closed enum with project-authored copy (reuse the existing
+`goneReasonLabel` precedent for the structurally-identical peer-controlled
+`gone_reason`) over printing the raw bytes as the banner. (Scope note:
+adversarial verification MAJORITY-REFUTED the adjacent 10.5 leads against the
+as-built/spec — the unverified-decode tier badge, the home-relay-only health
+read, and the tail-append presence marker — so this untrusted-string handling
+is the one confirmed 10.5 display-hardening item, not a broader UI overhaul.)
 
 ## Implementation plan (milestones — each section is the executable spec)
 
@@ -723,7 +834,12 @@ on all lanes.
    `audit_kinds_stay_51` / `no_new_ipc_tag` / `no_new_migration`,
    `sandbox_purchase_to_voucher`, `sandbox_cancel_stops_minting`,
    `production_policy_and_se_root_named`, `house_mesh_unaffected_by_flip`,
-   `typed_reason_prefix_stable`.
+   `typed_reason_prefix_stable`; plus the post-review hardening arms
+   `colocated_coordinator_survives_the_flip` (H2 — run BEFORE the flip),
+   `nonmember_fetch_indistinguishable_from_unknown_authority` (H1),
+   `stale_snapshot_replay_refused_by_epoch_floor` (H3),
+   `one_transaction_binds_one_mesh` (H5), and
+   `entitlement_deny_forces_refresh_once` (H7).
 2. The entitlement-absent configuration is byte-identical to pre-phase
    behavior, proven by the unchanged agora corpus (10.2); BYO and
    LAN-only postures untouched (contract 8).

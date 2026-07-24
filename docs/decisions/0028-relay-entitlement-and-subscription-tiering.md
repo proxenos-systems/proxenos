@@ -262,11 +262,21 @@ weakened** (0046 §5's never-an-open-relay recast, mirrored): no endpoint is
 ever admitted without a valid paid voucher naming a phone-rooted mesh AND
 (post-warming) proof of membership in that mesh's verified snapshot; the
 stream-level checks (per-slot authority resolution, verify-on-ingest,
-about-self) carry the security. Entitlement-absent config remains
-byte-identical to today's single-mesh behavior. The relay learns only the
-voucher's contents — RAM-only, gone at disconnect; no durable per-mesh
-usage record exists, and needing one is an explicit ADR-0020 reopening
-event, never a slide.
+about-self) carry the security — the per-slot admission gate binds the
+membership check to the RESOLVED slot, so a member of slot A cannot read
+slot B (an adversarial review confirmed this holds as built). Entitlement-
+absent config remains byte-identical to today's single-mesh behavior. The
+relay learns only the voucher's contents; per-slot state is RAM-only and
+gone at RESTART — but NOT "gone at disconnect": the entitlement horizon
+outlives the connection by design and an idle slot is retained until its
+horizon plus a prune slack (~14 days worst case), so a departed mesh's root
+pub + membership linger in RAM until pruned. No DURABLE (cross-restart)
+per-mesh usage record exists, and needing one is an explicit ADR-0020
+reopening event, never a slide. One residual disclosure the review named,
+to be closed in build: slot-existence (≈ is-a-customer) is an ADR-0012 §2
+operator-only concession, so the hosted coord path must make a non-member's
+probe of a foreign slot indistinguishable from an unknown authority (no
+enumeration oracle to other customers).
 
 ## Consequences
 

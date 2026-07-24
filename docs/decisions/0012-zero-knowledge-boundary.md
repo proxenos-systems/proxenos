@@ -115,8 +115,12 @@ revocation alone.
 > never at the relay/coordinator. The voucher-refresh path additionally shows that
 > service per-root fetch timing (liveness metadata — recorded in the phase-10 PRD's
 > data-inventory contract). The relay itself learns only the presented voucher's
-> `{root, tier, expiry}` — RAM-only, gone at disconnect; customer identity
-> (name/email/payment) exists only at Apple, never at Proxenos.
+> `{root, tier, expiry}` — RAM-only, gone at RESTART (an idle slot lingers until its
+> entitlement horizon plus a prune slack, ~14 days worst case; not "gone at
+> disconnect"); customer identity (name/email/payment) exists only at Apple, never
+> at Proxenos. Slot-existence (≈ which roots are paying) stays an operator-only
+> concession — the hosted relay must not expose it to other customers as an
+> enumeration oracle (ADR 0028 build item).
 
 ### 3. The pluggable-allocator rule
 
