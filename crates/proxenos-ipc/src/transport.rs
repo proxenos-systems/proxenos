@@ -185,6 +185,32 @@ pub trait MeshConn: Send + Sync {
     async fn closed(&self) -> CloseCause;
 }
 
+/// The membership predicate the [`AdmissionHook`] gates on: one method, one
+/// question — may this TLS-verified `EndpointId` complete a handshake?
+///
+/// The single-mesh view is the blanket impl over the one phone-rooted
+/// [`AuthorizedSet`] below — byte-identical to the gate the hook held before
+/// this seam existed. The hosted relay (`proxenos-agora`, byzantion/10.2)
+/// supplies a multi-slot view that widens admission to "member of any
+/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7 —
+/// deliberately coarse at the transport layer; the per-slot authority
+/// resolution and verify-on-ingest carry the security at the stream level).
+/// Fail closed: a poisoned lock denies.
+pub trait MembershipView: Send + Sync + std::fmt::Debug {
+    /// Whether `id` may be admitted at `after_handshake`.
+    fn admits(&self, id: &MeshId) -> bool;
+}
+
+/// The single-mesh view: admit iff `id` is in the one phone-rooted set. This is
+/// byte-identical to the gate [`AdmissionHook`] held before the view seam, so
+/// every seat / supervisor / BYO-relay caller of [`AdmissionHook::new`] is
+/// unchanged — an `Arc<RwLock<AuthorizedSet>>` coerces straight through it.
+impl MembershipView for RwLock<AuthorizedSet> {
+    fn admits(&self, id: &MeshId) -> bool {
+        self.read().map(|s| s.contains(id)).unwrap_or(false)
+    }
+}
+
 /// The H1 one-way door: an `EndpointHooks` impl that admits a peer iff its
 /// TLS-verified `EndpointId` is in the validated, unrevoked [`AuthorizedSet`],
 /// and otherwise rejects at `after_handshake` — **before any application
@@ -206,15 +232,25 @@ pub trait MeshConn: Send + Sync {
 /// through the seam (see [`IrohTransport::bind`]).
 #[derive(Clone, Debug)] // Debug is an `EndpointHooks` supertrait bound
 pub struct AdmissionHook {
-    authorized: Arc<RwLock<AuthorizedSet>>,
+    view: Arc<dyn MembershipView>,
 }
 
 impl AdmissionHook {
-    /// Gate admissions against `authorized` (shared with whatever component
-    /// rebuilds the set from signed state — provision/revoke distribution is
-    /// distinct from enforcement, and they meet here).
+    /// Gate admissions against the single phone-rooted `authorized` set (shared
+    /// with whatever component rebuilds it from signed state — provision/revoke
+    /// distribution is distinct from enforcement, and they meet here). The
+    /// `Arc<RwLock<AuthorizedSet>>` coerces to the [`MembershipView`] seam via
+    /// the blanket single-mesh impl, so this constructor and its behavior are
+    /// unchanged since byzantion/1.2.
     pub fn new(authorized: Arc<RwLock<AuthorizedSet>>) -> Self {
-        Self { authorized }
+        Self { view: authorized }
+    }
+
+    /// Gate admissions against an arbitrary [`MembershipView`] — the hosted
+    /// multi-slot relay's widened gate (byzantion/10.2). The single-mesh path
+    /// uses [`new`](Self::new); nothing else changes.
+    pub fn with_view(view: Arc<dyn MembershipView>) -> Self {
+        Self { view }
     }
 }
 
@@ -227,11 +263,7 @@ impl EndpointHooks for AdmissionHook {
         // post-handshake and the decision is a set lookup. No lock is held
         // across an await point. A poisoned lock fails closed (deny).
         let id = *conn.remote_id().as_bytes();
-        let authorized = self
-            .authorized
-            .read()
-            .map(|s| s.contains(&id))
-            .unwrap_or(false);
+        let authorized = self.view.admits(&id);
         async move {
             if authorized {
                 AfterHandshakeOutcome::Accept

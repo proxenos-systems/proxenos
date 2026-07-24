@@ -365,7 +365,7 @@ pub async fn serve_conn(
                         break;
                     }
                 };
-                let Some(response) = handle_request(&state, sink.as_ref(), peer, request).await
+                let Some(response) = dispatch(&state, sink.as_ref(), peer, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
                     break;
@@ -379,11 +379,210 @@ pub async fn serve_conn(
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
 }
 
-/// Dispatch one request. Pure with respect to the connection — `peer` is
-/// the AUTHENTICATED identity (admission proved membership; about-self
-/// checks bind to it). `Publish` is the one arm that leaves this module: it
-/// routes through the persona's install gate via the sink.
-async fn handle_request(
+/// A hosted per-slot serving context (byzantion/10.2) — what
+/// [`serve_conn_routed`] needs once it resolves a session's slot.
+pub struct ResolvedSlot {
+    /// The slot's serving state (fetch / directory / notify, pinned to its
+    /// root).
+    pub state: Arc<CoordServerState>,
+    /// The slot's install sink — a `Publish` routes through its OWN pinned gate,
+    /// so a cross-signed snapshot fails verify-on-ingest (isolation).
+    pub sink: Arc<dyn CoordInstallSink>,
+    /// The connection-liveness predicate: keep the coord connection while the
+    /// peer is a member of this slot OR the slot is warming (a warming squatter
+    /// that becomes a non-member is closed on the next epoch advance). The
+    /// resolver captures `now` / `warming_secs` inside.
+    pub admits: Arc<dyn Fn(&MeshId) -> bool + Send + Sync>,
+}
+
+/// Resolve a fetch authority claim to its per-slot [`ResolvedSlot`] — the
+/// hosted multi-tenant router (byzantion/10.2). Single-mesh personas use
+/// [`serve_conn`] with a fixed state and NEVER this; agora's slot registry
+/// implements it. `None` ⇒ unknown authority (the fetch is refused). A slot is
+/// NEVER created here — creation is the voucher-verified relay path's
+/// (purchase-gated).
+pub trait CoordSlotResolver: Send + Sync {
+    /// Resolve `authority_claim` (SEC1 root bytes) to its slot, or `None`.
+    fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot>;
+}
+
+/// Serve one accepted coord connection in HOSTED (multi-slot) mode
+/// (byzantion/10.2). Unlike [`serve_conn`] (a fixed authority), this resolves
+/// the session's slot from the FIRST fetch's authority claim and routes every
+/// subsequent request to it; `Publish`/directory before a successful fetch are
+/// refused, and a fetch for an unknown authority is refused (a slot is never
+/// created here). Once bound, the session serves exactly one authority — a
+/// fetch for a different authority is refused by the bound state's byte-check.
+/// The per-request semantics reuse [`dispatch`] verbatim, so a slot's isolation
+/// is the resolver's routing plus each slot's own install gate.
+pub async fn serve_conn_routed(
+    resolver: Arc<dyn CoordSlotResolver>,
+    conn: Arc<dyn MeshConn>,
+    shutdown: CancellationToken,
+) {
+    let peer = conn.peer_id();
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+
+    // Phase 1 — accept streams until the FIRST fetch binds a slot. There is no
+    // epoch arm yet (no slot to watch). Publish/directory before a successful
+    // fetch are refused; an unknown-authority fetch is refused and Phase 1
+    // continues (a later fetch may name a real slot).
+    let (bound, mut epoch_rx) = loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+                return;
+            }
+            res = conn.accept_stream() => {
+                let mut stream = match res { Ok(s) => s, Err(_) => return };
+                let request: CoordRequest = match read_frame(&mut stream).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                        return;
+                    }
+                };
+                // Classify, cloning the fetch claim so `request` can move into
+                // dispatch below without holding a borrow of its body.
+                let claim = match request.body.as_ref() {
+                    Some(coord_request::Body::Fetch(f)) => f.authority_key_sec1.clone(),
+                    Some(coord_request::Body::Publish(_)) => {
+                        let _ = write_frame(&mut stream, &refused_before_fetch(false)).await;
+                        continue;
+                    }
+                    Some(coord_request::Body::DirPublish(_))
+                    | Some(coord_request::Body::DirQuery(_)) => {
+                        let _ = write_frame(&mut stream, &refused_before_fetch(true)).await;
+                        continue;
+                    }
+                    None => return,
+                };
+                match resolver.resolve(&claim) {
+                    None => {
+                        let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
+                    }
+                    Some(rs) => {
+                        let mut rx = rs.state.subscribe();
+                        // Mark the current epoch seen (notify announces CHANGES),
+                        // then recheck admission — an install racing this bind is
+                        // caught here; a later one fires the watch (Phase 2).
+                        let _ = *rx.borrow_and_update();
+                        if !(rs.admits)(&peer) {
+                            tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
+                            conn.close(CLOSE_REVOKED, b"revoked");
+                            return;
+                        }
+                        match dispatch(&rs.state, rs.sink.as_ref(), peer, request).await {
+                            Some(r) => {
+                                if write_frame(&mut stream, &r).await.is_err() {
+                                    return;
+                                }
+                            }
+                            None => return,
+                        }
+                        break (rs, rx);
+                    }
+                }
+            }
+        }
+    };
+
+    // Phase 2 — bound to one slot. The epoch arm mirrors serve_conn (Notify a
+    // survivor, CLOSE_REVOKED a departed peer — the warming→filled squatter);
+    // accepted requests dispatch against the bound slot.
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                break;
+            }
+            res = epoch_rx.changed() => {
+                if res.is_err() {
+                    break; // state dropped — shutting down
+                }
+                let epoch = *epoch_rx.borrow_and_update();
+                if !(bound.admits)(&peer) {
+                    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
+                    conn.close(CLOSE_REVOKED, b"revoked");
+                    break;
+                }
+                if let Ok(mut stream) = conn.open_stream().await {
+                    let _ = write_frame(
+                        &mut stream,
+                        &Notify {
+                            authority_key_sec1: bound.state.authority().to_vec(),
+                            epoch,
+                        },
+                    )
+                    .await;
+                }
+            }
+            res = conn.accept_stream() => {
+                let mut stream = match res { Ok(s) => s, Err(_) => break };
+                let request: CoordRequest = match read_frame(&mut stream).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                        break;
+                    }
+                };
+                match dispatch(&bound.state, bound.sink.as_ref(), peer, request).await {
+                    Some(r) => {
+                        if write_frame(&mut stream, &r).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+}
+
+/// A `Publish`/directory request arrived before any successful fetch bound the
+/// session's slot — refused with the matching response type.
+fn refused_before_fetch(directory: bool) -> CoordResponse {
+    if directory {
+        CoordResponse {
+            body: Some(coord_response::Body::DirRefused(DirectoryRefused {
+                reason: "directory before fetch".to_string(),
+            })),
+        }
+    } else {
+        CoordResponse {
+            body: Some(coord_response::Body::PublishRefused(PublishRefused {
+                reason: "publish before fetch".to_string(),
+            })),
+        }
+    }
+}
+
+/// A fetch named an authority with no purchase-gated slot.
+fn fetch_unknown_authority() -> CoordResponse {
+    CoordResponse {
+        body: Some(coord_response::Body::FetchRefused(FetchRefused {
+            reason: "unknown authority".to_string(),
+        })),
+    }
+}
+
+/// Dispatch one request against ONE resolved serving state. Pure with respect
+/// to the connection — `peer` is the AUTHENTICATED identity (admission proved
+/// membership; about-self checks bind to it). `Publish` is the one arm that
+/// leaves this module: it routes through the persona's install gate via the
+/// sink.
+///
+/// Public so the hosted multi-slot relay (`proxenos-agora`, byzantion/10.2) can
+/// reuse the exact per-request semantics after it resolves the session's slot
+/// (fetch-first authority routing) — the per-slot `state`/`sink` are the slot's
+/// own, so isolation is the caller's resolution plus this function's
+/// unchanged, single-authority body. [`serve_conn`] (single-mesh seats /
+/// supervisor) calls it identically.
+pub async fn dispatch(
     state: &CoordServerState,
     sink: &dyn CoordInstallSink,
     peer: MeshId,

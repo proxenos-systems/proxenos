@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use proxenos_ipc::{AdmissionHook, IrohTransport};
+use proxenos_ipc::{AdmissionHook, IrohTransport, MembershipView};
 use proxenos_mesh_cert::AuthorizedSet;
 
 use crate::keyfile::TransportKey;
@@ -38,6 +38,32 @@ pub async fn bind_endpoint(
         alpns,
         relay,
         AdmissionHook::new(authorized),
+        loopback_only,
+        lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
+    )
+    .await?)
+}
+
+/// Bind an iroh endpoint gated by an arbitrary [`MembershipView`] rather than a
+/// single [`AuthorizedSet`] — the hosted multi-slot relay's coordinator
+/// endpoint (byzantion/10.2), whose admission widens to "member of any
+/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7).
+/// Identical to [`bind_endpoint`] in every other respect; the single-mesh path
+/// (seats, supervisor, non-hosted agora) stays on [`bind_endpoint`].
+pub async fn bind_endpoint_view(
+    key: &TransportKey,
+    alpns: Vec<Vec<u8>>,
+    relay_urls: &[String],
+    view: Arc<dyn MembershipView>,
+    loopback_only: bool,
+    lan_discovery: bool,
+) -> Result<IrohTransport, MeshStartError> {
+    let relay = relay_mode(relay_urls)?;
+    Ok(IrohTransport::bind(
+        key.secret(),
+        alpns,
+        relay,
+        AdmissionHook::with_view(view),
         loopback_only,
         lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
     )
