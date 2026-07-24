@@ -35,6 +35,7 @@ compile_error!(
      pattern) — never fall through without a permission check."
 );
 
+pub mod appstore;
 pub mod comp;
 pub mod routes;
 pub mod signer;

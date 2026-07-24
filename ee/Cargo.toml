@@ -50,13 +50,26 @@ proxenos-mesh-cert = { path = "../crates/proxenos-mesh-cert" }
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+# base64url-no-pad for the JWS compact segments AND standard base64 for the
+# x5c chain entries — the two alphabets one Apple JWS actually carries.
+base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
+# The Apple JWS predicate (10.4, H6). p256 verifies the ES256 body signature
+# with the leaf's key; p384 verifies the CERTIFICATE signatures, because Apple
+# Root CA - G3 and WWDR G6 are secp384r1 keys signing ecdsa-with-SHA384 — the
+# chain is P-384 even though the payload signature is P-256. Both ride the
+# ecdsa/elliptic-curve/primeorder/sha2 subtree already present via mesh-cert.
+p256 = "0.13"
+p384 = "0.13"
 # Dev-only: the byte-indistinguishability test decodes RelayVoucherPayload
 # directly (prost::Message is mesh-cert's own encoding surface).
 prost = "0.13"
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The JWS/x5c digests + the anchor-fingerprint assertions. Already transitive
+# via mesh-cert; the direct line is for the import.
+sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
 tempfile = "3"
 thiserror = "2"
@@ -68,6 +81,12 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+# X.509 parsing for the pinned Apple chain: DER decode, SPKI extraction,
+# validity bounds, and extension-by-OID (the App-Store-server signing OID).
+# Deliberately NOT a path-validation library — H6 wants exact anchor pinning
+# and a custom OID, not TLS server-auth semantics. Rides der/const-oid/spki,
+# already in this workspace's lock.
+x509-cert = "0.2"
 # Root registers zeroize with the derive features; this workspace only needs
 # `Zeroizing` (no derives), so the feature list is deliberately narrower.
 zeroize = "1"

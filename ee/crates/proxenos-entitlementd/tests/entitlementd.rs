@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
 // Copyright 2026 Proxenos Systems PBC
 
-//! The 10.3 integration matrix, one binary (the house consolidation norm):
-//! the cross-workspace round-trip (seeded row → minted token → the 10.1
-//! verifier accepts), the refusal arms, the rate limit, and the comp arms
-//! (byte-indistinguishability, dated lapse, the CLI round-trip).
+//! The entitlementd integration matrix — ONE binary (the house consolidation
+//! norm), covering both milestones that have landed:
+//!
+//! - **10.3:** the cross-workspace round-trip (seeded row → minted token → the
+//!   10.1 verifier accepts), the refusal arms, the rate limit, and the comp
+//!   arms (byte-indistinguishability, dated lapse, the CLI round-trip).
+//! - **10.4:** the H6 Apple JWS predicate matrix, driven by an in-process
+//!   Apple-shaped certificate chain (`tests/common/mod.rs`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+use proxenos_entitlementd::appstore::anchors::TrustAnchors;
+use proxenos_entitlementd::appstore::jws::{JwsError, verify_apple_jws};
+use proxenos_entitlementd::appstore::model::TransactionPayload;
+
+mod common;
 
 use axum::Router;
 use axum::body::Body;
@@ -347,4 +361,327 @@ async fn rate_limit_trips_per_source() {
         .await
         .expect("oneshot");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+// =============================================================================
+// The H6 Apple JWS predicate matrix (byzantion/10.4).
+//
+// Every case is a forgery a *chain-only* verifier would accept. Written
+// negative-first on purpose: the happy path proves the code runs, only the
+// refusals prove the predicate is the one H6 specifies. The chain is minted
+// in-process (see tests/common/mod.rs) — no committed fixtures, no committed
+// key, no Apple contact.
+// =============================================================================
+
+/// Inside the in-process chain's validity window (2020-09 .. 2046-01).
+const SIGNED_DATE_MS: i64 = 1_800_000_000_000;
+
+/// 2017-07 — before the chain's `notBefore`. The "not valid at signedDate" arm
+/// moves the DATE rather than minting an expired certificate, so the negative
+/// stays a one-line constant instead of a second fixture.
+const SIGNED_DATE_BEFORE_CHAIN_MS: i64 = 1_500_000_000_000;
+
+/// Drive the predicate and take the refusal. `VerifiedJws` deliberately has no
+/// `PartialEq` — it is evidence that verification happened, not a value to
+/// compare — so the negatives assert on the error, never on the Result.
+fn refusal(jws: &str) -> JwsError {
+    verify_apple_jws(jws, &anchors()).expect_err("this artifact must be refused")
+}
+
+fn anchors() -> TrustAnchors {
+    common::chain().anchors()
+}
+
+fn transaction_payload(signed_date_ms: i64) -> serde_json::Value {
+    serde_json::json!({
+        "bundleId": "systems.proxenos.Example",
+        "productId": "relay.monthly",
+        "originalTransactionId": "2000000000000001",
+        "transactionId": "2000000000000002",
+        "environment": "Sandbox",
+        "signedDate": signed_date_ms,
+    })
+}
+
+/// The standard header a genuine artifact carries.
+fn good_header() -> serde_json::Value {
+    serde_json::json!({
+        "alg": "ES256",
+        "x5c": [
+            STANDARD.encode(&common::chain().leaf_der),
+            STANDARD.encode(&common::chain().intermediate_der),
+            STANDARD.encode(&common::chain().root_der),
+        ],
+    })
+}
+
+/// Assemble a compact JWS, signing with the fixture leaf key.
+fn sign_jws(header: &serde_json::Value, payload: &serde_json::Value) -> String {
+    let h = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap());
+    let p = URL_SAFE_NO_PAD.encode(serde_json::to_vec(payload).unwrap());
+    let signing_input = format!("{h}.{p}");
+    let sig: Signature = common::chain().leaf_key.sign(signing_input.as_bytes());
+    let s = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+    format!("{h}.{p}.{s}")
+}
+
+/// A well-formed artifact verifies, and the payload survives intact.
+#[test]
+fn a_genuine_artifact_verifies_and_yields_its_payload() {
+    let jws = sign_jws(&good_header(), &transaction_payload(SIGNED_DATE_MS));
+    let verified = verify_apple_jws(&jws, &anchors()).expect("the fixture artifact must verify");
+
+    assert_eq!(verified.signed_date_ms(), SIGNED_DATE_MS);
+    let payload: TransactionPayload = verified.decode().expect("payload decodes");
+    assert_eq!(payload.original_transaction_id, "2000000000000001");
+    assert_eq!(payload.product_id, "relay.monthly");
+    assert_eq!(payload.environment, "Sandbox");
+}
+
+// =============================================================================
+// H6 clause: `alg` is compared to a literal, never read as a choice.
+// =============================================================================
+
+#[test]
+fn alg_none_is_refused() {
+    // The classic: strip the signature and claim no algorithm. A verifier that
+    // dispatched on `alg` would take the "nothing to check" branch.
+    let mut header = good_header();
+    header["alg"] = serde_json::json!("none");
+    let h = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+    let p =
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&transaction_payload(SIGNED_DATE_MS)).unwrap());
+    let jws = format!("{h}.{p}.");
+    assert_eq!(refusal(&jws), JwsError::UnsupportedAlg);
+}
+
+#[test]
+fn other_algorithms_are_refused_even_with_a_valid_signature() {
+    // Signed correctly with ES256 but DECLARING RS256: algorithm confusion
+    // starts with the verifier believing the header.
+    for alg in ["RS256", "ES384", "HS256", "ES256K", "es256", ""] {
+        let mut header = good_header();
+        header["alg"] = serde_json::json!(alg);
+        let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+        assert_eq!(
+            refusal(&jws),
+            JwsError::UnsupportedAlg,
+            "alg {alg:?} must be refused"
+        );
+    }
+}
+
+// =============================================================================
+// H6 clause: reject any header that nominates its own key.
+// =============================================================================
+
+#[test]
+fn key_nominating_header_fields_are_refused() {
+    // Each of these lets the presenter choose the verifying key. Note the
+    // signature is otherwise VALID and the chain pins — the refusal is on the
+    // field's presence alone, which is the only safe rule.
+    for field in ["jwk", "jku", "x5u"] {
+        let mut header = good_header();
+        header[field] = serde_json::json!("https://attacker.example/keys.json");
+        let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+        assert_eq!(
+            refusal(&jws),
+            JwsError::ForbiddenHeaderField(field),
+            "header field {field} must be refused"
+        );
+    }
+}
+
+// =============================================================================
+// H6 clause: pin root AND intermediate.
+// =============================================================================
+
+#[test]
+fn an_unpinned_root_is_refused() {
+    // A complete, internally-consistent chain that simply is not ours.
+    let mut header = good_header();
+    header["x5c"][2] = serde_json::json!(STANDARD.encode(&common::chain().leaf_no_oid_der));
+    let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+    assert_eq!(refusal(&jws), JwsError::UnpinnedRoot);
+}
+
+#[test]
+fn an_unpinned_intermediate_is_refused() {
+    let mut header = good_header();
+    header["x5c"][1] = serde_json::json!(STANDARD.encode(&common::chain().leaf_no_oid_der));
+    let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+    assert_eq!(refusal(&jws), JwsError::UnpinnedIntermediate);
+}
+
+#[test]
+fn a_chain_that_is_not_three_certificates_is_refused() {
+    for count in [0usize, 1, 2, 4] {
+        let full = [
+            STANDARD.encode(&common::chain().leaf_der),
+            STANDARD.encode(&common::chain().intermediate_der),
+            STANDARD.encode(&common::chain().root_der),
+            STANDARD.encode(&common::chain().leaf_no_oid_der),
+        ];
+        let mut header = good_header();
+        header["x5c"] = serde_json::json!(full[..count.min(full.len())].to_vec());
+        let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+        assert_eq!(
+            refusal(&jws),
+            JwsError::BadChainShape,
+            "chain of {count} must be refused"
+        );
+    }
+}
+
+// =============================================================================
+// H6 clause: the leaf must carry the App-Store-server signing OID.
+// =============================================================================
+
+#[test]
+fn a_leaf_without_the_app_store_oid_is_refused() {
+    // The sharpest case in the suite: this leaf is issued by the SAME pinned
+    // intermediate and its signature verifies. Only the OID distinguishes a
+    // receipt-signing certificate from any other the CA issued — so without
+    // this check, any certificate Apple ever signed could sign transactions.
+    let mut header = good_header();
+    header["x5c"][0] = serde_json::json!(STANDARD.encode(&common::chain().leaf_no_oid_der));
+    let jws = sign_jws(&header, &transaction_payload(SIGNED_DATE_MS));
+    assert_eq!(refusal(&jws), JwsError::MissingAppStoreOid);
+}
+
+// =============================================================================
+// H6 clause: validity is checked against the artifact's own signedDate.
+// =============================================================================
+
+#[test]
+fn a_chain_not_valid_at_the_signed_date_is_refused() {
+    let jws = sign_jws(
+        &good_header(),
+        &transaction_payload(SIGNED_DATE_BEFORE_CHAIN_MS),
+    );
+    assert_eq!(refusal(&jws), JwsError::ChainNotValidAtSignedDate);
+}
+
+#[test]
+fn a_payload_without_a_signed_date_is_refused() {
+    // signedDate is not optional: without it there is no instant to check the
+    // chain against, and "just use now" is the weaker predicate H6 rejects.
+    let mut payload = transaction_payload(SIGNED_DATE_MS);
+    payload.as_object_mut().unwrap().remove("signedDate");
+    let jws = sign_jws(&good_header(), &payload);
+    assert_eq!(refusal(&jws), JwsError::MissingSignedDate);
+}
+
+// =============================================================================
+// Signature integrity.
+// =============================================================================
+
+#[test]
+fn a_tampered_payload_is_refused() {
+    // Substituting a payload after signing — the check the whole chain walk
+    // exists to reach.
+    let jws = sign_jws(&good_header(), &transaction_payload(SIGNED_DATE_MS));
+    let mut parts: Vec<&str> = jws.split('.').collect();
+    let forged = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&serde_json::json!({
+            "bundleId": "systems.proxenos.Example",
+            "productId": "relay.yearly",
+            "originalTransactionId": "9999999999999999",
+            "transactionId": "9999999999999998",
+            "environment": "Production",
+            "signedDate": SIGNED_DATE_MS,
+        }))
+        .unwrap(),
+    );
+    parts[1] = &forged;
+    assert_eq!(refusal(&parts.join(".")), JwsError::BadSignature);
+}
+
+#[test]
+fn a_signature_of_the_wrong_shape_is_refused() {
+    let jws = sign_jws(&good_header(), &transaction_payload(SIGNED_DATE_MS));
+    let parts: Vec<&str> = jws.split('.').collect();
+    // DER-encoded rather than raw r||s: the encoding certificate signatures
+    // use, presented where the JWS spec requires the raw form.
+    let der = URL_SAFE_NO_PAD.encode([0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]);
+    assert_eq!(
+        refusal(&format!("{}.{}.{}", parts[0], parts[1], der)),
+        JwsError::BadSignatureEncoding
+    );
+}
+
+#[test]
+fn a_signature_by_the_wrong_key_is_refused() {
+    let jws = sign_jws(&good_header(), &transaction_payload(SIGNED_DATE_MS));
+    let parts: Vec<&str> = jws.split('.').collect();
+    let impostor = SigningKey::from_slice(&[0x7au8; 32]).unwrap();
+    let sig: Signature = impostor.sign(format!("{}.{}", parts[0], parts[1]).as_bytes());
+    assert_eq!(
+        refusal(&format!(
+            "{}.{}.{}",
+            parts[0],
+            parts[1],
+            URL_SAFE_NO_PAD.encode(sig.to_bytes())
+        )),
+        JwsError::BadSignature
+    );
+}
+
+// =============================================================================
+// Malformed input — refused, never panicking.
+// =============================================================================
+
+#[test]
+fn malformed_input_is_refused_without_panicking() {
+    let cases = [
+        ("", JwsError::Malformed),
+        ("only-one-part", JwsError::Malformed),
+        ("two.parts", JwsError::Malformed),
+        ("a.b.c.d", JwsError::Malformed),
+        ("!!!.bbb.ccc", JwsError::Malformed),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(refusal(input), expected, "input {input:?}");
+    }
+    // A well-formed envelope whose header is not JSON.
+    let jws = format!(
+        "{}.{}.{}",
+        URL_SAFE_NO_PAD.encode(b"not json"),
+        URL_SAFE_NO_PAD.encode(b"{}"),
+        URL_SAFE_NO_PAD.encode([0u8; 64])
+    );
+    assert_eq!(refusal(&jws), JwsError::MalformedHeader);
+}
+
+/// The refusal vocabulary is append-only and stable — logs and typed HTTP
+/// refusals key off these strings.
+#[test]
+fn refusal_reasons_are_stable_and_distinct() {
+    let all = [
+        JwsError::Malformed,
+        JwsError::MalformedHeader,
+        JwsError::ForbiddenHeaderField("jwk"),
+        JwsError::UnsupportedAlg,
+        JwsError::BadChainShape,
+        JwsError::BadCertificateEncoding,
+        JwsError::UnpinnedRoot,
+        JwsError::UnpinnedIntermediate,
+        JwsError::UnsupportedCertAlgorithm,
+        JwsError::ChainNameMismatch,
+        JwsError::BadChainSignature,
+        JwsError::MissingAppStoreOid,
+        JwsError::BadLeafKey,
+        JwsError::BadSignatureEncoding,
+        JwsError::BadSignature,
+        JwsError::MissingSignedDate,
+        JwsError::ChainNotValidAtSignedDate,
+    ];
+    let reasons: Vec<&str> = all.iter().map(JwsError::reason).collect();
+    let unique: std::collections::BTreeSet<&&str> = reasons.iter().collect();
+    assert_eq!(
+        unique.len(),
+        reasons.len(),
+        "reason strings must be distinct"
+    );
+    assert!(reasons.iter().all(|r| !r.is_empty()));
 }
