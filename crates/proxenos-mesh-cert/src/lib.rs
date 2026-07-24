@@ -102,6 +102,7 @@ use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
 
 mod envelope;
+mod subscribe_bind;
 mod voucher;
 
 pub use envelope::{
@@ -109,6 +110,10 @@ pub use envelope::{
     ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
     ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, FLEET_VIEW_ENVELOPE_TTL_SECS,
     INFERENCE_ENVELOPE_TTL_SECS, VerifiedEnvelope, mint_envelope, verify_envelope,
+};
+pub use subscribe_bind::{
+    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
+    subscribe_bind_signing_bytes,
 };
 pub use voucher::{
     RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
