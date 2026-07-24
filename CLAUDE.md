@@ -961,6 +961,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   service string `coord` published AND consumed (derived coordinator polling;
   static `[[mesh.coordinators]]` = bootstrap + manual override) — full text in
   invariants.md.
+- The hosted multi-tenant relay is entitlement-gated (byzantion/10.2, ADR 0028
+  dec 7): the standalone agora binary's `run_hosted` fork (absent
+  `[relay.entitlement]` ⇒ single-mesh, byte-identical) is an N-slot registry keyed
+  by `root_pub_hash`; admission is the SINGULAR predicate — a `tier=paid` voucher
+  for root R AND membership in R's verified snapshot, NO exempt path/no universal
+  key (the boot-seeded operator slot stays voucher-gated) — with a per-slot warming
+  window + `AtomicU64` horizon ratchet; a BYO relay is private by construction
+  (membership gates USE, existence stays discoverable); RAM-only, ZDR-green; kinds
+  STAY 51, no tag/grant/proto/migration/dep — full text in invariants.md.
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the

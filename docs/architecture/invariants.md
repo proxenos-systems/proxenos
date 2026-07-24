@@ -2488,6 +2488,64 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   override). Coord serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
+- **The hosted multi-tenant relay is the standalone agora binary's
+  entitlement-gated fork (byzantion/10.2, ADR 0028 decision 7).** Absent
+  `[relay.entitlement]` the single-mesh `run` is byte-identical to pre-10.2;
+  present, `run_hosted` generalises the one phone-signed gate into an **N-slot
+  registry keyed by `root_pub_hash = SHA-256(root_pub_sec1)`** — the SAME value a
+  verified relay-voucher names (`proxenos_mesh_cert::root_pub_hash`, the 10.1
+  voucher↔coordinator-authority join, single-sourced), so a slot's voucher and
+  its coordinator fill resolve to ONE slot. **Admission is the SINGULAR
+  predicate**: a valid `tier=paid` voucher for root R AND R's endpoint in R's own
+  verified snapshot — there is **no exempt path and no universal key** (the
+  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated). A
+  `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
+  pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
+  is the isolation fence; registry routing is a convenience). Two bounded per-slot
+  relaxations: the **warming window** (a still-empty slot provisionally admits any
+  voucher-valid connection for `warming_secs` so a seat can ride a connection to
+  (re)publish its snapshot; the membership sweep evicts squatters on fill
+  (`revocation_disconnect`), a still-empty lapsed window drops the provisional
+  admits (`warming_expired`); a boot-seeded slot is pre-filled ⇒ never warms) and
+  the **entitlement horizon** (a lock-free `AtomicU64` `fetch_max` ratchet **per
+  SLOT, not per-connection** — a live iroh connection never re-presents its token;
+  the sweep disconnects a slot's connections once `now > horizon +
+  sweep_slack_secs`, `entitlement_disconnect`). `get_or_create` is
+  **purchase-gated** — only the voucher-verified path (or the boot seed) mints a
+  slot, the coordinator only ever fills an existing one. ONE unified sweep, run on
+  every install (via a wake `Notify`) AND the periodic tick, with precedence
+  **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
+  (the boot slot never). The deny grammar is parsing-stable — `entitlement:
+  missing voucher` / `invalid voucher (<why>)` / `voucher expired` (each an
+  `entitlement_deny` event), beside `unauthorized: endpoint not in mesh
+  membership` (a `deny`) for a valid voucher whose endpoint is not a member. The
+  JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
+  four single-mesh kinds (`allow`/`deny`/`disconnect`/`revocation_disconnect`)
+  emit byte-identically and the six hosted kinds (`entitlement_deny`,
+  `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
+  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). `membership_is_empty`
+  (the warming predicate's input) reports non-empty on a poisoned lock — fail
+  closed. Everything is RAM-only; the ZDR guard stays green (no
+  `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an
+  Option on `RelaySection`, `deny_unknown_fields`; `warming_secs` default 120,
+  `sweep_slack_secs` default 86400) **requires `[coordinator]`** (startup bail —
+  slots fill ONLY via coordinator publish; an empty `issuer_pubs` also bails).
+  `issuer_pubs` pins WHATEVER issuer the operator trusts (raw 65-byte SEC1 files,
+  plural for rotation) — the property that makes a self-hosted multi-tenant relay
+  (own issuer, own entitlement service, zero Proxenos involvement) the **sovereign
+  twin of the managed tier**; its docstring carries the one footgun — pinning the
+  Proxenos issuer key donates your box to every paying Proxenos mesh (pin your
+  own). No IPC tag, grant, proto, migration, or new dep; version stays 0.21.0 (a
+  milestone, not a phase close).
+- **A BYO self-hosted relay is private by construction — privacy is the
+  membership gate, not the voucher (byzantion/10.2, as-built).** There is no
+  allow-all path: `MeshAccessControl` admits only endpoints in the phone-signed
+  `AuthorizedSet`, an empty set admits nobody, and startup refuses to bind without
+  a verifying boot snapshot (stock `iroh-relay` defaults to `AllowAll`; ours never
+  has). The voucher gates who PAYS; membership gates who gets IN — so the "wardrive
+  and use it free" worry has no surface. The honest limit, stated: a relay's
+  EXISTENCE stays discoverable (public DNS/TLS + ADR 0015's liveness-to-any-prober
+  concession) — discovery is possible, USE is not.
 - **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
   (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
   split stays the recorded org-tier trigger) surfaces the seat's OWN
