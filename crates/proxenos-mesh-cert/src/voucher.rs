@@ -396,6 +396,19 @@ pub fn assemble_voucher(
     })
 }
 
+/// The mesh-root fingerprint: `SHA-256` over the 65-byte SEC1 public key. The
+/// external root identifier — the app's root-fingerprint recipe AND the
+/// byzantion/10.2 multi-tenant relay slot key. Single-sourced here so a
+/// coordinator fetch's authority claim hashes to the SAME slot that a verified
+/// voucher's [`VerifiedVoucher::root_pub_hash`] names (the relay↔coordinator
+/// join is byte-exact by construction, never two copies of the recipe).
+pub fn root_pub_hash(pub_sec1: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(pub_sec1);
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&digest);
+    hash
+}
+
 /// The result of a successful [`verify_voucher`]: the verified payload, exposed
 /// read-only. **No public constructor** — only verification builds one (the
 /// [`crate::VerifiedEnvelope`] discipline), so holding a `VerifiedVoucher` IS
@@ -417,10 +430,7 @@ impl VerifiedVoucher {
     /// recipe (`SHA-256` over the same 65-byte SEC1 bytes); a display layer may
     /// truncate, but the slot key is the full digest.
     pub fn root_pub_hash(&self) -> [u8; 32] {
-        let digest = Sha256::digest(&self.payload.root_pub_sec1);
-        let mut hash = [0u8; 32];
-        hash.copy_from_slice(&digest);
-        hash
+        root_pub_hash(&self.payload.root_pub_sec1)
     }
 
     /// The entitled tier ([`VOUCHER_TIER_PAID`]).

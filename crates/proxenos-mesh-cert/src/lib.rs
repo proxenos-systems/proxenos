@@ -114,7 +114,7 @@ pub use voucher::{
     RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifiedVoucher,
     VoucherError, VoucherIssuerKey, assemble_voucher, decode_token, encode_token, mint_voucher,
-    verify_voucher, voucher_signing_bytes,
+    root_pub_hash, verify_voucher, voucher_signing_bytes,
 };
 
 /// The cert-format version this crate mints and validates. Trust-affecting
