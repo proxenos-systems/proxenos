@@ -880,13 +880,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   alone doesn't permit proprietary relicensing; load-bearing for the dual-license.
 - Mesh/RoT coordinator is **in-repo** (ADR 0010): base coordinator AGPL in the
   workspace; the multi-user/enterprise tier in `ee/` (commercial `LicenseRef`,
-  source-available, excluded from the default build, entitlement-gated). `ee/` exists as of
-  byzantion/2.1 as scaffolding (no crates; `COMMERCIAL-LICENSE.md` governs; CI
-  enforces the boundary both directions; the tier's own workspace manifest +
-  the `deny.toml` `LicenseRef` arrive with the first crate).
+  source-available, excluded from the default build). `ee/` is LIVE as of
+  byzantion/10.3 — first crate `proxenos-entitlementd`, the tier's own workspace +
+  committed lock + `ee/deny.toml`; CI = the boundary both directions + the positive
+  commercial-header check + the ubuntu-only `ee` job; the activation gate stays
+  Open (`future/0039` — self-gating the entitlement source is circular).
 - License boundary is a **one-way edge**: `ee/` may depend on AGPL crates, **no AGPL
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
-  AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
+  AGPL, never in `ee/`. Both `deny.toml`s accept the `LicenseRef` (live at 10.3);
+  the root gate stays green with `ee/` deleted.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
 - Mobile apps ship **AGPL-3.0-only**; for app repos the HA-CAA is a **distribution
   prerequisite** (App Store terms are (A)GPL-incompatible — VLC precedent);

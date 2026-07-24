@@ -48,6 +48,11 @@ allow = [
     # GPL/AGPL family — our own crates and any v3-compatible copyleft deps
     "GPL-3.0-only",
     "AGPL-3.0-only",
+    # The ee/ workspace's tier license (ADR 0010; byzantion/10.3). No ROOT
+    # crate carries it — ee/ is its own workspace gated by ee/deny.toml — so
+    # this run reports it as an unmatched allowance (warn-level, correct);
+    # the entry is here so the two allow-lists stay a one-line diff.
+    "LicenseRef-Proxenos-Commercial",
 ]
 confidence-threshold = 0.9
 

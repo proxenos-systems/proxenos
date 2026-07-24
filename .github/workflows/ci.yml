@@ -480,6 +480,17 @@ jobs:
           if [ -n "$commercial_outside" ]; then
             echo "::error::commercial LicenseRef headers outside ee/:"; echo "$commercial_outside"; exit 1
           fi
+          # byzantion/10.3 — the POSITIVE half, live now that ee/ holds
+          # crates: every ee/ Rust source carries the commercial SPDX header
+          # AND the PBC holder line (the AGPL sweeps' twin, other license).
+          ee_missing=$(find ee -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: LicenseRef-Proxenos-Commercial' || true)
+          if [ -n "$ee_missing" ]; then
+            echo "::error::ee/ Rust sources missing the LicenseRef-Proxenos-Commercial SPDX header:"; echo "$ee_missing"; exit 1
+          fi
+          ee_holder_missing=$(find ee -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          if [ -n "$ee_holder_missing" ]; then
+            echo "::error::ee/ Rust sources missing the Proxenos Systems PBC holder line:"; echo "$ee_holder_missing"; exit 1
+          fi
           echo "ee/ boundary holds in both directions."
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -504,6 +515,36 @@ jobs:
         run: |
           cargo install cargo-deny --locked
           cargo deny check licenses
+
+  ee:
+    # byzantion/10.3 (ADR 0010): the commercial tier's OWN workspace — not a
+    # root-workspace member, so every root job excludes it by construction
+    # and it gets its own gate: fmt, clippy, tests, and the ee/deny.toml
+    # license check (whose allow-list carries BOTH sides of the one-way edge
+    # — the LicenseRef crates over the AGPL path-dep subtree). ubuntu-only:
+    # entitlementd deploys on Linux, and the dep graph is pure Rust (no
+    # protoc/libz3 — proxenos-mesh-cert has no build.rs).
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ee
+      - name: fmt
+        run: cargo fmt --manifest-path ee/Cargo.toml --all -- --check
+      - name: clippy
+        run: cargo clippy --manifest-path ee/Cargo.toml --all-targets -- -D warnings
+      - name: test
+        run: cargo test --manifest-path ee/Cargo.toml
+      - name: cargo-deny license gate (ee/)
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny --manifest-path ee/Cargo.toml check licenses
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in

@@ -2058,12 +2058,15 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   workspace build**, and activates only against a valid entitlement JWT. The
   separate-repository + mere-aggregation structure of ADR 0009 decision point 2 is
   RETIRED; the surviving shield is the project's copyright ownership (the HA-CAA),
-  which is what makes the in-repo dual-license sound. (`ee/` exists as of
-  byzantion/2.1 as scaffolding — README + `COMMERCIAL-LICENSE.md`, no crates;
-  the CI license job enforces the boundary both directions; the tier's OWN
-  workspace manifest arrives with the first crate, cargo refusing a
-  member-less workspace; root `deny.toml` learns the `LicenseRef` when that
-  first crate lands.)
+  which is what makes the in-repo dual-license sound. (`ee/` is LIVE as of
+  byzantion/10.3: the first crate is `ee/crates/proxenos-entitlementd` — the
+  entitlement service core — under the tier's OWN workspace manifest +
+  committed lock (`ee/Cargo.toml`, the quarantine idiom) and its own
+  `ee/deny.toml`; the root `deny.toml` carries the mirroring `LicenseRef`
+  allow entry. The activation clause above is the tier POSTURE, not yet
+  machinery: gating entitlementd on itself is circular, so the
+  activation-gate half of `future/0039` stays Open until the second `ee/`
+  crate — the first customer-deployed feature.)
 
 - **The license boundary is a one-way dependency edge.** `ee/` MAY depend on AGPL
   crates; **no AGPL crate (no `crates/*`, no app member) may depend on `ee/`**. The
@@ -2075,12 +2078,20 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   openness the zero-knowledge claim depends on may be placed in the commercial tier
   (ADR 0010, decision point 3). Product-tiering happens only ABOVE that floor.
 
-- **When `ee/` is first created, the gates extend to the boundary (forward item,
-  the coordinator phase).** `deny.toml` must accept the commercial `LicenseRef` for
-  `ee/` paths while the AGPL tree keeps requiring the `AGPL-3.0-only` SPDX header;
-  the dependency-license gate (`cargo deny check licenses`) must stay green for both
-  trees; and the one-way dependency edge above must be enforced. Until `ee/` exists,
-  no `deny.toml`/SPDX change is made — this is captured in prose now.
+- **The gates extend to the boundary (LIVE as of byzantion/10.3).** Both
+  `deny.toml`s accept the commercial `LicenseRef` — `ee/deny.toml` is the gate
+  that evaluates the tier's graph (the `LicenseRef` crates over the AGPL
+  path-dep subtree, both sides allowed), the root file carries the mirroring
+  entry (unmatched there by construction, warn-level) — while the AGPL tree
+  keeps requiring the `AGPL-3.0-only` SPDX header. The CI `license` job
+  enforces the header boundary BOTH directions plus the POSITIVE half (every
+  `ee/**.rs` carries the commercial SPDX header AND the PBC holder line); the
+  hosted `ee` job runs the tier's own gate (fmt / clippy `-D warnings` / test
+  / `cargo deny`, ubuntu-only, via `--manifest-path ee/Cargo.toml`). The
+  one-way edge is a BUILD fact, not a review rule: the root workspace never
+  enumerates `ee/` (not a member), and the root gate is green with `ee/`
+  deleted (proven at 10.3; re-proven as the 10.6 capstone arm
+  `ee_absent_builds_green`).
 
 - **Dependencies must be AGPL-outbound-compatible.** Every dependency must be
   redistributable under an AGPL-3.0-only outbound (permissive, or GPL/AGPL-

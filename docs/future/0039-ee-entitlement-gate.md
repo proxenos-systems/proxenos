@@ -14,7 +14,10 @@
 > `LicenseRef` + the CI license-job split) discharges at byzantion/10.3 with
 > the first `ee/` crate; the ACTIVATION-GATE half stays open deliberately —
 > self-gating the entitlement source is circular — re-entry: the SECOND `ee/`
-> crate (the first customer-deployed `ee/` feature).
+> crate (the first customer-deployed `ee/` feature). The boundary half is
+> DISCHARGED as of byzantion/10.3 (`proxenos-entitlementd` landed: both
+> `deny.toml`s carry the `LicenseRef`, the CI `ee` job + the positive
+> commercial-header check are live); only the activation half remains.
 > **Note:** Deferred — demand-triggered, stub (no speculative build). Low —
 > deferred feature (`ee/` activation mechanics).
 > **Date:** 2026-07-03
