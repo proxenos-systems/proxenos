@@ -46,7 +46,11 @@ pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
+pub mod events;
+#[cfg(feature = "mesh")]
 pub mod relay;
+#[cfg(feature = "mesh")]
+pub mod slots;
 #[cfg(feature = "mesh")]
 pub mod store;
 
@@ -62,6 +66,7 @@ mod run_loop {
     use std::sync::{Arc, RwLock};
     use std::time::Duration;
 
+    use proxenos_ipc::MembershipView;
     use proxenos_mesh::COORD_ALPN;
     use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
     use proxenos_types::hex;
@@ -69,6 +74,8 @@ mod run_loop {
 
     use crate::access::MeshAccessControl;
     use crate::config::Config;
+    use crate::events::EventLog;
+    use crate::slots::SlotRegistry;
     use crate::store::{AgoraState, IngestSource, InstallOutcome};
 
     /// Bring agora up from a parsed config and serve until ctrl-c.
@@ -90,6 +97,22 @@ mod run_loop {
         }
         let root_pub = std::fs::read(&config.root_pub)
             .map_err(|e| anyhow::anyhow!("read root_pub {}: {e}", config.root_pub.display()))?;
+
+        // Hosted multi-tenant mode (byzantion/10.2, ADR 0028) — a guarded fork.
+        // The single-mesh path below is byte-identical to pre-10.2.
+        if config
+            .relay
+            .as_ref()
+            .is_some_and(|r| r.entitlement.is_some())
+        {
+            if config.coordinator.is_none() {
+                anyhow::bail!(
+                    "[relay.entitlement] requires [coordinator]: slots are filled ONLY via \
+                     coordinator publish — a gate with no fill channel strands every slot empty"
+                );
+            }
+            return run_hosted(config, policy, root_pub).await;
+        }
 
         // The ONE shared set both halves gate on, fed only by the ONE
         // install gate in `state`.
@@ -256,6 +279,187 @@ mod run_loop {
         if let Some(server) = server.take() {
             server.shutdown().await?;
         }
+        Ok(())
+    }
+
+    /// The hosted multi-tenant run path (byzantion/10.2, ADR 0028): an N-slot
+    /// gate keyed by `root_pub_hash`. The operator's own mesh is a boot-seeded
+    /// slot (membership bootstrap — still voucher-gated, no exempt path);
+    /// paying meshes create slots on a verified voucher. Startup is the SAME
+    /// hard gate (a verifying boot snapshot required before anything binds);
+    /// the loop sweeps the registry on every install AND the periodic tick, and
+    /// prunes dead slots on the tick. `[relay]` and `[coordinator]` are both
+    /// guaranteed present by the caller.
+    async fn run_hosted(
+        config: Config,
+        policy: VerifierPolicy,
+        root_pub: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let relay_section = config.relay.as_ref().expect("hosted mode requires [relay]");
+        let ent = relay_section
+            .entitlement
+            .as_ref()
+            .expect("guarded: entitlement is Some");
+        let coord_section = config
+            .coordinator
+            .as_ref()
+            .expect("guarded: coordinator is Some");
+
+        // Pin the issuer public keys (raw SEC1 bytes, loaded like root_pub).
+        let mut issuers: Vec<Vec<u8>> = Vec::with_capacity(ent.issuer_pubs.len());
+        for path in &ent.issuer_pubs {
+            issuers.push(
+                std::fs::read(path)
+                    .map_err(|e| anyhow::anyhow!("read issuer_pub {}: {e}", path.display()))?,
+            );
+        }
+        if issuers.is_empty() {
+            anyhow::bail!("[relay.entitlement] issuer_pubs is empty: no voucher could ever verify");
+        }
+
+        // ONE operational event sink shared by the gate and the registry.
+        let events = Arc::new(EventLog::new(config.events_jsonl.clone()));
+        let registry = Arc::new(SlotRegistry::new(
+            policy,
+            ent.warming_secs,
+            ent.sweep_slack_secs,
+            events.clone(),
+        ));
+
+        // Boot intake: the operator's boot-seeded slot — pre-created + pre-filled
+        // (never warms). The SAME hard startup gate as single-mesh: verify AND
+        // install, or refuse to start.
+        let boot_bytes = std::fs::read(&config.boot_snapshot).map_err(|e| {
+            anyhow::anyhow!("read boot snapshot {}: {e}", config.boot_snapshot.display())
+        })?;
+        match registry.seed_boot_slot(&root_pub, &boot_bytes, crate::boot::now_unix()) {
+            InstallOutcome::Installed { epoch, members, .. } => {
+                if members == 0 {
+                    tracing::warn!(
+                        boot_snapshot = %config.boot_snapshot.display(),
+                        "boot snapshot yields ZERO authorized endpoints — the operator slot admits nobody"
+                    );
+                }
+                tracing::info!(members, epoch, policy = ?policy, "boot-seeded slot loaded (hosted)");
+            }
+            InstallOutcome::Invalid { reason } => anyhow::bail!(
+                "boot snapshot {} failed verification: {reason}",
+                config.boot_snapshot.display()
+            ),
+            other => anyhow::bail!(
+                "boot snapshot {} did not install cleanly: {other:?}",
+                config.boot_snapshot.display()
+            ),
+        }
+
+        // The relay half — the hosted entitlement gate (voucher + membership).
+        let gate = Arc::new(MeshAccessControl::with_entitlement(
+            events.clone(),
+            registry.clone(),
+            issuers,
+            ent.warming_secs,
+        ));
+        let mut server = crate::relay::spawn(relay_section, gate.clone()).await?;
+        tracing::info!(
+            http = ?server.http_addr(),
+            https = ?server.https_addr(),
+            "agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept"
+        );
+        let relay_service = server
+            .relay_service()
+            .expect("relay service was configured")
+            .clone();
+
+        // The coordinator half — admission over the registry view (any slot ∪
+        // warming), served via the slot-resolving router.
+        let shutdown = CancellationToken::new();
+        let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
+        let endpoint_id = key.endpoint_id();
+        let view: Arc<dyn MembershipView> = registry.clone();
+        let transport = Arc::new(
+            proxenos_mesh::endpoint::bind_endpoint_view(
+                &key,
+                vec![COORD_ALPN.to_vec()],
+                &coord_section.relay_urls,
+                view,
+                false,
+                coord_section.lan_discovery.unwrap_or(true),
+            )
+            .await?,
+        );
+        tracing::info!(
+            endpoint_id = %hex(&endpoint_id),
+            policy = ?policy,
+            "agora coordinator up (hosted; slot-resolving router)"
+        );
+        let coord_task = tokio::spawn(crate::coord::serve_hosted(
+            registry.clone(),
+            transport,
+            shutdown.child_token(),
+        ));
+
+        // Sweep drivers: the registry wake (every install → sweep-on-fill +
+        // per-slot revocation) and the periodic tick (sweep + prune).
+        let wake = registry.wake_handle();
+        let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
+        let mut tick = tokio::time::interval(sweep_interval);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+
+        loop {
+            #[cfg(unix)]
+            let hup = hangup.recv();
+            #[cfg(not(unix))]
+            let hup = std::future::pending::<Option<()>>();
+            tokio::select! {
+                biased;
+                _ = tokio::signal::ctrl_c() => break,
+                res = server.join() => {
+                    tracing::error!(?res, "relay server task ended");
+                    break;
+                }
+                _ = hup => {
+                    // Re-read the boot file into the boot-seeded slot ONLY;
+                    // voucher-created slots persist (SIGHUP-preserved). A
+                    // byte-identical re-read is the idempotent AlreadyCurrent arm.
+                    match std::fs::read(&config.boot_snapshot) {
+                        Ok(bytes) => {
+                            if let InstallOutcome::AlreadyCurrent { epoch } =
+                                registry.seed_boot_slot(&root_pub, &bytes, crate::boot::now_unix())
+                            {
+                                tracing::info!(epoch, "SIGHUP: boot snapshot already current");
+                            }
+                        }
+                        Err(e) => tracing::warn!(
+                            error = %e,
+                            "boot snapshot re-read failed; keeping installed state"
+                        ),
+                    }
+                }
+                _ = wake.notified() => {
+                    let swept = registry.sweep(relay_service.clients(), crate::boot::now_unix());
+                    if swept.iter().any(|s| s.found) {
+                        tracing::info!(count = swept.len(), "install sweep disconnected connection(s)");
+                    }
+                }
+                _ = tick.tick() => {
+                    let now = crate::boot::now_unix();
+                    let swept = registry.sweep(relay_service.clients(), now);
+                    if swept.iter().any(|s| s.found) {
+                        tracing::info!(count = swept.len(), "periodic re-sweep disconnected connection(s)");
+                    }
+                    let pruned = registry.prune(now);
+                    if !pruned.is_empty() {
+                        tracing::debug!(count = pruned.len(), "pruned idle slots");
+                    }
+                }
+            }
+        }
+
+        shutdown.cancel();
+        let _ = coord_task.await;
+        server.shutdown().await?;
         Ok(())
     }
 }

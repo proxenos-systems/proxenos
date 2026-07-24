@@ -991,3 +991,213 @@ async fn install_gate_parity_across_personas() {
     token.cancel();
     run.await.unwrap();
 }
+
+/// The hosted multi-tenant coordinator (byzantion/10.2): TWO phone-rooted meshes
+/// over ONE agora, each filling its OWN isolated slot via `serve_hosted`'s
+/// fetch-first routing, and the cross-slot / publish-before-fetch refusals. The
+/// relay-side token→voucher→slot admission is unit-tested in `access.rs`; here a
+/// slot is created by `get_or_create` (the exact call `on_connect` makes on a
+/// verified voucher) and filled over a REAL coord connection.
+mod hosted_multitenant {
+    use super::*;
+    use proxenos_agora::coord::serve_hosted;
+    use proxenos_agora::events::EventLog;
+    use proxenos_agora::slots::SlotRegistry;
+    use proxenos_ipc::MembershipView;
+
+    fn now_unix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// A served HOSTED agora over loopback: the slot registry + a
+    /// `bind_endpoint_view` coordinator endpoint + the `serve_hosted` task.
+    struct HostedAgora {
+        registry: Arc<SlotRegistry>,
+        id: [u8; 32],
+        hints: Vec<std::net::SocketAddr>,
+        token: CancellationToken,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl HostedAgora {
+        async fn start(dir: &Path) -> Self {
+            let key_path = dir.join("transport.key");
+            std::fs::write(&key_path, "aa".repeat(32)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+            #[cfg(windows)]
+            proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
+            let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+            let id = key.endpoint_id();
+            let events = Arc::new(EventLog::new(None));
+            let registry = Arc::new(SlotRegistry::new(
+                VerifierPolicy::AllowDevSoftware,
+                120,
+                86_400,
+                events,
+            ));
+            let view: Arc<dyn MembershipView> = registry.clone();
+            let transport = Arc::new(
+                proxenos_mesh::endpoint::bind_endpoint_view(
+                    &key,
+                    vec![COORD_ALPN.to_vec()],
+                    &[],
+                    view,
+                    true,
+                    false,
+                )
+                .await
+                .unwrap(),
+            );
+            let hints = transport.bound_sockets();
+            let token = CancellationToken::new();
+            let task = tokio::spawn(serve_hosted(
+                registry.clone(),
+                transport,
+                token.child_token(),
+            ));
+            Self {
+                registry,
+                id,
+                hints,
+                token,
+                task,
+            }
+        }
+
+        async fn stop(self) {
+            self.token.cancel();
+            let _ = self.task.await;
+        }
+    }
+
+    /// Dial the hosted coordinator as a member (its own hook admits agora's id).
+    async fn dial(
+        seed: u8,
+        member_set: AuthorizedSet,
+        agora: &HostedAgora,
+    ) -> (Arc<IrohTransport>, Arc<dyn MeshConn>) {
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                secret(seed),
+                vec![COORD_ALPN.to_vec()],
+                AdmissionHook::new(Arc::new(RwLock::new(member_set))),
+            )
+            .await
+            .unwrap(),
+        );
+        let conn: Arc<dyn MeshConn> = Arc::from(
+            transport
+                .dial(agora.id, &agora.hints, COORD_ALPN)
+                .await
+                .unwrap(),
+        );
+        (transport, conn)
+    }
+
+    #[tokio::test]
+    async fn two_meshes_fill_isolated_slots_and_cross_slot_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let member_a = *secret(0xa1).public().as_bytes();
+        let member_b = *secret(0xb1).public().as_bytes();
+        let now = now_unix();
+
+        // The relay voucher path creates + warms each slot (get_or_create is the
+        // exact call MeshAccessControl::on_connect makes on a verified voucher).
+        agora
+            .registry
+            .get_or_create(&root_a.root_public_sec1(), now);
+        agora
+            .registry
+            .get_or_create(&root_b.root_public_sec1(), now);
+
+        // Each mesh's snapshot includes agora (the coordinator is an ordinary
+        // member — symmetric admission means a member's own hook admits it).
+        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
+        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+        let auth_a = root_a.root_public_sec1();
+        let auth_b = root_b.root_public_sec1();
+
+        // Member A dials (slot A is warming ⇒ admitted).
+        let (_ta, conn_a) = dial(0xa1, set_from(&snap_a, &auth_a), &agora).await;
+
+        // On the UNBOUND session (phase 1): publish-before-fetch is refused, and
+        // a fetch for an authority with no slot is refused (the resolver returns
+        // None — never served, never guessed).
+        assert!(
+            matches!(
+                request(&conn_a, publish(&snap_a)).await.body,
+                Some(coord_response::Body::PublishRefused(_))
+            ),
+            "publish before fetch must be refused"
+        );
+        let root_c = MeshRoot::generate();
+        assert!(
+            matches!(
+                request(&conn_a, fetch(&root_c.root_public_sec1(), 0))
+                    .await
+                    .body,
+                Some(coord_response::Body::FetchRefused(_))
+            ),
+            "an unknown authority must be refused, never served"
+        );
+        // Fetch binds slot A. The seat holds its epoch-1 ceremony snapshot and
+        // the fresh slot is at epoch 0, so the server asks to be re-fed
+        // (send-me-yours); the publish then fills it.
+        assert!(matches!(
+            request(&conn_a, fetch(&auth_a, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn_a, publish(&snap_a)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+
+        // Member B fills slot B (slot B still warming when B dials).
+        let (_tb, conn_b) = dial(0xb1, set_from(&snap_b, &auth_b), &agora).await;
+        assert!(matches!(
+            request(&conn_b, fetch(&auth_b, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn_b, publish(&snap_b)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+
+        // Isolation: each slot holds ONLY its own mesh's membership.
+        let slot_a = agora.registry.resolve_by_authority(&auth_a).unwrap();
+        let slot_b = agora.registry.resolve_by_authority(&auth_b).unwrap();
+        assert!(slot_a.is_member(&member_a) && !slot_a.is_member(&member_b));
+        assert!(slot_b.is_member(&member_b) && !slot_b.is_member(&member_a));
+
+        // Cross-slot publish is refused structurally: conn_a is bound to slot A;
+        // publishing B's (root-B-signed) snapshot fails A's verify-on-ingest.
+        assert!(
+            matches!(
+                request(&conn_a, publish(&snap_b)).await.body,
+                Some(coord_response::Body::PublishRefused(_))
+            ),
+            "a root-B snapshot must never install into slot A"
+        );
+        // A fetch for a DIFFERENT authority on a bound session is refused
+        // (a session serves exactly one authority — cross-slot fetch scoping).
+        assert!(matches!(
+            request(&conn_a, fetch(&auth_b, 0)).await.body,
+            Some(coord_response::Body::FetchRefused(_))
+        ));
+
+        agora.stop().await;
+    }
+}

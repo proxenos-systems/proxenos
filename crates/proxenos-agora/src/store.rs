@@ -166,6 +166,16 @@ impl AgoraState {
         self.coord.is_member(id)
     }
 
+    /// Whether the installed membership set is empty — the input to a hosted
+    /// slot's warming predicate (byzantion/10.2). A poisoned lock reports
+    /// NON-empty so a corrupt slot never enters the relaxed warming admission
+    /// (fail closed, matching [`is_member`](Self::is_member)). Note emptiness
+    /// is NOT `epoch == 0`: a Production-policy install over a software-custody
+    /// snapshot yields `epoch > 0` with an empty set.
+    pub fn membership_is_empty(&self) -> bool {
+        self.shared.read().map(|s| s.is_empty()).unwrap_or(false)
+    }
+
     /// Subscribe to install pushes (the coordinator half's notify feed).
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.coord.subscribe()

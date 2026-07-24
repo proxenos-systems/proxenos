@@ -35,10 +35,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport};
-use proxenos_mesh::coord_server::{self, CoordInstallSink};
+use proxenos_mesh::coord_server::{self, CoordInstallSink, CoordSlotResolver, ResolvedSlot};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::slots::SlotRegistry;
 use crate::store::AgoraState;
 
 /// Serve the coordination protocol on an already-bound endpoint until
@@ -94,4 +95,74 @@ pub async fn serve(
         while tasks.join_next().await.is_some() {}
     }
     tracing::debug!(target: "agora", "coord serving stopped");
+}
+
+/// The HOSTED (multi-slot) accept loop (byzantion/10.2) — mirrors [`serve`] but
+/// resolves each connection's slot on its first fetch, via the slot registry
+/// ([`coord_server::serve_conn_routed`]). Used only in `[relay.entitlement]`
+/// mode; the single-mesh persona (seats, non-hosted agora) stays on [`serve`].
+pub async fn serve_hosted(
+    registry: Arc<SlotRegistry>,
+    transport: Arc<IrohTransport>,
+    shutdown: CancellationToken,
+) {
+    let resolver: Arc<dyn CoordSlotResolver> = Arc::new(RegistryResolver { registry });
+    let mut tasks: JoinSet<()> = JoinSet::new();
+    loop {
+        while let Some(res) = tasks.try_join_next() {
+            if let Err(e) = res
+                && e.is_panic()
+            {
+                tracing::warn!(target: "agora", error = %e, "coord task panicked");
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            res = transport.accept() => match res {
+                Ok(conn) => {
+                    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                    tasks.spawn(coord_server::serve_conn_routed(
+                        resolver.clone(),
+                        conn,
+                        shutdown.child_token(),
+                    ));
+                }
+                Err(_) => break,
+            },
+        }
+    }
+    let drained = tokio::time::timeout(Duration::from_secs(5), async {
+        while tasks.join_next().await.is_some() {}
+    })
+    .await;
+    if drained.is_err() {
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+    }
+    tracing::debug!(target: "agora", "coord serving stopped (hosted)");
+}
+
+/// Bridges the [`SlotRegistry`] to the shared coord router: resolve a fetch
+/// authority claim to its slot (NEVER creating one — creation is the
+/// voucher-verified relay path's), exposing the slot's serving state, its
+/// install sink, and a member-or-warming session admission recheck.
+struct RegistryResolver {
+    registry: Arc<SlotRegistry>,
+}
+
+impl CoordSlotResolver for RegistryResolver {
+    fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot> {
+        let slot = self.registry.resolve_by_authority(authority_claim)?;
+        let warming_secs = self.registry.warming_secs();
+        let admits_slot = slot.clone();
+        Some(ResolvedSlot {
+            state: slot.coord_state(),
+            sink: slot.clone(), // MeshSlot: CoordInstallSink
+            admits: Arc::new(move |peer: &[u8; 32]| {
+                admits_slot.is_member(peer)
+                    || admits_slot.is_warming(crate::boot::now_unix(), warming_secs)
+            }),
+        })
+    }
 }
