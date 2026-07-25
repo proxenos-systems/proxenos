@@ -167,7 +167,10 @@ pub enum BindOutcome {
         /// The new row.
         id: i64,
     },
-    /// Same mesh, newer artifact: period advanced.
+    /// Same mesh, newer artifact. The period advances only if the artifact
+    /// carries a later one (byzantion/10.4a) — a newer non-advancing event
+    /// still lands here, having refreshed plan/environment and the event
+    /// stamp while leaving the period and the rebind counter alone.
     Updated {
         /// The row updated.
         id: i64,
@@ -338,8 +341,12 @@ impl SqliteSubscriptionRepo {
     /// 1. **No row for this transaction** ⇒ insert an active row.
     /// 2. **A row exists for the SAME root** ⇒ a renewal or a re-submission of
     ///    the same purchase; advance the period. Not a rebind, so the counter
-    ///    does not move — and a period advance RESETS it, which is what makes
-    ///    "≈3 per period" mean per period without a fourth bookkeeping column.
+    ///    does not move — and a period ADVANCE, and only an advance, RESETS it,
+    ///    which is what makes "≈3 per period" mean per period without a fourth
+    ///    bookkeeping column. An event that is newer but does not advance the
+    ///    period leaves both the period and the counter where they are
+    ///    (byzantion/10.4a): otherwise every renewal-status flip refills the
+    ///    rebind budget, and a shorter period walks the expiry backwards.
     /// 3. **A row exists for a DIFFERENT root** ⇒ a REBIND. One Apple
     ///    transaction must entitle at most one mesh, so the prior row is
     ///    deactivated in the same transaction, its `rail_subscription_id` moved
@@ -370,7 +377,7 @@ impl SqliteSubscriptionRepo {
         let mut tx = self.pool.begin().await.map_err(StoreError::from)?;
 
         let existing = sqlx::query(
-            "SELECT id, root_pub_hash, rebind_count, last_event_signed_date \
+            "SELECT id, root_pub_hash, rebind_count, last_event_signed_date, current_period_end \
              FROM subscriptions WHERE rail = 'app_store' AND rail_subscription_id = ?",
         )
         .bind(rail_subscription_id)
@@ -408,6 +415,9 @@ impl SqliteSubscriptionRepo {
                 let prior_signed: Option<i64> = row
                     .try_get("last_event_signed_date")
                     .map_err(StoreError::from)?;
+                let prior_period: Option<i64> = row
+                    .try_get("current_period_end")
+                    .map_err(StoreError::from)?;
 
                 if prior_root == root_pub_hash {
                     // Same mesh: a renewal or a replayed purchase. Stale
@@ -415,16 +425,36 @@ impl SqliteSubscriptionRepo {
                     if prior_signed.is_some_and(|prior| signed_date_ms <= prior) {
                         BindOutcome::Unchanged { id: prior_id }
                     } else {
+                        // byzantion/10.4a: `signed_date_ms` orders EVENTS, but
+                        // only a period ADVANCE may move the period or reset
+                        // the rebind budget. A newer artifact that does not
+                        // advance the period — a renewal-status flip, a
+                        // downgrade, a re-presented purchase — otherwise
+                        // bought three more rebinds and could walk
+                        // `current_period_end` backwards, which is the whole
+                        // thing MAX_REBINDS_PER_PERIOD exists to bound.
+                        let advances = match (current_period_end, prior_period) {
+                            (Some(new), Some(prior)) => new > prior,
+                            (Some(_), None) => true,
+                            (None, _) => false,
+                        };
+                        let period = if advances {
+                            current_period_end
+                        } else {
+                            prior_period
+                        };
+                        let rebind_count = if advances { 0 } else { prior_rebinds };
                         sqlx::query(
                             "UPDATE subscriptions SET status = 'active', \
                              current_period_end = ?, plan = ?, environment = ?, \
-                             last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
+                             last_event_signed_date = ?, rebind_count = ?, updated_at = ? \
                              WHERE id = ?",
                         )
-                        .bind(current_period_end)
+                        .bind(period)
                         .bind(plan)
                         .bind(environment)
                         .bind(signed_date_ms)
+                        .bind(rebind_count)
                         .bind(now_unix)
                         .bind(prior_id)
                         .execute(&mut *tx)

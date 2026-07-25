@@ -35,7 +35,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -287,10 +287,17 @@ pub(crate) fn now_unix() -> u64 {
 async fn voucher(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<VoucherRequest>,
 ) -> Response {
     let now = now_unix();
-    if !state.rate.admit(peer.ip(), now) {
+    // Attribute to the real client, not the socket peer: the documented
+    // deployment puts a reverse proxy in front, where every seat's fetch
+    // arrives from the proxy's address and a peer-keyed bucket would collapse
+    // the whole fleet into one allowance. The sibling routes have always used
+    // this helper; the voucher route is the one that did not.
+    let ip = client_ip(&state, peer, &headers);
+    if !state.rate.admit(ip, now) {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     }
 

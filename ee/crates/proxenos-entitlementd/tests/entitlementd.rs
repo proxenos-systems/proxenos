@@ -49,6 +49,10 @@ struct Harness {
 }
 
 async fn harness(rate: RateLimitConfig) -> Harness {
+    harness_with(rate, false).await
+}
+
+async fn harness_with(rate: RateLimitConfig, trust_forwarded_for: bool) -> Harness {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let pool = open(&dir.path().join("test.db")).await.expect("open store");
     let repo = SqliteSubscriptionRepo::new(pool);
@@ -58,7 +62,10 @@ async fn harness(rate: RateLimitConfig) -> Harness {
         use proxenos_entitlementd::signer::VoucherSigner as _;
         signer.issuer_pub_sec1()
     };
-    let router = router(AppState::new(repo.clone(), Arc::new(signer), rate));
+    let router = router(
+        AppState::new(repo.clone(), Arc::new(signer), rate)
+            .trusting_forwarded_for(trust_forwarded_for),
+    );
     Harness {
         _dir: dir,
         router,
@@ -96,6 +103,31 @@ fn voucher_request(root_hex: &str, peer: SocketAddr) -> Request<Body> {
         .extension(ConnectInfo(peer))
         .body(Body::from(format!(r#"{{"root_pub_sec1":"{root_hex}"}}"#)))
         .expect("request")
+}
+
+/// A voucher request arriving through a proxy, carrying `X-Forwarded-For`.
+fn voucher_request_forwarded(
+    root_hex: &str,
+    peer: SocketAddr,
+    forwarded_for: &str,
+) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/voucher")
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", forwarded_for)
+        .extension(ConnectInfo(peer))
+        .body(Body::from(format!(r#"{{"root_pub_sec1":"{root_hex}"}}"#)))
+        .expect("request")
+}
+
+async fn post_request(router: &Router, request: Request<Body>) -> StatusCode {
+    router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("oneshot")
+        .status()
 }
 
 const PEER: ([u8; 4], u16) = ([127, 0, 0, 1], 40000);
@@ -363,6 +395,102 @@ async fn rate_limit_trips_per_source() {
         .await
         .expect("oneshot");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// byzantion/10.4a: behind the documented reverse proxy every seat's fetch
+/// arrives from the SAME socket peer, so a peer-keyed bucket would collapse
+/// the whole fleet into one allowance. With `--trust-forwarded-for` the
+/// voucher route keys on the forwarded client — and on the RIGHTMOST entry,
+/// which is the only one the trusted hop wrote.
+#[tokio::test]
+async fn voucher_rate_limit_keys_on_the_forwarded_client() {
+    let h = harness_with(
+        RateLimitConfig {
+            max_per_window: 2,
+            window_secs: 3600,
+        },
+        true,
+    )
+    .await;
+    let root_hex = encode_hex(&fresh_root());
+    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999));
+
+    // Seat A, behind one more hop: the leftmost entry is client-supplied and
+    // must not be read.
+    for i in 0..2 {
+        let status = post_request(
+            &h.router,
+            voucher_request_forwarded(&root_hex, proxy, "198.51.100.9, 203.0.113.5"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "seat A request {i}");
+    }
+    let status = post_request(
+        &h.router,
+        voucher_request_forwarded(&root_hex, proxy, "198.51.100.9, 203.0.113.5"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "seat A should exhaust its own bucket"
+    );
+
+    // Seat B — same proxy peer, different forwarded client. Before the fix
+    // this 429'd on seat A's exhausted peer bucket.
+    let status = post_request(
+        &h.router,
+        voucher_request_forwarded(&root_hex, proxy, "203.0.113.6"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "seat B must have its own bucket"
+    );
+
+    // Same rightmost entry as seat A, reached without the extra hop: it is
+    // the SAME bucket, so it is still exhausted. This is what pins
+    // "rightmost", not merely "some entry".
+    let status = post_request(
+        &h.router,
+        voucher_request_forwarded(&root_hex, proxy, "203.0.113.5"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "rightmost is the key"
+    );
+}
+
+/// The other half: with the flag OFF, `X-Forwarded-For` is attacker-supplied
+/// and must not let a single source mint itself unlimited buckets.
+#[tokio::test]
+async fn voucher_rate_limit_ignores_untrusted_forwarded_for() {
+    let h = harness(RateLimitConfig {
+        max_per_window: 2,
+        window_secs: 3600,
+    })
+    .await;
+    let root_hex = encode_hex(&fresh_root());
+    let peer = SocketAddr::from(([10, 0, 0, 1], 9999));
+
+    for i in 0..2 {
+        let status = post_request(
+            &h.router,
+            voucher_request_forwarded(&root_hex, peer, &format!("203.0.113.{i}")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "admitted request {i}");
+    }
+    // A fresh spoofed header must not buy a fresh allowance.
+    let status = post_request(
+        &h.router,
+        voucher_request_forwarded(&root_hex, peer, "203.0.113.200"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 // =============================================================================
@@ -1041,6 +1169,75 @@ async fn rebinding_is_rate_bounded() {
             .is_empty(),
         "a refused rebind must write nothing"
     );
+}
+
+/// byzantion/10.4a: `signedDate` orders EVENTS, but only a period ADVANCE may
+/// move `current_period_end` or refill the rebind budget. Table over the three
+/// relations a newer artifact's period can hold to the stored one — the two
+/// non-advancing arms are the repair: without it, every renewal-status flip
+/// bought three more rebinds, and a shorter period walked the expiry backwards.
+#[tokio::test]
+async fn only_a_period_advance_moves_the_period_or_resets_the_rebind_count() {
+    const MONTH_MS: i64 = 30 * 24 * 3600 * 1000;
+    // (label, the re-presented period, whether it advances)
+    let cases = [
+        ("longer", EXPIRES_MS + MONTH_MS, true),
+        ("equal", EXPIRES_MS, false),
+        ("shorter", EXPIRES_MS - MONTH_MS, false),
+    ];
+
+    for (label, new_expires, advances) in cases {
+        let h = rail_harness().await;
+        let txn = "2000000000000200";
+        let jws = transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS);
+
+        // Bind, then rebind, so the counter is non-zero and observable.
+        let (status, _) = post_subscribe(&h.router, &mesh_root(0x70), &jws).await;
+        assert_eq!(status, StatusCode::OK, "{label}: first bind");
+        let holder = mesh_root(0x71);
+        let (status, body) = post_subscribe(&h.router, &holder, &jws).await;
+        assert_eq!(status, StatusCode::OK, "{label}: rebind: {body}");
+        assert_eq!(body["outcome"], "rebound", "{label}");
+
+        let hash = encode_hex(&root_pub_hash(&holder.verifying_key().to_sec1_bytes()));
+        let before = h.repo.rows_for_root(&hash).await.expect("rows");
+        assert_eq!(before[0].rebind_count, 1, "{label}: precondition");
+
+        // A strictly NEWER artifact carrying `new_expires`.
+        let newer = transaction_jws(txn, EVENT_SIGNED_MS, new_expires);
+        let (status, body) = post_subscribe(&h.router, &holder, &newer).await;
+        assert_eq!(status, StatusCode::OK, "{label}: re-present: {body}");
+
+        let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+        assert_eq!(rows.len(), 1, "{label}");
+        if advances {
+            assert_eq!(
+                rows[0].current_period_end,
+                Some(new_expires / 1000),
+                "{label}: an advance moves the period"
+            );
+            assert_eq!(
+                rows[0].rebind_count, 0,
+                "{label}: an advance refills the budget"
+            );
+        } else {
+            assert_eq!(
+                rows[0].current_period_end,
+                Some(EXPIRES_MS / 1000),
+                "{label}: the period must not move"
+            );
+            assert_eq!(
+                rows[0].rebind_count, 1,
+                "{label}: the budget must not refill without an advance"
+            );
+        }
+        // Either way the event stamp advances — ordering is still recorded.
+        assert_eq!(
+            rows[0].last_event_signed_date,
+            Some(EVENT_SIGNED_MS),
+            "{label}: the newer artifact is stamped"
+        );
+    }
 }
 
 /// The rail's own refusals: policy mismatches and a revoked transaction.
