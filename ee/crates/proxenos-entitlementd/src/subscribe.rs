@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::model::TransactionPayload;
-use crate::routes::{AppState, client_ip, refusal};
+use crate::routes::{AppState, client_ip, refusal, refusal_retry_after};
 use crate::store::{BindError, BindOutcome};
 
 /// How long an issued nonce stays usable. Long enough for a StoreKit purchase
@@ -132,7 +132,11 @@ pub async fn subscribe_nonce(
     let now = crate::routes::now_unix();
     let ip = client_ip(&state, peer, &headers);
     if !state.subscribe_rate.admit(ip, now) {
-        return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+        return refusal_retry_after(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            state.subscribe_rate.retry_after_secs(now),
+        );
     }
     let nonce = state.nonces.issue(now);
     (
@@ -177,7 +181,11 @@ pub async fn subscribe(
     let now = crate::routes::now_unix();
     let ip = client_ip(&state, peer, &headers);
     if !state.subscribe_rate.admit(ip, now) {
-        return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+        return refusal_retry_after(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            state.subscribe_rate.retry_after_secs(now),
+        );
     }
 
     // The route is only mounted when configured, so this is unreachable in

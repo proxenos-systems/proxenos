@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::fold::NotificationEvent;
 use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::model::{NotificationPayload, TransactionPayload};
-use crate::routes::{AppState, client_ip, refusal};
+use crate::routes::{AppState, client_ip, refusal, refusal_retry_after};
 
 /// The largest notification body accepted. Apple's V2 payloads run a few
 /// kilobytes; this is roomy enough for growth and small enough that a flood of
@@ -87,7 +87,11 @@ pub async fn appstore_notification(
     let now = crate::routes::now_unix();
     let ip = client_ip(&state, peer, &headers);
     if !state.notification_rate.admit(ip, now) {
-        return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+        return refusal_retry_after(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            state.notification_rate.retry_after_secs(now),
+        );
     }
 
     // The route is only mounted when the rail is configured.

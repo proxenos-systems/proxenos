@@ -464,6 +464,48 @@ async fn voucher_rate_limit_keys_on_the_forwarded_client() {
     );
 }
 
+/// byzantion/10.4a: a refusal advertises a bounded `Retry-After`, so a seat
+/// backs off on the service's arithmetic instead of guessing — and never
+/// sleeps for a whole long window.
+#[tokio::test]
+async fn a_rate_limited_refusal_advertises_a_bounded_retry_after() {
+    let h = harness(RateLimitConfig {
+        max_per_window: 1,
+        // A window far longer than the advertised ceiling: the hint must be
+        // the ceiling, not the (much larger) time to the boundary.
+        window_secs: 86_400,
+    })
+    .await;
+    let root_hex = encode_hex(&fresh_root());
+
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the first request is admitted"
+    );
+
+    let response = h
+        .router
+        .clone()
+        .oneshot(voucher_request(&root_hex, SocketAddr::from(PEER)))
+        .await
+        .expect("oneshot");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .expect("Retry-After on a rate-limited refusal")
+        .to_str()
+        .expect("ascii")
+        .parse::<u64>()
+        .expect("seconds");
+    assert!(
+        (1..=300).contains(&retry_after),
+        "bounded hint, got {retry_after}"
+    );
+}
+
 /// The other half: with the flag OFF, `X-Forwarded-For` is attacker-supplied
 /// and must not let a single source mint itself unlimited buckets.
 #[tokio::test]

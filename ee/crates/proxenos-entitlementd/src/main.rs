@@ -274,6 +274,22 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         "entitlementd serving"
     );
 
+    // Deliberately NOT conditioned on the listen address (byzantion/10.4a).
+    // A proxy is not optional in any supported deployment — Apple will not
+    // POST to plain HTTP and iOS ATS will not let Root call it — and the
+    // service is just as likely to be bound to a container address behind
+    // that proxy as to loopback, so a bind-shaped test would miss the case it
+    // exists to catch. Every request is otherwise attributed to the proxy,
+    // putting the entire fleet in ONE bucket, silently.
+    if !trust_forwarded_for {
+        tracing::warn!(
+            "X-Forwarded-For is not trusted, so every request is attributed to its socket \
+             peer. Behind a reverse proxy that is the PROXY's address and all callers share \
+             one rate-limit bucket. Set --trust-forwarded-for \
+             (PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR) once a proxy is in front."
+        );
+    }
+
     let mut state = AppState::new(
         repo,
         Arc::new(signer),

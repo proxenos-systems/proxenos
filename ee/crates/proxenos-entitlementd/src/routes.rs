@@ -65,9 +65,27 @@ pub struct RateLimitConfig {
     pub window_secs: u64,
 }
 
-/// Entries beyond this trigger an expired-window sweep on the next insert —
-/// a stale-accumulation bound, not a hard ceiling (live entries still insert).
-const RATE_MAP_SWEEP_LEN: usize = 4096;
+/// Hard ceiling on sources tracked within one window (byzantion/10.4a).
+///
+/// The map is keyed by a caller-influenced value — a peer address, and an IPv6
+/// client holds a whole /64 of them — so without a ceiling it grows for as
+/// long as fresh sources keep arriving. The previous shape swept entries from
+/// ELAPSED windows, which evicts nothing during a flood inside a single
+/// window: exactly when the bound is needed. Beyond this the limiter refuses
+/// NEW sources and keeps serving established ones, which is fail-closed and
+/// bounds the map at roughly a few MB.
+///
+/// Address aggregation (counting an IPv6 /64 as one source) would divide the
+/// key space by a constant but still not bound it, so it is defense in depth
+/// on top of this ceiling rather than a substitute for it.
+const RATE_MAP_MAX_SOURCES: usize = 65_536;
+
+/// Ceiling on the `Retry-After` a refusal advertises. The honest value is the
+/// time to the window boundary, which a long window makes absurd; a client
+/// told to wait five minutes retries, gets a cheap second refusal and a
+/// smaller hint, and recovers promptly when the window does turn over or the
+/// operator raises the limit. Bounded hints beat long sleeps.
+const RETRY_AFTER_MAX_SECS: u64 = 300;
 
 /// How much more generous the notification bucket is than the voucher one.
 ///
@@ -81,7 +99,11 @@ const NOTIFICATION_RATE_FACTOR: u32 = 20;
 pub(crate) struct RateLimiter {
     max: u32,
     window_secs: u64,
-    seen: Mutex<HashMap<IpAddr, (u64, u32)>>,
+    /// `(the window these counts belong to, per-source counts)`. Holding the
+    /// window ONCE rather than per entry is what makes rollover a single
+    /// `clear()`: in a fixed window every count from an elapsed window is
+    /// already dead, so there is nothing to scan and nothing to keep.
+    seen: Mutex<(u64, HashMap<IpAddr, u32>)>,
 }
 
 impl RateLimiter {
@@ -89,30 +111,60 @@ impl RateLimiter {
         Self {
             max: config.max_per_window,
             window_secs: config.window_secs.max(1),
-            seen: Mutex::new(HashMap::new()),
+            seen: Mutex::new((0, HashMap::new())),
         }
     }
 
     /// Admit-and-count: `true` = proceed, `false` = 429. Fixed window keyed
     /// by `now / window_secs`.
+    ///
+    /// A source already being counted is always looked up, so a flood of new
+    /// sources cannot evict an established one — it can only be refused
+    /// admission itself once [`RATE_MAP_MAX_SOURCES`] is reached.
     pub(crate) fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
         if self.max == 0 {
             return true;
         }
         let window = now_unix / self.window_secs;
-        let mut seen = self.seen.lock().expect("rate limiter mutex poisoned");
-        if seen.len() >= RATE_MAP_SWEEP_LEN && !seen.contains_key(&ip) {
-            seen.retain(|_, (w, _)| *w == window);
+        let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
+        let (tracked_window, counts) = &mut *guard;
+        if *tracked_window != window {
+            counts.clear();
+            *tracked_window = window;
         }
-        let entry = seen.entry(ip).or_insert((window, 0));
-        if entry.0 != window {
-            *entry = (window, 0);
+        match counts.get_mut(&ip) {
+            Some(count) => {
+                if *count >= self.max {
+                    return false;
+                }
+                *count += 1;
+                true
+            }
+            None => {
+                if counts.len() >= RATE_MAP_MAX_SOURCES {
+                    // Saturated: refuse rather than grow. Visible by design —
+                    // reaching this means either a flood or a limiter sized
+                    // for the wrong deployment.
+                    tracing::warn!(
+                        sources = counts.len(),
+                        "rate limiter at source capacity; refusing new sources this window"
+                    );
+                    return false;
+                }
+                counts.insert(ip, 1);
+                true
+            }
         }
-        if entry.1 >= self.max {
-            return false;
-        }
-        entry.1 += 1;
-        true
+    }
+
+    /// Seconds a refused caller should wait, bounded by
+    /// [`RETRY_AFTER_MAX_SECS`]. Pure arithmetic — deliberately takes no lock,
+    /// so the refusal path adds nothing to contention under the flood that
+    /// produced it.
+    pub(crate) fn retry_after_secs(&self, now_unix: u64) -> u64 {
+        let elapsed = now_unix % self.window_secs;
+        let to_boundary = self.window_secs - elapsed;
+        to_boundary.clamp(1, RETRY_AFTER_MAX_SECS)
     }
 }
 
@@ -275,6 +327,25 @@ pub(crate) fn refusal(status: StatusCode, error: &'static str) -> Response {
     (status, Json(ErrorResponse { error })).into_response()
 }
 
+/// A refusal carrying `Retry-After` (byzantion/10.4a). Only the rate-limit
+/// arms use it: every other refusal is a decision about the request itself,
+/// where retrying later changes nothing.
+pub(crate) fn refusal_retry_after(
+    status: StatusCode,
+    error: &'static str,
+    retry_after_secs: u64,
+) -> Response {
+    (
+        status,
+        [(
+            axum::http::header::RETRY_AFTER,
+            retry_after_secs.to_string(),
+        )],
+        Json(ErrorResponse { error }),
+    )
+        .into_response()
+}
+
 /// Wall-clock unix seconds. The service is deliberately clocked (unlike
 /// mesh-cert, which stays clock-free for golden-vector stability).
 pub(crate) fn now_unix() -> u64 {
@@ -298,7 +369,11 @@ async fn voucher(
     // this helper; the voucher route is the one that did not.
     let ip = client_ip(&state, peer, &headers);
     if !state.rate.admit(ip, now) {
-        return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+        return refusal_retry_after(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            state.rate.retry_after_secs(now),
+        );
     }
 
     // 65 bytes is the load-bearing gate (a 33-byte compressed key parses as a
@@ -347,5 +422,82 @@ async fn voucher(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv6Addr;
+
+    use super::*;
+
+    fn limiter(max: u32, window_secs: u64) -> RateLimiter {
+        RateLimiter::new(RateLimitConfig {
+            max_per_window: max,
+            window_secs,
+        })
+    }
+
+    /// byzantion/10.4a: the source map has a hard ceiling, and reaching it
+    /// refuses NEW sources rather than evicting established ones. The prior
+    /// shape swept only elapsed windows, so a flood inside one window grew the
+    /// map without bound — the case the sweep was supposed to cover.
+    #[test]
+    fn a_source_flood_is_bounded_and_cannot_evict_an_established_source() {
+        let limiter = limiter(5, 3600);
+        let established = IpAddr::V6(Ipv6Addr::from(1u128));
+        assert!(limiter.admit(established, 0), "first request admitted");
+
+        // Distinct sources well past the ceiling — an IPv6 client's /64.
+        let mut refused = 0u32;
+        for i in 0..(RATE_MAP_MAX_SOURCES as u128 + 1_000) {
+            // Offset past the established key so it is never re-counted.
+            if !limiter.admit(IpAddr::V6(Ipv6Addr::from(i + 2)), 0) {
+                refused += 1;
+            }
+        }
+        assert!(refused >= 1_000, "the ceiling must refuse new sources");
+
+        let tracked = limiter.seen.lock().expect("mutex").1.len();
+        assert!(
+            tracked <= RATE_MAP_MAX_SOURCES,
+            "map must stay bounded, tracked {tracked}"
+        );
+
+        // The established source keeps its own budget (it used 1 of 5).
+        assert!(
+            limiter.admit(established, 0),
+            "a flood must not evict an established source"
+        );
+    }
+
+    /// Rollover drops the whole generation: in a fixed window every count from
+    /// an elapsed window is already dead, so memory returns without a scan.
+    #[test]
+    fn a_window_rollover_clears_the_generation() {
+        let limiter = limiter(1, 60);
+        let ip = IpAddr::V6(Ipv6Addr::from(7u128));
+        assert!(limiter.admit(ip, 0));
+        assert!(!limiter.admit(ip, 30), "same window, over budget");
+        assert!(limiter.admit(ip, 60), "next window, fresh budget");
+        assert_eq!(
+            limiter.seen.lock().expect("mutex").1.len(),
+            1,
+            "the elapsed generation is gone, not accumulated"
+        );
+    }
+
+    /// The advertised wait is the time to the boundary, capped — never a
+    /// whole long window.
+    #[test]
+    fn the_retry_after_hint_is_bounded_at_both_ends() {
+        // Short window: the true time to the boundary, and never zero.
+        let short = limiter(1, 60);
+        assert_eq!(short.retry_after_secs(0), 60);
+        assert_eq!(short.retry_after_secs(59), 1);
+
+        // Long window: capped, not the 24 h the boundary would imply.
+        let long = limiter(1, 86_400);
+        assert_eq!(long.retry_after_secs(0), RETRY_AFTER_MAX_SECS);
     }
 }

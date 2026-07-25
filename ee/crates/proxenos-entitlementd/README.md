@@ -87,11 +87,22 @@ written down. The `chown` is the half people miss.
 **TLS is the front proxy's job.** This listener speaks plain HTTP and is
 published on loopback only. A front proxy is not optional: Apple will not
 deliver Server Notifications to a plain-HTTP URL, and iOS App Transport
-Security will not let Proxenos Root call one. The proxy must also *overwrite*
-`X-Forwarded-For` rather than append to it before you set
-`PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR` — behind an appending proxy a client
-can prepend whatever it likes and mint itself a fresh rate-limit bucket per
-request.
+Security will not let Proxenos Root call one.
+
+**Set `PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR` once that proxy is in front.**
+Without it every request is attributed to its socket peer — which behind a
+proxy is the *proxy*, putting every mesh in the world into one shared
+rate-limit bucket. The service warns about this at startup precisely because
+the failure is otherwise silent: nothing looks wrong until one busy mesh
+starts 429-ing everybody else.
+
+Either proxy style is safe. `client_ip` reads the **rightmost**
+`X-Forwarded-For` entry, which with one trusted hop is the address the proxy
+itself observed, whether the proxy overwrites the header or appends to it —
+entries to the left are client-supplied and are never read. What matters is
+that exactly one trusted hop is in front: chain a second proxy without having
+the outer one rewrite the header and the rightmost entry stops being the one
+your trusted hop wrote.
 
 **There is no admin HTTP surface** (ADR 0028). Operator work is CLI, over
 `docker compose exec`:
