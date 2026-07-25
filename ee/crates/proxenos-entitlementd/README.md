@@ -1,6 +1,6 @@
 # proxenos-entitlementd
 
-The entitlement service core (byzantion/10.3, ADR 0028) — the ee/
+The entitlement service (byzantion/10.3–10.4, ADR 0028) — the ee/
 (commercial-tier) workspace's first crate. Mints relay-entitlement vouchers
 (`proxenos-mesh-cert`'s 10.1 artifact) for subscribed mesh roots.
 
@@ -24,16 +24,259 @@ allowed edge direction (ADR 0010).
   per-source-IP fixed-window rate limit (the H4 tail).
 - **`comp`** — the on-box operator CLI semantics (`add | list | remove`),
   direct store writes, deliberately no admin HTTP endpoint.
+- **`appstore`** — the Apple rail (10.4): the pinned-chain JWS predicate
+  (`jws`, H6), the decision table folding Server Notifications into rows
+  (`fold`), and the outbound App Store Server API client (`client`).
+- **`subscribe` / `notifications`** — `POST /v1/subscribe(/nonce)`, which
+  binds an Apple transaction to a mesh root behind a root-signed
+  proof-of-possession (H5(b)), and `POST /v1/appstore/notifications`, which
+  keeps that row true.
 
-## Run
+## Run (dev loop)
 
 ```
 proxenos-entitlementd keygen --out issuer.key
-proxenos-entitlementd comp add <root_pub_hash> --until never --db ent.db
+proxenos-entitlementd comp --db ent.db add <root_pub_hash> --until never
 proxenos-entitlementd serve --db ent.db --issuer-key-file issuer.key
 curl -s localhost:8650/v1/voucher -d '{"root_pub_sec1":"<130-hex>"}' \
   -H 'content-type: application/json'
 ```
 
-No rail is wired at 10.3 (the App Store rail is 10.4); rows enter via the
-comp CLI. The deployable (Docker + compose, TLS at the front proxy) is 10.4.
+The App Store rail is absent until it is configured: supplying
+`--app-store-bundle-id` (with at least one `--app-store-product-id`) is what
+MOUNTS `/v1/subscribe*` and `/v1/appstore/notifications`. Without it a
+deployment does not merely refuse those routes — it does not have them.
+
+---
+
+# Runbook 1 — deploy
+
+The image is built from the **repository root**, because `ee/` depends on the
+AGPL `proxenos-mesh-cert` by path and that crate inherits its package metadata
+from the root workspace manifest:
+
+```
+docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd .
+```
+
+`compose.yaml` beside this README is a worked example — copy it, do not run it
+as-is. It documents the front-proxy requirements, the `X-Forwarded-For`
+caveat, and the hardening flags.
+
+**The issuer-key mount is the step that will bite you.** The loader refuses any
+key file with `mode & 0o077 != 0` outright — the sshd posture, deliberately a
+refusal and not a warning:
+
+```
+Error: secret key file at /etc/proxenos/issuer.key is group/world-accessible (mode 444); refusing
+```
+
+That message means the key arrived as a **Docker/compose secret**, which
+materializes mode `0444`. Use a **bind mount** instead, and get both halves
+right — the loader checks the mode, the kernel checks the owner:
+
+```
+proxenos-entitlementd keygen --out /srv/proxenos/issuer.key   # creates it 0600
+sudo chown 10001:10001 /srv/proxenos/issuer.key               # the image's uid
+sudo chmod 0600        /srv/proxenos/issuer.key
+```
+
+uid `10001` is fixed in the Dockerfile precisely so this instruction can be
+written down. The `chown` is the half people miss.
+
+**TLS is the front proxy's job.** This listener speaks plain HTTP and is
+published on loopback only. A front proxy is not optional: Apple will not
+deliver Server Notifications to a plain-HTTP URL, and iOS App Transport
+Security will not let Proxenos Root call one. The proxy must also *overwrite*
+`X-Forwarded-For` rather than append to it before you set
+`PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR` — behind an appending proxy a client
+can prepend whatever it likes and mint itself a fresh rate-limit bucket per
+request.
+
+**There is no admin HTTP surface** (ADR 0028). Operator work is CLI, over
+`docker compose exec`:
+
+```
+docker compose exec entitlementd proxenos-entitlementd comp list
+docker compose exec entitlementd proxenos-entitlementd comp add <hash> --until 2027-01-01
+```
+
+(`--db` is a flag on `comp` itself, not on its subcommands; the image supplies
+it through `PROXENOS_ENTITLEMENT_DB` anyway.)
+
+---
+
+# Runbook 2 — the issuer ceremony
+
+The issuer key is what relays pin. It is generated once, never enters the
+repository, never leaves the host it was generated on, and has no backup by
+design — losing it means minting a new one and re-pinning, which is a
+five-minute config change, whereas a leaked one mints vouchers for every mesh.
+
+```
+proxenos-entitlementd keygen --out /srv/proxenos/issuer.key
+```
+
+`keygen` writes mode `0600` at `open(2)` and **refuses to overwrite an existing
+file** — there is no flag to force it. It prints the two public values:
+
+```
+issuer_pub_sec1: 04……      (130 hex chars — the 65-byte SEC1 point)
+issuer_key_id:   8fc1af……  (8 bytes — the selector stamped into each voucher)
+```
+
+Pin `issuer_pub_sec1` on every relay that gates on entitlement:
+
+```toml
+# agora's config, on the relay
+[relay.entitlement]
+issuer_pubs = ["04……"]
+```
+
+`issuer_key_id` is a convenience for eyeballing which key a voucher came from;
+relays verify against the pinned **public key**, not the id.
+
+### Rotation
+
+Rotation is three steps and no downtime, in this order:
+
+1. **Pin both.** Add the new `issuer_pub_sec1` alongside the old one in every
+   relay's `issuer_pubs` and reload. Relays now accept vouchers from either.
+2. **Rotate the mint.** Point entitlementd at the new key file and restart it.
+   Newly minted vouchers carry the new issuer; vouchers already in the field
+   keep verifying under the old pin.
+3. **Unpin the old.** After the longest voucher validity has elapsed — 7 days
+   (`VOUCHER_VALIDITY_SECS`), so wait at least 8 — remove the old key from
+   `issuer_pubs` and reload.
+
+Doing step 3 early strands every seat holding an un-expired old voucher until
+its next refresh. Doing step 1 late rejects every seat immediately.
+
+---
+
+# Runbook 3 — App Store Connect prerequisites
+
+> **STATUS: NOT YET EXECUTED.** As of byzantion/10.4 no Apple Developer Program
+> membership, app record, or agreement exists for this. The device leg — a real
+> sandbox purchase reaching an active row and a minted voucher, and a
+> cancellation stopping the mint — is **deferred to byzantion/10.5 as its hard
+> gate**. Everything the service does with Apple artifacts is proven
+> hermetically against an in-process Apple-shaped chain, which is *not* the
+> same as being proven against Apple.
+
+Work the list in order; several steps gate the ones after them.
+
+### 0. The bundle id is a one-way claim — use a throwaway one for the rehearsal
+
+App IDs do not move between teams outside an App Transfer (which requires a
+shipped app), and reclaiming a deleted pre-release App ID on a different team is
+not reliably guaranteed. So the sandbox rehearsal runs under a disposable
+identity **outside the `systems.proxenos.` prefix entirely**:
+
+- bundle id **`dustin.douglas.TestingPleaseIgnore`**, and
+- a throwaway App Store Connect **app name** (the name is globally unique and is
+  reserved at record creation — naming the sandbox record "Proxenos Root" would
+  stake that name to the personal team, which is the very claim the throwaway
+  bundle id sidesteps).
+
+Avoiding the prefix costs nothing and keeps every option open for the PBC:
+whether team B can later register a wildcard `systems.proxenos.*` while team A
+holds an explicit id underneath it is the one genuinely uncertain behaviour
+here, and the portal's "not available, please enter a different string" error is
+commonly hit on exactly that cross-team conflict.
+
+Two riders worth knowing:
+
+- **The real app will use an EXPLICIT App ID, not a wildcard.** Wildcard App IDs
+  cannot carry In-App Purchase, push, App Groups, Associated Domains, or iCloud,
+  and Root needs IAP plus keychain sharing.
+- **Keep the IAP product ids identical across the two app records.** Product ids
+  are unique per *account*, so the personal-team sandbox app and the later PBC
+  production app can both use `…relay.monthly` / `…relay.yearly`. Identical ids
+  keep recorded sandbox JWS fixtures representative, since entitlementd matches
+  `productId` exactly. If App Store Connect refuses at creation time, namespace
+  the sandbox ids — that costs fixture realism, not correctness. **Verify at
+  creation rather than assume.**
+
+The bundle-id switch is a **local, uncommitted** `PRODUCT_BUNDLE_IDENTIFIER`
+change in the Xcode project; the committed `pbxproj` keeps production. Because
+the bundle id is a different keychain access group
+(`$(AppIdentifierPrefix)$(CFBundleIdentifier)`), the rehearsal also uses a
+**scratch Secure-Enclave root** — which is correct: it binds a throwaway root to
+a throwaway transaction and never touches the fleet root's billing state. The
+house mesh rides a `comp` row by design.
+
+### 1. Apple Developer Program membership
+
+Confirm at developer.apple.com that membership is active and note the team id.
+Enrolling an existing Apple ID as an individual keeps the same team, so an
+existing Secure-Enclave root survives enrollment.
+
+### 2. The app record
+
+App Store Connect → Apps → new record, using the throwaway bundle id and name
+from step 0. The record is never submitted for review — sandbox IAP does not
+require it.
+
+### 3. The subscription group and products
+
+One subscription group; two products:
+
+| product | price |
+|---|---|
+| `…relay.monthly` | $2.99 / month |
+| `…relay.yearly` | $29.99 / year |
+
+Add the **14-day introductory offer** to the group.
+
+### 4. Paid Applications agreement + tax and banking — ACTIVE
+
+**This is the classic blocker.** Until the Paid Applications agreement is signed
+AND the tax and banking forms are complete, StoreKit returns an **empty product
+array** in sandbox, with no error and no explanation. If products do not load,
+check this before debugging anything else.
+
+### 5. A Sandbox Tester Apple ID
+
+App Store Connect → Users and Access → Sandbox → Testers. Use an address that is
+not an existing Apple ID.
+
+### 6. The sandbox Server-Notifications URL
+
+App Store Connect → the app → App Information → App Store Server Notifications.
+Sandbox and production have **separate** URL fields; fill in the sandbox one and
+leave production empty until go-live. The URL must be public HTTPS — the service
+therefore needs to be deployed somewhere reachable before this step means
+anything.
+
+### 7. Verify the wiring BEFORE any purchase
+
+```
+proxenos-entitlementd appstore \
+  --key-id <kid> --issuer-id <uuid> --key-file /srv/proxenos/asc.p8 \
+  --bundle-id dustin.douglas.TestingPleaseIgnore --environment sandbox \
+  test-notification
+# then, a few seconds later, with the token it printed:
+proxenos-entitlementd appstore … test-notification --token <token>
+```
+
+Apple attempts a `TEST` delivery and then reports what happened. Doing this
+first is the only way to learn the URL is wrong while nothing depends on it yet.
+The `.p8` API key (App Store Connect → Users and Access → Integrations) is a
+secret with the same custody rule as the issuer key: mode `0600`, refused
+otherwise.
+
+### 8. The rehearsal itself (10.5)
+
+Sandbox renewals are accelerated — a month is about 5 minutes, a year about an
+hour — which is what makes the cancel/lapse arm testable in one sitting:
+purchase → notification → active row → minted voucher; cancel → `EXPIRED` →
+the next mint refused.
+
+### Local StoreKit testing (no App Store Connect at all)
+
+`Proxenos.storekit` in the Xcode project drives purchases entirely on-device,
+with no app record and no paid membership. Those transactions are signed by the
+**Xcode test chain**, which entitlementd accepts only in a
+`--features storekit-dev` build — a build that does not compile Apple's
+production anchors in at all, so the two can never cross-accept (H6).

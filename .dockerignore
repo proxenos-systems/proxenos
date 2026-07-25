@@ -1,0 +1,21 @@
+# Build-context narrowing for the ONE image this repository builds: the
+# entitlement service (ee/crates/proxenos-entitlementd/Dockerfile), whose
+# context is the repo root because `ee/` depends on the AGPL
+# `proxenos-mesh-cert` by path and that crate inherits its package metadata
+# from the ROOT workspace manifest.
+#
+# Deny-everything-then-allow, deliberately: the working tree carries ~38 GB of
+# `target/` plus ~1 GB under `ios/`, and a deny-list would silently start
+# shipping whatever is added next. If a second image is ever added here, widen
+# this file with the same discipline rather than switching to a deny-list.
+*
+
+!Cargo.toml
+!Cargo.lock
+!crates/proxenos-mesh-cert
+!ee/Cargo.toml
+!ee/Cargo.lock
+!ee/crates
+
+# Re-exclude build output that could sit inside the allowed paths.
+**/target
