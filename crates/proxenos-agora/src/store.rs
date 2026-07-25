@@ -39,7 +39,7 @@
 //! observability-contract idiom; agora-side events are an operational
 //! stream, never a seat's tamper-evident chain).
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
@@ -116,6 +116,25 @@ pub struct AgoraState {
     /// The composed serving state (byzantion/5.4) — fetch, the advisory
     /// directory, and the notify watch live there.
     coord: Arc<CoordServerState>,
+    /// Serializes the install DECISION together with its two COMMITS
+    /// (byzantion/10.4a).
+    ///
+    /// Membership (`shared`) and the served bytes (`installed`) are separate
+    /// locks, and they were written in separate critical sections. Two
+    /// concurrent publishes of epochs N and N+1 could therefore commit
+    /// membership in order and served bytes in the opposite order, leaving
+    /// admission gating on one epoch while `Fetch` served the other — and
+    /// `installed.epoch` moving BACKWARDS, which is exactly what
+    /// install-iff-greater exists to make impossible. Concurrency here is not
+    /// hypothetical: inbound `Publish` runs per connection, and a fresh
+    /// ceremony has several seats publishing the new epoch at once.
+    ///
+    /// Held across the already-current check, both commits, and the
+    /// `on_installed` hook, so the push a receiver sees never precedes the
+    /// state it announces. Verification stays OUTSIDE it — it is pure, it is
+    /// the expensive part, and holding a lock across it would serialize
+    /// signature checks for no benefit.
+    install: Mutex<()>,
 }
 
 impl AgoraState {
@@ -137,6 +156,7 @@ impl AgoraState {
             shared,
             installed,
             coord,
+            install: Mutex::new(()),
         }
     }
 
@@ -215,6 +235,15 @@ impl AgoraState {
                 return InstallOutcome::Invalid { reason };
             }
         };
+
+        // Everything from here to the push is ONE install (byzantion/10.4a):
+        // the decision and both commits, so concurrent publishes cannot
+        // interleave their writes. See the field's docs.
+
+        // Everything from here to the push is ONE install (byzantion/10.4a):
+        // the decision and both commits, so concurrent publishes cannot
+        // interleave their writes. See the field's docs.
+        let _install = self.install.lock().unwrap_or_else(PoisonError::into_inner);
 
         // Byte-identical to the installed snapshot: idempotent, silent.
         {
@@ -468,6 +497,67 @@ mod tests {
             other => panic!("expected install, got {other:?}"),
         }
         assert!(!state.is_member(&b));
+    }
+
+    /// byzantion/10.4a: membership and served bytes are ONE install. Two
+    /// publishes racing — a fresh ceremony has several seats publishing the new
+    /// epoch at once — must never leave admission gating on one epoch while
+    /// `Fetch` serves another, and the served epoch must never move backwards.
+    #[test]
+    fn concurrent_installs_keep_membership_and_served_bytes_in_lockstep() {
+        use std::sync::Barrier;
+
+        // Shape chosen by measurement against the unserialized version, since
+        // the commit region is a few instructions and verification — the
+        // expensive part — runs BEFORE it, so racers largely desynchronize
+        // before they reach the locks. Caught it: 2 racers × 64 rounds ≈ 1 run
+        // in 5; 8 × 256 → 15/20; 8 × 1024 → 19/20 (≈1.3 s). MORE racers made
+        // it worse (32 × 64 → 7/20): past the core count they queue instead of
+        // overlapping, so rounds are the lever, not width.
+        //
+        // So this is an exact guard on the invariant — it cannot false-fail
+        // against correct code — and a PROBABILISTIC reproducer of the race
+        // itself. Sized for the former; the latter is why it is worth its
+        // second of runtime.
+        const ROUNDS: usize = 1024;
+        const EPOCHS: u64 = 8;
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let members = [(idv[0], "dev-a"), (idv[1], "dev-b")];
+        let authority = root.root_public_sec1();
+        let snaps: Vec<Vec<u8>> = (2..2 + EPOCHS)
+            .map(|epoch| snapshot_bytes(&root, epoch, &members, &[]))
+            .collect();
+        let top = 2 + EPOCHS - 1;
+        let top_snap = snaps.last().expect("snapshots").clone();
+
+        for round in 0..ROUNDS {
+            let state = Arc::new(state_for(&root));
+            let barrier = Arc::new(Barrier::new(snaps.len()));
+            std::thread::scope(|scope| {
+                for snap in &snaps {
+                    let (state, barrier) = (Arc::clone(&state), Arc::clone(&barrier));
+                    scope.spawn(move || {
+                        barrier.wait();
+                        state.install(snap, IngestSource::Publish);
+                    });
+                }
+            });
+
+            // The highest epoch can never be refused by install-iff-greater,
+            // so it always wins — whatever order the racers landed in.
+            assert_eq!(state.epoch(), top, "round {round}: install-iff-greater");
+            // ...and what we SERVE is the epoch we admit on. With the commits
+            // in separate critical sections a lower epoch's bytes could land
+            // last, serving stale membership while gating on the newest.
+            match state.fetch(&authority, 0) {
+                FetchOutcome::Newer { snapshot } => assert_eq!(
+                    snapshot, top_snap,
+                    "round {round}: served bytes must match the installed epoch"
+                ),
+                other => panic!("round {round}: expected newer, got {other:?}"),
+            }
+        }
     }
 
     #[test]

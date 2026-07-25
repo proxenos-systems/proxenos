@@ -382,6 +382,13 @@ impl SlotRegistry {
 
     /// Record an admitted relay connection against its slot (for sweep
     /// targeting + `on_disconnect` attribution).
+    ///
+    /// Lock discipline, shared with [`Self::try_record_warming_live`] and
+    /// [`Self::remove_live`]: the slot's `live` map and the registry's
+    /// `conn_index` are taken SEQUENTIALLY, never held together. `remove_live`
+    /// takes them in the opposite order, so holding both would be an ABBA
+    /// deadlock; a connection cannot disconnect before its admission returns,
+    /// so the momentary gap between the two is not observable.
     pub fn record_live(&self, slot: &Arc<MeshSlot>, endpoint: [u8; 32], cid: ConnectionId) {
         slot.live
             .lock()
@@ -391,6 +398,38 @@ impl SlotRegistry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(cid, slot.root_pub_hash);
+    }
+
+    /// Record a WARMING admit subject to the concurrency cap, checking and
+    /// inserting under ONE lock (byzantion/10.4a). Returns `false` when the
+    /// slot is already at `cap`, in which case nothing is recorded.
+    ///
+    /// The cap was previously a `live_conn_count()` read followed by a
+    /// separate `record_live`, with the lock released in between: N concurrent
+    /// warming admits could each observe `count < cap` and then all insert,
+    /// seating more than the cap. The window is small but the admits it gates
+    /// are exactly the ones a squatter drives in parallel — H4's threat model
+    /// is concurrent connections, so a check that only holds under sequential
+    /// admission is not a cap at all.
+    pub fn try_record_warming_live(
+        &self,
+        slot: &Arc<MeshSlot>,
+        endpoint: [u8; 32],
+        cid: ConnectionId,
+        cap: usize,
+    ) -> bool {
+        {
+            let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+            if live.len() >= cap {
+                return false;
+            }
+            live.insert(cid, endpoint);
+        }
+        self.conn_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(cid, slot.root_pub_hash);
+        true
     }
 
     /// Drop a closed connection from its slot + the index. Returns the slot key
@@ -779,6 +818,66 @@ mod tests {
         assert_eq!(swept.len(), 1, "only the squatter is evicted");
         assert_eq!(swept[0].endpoint, squatter);
         assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    /// byzantion/10.4a: the H4 cap holds under CONCURRENT admits, which is the
+    /// only shape that matters — a squatter opens connections in parallel, not
+    /// one at a time. The previous count-then-insert released the lock between
+    /// the two, so every racer could observe room and then seat itself.
+    ///
+    /// Repeated: one round catches the old code only about one run in five on
+    /// a fast machine, which is too weak to defend the invariant. Rounds make
+    /// the guard near-certain while staying deterministic against correct code
+    /// — the assertion holds on EVERY round when check-and-seat is atomic.
+    #[test]
+    fn the_warming_cap_holds_under_concurrent_admits() {
+        use std::sync::Barrier;
+
+        const RACERS: usize = 16;
+        const ROUNDS: usize = 64;
+        let idv = ids(RACERS);
+
+        for round in 0..ROUNDS {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+            let barrier = Arc::new(Barrier::new(RACERS));
+
+            let seated: usize = std::thread::scope(|scope| {
+                let handles: Vec<_> = idv
+                    .iter()
+                    .map(|id| {
+                        let (reg, slot, barrier, id) = (
+                            Arc::clone(&reg),
+                            Arc::clone(&slot),
+                            Arc::clone(&barrier),
+                            *id,
+                        );
+                        scope.spawn(move || {
+                            // Release every racer into the cap at once.
+                            barrier.wait();
+                            usize::from(reg.try_record_warming_live(
+                                &slot,
+                                id,
+                                conn(id),
+                                WARMING_MAX_CONCURRENT,
+                            ))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().expect("racer")).sum()
+            });
+
+            assert_eq!(
+                seated, WARMING_MAX_CONCURRENT,
+                "round {round}: exactly the cap may seat, whatever the interleaving"
+            );
+            assert_eq!(
+                slot.live_conn_count(),
+                WARMING_MAX_CONCURRENT,
+                "round {round}: the slot must agree with what it told its callers"
+            );
+        }
     }
 
     #[test]

@@ -291,8 +291,13 @@ impl MeshAccessControl {
             // Warming admits are per-connection-bounded (hardening H4): a
             // free voucher makes the window reachable by anyone, so the cap
             // keeps a squatter from monopolizing an empty slot's bootstrap
-            // seats against a real (CGNAT) member.
-            if slot.live_conn_count() >= WARMING_MAX_CONCURRENT {
+            // seats against a real (CGNAT) member. Check-and-seat is ONE
+            // operation (byzantion/10.4a) — the threat is concurrent
+            // connections, so a check that only holds sequentially is no cap.
+            if !ent
+                .registry
+                .try_record_warming_live(&slot, id, cid, WARMING_MAX_CONCURRENT)
+            {
                 self.events.emit_slot(
                     "deny",
                     Some(id),
@@ -304,7 +309,6 @@ impl MeshAccessControl {
                     reason: Some("unauthorized: warming window at capacity".into()),
                 };
             }
-            ent.registry.record_live(&slot, id, cid);
             self.events.emit_slot(
                 "allow",
                 Some(id),
