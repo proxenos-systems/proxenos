@@ -59,12 +59,21 @@ clap = { version = "4", features = ["derive", "env"] }
 # Root CA - G3 and WWDR G6 are secp384r1 keys signing ecdsa-with-SHA384 — the
 # chain is P-384 even though the payload signature is P-256. Both ride the
 # ecdsa/elliptic-curve/primeorder/sha2 subtree already present via mesh-cert.
-p256 = "0.13"
+# `pem` is for the App Store Connect API key (10.4): a `.p8` is a PKCS#8 P-256
+# private key in PEM, and DecodePrivateKey::from_pkcs8_pem needs it.
+p256 = { version = "0.13", features = ["pem"] }
 p384 = "0.13"
 # Dev-only: the byte-indistinguishability test decodes RelayVoucherPayload
 # directly (prost::Message is mesh-cert's own encoding surface).
 prost = "0.13"
 rand_core = { version = "0.6", features = ["getrandom"] }
+# The App Store Server API client (10.4). The root workspace registers reqwest
+# with `json` + `stream` as well; this tree deliberately takes NEITHER — the
+# client reads response bodies as text and runs them through the H6 predicate
+# before any deserialization, so a `.json()` convenience would sit on the wrong
+# side of the verify step, and nothing here streams. rustls only: no OpenSSL in
+# the deploy image (see the Dockerfile).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The JWS/x5c digests + the anchor-fingerprint assertions. Already transitive

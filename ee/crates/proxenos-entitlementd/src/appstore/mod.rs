@@ -3,13 +3,16 @@
 
 //! The Apple App Store rail (byzantion/10.4, ADR 0028 decision 5).
 //!
-//! Three layers, deliberately separated so the trust decision is testable
-//! without Apple in the loop:
+//! Layered so the trust decision is testable without Apple in the loop:
 //!
 //! - [`anchors`] — WHICH chain this binary accepts (compile-gated: Apple
 //!   production, or a local StoreKit test chain, never both);
 //! - [`jws`] — the complete H6 predicate over one Apple-signed artifact;
-//! - [`model`] — the partial decoded payload shapes the rail actually reads.
+//! - [`model`] — the partial decoded payload shapes the rail actually reads;
+//! - [`fold`] — the pure decision turning a verified notification into a row
+//!   mutation (the rail's whole event vocabulary, as a table);
+//! - [`client`] — the outbound App Store Server API client, whose responses go
+//!   back through [`jws`] like everything else Apple signs.
 //!
 //! Above them sits [`AppStorePolicy`]: the deployment's own claims about what a
 //! verified artifact must SAY — its bundle id, its products, its environment.
@@ -18,6 +21,8 @@
 //! else's app is cryptographically perfect and still inadmissible.
 
 pub mod anchors;
+pub mod client;
+pub mod fold;
 pub mod jws;
 pub mod model;
 

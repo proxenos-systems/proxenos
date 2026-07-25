@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
+// Copyright 2026 Proxenos Systems PBC
+
+//! Folding an App Store Server Notification V2 into a subscription row
+//! (byzantion/10.4).
+//!
+//! `/v1/subscribe` is how a row is BORN; this is how it stays true. Without the
+//! fold a cancelled or refunded subscription would keep minting vouchers until
+//! its last known `current_period_end` drifted past — up to a full billing
+//! period of free relay transit per lapse.
+//!
+//! [`fold`] is deliberately **pure**: it takes a verified event plus the row as
+//! it currently stands and returns what to write, touching neither the store nor
+//! the clock. Everything subtle about this rail is an ordering or vocabulary
+//! question, and both are far easier to get right — and to keep right — as a
+//! table of cases than as branches interleaved with SQL.
+//!
+//! Three rules carry most of the weight, and each is the kind a later reader
+//! will be tempted to "fix":
+//!
+//! 1. **The notification rail NEVER creates a row.** A notification carries no
+//!    `root_pub_sec1`, so there is no mesh to bind a new subscription TO — only
+//!    `/v1/subscribe`, which is handed the root key and a proof of possession,
+//!    can create. An event for a transaction we have never seen is therefore a
+//!    logged no-op, which also makes the `SUBSCRIBED`-before-subscribe delivery
+//!    race harmless rather than a special case.
+//! 2. **`DID_CHANGE_RENEWAL_STATUS` does not deactivate.** Turning auto-renew
+//!    off is a statement about the NEXT period, not this one; the subscriber
+//!    keeps what they paid for until `current_period_end`. "Cancellation stops
+//!    minting" is realized by the `EXPIRED` that follows (≈5 minutes later under
+//!    accelerated sandbox renewals, a month later in production).
+//! 3. **Ordering is by the transaction's own `signedDate`.** Apple retries for
+//!    days and does not guarantee order, so an `EXPIRED` delivered after a
+//!    `DID_RENEW` must not deactivate a row that has since renewed.
+//!
+//! On which `signedDate`: the row's `last_event_signed_date` is written by
+//! [`crate::store::SqliteSubscriptionRepo::bind_app_store_transaction`] from the
+//! **transaction** JWS's stamp, so the guard here compares the same artifact's
+//! stamp. The notification envelope carries its own, slightly later
+//! `signedDate`; mixing the two would compare stamps from different artifacts
+//! and let a replay slip through on the difference.
+
+use crate::appstore::model::{NotificationPayload, TransactionPayload};
+use crate::store::{Rail, Subscription};
+
+/// Apple's notification-type vocabulary, as the strings the rail acts on. Kept
+/// as `&str` comparisons rather than an enum on purpose: an unrecognized type
+/// must be *ignorable*, and a typed enum would turn one into a deserialization
+/// failure — which would make Apple retry a notification we can never accept.
+mod kind {
+    pub const SUBSCRIBED: &str = "SUBSCRIBED";
+    pub const DID_RENEW: &str = "DID_RENEW";
+    pub const EXPIRED: &str = "EXPIRED";
+    pub const DID_CHANGE_RENEWAL_STATUS: &str = "DID_CHANGE_RENEWAL_STATUS";
+    pub const REFUND: &str = "REFUND";
+    /// The wiring check Apple's `request-test-notification` endpoint produces.
+    pub const TEST: &str = "TEST";
+}
+
+/// One notification, with both of its signed halves already through the H6
+/// predicate ([`crate::appstore::jws::verify_apple_jws`]).
+///
+/// `transaction` is `None` exactly when the notification carried no
+/// `signedTransactionInfo` — a `TEST`, or a future type that concerns no
+/// specific transaction.
+#[derive(Debug, Clone, Copy)]
+pub struct NotificationEvent<'a> {
+    /// The verified outer envelope.
+    pub notification: &'a NotificationPayload,
+    /// The verified nested transaction, when the notification carried one.
+    pub transaction: Option<&'a TransactionPayload>,
+}
+
+impl NotificationEvent<'_> {
+    /// The transaction id this event concerns, if any — the row lookup key.
+    pub fn original_transaction_id(&self) -> Option<&str> {
+        self.transaction.map(|t| t.original_transaction_id.as_str())
+    }
+}
+
+/// What [`fold`] decided to write.
+///
+/// Every writing arm also stamps `last_event_signed_date`; that is what makes
+/// the replay guard hold for deactivations as well as renewals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowMutation {
+    /// Write nothing. `reason` is a stable, append-only log/metric string.
+    None {
+        /// Why the event was not applied.
+        reason: &'static str,
+    },
+    /// A period advance: the row becomes (or stays) active with a new end.
+    ///
+    /// This also resets `rebind_count`, which is what makes H5(a)'s "≈3 rebinds
+    /// per period" mean *per period* without a fourth bookkeeping column — the
+    /// same reset `bind_app_store_transaction` performs on its own advance.
+    Renew {
+        /// Exclusive upper bound, unix SECONDS (converted from Apple's ms).
+        current_period_end: i64,
+        /// Apple's `productId` for this period.
+        plan: String,
+    },
+    /// The row stops entitling now: `EXPIRED`, `REFUND`, or any revoked
+    /// transaction.
+    Deactivate,
+    /// Record that the event was seen; leave status and period alone.
+    Touch,
+}
+
+impl RowMutation {
+    /// A stable label for logs and the route's response body.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::None { .. } => "ignored",
+            Self::Renew { .. } => "renewed",
+            Self::Deactivate => "deactivated",
+            Self::Touch => "touched",
+        }
+    }
+}
+
+/// Decide what a verified notification does to the row it concerns.
+///
+/// `row` is the current state of the subscription carrying this event's
+/// `originalTransactionId`, or `None` if no row holds it.
+pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutation {
+    let notification_type = event.notification.notification_type.as_str();
+
+    // A notification with no transaction concerns no row. TEST is called out
+    // separately because it is an expected, healthy occurrence (the runbook's
+    // pre-purchase wiring check), not an anomaly worth an alarming log line.
+    let Some(transaction) = event.transaction else {
+        return RowMutation::None {
+            reason: if notification_type == kind::TEST {
+                "test_notification"
+            } else {
+                "no_transaction"
+            },
+        };
+    };
+
+    // Rule 1: the rail never creates. See the module docs.
+    let Some(row) = row else {
+        return RowMutation::None {
+            reason: "unknown_transaction",
+        };
+    };
+
+    // Defense in depth above the `rail = 'app_store'` lookup predicate: a comp
+    // grant is the operator's record and is never touched by a billing rail.
+    if row.rail != Rail::AppStore {
+        return RowMutation::None {
+            reason: "not_an_app_store_row",
+        };
+    }
+
+    // Rule 3: strictly-newer only. Equal stamps are replays of an event already
+    // folded, so they are refused by the same comparison.
+    if row
+        .last_event_signed_date
+        .is_some_and(|prior| transaction.signed_date <= prior)
+    {
+        return RowMutation::None {
+            reason: "stale_event",
+        };
+    }
+
+    // A revoked transaction deactivates under ANY notification type — Apple can
+    // report a refund through more than one shape, and none of them should be
+    // able to leave a revoked transaction entitling.
+    if transaction.revocation_date.is_some() {
+        return RowMutation::Deactivate;
+    }
+
+    match notification_type {
+        // Both SUBSCRIBED subtypes (INITIAL_BUY, RESUBSCRIBE) take this arm: a
+        // resubscribe reactivates the row exactly as a first purchase would
+        // populate it, so the subtype is logged, never branched on.
+        kind::SUBSCRIBED | kind::DID_RENEW => match transaction.expires_date {
+            // An auto-renewable subscription always carries an expiry. Its
+            // absence is fail-closed — the row keeps its old period and lapses
+            // on schedule rather than being advanced to an unknown one.
+            None => RowMutation::None {
+                reason: "missing_expires_date",
+            },
+            Some(expires_ms) => RowMutation::Renew {
+                current_period_end: expires_ms.div_euclid(1000),
+                plan: transaction.product_id.clone(),
+            },
+        },
+        kind::EXPIRED | kind::REFUND => RowMutation::Deactivate,
+        // Rule 2: auto-renew off is about the NEXT period.
+        kind::DID_CHANGE_RENEWAL_STATUS => RowMutation::Touch,
+        _ => RowMutation::None {
+            reason: "unhandled_type",
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::SubscriptionStatus;
+
+    const SIGNED_MS: i64 = 1_750_000_000_000;
+    const EXPIRES_MS: i64 = 1_760_000_000_000;
+
+    fn notification(notification_type: &str, subtype: Option<&str>) -> NotificationPayload {
+        NotificationPayload {
+            notification_type: notification_type.to_string(),
+            subtype: subtype.map(str::to_string),
+            signed_date: SIGNED_MS,
+            data: None,
+        }
+    }
+
+    fn transaction(signed_ms: i64) -> TransactionPayload {
+        TransactionPayload {
+            bundle_id: "systems.proxenos.Example".to_string(),
+            product_id: "relay.monthly".to_string(),
+            original_transaction_id: "2000000000000001".to_string(),
+            transaction_id: "2000000000000002".to_string(),
+            environment: "Sandbox".to_string(),
+            signed_date: signed_ms,
+            expires_date: Some(EXPIRES_MS),
+            revocation_date: None,
+        }
+    }
+
+    fn row(last_event_signed_date: Option<i64>) -> Subscription {
+        Subscription {
+            id: 1,
+            root_pub_hash: "a".repeat(64),
+            rail: Rail::AppStore,
+            rail_subscription_id: Some("2000000000000001".to_string()),
+            status: SubscriptionStatus::Active,
+            current_period_end: Some(1_755_000_000),
+            rebind_count: 0,
+            rebound_at: None,
+            plan: Some("relay.monthly".to_string()),
+            environment: Some("Sandbox".to_string()),
+            last_event_signed_date,
+            superseded_rail_subscription_id: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// The decision table, one row per (type, subtype) Apple sends us.
+    #[test]
+    fn the_event_table_decides_correctly() {
+        let existing = row(Some(SIGNED_MS - 1));
+        let txn = transaction(SIGNED_MS);
+        let case = |ty: &str, subtype: Option<&str>| {
+            let n = notification(ty, subtype);
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&existing),
+            )
+        };
+
+        let renewed = RowMutation::Renew {
+            current_period_end: EXPIRES_MS / 1000,
+            plan: "relay.monthly".to_string(),
+        };
+        assert_eq!(case("SUBSCRIBED", Some("INITIAL_BUY")), renewed);
+        assert_eq!(case("SUBSCRIBED", Some("RESUBSCRIBE")), renewed);
+        assert_eq!(case("DID_RENEW", None), renewed);
+        assert_eq!(case("EXPIRED", Some("VOLUNTARY")), RowMutation::Deactivate);
+        assert_eq!(case("REFUND", None), RowMutation::Deactivate);
+        assert_eq!(
+            case("CONSUMPTION_REQUEST", None),
+            RowMutation::None {
+                reason: "unhandled_type"
+            }
+        );
+    }
+
+    /// The rule most likely to be "corrected" wrongly by a later reader:
+    /// turning auto-renew off must NOT end the period the subscriber paid for.
+    #[test]
+    fn auto_renew_disabled_does_not_deactivate() {
+        let existing = row(Some(SIGNED_MS - 1));
+        let txn = transaction(SIGNED_MS);
+        let n = notification("DID_CHANGE_RENEWAL_STATUS", Some("AUTO_RENEW_DISABLED"));
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&existing),
+            ),
+            RowMutation::Touch,
+            "cancellation is realized by the later EXPIRED, never here"
+        );
+    }
+
+    /// A refund is immediate — unlike a cancellation, there is no paid-for
+    /// remainder to honour.
+    #[test]
+    fn a_refund_deactivates_immediately() {
+        let existing = row(Some(SIGNED_MS - 1));
+        let n = notification("REFUND", None);
+        let txn = transaction(SIGNED_MS);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&existing),
+            ),
+            RowMutation::Deactivate
+        );
+
+        // And a revoked transaction deactivates under any type at all — even a
+        // DID_RENEW that would otherwise have advanced the period.
+        let mut revoked = transaction(SIGNED_MS);
+        revoked.revocation_date = Some(SIGNED_MS);
+        let renew = notification("DID_RENEW", None);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &renew,
+                    transaction: Some(&revoked),
+                },
+                Some(&existing),
+            ),
+            RowMutation::Deactivate
+        );
+    }
+
+    /// Apple retries for days, unordered: a stale EXPIRED must not undo a
+    /// renewal that has already been folded.
+    #[test]
+    fn a_stale_event_is_ignored() {
+        let existing = row(Some(SIGNED_MS));
+        let stale = notification("EXPIRED", None);
+
+        for signed in [SIGNED_MS - 1, SIGNED_MS] {
+            let txn = transaction(signed);
+            assert_eq!(
+                fold(
+                    &NotificationEvent {
+                        notification: &stale,
+                        transaction: Some(&txn),
+                    },
+                    Some(&existing),
+                ),
+                RowMutation::None {
+                    reason: "stale_event"
+                },
+                "equal stamps are replays too, not just older ones"
+            );
+        }
+
+        // One millisecond newer is enough — the guard is strict, not fuzzy.
+        let fresh = transaction(SIGNED_MS + 1);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &stale,
+                    transaction: Some(&fresh),
+                },
+                Some(&existing),
+            ),
+            RowMutation::Deactivate
+        );
+    }
+
+    /// Rule 1: the rail never creates a row, so the SUBSCRIBED-before-subscribe
+    /// delivery race resolves itself.
+    #[test]
+    fn an_unknown_transaction_is_a_no_op() {
+        let n = notification("SUBSCRIBED", Some("INITIAL_BUY"));
+        let txn = transaction(SIGNED_MS);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                None,
+            ),
+            RowMutation::None {
+                reason: "unknown_transaction"
+            }
+        );
+    }
+
+    /// A comp grant is the operator's record; no billing rail may mutate it.
+    #[test]
+    fn a_comp_row_is_never_touched_by_the_rail() {
+        let mut comp = row(None);
+        comp.rail = Rail::Comp;
+        comp.rail_subscription_id = None;
+        let n = notification("EXPIRED", None);
+        let txn = transaction(SIGNED_MS);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&comp),
+            ),
+            RowMutation::None {
+                reason: "not_an_app_store_row"
+            }
+        );
+    }
+
+    /// A TEST notification is the healthy wiring check, distinguished from a
+    /// genuinely malformed transaction-less event.
+    #[test]
+    fn transaction_less_notifications_are_distinguished() {
+        let test = notification("TEST", None);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &test,
+                    transaction: None,
+                },
+                None,
+            ),
+            RowMutation::None {
+                reason: "test_notification"
+            }
+        );
+
+        let odd = notification("DID_RENEW", None);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &odd,
+                    transaction: None,
+                },
+                None,
+            ),
+            RowMutation::None {
+                reason: "no_transaction"
+            }
+        );
+    }
+
+    /// Fail-closed: an advance with no expiry leaves the row on its known
+    /// period rather than extending it to an unknown one.
+    #[test]
+    fn a_renewal_without_an_expiry_is_refused() {
+        let existing = row(Some(SIGNED_MS - 1));
+        let mut txn = transaction(SIGNED_MS);
+        txn.expires_date = None;
+        let n = notification("DID_RENEW", None);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&existing),
+            ),
+            RowMutation::None {
+                reason: "missing_expires_date"
+            }
+        );
+    }
+
+    /// A row that has never folded an event (bound but never renewed) accepts
+    /// the first one that arrives.
+    #[test]
+    fn a_row_with_no_prior_stamp_accepts_any_event() {
+        let existing = row(None);
+        let n = notification("DID_RENEW", None);
+        let txn = transaction(1);
+        assert!(matches!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&txn),
+                },
+                Some(&existing),
+            ),
+            RowMutation::Renew { .. }
+        ));
+    }
+
+    #[test]
+    fn labels_are_stable_and_distinct() {
+        let labels = [
+            RowMutation::None { reason: "x" }.label(),
+            RowMutation::Renew {
+                current_period_end: 1,
+                plan: String::new(),
+            }
+            .label(),
+            RowMutation::Deactivate.label(),
+            RowMutation::Touch.label(),
+        ];
+        assert_eq!(labels, ["ignored", "renewed", "deactivated", "touched"]);
+    }
+}

@@ -8,7 +8,9 @@
 //!   10.1 verifier accepts), the refusal arms, the rate limit, and the comp
 //!   arms (byte-indistinguishability, dated lapse, the CLI round-trip).
 //! - **10.4:** the H6 Apple JWS predicate matrix, driven by an in-process
-//!   Apple-shaped certificate chain (`tests/common/mod.rs`).
+//!   Apple-shaped certificate chain (`tests/common/mod.rs`); the `/v1/subscribe`
+//!   rail (H5(a) bind rules + the H5(b) proof-of-possession); and the
+//!   notification rail, whose headline arm is `a_cancellation_stops_the_mint`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -1097,7 +1099,11 @@ async fn rail_refusal_arms() {
 #[tokio::test]
 async fn the_rail_is_absent_when_unconfigured() {
     let h = harness(NO_LIMIT).await;
-    for uri in ["/v1/subscribe", "/v1/subscribe/nonce"] {
+    for uri in [
+        "/v1/subscribe",
+        "/v1/subscribe/nonce",
+        "/v1/appstore/notifications",
+    ] {
         let response = h
             .router
             .clone()
@@ -1114,4 +1120,370 @@ async fn the_rail_is_absent_when_unconfigured() {
             .expect("oneshot");
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
     }
+}
+
+// =============================================================================
+// The notification rail (byzantion/10.4): `POST /v1/appstore/notifications`.
+//
+// `/v1/subscribe` gives a row its birth; these keep it true. The arm to read
+// first is `a_cancellation_stops_the_mint` — it is the milestone's whole
+// revenue story in one test, and the only reason the endpoint exists.
+// =============================================================================
+
+/// Notification stamps sit after the subscribe stamp so the fold's ordering
+/// guard admits them, and inside the fixture chain's validity window.
+const EVENT_SIGNED_MS: i64 = SIGNED_DATE_MS + 1_000;
+
+/// Wrap a transaction JWS in a Server Notification V2 envelope, signed
+/// independently by the fixture leaf — two signatures, as Apple sends them.
+fn notification_jws(
+    notification_type: &str,
+    subtype: Option<&str>,
+    signed_date_ms: i64,
+    inner: Option<&str>,
+) -> String {
+    let mut payload = serde_json::json!({
+        "notificationType": notification_type,
+        "signedDate": signed_date_ms,
+    });
+    if let Some(subtype) = subtype {
+        payload["subtype"] = serde_json::json!(subtype);
+    }
+    if let Some(inner) = inner {
+        payload["data"] = serde_json::json!({
+            "bundleId": BUNDLE_ID,
+            "environment": "Sandbox",
+            "signedTransactionInfo": inner,
+        });
+    }
+    sign_jws(&good_header(), &payload)
+}
+
+async fn post_notification(
+    router: &Router,
+    signed_payload: &str,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::json!({ "signedPayload": signed_payload });
+    post_notification_body(router, serde_json::to_vec(&body).unwrap()).await
+}
+
+async fn post_notification_body(router: &Router, body: Vec<u8>) -> (StatusCode, serde_json::Value) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/appstore/notifications")
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from(PEER)))
+                .body(Body::from(body))
+                .expect("request"),
+        )
+        .await
+        .expect("oneshot");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json)
+}
+
+/// A subscribed mesh that lands an active row and a verifying voucher — the
+/// shared opening move for the arms below.
+async fn subscribed(h: &Harness, seed: u8, transaction_id: &str) -> (SigningKey, String) {
+    let root = mesh_root(seed);
+    let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+    let jws = transaction_jws(transaction_id, SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, _) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::OK, "the opening purchase must bind");
+    (root, encode_hex(&root_pub))
+}
+
+/// **The milestone's point.** A cancellation reaches the service as an EXPIRED
+/// notification, and the very next voucher request is refused. Without this
+/// endpoint the row would keep minting until its stale `current_period_end`
+/// drifted past — up to a full billing period of free relay transit per lapse.
+#[tokio::test]
+async fn a_cancellation_stops_the_mint() {
+    let h = rail_harness().await;
+    let (_root, root_hex) = subscribed(&h, 0x51, "2000000000000101").await;
+
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK, "a paid mesh mints");
+
+    // Turning auto-renew off does NOT end the paid-for period.
+    let inner = transaction_jws("2000000000000101", EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws(
+            "DID_CHANGE_RENEWAL_STATUS",
+            Some("AUTO_RENEW_DISABLED"),
+            EVENT_SIGNED_MS,
+            Some(&inner),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "touched");
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "cancellation must not revoke the period already paid for"
+    );
+
+    // The EXPIRED that follows is what actually stops it.
+    let inner = transaction_jws("2000000000000101", EVENT_SIGNED_MS + 1, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws(
+            "EXPIRED",
+            Some("VOLUNTARY"),
+            EVENT_SIGNED_MS + 1,
+            Some(&inner),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "deactivated");
+
+    let (status, body) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["error"], "subscription_inactive",
+        "a lapsed root stays distinguishable from one that never subscribed"
+    );
+}
+
+/// A renewal advances the period through the wire, not just in the fold.
+#[tokio::test]
+async fn a_renewal_advances_the_period() {
+    let h = rail_harness().await;
+    let (root, _) = subscribed(&h, 0x52, "2000000000000102").await;
+    let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+
+    let extended = EXPIRES_MS + 30 * 24 * 3600 * 1000;
+    let inner = transaction_jws("2000000000000102", EVENT_SIGNED_MS, extended);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("DID_RENEW", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "renewed");
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].current_period_end, Some(extended / 1000));
+    assert_eq!(
+        rows[0].last_event_signed_date,
+        Some(EVENT_SIGNED_MS),
+        "the fold stamps the artifact that caused it"
+    );
+}
+
+/// Apple retries for days and does not order deliveries: an EXPIRED that
+/// arrives after the renewal it predates must not undo it.
+#[tokio::test]
+async fn a_stale_notification_cannot_undo_a_renewal() {
+    let h = rail_harness().await;
+    let (root, root_hex) = subscribed(&h, 0x53, "2000000000000103").await;
+    let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+
+    let inner = transaction_jws("2000000000000103", EVENT_SIGNED_MS + 10, EXPIRES_MS);
+    let (status, _) = post_notification(
+        &h.router,
+        &notification_jws("DID_RENEW", None, EVENT_SIGNED_MS + 10, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // An older EXPIRED, delivered late.
+    let stale = transaction_jws("2000000000000103", EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("EXPIRED", None, EVENT_SIGNED_MS, Some(&stale)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a stale delivery is not an error");
+    assert_eq!(body["outcome"], "ignored");
+    assert_eq!(body["reason"], "stale_event");
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert!(rows[0].active_at(1), "the renewal stands");
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A refund ends entitlement immediately — there is no paid-for remainder to
+/// honour, unlike a cancellation.
+#[tokio::test]
+async fn a_refund_deactivates_immediately() {
+    let h = rail_harness().await;
+    let (_root, root_hex) = subscribed(&h, 0x54, "2000000000000104").await;
+
+    let inner = transaction_jws("2000000000000104", EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "deactivated");
+
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// The runbook's pre-purchase wiring check: a TEST notification carries no
+/// `data` at all and must be accepted cleanly.
+#[tokio::test]
+async fn a_test_notification_is_accepted() {
+    let h = rail_harness().await;
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("TEST", None, EVENT_SIGNED_MS, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "ignored");
+    assert_eq!(body["reason"], "test_notification");
+}
+
+/// The rail NEVER creates a row: a notification carries no root key, so an
+/// event for a transaction nobody has bound is a clean no-op. This is also the
+/// SUBSCRIBED-before-subscribe delivery race.
+#[tokio::test]
+async fn an_unknown_transaction_creates_nothing() {
+    let h = rail_harness().await;
+    let inner = transaction_jws("2000000000009999", EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws(
+            "SUBSCRIBED",
+            Some("INITIAL_BUY"),
+            EVENT_SIGNED_MS,
+            Some(&inner),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "ignored");
+    assert_eq!(body["reason"], "unknown_transaction");
+    assert!(
+        h.repo.list_all().await.expect("rows").is_empty(),
+        "the notification rail must never invent a row"
+    );
+}
+
+/// The nested transaction is verified on its own merits — arriving inside a
+/// genuine envelope earns it nothing.
+#[tokio::test]
+async fn the_nested_transaction_is_verified_separately() {
+    let h = rail_harness().await;
+    let (_root, root_hex) = subscribed(&h, 0x55, "2000000000000105").await;
+
+    // A perfectly signed envelope wrapping a tampered inner JWS.
+    let inner = transaction_jws("2000000000000105", EVENT_SIGNED_MS, EXPIRES_MS);
+    let mut parts: Vec<&str> = inner.split('.').collect();
+    let forged_payload = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&serde_json::json!({
+            "bundleId": BUNDLE_ID,
+            "productId": PRODUCT_ID,
+            "originalTransactionId": "2000000000000105",
+            "transactionId": "forged",
+            "environment": "Sandbox",
+            "signedDate": EVENT_SIGNED_MS,
+            "expiresDate": EXPIRES_MS,
+        }))
+        .unwrap(),
+    );
+    parts[1] = &forged_payload;
+    let tampered = parts.join(".");
+
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("EXPIRED", None, EVENT_SIGNED_MS, Some(&tampered)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "bad_signature");
+
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK, "nothing was folded");
+}
+
+/// An unverifiable BODY is the one case worth Apple's retries — a forgery, or
+/// our own stale anchor pin.
+#[tokio::test]
+async fn an_unverifiable_notification_is_refused() {
+    let h = rail_harness().await;
+    let inner = transaction_jws("2000000000000106", EVENT_SIGNED_MS, EXPIRES_MS);
+    let good = notification_jws("EXPIRED", None, EVENT_SIGNED_MS, Some(&inner));
+
+    // alg:none over the same payload — the classic probe.
+    let mut header = good_header();
+    header["alg"] = serde_json::json!("none");
+    let unsigned = format!(
+        "{}.{}.",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap()),
+        good.split('.').nth(1).unwrap()
+    );
+    let (status, body) = post_notification(&h.router, &unsigned).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "unsupported_alg");
+
+    // And a body that is not a JWS at all.
+    let (status, _) = post_notification(&h.router, "not a jws").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A body that is not even JSON.
+    let (status, _) = post_notification_body(&h.router, b"<xml/>".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// A genuine artifact for another app is not ours to fold — and answering a
+/// refusal would ask Apple to redeliver it for days.
+#[tokio::test]
+async fn a_foreign_notification_is_accepted_but_not_folded() {
+    let h = rail_harness().await;
+    let (_root, root_hex) = subscribed(&h, 0x56, "2000000000000107").await;
+
+    let foreign = sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": "systems.proxenos.SomeOtherApp",
+            "productId": PRODUCT_ID,
+            "originalTransactionId": "2000000000000107",
+            "transactionId": "2000000000000107-x",
+            "environment": "Sandbox",
+            "signedDate": EVENT_SIGNED_MS,
+            "expiresDate": EXPIRES_MS,
+        }),
+    );
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("EXPIRED", None, EVENT_SIGNED_MS, Some(&foreign)),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "genuine but not ours: accepted, so Apple stops retrying"
+    );
+    assert_eq!(body["reason"], "bundle_id_mismatch");
+
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK, "our row was not touched");
+}
+
+/// The work these routes do is ECDSA over attacker-supplied bytes, so the
+/// bound belongs before the parse.
+#[tokio::test]
+async fn an_oversized_body_is_refused() {
+    let h = rail_harness().await;
+    let body = vec![b'x'; proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES + 1];
+    let (status, _) = post_notification_body(&h.router, body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }

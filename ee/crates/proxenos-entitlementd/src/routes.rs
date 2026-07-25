@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -68,6 +68,15 @@ pub struct RateLimitConfig {
 /// Entries beyond this trigger an expired-window sweep on the next insert —
 /// a stale-accumulation bound, not a hard ceiling (live entries still insert).
 const RATE_MAP_SWEEP_LEN: usize = 4096;
+
+/// How much more generous the notification bucket is than the voucher one.
+///
+/// Apple delivers from a small set of its own addresses and retries hard, so
+/// the voucher endpoint's per-source shape would throttle *Apple* — the one
+/// caller whose deliveries we most want to accept. This bucket therefore exists
+/// only to bound CPU under a flood of unverifiable bodies, not to ration a
+/// legitimate caller. It shares the disable-at-zero convention.
+const NOTIFICATION_RATE_FACTOR: u32 = 20;
 
 pub(crate) struct RateLimiter {
     max: u32,
@@ -129,6 +138,9 @@ pub struct AppState {
     /// routine and frequent, purchases are rare and expensive, and one must
     /// never be able to exhaust the other's allowance.
     pub(crate) subscribe_rate: RateLimiter,
+    /// A THIRD bucket for Apple's notification deliveries — see
+    /// [`NOTIFICATION_RATE_FACTOR`] for why it is not shaped like the others.
+    pub(crate) notification_rate: RateLimiter,
     pub(crate) nonces: NonceStore,
     pub(crate) app_store: Option<AppStoreConfig>,
     /// Whether to believe `X-Forwarded-For`. OFF by default; see [`client_ip`].
@@ -148,6 +160,10 @@ impl AppState {
             signer,
             rate: RateLimiter::new(rate),
             subscribe_rate: RateLimiter::new(rate),
+            notification_rate: RateLimiter::new(RateLimitConfig {
+                max_per_window: rate.max_per_window.saturating_mul(NOTIFICATION_RATE_FACTOR),
+                window_secs: rate.window_secs,
+            }),
             nonces: NonceStore::new(),
             app_store: None,
             trust_forwarded_for: false,
@@ -188,12 +204,23 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/v1/voucher", post(voucher));
     if app_store_configured {
+        // Both JWS-bearing routes carry a hard body cap: the work they do is
+        // ECDSA over attacker-supplied bytes, so the bound belongs before the
+        // parse, not after it.
+        let body_limit = DefaultBodyLimit::max(crate::notifications::MAX_JWS_BODY_BYTES);
         router = router
             .route(
                 "/v1/subscribe/nonce",
                 post(crate::subscribe::subscribe_nonce),
             )
-            .route("/v1/subscribe", post(crate::subscribe::subscribe));
+            .route(
+                "/v1/subscribe",
+                post(crate::subscribe::subscribe).layer(body_limit),
+            )
+            .route(
+                "/v1/appstore/notifications",
+                post(crate::notifications::appstore_notification).layer(body_limit),
+            );
     }
     router.with_state(Arc::new(state))
 }

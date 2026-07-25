@@ -27,8 +27,10 @@ use zeroize::Zeroizing;
 /// Why an issuer key could not be loaded or generated.
 #[derive(Debug, thiserror::Error)]
 pub enum SignerError {
-    /// Reading or creating the key file failed.
-    #[error("issuer key io at {path}: {source}")]
+    /// Reading or creating the key file failed. Shared with the App Store
+    /// Connect key loader (byzantion/10.4), so the wording names a secret file
+    /// rather than the issuer key specifically.
+    #[error("secret key file io at {path}: {source}")]
     Io {
         /// The offending path.
         path: String,
@@ -36,7 +38,7 @@ pub enum SignerError {
         source: std::io::Error,
     },
     /// The key file is readable beyond its owner — refused wholesale.
-    #[error("issuer key at {path} is group/world-accessible (mode {mode:o}); refusing")]
+    #[error("secret key file at {path} is group/world-accessible (mode {mode:o}); refusing")]
     InsecurePermissions {
         /// The offending path.
         path: String,
@@ -199,6 +201,19 @@ pub fn generate_key_file(path: &Path) -> Result<SoftwareVoucherSigner, SignerErr
         .map_err(|e| SignerError::io(path, e))?;
 
     Ok(SoftwareVoucherSigner { key })
+}
+
+/// Read a secret file with the custody check in force — metadata, the
+/// [`check_permissions`] refusal, then the bytes.
+///
+/// Shared by the issuer key and the App Store Connect API key
+/// (byzantion/10.4): both are secrets whose leak compromises the billing
+/// system, so the custody rule lives in ONE place rather than being restated
+/// per loader and allowed to drift.
+pub(crate) fn read_private_file(path: &Path) -> Result<String, SignerError> {
+    let meta = std::fs::metadata(path).map_err(|e| SignerError::io(path, e))?;
+    check_permissions(path, &meta)?;
+    std::fs::read_to_string(path).map_err(|e| SignerError::io(path, e))
 }
 
 /// The sshd-posture refusal (unix; the crate is unix-only — see lib.rs).

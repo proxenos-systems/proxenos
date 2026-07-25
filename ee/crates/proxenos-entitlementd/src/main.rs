@@ -2,8 +2,10 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The proxenos-entitlementd binary: `serve` + the on-box `comp` CLI +
-//! `keygen`. One artifact on purpose — the comp CLI is `docker exec`-able
-//! against the deployed service's store at 10.4 without a second binary.
+//! `keygen` + the `appstore` operator calls. One artifact on purpose — the
+//! comp CLI and the Apple reconciliation calls are `docker exec`-able against
+//! the deployed service without a second binary, which is what lets this
+//! service ship with no administrative HTTP surface at all (ADR 0028).
 //! All logic lives in the library ([`proxenos_entitlementd`]); this shell
 //! parses, wires, and prints.
 
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use proxenos_entitlementd::appstore::AppStorePolicy;
 use proxenos_entitlementd::appstore::anchors;
+use proxenos_entitlementd::appstore::client::{AppStoreServerApi, AscCredentials};
 use proxenos_entitlementd::appstore::model::Environment;
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{SoftwareVoucherSigner, VoucherSigner as _, generate_key_file};
@@ -103,6 +106,51 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Talk TO Apple: reconcile one subscription, or verify the notification
+    /// URL is wired before a purchase depends on it. CLI-only by design —
+    /// this service exposes no administrative HTTP endpoint (ADR 0028).
+    Appstore {
+        /// The App Store Connect API key id (its `kid`).
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_KEY_ID")]
+        key_id: String,
+        /// The App Store Connect issuer id (a UUID, from Users and Access).
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_ISSUER_ID")]
+        issuer_id: String,
+        /// The `.p8` private key file — mode 0600, like the issuer key.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_KEY_FILE")]
+        key_file: PathBuf,
+        /// The app record's bundle id (scopes the bearer token).
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID")]
+        bundle_id: String,
+        /// `production` or `sandbox` — DIFFERENT API hosts, not a parameter.
+        #[arg(
+            long,
+            env = "PROXENOS_ENTITLEMENT_APPSTORE_ENV",
+            default_value = "production"
+        )]
+        environment: String,
+        #[command(subcommand)]
+        cmd: AppStoreCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AppStoreCmd {
+    /// What Apple says about one subscription, verified through the same H6
+    /// predicate as a pushed notification.
+    Status {
+        /// Apple's `originalTransactionId`.
+        original_transaction_id: String,
+    },
+    /// Ask Apple to deliver a TEST notification to the configured URL. Run
+    /// this BEFORE any purchase — it is the only way to learn the URL is
+    /// wrong while nothing depends on it yet.
+    TestNotification {
+        /// Poll a token from an earlier request instead of asking for a new
+        /// one (Apple needs a moment to attempt delivery).
+        #[arg(long)]
+        token: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -159,6 +207,26 @@ async fn main() -> anyhow::Result<()> {
             println!("issuer_pub_sec1: {}", encode_hex(&signer.issuer_pub_sec1()));
             println!("issuer_key_id:   {}", encode_hex(&signer.issuer_key_id()));
             Ok(())
+        }
+        Cmd::Appstore {
+            key_id,
+            issuer_id,
+            key_file,
+            bundle_id,
+            environment,
+            cmd,
+        } => {
+            run_appstore(
+                AppStoreArgs {
+                    key_id,
+                    issuer_id,
+                    key_file,
+                    bundle_id,
+                    environment,
+                },
+                cmd,
+            )
+            .await
         }
     }
 }
@@ -225,14 +293,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 !app_store_product_ids.is_empty(),
                 "--app-store-bundle-id requires at least one --app-store-product-id"
             );
-            let environment = match app_store_environment.as_str() {
-                "production" => Environment::Production,
-                "sandbox" => Environment::Sandbox,
-                "xcode" => Environment::Xcode,
-                other => anyhow::bail!(
-                    "--app-store-environment must be production|sandbox|xcode (got {other:?})"
-                ),
-            };
+            let environment = parse_environment(&app_store_environment)?;
             let anchors = anchors::configured()?;
             tracing::info!(
                 bundle_id = %bundle_id,
@@ -300,6 +361,96 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
         CompCmd::Remove { root_pub_hash } => {
             let removed = comp::remove(&repo, &root_pub_hash).await?;
             println!("removed {removed} comp row(s)");
+        }
+    }
+    Ok(())
+}
+
+/// The environment flag's vocabulary, shared by `serve` and `appstore` so the
+/// two can never disagree about what `sandbox` means.
+fn parse_environment(value: &str) -> anyhow::Result<Environment> {
+    match value {
+        "production" => Ok(Environment::Production),
+        "sandbox" => Ok(Environment::Sandbox),
+        "xcode" => Ok(Environment::Xcode),
+        other => anyhow::bail!("environment must be production|sandbox|xcode (got {other:?})"),
+    }
+}
+
+/// The `appstore` subcommand's shared credentials, as one struct.
+struct AppStoreArgs {
+    key_id: String,
+    issuer_id: String,
+    key_file: PathBuf,
+    bundle_id: String,
+    environment: String,
+}
+
+async fn run_appstore(args: AppStoreArgs, cmd: AppStoreCmd) -> anyhow::Result<()> {
+    // A storekit-dev build compiles no Apple anchor, so it cannot verify a
+    // response from Apple's servers — and an unverified response is exactly
+    // what this client refuses to produce. Refuse the subcommand instead of
+    // silently answering from an unpinned chain.
+    anyhow::ensure!(
+        !cfg!(feature = "storekit-dev"),
+        "the `appstore` subcommand needs Apple's production anchors, which a \
+         storekit-dev build does not compile in; use a default build"
+    );
+
+    let environment = parse_environment(&args.environment)?;
+    let credentials =
+        AscCredentials::load(&args.key_file, args.key_id, args.issuer_id, args.bundle_id)?;
+    let api = AppStoreServerApi::new(credentials, environment, anchors::configured()?)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+
+    match cmd {
+        AppStoreCmd::Status {
+            original_transaction_id,
+        } => {
+            let transactions = api
+                .subscription_status(&original_transaction_id, now)
+                .await?;
+            if transactions.is_empty() {
+                println!("no transactions (wrong environment, or Apple knows no such id)");
+            }
+            for transaction in transactions {
+                println!(
+                    "product={}  environment={}  expires={}  revoked={}  txn={}",
+                    transaction.product_id,
+                    transaction.environment,
+                    transaction
+                        .expires_date
+                        .map_or_else(|| "never".to_string(), |ms| format_rfc3339(ms / 1000)),
+                    transaction
+                        .revocation_date
+                        .map_or_else(|| "no".to_string(), |ms| format_rfc3339(ms / 1000)),
+                    transaction.transaction_id,
+                );
+            }
+        }
+        AppStoreCmd::TestNotification { token: None } => {
+            let token = api.request_test_notification(now).await?;
+            println!("test notification requested; poll it with:");
+            println!("  proxenos-entitlementd appstore … test-notification --token {token}");
+        }
+        AppStoreCmd::TestNotification { token: Some(token) } => {
+            let result = api.test_notification_result(&token, now).await?;
+            println!(
+                "first send attempt: {}",
+                result
+                    .first_send_attempt_result
+                    .as_deref()
+                    .unwrap_or("(not yet attempted)")
+            );
+            match result.payload {
+                Some(payload) => println!(
+                    "delivered and verified: notificationType={}",
+                    payload.notification_type
+                ),
+                None => println!("no signed payload yet — retry in a few seconds"),
+            }
         }
     }
     Ok(())

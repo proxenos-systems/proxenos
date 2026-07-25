@@ -1,6 +1,7 @@
 # The entitlement service core (byzantion/10.3, ADR 0028): the rail-agnostic
-# subscription store + the voucher endpoint + the on-box comp CLI. No rail is
-# wired at 10.3 (the App Store rail is 10.4).
+# subscription store + the voucher endpoint + the on-box comp CLI, plus the
+# Apple App Store rail (byzantion/10.4) — /v1/subscribe, the Server
+# Notifications fold, and the App Store Server API client.
 
 [package]
 name = "proxenos-entitlementd"
@@ -21,6 +22,7 @@ clap.workspace = true
 p256.workspace = true
 p384.workspace = true
 rand_core.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

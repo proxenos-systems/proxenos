@@ -17,6 +17,15 @@ use std::path::Path;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row as _, SqlitePool};
 
+use crate::appstore::fold::{NotificationEvent, RowMutation, fold};
+
+/// Every column [`row_to_subscription`] reads, in one place — four queries
+/// select the same set, and a list that drifts between them fails at runtime
+/// rather than at compile time.
+const SUBSCRIPTION_COLUMNS: &str = "id, root_pub_hash, rail, rail_subscription_id, status, \
+     current_period_end, rebind_count, rebound_at, plan, environment, \
+     last_event_signed_date, superseded_rail_subscription_id, created_at, updated_at";
+
 /// The two billing rails, from birth (ADR 0028). Store discriminants are the
 /// append-only strings `app_store` | `comp` (CHECK-constrained in the schema).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +190,16 @@ pub enum BindOutcome {
     },
 }
 
+/// The result of [`SqliteSubscriptionRepo::apply_notification`]: what the fold
+/// decided, and which row (if any) it concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedFold {
+    /// The decision — see [`crate::appstore::fold::RowMutation`].
+    pub mutation: RowMutation,
+    /// The row the event concerned; `None` when no row holds the transaction.
+    pub row_id: Option<i64>,
+}
+
 /// Why a bind was refused. Distinct from [`StoreError`] because the rate arm
 /// is a POLICY refusal the caller surfaces to the client, not a fault.
 #[derive(Debug, thiserror::Error)]
@@ -267,13 +286,10 @@ impl SqliteSubscriptionRepo {
         &self,
         root_pub_hash: &str,
     ) -> Result<Vec<Subscription>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT id, root_pub_hash, rail, rail_subscription_id, status, \
-             current_period_end, rebind_count, rebound_at, plan, environment, \
-             last_event_signed_date, superseded_rail_subscription_id, \
-             created_at, updated_at \
-             FROM subscriptions WHERE root_pub_hash = ? ORDER BY id",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+             WHERE root_pub_hash = ? ORDER BY id"
+        ))
         .bind(root_pub_hash)
         .fetch_all(&self.pool)
         .await?;
@@ -282,13 +298,9 @@ impl SqliteSubscriptionRepo {
 
     /// Every row in the store, for operator eyes (`comp list`).
     pub async fn list_all(&self) -> Result<Vec<Subscription>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT id, root_pub_hash, rail, rail_subscription_id, status, \
-             current_period_end, rebind_count, rebound_at, plan, environment, \
-             last_event_signed_date, superseded_rail_subscription_id, \
-             created_at, updated_at \
-             FROM subscriptions ORDER BY root_pub_hash, id",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions ORDER BY root_pub_hash, id"
+        ))
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(row_to_subscription).collect()
@@ -477,6 +489,98 @@ impl SqliteSubscriptionRepo {
 
         tx.commit().await.map_err(StoreError::from)?;
         Ok(outcome)
+    }
+
+    /// Apply a verified Server Notification to the row it concerns
+    /// (byzantion/10.4) — the decision itself is the pure
+    /// [`crate::appstore::fold::fold`], this is the atomic read-decide-write
+    /// around it.
+    ///
+    /// Reading the row INSIDE the transaction is what makes the fold's
+    /// staleness guard hold: a row re-read after another delivery advanced it
+    /// carries the newer `last_event_signed_date`, so the loser folds to
+    /// `stale_event` instead of overwriting the winner.
+    ///
+    /// The lookup is scoped `rail = 'app_store'` — the rail can only ever reach
+    /// rows it created, and never a comp grant.
+    pub async fn apply_notification(
+        &self,
+        event: &NotificationEvent<'_>,
+        now_unix: i64,
+    ) -> Result<AppliedFold, StoreError> {
+        let mut tx = self.pool.begin().await?;
+
+        let existing = match event.original_transaction_id() {
+            Some(id) => sqlx::query(&format!(
+                "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+                 WHERE rail = 'app_store' AND rail_subscription_id = ?"
+            ))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .as_ref()
+            .map(row_to_subscription)
+            .transpose()?,
+            None => None,
+        };
+
+        let mutation = fold(event, existing.as_ref());
+        let row_id = existing.as_ref().map(|row| row.id);
+        // Every writing arm stamps the artifact that caused it, which is what
+        // makes the replay guard cover deactivations as well as renewals.
+        let stamp = event.transaction.map(|t| t.signed_date);
+
+        if let (Some(id), Some(stamp)) = (row_id, stamp) {
+            match &mutation {
+                RowMutation::Renew {
+                    current_period_end,
+                    plan,
+                } => {
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'active', current_period_end = ?, \
+                         plan = ?, last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(current_period_end)
+                    .bind(plan)
+                    .bind(stamp)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::Deactivate => {
+                    // `rail_subscription_id` is deliberately left in place: only
+                    // a REBIND moves it aside, and a lapsed row must keep
+                    // answering `subscription_inactive` rather than reverting to
+                    // `unknown_root`.
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'inactive', \
+                         last_event_signed_date = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(stamp)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::Touch => {
+                    sqlx::query(
+                        "UPDATE subscriptions SET last_event_signed_date = ?, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(stamp)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::None { .. } => {}
+            }
+        }
+
+        tx.commit().await?;
+        Ok(AppliedFold { mutation, row_id })
     }
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
