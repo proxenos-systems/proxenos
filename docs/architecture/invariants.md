@@ -2294,6 +2294,47 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   committed vectors under `crates/proxenos-mesh-cert/tests/vectors/` are
   the cross-language conformance contract; platform fixtures are verified
   in the DEFAULT gate.
+- **Proxenos Root's egress is BOUNDED, and the subscription pane is the
+  scoped exception (byzantion/10.4).** The phone app holds the mesh's root
+  of trust; before 10.4 it opened no socket at all — ceremony requests
+  arrive as files and signed artifacts leave as files, and that isolation
+  is load-bearing, not incidental. The relay-subscription pane adds
+  **exactly two origins**: the entitlement service (the app's own egress)
+  and StoreKit (OS-mediated, no app-level socket). The rules:
+  - **ONE network-bearing source file** in the app target
+    (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
+    field, a discovered value, or anything a ceremony request can
+    influence. "One client" is the property; "a small number" is not.
+  - **No App Transport Security exception**, so the one client cannot be
+    pointed at a plaintext or otherwise-weakened origin. (The app generates
+    its `Info.plist` from build settings, so an exception would live as
+    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
+    the check looks.)
+  - **The ceremony and signing paths stay byte-unchanged**, proven by diff
+    rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
+    `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
+    `MembershipDiff`.
+  - **Nothing root-signed leaves except the subscribe-bind proof**, which is
+    scoped to one server nonce and one Apple transaction and is worthless
+    outside that pair.
+  Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
+  hosted-CI-covered** (there is no iOS lane; its output belongs in the
+  commit body of any `ios/` change). The subscribe-bind message is assembled
+  in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
+  bounded exception to the stamping discipline above, admissible because the
+  artifact is a challenge-response — nothing stamped, nothing persisted, no
+  validity window beyond the nonce's — and because routing it through the
+  shim would require rebuilding the signing XCFramework, which is exactly
+  the diff the third rule keeps empty. The committed
+  `subscribe-bind-*` vectors are what keep the two implementations honest;
+  ARTIFACT assembly (certs, snapshots) stays FFI-only, without exception.
+  The entitlement service's `/v1/*` shapes are now a **cross-boundary
+  contract** (an AGPL client implements an `ee/` service's wire — the license
+  edge crossed by protocol, which is allowed, rather than by dependency, which
+  is not): paths and field
+  names are append-only and versioned BY PATH, since the two halves ship on
+  independent cadences and a phone in the field cannot be updated in lockstep
+  with a redeploy.
 - **Authority/issuer identity is a claim, never a key source.** The
   `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
   which pinned trust anchor to verify against: a verifier MUST resolve them

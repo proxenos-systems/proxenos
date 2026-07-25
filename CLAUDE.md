@@ -940,6 +940,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   marshaling-only, and the committed vectors under
   `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
   contract — full text in invariants.md.
+- Proxenos Root's egress is BOUNDED and the subscription pane is the scoped
+  exception (byzantion/10.4): exactly two origins (the entitlement service +
+  OS-mediated StoreKit), ONE network-bearing source file with a constant
+  origin, no ATS exception, and the eight ceremony/signing files byte-unchanged
+  — asserted by `ios/tools/assert-bounded-egress.sh` (runbook-invoked; there is
+  no iOS CI lane). The subscribe-bind message is the ONE bounded native-Swift
+  assembly (a challenge-response, vector-pinned); ARTIFACT assembly stays
+  FFI-only — full text in invariants.md.
 - The ceremony request schema is v3 (byzantion/5.2): `capability_pubkey` stays
   REQUIRED per member (the v2 rules) and **`relays` is REQUIRED, may be empty**
   (LAN-only explicit — a stale composer fails loudly); Proxenos Root accepts v3

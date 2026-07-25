@@ -704,11 +704,71 @@ matrix:* JWS verification vectors (recorded sandbox artifacts as
 committed fixtures + the local test-chain dev mode); notification
 event-fold table tests; the scripted sandbox rehearsal (purchase →
 notification → active row → voucher; cancel → refusal at next mint).
-*Milestone non-goals:* Stripe; App Review; go-live. *Exit:* a real
-sandbox purchase on the operator's phone reaches an active row and a
-minted voucher; cancellation stops minting; the ASC runbook (app record,
-products, Paid Apps agreement, sandbox tester, sandbox notification URL,
-request-test-notification) is written and was followed.
+*Milestone non-goals:* Stripe; App Review; go-live. *Exit:* the rail
+lands complete and hermetically proven; the ASC runbook is written. The
+device leg (a real sandbox purchase reaching an active row and a minted
+voucher; cancellation stopping the mint) is **DESCOPED to 10.5 as its
+hard gate** — see the close text.
+
+> **CLOSED** (commits `8f84701`, `361d4ab`, `8a79c19`, `05b046d`,
+> `6e78ccc`, `6caea8e`, + this one). Version stays `0.21.0` (milestone,
+> not phase close); audit kinds stay **51**; no root-workspace dep, IPC
+> tag, grant, proto, or root migration.
+>
+> **What landed.** The fifth root-signed label family
+> (`proxenos-subscribe-bind-v1\0`) with golden vectors in the AGPL trunk,
+> the verify half staying in `ee/`. The complete H6 Apple JWS predicate —
+> pinned root AND intermediate, the App-Store-server OID, `alg` compared
+> never dispatched on, `jwk`/`jku`/`x5u` refused, validity checked against
+> the artifact's own `signedDate` — driven by an Apple-SHAPED chain minted
+> in-process (P-384 CAs signing a P-256 leaf, because a single-curve
+> fixture would pass a verifier that is wrong about Apple). `/v1/subscribe`
+> behind four ordered gates (live nonce → proof-of-possession → the JWS
+> predicate → deployment policy), the H5(a) bind rules with rebind history
+> retained, and ee migration `0002`. The notification fold as a PURE
+> decision table, `/v1/appstore/notifications` verifying the envelope and
+> the nested transaction as two independent JWS, and the App Store Server
+> API client as CLI subcommands. The deployable — digest-pinned image,
+> compose, and three runbooks. Root's subscription pane behind the
+> bounded-egress assertion.
+>
+> **AS-BUILT recasts.** (1) The `.p8` is a permission-checked FILE path
+> rather than raw env-provided material — it reuses the issuer key's
+> custody rule (`signer::read_private_file`, mode 0600 refused not warned),
+> since both are secrets whose leak compromises billing. (2) Environment
+> enforcement is strict-equality RUNTIME config while only the local
+> StoreKit chain is compile-gated: H6's "mutually exclusive" is about the
+> dev cert (a `storekit-dev` build compiles no Apple anchor at all), and
+> Production-vs-Sandbox are both Apple-signed over the same chain, which is
+> what lets one binary serve the rehearsal and production. (3) The
+> committed sandbox JWS fixtures move to 10.5 with the rehearsal that
+> records them; the in-process chain carries the matrix meanwhile. (4) The
+> subscribe-bind message is assembled in native Swift, a bounded exception
+> to byzantion/1.5's FFI-assembly discipline, argued in `invariants.md` and
+> pinned by the committed vector — artifact assembly stays FFI-only.
+>
+> **DESCOPED, honestly (the house rule: named, never masked).** No Apple
+> Developer Program membership, app record, or agreement exists, and the
+> rehearsal additionally needs a publicly-reachable HTTPS deployment (Apple
+> will not deliver Server Notifications to plain HTTP; iOS ATS will not let
+> Root call one) — infrastructure this phase only schedules at 10.6. So the
+> device leg did not run. **The rail is NOT proven against Apple.** What is
+> proven is that the predicate, the bind rules, and the fold are correct
+> against an Apple-shaped chain, that the service deploys and mints from a
+> container, and that the phone's proof bytes match the Rust vector. The
+> hermetic dev-chain proof must not be read as the Apple-signed one. The
+> device leg becomes **10.5's hard gate**.
+>
+> **Evidence.** `ee` gate green in BOTH build shapes — fmt, clippy
+> `-D warnings`, tests (83 default / 82 under `--features storekit-dev`,
+> the difference being the production-anchor test the dev build does not
+> compile), and `cargo deny check licenses`; the root gate green and still green
+> with `ee/` deleted; a real container refusing a 0444 key with the exact
+> message the runbook quotes, then serving and minting a voucher carrying
+> the expected issuer selector; `BUILD SUCCEEDED` / `TEST SUCCEEDED` on
+> iPhone 17 simulator with both vector-parity arms passing; the
+> bounded-egress script passing all three assertions with an empty
+> `.xcodeproj` diff.
 
 **byzantion/10.5 — the seat + the desktop app.** *What lands where:*
 `crates/proxenos-daemon/src/config.rs` — `[mesh.entitlement] { url
@@ -747,6 +807,20 @@ Subscribe affordance is copy + the phone, not a browser open).
 *Exit:* the local-twin e2e — a fixture-vouchered seat relays through a
 gated local agora; a voucherless seat renders the typed `entitlement:`
 reason in the Fleet pane.
+
+> **HARD GATE, inherited from 10.4 (the house honest-descope rule).** 10.5
+> does not close until the **App Store device leg** runs and is recorded:
+> the ASC prerequisites executed per the runbook in
+> `ee/crates/proxenos-entitlementd/README.md` (throwaway bundle id + ASC app
+> name, scratch SE root, Paid Applications agreement ACTIVE,
+> `request-test-notification` BEFORE any purchase), a publicly-reachable
+> HTTPS sandbox deployment, then: purchase → notification → active row →
+> minted voucher, and cancel → `EXPIRED` (≈5 min under accelerated sandbox
+> renewals) → the next mint refused. The recorded sandbox JWS artifacts land
+> as committed fixtures under
+> `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` with that run.
+> Deferring it again requires the same explicit naming — it may not quietly
+> become 10.6's problem, and no capstone arm may stand in for it.
 
 **byzantion/10.6 — the production flip + the recorded capstone
 (+ close).** First half, the LOAD-BEARING deploy order: the production issuer
