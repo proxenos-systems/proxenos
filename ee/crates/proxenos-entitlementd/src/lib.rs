@@ -37,9 +37,11 @@ compile_error!(
 
 pub mod appstore;
 pub mod comp;
+pub mod pop;
 pub mod routes;
 pub mod signer;
 pub mod store;
+pub mod subscribe;
 
 /// Lowercase-hex encode (the root workspace's `proxenos_types::hex` shape,
 /// hand-rolled here — a five-line helper is not worth a cross-workspace dep).

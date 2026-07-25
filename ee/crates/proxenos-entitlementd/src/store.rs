@@ -95,6 +95,15 @@ pub struct Subscription {
     pub rebind_count: i64,
     /// H5(a) bookkeeping — when the last rebind happened.
     pub rebound_at: Option<i64>,
+    /// The rail's product identity (Apple `productId`); `None` for comp.
+    pub plan: Option<String>,
+    /// Apple's environment for this row; `None` for comp (migration 0002).
+    pub environment: Option<String>,
+    /// `signedDate` of the newest Apple artifact folded here, in Apple's
+    /// MILLISECONDS — the replay/ordering guard (migration 0002).
+    pub last_event_signed_date: Option<i64>,
+    /// The transaction id this row used to hold before being rebound away.
+    pub superseded_rail_subscription_id: Option<String>,
     /// Row creation, unix seconds.
     pub created_at: i64,
     /// Last write, unix seconds.
@@ -122,7 +131,70 @@ pub enum RootStatus {
     /// Rows exist but none entitles at `now` (the 403 arm).
     Inactive,
     /// At least one row entitles at `now`; carries one such row.
-    Active(Subscription),
+    ///
+    /// Boxed: `Subscription` grew past clippy's large-variant threshold with
+    /// migration 0002's columns, and the two refusal arms carry no data. One
+    /// allocation per voucher request, on a path that then does an ECDSA sign.
+    Active(Box<Subscription>),
+}
+
+/// How many times one Apple transaction may be rebound to a different mesh
+/// root within a billing period before the service refuses (H5(a)'s "≈3").
+///
+/// Rebinding is legitimate — a re-rooted fleet after the ADR-0014 phone
+/// migration, a replaced device — so it cannot be forbidden. But it is also
+/// precisely how a single $0 introductory trial would be farmed across N
+/// meshes, so it is bounded. The counter resets on a period advance, which is
+/// what makes the bound "per period" without a separate window column.
+pub const MAX_REBINDS_PER_PERIOD: i64 = 3;
+
+/// What [`SqliteSubscriptionRepo::bind_app_store_transaction`] did. Returned
+/// rather than inferred so the caller can log the rebind case distinctly —
+/// it is the one worth noticing in operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindOutcome {
+    /// First bind of this transaction.
+    Created {
+        /// The new row.
+        id: i64,
+    },
+    /// Same mesh, newer artifact: period advanced.
+    Updated {
+        /// The row updated.
+        id: i64,
+    },
+    /// Same mesh, artifact not newer than what the row already folded — a
+    /// replay or an out-of-order delivery. Deliberately a success: the caller
+    /// asked for a state that already holds.
+    Unchanged {
+        /// The untouched row.
+        id: i64,
+    },
+    /// The transaction moved to a DIFFERENT mesh root.
+    Rebound {
+        /// The new active row.
+        id: i64,
+        /// The row deactivated in the same transaction.
+        previous_id: i64,
+        /// The new cumulative count for this period.
+        rebind_count: i64,
+    },
+}
+
+/// Why a bind was refused. Distinct from [`StoreError`] because the rate arm
+/// is a POLICY refusal the caller surfaces to the client, not a fault.
+#[derive(Debug, thiserror::Error)]
+pub enum BindError {
+    /// This transaction has already been rebound the maximum number of times
+    /// in the current period ([`MAX_REBINDS_PER_PERIOD`]).
+    #[error("transaction rebound too many times this period ({rebind_count})")]
+    RebindRateExceeded {
+        /// The count already recorded (the attempt would have exceeded it).
+        rebind_count: i64,
+    },
+    /// An underlying store fault.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 /// Store faults. `UnknownDiscriminant` means a row written by a NEWER schema
@@ -197,7 +269,9 @@ impl SqliteSubscriptionRepo {
     ) -> Result<Vec<Subscription>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, root_pub_hash, rail, rail_subscription_id, status, \
-             current_period_end, rebind_count, rebound_at, created_at, updated_at \
+             current_period_end, rebind_count, rebound_at, plan, environment, \
+             last_event_signed_date, superseded_rail_subscription_id, \
+             created_at, updated_at \
              FROM subscriptions WHERE root_pub_hash = ? ORDER BY id",
         )
         .bind(root_pub_hash)
@@ -210,7 +284,9 @@ impl SqliteSubscriptionRepo {
     pub async fn list_all(&self) -> Result<Vec<Subscription>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, root_pub_hash, rail, rail_subscription_id, status, \
-             current_period_end, rebind_count, rebound_at, created_at, updated_at \
+             current_period_end, rebind_count, rebound_at, plan, environment, \
+             last_event_signed_date, superseded_rail_subscription_id, \
+             created_at, updated_at \
              FROM subscriptions ORDER BY root_pub_hash, id",
         )
         .fetch_all(&self.pool)
@@ -242,6 +318,167 @@ impl SqliteSubscriptionRepo {
         Ok(result.last_insert_rowid())
     }
 
+    /// Bind an Apple transaction to a mesh root — the H5(a) rules, in ONE
+    /// transaction.
+    ///
+    /// Three cases, and the third is the one that matters:
+    ///
+    /// 1. **No row for this transaction** ⇒ insert an active row.
+    /// 2. **A row exists for the SAME root** ⇒ a renewal or a re-submission of
+    ///    the same purchase; advance the period. Not a rebind, so the counter
+    ///    does not move — and a period advance RESETS it, which is what makes
+    ///    "≈3 per period" mean per period without a fourth bookkeeping column.
+    /// 3. **A row exists for a DIFFERENT root** ⇒ a REBIND. One Apple
+    ///    transaction must entitle at most one mesh, so the prior row is
+    ///    deactivated in the same transaction, its `rail_subscription_id` moved
+    ///    to `superseded_rail_subscription_id` (freeing the UNIQUE constraint,
+    ///    which is NULL-distinct), and a fresh active row inserted carrying an
+    ///    incremented `rebind_count`.
+    ///
+    /// Rebinding is legitimate — a re-rooted fleet, a phone replacement — but
+    /// it is also exactly how one $0 trial would be farmed across N meshes, so
+    /// it is capped at [`MAX_REBINDS_PER_PERIOD`].
+    ///
+    /// `signed_date_ms` is Apple's own millisecond stamp and acts as the
+    /// ordering guard: an artifact not strictly newer than the row's last one
+    /// is accepted as a no-op rather than allowed to move the period backwards
+    /// (Apple retries out of order, and an old JWS can be re-presented with a
+    /// fresh proof-of-possession).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn bind_app_store_transaction(
+        &self,
+        root_pub_hash: &str,
+        rail_subscription_id: &str,
+        plan: &str,
+        environment: &str,
+        current_period_end: Option<i64>,
+        signed_date_ms: i64,
+        now_unix: i64,
+    ) -> Result<BindOutcome, BindError> {
+        let mut tx = self.pool.begin().await.map_err(StoreError::from)?;
+
+        let existing = sqlx::query(
+            "SELECT id, root_pub_hash, rebind_count, last_event_signed_date \
+             FROM subscriptions WHERE rail = 'app_store' AND rail_subscription_id = ?",
+        )
+        .bind(rail_subscription_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(StoreError::from)?;
+
+        let outcome = match existing {
+            None => {
+                let id = sqlx::query(
+                    "INSERT INTO subscriptions \
+                     (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+                      plan, environment, last_event_signed_date, rebind_count, \
+                      created_at, updated_at) \
+                     VALUES (?, 'app_store', ?, 'active', ?, ?, ?, ?, 0, ?, ?)",
+                )
+                .bind(root_pub_hash)
+                .bind(rail_subscription_id)
+                .bind(current_period_end)
+                .bind(plan)
+                .bind(environment)
+                .bind(signed_date_ms)
+                .bind(now_unix)
+                .bind(now_unix)
+                .execute(&mut *tx)
+                .await
+                .map_err(StoreError::from)?
+                .last_insert_rowid();
+                BindOutcome::Created { id }
+            }
+            Some(row) => {
+                let prior_id: i64 = row.try_get("id").map_err(StoreError::from)?;
+                let prior_root: String = row.try_get("root_pub_hash").map_err(StoreError::from)?;
+                let prior_rebinds: i64 = row.try_get("rebind_count").map_err(StoreError::from)?;
+                let prior_signed: Option<i64> = row
+                    .try_get("last_event_signed_date")
+                    .map_err(StoreError::from)?;
+
+                if prior_root == root_pub_hash {
+                    // Same mesh: a renewal or a replayed purchase. Stale
+                    // artifacts are a no-op, never a backwards period move.
+                    if prior_signed.is_some_and(|prior| signed_date_ms <= prior) {
+                        BindOutcome::Unchanged { id: prior_id }
+                    } else {
+                        sqlx::query(
+                            "UPDATE subscriptions SET status = 'active', \
+                             current_period_end = ?, plan = ?, environment = ?, \
+                             last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
+                             WHERE id = ?",
+                        )
+                        .bind(current_period_end)
+                        .bind(plan)
+                        .bind(environment)
+                        .bind(signed_date_ms)
+                        .bind(now_unix)
+                        .bind(prior_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(StoreError::from)?;
+                        BindOutcome::Updated { id: prior_id }
+                    }
+                } else {
+                    let rebind_count = prior_rebinds + 1;
+                    if rebind_count > MAX_REBINDS_PER_PERIOD {
+                        // Nothing is written: the transaction rolls back on drop.
+                        return Err(BindError::RebindRateExceeded {
+                            rebind_count: prior_rebinds,
+                        });
+                    }
+                    // Free the UNIQUE(rail, rail_subscription_id) slot by moving
+                    // the id aside — NULL is distinct in SQL, so any number of
+                    // superseded rows may coexist.
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'inactive', \
+                         rail_subscription_id = NULL, \
+                         superseded_rail_subscription_id = ?, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(rail_subscription_id)
+                    .bind(now_unix)
+                    .bind(prior_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(StoreError::from)?;
+
+                    let id = sqlx::query(
+                        "INSERT INTO subscriptions \
+                         (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+                          plan, environment, last_event_signed_date, rebind_count, rebound_at, \
+                          created_at, updated_at) \
+                         VALUES (?, 'app_store', ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(root_pub_hash)
+                    .bind(rail_subscription_id)
+                    .bind(current_period_end)
+                    .bind(plan)
+                    .bind(environment)
+                    .bind(signed_date_ms)
+                    .bind(rebind_count)
+                    .bind(now_unix)
+                    .bind(now_unix)
+                    .bind(now_unix)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(StoreError::from)?
+                    .last_insert_rowid();
+
+                    BindOutcome::Rebound {
+                        id,
+                        previous_id: prior_id,
+                        rebind_count,
+                    }
+                }
+            }
+        };
+
+        tx.commit().await.map_err(StoreError::from)?;
+        Ok(outcome)
+    }
+
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
     /// the operator is the record; app_store rows are never touched here).
     /// Returns the number removed.
@@ -267,7 +504,7 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
             return Ok(RootStatus::Unknown);
         }
         match rows.into_iter().find(|row| row.active_at(now_unix)) {
-            Some(row) => Ok(RootStatus::Active(row)),
+            Some(row) => Ok(RootStatus::Active(Box::new(row))),
             None => Ok(RootStatus::Inactive),
         }
     }
@@ -292,6 +529,10 @@ fn row_to_subscription(row: &SqliteRow) -> Result<Subscription, StoreError> {
         current_period_end: row.try_get("current_period_end")?,
         rebind_count: row.try_get("rebind_count")?,
         rebound_at: row.try_get("rebound_at")?,
+        plan: row.try_get("plan")?,
+        environment: row.try_get("environment")?,
+        last_event_signed_date: row.try_get("last_event_signed_date")?,
+        superseded_rail_subscription_id: row.try_get("superseded_rail_subscription_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })

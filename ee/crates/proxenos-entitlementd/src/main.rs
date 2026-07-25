@@ -12,7 +12,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use proxenos_entitlementd::routes::{AppState, RateLimitConfig, router};
+use proxenos_entitlementd::appstore::AppStorePolicy;
+use proxenos_entitlementd::appstore::anchors;
+use proxenos_entitlementd::appstore::model::Environment;
+use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{SoftwareVoucherSigner, VoucherSigner as _, generate_key_file};
 use proxenos_entitlementd::store::SqliteSubscriptionRepo;
 use proxenos_entitlementd::{comp, encode_hex, store};
@@ -28,7 +31,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Serve `/healthz` + `POST /v1/voucher`.
+    /// Serve `/healthz` + `POST /v1/voucher`, plus `/v1/subscribe*` when the
+    /// App Store rail is configured.
     Serve {
         /// Listen address (the default is a dev loopback; deployments set this).
         #[arg(
@@ -54,6 +58,34 @@ enum Cmd {
             default_value_t = 3600
         )]
         rate_window_secs: u64,
+        /// Trust `X-Forwarded-For` for client-IP attribution. Set ONLY behind a
+        /// reverse proxy that overwrites the header — a proxy that appends
+        /// lets clients forge the value and mint themselves a fresh
+        /// rate-limit bucket per request.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR")]
+        trust_forwarded_for: bool,
+        /// The App Store app record's bundle id. Supplying it (with
+        /// `--app-store-product-id`) MOUNTS `/v1/subscribe*`; without it the
+        /// rail is absent entirely.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID")]
+        app_store_bundle_id: Option<String>,
+        /// A subscription product id this service sells; repeat for each
+        /// member of the group (monthly, yearly).
+        #[arg(
+            long = "app-store-product-id",
+            env = "PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS",
+            value_delimiter = ','
+        )]
+        app_store_product_ids: Vec<String>,
+        /// The ONE Apple environment this deployment admits: `production` or
+        /// `sandbox`. Strict equality — a Sandbox transaction is refused by a
+        /// production deployment and vice versa (H6).
+        #[arg(
+            long,
+            env = "PROXENOS_ENTITLEMENT_APPSTORE_ENV",
+            default_value = "production"
+        )]
+        app_store_environment: String,
     },
     /// Operator-granted comp subscriptions — direct store writes, no admin
     /// HTTP endpoint (ADR 0028).
@@ -102,7 +134,24 @@ async fn main() -> anyhow::Result<()> {
             issuer_key_file,
             rate_limit,
             rate_window_secs,
-        } => serve(listen, db, issuer_key_file, rate_limit, rate_window_secs).await,
+            trust_forwarded_for,
+            app_store_bundle_id,
+            app_store_product_ids,
+            app_store_environment,
+        } => {
+            serve(ServeArgs {
+                listen,
+                db,
+                issuer_key_file,
+                rate_limit,
+                rate_window_secs,
+                trust_forwarded_for,
+                app_store_bundle_id,
+                app_store_product_ids,
+                app_store_environment,
+            })
+            .await
+        }
         Cmd::Comp { db, cmd } => run_comp(db, cmd).await,
         Cmd::Keygen { out } => {
             let signer = generate_key_file(&out)?;
@@ -114,13 +163,33 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(
+/// `serve`'s arguments, as one struct — the flag list outgrew a positional
+/// parameter list once the App Store rail became configurable.
+struct ServeArgs {
     listen: SocketAddr,
     db: PathBuf,
     issuer_key_file: PathBuf,
     rate_limit: u32,
     rate_window_secs: u64,
-) -> anyhow::Result<()> {
+    trust_forwarded_for: bool,
+    app_store_bundle_id: Option<String>,
+    app_store_product_ids: Vec<String>,
+    app_store_environment: String,
+}
+
+async fn serve(args: ServeArgs) -> anyhow::Result<()> {
+    let ServeArgs {
+        listen,
+        db,
+        issuer_key_file,
+        rate_limit,
+        rate_window_secs,
+        trust_forwarded_for,
+        app_store_bundle_id,
+        app_store_product_ids,
+        app_store_environment,
+    } = args;
+
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -133,17 +202,55 @@ async fn serve(
         issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
         rate_limit,
         rate_window_secs,
+        trust_forwarded_for,
         "entitlementd serving"
     );
 
-    let state = AppState::new(
+    let mut state = AppState::new(
         repo,
         Arc::new(signer),
         RateLimitConfig {
             max_per_window: rate_limit,
             window_secs: rate_window_secs,
         },
-    );
+    )
+    .trusting_forwarded_for(trust_forwarded_for);
+
+    // The App Store rail mounts only when fully specified. A half-configured
+    // rail is refused at startup rather than served in a state where some
+    // purchases would bind and others silently would not.
+    match app_store_bundle_id {
+        Some(bundle_id) => {
+            anyhow::ensure!(
+                !app_store_product_ids.is_empty(),
+                "--app-store-bundle-id requires at least one --app-store-product-id"
+            );
+            let environment = match app_store_environment.as_str() {
+                "production" => Environment::Production,
+                "sandbox" => Environment::Sandbox,
+                "xcode" => Environment::Xcode,
+                other => anyhow::bail!(
+                    "--app-store-environment must be production|sandbox|xcode (got {other:?})"
+                ),
+            };
+            let anchors = anchors::configured()?;
+            tracing::info!(
+                bundle_id = %bundle_id,
+                products = ?app_store_product_ids,
+                environment = environment.as_str(),
+                "app store rail enabled"
+            );
+            state = state.with_app_store(AppStoreConfig {
+                policy: AppStorePolicy {
+                    bundle_id,
+                    product_ids: app_store_product_ids,
+                    environment,
+                },
+                anchors,
+            });
+        }
+        None => tracing::info!("app store rail not configured; /v1/subscribe is not mounted"),
+    }
     let listener = tokio::net::TcpListener::bind(listen).await?;
     axum::serve(
         listener,

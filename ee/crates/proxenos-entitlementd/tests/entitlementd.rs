@@ -685,3 +685,433 @@ fn refusal_reasons_are_stable_and_distinct() {
     );
     assert!(reasons.iter().all(|r| !r.is_empty()));
 }
+
+// =============================================================================
+// The /v1/subscribe rail (byzantion/10.4): the H5(b) proof-of-possession gate
+// and the H5(a) bind rules.
+//
+// The bind rules carry the milestone's revenue-relevant invariant — ONE Apple
+// transaction entitles at most ONE mesh — so the rebind arms are the ones to
+// read first.
+// =============================================================================
+
+use proxenos_entitlementd::appstore::AppStorePolicy;
+use proxenos_entitlementd::appstore::model::Environment;
+use proxenos_entitlementd::routes::AppStoreConfig;
+use proxenos_entitlementd::store::MAX_REBINDS_PER_PERIOD;
+
+const BUNDLE_ID: &str = "systems.proxenos.Example";
+const PRODUCT_ID: &str = "relay.monthly";
+/// Inside the in-process chain's validity window, and after SIGNED_DATE_MS so
+/// renewals can be ordered against the first bind.
+const EXPIRES_MS: i64 = 1_900_000_000_000;
+
+/// A harness whose router has the App Store rail mounted.
+async fn rail_harness() -> Harness {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let pool = open(&dir.path().join("test.db")).await.expect("open store");
+    let repo = SqliteSubscriptionRepo::new(pool);
+    let signer = SoftwareVoucherSigner::new(VoucherIssuerKey::generate());
+    let issuer_pub = {
+        use proxenos_entitlementd::signer::VoucherSigner as _;
+        signer.issuer_pub_sec1()
+    };
+    let state =
+        AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
+            policy: AppStorePolicy {
+                bundle_id: BUNDLE_ID.to_string(),
+                product_ids: vec![PRODUCT_ID.to_string()],
+                environment: Environment::Sandbox,
+            },
+            anchors: common::chain().anchors(),
+        });
+    Harness {
+        _dir: dir,
+        router: router(state),
+        repo,
+        issuer_pub,
+    }
+}
+
+/// A transaction JWS for the given identity, signed by the fixture leaf.
+fn transaction_jws(original_transaction_id: &str, signed_date_ms: i64, expires_ms: i64) -> String {
+    sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": BUNDLE_ID,
+            "productId": PRODUCT_ID,
+            "originalTransactionId": original_transaction_id,
+            "transactionId": format!("{original_transaction_id}-1"),
+            "environment": "Sandbox",
+            "signedDate": signed_date_ms,
+            "expiresDate": expires_ms,
+        }),
+    )
+}
+
+/// Fetch a nonce from the running router.
+async fn fetch_nonce(router: &Router) -> String {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/subscribe/nonce")
+                .extension(ConnectInfo(SocketAddr::from(PEER)))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("oneshot");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    json["nonce"].as_str().expect("nonce field").to_string()
+}
+
+/// POST /v1/subscribe with a correctly-formed proof-of-possession.
+async fn post_subscribe(
+    router: &Router,
+    root_key: &SigningKey,
+    jws: &str,
+) -> (StatusCode, serde_json::Value) {
+    let nonce_hex = fetch_nonce(router).await;
+    post_subscribe_with_nonce(router, root_key, jws, &nonce_hex).await
+}
+
+async fn post_subscribe_with_nonce(
+    router: &Router,
+    root_key: &SigningKey,
+    jws: &str,
+    nonce_hex: &str,
+) -> (StatusCode, serde_json::Value) {
+    let root_pub = root_key.verifying_key().to_sec1_bytes().to_vec();
+    let nonce = decode_hex_test(nonce_hex);
+    let message = proxenos_mesh_cert::subscribe_bind_signing_bytes(&nonce, jws, &root_pub)
+        .expect("signing bytes");
+    let sig: Signature = root_key.sign(&message);
+    let body = serde_json::json!({
+        "jws_representation": jws,
+        "root_pub_sec1": encode_hex(&root_pub),
+        "nonce": nonce_hex,
+        "pop_sig": encode_hex(&sig.to_bytes()),
+    });
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/subscribe")
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from(PEER)))
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .expect("request"),
+        )
+        .await
+        .expect("oneshot");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (status, serde_json::from_slice(&bytes).expect("json"))
+}
+
+fn decode_hex_test(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn mesh_root(seed: u8) -> SigningKey {
+    SigningKey::from_slice(&[seed; 32]).expect("valid scalar")
+}
+
+/// The milestone's headline path: purchase → bound row → a voucher the 10.1
+/// verifier accepts. This is `sandbox_purchase_to_voucher` in unit form.
+#[tokio::test]
+async fn a_purchase_binds_a_row_and_yields_a_voucher() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x41);
+    let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+
+    let jws = transaction_jws("2000000000000001", SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["outcome"], "created");
+
+    // The bound row now mints — the two halves of the service meeting.
+    let (status, body) = post_voucher(&h.router, &encode_hex(&root_pub)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let voucher = decode_token(body["token"].as_str().expect("token")).expect("decode");
+    let verified = verify_voucher(
+        &voucher,
+        &[&h.issuer_pub],
+        u64::try_from(now_unix()).expect("fits"),
+    )
+    .expect("the 10.1 verifier accepts");
+    assert_eq!(verified.root_pub_hash(), root_pub_hash(&root_pub));
+}
+
+/// H5(b): each half of the proof-of-possession is load-bearing.
+#[tokio::test]
+async fn the_proof_of_possession_gate_holds() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x42);
+    let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+    let jws = transaction_jws("2000000000000002", SIGNED_DATE_MS, EXPIRES_MS);
+
+    // A nonce is single-use: spending it twice fails even with a valid proof.
+    let nonce = fetch_nonce(&h.router).await;
+    let (status, _) = post_subscribe_with_nonce(&h.router, &root, &jws, &nonce).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = post_subscribe_with_nonce(&h.router, &root, &jws, &nonce).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "bad_nonce");
+
+    // A nonce this service never issued.
+    let (status, body) = post_subscribe_with_nonce(&h.router, &root, &jws, &"ab".repeat(32)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "bad_nonce");
+
+    // THE HIJACK: a valid proof by mesh A, re-presented claiming mesh B's key.
+    // Without H5(b) this is how a known root key becomes someone else's
+    // subscription.
+    let nonce = fetch_nonce(&h.router).await;
+    let attacker = mesh_root(0x43);
+    let victim_pub = root_pub.clone();
+    let message = proxenos_mesh_cert::subscribe_bind_signing_bytes(
+        &decode_hex_test(&nonce),
+        &jws,
+        &victim_pub,
+    )
+    .expect("signing bytes");
+    let sig: Signature = attacker.sign(&message);
+    let body = serde_json::json!({
+        "jws_representation": jws,
+        "root_pub_sec1": encode_hex(&victim_pub),
+        "nonce": nonce,
+        "pop_sig": encode_hex(&sig.to_bytes()),
+    });
+    let response = h
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/subscribe")
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from(PEER)))
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .expect("request"),
+        )
+        .await
+        .expect("oneshot");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// H5(a): the same mesh re-presenting its own transaction advances the period
+/// and does NOT count as a rebind.
+#[tokio::test]
+async fn rebinding_to_the_same_root_is_a_renewal_not_a_rebind() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x44);
+    let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+    let hash = encode_hex(&root_pub_hash(&root_pub));
+
+    let first = transaction_jws("2000000000000003", SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &root, &first).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "created");
+
+    let renewal = transaction_jws("2000000000000003", SIGNED_DATE_MS + 1000, EXPIRES_MS + 1000);
+    let (status, body) = post_subscribe(&h.router, &root, &renewal).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "updated");
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(rows.len(), 1, "a renewal must not create a second row");
+    assert_eq!(rows[0].rebind_count, 0);
+}
+
+/// A stale artifact must not move the period backwards — Apple retries out of
+/// order, and an old JWS can be re-presented with a fresh proof.
+#[tokio::test]
+async fn a_stale_artifact_is_a_no_op() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x45);
+    let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+
+    let current = transaction_jws("2000000000000004", SIGNED_DATE_MS + 5000, EXPIRES_MS);
+    let (status, _) = post_subscribe(&h.router, &root, &current).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let stale = transaction_jws("2000000000000004", SIGNED_DATE_MS, EXPIRES_MS - 10_000_000);
+    let (status, body) = post_subscribe(&h.router, &root, &stale).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "unchanged");
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(
+        rows[0].current_period_end,
+        Some(EXPIRES_MS / 1000),
+        "the stale artifact must not shorten the period"
+    );
+}
+
+/// H5(a)'s core invariant: ONE Apple transaction entitles at most ONE mesh.
+/// The capstone's `one_transaction_binds_one_mesh`, in unit form.
+#[tokio::test]
+async fn one_transaction_binds_one_mesh() {
+    let h = rail_harness().await;
+    let first_root = mesh_root(0x46);
+    let second_root = mesh_root(0x47);
+    let first_hash = encode_hex(&root_pub_hash(&first_root.verifying_key().to_sec1_bytes()));
+    let second_hash = encode_hex(&root_pub_hash(&second_root.verifying_key().to_sec1_bytes()));
+    let jws = transaction_jws("2000000000000005", SIGNED_DATE_MS, EXPIRES_MS);
+
+    let (status, _) = post_subscribe(&h.router, &first_root, &jws).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The SAME transaction, now claimed by a different mesh.
+    let (status, body) = post_subscribe(&h.router, &second_root, &jws).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "rebound");
+
+    // The first mesh loses entitlement in the same transaction that the second
+    // gains it — never both at once, which is the whole point.
+    let first_rows = h.repo.rows_for_root(&first_hash).await.expect("rows");
+    assert_eq!(first_rows.len(), 1);
+    assert!(!first_rows[0].active_at(now_unix()));
+    assert_eq!(first_rows[0].rail_subscription_id, None);
+    assert_eq!(
+        first_rows[0].superseded_rail_subscription_id.as_deref(),
+        Some("2000000000000005"),
+        "the dead row keeps its history"
+    );
+
+    let second_rows = h.repo.rows_for_root(&second_hash).await.expect("rows");
+    assert_eq!(second_rows.len(), 1);
+    assert!(second_rows[0].active_at(now_unix()));
+    assert_eq!(second_rows[0].rebind_count, 1);
+
+    // And the displaced mesh answers `subscription_inactive`, not
+    // `unknown_root` — it did subscribe once.
+    let (status, body) = post_voucher(
+        &h.router,
+        &encode_hex(&first_root.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "subscription_inactive");
+}
+
+/// Trial farming is bounded: past MAX_REBINDS_PER_PERIOD the transaction stops
+/// moving between meshes.
+#[tokio::test]
+async fn rebinding_is_rate_bounded() {
+    let h = rail_harness().await;
+    let jws = transaction_jws("2000000000000006", SIGNED_DATE_MS, EXPIRES_MS);
+
+    // The first bind plus MAX rebinds all succeed.
+    let (status, _) = post_subscribe(&h.router, &mesh_root(0x50), &jws).await;
+    assert_eq!(status, StatusCode::OK);
+    for i in 0..MAX_REBINDS_PER_PERIOD {
+        let root = mesh_root(0x51 + u8::try_from(i).unwrap());
+        let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+        assert_eq!(status, StatusCode::OK, "rebind {i}: {body}");
+        assert_eq!(body["outcome"], "rebound");
+    }
+
+    // The next one is refused, and nothing moves.
+    let farmer = mesh_root(0x60);
+    let (status, body) = post_subscribe(&h.router, &farmer, &jws).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "rebind_rate_exceeded");
+    let farmer_hash = encode_hex(&root_pub_hash(&farmer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&farmer_hash)
+            .await
+            .expect("rows")
+            .is_empty(),
+        "a refused rebind must write nothing"
+    );
+}
+
+/// The rail's own refusals: policy mismatches and a revoked transaction.
+#[tokio::test]
+async fn rail_refusal_arms() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x61);
+
+    // Wrong product for this deployment.
+    let wrong_product = sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": BUNDLE_ID, "productId": "relay.lifetime",
+            "originalTransactionId": "2000000000000007",
+            "transactionId": "t", "environment": "Sandbox",
+            "signedDate": SIGNED_DATE_MS, "expiresDate": EXPIRES_MS,
+        }),
+    );
+    let (status, body) = post_subscribe(&h.router, &root, &wrong_product).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "unknown_product");
+
+    // An auto-renewable subscription always carries an expiry; its absence is
+    // refused rather than read as "never expires".
+    let no_expiry = sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": BUNDLE_ID, "productId": PRODUCT_ID,
+            "originalTransactionId": "2000000000000008",
+            "transactionId": "t", "environment": "Sandbox",
+            "signedDate": SIGNED_DATE_MS,
+        }),
+    );
+    let (status, body) = post_subscribe(&h.router, &root, &no_expiry).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "missing_expires_date");
+
+    // A refunded transaction must not create an entitlement even on first sight.
+    let revoked = sign_jws(
+        &good_header(),
+        &serde_json::json!({
+            "bundleId": BUNDLE_ID, "productId": PRODUCT_ID,
+            "originalTransactionId": "2000000000000009",
+            "transactionId": "t", "environment": "Sandbox",
+            "signedDate": SIGNED_DATE_MS, "expiresDate": EXPIRES_MS,
+            "revocationDate": SIGNED_DATE_MS,
+        }),
+    );
+    let (status, body) = post_subscribe(&h.router, &root, &revoked).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "transaction_revoked");
+}
+
+/// An unconfigured deployment does not merely refuse the rail — it has no
+/// route at all, so nothing about the rail is discoverable.
+#[tokio::test]
+async fn the_rail_is_absent_when_unconfigured() {
+    let h = harness(NO_LIMIT).await;
+    for uri in ["/v1/subscribe", "/v1/subscribe/nonce"] {
+        let response = h
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .extension(ConnectInfo(SocketAddr::from(PEER)))
+                    .body(Body::from("{}"))
+                    .expect("request"),
+            )
+            .await
+            .expect("oneshot");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+}

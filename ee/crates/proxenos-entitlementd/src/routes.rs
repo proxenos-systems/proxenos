@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
 // Copyright 2026 Proxenos Systems PBC
 
-//! The HTTP surface (byzantion/10.3): `/healthz` + `POST /v1/voucher`.
+//! The HTTP surface: `/healthz` + `POST /v1/voucher` (byzantion/10.3), plus
+//! the App Store rail's `/v1/subscribe*` (byzantion/10.4) when configured.
+//!
+//! The rail's routes are MOUNTED conditionally rather than refusing when
+//! unconfigured, so a deployment without it exposes nothing about it at all.
 //!
 //! The voucher endpoint is deliberately UNAUTHENTICATED beyond possession of
 //! the full 65-byte SEC1 root key — the hash preimage is the auth bar
@@ -17,9 +21,10 @@
 //!
 //! H4 tail: a per-source-IP fixed-window rate limit guards the endpoint from
 //! birth (vouchers are free to mint but relay-transit-shaped — see the H4
-//! residual in the PRD). Peer IP only: `X-Forwarded-For` is deliberately NOT
-//! trusted here — behind the 10.4 reverse proxy every request shares the
-//! proxy's IP, and the trusted-proxy knob is that deployable's concern.
+//! residual in the PRD). The subscribe endpoints get their OWN bucket: routine
+//! seat refreshes must never be able to exhaust the allowance a rare, expensive
+//! purchase needs. `X-Forwarded-For` is untrusted unless the deployment opts in
+//! (byzantion/10.4's `--trust-forwarded-for`) — see [`client_ip`].
 //!
 //! No TLS at this listener (the front proxy's job, 10.4 compose); no
 //! entitlement decision is ever logged with the root key material (the hash
@@ -36,8 +41,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::appstore::AppStorePolicy;
+use crate::appstore::anchors::TrustAnchors;
 use crate::signer::VoucherSigner;
 use crate::store::{RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
+use crate::subscribe::NonceStore;
 
 /// Operational voucher validity: 7 days — ADR 0028 decision 7's
 /// {7 d voucher / daily seat refresh / 24 h relay slack} triple, well inside
@@ -61,7 +69,7 @@ pub struct RateLimitConfig {
 /// a stale-accumulation bound, not a hard ceiling (live entries still insert).
 const RATE_MAP_SWEEP_LEN: usize = 4096;
 
-struct RateLimiter {
+pub(crate) struct RateLimiter {
     max: u32,
     window_secs: u64,
     seen: Mutex<HashMap<IpAddr, (u64, u32)>>,
@@ -78,7 +86,7 @@ impl RateLimiter {
 
     /// Admit-and-count: `true` = proceed, `false` = 429. Fixed window keyed
     /// by `now / window_secs`.
-    fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
+    pub(crate) fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
         if self.max == 0 {
             return true;
         }
@@ -99,16 +107,37 @@ impl RateLimiter {
     }
 }
 
+/// The App Store rail's deployment configuration (byzantion/10.4). Its
+/// presence is what mounts `/v1/subscribe*` at all — an unconfigured
+/// deployment does not merely refuse those routes, it does not have them.
+pub struct AppStoreConfig {
+    /// What a verified transaction must claim (bundle id, products, environment).
+    pub policy: AppStorePolicy,
+    /// Which certificate chain to trust — from
+    /// [`crate::appstore::anchors::configured`] in a real deployment.
+    pub anchors: TrustAnchors,
+}
+
 /// Everything a request handler needs. Constructed once at serve (or per
 /// test); handed to axum as `Arc<AppState>`.
 pub struct AppState {
-    repo: SqliteSubscriptionRepo,
+    pub(crate) repo: SqliteSubscriptionRepo,
     signer: Arc<dyn VoucherSigner>,
     rate: RateLimiter,
+    /// A SEPARATE bucket for the subscribe endpoints. Same shape as the
+    /// voucher limiter, but its own counter: seat voucher refreshes are
+    /// routine and frequent, purchases are rare and expensive, and one must
+    /// never be able to exhaust the other's allowance.
+    pub(crate) subscribe_rate: RateLimiter,
+    pub(crate) nonces: NonceStore,
+    pub(crate) app_store: Option<AppStoreConfig>,
+    /// Whether to believe `X-Forwarded-For`. OFF by default; see [`client_ip`].
+    pub(crate) trust_forwarded_for: bool,
 }
 
 impl AppState {
-    /// Assemble the service state.
+    /// Assemble the service state. The App Store rail is absent until
+    /// [`AppState::with_app_store`] adds it.
     pub fn new(
         repo: SqliteSubscriptionRepo,
         signer: Arc<dyn VoucherSigner>,
@@ -118,19 +147,80 @@ impl AppState {
             repo,
             signer,
             rate: RateLimiter::new(rate),
+            subscribe_rate: RateLimiter::new(rate),
+            nonces: NonceStore::new(),
+            app_store: None,
+            trust_forwarded_for: false,
         }
+    }
+
+    /// Enable the App Store rail, mounting `/v1/subscribe*`.
+    pub fn with_app_store(mut self, config: AppStoreConfig) -> Self {
+        self.app_store = Some(config);
+        self
+    }
+
+    /// Trust `X-Forwarded-For` for client-IP attribution.
+    ///
+    /// Only correct behind a reverse proxy that OVERWRITES the header — a
+    /// proxy that merely appends lets a client prepend whatever it likes, and
+    /// trusting that would hand every caller a fresh rate-limit bucket per
+    /// request. Off unless the deployment says otherwise.
+    pub fn trusting_forwarded_for(mut self, trust: bool) -> Self {
+        self.trust_forwarded_for = trust;
+        self
+    }
+
+    /// Override the nonce TTL (tests drive expiry deterministically).
+    pub fn with_nonce_ttl(mut self, ttl_secs: u64) -> Self {
+        self.nonces = NonceStore::with_ttl(ttl_secs);
+        self
     }
 }
 
 /// Build the service router. The caller serves it with
 /// `into_make_service_with_connect_info::<SocketAddr>()` — the rate limiter
-/// extracts [`ConnectInfo`] and axum refuses the request (500) if the wiring
-/// ever drops it (fail closed, never rate-unlimited by accident).
+/// needs [`ConnectInfo`], and a request without it is refused (500) rather
+/// than admitted unlimited (fail closed).
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let app_store_configured = state.app_store.is_some();
+    let mut router = Router::new()
         .route("/healthz", get(healthz))
-        .route("/v1/voucher", post(voucher))
-        .with_state(Arc::new(state))
+        .route("/v1/voucher", post(voucher));
+    if app_store_configured {
+        router = router
+            .route(
+                "/v1/subscribe/nonce",
+                post(crate::subscribe::subscribe_nonce),
+            )
+            .route("/v1/subscribe", post(crate::subscribe::subscribe));
+    }
+    router.with_state(Arc::new(state))
+}
+
+/// The client address to attribute a request to.
+///
+/// The socket peer is always available: the router is served with
+/// `into_make_service_with_connect_info`, and axum refuses a request missing
+/// `ConnectInfo` outright rather than admitting it rate-unlimited.
+///
+/// When `trust_forwarded_for` is set, the RIGHTMOST `X-Forwarded-For` entry is
+/// used: with one trusted hop that is the address the proxy itself observed,
+/// whether the proxy overwrites the header or appends to it. Entries to the
+/// left are client-supplied and are never read.
+pub(crate) fn client_ip(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> IpAddr {
+    if state.trust_forwarded_for
+        && let Some(value) = headers.get("x-forwarded-for")
+        && let Ok(text) = value.to_str()
+        && let Some(ip) = text.rsplit(',').next().and_then(|s| s.trim().parse().ok())
+    {
+        return ip;
+    }
+    peer.ip()
 }
 
 async fn healthz() -> &'static str {
@@ -154,13 +244,13 @@ struct ErrorResponse {
     error: &'static str,
 }
 
-fn refusal(status: StatusCode, error: &'static str) -> Response {
+pub(crate) fn refusal(status: StatusCode, error: &'static str) -> Response {
     (status, Json(ErrorResponse { error })).into_response()
 }
 
 /// Wall-clock unix seconds. The service is deliberately clocked (unlike
 /// mesh-cert, which stays clock-free for golden-vector stability).
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system clock before the unix epoch")
