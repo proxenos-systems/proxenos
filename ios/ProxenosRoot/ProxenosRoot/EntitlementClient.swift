@@ -30,7 +30,22 @@ struct EntitlementClient {
     /// refuses plaintext, and the app ships no ATS exception.
     static let defaultBaseURL = URL(string: "https://entitlement.proxenos.systems")!
 
-    var baseURL: URL = EntitlementClient.defaultBaseURL
+    /// IMMUTABLE (byzantion/10.4b). A `let` with a default is excluded from
+    /// the memberwise initializer, so there is no way — in this app or a
+    /// future test — to construct a client pointing somewhere else. It was
+    /// previously a `var`, which satisfied "one network-bearing file" while
+    /// leaving "one origin" a convention rather than a property; the
+    /// bounded-egress script now asserts this declaration shape.
+    ///
+    /// Pointing the app at a sandbox deployment for the 10.5b rehearsal is a
+    /// LOCAL, UNCOMMITTED edit of the constant above — the same discipline as
+    /// the throwaway `PRODUCT_BUNDLE_IDENTIFIER`, and for the same reason: the
+    /// committed tree always describes production.
+    let baseURL: URL = EntitlementClient.defaultBaseURL
+
+    /// Injectable, deliberately: a session cannot change WHICH origin is
+    /// contacted — that is `baseURL`'s job — so this stays a seam without
+    /// weakening the egress property.
     var session: URLSession = .shared
 
     enum Failure: Error, LocalizedError {

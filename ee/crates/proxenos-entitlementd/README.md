@@ -76,13 +76,32 @@ materializes mode `0444`. Use a **bind mount** instead, and get both halves
 right — the loader checks the mode, the kernel checks the owner:
 
 ```
-proxenos-entitlementd keygen --out /srv/proxenos/issuer.key   # creates it 0600
+proxenos-entitlementd keygen \
+  --out     /srv/proxenos/issuer.key \
+  --pub-out /srv/proxenos/issuer.pub          # creates the seed 0600
 sudo chown 10001:10001 /srv/proxenos/issuer.key               # the image's uid
 sudo chmod 0600        /srv/proxenos/issuer.key
 ```
 
 uid `10001` is fixed in the Dockerfile precisely so this instruction can be
-written down. The `chown` is the half people miss.
+written down. The `chown` is the half people miss. (`issuer.pub` is the public
+half — it goes to the *relays*, not this box; see Runbook 2.)
+
+**The ASC `.p8` needs the same treatment**, and for a reason that is easy to
+miss: the `appstore` subcommands run *inside* this container via
+`docker compose exec`, so a path on the host is invisible to them. Mount it,
+with the same custody rule — it goes through the same loader as the issuer key,
+because both are secrets whose leak compromises billing:
+
+```
+sudo chown 10001:10001 /srv/proxenos/asc.p8
+sudo chmod 0600        /srv/proxenos/asc.p8
+```
+
+`compose.yaml` mounts it at `/etc/proxenos/asc.p8` and points
+`PROXENOS_ENTITLEMENT_ASC_KEY_FILE` there, so the exec'd CLI needs only
+`--key-id` and `--issuer-id`. `serve` never reads it; drop the mount on a
+comp-only deployment.
 
 **TLS is the front proxy's job.** This listener speaks plain HTTP and is
 published on loopback only. A front proxy is not optional: Apple will not
@@ -125,40 +144,55 @@ design — losing it means minting a new one and re-pinning, which is a
 five-minute config change, whereas a leaked one mints vouchers for every mesh.
 
 ```
-proxenos-entitlementd keygen --out /srv/proxenos/issuer.key
+proxenos-entitlementd keygen \
+  --out     /srv/proxenos/issuer.key \
+  --pub-out /srv/proxenos/issuer.pub
 ```
 
-`keygen` writes mode `0600` at `open(2)` and **refuses to overwrite an existing
-file** — there is no flag to force it. It prints the two public values:
+`keygen` writes the seed at mode `0600` at `open(2)` and **refuses to overwrite
+an existing file** — there is no flag to force it. It prints the two public
+values:
 
 ```
 issuer_pub_sec1: 04……      (130 hex chars — the 65-byte SEC1 point)
 issuer_key_id:   8fc1af……  (8 bytes — the selector stamped into each voucher)
 ```
 
-Pin `issuer_pub_sec1` on every relay that gates on entitlement:
+**`issuer_pubs` takes FILE PATHS, not hex.** Agora reads each entry with
+`std::fs::read` and verifies against those raw bytes, so what you pin is the
+`--pub-out` file — 65 raw bytes, world-readable, not a secret. Copy it to each
+relay:
 
 ```toml
 # agora's config, on the relay
 [relay.entitlement]
-issuer_pubs = ["04……"]
+issuer_pubs = ["/etc/proxenos/issuer.pub"]
 ```
+
+Pasting the printed hex here fails at relay startup with
+`read issuer_pub 04……: No such file or directory`. The printed hex is for
+eyeballing and for comparing two boxes; the file is what the relay consumes.
 
 `issuer_key_id` is a convenience for eyeballing which key a voucher came from;
 relays verify against the pinned **public key**, not the id.
 
 ### Rotation
 
-Rotation is three steps and no downtime, in this order:
+Rotation is three steps in this order. **Steps 1 and 3 restart the relay** —
+pins are read once at startup, so there is no reload signal for them (SIGHUP
+re-seeds the boot snapshot, not the entitlement config). A relay restart drops
+live connections; seats redial, so the cost is a reconnect, not an outage, and
+it is why the ordering below matters more than the speed.
 
-1. **Pin both.** Add the new `issuer_pub_sec1` alongside the old one in every
-   relay's `issuer_pubs` and reload. Relays now accept vouchers from either.
+1. **Pin both.** Copy the new `issuer.pub` to every relay, add its path
+   alongside the old one in `issuer_pubs`, and **restart** each relay. Relays
+   now accept vouchers from either issuer.
 2. **Rotate the mint.** Point entitlementd at the new key file and restart it.
    Newly minted vouchers carry the new issuer; vouchers already in the field
    keep verifying under the old pin.
 3. **Unpin the old.** After the longest voucher validity has elapsed — 7 days
-   (`VOUCHER_VALIDITY_SECS`), so wait at least 8 — remove the old key from
-   `issuer_pubs` and reload.
+   (`VOUCHER_VALIDITY_SECS`), so wait at least 8 — remove the old path from
+   `issuer_pubs` and **restart** each relay.
 
 Doing step 3 early strands every seat holding an un-expired old voucher until
 its next refresh. Doing step 1 late rejects every seat immediately.
@@ -286,8 +320,22 @@ the next mint refused.
 
 ### Local StoreKit testing (no App Store Connect at all)
 
-`Proxenos.storekit` in the Xcode project drives purchases entirely on-device,
-with no app record and no paid membership. Those transactions are signed by the
-**Xcode test chain**, which entitlementd accepts only in a
+`ios/ProxenosRoot/ProxenosRoot/Proxenos.storekit` describes the subscription
+group and the introductory offer, so a purchase can be driven entirely
+on-device with no app record and no paid membership. Those transactions are
+signed by the **Xcode test chain**, which entitlementd accepts only in a
 `--features storekit-dev` build — a build that does not compile Apple's
 production anchors in at all, so the two can never cross-accept (H6).
+
+**Wiring it up is a manual step, and the file is not referenced by the Xcode
+project** (byzantion/10.4b — recorded rather than papered over). To use it:
+Product → Scheme → Edit Scheme → Run → Options → StoreKit Configuration →
+`Proxenos.storekit`. That selection lives in a personal scheme, not a shared
+one, so it does not survive a fresh clone.
+
+There is deliberately **no `SKTestSession` automation**: purchase, refund and
+expiry are exercised manually here and for real against Apple's sandbox at the
+10.5b rehearsal, which is the arm that actually gates the phase. Automating the
+local loop is worth doing when the iOS test suite has a second reason to exist
+— today it would be the only consumer of a shared scheme, and a green
+`SKTestSession` run proves nothing about Apple's chain.

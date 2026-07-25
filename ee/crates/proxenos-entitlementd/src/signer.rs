@@ -167,6 +167,25 @@ impl VoucherSigner for SoftwareVoucherSigner {
     }
 }
 
+/// Write the RAW 65-byte SEC1 public key at `path` — the artifact a relay
+/// pins (byzantion/10.4a).
+///
+/// Agora's `[relay.entitlement] issuer_pubs` is a list of FILE PATHS it reads
+/// as raw key bytes (`std::fs::read` → `verify_voucher`), never inline hex, so
+/// the hex `keygen` prints is for eyeballing and THIS is what a deployment
+/// actually consumes. Left world-readable deliberately: a public key is not a
+/// secret and the relay usually runs as a different user. `create_new`,
+/// because silently replacing a pinned public key is how a relay ends up
+/// trusting an issuer nobody meant to deploy.
+pub fn write_public_key_file(path: &Path, pub_sec1: &[u8]) -> Result<(), SignerError> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    let mut file = opts.open(path).map_err(|e| SignerError::io(path, e))?;
+    file.write_all(pub_sec1)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| SignerError::io(path, e))
+}
+
 /// Generate a fresh issuer seed and write it at `path` with custody in force
 /// at creation (0600 at `open(2)`, `create_new` — an existing file refuses,
 /// this tool never overwrites an issuer key). Returns the signer so the
@@ -263,6 +282,36 @@ mod tests {
         let verified = verify_voucher(&voucher, &[&loaded.issuer_pub_sec1()], 1_000)
             .expect("verify against the loaded issuer");
         assert_eq!(verified.root_pub_sec1(), &root[..]);
+    }
+
+    /// byzantion/10.4a: the `--pub-out` artifact is what a relay pins, so it
+    /// must be exactly the bytes agora's `issuer_pubs` reader consumes — a raw
+    /// 65-byte SEC1 point, verifying a real voucher. Runbook 2 previously
+    /// printed inline hex against a `Vec<PathBuf>` config, so following it
+    /// verbatim failed at relay startup.
+    #[test]
+    fn the_pinned_public_file_is_what_a_relay_verifies_against() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let signer = generate_key_file(&dir.path().join("issuer.key")).expect("keygen");
+        let pub_path = dir.path().join("issuer.pub");
+        write_public_key_file(&pub_path, &signer.issuer_pub_sec1()).expect("pub_out");
+
+        // Exactly what agora does: std::fs::read, then verify against it.
+        let pinned = std::fs::read(&pub_path).expect("read pinned key");
+        assert_eq!(pinned.len(), 65, "raw uncompressed SEC1, not hex");
+        assert_eq!(pinned[0], 0x04, "uncompressed point prefix");
+
+        let root = VoucherIssuerKey::generate().public_sec1();
+        let voucher = signer
+            .mint(&root, VOUCHER_TIER_PAID, 1_000, 1_000 + 7 * 24 * 3600)
+            .expect("mint");
+        verify_voucher(&voucher, &[&pinned], 1_000).expect("the pinned file verifies the voucher");
+
+        // Pinned config is never silently replaced.
+        assert!(
+            write_public_key_file(&pub_path, &signer.issuer_pub_sec1()).is_err(),
+            "an existing pinned key must not be overwritten"
+        );
     }
 
     #[test]

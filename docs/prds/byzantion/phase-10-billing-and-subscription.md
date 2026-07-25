@@ -852,10 +852,20 @@ on all lanes.
   with the request-a-test-notification endpoint before any purchase.
   Sandbox renewals accelerate (a month ≈ 5 minutes, a year ≈ 1 hour;
   rate/count configurable) — the cancel/lapse arms use this.
-- **Local StoreKit testing (dev loop):** the `.storekit` configuration in
-  the Xcode project + `SKTestSession` for automated purchase/refund/
-  expiry; local transactions sign with the Xcode test chain — entitlementd
-  accepts them ONLY in the dev mode pinning the exported test cert.
+- **Local StoreKit testing (dev loop):** `Proxenos.storekit` describes the
+  group and the introductory offer; local transactions sign with the Xcode
+  test chain — entitlementd accepts them ONLY in the dev mode pinning the
+  exported test cert. **AMENDED at byzantion/10.4b: the committed
+  configuration is MANUAL-ONLY.** The file is not referenced by the Xcode
+  project, there is no shared scheme, and no `SKTestSession` automation
+  exists — the original wording ("+ `SKTestSession` for automated
+  purchase/refund/expiry") described an intent, not a deliverable, and is
+  corrected rather than quietly inherited. Selecting the configuration is a
+  per-developer scheme setting (Run → Options → StoreKit Configuration).
+  Automating it is deferred on purpose: the arm that gates this phase is the
+  10.5b sandbox rehearsal against Apple's real chain, and a green
+  `SKTestSession` run proves nothing about it. Trigger to revisit: a second
+  consumer for a shared iOS scheme.
 - **The issuer ceremony (10.4 runbook, executed at 10.6):** generate
   P-256 (file, 0600), derive `issuer_key_id` (8-byte SHA-256 prefix),
   record the pubkey in the fsn1 pinning config; rotation = pin both,

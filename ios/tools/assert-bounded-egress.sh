@@ -95,6 +95,23 @@ else
   fi
 fi
 
+# --- 4. the origin is a single IMMUTABLE constant ---------------------------
+# Checks 1-3 leave "one origin" a convention: a `var` holding it satisfies
+# "one network-bearing file" while still letting any caller point the client
+# elsewhere. Assert the declaration SHAPE, not just the file count.
+origin_decls="$(grep -cE '^[[:space:]]*static let defaultBaseURL' "$APP_DIR/$EXPECTED_CLIENT" || true)"
+mutable_origin="$(grep -nE '^[[:space:]]*var[[:space:]]+baseURL' "$APP_DIR/$EXPECTED_CLIENT" || true)"
+https_literals="$(grep -oE '"https://[^"]+"' "$APP_DIR/$EXPECTED_CLIENT" | sort -u | grep -c . || true)"
+
+if [ "$origin_decls" -eq 1 ] && [ -z "$mutable_origin" ] && [ "$https_literals" -eq 1 ]; then
+  pass "the entitlement origin is one immutable build constant"
+else
+  bad "the entitlement origin is not a single immutable constant"
+  [ "$origin_decls" -eq 1 ] || note "expected one 'static let defaultBaseURL', found $origin_decls"
+  [ -z "$mutable_origin" ] || note "origin is mutable: $mutable_origin"
+  [ "$https_literals" -eq 1 ] || note "expected one https:// literal, found $https_literals"
+fi
+
 # Informational: the ONE origin the app may reach, echoed so a reviewer sees
 # the constant rather than trusting that it is still a constant.
 origin="$(grep -oE 'https://[a-zA-Z0-9.-]+' "$APP_DIR/$EXPECTED_CLIENT" | head -1 || true)"

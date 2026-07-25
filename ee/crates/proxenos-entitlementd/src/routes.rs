@@ -230,10 +230,13 @@ impl AppState {
 
     /// Trust `X-Forwarded-For` for client-IP attribution.
     ///
-    /// Only correct behind a reverse proxy that OVERWRITES the header — a
-    /// proxy that merely appends lets a client prepend whatever it likes, and
-    /// trusting that would hand every caller a fresh rate-limit bucket per
-    /// request. Off unless the deployment says otherwise.
+    /// Correct behind exactly ONE trusted hop, appending or overwriting alike:
+    /// [`client_ip`] reads the RIGHTMOST entry, which is the address that hop
+    /// itself observed, and entries to its left are client-supplied and never
+    /// read. Off by default — but every supported deployment has a proxy in
+    /// front, so leaving it off there attributes every request to the proxy
+    /// and collapses the whole fleet into one rate-limit bucket
+    /// (byzantion/10.4a; `serve` warns at startup).
     pub fn trusting_forwarded_for(mut self, trust: bool) -> Self {
         self.trust_forwarded_for = trust;
         self

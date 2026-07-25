@@ -13,13 +13,16 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use proxenos_entitlementd::appstore::AppStorePolicy;
 use proxenos_entitlementd::appstore::anchors;
 use proxenos_entitlementd::appstore::client::{AppStoreServerApi, AscCredentials};
 use proxenos_entitlementd::appstore::model::Environment;
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
-use proxenos_entitlementd::signer::{SoftwareVoucherSigner, VoucherSigner as _, generate_key_file};
+use proxenos_entitlementd::signer::{
+    SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
+};
 use proxenos_entitlementd::store::SqliteSubscriptionRepo;
 use proxenos_entitlementd::{comp, encode_hex, store};
 
@@ -61,10 +64,12 @@ enum Cmd {
             default_value_t = 3600
         )]
         rate_window_secs: u64,
-        /// Trust `X-Forwarded-For` for client-IP attribution. Set ONLY behind a
-        /// reverse proxy that overwrites the header — a proxy that appends
-        /// lets clients forge the value and mint themselves a fresh
-        /// rate-limit bucket per request.
+        /// Trust `X-Forwarded-For` for client-IP attribution. SET THIS behind
+        /// a reverse proxy — the documented deployment — or every request is
+        /// attributed to the proxy and the whole fleet shares one rate-limit
+        /// bucket. The rightmost entry is read, so an appending proxy is as
+        /// safe as an overwriting one; what matters is that exactly one
+        /// trusted hop is in front.
         #[arg(long, env = "PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR")]
         trust_forwarded_for: bool,
         /// The App Store app record's bundle id. Supplying it (with
@@ -100,11 +105,20 @@ enum Cmd {
         cmd: CompCmd,
     },
     /// Generate an issuer seed file (0600; refuses to overwrite) and print
-    /// the public half — pin the SEC1 hex on relays.
+    /// the public half.
     Keygen {
         /// Where to write the seed file.
         #[arg(long)]
         out: PathBuf,
+        /// Where to write the RAW 65-byte SEC1 public key, for a relay to pin.
+        ///
+        /// Agora's `[relay.entitlement] issuer_pubs` is a list of FILE PATHS
+        /// it reads as raw key bytes, not inline hex — so the printed hex
+        /// below is for eyeballing, and this is what a relay actually
+        /// consumes. Written world-readable on purpose: a public key is not a
+        /// secret, and the relay usually runs as another user.
+        #[arg(long)]
+        pub_out: Option<PathBuf>,
     },
     /// Talk TO Apple: reconcile one subscription, or verify the notification
     /// URL is wired before a purchase depends on it. CLI-only by design —
@@ -201,11 +215,20 @@ async fn main() -> anyhow::Result<()> {
             .await
         }
         Cmd::Comp { db, cmd } => run_comp(db, cmd).await,
-        Cmd::Keygen { out } => {
+        Cmd::Keygen { out, pub_out } => {
             let signer = generate_key_file(&out)?;
             println!("issuer key written: {} (mode 0600)", out.display());
             println!("issuer_pub_sec1: {}", encode_hex(&signer.issuer_pub_sec1()));
             println!("issuer_key_id:   {}", encode_hex(&signer.issuer_key_id()));
+            if let Some(pub_out) = pub_out {
+                write_public_key_file(&pub_out, &signer.issuer_pub_sec1())
+                    .with_context(|| format!("write {}", pub_out.display()))?;
+                println!(
+                    "issuer pub written: {} (65 raw bytes — pin THIS path in \
+                     [relay.entitlement] issuer_pubs)",
+                    pub_out.display()
+                );
+            }
             Ok(())
         }
         Cmd::Appstore {

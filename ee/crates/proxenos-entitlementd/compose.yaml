@@ -40,6 +40,18 @@ services:
     # compose file, where a stray `git add .` reaches it.
     volumes:
       - /srv/proxenos/issuer.key:/etc/proxenos/issuer.key:ro
+      # The App Store Connect .p8, for the `appstore` subcommands. They run
+      # INSIDE this container (`docker compose exec`), so a host path is
+      # invisible to them — it has to be mounted or every call fails with a
+      # missing key file. Same custody rule as the issuer key, through the
+      # same loader: mode 0600, owned by uid 10001. Both are secrets whose
+      # leak compromises billing.
+      #
+      #   sudo chown 10001:10001 /srv/proxenos/asc.p8
+      #   sudo chmod 0600        /srv/proxenos/asc.p8
+      #
+      # `serve` never reads it; drop this line on a comp-only deployment.
+      - /srv/proxenos/asc.p8:/etc/proxenos/asc.p8:ro
       - entitlement-data:/var/lib/proxenos
 
     # Loopback-published on purpose: TLS is the front proxy's job (see below),
@@ -58,11 +70,15 @@ services:
       PROXENOS_ENTITLEMENT_RATE_LIMIT: "60"
       PROXENOS_ENTITLEMENT_RATE_WINDOW_SECS: "3600"
 
-      # Set this ONLY behind a proxy that OVERWRITES X-Forwarded-For. Behind a
-      # proxy that appends, a client can prepend whatever it likes and mint
-      # itself a fresh rate-limit bucket per request. Caddy and nginx (with
-      # `proxy_set_header X-Forwarded-For $remote_addr`) overwrite; a naive
-      # `$proxy_add_x_forwarded_for` appends.
+      # SET THIS behind a proxy — which is every supported deployment. Without
+      # it every request is attributed to the proxy's address and the entire
+      # fleet shares one bucket; the service warns at startup when it is off.
+      # The RIGHTMOST X-Forwarded-For entry is read, so appending and
+      # overwriting proxies are equally safe (Caddy's `{remote_host}` and
+      # nginx's `$proxy_add_x_forwarded_for` both work). What matters is that
+      # exactly ONE trusted hop is in front: chain a second proxy without
+      # having the outer one rewrite the header and the rightmost entry stops
+      # being the one your trusted hop wrote.
       PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR: "true"
 
       # --- the App Store rail -------------------------------------------
@@ -77,6 +93,10 @@ services:
       PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.ProxenosRoot"
       PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.relay.monthly,systems.proxenos.relay.yearly"
       PROXENOS_ENTITLEMENT_APPSTORE_ENV: "production"
+
+      # Where the mounted .p8 lands, so `docker compose exec ... appstore`
+      # needs only --key-id and --issuer-id (or set those here too).
+      PROXENOS_ENTITLEMENT_ASC_KEY_FILE: "/etc/proxenos/asc.p8"
 
       RUST_LOG: "info"
 
@@ -100,7 +120,7 @@ volumes:
 #
 #   * terminate TLS (Apple will not deliver notifications to plain HTTP, and
 #     iOS App Transport Security will not let Proxenos Root call one);
-#   * OVERWRITE X-Forwarded-For, not append (see above);
+#   * set X-Forwarded-For, appending or overwriting (see above);
 #   * forward at least POST /v1/voucher, /v1/subscribe, /v1/subscribe/nonce
 #     and /v1/appstore/notifications, and GET /healthz.
 #
