@@ -32,7 +32,7 @@
 > **Sequencing:** 10.0 (ratify + amend) gates everything. 10.1 (the
 > voucher artifact) is the trunk. 10.2 (the relay gate) and 10.3 (the
 > `ee/` bring-up) parallelize after 10.1; 10.4 needs 10.3 plus the App
-> Store Connect ops; 10.5 needs 10.1 (fixtures) and meets 10.2 in the
+> Store Connect ops; 10.5a needs 10.1 (fixtures) and meets 10.2 in the
 > local-twin e2e; 10.6 (production flip + capstone) is last and needs
 > everything. Live validation serializes on operator presence: the phone
 > (sandbox purchases) and fsn1 (the production relay).
@@ -87,7 +87,7 @@ the standing docs; **(10.1)** the voucher artifact in `proxenos-mesh-cert`
 admission gate + the multi-tenant slot registry in `proxenos-agora`;
 **(10.3)** the `ee/` workspace bring-up + the entitlement service core +
 the boundary apparatus; **(10.4)** the App Store rail + Proxenos Root's
-bounded StoreKit pane + the deployable artifact; **(10.5)** the seat's
+bounded StoreKit pane + the deployable artifact; **(10.5a)** the seat's
 voucher fetch/attach/refresh + the desktop app's tier signal; **(10.6)**
 the production fsn1 flip + the recorded capstone. Close at `0.22.0`.
 
@@ -116,7 +116,7 @@ the production fsn1 flip + the recorded capstone. Close at `0.22.0`.
    JWS transaction verification + App Store Server Notifications V2 fold;
    Proxenos Root's StoreKit pane under the bounded-egress exception;
    sandbox-environment support end-to-end; the self-hostable container.
-5. **The seat + desktop surface** (10.5): daemon-side voucher
+5. **The seat + desktop surface** (10.5a): daemon-side voucher
    fetch/cache/attach scoped to managed-suffix relays; the refresh cycle
    that ratchets the slot horizon; the tag-98 four-field proto3 append +
    the Fleet pane's tier badge and honest gated-relay copy.
@@ -193,7 +193,7 @@ checklist owns the live flip.
 **2 — Tier model: subscription-or-nothing** (ADR 0028 decision 1). Paid
 sub for Proxenos-managed relays; else BYO relay; else LAN-only. The
 sharpened consequence is recorded in the ADR and repeated in the app copy
-requirement (10.5): no free establishment assist — an unpaid mesh gets
+requirement (10.5a): no free establishment assist — an unpaid mesh gets
 nothing from managed relays. Rejected: 0046's free-P2P/paid-fallback split
 (the grace machinery is the hardest third of the build and every
 free-relay byte is unpaid COGS; preserved as the fallback). Revisit
@@ -267,7 +267,7 @@ per-connection: a live iroh connection never re-presents its token, so
 the slot ratchets its horizon on every admitted connect and the seat's
 refresh deliberately cycles managed-relay connections (Remove+Insert) to
 feed the ratchet — a correctness dependency, named as a deterministic
-test in 10.5. The fetch failure posture SPLITS typed-refusal from
+test in 10.5a. The fetch failure posture SPLITS typed-refusal from
 transport failure: a typed refusal ("no active subscription for this
 root") backs off to the daily cadence, quiet — right for every
 non-subscriber whose ceiling contains a managed relay; a transport
@@ -535,7 +535,7 @@ the local-StoreKit dev-cert path is compile-gated and mutually exclusive with
 the production root. Negative fixtures: wrong-Apple-leaf, expired chain,
 `alg:none`, `jwk`-header, and a Sandbox transaction rejected in prod.
 
-**H7 — An entitlement deny forces one refresh; no silent 24 h stall (10.5).**
+**H7 — An entitlement deny forces one refresh; no silent 24 h stall (10.5a).**
 The typed-refusal daily backoff must not swallow the paid-activation / deploy /
 rotation transitions. When the seat's classifier observes an
 `entitlement:`-prefixed deny on a managed relay, it clears the backoff and
@@ -544,7 +544,7 @@ relay) so a permanently-unpaid mesh cannot hot-loop. (No new IPC tag — this is
 seat-local, honoring ledger 6.) Test
 `entitlement_deny_forces_refresh_once_then_rate_limits`.
 
-**H8 — `gate_reason` is untrusted relay-supplied text (10.5). MEDIUM.**
+**H8 — `gate_reason` is untrusted relay-supplied text (10.5a). MEDIUM.**
 `gate_reason` is filled by whichever relay answers, and a BYO/third-party
 relay authorized into the ceiling is a semi-trusted operator (threat 3), so
 the Fleet pane must treat it as untrusted DATA, not authoritative copy:
@@ -559,6 +559,27 @@ adversarial verification MAJORITY-REFUTED the adjacent 10.5 leads against the
 as-built/spec — the unverified-decode tier badge, the home-relay-only health
 read, and the tail-append presence marker — so this untrusted-string handling
 is the one confirmed 10.5 display-hardening item, not a broader UI overhaul.)
+
+> **CONTRACT RESOLUTION 3 — where each deny class surfaces (10.5.0).** The
+> classifier recognizes two prefixes but only one of them is a billing fact, so
+> the pane must not render them through one path:
+>
+> - **`entitlement:` ⇒ `gated = true`.** The relay-gated banner, with the
+>   subscribe copy. This is the only class that may suggest subscribing.
+> - **`unauthorized:` ⇒ `gated = false`**, and it is NOT a billing problem:
+>   `endpoint not in mesh membership` means a stale or unpublished snapshot,
+>   `warming window at capacity` means a transient bootstrap contention. These
+>   surface in the **relay row's status cell** (the classified label, raw text
+>   in `title=`), never in the subscribe banner — telling an operator whose
+>   real problem is a stale snapshot to go buy a subscription is a wrong
+>   answer, not merely an unhelpful one. Leaving them invisible would be the
+>   other failure: `gated = false` must not mean "render nothing".
+> - **Transient local failure** (the entitlement service unreachable, or a
+>   429) is a THIRD state, and the seat knows it because it saw the response.
+>   It renders causally and neutrally — what happened and that a retry is
+>   scheduled — and never as an unsubscribed claim the seat has no evidence
+>   for. A paying customer shown "subscribe on your phone" because of a
+>   rate-limit blip is the specific failure this clause exists to prevent.
 
 ## Implementation plan (milestones — each section is the executable spec)
 
@@ -707,7 +728,7 @@ notification → active row → voucher; cancel → refusal at next mint).
 *Milestone non-goals:* Stripe; App Review; go-live. *Exit:* the rail
 lands complete and hermetically proven; the ASC runbook is written. The
 device leg (a real sandbox purchase reaching an active row and a minted
-voucher; cancellation stopping the mint) is **DESCOPED to 10.5 as its
+voucher; cancellation stopping the mint) is **DESCOPED to 10.5b as its
 hard gate** — see the close text.
 
 > **CLOSED** (commits `8f84701`, `361d4ab`, `8a79c19`, `05b046d`,
@@ -741,7 +762,7 @@ hard gate** — see the close text.
 > dev cert (a `storekit-dev` build compiles no Apple anchor at all), and
 > Production-vs-Sandbox are both Apple-signed over the same chain, which is
 > what lets one binary serve the rehearsal and production. (3) The
-> committed sandbox JWS fixtures move to 10.5 with the rehearsal that
+> committed sandbox JWS fixtures move to 10.5b with the rehearsal that
 > records them; the in-process chain carries the matrix meanwhile. (4) The
 > subscribe-bind message is assembled in native Swift, a bounded exception
 > to byzantion/1.5's FFI-assembly discipline, argued in `invariants.md` and
@@ -757,7 +778,7 @@ hard gate** — see the close text.
 > against an Apple-shaped chain, that the service deploys and mints from a
 > container, and that the phone's proof bytes match the Rust vector. The
 > hermetic dev-chain proof must not be read as the Apple-signed one. The
-> device leg becomes **10.5's hard gate**.
+> device leg becomes **10.5b**, its own milestone and hard gate.
 >
 > **Evidence.** `ee` gate green in BOTH build shapes — fmt, clippy
 > `-D warnings`, tests (83 default / 82 under `--features storekit-dev`,
@@ -770,24 +791,35 @@ hard gate** — see the close text.
 > bounded-egress script passing all three assertions with an empty
 > `.xcodeproj` diff.
 
-**byzantion/10.5 — the seat + the desktop app.** *What lands where:*
+> **RENAMED at byzantion/10.5.0.** What was one 10.5 milestone is now
+> **10.5a** (the hermetic implementation, closeable on its own acceptance) and
+> **10.5b** (the App Store device proof, the hard gate below). The split exists
+> so "10.5 does not close until the device leg runs" stays literally true
+> without blocking hermetic work behind an external dependency — the previous
+> single entry had to claim both "10.5 does not close" and "the implementation
+> is done", which cannot both be recorded against one milestone. 10.5b stays
+> **Open** until the device leg is recorded; no capstone arm may stand in for
+> it. Also landed at 10.5.0: the two contract resolutions below (the bootstrap
+> dormancy clause and the reconnect plan of record).
+
+**byzantion/10.5a — the seat + the desktop app.** *What lands where:*
 `crates/proxenos-daemon/src/config.rs` — `[mesh.entitlement] { url
 (default `https://entitlement.proxenos.systems`), managed_suffixes
 (default `["relay.proxenos.systems"]`), refresh_secs (default 86400) }`
 on `MeshFileConfig` (file-only); the daemon's `voucher_refresh_task`
 (daily; the failure posture split — transport failure retries hourly, a
 TYPED refusal backs off to the daily cadence, quiet; **gated on a
-managed-suffix relay in the effective ceiling** — otherwise fully
-dormant, zero HTTP; POSTs the root
+managed-suffix relay in the effective ceiling, OR — while
+`bootstrap_active` — one in config `relay_urls`** (see the dormancy
+resolution below) — otherwise fully dormant, zero HTTP; POSTs the root
 key; atomic temp+rename cache write to `<state_dir>/mesh/voucher.b64`);
 `crates/proxenos-mesh` — `bind_endpoint`/`relay_mode` grow the optional
 relay-auth (per-URL `RelayConfig::with_auth_token` on suffix-matched URLs
 only), `IrohTransport::insert_relay` carries the token, the supervisor
 core gains `set_relay_auth` (on change: enqueue the Remove+Insert cycle
 for live managed relays through the ordered `RelayOp` executor — **the
-ratchet feed, correctness-relevant**; a build-time probe records whether
-`insert_relay` replacement alone re-dials, and the Remove half drops iff
-it does), the RAM-only per-relay `RelayHealth` (fed by the cached voucher
+ratchet feed, correctness-relevant**; see the reconnect resolution below),
+the RAM-only per-relay `RelayHealth` (fed by the cached voucher
 — decoded WITHOUT verification, display-only, the seat pins no issuer key
 — and an `on_tick` sample of `home_relay_status()` classified by the
 `entitlement:`/`unauthorized:` prefixes); `proto/ipc.proto` — the
@@ -801,15 +833,39 @@ the cycle ordering exactly Remove-then-Insert per managed URL; **the
 named ratchet-cycle test**; health fold from injected reasons); the
 daemon config matrix (absent table = all defaults = dormant) + the
 backoff split (typed refusal ⇒ daily quiet; unreachable ⇒ hourly); cache
-round-trip; proto old-writer decode; `svelte-check` + bindings drift.
+round-trip; proto old-writer decode; `svelte-check` + the Bun-runner
+reason-matrix tests + bindings drift.
 *Milestone non-goals:* any new root-workspace dep (none needed — the
 Subscribe affordance is copy + the phone, not a browser open).
 *Exit:* the local-twin e2e — a fixture-vouchered seat relays through a
 gated local agora; a voucherless seat renders the typed `entitlement:`
 reason in the Fleet pane.
 
-> **HARD GATE, inherited from 10.4 (the house honest-descope rule).** 10.5
-> does not close until the **App Store device leg** runs and is recorded:
+> **CONTRACT RESOLUTION 1 — the dormancy gate carries a bootstrap clause
+> (10.5.0).** The gate as first written ("a managed-suffix relay in the
+> effective ceiling") leaves a bootstrap seat dormant forever: at installed
+> epoch 0 the ceiling is inactive and `effective` is empty, because the seat
+> binds from config `relay_urls` until its first snapshot installs. The gate is
+> therefore *"…OR, while `bootstrap_active`, a managed-suffix relay in config
+> `relay_urls`"*. Recorded here rather than as an as-built note in a commit
+> body, because it widens a normative sentence. Contract 8 is unaffected: a
+> LAN-only or pure-BYO seat still names no managed relay in either place and
+> still makes zero entitlement HTTP calls.
+
+> **CONTRACT RESOLUTION 2 — Remove-then-Insert is the plan of record (10.5.0).**
+> The milestone text previously said the Remove half "drops iff" a probe shows
+> `insert_relay` replacement alone re-dials, while the risk register called
+> Remove+Insert the plan of record — two normative readings of the same
+> mechanism. Resolved in favour of the risk register: **the cycle is always
+> Remove-then-Insert per managed URL**, and the build-time probe is
+> INFORMATIONAL, its answer recorded in a code comment. Dropping the Remove
+> half would be a separate, deliberate change with its own test, not a silent
+> consequence of a probe result — the cycle is what feeds the slot horizon, and
+> a regression there is swept-connection-shaped, not error-shaped.
+
+> **HARD GATE, inherited from 10.4 (the house honest-descope rule) — now
+> byzantion/10.5b.** It does not close until the **App Store device leg** runs
+> and is recorded:
 > the ASC prerequisites executed per the runbook in
 > `ee/crates/proxenos-entitlementd/README.md` (throwaway bundle id + ASC app
 > name, scratch SE root, Paid Applications agreement ACTIVE,
@@ -939,7 +995,7 @@ on all lanes.
    tamper-propertied from birth; the refusal matrix is total (10.1).
 6. The expiry design is proven end-to-end: the ratchet cycle feeds the
    slot horizon (the named deterministic test) and the accelerated
-   twin arms show sweep + typed reconnect denial (10.2/10.5).
+   twin arms show sweep + typed reconnect denial (10.2/10.5a).
 7. The sandbox rail is proven end-to-end on real Apple-signed artifacts:
    purchase → notification fold → mint; cancellation stops minting
    (10.4).
@@ -947,7 +1003,7 @@ on all lanes.
    two origins added, signing/ceremony paths untouched by diff (10.4).
 9. Zero new wire surface: audit kinds 51 (CI-checked citations
    unchanged until close), IPC tag 99 free, grant 27 free, root
-   migrations end at 0006; the tag-98 append decodes old-writer (10.5).
+   migrations end at 0006; the tag-98 append decodes old-writer (10.5a).
 10. The docs are coherent at every milestone: ADR 0028 Accepted; the
     ADR 0012 §2 addendum; futures 0046/0043/0041/0039 updated; tracker
     lint + index green (10.0, re-verified at close).
@@ -961,7 +1017,7 @@ on all lanes.
   meshes get no establishment assist from managed relays — pairs that
   would have gone direct after relay-assisted hole-punching may fail to
   establish at all. Accepted by ledger 2; the mitigation is honest copy
-  (10.5) + the genuinely-usable free modes (LAN-only, BYO). Watch for
+  (10.5a) + the genuinely-usable free modes (LAN-only, BYO). Watch for
   funnel evidence; the fallback design is preserved.
 - **The ratchet-by-reconnect dependency:** a healthy single-seat paying
   mesh is swept at validity + slack if the refresh cycle regresses.
@@ -969,7 +1025,8 @@ on all lanes.
   moving part worth watching.
 - **The `insert_relay` re-dial unknown:** whether live replacement
   re-presents the token without the Remove half — neutralized by the
-  Remove+Insert plan of record + a build-time probe (10.5).
+  Remove+Insert plan of record, RATIFIED as such at 10.5.0 (contract
+  resolution 2), with the probe informational.
 - **Post-lapse reconnect churn:** a swept mesh's seats retry and collect
   per-attempt denies. Deny is cheap (one ECDSA verify + lookup) and iroh
   backs off; watched, no machinery built.
@@ -1040,7 +1097,7 @@ on all lanes.
   StoreKit exception; egress allow-list; signing/ceremony offline —
   beside the mesh phone-app lines); the `future/0039` note re-verified
   (activation gate still Open, deliberately).
-- **10.5:** the tag-98 append recorded beside the byzantion/6.1
+- **10.5a:** the tag-98 append recorded beside the byzantion/6.1
   mesh-status invariant (four fields, proto3 tail, advisory).
 - **Close:** CLAUDE.md status snapshot + phase table; `versioning.md`
   PLANNED marker dropped; byzantion README phase-10 CLOSED; the
