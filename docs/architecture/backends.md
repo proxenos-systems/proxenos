@@ -329,6 +329,38 @@ migration, or dep). The one wire addition is the append-only enum value
 `BACKEND_KIND_LLAMA_CPP = 5`, inside the proto's documented local-engine range
 (1–99).
 
+### A new `BackendKind` value is a FLEET ROLLOUT-ORDERING concern
+
+Append-only is necessary but not sufficient once a pool descriptor can cross a
+node boundary. The fleet-view puller (byzantion/4.2) carries `PoolDescriptor`
+rows between seats, and `proto_to_backend_kind` maps an unknown enum value to
+`Unspecified` — so a seat serving a kind its **consumers** do not yet know has
+its pools **dropped at ingest on every poll**, fail-closed and loud:
+
+```
+WARN mesh: dropping undecodable view row peer=<name>
+     error=invalid pool descriptor encoding: backend_kind UNSPECIFIED
+WARN mesh: fleet-view ingest rejected rows peer=<name> views_rejected=0 pools_dropped=1
+```
+
+That is the correct behaviour — refusing a descriptor it cannot decode beats
+guessing a kind, and the row-level drop keeps the peer's other pools usable.
+But it means **`BackendKind` additions inherit the binary-before-config
+rollout rule** (`serve_inference` / `serve_coordinator`), for the same reason
+in a different place: there the new key was config, here it is a proto enum on
+a data-plane descriptor. **Deploy the new binary to every CONSUMER seat before
+any seat serves a pool of the new kind.** A serving-only seat is not enough —
+it is the puller side that decodes.
+
+Recorded because it is invisible until a fleet actually has a mixed-version
+consumer: `Vllm = 3` and `LmStudio = 4` both predate the fleet view, so
+`LlamaCpp = 5` is the first value added since it existed, and it surfaced
+immediately — frigg (this adapter's build) served its `gpt-oss-20b` pool to a
+mac-dev running a pre-adapter binary, which dropped it once per 30 s poll while
+presence, the coordinator, and local routing all stayed perfectly healthy
+(2026-07-26, epoch 17). Local inference on the serving seat is unaffected; only
+cross-node consumption is gated on the consumer's binary.
+
 ## The hosted adapters (v1.0/phase-5)
 
 Both hosted adapters are **one authenticated GET** against the provider's
