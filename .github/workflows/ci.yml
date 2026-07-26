@@ -61,18 +61,45 @@ jobs:
   linux:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    # One repo variable is the whole failover lever. Unset (the default) routes
+    # here exactly as before; set to the self-hosted label it routes to frigg,
+    # and unsetting it reverts instantly with no deploy. Every self-hosted
+    # divergence below keys off the built-in `runner.environment` context
+    # ('github-hosted' | 'self-hosted'), so no label plumbing is needed and the
+    # job stays green on both. Design + measurements:
+    # docs/build/self-hosted-ci-runner.md
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
+    # default. This is the only job with a timeout because it is the only one
+    # that can land on hardware we own.
+    timeout-minutes: 45
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
         # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
         # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
         # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
+        #
+        # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
+        # persistent host we own is simply wrong.
+        if: runner.environment == 'github-hosted'
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+      # `clean` defaults to true, which runs `git clean -ffdx` — and the -x
+      # deletes IGNORED files, i.e. target/. On a persistent runner that would
+      # discard the warm build cache on every single run, which is the entire
+      # reason for moving the job. .gitignore:4 is a bare `target`, matching
+      # `target`, `ee/target` AND
+      # crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target, so the
+      # reset below drops stale untracked files while preserving all three.
       - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -81,7 +108,12 @@ jobs:
           # base-image rootfs build. Without the rust-std
           # for this target, build.rs panics at line 112.
           targets: x86_64-unknown-linux-musl
+      # Hosted only. On a persistent runner the warm in-tree target/ IS the
+      # cache, and this action would try to tar tens of gigabytes into a
+      # 10 GB-limited GitHub cache on every run — slower than the cold build it
+      # is meant to avoid, and it would evict every other cache in the repo.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -96,6 +128,12 @@ jobs:
         # libz3-dev provides the system Z3 that proxenos-prover links
         # (the z3 crate's `bundled` feature is intentionally off).
         # pkg-config is needed for both link probes.
+        #
+        # Hosted only: there is no apt on an rpm-ostree host. The self-hosted
+        # runner carries the same libraries permanently via Homebrew, and its
+        # service unit sources a toolchain env file that puts them on
+        # PKG_CONFIG_PATH and LIBRARY_PATH (homelab-iac configure-ci-runner.yml).
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
       - name: Allow unprivileged user namespaces
         # Ubuntu 24.04 ships
@@ -103,6 +141,11 @@ jobs:
         # blocks the user-namespace setup the integration tests
         # rely on. Flip the sysctl so 4.4 native_linux tests can
         # actually exercise libcontainer rather than skipping.
+        #
+        # Hosted only: an Ubuntu AppArmor concern that Fedora does not share —
+        # frigg reports user.max_user_namespaces=127484 out of the box, and the
+        # privileged suite is verified to run there (151/151, 0 skipped).
+        if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: rustfmt
         run: cargo fmt --all -- --check
@@ -166,6 +209,44 @@ jobs:
         run: |
           cargo doc --no-deps -p proxenos-mesh --features mesh
           cargo doc --no-deps -p proxenos-agora --features mesh
+      - name: test (firecracker live tier, self-hosted only)
+        # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
+        # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
+        # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
+        # a first-class CI lane: measured 5 tests in 11.3s on frigg.
+        #
+        # The artifact paths come from the RUNNER's environment (the host's
+        # toolchain env file exports PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,
+        # GUEST_ROOTDISK}), so this workflow names no host-specific path and a
+        # runner without them simply reports and skips.
+        #
+        # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE is deliberately NOT set.
+        # Setting it makes every proxd-spawning test unpack a ~540 MB guest into
+        # /tmp at startup; at gate concurrency that produced 24 ENOSPC failures
+        # on a 16 GiB tmpfs (byzantion/8.5 as-built) and frigg's /tmp is the same
+        # size. The sandbox tier reads the kernel and rootdisk directly. Hence
+        # also ONE bounded invocation with the env scoped to this step alone,
+        # never a job-level env.
+        if: runner.environment == 'self-hosted'
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+        run: |
+          if [ ! -x "${PROXENOS_FIRECRACKER_BINARY:-}" ] \
+            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_KERNEL:-}" ] \
+            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_ROOTDISK:-}" ]; then
+            echo "::notice::Firecracker artifacts absent on this runner; skipping the live micro-VM tier."
+            exit 0
+          fi
+          cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
+      - name: Report build-cache disk usage
+        # Report only, never delete: eviction is a host concern (a daily
+        # cargo-sweep timer), because a cleanup step here would add latency to
+        # every PR and only run when CI runs — precisely when it may already be
+        # too late. Annotations rather than a PR comment: a comment would need
+        # `pull-requests: write` on every run, and this workflow declares
+        # `contents: read`.
+        if: always()
+        run: scripts/ci-cache-report.sh
 
   macos:
     needs: preflight

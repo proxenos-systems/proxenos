@@ -74,6 +74,10 @@ the glibc floor.
 
 ### Verified live on frigg (not inherited from an earlier session)
 
+*(Plan-time snapshot, kept as the baseline it was measured against. As of the
+milestone 1b–3 rollout SMT is on — 16 threads — and `/var` reads 223.0 GiB
+usable with ~164 G free; `Linger` is now yes for both `core` and `ghrunner`.)*
+
 FCOS 44 / kernel 7.0.12 / `ucore-hci:stable`; 8 threads
 (`mitigations=auto,nosmt`); 214 G free on `/var`; podman 5.8.4;
 `user.max_user_namespaces=127484`; subuid `core:524288:65536`; `/dev/fuse` +
@@ -305,20 +309,45 @@ against one kernel-enforced cap.** When it trips the kernel returns ENOSPC **to
 the runner alone** — inference workloads never see it. This is an enforcement
 boundary, not an alert.
 
-Sizing (measured where possible: `target/` 41 G and `ee/target` 4.4 G locally,
-`CARGO_HOME` registry 1.5 G):
+Sizing — **re-derived from measurement at milestone 2**, which corrected the
+estimate twice over:
 
-| item | est. |
-|---|---|
-| `target/` per runner (Linux: adds FC guest + base image, drops macOS/AVF artifacts) | ~35 G |
-| `ee/target` per runner | ~5 G |
-| `_work` overhead (`_actions`, `_tool`, `_temp`) | ~2 G |
-| × 2 runners | **~84 G** |
-| shared `CARGO_HOME` | ~4 G |
-| rootless podman storage | ~8 G |
-| **total** | **~96 G** |
+| item | est. | measured |
+|---|---|---|
+| `target/` per runner | ~35 G | **24 G** (a warm single-checkout tree after a full gate) |
+| `ee/target` per runner | ~5 G | ~5 G |
+| `_work` overhead (`_actions`, `_tool`, `_temp`) | ~2 G | ~2 G |
+| × 2 runners | ~84 G | **~62 G** |
+| shared `CARGO_HOME` | ~4 G | ~4 G |
+| rootless podman storage | ~8 G | ~8 G |
+| **total** | ~96 G | **~74 G** |
 
-Cap set at **110 G** against 214 G free, leaving ~100 G for models and libvirt.
+The cap stays **110 G**, now against a *four*-tenant budget rather than three.
+`/var` is **223.0 GiB** usable (not the 224 `df -h` rounds to):
+
+```
+223 total − 15 os − 50 models − 25 selfhost − 10 bench − 10 never-fill = 113 G ceiling
+```
+
+The fourth tenant is the one the first pass missed: `~core/ci-validate/proxenos`
+(24 G) is **not** a stale validation tree — it is the checkout
+`proxenos-dogfood.service` rebuilds proxd from, and `selfhost`'s `git_stamp`
+requires that real clone. It is standing, not disposable. Counting it lands the
+ceiling at 113 G, so 110 keeps 3 G of slack and is ~1.5× the measured steady
+state.
+
+**The reserves are asserted, not advisory.** Each is its own `host_vars` knob and
+the play fails loudly if `cap + reserves` exceeds the filesystem, so raising a
+reserve without lowering the cap cannot silently overcommit. That also makes the
+dedicated model drive a one-line change: set the models reserve to 0 and raise
+the cap — the assert re-derives the ceiling, and the same mechanism covers moving
+the selfhost tree or putting the runner on its own disk (`ci_runner_quota_mount`
+and `ci_runner_home` move together, and the reserves collapse to headroom alone).
+
+**The bound is proven, not assumed.** With the cap temporarily lowered to 100 MiB,
+a 300 MiB write as `ghrunner` produced exactly 99 MiB and stopped, while `/var`
+still reported 165 G free and `llama-server` and `proxenos-dogfood` both stayed
+`active` (frigg, 2026-07-26). ENOSPC reached the runner and nothing else.
 
 **TTL eviction — `gh-runner-sweep.timer`, daily, on frigg.** A host timer, not a
 CI step: a CI-side cleanup adds latency to every PR and only runs when CI runs,
@@ -387,24 +416,33 @@ the repo's canonical pre-1.0 blocker list.
 
 ### Custody table
 
-Credential custody **is** in scope: a GitHub PAT is used for registration and
-for the failover lever.
+Credential custody **is** in scope. **AS-BUILT: there is no PAT, and no
+long-lived GitHub credential exists anywhere in this design.** The plan
+originally assumed one for registration and for the watchdog's failover lever;
+both assumptions dissolved.
+
+Registration needs only a short-lived token, and `gh` on the workstation already
+holds admin on the repo — so the play mints one via `delegate_to: localhost` at
+execution time and passes it in memory (`no_log`), never writing it to frigg.
+The watchdog's auto-flip was dropped outright (open question 2), which removes
+the only reason to keep a `Variables: write` credential on the box.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| PAT generation | GitHub UI, displayed once | plaintext in browser | the operator |
-| PAT at rest | workstation `homelab-iac/secrets/ansible.env` (gitignored) | plaintext on disk, user-owned | the operator's macOS account |
-| PAT in transit | Ansible → frigg over SSH | SSH-encrypted | the ansible process |
-| PAT in use | converted to a short-lived registration token via the GitHub API at play time | plaintext in process memory on frigg; **never written to frigg disk** | the running play |
-| Registration token | GitHub-issued, ~1 h TTL | plaintext, transient | the running play |
-| Runner credentials at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | GitHub-issued RSA key material, mode 0600 | `root`, `ghrunner` |
-| Watchdog token (open question 2) | `<ci_runner_home>/.watchdog-token` | plaintext, mode 0600; scoped to **Variables: write on one repo** | `root`, `ghrunner` |
+| Registration token minting | `gh api -X POST .../registration-token` on the **workstation**, at play time | GitHub-issued, ~1 h TTL | the running play |
+| Registration token in transit | Ansible → frigg over SSH, `no_log: true` | SSH-encrypted; **never written to frigg disk** | the running play |
+| Workstation GitHub auth | the operator's existing `gh` login (keyring) | OAuth token in the macOS keyring | the operator's macOS account |
+| Runner credentials at rest | `<ci_runner_home>/<n>/.credentials_rsaparams` | RSA key material, **mode 0600** (written by the agent itself) | `root`, `ghrunner` |
+| Runner metadata at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | client id + pool metadata, **no key material**, mode 0644 | `root`, `ghrunner` |
+| Watchdog token | **does not exist** — the auto-flip was dropped | n/a | n/a |
 | Backup | none — no credential is backed up; all are re-issuable | n/a | n/a |
-| Revocation / recovery | revoke the PAT in the GitHub UI; `config.sh remove` for runner credentials | n/a | the operator |
+| Revocation / recovery | `config.sh remove`, or Remove in repo settings; the workstation `gh` login is revocable independently | n/a | the operator |
 
-The PAT is deliberately **not** persisted to frigg. The watchdog token is a
-separate, narrower credential and is the one long-lived secret on the box — see
-open question 2, including the option to drop it entirely.
+The 0644 modes on `.runner`/`.credentials` are the agent's own doing and are left
+alone rather than tightened: they carry no key material, `<ci_runner_home>` is
+mode 0700 so nothing else can traverse to them, and chmod'ing them would fight
+the agent's rewrites on every token refresh. The one file that *is* key material
+is already 0600 without intervention.
 
 ### Disclosure
 
@@ -475,13 +513,13 @@ Each is independently revertible; none is entered until the previous is green.
 |---|---|---|---|
 | 0 | **Baseline frozen** | 3 hosted `linux` runs recorded with the per-segment decomposition (have 27m45s / 25m22s) | n/a |
 | 1 | ~~**Toolchain only**~~ — **DONE 2026-07-26** (validated ad-hoc over SSH as `core`; still to be codified into `install-tools.yml` and re-run as `ghrunner`) | **MET:** 151/151, 0 skipped, `native_linux::` tests ran 8–13s each. See "Milestone 1 — VALIDATED" above | `brew uninstall`; nothing else touched |
-| 1b | **Codify** milestone 1 into `install-tools.yml` + `host_vars` (incl. `gcc`), re-run as the `ghrunner` user | same suite green under `ghrunner`, not just `core` | revert the playbook |
-| 1c | **FC artifacts** — firecracker binary + guest image at stable paths | `-E 'test(/^firecracker::live_/)'` green; `/tmp` stays <5% | delete `~/fc`, `~/fc-guest-out`; tests self-skip again |
-| 2 | **Quota + timers**, no runner yet | `xfs_quota -x -c 'quota -p proxenos_ci' /var` reports usage and caps; sweep and watchdog behave against a synthetic tree | remove project id; `systemctl disable --now` the timers |
-| 3 | **One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset** | runner shows Idle in repo settings; CI is provably unaffected | `systemctl disable --now gh-runner@1`; deregister |
+| 1b | ~~**Codify** milestone 1 into the playbooks, re-run as the `ghrunner` user~~ — **DONE 2026-07-26** | **MET:** 151 run / 151 passed / 0 skipped as `ghrunner`, `native_linux::` 8–12s each, base image built for real by rootless podman | revert the playbook |
+| 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; the tier self-skips again |
+| 2 | ~~**Quota + timers**, no runner yet~~ — **DONE 2026-07-26** | **MET:** cap enforced (a 300 MiB write capped at 99 MiB with `/var` 165 G free and both tenants unaffected); both watchdog thresholds fire; the 5-min timer self-triggered | remove project id; `systemctl disable --now` the timers |
+| 3 | ~~**One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset**~~ — **DONE 2026-07-26** | **MET:** `frigg-1` online/idle, labels `[self-hosted, Linux, X64, frigg-ci]`, repo variables still **0** | `systemctl disable --now gh-runner@1`; `config.sh remove` |
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
 | 5 | **Flip** — set `vars.LINUX_RUNNER=frigg-ci` | second (warm) run's compile segment is materially shorter than baseline; first run is cold (~20–25m) and is not the measurement | unset the variable — instant, no deploy |
-| 6 | **SMT on** (runtime write) | re-measured delta attributable to SMT alone | `echo off > /sys/devices/system/cpu/smt/control` |
+| 6 | ~~**SMT on** (runtime write)~~ — **DONE**, out of order (it is a cheap runtime toggle and everything after milestone 1 measured on 16 threads) | `nproc` = 16 | `echo off > /sys/devices/system/cpu/smt/control` |
 | 7 | **Second runner** | only once single-runner queueing is observed to hurt | `systemctl disable --now gh-runner@2` |
 
 **How success is measured, not assumed:** the same
@@ -540,20 +578,75 @@ Note this is **largely orthogonal to the runner work**: with a warm `target/`,
 local-dev win. It belongs in its own commit. **DECISION PENDING** — operator
 leaned `-12`; the `--long=27`/`-T4`/release-split refinement is unconfirmed.
 
-## Open questions
+## Open questions — RESOLVED 2026-07-26
 
-1. **Alert channel** for `ci_runner_alert_webhook` — ntfy, a Discord/Slack
-   webhook, or something already in the homelab. Empty defaults to
-   journald-only, which is safe but only discovered by looking.
-2. **The watchdog's GitHub token.** Unsetting `vars.LINUX_RUNNER` from frigg
-   needs a token *on frigg* with Variables-write — a long-lived credential on
-   the box, in mild tension with the go-public posture. Options: (a) accept it,
-   scoped to one repo; (b) drop the auto-flip and rely on the manual lever plus
-   the alert; (c) run the flip from the workstation. Leaning (a) while private,
-   (b) at go-public.
-3. **Model and libvirt disk budget on frigg.** The cap is 110 G against 214 G
-   free. If Arc B50 models plus libvirt guests need more than ~100 G, lower
-   `ci_runner_cache_cap_gb` and drop to one runner.
+1. **Alert channel.** ~~`ci_runner_alert_webhook`~~ — **journald only.** The var
+   is gone rather than left empty; `journalctl -t gh-runner-watchdog` is the
+   record. Re-open if an alert is ever missed in practice.
+2. **The watchdog's GitHub token.** **Option (b): the auto-flip is dropped.** A
+   long-lived Variables-write credential sitting on the same machine as a live
+   mesh identity is not worth a five-minute failover — stopping the runners
+   already stops the bleeding, and flipping the variable by hand is instant.
+   This removes the only long-lived secret the design would have had, which is
+   also why the custody table above no longer has a PAT row at all.
+3. **Model and libvirt disk budget.** **Answered with numbers**, and the answer
+   corrected the arithmetic: the first pass had three tenants and the box has
+   four (see the sizing section). 110 G against a 113 G ceiling on 223.0 GiB
+   usable. A dedicated model drive is expected, so the reserves are separate
+   asserted knobs specifically to make raising the cap a safe one-line change.
+
+## As-built notes
+
+Findings from the milestone 1b–3 rollout that the design did not anticipate.
+Recorded because each cost real time or would have failed silently.
+
+- **`runuser` does not change directory.** The playbooks run as root and drop to
+  the runner user with `runuser` rather than Ansible's `become_user` (whose temp
+  dir lives under a 0700 home the target user cannot traverse, with no `setfacl`
+  on root's `secure_path`). But a `runuser` command inherits Ansible's cwd — the
+  *connecting* user's 0700 home — and rootless podman re-execs inside a user
+  namespace and chdirs back to it, dying with `cannot chdir to /var/home/core:
+  Permission denied`. Every such task needs an explicit `chdir`. `rustup-init`
+  does not care; podman does.
+- **Two idempotency gates were wrong in ways that only a second run reveals.**
+  `xfs_quota project -c` prints two informational lines and exits 0 even on a
+  fully-set tree, so gating on non-empty stdout re-swept forever; the real signal
+  is a per-path `... is not set` line. And Ansible's `search` test is `re.search`
+  **without** `re.MULTILINE`, so a `^` anchor silently never matches a project
+  that is not on the report's first line — the hard limit is compared numerically
+  by field instead. A third: the runner tarball is deleted after unpacking, so an
+  unconditional `get_url` re-fetched and re-deleted it every run.
+- **`podman system prune --filter until=` takes a Go duration, whose largest unit
+  is hours.** `until=10d` fails outright with `failed to parse value as time or
+  duration`; since the sweep script does not run under `set -e`, that would have
+  been a silently skipped prune forever. It is `until=240h` now.
+- **The env-file question (a shell script, not a systemd `EnvironmentFile`)
+  resolved toward exec-through-a-shell.** `gh-runner@.service` runs
+  `/bin/bash -c '. "$HOME/.proxenos-ci-env"; exec "$HOME/%i/run.sh"'` rather than
+  a generated `KEY=VALUE` twin, so `brew shellenv` stays the authority on the
+  prefix layout instead of being hand-mirrored into a second file that drifts.
+  Verified from `/proc/<pid>/environ` on the running unit: `LIBRARY_PATH`,
+  `PKG_CONFIG_PATH`, `XDG_RUNTIME_DIR`, the dbus address, and brew + cargo on
+  `PATH` are all present.
+- **A system unit inherits no login session.** `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS` are named explicitly in the unit, and
+  `loginctl enable-linger` is what makes `/run/user/<uid>` exist at boot — the
+  pair is what lets rootless podman and libcontainer's systemd cgroup manager
+  work from a `User=` system service.
+- **The Firecracker artifact paths live in the runner's environment, not in
+  `ci.yml`.** The toolchain env file exports
+  `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}`, so the workflow
+  names no host-specific path and a runner without them reports and skips.
+- **The artifacts had to leave the home directory.** `~core` is 0700, so a
+  dedicated runner user could not read the firecracker binary or guest images
+  staged there during milestone 1; and charging fixed assets to a churn quota is
+  the wrong shape. They are root-owned at `/usr/local/bin/firecracker` (a real
+  `bin_t` path on this SELinux-enforcing host) and `/var/lib/proxenos-ci/guest/`.
+- **Metrics live outside the runner's home** (`/var/log/proxenos-ci/metrics.csv`),
+  so a CI job can neither delete its own telemetry nor charge the row history to
+  the CI quota. The plan's `target_gb` column was dropped: a `du` over a
+  multi-gigabyte tree every five minutes is real I/O contention against the
+  inference tenant, and the project quota already aggregates the same bytes.
 
 ---
 
