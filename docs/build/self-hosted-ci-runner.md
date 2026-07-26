@@ -694,3 +694,5 @@ Recorded because each cost real time or would have failed silently.
 - [x] Credential custody is in scope; the custody table covers every step,
       including generation, transit, transient use, backup, and revocation.
 - [x] The Disclosure line is filled in: **no user-visible change**.
+
+<!-- measurement sample 1 (cold) -->
