@@ -47,7 +47,10 @@ bounded by `linux-app-build`.
 
 ### What we commit to
 
-- **Exactly one job moves: `linux`.** Everything else stays hosted.
+- **Exactly one job moves: `linux`.** Everything else stays hosted. It gains one
+  new **self-hosted-only step**: the Firecracker live tier, which hosted runners
+  cannot execute at all (no `/dev/kvm`) — ~11s, and it must stay an isolated
+  invocation. See "The Firecracker tier" below.
 - **Two non-ephemeral runners** on frigg, repo-scoped, label `frigg-ci`.
 - **A warm in-tree `target/`** as the single caching mechanism. No sccache.
 - **XFS project quota** as the hard disk bound, since `/var` is XFS with
@@ -114,8 +117,20 @@ changes. Audit kinds stay **51**. This is CI infrastructure only.
 
 **None to the Rust workspace.** Host-side tooling on frigg only, via the
 existing `homebrew_packages` convention: `cargo-nextest`, `cargo-sweep`,
-`protobuf`, `z3`, `libseccomp`, `dbus` (plus `btop`/`htop`/`iftop`/`vim`).
-Rust itself comes from **rustup**, not Homebrew — see the toolchain split below.
+`protobuf`, `z3`, `libseccomp`, `dbus`, **`gcc`** (plus
+`btop`/`htop`/`iftop`/`vim`). Rust itself comes from **rustup**, not Homebrew —
+see the toolchain split below.
+
+**`gcc` is not optional, and its absence fails late.** ucore/FCOS ships only
+`libstdc++.so.6` (the runtime SONAME) with no unversioned `libstdc++.so` and no
+`g++`, so `proxenos-prover`'s z3 link (`-lstdc++`) cannot resolve — measured on
+frigg: `gcc t.c -lstdc++` fails with `cannot find -lstdc++`. Homebrew's `gcc`
+supplies the symlink, reached via
+`LIBRARY_PATH=/home/linuxbrew/.linuxbrew/opt/gcc/lib/gcc/current`. Use
+`LIBRARY_PATH`, **not `RUSTFLAGS`**, so it does not invalidate the cargo cache —
+which matters more here than usual, since the warm cache is the whole point.
+The trap is that **`clippy` and `doc` both pass without it** (neither performs a
+final link); only `build`/`test` fail.
 
 ### Execution model — host systemd, not a Quadlet
 
@@ -135,6 +150,79 @@ fail deep inside `assets/base-image/build.sh`. Therefore: **Rust via rustup**
 (into the runner user's `~/.cargo`), **C-level deps via Homebrew**. This also
 means `dtolnay/rust-toolchain@stable` keeps working unchanged in `ci.yml` — it
 drives rustup and already requests `targets: x86_64-unknown-linux-musl`.
+
+### Milestone 1 — VALIDATED on frigg, 2026-07-26
+
+The host-native premise is proven by execution, not argument.
+`cargo nextest run -p proxenos-sandbox --profile ci` on frigg: **151 tests run,
+151 passed, 0 skipped**, 2m16s wall / 103.5s execution, **0 leaked systemd
+scopes**. The privileged tests genuinely executed — a self-skip returns in
+microseconds, these did not:
+
+| test | time |
+|---|---|
+| `native_linux::landlock_blocks_etc_truncate` | 12.88s |
+| `native_linux::memory_limit_terminates` | 12.67s |
+| `native_linux::wall_clock_terminates` | 11.79s |
+| `native_linux::create_destroy_round_trip` | 10.83s |
+| `native_linux::egress_policy_registered_on_create_unregistered_on_destroy` | 10.34s |
+| `native_linux::landlock_blocks_etc_write` | 8.97s |
+| `native_linux::seccomp_blocks_keyctl` | 8.81s |
+| `native_linux::exec_in_echo_hello` | 8.27s |
+| `base_image::*` (6 tests) | 5.9–11.7s |
+
+`build.rs` drove **host** podman plus the musl cross-compile to a correct
+94,501,410-byte artifact (`cargo build -p proxenos-sandbox`, 5m36s wall / 9m03s
+user). No nesting anywhere. Supporting facts measured the same day: systemd user
+manager `running` with `/run/user/1000/bus` present, cgroup v2 delegating
+`cpu memory pids`, rootless `podman run` OK.
+
+### The Firecracker tier — a coverage GAIN, not just speed
+
+Hosted GitHub runners expose no `/dev/kvm`, so the FC tier is **structurally
+unrunnable** there and self-skips. frigg is bare metal: `/dev/kvm` is mode 0666
+by systemd-udev default on Fedora-family (no `kvm` group needed), `kvm_amd` is
+loaded, and all 8 cores carry SVM. Measured on frigg with firecracker v1.16.1
+(checksum-verified release binary; not packaged on Fedora):
+
+| test | time |
+|---|---|
+| `firecracker::live_fc_writable_bind_roundtrip` | 4.48s |
+| `firecracker::live_fc_share_link_semantics_and_installers` | 4.16s |
+| `firecracker::live_vm_oom_classified_memory_limit_exceeded` | 1.44s |
+| `firecracker::live_boot_handshake_exec_and_mac_stack` | 1.21s |
+
+**5 tests run, 5 passed, in 11.3s total** (the fifth,
+`live_egress_git_clone_allow_and_deny`, additionally needs
+`PROXENOS_LIVE_INTERNET_TESTS` and self-skipped). Boot handshake 1.21s against
+Odin's recorded 0.87s — the expected Zen 1 penalty, still inside the 2s budget.
+
+**This must be an ISOLATED step, never a job-wide env.** A non-empty
+`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` plus a valid binary makes every
+proxd-spawning hermetic test unpack the ~540 MB guest into `/tmp` at startup;
+at gate concurrency that produced **24 ENOSPC failures on Odin's 16 GiB tmpfs**
+(byzantion/8.5 as-built). frigg's `/tmp` is tmpfs **15.6 G** — the identical
+exposure. The proven shape is `tools/m85/run-odin.sh`: one nextest invocation
+per arm with the env exported only inside it. So the FC step:
+
+- sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
+  `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**;
+- deliberately leaves `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` **unset** — the
+  sandbox tier reads the kernel/rootdisk paths directly and needs no embed;
+- runs `-E 'test(/^firecracker::live_/)'` so it is one bounded invocation.
+
+Verified during the run: `/tmp` never exceeded 1%.
+
+Guest artifacts are built out-of-band (`assets/firecracker-guest/build.sh`,
+7m37s on frigg) and cached at a stable path — never at cargo time. A
+reproducibility datum worth recording: frigg's `vmlinux` came out
+`d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8`, **byte-identical
+to the hash recorded when the same kernel was built on Odin** — a genuine
+cross-machine reproduction. `rootdisk.ext4` did NOT match (`70f9ed88…` vs
+`87b65e65…`), which is expected rather than alarming: it embeds the
+cross-compiled entrypoint, and `build.sh`'s own header scopes cross-machine
+identity to "the same rustc, musl-target, tar and zstd versions" (frigg is on
+rustc 1.97.1; the Odin build predates it).
 
 ### `ci.yml` changes
 
@@ -386,7 +474,9 @@ Each is independently revertible; none is entered until the previous is green.
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
 | 0 | **Baseline frozen** | 3 hosted `linux` runs recorded with the per-segment decomposition (have 27m45s / 25m22s) | n/a |
-| 1 | **Toolchain only** — `install-tools.yml` with extended `homebrew_packages` + rustup + musl target | `cargo nextest run -p proxenos-sandbox --profile ci` on frigg as `ghrunner`: the `native_linux::` tests **run rather than skip**, and `scripts/gate.sh` matches a hosted run's PASS/FAIL set | `brew uninstall`; nothing else touched |
+| 1 | ~~**Toolchain only**~~ — **DONE 2026-07-26** (validated ad-hoc over SSH as `core`; still to be codified into `install-tools.yml` and re-run as `ghrunner`) | **MET:** 151/151, 0 skipped, `native_linux::` tests ran 8–13s each. See "Milestone 1 — VALIDATED" above | `brew uninstall`; nothing else touched |
+| 1b | **Codify** milestone 1 into `install-tools.yml` + `host_vars` (incl. `gcc`), re-run as the `ghrunner` user | same suite green under `ghrunner`, not just `core` | revert the playbook |
+| 1c | **FC artifacts** — firecracker binary + guest image at stable paths | `-E 'test(/^firecracker::live_/)'` green; `/tmp` stays <5% | delete `~/fc`, `~/fc-guest-out`; tests self-skip again |
 | 2 | **Quota + timers**, no runner yet | `xfs_quota -x -c 'quota -p proxenos_ci' /var` reports usage and caps; sweep and watchdog behave against a synthetic tree | remove project id; `systemctl disable --now` the timers |
 | 3 | **One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset** | runner shows Idle in repo settings; CI is provably unaffected | `systemctl disable --now gh-runner@1`; deregister |
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
@@ -408,6 +498,47 @@ measurement suggests — unset the variable, keep frigg as a devbox, and stop.
 No sunk-cost continuation.
 
 ---
+
+## Adjacent finding — base-image zstd level (separate change, not runner work)
+
+Surfaced while validating milestone 1: `assets/base-image/build.sh` compresses
+with `zstd --ultra -22 --long=27`, **single-threaded**, which pegged one frigg
+core for ~250–280s of the 5m36s cold build. Measured on the real 394 MiB rootfs
+tar (frigg, zstd 1.5.7):
+
+| setting | secs | bytes | vs `-22` |
+|---|---|---|---|
+| `-3` | 1 | 137,715,047 | +45.7% |
+| `-12` | 11 | 114,950,997 | +21.6% |
+| `-12 --long=27` | 11 | 108,013,371 | +14.3% |
+| `-12 --long=27 -T4` | 7 | 108,013,371 | +14.3% |
+| `-15 --long=27` | 31 | 106,864,774 | +13.1% |
+| `-19 --long=27` | 105 | 95,664,997 | +1.2% |
+| `--ultra -22 --long=27` (current) | ~250–280 | 94,501,410 | — |
+
+Three things the data settles. **`--long=27` is free** — at level 12 it costs no
+time and saves 6.9 MB, so it should never be dropped. **`--ultra -22` has poor
+marginal return** — it buys 1.2% over `-19 --long=27` for ~2.5× the time.
+And `-T4` produced **byte-identical** output to single-threaded here while being
+36% faster.
+
+Reproducibility is **not** the constraint people assume: it means *same inputs →
+same bytes*, and nothing pins the artifact's value (`base_image.rs` computes the
+SHA at runtime purely as a re-unpack sentinel). The level is safe to change. The
+knob that WOULD break `build.sh`'s stated cross-machine guarantee is **`-T0`**,
+whose output depends on host core count — and which would shift on frigg the
+moment SMT takes `nproc` 8→16. Any threading must use a pinned `-T<N>`.
+
+The real cost of lowering it is **distribution size**: the tar is embedded into
+`proxd` via `include_bytes!`, so +13.5 MB lands in every DMG, AppImage, and
+signed updater download. Suggested resolution — make the level an env knob
+defaulting to `-12 --long=27 -T4` (what dev and cold CI pay) with `release.yml`
+setting `--ultra -22 --long=27` (paid once per release, user downloads unchanged).
+
+Note this is **largely orthogonal to the runner work**: with a warm `target/`,
+`build.rs` does not re-run on a typical CI run, so this is a cold-build and
+local-dev win. It belongs in its own commit. **DECISION PENDING** — operator
+leaned `-12`; the `--long=27`/`-T4`/release-split refinement is unconfirmed.
 
 ## Open questions
 
