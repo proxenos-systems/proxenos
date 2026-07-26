@@ -511,7 +511,7 @@ Each is independently revertible; none is entered until the previous is green.
 
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
-| 0 | **Baseline frozen** | 3 hosted `linux` runs recorded with the per-segment decomposition (have 27m45s / 25m22s) | n/a |
+| 0 | ~~**Baseline frozen**~~ — **DONE** | **MET:** three hosted `linux` runs — **27m45s** (`29960188434`), **25m57s** (`29816482843`), **25m22s** (`29974999503`); `linux-app-build` 14m11s / 13m01s / 13m14s alongside | n/a |
 | 1 | ~~**Toolchain only**~~ — **DONE 2026-07-26** (validated ad-hoc over SSH as `core`; still to be codified into `install-tools.yml` and re-run as `ghrunner`) | **MET:** 151/151, 0 skipped, `native_linux::` tests ran 8–13s each. See "Milestone 1 — VALIDATED" above | `brew uninstall`; nothing else touched |
 | 1b | ~~**Codify** milestone 1 into the playbooks, re-run as the `ghrunner` user~~ — **DONE 2026-07-26** | **MET:** 151 run / 151 passed / 0 skipped as `ghrunner`, `native_linux::` 8–12s each, base image built for real by rootless podman | revert the playbook |
 | 1c | ~~**FC artifacts** — firecracker binary + guest image at stable paths~~ — **DONE 2026-07-26** | shared, root-owned: `/usr/local/bin/firecracker` + `/var/lib/proxenos-ci/guest/` | delete them; the tier self-skips again |
@@ -642,6 +642,43 @@ Recorded because each cost real time or would have failed silently.
   staged there during milestone 1; and charging fixed assets to a churn quota is
   the wrong shape. They are root-owned at `/usr/local/bin/firecracker` (a real
   `bin_t` path on this SELinux-enforcing host) and `/var/lib/proxenos-ci/guest/`.
+- **The runner could not accept a job at all, and every signal said it could.**
+  Found while preparing the milestone-5 flip — `systemctl status` read
+  `active (running)` and the GitHub API reported `frigg-1` `online, busy: false`,
+  while the agent had been in a crash loop for an hour. `ExecStart` is
+  `bash -c '. env; exec run.sh'`, so MainPID is `run.sh`, whose upstream default
+  path installs **no signal trap**; `run-helper.sh` and `Runner.Listener` are
+  grandchildren. `KillMode=process` therefore signalled only the bash wrapper on
+  stop and left the listener alive still holding the GitHub broker session, so
+  every listener started afterwards got HTTP 409 `SessionConflictException`,
+  retried 240 s, exited **0**, and `Restart=always` brought it back — unbounded,
+  because at ~250 s per cycle a `StartLimitIntervalSec=300` window could never
+  accumulate its burst of 5. The trigger was the play's own
+  `state: restarted` handler firing three seconds after the listener first
+  printed "Listening for Jobs". Fixed in `homelab-iac`
+  (`ansible/playbooks/templates/gh-runner@.service.j2`) with upstream's own
+  `RUNNER_MANUALLY_TRAP_SIG=1` — which selects `run.sh`'s `runWithManualTrap()`,
+  `set -m` plus `trap 'kill -INT -$PID'`, i.e. a **process-group** signal that
+  actually reaches the grandchild — plus `KillMode=mixed` as the structural
+  backstop, `TimeoutStopSec` 5→10 min (GitHub's default cancel timeout is 5, and
+  Fedora's `TimeoutStopFailureMode=abort` drop-in would SIGABRT the overrun),
+  `SuccessExitStatus=143`, `StartLimitIntervalSec=1h`/`Burst=8`, and the
+  `After=`/`Wants=user@<uid>.service` ordering. **The ordering fix could not have
+  shipped alone** — applying it re-runs the handler that causes the bug.
+- **`KillMode=mixed` reaches less of a CI job than it looks like it does.** The
+  unit's cgroup holds the agent, but a job's heavyweight children are placed in
+  transient scopes under the *user* manager by design: rootless podman, the
+  `libcontainer` sandboxes (rootless takes the systemd cgroup driver,
+  `backend/native_linux.rs`) and firecracker VMMs
+  (`user.slice:proxenos-vm:<id>`, `backend/fc_cgroup.rs`). A cgroup-scoped kill
+  of the service never touches them; only the graceful SIGINT path reclaims them
+  via ordinary test teardown. Same root cause, second consequence: the unit's
+  `CPUQuota`/`MemoryHigh` guards bind the *agent*, not the containers and VMs —
+  `user-1001.slice` carries no drop-in, so it is `infinity` on both for exactly
+  the workload that consumes the most. The "CI must not starve the inference
+  tenant" commitment is therefore half-enforced today; closing it is a
+  `user-1001.slice.d` drop-in templated from the same `ci_runner_*` vars, and its
+  own change with its own contention measurement.
 - **Metrics live outside the runner's home** (`/var/log/proxenos-ci/metrics.csv`),
   so a CI job can neither delete its own telemetry nor charge the row history to
   the CI quota. The plan's `target_gb` column was dropped: a `du` over a
