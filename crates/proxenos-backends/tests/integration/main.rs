@@ -9,6 +9,7 @@
 mod bench_wiremock;
 mod common;
 mod hosted_e2e;
+mod llamacpp_e2e;
 mod lmstudio_wiremock_e2e;
 mod reconcile;
 mod vllm_wiremock_e2e;

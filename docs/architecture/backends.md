@@ -249,6 +249,86 @@ The flagship is recorded live (Odin, 2026-07-16): in-sandbox Claude Code →
 daemon → vLLM `/v1/messages` on gpt-oss-120b, plus the Pi OpenAI-flavor arm —
 PRD `docs/prds/byzantion/vllm-backend.md`.
 
+## `LlamaCppAdapter`: the fourth local engine
+
+`llama.cpp`'s bundled server is the fourth *local* engine, and it earns its
+place on **acceleration breadth** rather than on peak throughput: the Vulkan
+build reaches GPUs none of the other three do. Intel Arc / Battlemage is the
+motivating case — verified live on an Arc Pro B50 (`BMG G21`, 16 GiB), where
+it needs only `/dev/dri/renderD128`, runs rootless, and ships its own userspace
+driver stack so the host needs no vendor runtime.
+
+Like its peers it is a **flavor-peer, not an OpenAI-only backend**. That claim
+is grounded in live probes rather than upstream docs, because it is the one
+thing that decides whether Claude Code can reach it at all:
+
+- non-streaming `/v1/messages` returns the genuine Anthropic shape
+  (`type: "message"`, `content[].type: "text"`, `stop_reason: "end_turn"`);
+- streaming returns the complete Anthropic SSE event set — `message_start`,
+  `content_block_start`, `content_block_delta` (`text_delta`),
+  `content_block_stop`, `message_delta`, `message_stop`;
+- tool calls return `tool_use` content blocks with `stop_reason: "tool_use"`.
+
+Hence both-arm admission plus the direct `flavor_admits_llama_cpp_on_both_flavors`
+guard — the same non-compile-checked `matches!` trap that left vLLM silently
+unroutable for six phases.
+
+### The response shape, and why the vLLM adapter can't be reused
+
+`GET {origin}/v1/models` returns **two views of the same models in one body**:
+an Ollama-style `models[]` array (carrying `capabilities`) *and* an
+OpenAI-style `data[]` array whose `meta` block carries the facts:
+
+```json
+{"models":[{"model":"/models/qwen.gguf","capabilities":["completion"]}],
+ "object":"list",
+ "data":[{"id":"/models/qwen.gguf","owned_by":"llamacpp",
+          "meta":{"n_ctx":4096,"n_ctx_train":32768,"n_params":630167424,
+                  "size":485452288,"ftype":"Q4_K - Medium"}}]}
+```
+
+This is neither the plain OpenAI shape nor the plain Ollama one, which is
+exactly why `VllmAdapter` (which expects `data[].root` / `parent`) cannot serve
+it. `data[]` supplies the facts; `models[]` supplies the generative allow-list,
+correlated by id.
+
+### Four per-engine specifics
+
+- **Ids are basenames, never paths.** `id` is the server-side model path
+  (`/models/qwen0.5b.gguf`); storing it repeats the leak `VllmAdapter` forbids
+  (its `root` is never stored because LoRA roots are host paths). The
+  `model_variant_id` is the basename minus `.gguf`. Safe because the server
+  ignores the request's `model` field when serving a single model — the only
+  deployment v1 claims. A multi-model router deployment is out of scope; the
+  revisit trigger is someone running one.
+- **Context is the SERVED window.** `meta` offers `n_ctx` (what this instance
+  accepts, set by `-c`) and `n_ctx_train` (what the model was trained for).
+  Reporting the latter would promise capacity the running server rejects, so
+  `n_ctx` is used — Amendment 07's never-claim-more rule, the same cut that
+  gives vLLM `Resident` and LM Studio `Evictable`.
+- **Residency is degenerate `Resident`** — one process, one model, held for the
+  process lifetime (the vLLM `Pinned` precedent). No load/evict surface, so
+  `ensure_loaded` keeps the default no-op and `trigger_bench` stays
+  `Unsupported`.
+- **Generative filtering is capability-based** — admit only when the correlated
+  `capabilities` contains `completion`, so an embedding-only server is skipped.
+  Note this is *stronger* than vLLM's registration-scoped narrowing: llama.cpp
+  actually publishes capabilities, so the allow-list applies at probe level.
+  When no `models[]` row correlates the entry is still admitted — `data[]` is
+  authoritative and treating a shape change as "not generative" would blank
+  every pool.
+
+The probe attaches `Authorization: Bearer` when a credential is configured
+(llama.cpp's optional `--api-key`); a 401 maps to `AdapterError::Unauthorized`
+for the reconcile's invalidate → re-resolve → retry-once. Keyless is the
+default and the normal loopback posture. Destructive-empty applies: a reachable
+server listing nothing is an `Err`, never zero pools.
+
+Everything downstream is reused unchanged (audit kinds stay 51; no IPC tag,
+migration, or dep). The one wire addition is the append-only enum value
+`BACKEND_KIND_LLAMA_CPP = 5`, inside the proto's documented local-engine range
+(1–99).
+
 ## The hosted adapters (v1.0/phase-5)
 
 Both hosted adapters are **one authenticated GET** against the provider's

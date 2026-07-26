@@ -620,6 +620,27 @@ fn flavor_admits_vllm_on_both_flavors() {
     );
 }
 
+/// The same load-bearing guard for the llama.cpp backend. The Anthropic arm is
+/// the one that matters: it is what lets the brokered `claude-code` recipe (an
+/// Anthropic-flavor harness) route to a llama.cpp pool at all. Admitting it is
+/// grounded in live probes of the server's `/v1/messages`, which returns the
+/// genuine Anthropic wire shape — non-streaming, the full streaming SSE event
+/// set (`message_start` / `content_block_start` / `content_block_delta` /
+/// `content_block_stop` / `message_delta` / `message_stop`), and `tool_use`
+/// content blocks with `stop_reason: "tool_use"`. Drop the Anthropic arm and
+/// llama.cpp silently stops serving Claude Code while still looking healthy.
+#[test]
+fn flavor_admits_llama_cpp_on_both_flavors() {
+    assert!(
+        flavor_admits_kind(ApiFlavor::Anthropic, BackendKind::LlamaCpp),
+        "llama.cpp must serve the Anthropic /v1/messages flavor"
+    );
+    assert!(
+        flavor_admits_kind(ApiFlavor::OpenAiCompatible, BackendKind::LlamaCpp),
+        "llama.cpp must serve the OpenAI /v1/chat/completions flavor"
+    );
+}
+
 /// A vLLM pool (Local, dual-flavor, `Resident` under `Pinned`) survives the
 /// flavor hard-filter under BOTH flavors — the routing-side proof of the
 /// `flavor_admits_kind` wiring.

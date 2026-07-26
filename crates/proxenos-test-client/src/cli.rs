@@ -705,6 +705,7 @@ pub enum BackendKindArg {
     Lemonade,
     Vllm,
     LmStudio,
+    LlamaCpp,
     OpenaiCompatible,
     Anthropic,
     Openai,
