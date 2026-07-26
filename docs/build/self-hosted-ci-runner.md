@@ -1,0 +1,435 @@
+# Self-hosted Linux CI runner on `frigg`
+
+Plan for moving the Linux CI gate off hosted GitHub runners onto the `frigg`
+bare-metal box, to cut CI wall clock. Follows `docs/plan-template.md`.
+
+Companion changes live in the **`homelab-iac`** repo (net-new runner role);
+this doc is the single reference for both halves.
+
+---
+
+## Decision
+
+### The measurement first
+
+Optimizing anything off the critical path is wasted work — the jobs run in
+parallel, so wall clock is the slowest job, not the sum. Run `29960188434`
+(byzantion/phase-9 PR, 27m45s wall):
+
+| job | wall | critical path? |
+|---|---|---|
+| **`linux`** | **27m45s** | **← this is the wall clock** |
+| `linux-app-build` | 14m11s | no — but it is the *floor* once `linux` moves |
+| `macos` | 4m41s | no |
+| `windows` | 3m24s | no |
+| `app` / `license` / `preflight` / `docs-tracker` | ≤47s | no |
+
+`linux` decomposed — nextest reports test execution separately from cargo's
+compile, so the two are separable from the run log:
+
+| segment | time | effect of moving to frigg |
+|---|---|---|
+| overhead — `Free up runner disk` 1m02, rust-cache restore 1m08 + save 1m16, toolchain 15s, apt 14s | **3m55s** | → ~0; all of it is hosted-runner tax |
+| compile — clippy 5m23 + ~6m06 inside the nextest step + ~2m across the mesh steps | **13m30s** | → ~2–4m warm/incremental |
+| test execution — 296s + 10s + 34s + 145s + 30s | **8m35s** | → ~9–10m, i.e. **slower** |
+
+**The CPU is honestly assessed, not assumed.** The 8m35s of test execution is a
+floor, and part of it is *serialized by design*: `.config/nextest.toml` sets
+`serial-sandboxes = { max-threads = 1 }` because concurrent rootless container
+creation over the systemd-user dbus wedges ~1-in-6 runs (`docs/future/0009`).
+Serialized tests are pure single-thread wall clock, and a Zen 1 Ryzen 1700 is
+meaningfully slower per-thread than a hosted vCPU. **Expect the test half to
+regress ~10–20%.** The entire win is in compile + overhead, where 16 threads
+(post-SMT) and a warm `target/` both apply.
+
+Net: `linux` **27m45s → 11–14m warm**; workflow wall clock **→ ~14–15m**,
+bounded by `linux-app-build`.
+
+### What we commit to
+
+- **Exactly one job moves: `linux`.** Everything else stays hosted.
+- **Two non-ephemeral runners** on frigg, repo-scoped, label `frigg-ci`.
+- **A warm in-tree `target/`** as the single caching mechanism. No sccache.
+- **XFS project quota** as the hard disk bound, since `/var` is XFS with
+  `prjquota` and enforcement is *already on*.
+- **SMT re-enabled** (8 → 16 threads).
+- **`vars.LINUX_RUNNER`** as a one-second failover lever back to hosted.
+
+| job | decision | reasoning |
+|---|---|---|
+| **`linux`** | **→ frigg** | The whole critical path; all ~17m of compressible time is here. |
+| `linux-app-build` | **stay hosted (`ubuntu-22.04`)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. |
+| `preflight` | stay hosted | 6–8s; keeping it hosted means frigg's health never gates the workflow. |
+| `macos` | stay hosted | No macOS hardware in the fleet. |
+| `windows` | stay hosted | 3m24s, off critical path; Mjolnir out of scope. |
+| `app` / `license` / `ee` / `docs-tracker` | stay hosted | ≤47s each. `ee` is new at byzantion/10.3 and unmeasured. |
+
+**Phase-2 trigger, recorded but not done now:** once `linux` measures
+consistently under **~12 min**, `linux-app-build` becomes the critical path.
+Only then move it, and only **inside an `ubuntu:22.04` container** to preserve
+the glibc floor.
+
+### Verified live on frigg (not inherited from an earlier session)
+
+FCOS 44 / kernel 7.0.12 / `ucore-hci:stable`; 8 threads
+(`mitigations=auto,nosmt`); 214 G free on `/var`; podman 5.8.4;
+`user.max_user_namespaces=127484`; subuid `core:524288:65536`; `/dev/fuse` +
+`fuse-overlayfs` present; cgroup v2 delegating `cpu memory pids`;
+`api.github.com` reachable in 28 ms; `Linger=no`; no runner installed;
+`/etc/containers/systemd/` empty.
+
+Two findings shape the design:
+
+- **`/var` is XFS with `prjquota` and project-quota enforcement is already ON.**
+  A kernel-enforced hard directory cap needs no reconfiguration.
+- **`nosmt` is removable.** `/usr/lib/bootc/kargs.d/` is empty and the
+  deployment origin carries no karg lines, so it is a plain deployment karg.
+  `/sys/devices/system/cpu/smt/control` reads `off`, not `forceoff`, so SMT
+  toggles at runtime with **no reboot** — which makes it cleanly A/B-measurable.
+
+### Two corrections to the original framing
+
+1. **`target/` is not multiplied per branch.** A runner reuses one
+   `_work/<repo>/<repo>` directory and checks out whatever ref, so branches
+   *thrash* a single target dir rather than each getting one. Feature
+   permutations (default/mesh/desktop) and the separate `ee/` workspace
+   multiply *within* it. **Branch-aware eviction is therefore moot and is
+   deliberately not built** — it would be machinery guarding nothing.
+2. **A shared or redirected `CARGO_TARGET_DIR` is a correctness trap, not a
+   perf choice.** `tools/fleet/README.md` documents it and the code enforces
+   it: `crates/proxenos-sandbox/tests/integration/native_linux.rs:1241`
+   hardcodes the in-tree fixture path
+   `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/…`, and
+   `crates/proxenos-sandbox/build.rs:336` does
+   `.env_remove("CARGO_TARGET_DIR")` to defend it. Redirect the target dir and
+   the landlock/seccomp enforcement tests **silently skip** — a green run that
+   tested less. **This plan never sets `CARGO_TARGET_DIR`.**
+
+### Normative specs touched
+
+**None.** No invariant, capability tag, audit kind, proto, or migration
+changes. Audit kinds stay **51**. This is CI infrastructure only.
+
+### Dependency additions
+
+**None to the Rust workspace.** Host-side tooling on frigg only, via the
+existing `homebrew_packages` convention: `cargo-nextest`, `cargo-sweep`,
+`protobuf`, `z3`, `libseccomp`, `dbus` (plus `btop`/`htop`/`iftop`/`vim`).
+Rust itself comes from **rustup**, not Homebrew — see the toolchain split below.
+
+### Execution model — host systemd, not a Quadlet
+
+A deliberate deviation from the fleet's Quadlet convention, and it removes the
+highest-risk item outright. The runner agent runs as a **host systemd service**
+and the toolchain is **Homebrew-on-host**, which
+`ansible/playbooks/install-tools.yml` already implements. Consequently
+`build.rs` calls **host** podman and the `libcontainer` tests use **host** user
+namespaces: **no podman-in-podman, no nested user namespaces.** This is exactly
+the recipe `tools/fleet/README.md` already proves on the Bazzite/Odin devbox
+("the privileged-test path runs host-native, no container nesting").
+
+**Toolchain split — load-bearing.** Homebrew's `rust` formula ships no
+`rustup`, and `build.rs:302 require_musl_target` **falls through silently when
+`rustup` is absent** — so a Homebrew-only Rust would pass preflight and then
+fail deep inside `assets/base-image/build.sh`. Therefore: **Rust via rustup**
+(into the runner user's `~/.cargo`), **C-level deps via Homebrew**. This also
+means `dtolnay/rust-toolchain@stable` keeps working unchanged in `ci.yml` — it
+drives rustup and already requests `targets: x86_64-unknown-linux-musl`.
+
+### `ci.yml` changes
+
+Only the `linux` job is touched. Guards use the built-in **`runner.environment`**
+context (`'github-hosted'` | `'self-hosted'`), so the workflow stays green on
+both runner types with no label plumbing:
+
+```yaml
+  linux:
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+```
+
+Four steps become hosted-only, each correct on its own merits:
+
+| step | why it must not run on frigg |
+|---|---|
+| `Free up runner disk` | targets Ubuntu image paths; `sudo rm -rf` is wrong on a persistent host |
+| `Install protoc + libseccomp-dev + …` | there is no apt on rpm-ostree |
+| `Allow unprivileged user namespaces` | Ubuntu-24.04 AppArmor concern; frigg already reports `user.max_user_namespaces=127484` |
+| `Swatinem/rust-cache@v2` | would tar and upload a ~40 G `target/` to a 10 G-limited GitHub cache |
+
+**The checkout trap — the one that silently costs the entire win.**
+`actions/checkout` defaults to `clean: true`, which runs **`git clean -ffdx`**;
+the `-x` includes ignored files, so it would delete `target/` on every run and
+the warm cache would never exist. Verified: root `.gitignore:4` is a bare
+`target`, and `git check-ignore` confirms it matches `target`, `ee/target`,
+**and** `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target`. So
+`git clean -ffd` *without* `-x` clears stale untracked files while preserving
+all three build caches:
+
+```yaml
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+```
+
+**Disk reporting without widening the token.** `ci.yml` declares
+`permissions: contents: read`. A real PR comment would need
+`pull-requests: write` on every run just to report disk usage. Use
+**`::warning::` annotations** instead — they surface in the run summary and the
+PR checks UI and need no permission. New `scripts/ci-cache-report.sh` reports
+only; it never deletes. Eviction is a host concern.
+
+### Caching design
+
+**One mechanism: a warm in-tree `target/` on a non-ephemeral runner.**
+
+- **Persists:** the runner workspace
+  `<ci_runner_home>/<n>/_work/proxenos/proxenos`, including `target/`,
+  `ee/target/`, the seccomp-probe fixture target, and `app/node_modules` — all
+  preserved by the `git clean -ffd` rule. Plus a **shared**
+  `CARGO_HOME=<ci_runner_home>/cargo-home` across both runners (cargo's
+  package-cache lock makes concurrent access safe; it briefly blocks).
+- **Not shared:** `target/` is per-runner-instance — two concurrent jobs cannot
+  share one checkout. This is the dominant disk cost and why runner count is a knob.
+- **Not scoped per branch:** one `_work` dir is reused across refs. Branch
+  switching costs a rebuild of changed crates, not disk.
+- **Why not sccache:** it caches neither `build.rs` nor linking. This
+  workspace's `build.rs` shells to podman for a ~94 MB rootfs and
+  cross-compiles a static-pie musl entrypoint — a large share of compile time
+  that sccache cannot touch. On a persistent single-tenant box a warm `target/`
+  strictly dominates, and the XFS quota gives a *harder* bound than sccache's
+  advisory `SCCACHE_CACHE_SIZE`. sccache returns at the go-public flip, where
+  workspaces become ephemeral and it becomes the right tool.
+- **Poisoned-cache recovery:** `rm -rf <ci_runner_home>/<n>/_work` and re-run.
+  Reachable without SSH by unsetting `vars.LINUX_RUNNER`, which falls back to
+  hosted — always cold, always authoritative. **Tiebreaker rule: a green
+  self-hosted run that a hosted run contradicts is a cache bug, and hosted wins.**
+
+### Cache lifecycle and disk pressure
+
+**Hard bound — XFS project quota.** One project id covers `<ci_runner_home>`,
+and because the runner user's HOME lives inside that tree, **`target/` × 2, the
+shared `CARGO_HOME`, rootless podman image storage, and `_work` all count
+against one kernel-enforced cap.** When it trips the kernel returns ENOSPC **to
+the runner alone** — inference workloads never see it. This is an enforcement
+boundary, not an alert.
+
+Sizing (measured where possible: `target/` 41 G and `ee/target` 4.4 G locally,
+`CARGO_HOME` registry 1.5 G):
+
+| item | est. |
+|---|---|
+| `target/` per runner (Linux: adds FC guest + base image, drops macOS/AVF artifacts) | ~35 G |
+| `ee/target` per runner | ~5 G |
+| `_work` overhead (`_actions`, `_tool`, `_temp`) | ~2 G |
+| × 2 runners | **~84 G** |
+| shared `CARGO_HOME` | ~4 G |
+| rootless podman storage | ~8 G |
+| **total** | **~96 G** |
+
+Cap set at **110 G** against 214 G free, leaving ~100 G for models and libvirt.
+
+**TTL eviction — `gh-runner-sweep.timer`, daily, on frigg.** A host timer, not a
+CI step: a CI-side cleanup adds latency to every PR and only runs when CI runs,
+which is precisely when it may already be too late.
+
+```
+cargo sweep --time <ci_runner_sweep_ttl_days>   # each _work target/ + ee/target
+podman system prune -f --filter until=<ci_runner_sweep_ttl_days>d
+```
+
+`cargo-sweep` is the right tool because it prunes by artifact mtime **and** by
+stale toolchain — which is what actually accumulates as feature permutations and
+dep versions churn inside one `target/`. It gates on no `gh-runner@*.service`
+job being mid-build, so it never deletes artifacts out from under a running cargo.
+
+**Watchdog — `gh-runner-watchdog.timer`, every 5 min.** Two independent
+thresholds, protecting different things:
+
+| condition | action |
+|---|---|
+| quota ≥ `ci_runner_disk_warn_pct` (80%) | `::warning::` in CI + journal + optional webhook |
+| quota ≥ `ci_runner_quota_halt_pct` (95%) | **stop** `gh-runner@*`, unset `vars.LINUX_RUNNER`, alert |
+| `/var` ≥ `ci_runner_var_halt_pct` (90%) | same — protects the LLM tenant regardless of who filled the disk |
+
+The halt path **unsets the `LINUX_RUNNER` repo variable via the GitHub API**, so
+subsequent runs route to `ubuntu-latest` immediately instead of queueing against
+a stopped runner. Refusing new jobs with a clear signal beats dying mid-build on
+ENOSPC — which is exactly the failure the hosted job's `sudo rm -rf` dance
+papers over.
+
+Alerting is host-side (`systemd-cat` to the journal always, plus an optional
+webhook), so it fires **even when CI is not running** — the failure mode a
+PR-only warning can never catch. The watchdog also appends
+`timestamp,var_used_pct,quota_used_gb,target_gb` to a rotated
+`metrics.csv` so growth is visible as a trend before it is an incident.
+
+### The go-public transition
+
+Warm persistent caches and ephemeral runners genuinely pull in opposite
+directions. Resolve it **temporally** rather than pretending otherwise:
+
+- **While private:** non-ephemeral, warm `target/`. No untrusted code reaches frigg.
+- **At the go-public / merge-queue milestone:** `--ephemeral` registration,
+  sccache with `SCCACHE_CACHE_SIZE` replacing the warm target, and — most
+  important — **fork PRs must never target a self-hosted runner.**
+
+SMT must not be mistaken for a go-public control: if fork PRs ever reach a
+self-hosted runner you already have arbitrary code execution, which dwarfs
+cross-thread side channels. The `nosmt` default guards *mutually distrusting
+tenants*; frigg runs only first-party code.
+
+This trigger is also recorded in
+[`docs/release-engineering-followups.md`](../release-engineering-followups.md),
+the repo's canonical pre-1.0 blocker list.
+
+### Data inventory
+
+| Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
+|---|---|---|---|---|
+| Build cache | Compiled artifacts derived from repo sources; no user or customer data | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/…/target`, `ee/target`, shared `CARGO_HOME` | TTL `ci_runner_sweep_ttl_days` (10 d) via `cargo sweep`; forcibly ended by quota pressure or runner teardown |
+| Source checkout | The private `proxenos` tree at the built ref | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/proxenos/proxenos` | Overwritten each run; deleted at runner teardown or cache wipe |
+| Podman image storage | Debian-trixie base-image layers built by `build.rs` | registry + local build → frigg disk | rootless podman store under `<ci_runner_home>` | `podman system prune` at 10 d; ended by quota pressure or teardown |
+| CI job logs | Build/test output; env var **names** may appear, values are not echoed | frigg → GitHub Actions log store | GitHub | GitHub's default 90-day workflow log retention |
+| Disk metrics | `timestamp,var_used_pct,quota_used_gb,target_gb` — host telemetry only, no repo content | watchdog → local file; optionally → webhook | `<ci_runner_home>/metrics.csv` | Rotated; 30 days |
+| Runner registration record | Runner name, labels, OS — visible in repo settings | frigg → GitHub | GitHub repo settings | Until the runner is deregistered |
+
+### Custody table
+
+Credential custody **is** in scope: a GitHub PAT is used for registration and
+for the failover lever.
+
+| Step | Where it lives | Form | Who can reach it |
+|---|---|---|---|
+| PAT generation | GitHub UI, displayed once | plaintext in browser | the operator |
+| PAT at rest | workstation `homelab-iac/secrets/ansible.env` (gitignored) | plaintext on disk, user-owned | the operator's macOS account |
+| PAT in transit | Ansible → frigg over SSH | SSH-encrypted | the ansible process |
+| PAT in use | converted to a short-lived registration token via the GitHub API at play time | plaintext in process memory on frigg; **never written to frigg disk** | the running play |
+| Registration token | GitHub-issued, ~1 h TTL | plaintext, transient | the running play |
+| Runner credentials at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | GitHub-issued RSA key material, mode 0600 | `root`, `ghrunner` |
+| Watchdog token (open question 2) | `<ci_runner_home>/.watchdog-token` | plaintext, mode 0600; scoped to **Variables: write on one repo** | `root`, `ghrunner` |
+| Backup | none — no credential is backed up; all are re-issuable | n/a | n/a |
+| Revocation / recovery | revoke the PAT in the GitHub UI; `config.sh remove` for runner credentials | n/a | the operator |
+
+The PAT is deliberately **not** persisted to frigg. The watchdog token is a
+separate, narrower credential and is the one long-lived secret on the box — see
+open question 2, including the option to drop it entirely.
+
+### Disclosure
+
+**Disclosure: no user-visible change.** CI infrastructure only — no shipped
+artifact, runtime behavior, default, or semantic changes. `linux-app-build`
+is deliberately left on `ubuntu-22.04` precisely so the AppImage's glibc floor
+does **not** change for users. No changelog or release-note entry is warranted;
+the go-public posture change is recorded in
+`docs/release-engineering-followups.md`.
+
+---
+
+## Alternatives considered
+
+- **Runner in a Podman Quadlet** (matching every other fleet workload). Lost on
+  risk: it requires podman-in-podman *and* nested user namespaces for
+  `libcontainer`, with the 65536 subuid range subdivided for the inner engine —
+  unproven on frigg. The host-systemd model deletes the problem instead of
+  solving it. **Re-open if** the runner ever needs to serve a second repo with
+  a conflicting toolchain.
+- **sccache instead of a warm `target/`.** Genuinely attractive for its bounded
+  LRU. Lost because it caches neither `build.rs` (podman rootfs, musl
+  entrypoint) nor linking, so it recovers materially less of the 13m30s, and
+  because XFS quota already supplies a harder bound. **Re-opens automatically
+  at the go-public flip**, when workspaces become ephemeral.
+- **Moving `linux-app-build` to frigg now.** Lost twice over: it would raise
+  the AppImage glibc floor (a correctness break for users), and it buys zero
+  wall clock while `linux` is slower than it. **Re-open when `linux` is
+  consistently under ~12 min**, and then only in an `ubuntu:22.04` container.
+- **Branch-aware cache eviction.** Lost to correction (1): one `_work` dir is
+  reused across refs, so there is no per-branch target dir to evict.
+- **PR comments for disk reporting.** Lost because it needs
+  `pull-requests: write` on every run; `::warning::` annotations convey the
+  same thing at zero permission cost. **Re-open** only if annotations prove
+  too easy to miss.
+- **Leaving `nosmt` on.** Lost because frigg has no mutually-distrusting
+  tenants and compile is the half we are optimizing. Re-open at go-public — at
+  which point the real control is fork-PR routing, not SMT.
+- **One runner instead of two.** Viable and half the disk; lost because the
+  per-ref concurrency group lets several runs be in flight and a single runner
+  serializes them behind a multi-minute job. Rollout defers the second runner
+  until queueing is actually observed.
+
+---
+
+## Risks
+
+| risk | how we'd notice | what bounds the damage |
+|---|---|---|
+| **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
+| **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. |
+| **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs sitting in "Queued" | The watchdog unsets `vars.LINUX_RUNNER` host-side within 5 min. Manual lever is instant. A hard panic mid-job still costs one 45-min timeout. |
+| **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | XFS project quota returns ENOSPC to the runner only; the halt path stops runners and fails over to hosted. |
+| **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
+| **The watchdog token is a long-lived secret on the box** | n/a | Scoped to Variables-write on one repo; mode 0600; revocable in the UI. Open question 2 offers dropping it. |
+
+**Rollback** is per-step and listed in the milestone table; every step reverts
+independently, and the whole effort reverts by unsetting one repo variable.
+
+---
+
+## First milestones
+
+Each is independently revertible; none is entered until the previous is green.
+
+| # | milestone | acceptance criterion | rollback |
+|---|---|---|---|
+| 0 | **Baseline frozen** | 3 hosted `linux` runs recorded with the per-segment decomposition (have 27m45s / 25m22s) | n/a |
+| 1 | **Toolchain only** — `install-tools.yml` with extended `homebrew_packages` + rustup + musl target | `cargo nextest run -p proxenos-sandbox --profile ci` on frigg as `ghrunner`: the `native_linux::` tests **run rather than skip**, and `scripts/gate.sh` matches a hosted run's PASS/FAIL set | `brew uninstall`; nothing else touched |
+| 2 | **Quota + timers**, no runner yet | `xfs_quota -x -c 'quota -p proxenos_ci' /var` reports usage and caps; sweep and watchdog behave against a synthetic tree | remove project id; `systemctl disable --now` the timers |
+| 3 | **One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset** | runner shows Idle in repo settings; CI is provably unaffected | `systemctl disable --now gh-runner@1`; deregister |
+| 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
+| 5 | **Flip** — set `vars.LINUX_RUNNER=frigg-ci` | second (warm) run's compile segment is materially shorter than baseline; first run is cold (~20–25m) and is not the measurement | unset the variable — instant, no deploy |
+| 6 | **SMT on** (runtime write) | re-measured delta attributable to SMT alone | `echo off > /sys/devices/system/cpu/smt/control` |
+| 7 | **Second runner** | only once single-runner queueing is observed to hurt | `systemctl disable --now gh-runner@2` |
+
+**How success is measured, not assumed:** the same
+`gh run view --json jobs` decomposition used to build this plan, over ≥5 warm
+runs, against the frozen baseline. The metric is **workflow wall clock**, not
+the `linux` job — pushing `linux` below 14m11s stops helping. Compile and test
+segments are tracked separately; a test-execution regression beyond ~20% is a
+real finding, and the answer may be to keep `linux` hosted and use frigg only
+for `linux-app-build` in phase 2.
+
+**Kill criterion, stated up front:** if warm `linux` does not land under
+~18 min after milestone 6, the compile half is not the bottleneck the
+measurement suggests — unset the variable, keep frigg as a devbox, and stop.
+No sunk-cost continuation.
+
+---
+
+## Open questions
+
+1. **Alert channel** for `ci_runner_alert_webhook` — ntfy, a Discord/Slack
+   webhook, or something already in the homelab. Empty defaults to
+   journald-only, which is safe but only discovered by looking.
+2. **The watchdog's GitHub token.** Unsetting `vars.LINUX_RUNNER` from frigg
+   needs a token *on frigg* with Variables-write — a long-lived credential on
+   the box, in mild tension with the go-public posture. Options: (a) accept it,
+   scoped to one repo; (b) drop the auto-flip and rely on the manual lever plus
+   the alert; (c) run the flip from the workstation. Leaning (a) while private,
+   (b) at go-public.
+3. **Model and libvirt disk budget on frigg.** The cap is 110 G against 214 G
+   free. If Arc B50 models plus libvirt guests need more than ~100 G, lower
+   `ci_runner_cache_cap_gb` and drop to one runner.
+
+---
+
+## Before submitting — hard-requirement check
+
+- [x] Every data stream is a row in the data inventory, and every row states a
+      retention duration.
+- [x] Credential custody is in scope; the custody table covers every step,
+      including generation, transit, transient use, backup, and revocation.
+- [x] The Disclosure line is filled in: **no user-visible change**.
