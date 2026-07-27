@@ -695,4 +695,4 @@ Recorded because each cost real time or would have failed silently.
       including generation, transit, transient use, backup, and revocation.
 - [x] The Disclosure line is filled in: **no user-visible change**.
 
-<!-- measurement sample 2 (docs) -->
+<!-- measurement sample 7 (docs) -->
