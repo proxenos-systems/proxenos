@@ -129,7 +129,16 @@ impl InstallDisposition {
 pub trait CoordInstallSink: Send + Sync {
     /// Route one inbound `Publish` through the persona's install gate and
     /// report the disposition the response frame carries.
-    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition;
+    ///
+    /// `peer` is the AUTHENTICATED publisher (the connection's endpoint id),
+    /// threaded since byzantion/10.5.0 so a persona can require the publisher
+    /// to be inside the snapshot it is installing — hardening H3's
+    /// self-inclusion clause, which was unimplementable while this method took
+    /// only bytes. Personas that gate membership before accepting a connection
+    /// at all (the single-mesh [`serve_conn`], which closes a non-member
+    /// outright) may ignore it; the hosted multi-slot router cannot, because an
+    /// EMPTY slot is warming and therefore binds any voucher-holder.
+    async fn publish(&self, peer: MeshId, bytes: Vec<u8>) -> InstallDisposition;
 }
 
 /// The serving state — a projection over the host persona's own trust
@@ -620,7 +629,7 @@ pub async fn dispatch(
                 }
             }
         }
-        coord_request::Body::Publish(p) => match sink.publish(p.snapshot).await {
+        coord_request::Body::Publish(p) => match sink.publish(peer, p.snapshot).await {
             InstallDisposition::Installed { epoch }
             | InstallDisposition::AlreadyCurrent { epoch } => {
                 coord_response::Body::Installed(PublishInstalled { epoch })

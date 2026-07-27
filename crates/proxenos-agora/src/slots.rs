@@ -178,6 +178,23 @@ impl MeshSlot {
     /// fill evicts squatters; a revocation sweeps — both ride the run loop's
     /// next sweep, bounded by one `sweep_secs`).
     fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
+        self.install_by(bytes, source, None)
+    }
+
+    /// [`install`](Self::install) attributing the candidate to its publisher.
+    ///
+    /// `publisher` is `Some` only for an inbound coord `Publish`, and carries
+    /// H3's self-inclusion requirement into the gate: while this slot's
+    /// membership is EMPTY, a publisher absent from the snapshot it is
+    /// installing is refused (byzantion/10.5.0). The boot seed and any
+    /// internal path pass `None` — a slot pre-filled by the operator has no
+    /// publisher to include.
+    fn install_by(
+        &self,
+        bytes: &[u8],
+        source: IngestSource,
+        publisher: Option<[u8; 32]>,
+    ) -> InstallOutcome {
         let floor = *self
             .epoch_floors
             .lock()
@@ -185,7 +202,7 @@ impl MeshSlot {
             .get(&self.root_pub_hash)
             .unwrap_or(&0);
         let was_empty = self.state.membership_is_empty();
-        let outcome = self.state.install_floored(bytes, source, floor);
+        let outcome = self.state.install_gated(bytes, source, floor, publisher);
         if let InstallOutcome::Installed { epoch, .. } = &outcome {
             {
                 let mut floors = self
@@ -210,8 +227,12 @@ impl MeshSlot {
 /// [`CoordInstallSink`], never crossing slots).
 #[async_trait::async_trait]
 impl CoordInstallSink for MeshSlot {
-    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition {
-        match self.install(&bytes, IngestSource::Publish) {
+    async fn publish(&self, peer: MeshId, bytes: Vec<u8>) -> InstallDisposition {
+        // The publisher is threaded in: an EMPTY slot is warming, so the
+        // router bound this connection on the warming relaxation rather than
+        // on membership, and only the snapshot itself can say whether this
+        // peer belongs (H3, byzantion/10.5.0).
+        match self.install_by(&bytes, IngestSource::Publish, Some(peer)) {
             InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
             InstallOutcome::AlreadyCurrent { epoch } => {
                 InstallDisposition::AlreadyCurrent { epoch }
@@ -818,6 +839,80 @@ mod tests {
         assert_eq!(swept.len(), 1, "only the squatter is evicted");
         assert_eq!(swept[0].endpoint, squatter);
         assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    /// H3's self-inclusion clause (byzantion/10.5.0): while a slot is EMPTY it
+    /// is warming, so the coord router bound the connection on the warming
+    /// relaxation rather than on membership — anyone holding a voucher can
+    /// reach the install gate. Only the snapshot can say whether they belong.
+    ///
+    /// Without this, a stranger fills the slot with any validly-root-signed
+    /// snapshot they retained; filling it ENDS warming, so every member that
+    /// snapshot omits then loses both membership and the relaxation and cannot
+    /// connect to correct it. The epoch floor bounds this within one process
+    /// lifetime; after a relay restart the floors reset, which is exactly when
+    /// slots are empty.
+    #[tokio::test]
+    async fn an_empty_slot_refuses_a_publisher_the_snapshot_omits() {
+        use proxenos_mesh::coord_server::CoordInstallSink as _;
+
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let snap = snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]);
+
+        // The stranger is not in the snapshot they are pushing.
+        let refused = slot.publish(stranger, snap.clone()).await;
+        assert!(
+            matches!(&refused, InstallDisposition::Invalid { reason }
+                     if reason.contains("publisher not included")),
+            "expected a publisher refusal, got {refused:?}"
+        );
+        assert!(
+            slot.is_warming(NOW, WARMING),
+            "a refused fill must leave the slot empty and still warming"
+        );
+
+        // The member in that same snapshot installs it.
+        assert!(matches!(
+            slot.publish(member, snap).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+        assert!(slot.is_member(&member));
+    }
+
+    /// The clause is scoped to the EMPTY case on purpose. Once membership is
+    /// non-empty the slot no longer warms, so the router's own `is_member`
+    /// bind check has already established the publisher is a member — and a
+    /// member publishing a snapshot that removes THEMSELVES is legitimate (a
+    /// seat retiring). Re-checking there would break that.
+    #[tokio::test]
+    async fn a_filled_slot_lets_a_member_publish_their_own_removal() {
+        use proxenos_mesh::coord_server::CoordInstallSink as _;
+
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (leaving, staying) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+
+        let epoch1 = snapshot_bytes(&root, 1, &[(leaving, "dev-l"), (staying, "dev-s")], &[]);
+        assert!(matches!(
+            slot.publish(leaving, epoch1).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Epoch 2 drops the publisher. The slot is filled, so no self-inclusion
+        // requirement applies and the retirement installs.
+        let epoch2 = snapshot_bytes(&root, 2, &[(staying, "dev-s")], &["dev-l"]);
+        assert!(matches!(
+            slot.publish(leaving, epoch2).await,
+            InstallDisposition::Installed { epoch: 2 }
+        ));
+        assert!(!slot.is_member(&leaving));
+        assert!(slot.is_member(&staying));
     }
 
     /// byzantion/10.4a: the H4 cap holds under CONCURRENT admits, which is the

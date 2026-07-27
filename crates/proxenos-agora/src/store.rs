@@ -41,6 +41,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use proxenos_ipc::MeshId;
 use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
     CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
@@ -223,6 +224,39 @@ impl AgoraState {
         source: IngestSource,
         floor: u64,
     ) -> InstallOutcome {
+        self.install_gated(bytes, source, floor, None)
+    }
+
+    /// [`install_floored`](Self::install_floored) plus hardening H3's
+    /// self-inclusion clause (byzantion/10.5.0).
+    ///
+    /// `require_self_included` names the AUTHENTICATED publisher. When it is
+    /// `Some` AND the installed membership is currently EMPTY, the verified
+    /// candidate must contain that peer or the install is refused. Filling an
+    /// empty slot is the one moment a non-member can reach this gate at all: a
+    /// hosted slot with empty membership is WARMING, so it binds any
+    /// voucher-holder, and the epoch floor only bounds the replay within one
+    /// process lifetime — after a relay restart the floors reset and an old
+    /// validly-signed snapshot installs. Filling the slot then ends warming,
+    /// stranding every member the stale snapshot omits.
+    ///
+    /// Scoped to the empty case on purpose: once membership is non-empty the
+    /// slot no longer warms, so the router's own `is_member` bind check has
+    /// already established the publisher is a member, and a member publishing
+    /// a snapshot that removes THEMSELVES is legitimate (a seat retiring).
+    ///
+    /// The refusal reuses `Invalid` rather than adding a variant:
+    /// [`InstallDisposition`]
+    /// is the publish response's vocabulary, and this phase adds no wire
+    /// surface. The snapshot is genuinely valid — it is the PUBLISHER that is
+    /// unauthorized — so the reason string says so and stays greppable.
+    pub fn install_gated(
+        &self,
+        bytes: &[u8],
+        source: IngestSource,
+        floor: u64,
+        require_self_included: Option<[u8; 32]>,
+    ) -> InstallOutcome {
         let candidate = match crate::boot::verify_snapshot_bytes(
             self.coord.authority(),
             bytes,
@@ -242,8 +276,33 @@ impl AgoraState {
 
         // Everything from here to the push is ONE install (byzantion/10.4a):
         // the decision and both commits, so concurrent publishes cannot
-        // interleave their writes. See the field's docs.
+        // interleave their writes. See the field's docs. Taken BEFORE the
+        // self-inclusion check so "is membership empty" and "install" are one
+        // decision — otherwise two racing strangers could both observe an
+        // empty slot.
         let _install = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
+        // is empty; see the method docs.
+        if let Some(peer) = require_self_included {
+            let empty = self
+                .shared
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty();
+            if empty && !candidate.contains(&peer) {
+                let reason =
+                    "publisher not included in the snapshot filling an empty set".to_string();
+                tracing::warn!(
+                    target: "agora",
+                    source = %source,
+                    peer = %proxenos_types::hex(&peer),
+                    epoch = candidate.epoch(),
+                    "snapshot_rejected"
+                );
+                return InstallOutcome::Invalid { reason };
+            }
+        }
 
         // Byte-identical to the installed snapshot: idempotent, silent.
         {
@@ -333,7 +392,11 @@ impl AgoraState {
 /// the boot file and SIGHUP feed.
 #[async_trait::async_trait]
 impl CoordInstallSink for AgoraState {
-    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition {
+    async fn publish(&self, _peer: MeshId, bytes: Vec<u8>) -> InstallDisposition {
+        // Unused, like proxd's sink and for the same reason: the single-mesh
+        // `serve_conn` admits only members, and a single-mesh relay with an
+        // empty set admits nobody at all — there is no warming window here, so
+        // no empty slot for a stranger to fill (H3 is a hosted-path clause).
         match self.install(&bytes, IngestSource::Publish) {
             InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
             InstallOutcome::AlreadyCurrent { epoch } => {

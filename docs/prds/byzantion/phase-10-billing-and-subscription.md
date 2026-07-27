@@ -497,6 +497,22 @@ filling an EMPTY slot. Record honestly (invariants text): a hosted relay's
 revocation view is best-effort and resets at process restart (the ZDR cost) —
 the SEAT's own admission, not the relay's, remains the security boundary.
 
+> **AS-BUILT (byzantion/10.5.0).** The epoch floor landed at 10.2; the
+> **self-inclusion clause did not**, and could not — `CoordInstallSink::publish`
+> took only bytes, so no persona could learn who published. Recorded here
+> rather than left as an H3 that reads as fully shipped. Now implemented: the
+> trait threads the authenticated publisher, and a hosted slot with EMPTY
+> membership refuses a candidate that omits them (`Invalid`, reusing the
+> existing disposition — this phase adds no wire surface). Scoped to the empty
+> case deliberately: a filled slot no longer warms, so the router's `is_member`
+> bind check has already established membership, and a member publishing a
+> snapshot that retires THEMSELVES stays legitimate. The two personas that gate
+> membership before reading a request (proxd's embedded coordinator, agora's
+> single-mesh half) ignore the parameter and say so. Tests:
+> `an_empty_slot_refuses_a_publisher_the_snapshot_omits` (verified to install
+> the stranger's snapshot with the clause disabled) and
+> `a_filled_slot_lets_a_member_publish_their_own_removal`.
+
 **H4 — Warming is per-connection-bounded; the free-transit residual is
 recorded (10.2).** `/v1/voucher` is unauthenticated and root keys are
 semi-public, so a voucher-holder is not the same as a member — "purchase-

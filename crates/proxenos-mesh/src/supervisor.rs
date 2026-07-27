@@ -878,7 +878,11 @@ struct LoopInstallSink {
 
 #[async_trait::async_trait]
 impl CoordInstallSink for LoopInstallSink {
-    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition {
+    async fn publish(&self, _peer: MeshId, bytes: Vec<u8>) -> InstallDisposition {
+        // The peer is deliberately unused: proxd's `serve_conn` closes a
+        // non-member before any request is read, so a publisher here is
+        // already a member and H3's self-inclusion clause has nothing to add.
+        // The hosted router is the persona that needs it.
         let (reply, rx) = oneshot::channel();
         if self
             .tx

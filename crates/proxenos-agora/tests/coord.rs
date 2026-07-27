@@ -1232,11 +1232,11 @@ mod hosted_multitenant {
         let slot_a = agora.registry.resolve_by_authority(&auth_a).unwrap();
         let slot_b = agora.registry.resolve_by_authority(&auth_b).unwrap();
         assert!(matches!(
-            slot_a.publish(snap_a.clone()).await,
+            slot_a.publish(member_a, snap_a.clone()).await,
             InstallDisposition::Installed { epoch: 1 }
         ));
         assert!(matches!(
-            slot_b.publish(snap_b.clone()).await,
+            slot_b.publish(member_b, snap_b.clone()).await,
             InstallDisposition::Installed { epoch: 1 }
         ));
 
