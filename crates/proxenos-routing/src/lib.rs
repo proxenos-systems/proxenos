@@ -62,4 +62,4 @@ pub use types::{
 // downstream crates import them from one place.
 pub use proxenos_pools::{CapabilityClass, Modality, ModelFacts};
 
-// measurement sample 4 (mid)
+// measurement sample 10 (mid)
