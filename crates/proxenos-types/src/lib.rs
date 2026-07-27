@@ -559,3 +559,5 @@ mod tests {
         assert_eq!(super::hex(&[]), "");
     }
 }
+
+// measurement sample 6 (widest)
