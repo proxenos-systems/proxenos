@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+#
+# Report build-cache disk usage at the end of a CI run.
+#
+# REPORTS ONLY. It never deletes anything, and that is deliberate. Eviction
+# belongs to the host: the self-hosted runner carries a daily `cargo sweep`
+# timer plus a hard XFS project quota (homelab-iac: configure-gh-runner.yml).
+# A cleanup step here would add latency to every PR and would only ever run
+# when CI runs — precisely the moment it may already be too late.
+#
+# Output goes to the step log, plus a `::warning::` annotation when free space
+# gets low. Annotations rather than a PR comment on purpose: a comment needs
+# `pull-requests: write` on every run just to report a number, and ci.yml
+# declares `permissions: contents: read`. Annotations surface in the run summary
+# and the PR checks UI at zero permission cost.
+#
+# Useful on BOTH runner types and intentionally run unconditionally, so the
+# hosted lane keeps exercising it — a self-hosted-only step is one that is never
+# tested until the day it matters. On hosted it documents the headroom the
+# "Free up runner disk" step bought; on self-hosted it shows whether the warm
+# target/ is growing toward its cap.
+#
+# Design + measurements: docs/build/self-hosted-ci-runner.md
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# Low-free-space threshold in GiB. Hosted runners start around 14 GiB free after
+# the SDK purge and this job builds a ~94 MB base image into every artifact, so
+# the default is set where there is still room to react rather than where the
+# build has already failed.
+warn_free_gib="${CI_CACHE_WARN_FREE_GIB:-6}"
+
+echo "== filesystem =="
+df -h .
+
+echo
+echo "== build caches =="
+total_kib=0
+for d in target ee/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target "${CARGO_HOME:-$HOME/.cargo}"; do
+    if [ -d "$d" ]; then
+        # -x so a bind-mounted or symlinked CARGO_HOME cannot inflate the total
+        # with another filesystem's contents.
+        kib=$(du -sxk "$d" 2>/dev/null | cut -f1)
+        printf '  %-64s %8s MiB\n' "$d" "$((kib / 1024))"
+        total_kib=$((total_kib + kib))
+    else
+        printf '  %-64s %8s\n' "$d" "absent"
+    fi
+done
+printf '  %-64s %8s MiB\n' "TOTAL" "$((total_kib / 1024))"
+
+# df in 1 KiB blocks; --output is coreutils-only, so parse the portable form.
+free_kib=$(df -Pk . | awk 'NR==2 {print $4}')
+free_gib=$((free_kib / 1024 / 1024))
+echo
+echo "free: ${free_gib} GiB (warn below ${warn_free_gib} GiB)"
+
+if [ "$free_gib" -lt "$warn_free_gib" ]; then
+    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. On a self-hosted runner the daily sweep or the quota watchdog will act; on a hosted runner this run may be close to ENOSPC."
+fi
