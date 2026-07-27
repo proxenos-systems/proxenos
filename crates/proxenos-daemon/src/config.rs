@@ -144,6 +144,40 @@ pub struct MeshFileConfig {
     /// (the `snapshot_poll_secs` twin). Also fixes the view's staleness
     /// window (2× this cadence).
     pub fleet_view_poll_secs: Option<u64>,
+    /// Relay entitlement (`[mesh.entitlement]`, byzantion/10.5a). **Absent =
+    /// all defaults**, which is the same posture as present-and-default: the
+    /// seat is DORMANT and makes zero HTTP calls unless a Proxenos-managed
+    /// relay is actually in play. The table exists to point a seat at a
+    /// self-hosted entitlement service or to name different managed suffixes,
+    /// not to switch the feature on.
+    pub entitlement: Option<MeshEntitlementConfig>,
+}
+
+/// The `[mesh.entitlement]` table (byzantion/10.5a) — where the seat fetches
+/// its relay voucher, which relays that voucher may ride, and how often it
+/// refreshes.
+///
+/// Naming these in config rather than compiling them in is the same rule the
+/// relay URLs follow: a self-hoster running their own entitlement service and
+/// their own managed relays must be able to say so.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MeshEntitlementConfig {
+    /// The entitlement service's base URL. Default
+    /// `https://entitlement.proxenos.systems`; the seat POSTs
+    /// `<url>/v1/voucher`.
+    pub url: Option<String>,
+    /// Host suffixes identifying Proxenos-managed relays. Default
+    /// `["relay.proxenos.systems"]`. The voucher attaches to these and
+    /// NOWHERE else — a BYO or third-party relay authorized into the same
+    /// ceiling never receives it. An empty list is the explicit
+    /// "no managed relays" posture: fully dormant.
+    pub managed_suffixes: Option<Vec<String>>,
+    /// Refresh cadence in seconds. Default 86400 (daily), clamped `.max(60)`.
+    /// ADR 0028 decision 7's triple is {7 d voucher / daily seat refresh /
+    /// 24 h relay slack} — shortening this buys nothing, and lengthening it
+    /// eats the outage headroom.
+    pub refresh_secs: Option<u64>,
 }
 
 /// One `[[mesh.peers]]` entry.
@@ -417,6 +451,47 @@ mod tests {
             mesh.serve_coordinator.is_none(),
             "absent = OFF, applied at wiring (byzantion/5.4)"
         );
+        assert!(
+            mesh.entitlement.is_none(),
+            "absent = all defaults, which is the DORMANT posture (byzantion/10.5a)"
+        );
+    }
+
+    /// byzantion/10.5a: `[mesh.entitlement]` parses as a sub-table and rejects
+    /// a typo'd key like every sibling. The defaults it resolves to live in
+    /// `entitlement::Settings::resolve`; this is the serde shape only.
+    #[test]
+    fn mesh_entitlement_subtable_parses_and_refuses_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\n\
+             [mesh.entitlement]\n\
+             url = \"https://ent.example\"\n\
+             managed_suffixes = [\"relay.example\"]\n\
+             refresh_secs = 3600\n",
+        )
+        .unwrap();
+        let ent = load(dir.path())
+            .unwrap()
+            .mesh
+            .expect("mesh on")
+            .entitlement
+            .expect("the sub-table parsed");
+        assert_eq!(ent.url.as_deref(), Some("https://ent.example"));
+        assert_eq!(
+            ent.managed_suffixes,
+            Some(vec!["relay.example".to_string()])
+        );
+        assert_eq!(ent.refresh_secs, Some(3600));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\n[mesh.entitlement]\nbogus = 1\n",
+        )
+        .unwrap();
+        assert!(load(dir.path()).is_err(), "a typo'd key fails startup");
     }
 
     #[test]
@@ -551,6 +626,7 @@ mod tests {
                 serve_coordinator: None,
                 use_fleet_inference: None,
                 fleet_view_poll_secs: None,
+                entitlement: None,
             }),
             ..FileConfig::default()
         };

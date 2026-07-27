@@ -133,6 +133,11 @@ mod supervisor;
 
 #[cfg(feature = "mesh")]
 pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
+/// The ONE managed-relay matching rule (byzantion/10.5a): the supervisor
+/// decides where a voucher attaches with it, and the daemon decides whether to
+/// fetch one at all with it.
+#[cfg(feature = "mesh")]
+pub use endpoint::relay_url_is_managed;
 #[cfg(feature = "mesh")]
 pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,
@@ -155,7 +160,7 @@ pub use proxenos_mesh_cert::{
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshStatusClient,
-    MeshSupervisor, PeerStatus, PeerStatusClient, StaticPeer,
+    MeshSupervisor, PeerStatus, PeerStatusClient, RelayAuthClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

@@ -718,6 +718,9 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
         relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: vec![],
+        entitlement_refresh: None,
         keepalive: KeepaliveConfig {
             interval: Duration::from_secs(600),
             degraded_misses: 2,
@@ -897,6 +900,9 @@ async fn install_gate_parity_across_personas() {
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
         relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: vec![],
+        entitlement_refresh: None,
         keepalive: KeepaliveConfig {
             interval: Duration::from_secs(600),
             degraded_misses: 2,

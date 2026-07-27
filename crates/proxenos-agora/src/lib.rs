@@ -189,6 +189,12 @@ mod run_loop {
                     shared.clone(),
                     false,
                     section.lan_discovery.unwrap_or(true),
+                    // A coordinator holds no entitlement voucher: this half
+                    // dials the relay as an ordinary client, and in hosted
+                    // mode the relay self-admits its OWN colocated
+                    // coordinator structurally (hardening H2), never by
+                    // credential.
+                    proxenos_mesh::endpoint::RelayAuth::NONE,
                 )
                 .await?,
             );

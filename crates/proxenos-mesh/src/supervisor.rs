@@ -213,6 +213,23 @@ pub struct MeshConfig {
     /// default). Mutable policy BENEATH the ceiling — an unknown name adds
     /// nothing (selection never widens).
     pub relay_selection: Option<Vec<String>>,
+    /// The cached entitlement voucher at startup (byzantion/10.5a), read from
+    /// `<state_dir>/mesh/voucher.b64` by the daemon BEFORE
+    /// [`start`](MeshSupervisor::start) so the very first bind already
+    /// carries it — otherwise every restart burns a managed-relay deny until
+    /// the first refresh lands. `None` on every non-seat construction and on
+    /// a seat that has never fetched one.
+    pub relay_auth_token: Option<String>,
+    /// Host suffixes naming Proxenos-managed relays
+    /// (`[mesh.entitlement] managed_suffixes`). The voucher attaches to these
+    /// and nowhere else — a BYO relay in the same ceiling never receives it.
+    pub managed_relay_suffixes: Vec<String>,
+    /// The daemon's voucher-refresh wake channel (byzantion/10.5a, H7): an
+    /// `entitlement:` deny on a managed relay sends one nudge so the seat
+    /// refetches immediately instead of stalling a full day. Capacity-1 and
+    /// `try_send`, so a full channel simply means a refetch is already
+    /// pending. `None` = nothing to wake.
+    pub entitlement_refresh: Option<mpsc::Sender<()>>,
     /// Keepalive knobs.
     pub keepalive: KeepaliveConfig,
     /// Snapshot poll cadence — the teardown-latency bound (default 5 s,
@@ -432,6 +449,11 @@ pub(crate) enum Event {
     /// entries (their liveness is fetch success), so connectedness reaches
     /// the loop as its own signal.
     CoordinatorSession { id: MeshId, connected: bool },
+    /// A freshly fetched entitlement voucher (byzantion/10.5a — the daemon's
+    /// [`crate::RelayAuthClient`] sends these): the loop stores it and cycles
+    /// every live managed relay so the new token is re-presented, which is
+    /// what ratchets the relay's per-slot entitlement horizon.
+    SetRelayAuth { token: Option<String> },
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -507,6 +529,29 @@ impl MeshStatusClient {
             .await
             .map_err(|_| A2aCallError::SupervisorStopped)?;
         rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+    }
+}
+
+/// The daemon's handle for installing a freshly fetched entitlement voucher
+/// (byzantion/10.5a) — the [`MeshStatusClient`] pattern: a thin sender into
+/// the loop, no state of its own.
+///
+/// Fire-and-forget by design. The refresh task has already written the cache
+/// file by the time it calls this, so a supervisor that stopped mid-refresh
+/// loses only the live cycle, and the next startup binds with the cached token
+/// anyway.
+#[derive(Clone)]
+pub struct RelayAuthClient {
+    pub(crate) tx: mpsc::Sender<Event>,
+}
+
+impl RelayAuthClient {
+    /// Install `token` as the seat's relay credential and cycle live managed
+    /// relays so it is re-presented. `None` clears it (the cache was found
+    /// unusable) — connections drop back to unauthenticated and the relay
+    /// answers with its typed `entitlement:` deny, which is the honest state.
+    pub async fn set(&self, token: Option<String>) {
+        let _ = self.tx.send(Event::SetRelayAuth { token }).await;
     }
 }
 
@@ -592,6 +637,15 @@ pub(crate) enum TapEvent {
         added: Vec<String>,
         removed: Vec<String>,
     },
+    /// The relay credential changed and the managed relays were cycled
+    /// (byzantion/10.5a) — the ratchet feed's observation point.
+    RelayAuthCycled {
+        urls: Vec<String>,
+    },
+    /// H7 nudged the daemon's voucher refresh for this relay.
+    ForcedVoucherRefresh {
+        url: String,
+    },
     /// A composed out-of-ceiling relay hint was stripped at dial time
     /// (byzantion/5.3) — mirrors the `relay_hint_stripped` WARN.
     RelayHintStripped {
@@ -603,8 +657,16 @@ pub(crate) enum TapEvent {
 /// One live relay-map operation (byzantion/5.3), enqueued by the ceiling
 /// reconcile and drained by run()'s ONE ordered executor task — interleaved
 /// per-op spawns could reorder an add/remove pair across installs.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RelayOp {
-    Insert(RelayUrl),
+    /// Insert `url`, carrying the relay credential the core held when it
+    /// ENQUEUED the op (byzantion/10.5a) rather than reading a shared token at
+    /// drain time — an op is a complete instruction, so a refresh landing
+    /// mid-queue can never retro-apply its token to an earlier insert.
+    Insert {
+        url: RelayUrl,
+        auth_token: Option<String>,
+    },
     Remove(RelayUrl),
 }
 
@@ -631,6 +693,130 @@ struct PeerRecord {
     /// (kind + relay URL) — captured where the tick already samples, never a
     /// second probe; survives connection removal.
     last_path: Option<(PathKind, Option<String>)>,
+}
+
+/// One relay's RAM-only display health (byzantion/10.5a) — what the tag-98
+/// four-field append reports.
+///
+/// Two independent facts live here. `gated`/`gate_reason` come from the RELAY
+/// (its refusal text, sampled off `home_relay_status`); `tier`/`tier_expiry`
+/// come from the seat's OWN cached voucher, decoded without verification
+/// because the seat pins no issuer key and this is display, not admission.
+/// They are folded per-relay rather than per-mesh because they only mean
+/// anything where a managed relay is in play — a BYO relay reports tier 0.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct RelayHealth {
+    /// The relay refused this seat on entitlement grounds. Set ONLY by the
+    /// `entitlement:` prefix — contract resolution 3: this is the one class
+    /// that may suggest subscribing, and an `unauthorized:` deny (a stale
+    /// snapshot, warming contention) must never be rendered as a billing
+    /// problem.
+    pub(crate) gated: bool,
+    /// The relay's refusal text verbatim, empty when connected. UNTRUSTED
+    /// (hardening H8): a semi-trusted BYO relay operator authors it, so the
+    /// display layer bounds and classifies it — this crate passes it through
+    /// unaltered and asserts nothing about it.
+    pub(crate) gate_reason: String,
+    /// The cached voucher's tier, 0 = none cached / not a managed relay.
+    pub(crate) tier: u32,
+    /// The cached voucher's expiry, RFC 3339, empty when there is none.
+    pub(crate) tier_expiry: String,
+}
+
+/// How a relay's refusal reads, by the frozen 10.2 wire grammar
+/// (byzantion/10.5a, contract resolution 3). The prefixes are parsing-stable
+/// by ledger 7; an unrecognized string is TRANSIENT, never gated — the seat
+/// must not invent a billing claim from an error it does not recognize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DenyClass {
+    /// `entitlement: …` — a billing fact.
+    Entitlement,
+    /// `unauthorized: …` — membership or warming contention, NOT billing.
+    Unauthorized,
+    /// Anything else: a transport failure, a proxy error, an unknown string.
+    Transient,
+}
+
+/// Upper bound on a stored `gate_reason`. The relay authors this text, so it
+/// is bounded where it enters the seat rather than only where it is drawn —
+/// the app truncates again, harder, for layout (hardening H8).
+const GATE_REASON_MAX: usize = 512;
+
+/// H7's floor between forced voucher refreshes, per relay. Long enough that a
+/// permanently-unpaid mesh cannot hot-loop the entitlement service, short
+/// enough that a paid activation shows up while the operator is still looking
+/// at the screen.
+const FORCED_REFRESH_MIN_INTERVAL_SECS: u64 = 600;
+
+/// Classify a relay's rendered `last_error`, returning the class and the
+/// relay's OWN reason text extracted from iroh's wrapper. Pure and total.
+///
+/// iroh renders a refusal as `…(The relay denied our authentication
+/// (entitlement: voucher expired))`, so the grammar never sits at the head of
+/// the string and a `starts_with` would classify every real deny as transient.
+/// The search is therefore boundary-anchored: the prefix must begin the string
+/// or follow a non-alphanumeric, which keeps `notentitlement:` from matching.
+///
+/// This is display parsing, not a trust decision. A hostile relay authors its
+/// whole refusal and can simply claim any class it likes — that residual is
+/// inherent (H8) and is why nothing branches on the result but the UI.
+pub(crate) fn classify_deny(rendered: &str) -> (DenyClass, String) {
+    for (prefix, class) in [
+        ("entitlement:", DenyClass::Entitlement),
+        ("unauthorized:", DenyClass::Unauthorized),
+    ] {
+        if let Some(reason) = extract_reason(rendered, prefix) {
+            return (class, reason);
+        }
+    }
+    (DenyClass::Transient, truncate(rendered.trim()))
+}
+
+/// Find `prefix` at a token boundary and return from there to the end of the
+/// relay's own reason.
+fn extract_reason(rendered: &str, prefix: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(rel) = rendered[from..].find(prefix) {
+        let at = from + rel;
+        let boundary = !rendered[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        if boundary {
+            return Some(truncate(reason_body(&rendered[at..])));
+        }
+        from = at + prefix.len();
+    }
+    None
+}
+
+/// The relay's reason ends at the `)` that closes iroh's wrapper — but the
+/// frozen grammar itself contains parens (`entitlement: invalid voucher
+/// (malformed)`), so the scan is balanced: only an UNMATCHED `)` terminates.
+fn reason_body(tail: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in tail.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return tail[..i].trim_end(),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    tail.trim_end()
+}
+
+/// Bound at a char boundary — the reason is remote-supplied and need not be
+/// ASCII, so slicing by byte index would panic.
+fn truncate(s: &str) -> String {
+    if s.len() <= GATE_REASON_MAX {
+        return s.to_string();
+    }
+    let end = (0..=GATE_REASON_MAX)
+        .rev()
+        .find(|i| s.is_char_boundary(*i))
+        .unwrap_or(0);
+    s[..end].to_string()
 }
 
 pub(crate) struct SupervisorCore {
@@ -665,6 +851,30 @@ pub(crate) struct SupervisorCore {
     /// the reconcile's diff base (bind-time contents, then maintained per
     /// install).
     relay_map_belief: Vec<RelayUrl>,
+    /// The cached entitlement voucher, base64url (byzantion/10.5a). Written
+    /// by [`set_relay_auth`](Self::set_relay_auth) from the daemon's refresh
+    /// task; read when composing a relay insert and when folding the tier
+    /// badge. `None` = no voucher cached — the LAN-only, BYO, and
+    /// never-subscribed postures all sit here and make no HTTP call.
+    relay_auth: Option<String>,
+    /// Host suffixes naming Proxenos-managed relays (`[mesh.entitlement]
+    /// managed_suffixes`). Empty = the voucher attaches nowhere, which is the
+    /// fail-closed reading — see [`RelayAuth`](crate::endpoint::RelayAuth).
+    managed_suffixes: Vec<String>,
+    /// RAM-only per-relay display health (byzantion/10.5a) — the tag-98
+    /// four-field append's source. Advisory by the standing presence rules:
+    /// observation-based, reset at restart, NEVER an authorization input. The
+    /// relay's refusal text is remote-supplied and is classified for display
+    /// only.
+    relay_health: HashMap<RelayUrl, RelayHealth>,
+    /// H7's forced-refresh rate limiter: the last unix second at which an
+    /// `entitlement:` deny on this relay nudged the daemon's fetch task.
+    /// Bounded to the relays this seat has actually sampled.
+    forced_refresh_at: HashMap<RelayUrl, u64>,
+    /// The daemon's voucher-refresh wake channel (byzantion/10.5a, H7).
+    /// `None` = no entitlement configured, or a construction (agora, the
+    /// hermetic helpers) with no fetch task to wake.
+    entitlement_refresh: Option<mpsc::Sender<()>>,
     /// `relay_hint_stripped` dedup — once per (peer, epoch); pruned to the
     /// current epoch at each install.
     stripped_hint_warned: HashSet<(MeshId, u64)>,
@@ -932,6 +1142,173 @@ impl SupervisorCore {
         self.sweep();
         self.reconcile_redials();
         self.reconcile_coordinator_clients();
+        // byzantion/10.5a: sampled where the tick already runs, never as a
+        // second timer. Split from the fold so the deterministic tests can
+        // inject relay states without an endpoint.
+        let samples = self.transport.home_relay_status();
+        self.sample_relay_health(samples, now_unix());
+    }
+
+    /// Fold a `home_relay_status` sample into the RAM-only per-relay display
+    /// health (byzantion/10.5a), and fire H7's forced refresh.
+    ///
+    /// The fold is REPLACE-per-sampled-relay, not merge: the sample is the
+    /// current truth, so a relay that reconnected must not keep yesterday's
+    /// gate reason. Relays absent from the sample keep their last known state
+    /// — iroh reports only relays whose URL it knows, and a momentarily empty
+    /// sample is not evidence that a gate lifted.
+    pub(crate) fn sample_relay_health(
+        &mut self,
+        samples: Vec<(RelayUrl, bool, Option<String>)>,
+        now: u64,
+    ) {
+        // The tier half comes from the seat's own cached voucher, decoded
+        // WITHOUT verification: the seat pins no issuer key, so it cannot
+        // verify one and must not pretend to. Display only — admission is the
+        // relay's decision, made against its own pinned set.
+        let (tier, tier_expiry) = match self.decoded_voucher() {
+            Some(p) => (p.tier, rfc3339_unix(p.expires_at_unix)),
+            None => (0, String::new()),
+        };
+
+        for (url, connected, last_error) in samples {
+            let managed = self.is_managed_relay(&url);
+            let mut health = RelayHealth {
+                // Tier describes the credential this seat presents, so it is
+                // meaningless on a relay the credential never rides.
+                tier: if managed { tier } else { 0 },
+                tier_expiry: if managed {
+                    tier_expiry.clone()
+                } else {
+                    String::new()
+                },
+                ..RelayHealth::default()
+            };
+            if !connected && let Some(rendered) = &last_error {
+                let (class, reason) = classify_deny(rendered);
+                health.gate_reason = reason;
+                health.gated = class == DenyClass::Entitlement;
+                if health.gated && managed {
+                    self.force_entitlement_refresh(&url, now);
+                }
+            }
+            self.relay_health.insert(url, health);
+        }
+    }
+
+    /// H7: an entitlement deny must not wait out the daily backoff — the paid
+    /// activation, the deploy, and the issuer rotation all land as exactly
+    /// this transition. Nudge the daemon's fetch task ONCE, then rate-limit so
+    /// a permanently-unpaid mesh cannot hot-loop the entitlement service.
+    fn force_entitlement_refresh(&mut self, url: &RelayUrl, now: u64) {
+        let Some(tx) = &self.entitlement_refresh else {
+            return;
+        };
+        if let Some(last) = self.forced_refresh_at.get(url)
+            && now.saturating_sub(*last) < FORCED_REFRESH_MIN_INTERVAL_SECS
+        {
+            return;
+        }
+        self.forced_refresh_at.insert(url.clone(), now);
+        // Capacity-1 + try_send: a full channel already means "a refetch is
+        // pending", which is precisely the state a second nudge would ask for.
+        let _ = tx.try_send(());
+        tracing::info!(
+            target: "mesh",
+            url = %url,
+            "entitlement deny on a managed relay; forcing one voucher refresh"
+        );
+        #[cfg(test)]
+        self.tap(TapEvent::ForcedVoucherRefresh {
+            url: url.to_string(),
+        });
+    }
+
+    /// The cached voucher's payload, decoded WITHOUT verification for display
+    /// (byzantion/10.5a). The seat pins no issuer key, so it cannot verify one
+    /// and deliberately does not pretend to: an unreadable token simply
+    /// reports no tier. Nothing branches on this but the badge.
+    fn decoded_voucher(&self) -> Option<proxenos_mesh_cert::RelayVoucherPayload> {
+        use prost::Message as _;
+        let token = self.relay_auth.as_deref()?;
+        let voucher = proxenos_mesh_cert::decode_token(token).ok()?;
+        proxenos_mesh_cert::RelayVoucherPayload::decode(voucher.payload.as_slice()).ok()
+    }
+
+    /// Whether `url` is a Proxenos-managed relay — SUFFIX membership alone,
+    /// independent of whether a voucher is currently held.
+    ///
+    /// The distinction matters twice, both times for the same reason: a seat
+    /// with no voucher is precisely the seat that needs one. H7's forced
+    /// refresh fires for a managed relay the seat cannot yet authenticate to,
+    /// and the ratchet cycle must still cycle a relay whose credential was
+    /// just CLEARED.
+    fn is_managed_relay(&self, url: &RelayUrl) -> bool {
+        url.host_str()
+            .is_some_and(|host| crate::endpoint::host_under_suffix(host, &self.managed_suffixes))
+    }
+
+    /// The credential to present to `url`, if any — `Some` iff a voucher is
+    /// cached AND `url` is a managed relay. The ONE place that decision is
+    /// made, so bind, reconcile, and the ratchet cycle cannot disagree.
+    fn relay_auth_for(&self, url: &RelayUrl) -> Option<&str> {
+        let token = self.relay_auth.as_deref()?;
+        (!token.is_empty() && self.is_managed_relay(url)).then_some(token)
+    }
+
+    /// Install a freshly fetched voucher and cycle the live managed relays so
+    /// it is re-presented (byzantion/10.5a, contract resolution 2).
+    ///
+    /// The cycle is ALWAYS Remove-then-Insert per managed URL, never a bare
+    /// replacing insert. Expiry at the relay is enforced per-SLOT, not
+    /// per-connection: a live iroh connection never re-presents its token, so
+    /// the slot's entitlement horizon only advances when a connection is
+    /// admitted afresh. This cycle IS that feed — a regression here does not
+    /// surface as an error, it surfaces as a healthy paying mesh being swept
+    /// at validity + slack, which is why the ordering has its own test.
+    ///
+    /// (The build-time question of whether `insert_relay` alone re-dials is
+    /// deliberately not load-bearing. It was left informational: dropping the
+    /// Remove half would be a separate, deliberate change with its own test,
+    /// not a silent consequence of a probe result.)
+    pub(crate) fn set_relay_auth(&mut self, token: Option<String>) {
+        if self.relay_auth == token {
+            return;
+        }
+        self.relay_auth = token;
+        if !self.relay_transport_bound {
+            // The 0→n floor again: no relay transport to cycle. The token is
+            // stored and takes effect at the next restart's bind.
+            return;
+        }
+        // Suffix membership, not credential presence: a CLEARED token must
+        // still cycle the relays it used to ride, or the seat keeps transiting
+        // on a connection authenticated by a voucher it no longer has.
+        let managed: Vec<RelayUrl> = self
+            .relay_map_belief
+            .iter()
+            .filter(|url| self.is_managed_relay(url))
+            .cloned()
+            .collect();
+        for url in &managed {
+            let _ = self.relay_ops.send(RelayOp::Remove(url.clone()));
+            let _ = self.relay_ops.send(RelayOp::Insert {
+                url: url.clone(),
+                auth_token: self.relay_auth_for(url).map(str::to_string),
+            });
+        }
+        if !managed.is_empty() {
+            tracing::info!(
+                target: "mesh",
+                relays = managed.len(),
+                credential = self.relay_auth.is_some(),
+                "relay credential updated; cycling managed relays"
+            );
+        }
+        #[cfg(test)]
+        self.tap(TapEvent::RelayAuthCycled {
+            urls: managed.iter().map(ToString::to_string).collect(),
+        });
     }
 
     /// The ONE install gate ([`install_snapshot`]) plus the loop-owned
@@ -1041,7 +1418,13 @@ impl SupervisorCore {
             let _ = self.relay_ops.send(RelayOp::Remove(url.clone()));
         }
         for url in &added {
-            let _ = self.relay_ops.send(RelayOp::Insert(url.clone()));
+            let _ = self.relay_ops.send(RelayOp::Insert {
+                url: url.clone(),
+                // A relay entering the ceiling gets the credential straight
+                // away (byzantion/10.5a) — waiting for the next refresh would
+                // burn a deny on every ceremony that adds a managed relay.
+                auth_token: self.relay_auth_for(url).map(str::to_string),
+            });
         }
         if new.is_empty() {
             tracing::warn!(
@@ -1708,6 +2091,7 @@ impl SupervisorCore {
                     self.coordinator_sessions.remove(&id);
                 }
             }
+            Event::SetRelayAuth { token } => self.set_relay_auth(token),
             Event::InferenceDial {
                 peer_device_uuid,
                 grant_payload,
@@ -2502,6 +2886,13 @@ impl MeshSupervisor {
                 authorized.clone(),
                 cfg.loopback_only,
                 cfg.lan_discovery,
+                // byzantion/10.5a: the cached voucher rides the FIRST bind, so
+                // a restart does not spend a managed-relay deny waiting for
+                // the refresh task's first pass.
+                crate::endpoint::RelayAuth {
+                    token: cfg.relay_auth_token.as_deref(),
+                    managed_suffixes: &cfg.managed_relay_suffixes,
+                },
             )
             .await?,
         );
@@ -2529,6 +2920,11 @@ impl MeshSupervisor {
             relay_ops,
             relay_transport_bound,
             relay_map_belief,
+            relay_auth: cfg.relay_auth_token,
+            managed_suffixes: cfg.managed_relay_suffixes,
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: cfg.entitlement_refresh,
             stripped_hint_warned: HashSet::new(),
             events: cfg.events,
             a2a_handler: cfg.a2a_handler,
@@ -2630,6 +3026,15 @@ impl MeshSupervisor {
         }
     }
 
+    /// The relay-credential handle (byzantion/10.5a): the daemon's voucher
+    /// refresh task installs each freshly fetched token through it, obtained
+    /// like [`mesh_status_client`](Self::mesh_status_client).
+    pub fn relay_auth_client(&self) -> RelayAuthClient {
+        RelayAuthClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
     /// The outbound inference handle (byzantion/4.3): the daemon's mesh
     /// dialer wires it into the endpoint's divert seam, obtained like
     /// [`a2a_client`](Self::a2a_client). The loop owns the mint and the
@@ -2677,8 +3082,8 @@ impl MeshSupervisor {
                         biased;
                         _ = token.cancelled() => break,
                         op = relay_ops_rx.recv() => match op {
-                            Some(RelayOp::Insert(url)) => {
-                                transport.insert_relay(url).await;
+                            Some(RelayOp::Insert { url, auth_token }) => {
+                                transport.insert_relay(url, auth_token.as_deref()).await;
                             }
                             Some(RelayOp::Remove(url)) => {
                                 transport.remove_relay(&url).await;
@@ -2970,6 +3375,9 @@ mod tests {
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
             relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
             keepalive,
             poll_interval: Duration::from_millis(50),
             static_peers,
@@ -3574,6 +3982,8 @@ mod tests {
                 TapEvent::SnapshotInstalled { .. }
                 | TapEvent::Directory { .. }
                 | TapEvent::RelayReconciled { .. }
+                | TapEvent::RelayAuthCycled { .. }
+                | TapEvent::ForcedVoucherRefresh { .. }
                 | TapEvent::RelayHintStripped { .. } => {}
             }
         }
@@ -3994,6 +4404,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
@@ -4109,6 +4524,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
@@ -4367,11 +4787,14 @@ mod tests {
         // The seam ops, in order: removes first, then inserts.
         match sup.relay_ops_rx.try_recv() {
             Ok(RelayOp::Remove(url)) => assert_eq!(url, bootstrap),
-            other => panic!("expected Remove(bootstrap) first, got {:?}", other.is_ok()),
+            other => panic!("expected Remove(bootstrap) first, got {other:?}"),
         }
         match sup.relay_ops_rx.try_recv() {
-            Ok(RelayOp::Insert(url)) => assert_eq!(url, fsn1),
-            other => panic!("expected Insert(fsn1) second, got {:?}", other.is_ok()),
+            Ok(RelayOp::Insert { url, auth_token }) => {
+                assert_eq!(url, fsn1);
+                assert_eq!(auth_token, None, "no voucher cached: the insert is bare");
+            }
+            other => panic!("expected Insert(fsn1) second, got {other:?}"),
         }
         assert!(sup.relay_ops_rx.try_recv().is_err(), "exactly two ops");
         assert_eq!(sup.core.relay_map_belief, vec![fsn1.clone()]);
@@ -4443,6 +4866,272 @@ mod tests {
                 .active(),
             "the ceiling itself IS installed — only the map change staged"
         );
+    }
+
+    /// **The ratchet-cycle test** (byzantion/10.5a, contract resolution 2 —
+    /// ADR 0028 decision 7 names this arm by hand).
+    ///
+    /// Expiry at a hosted relay is enforced per-SLOT, not per-connection: a
+    /// live iroh connection never re-presents its auth token, so the slot's
+    /// entitlement horizon only advances when a connection is admitted
+    /// afresh. A voucher refresh must therefore CYCLE the managed relay —
+    /// Remove, then Insert with the new token — and the ordering is the whole
+    /// mechanism: a bare replacing insert would leave the horizon un-ratcheted
+    /// and the relay would sweep a healthy paying mesh at validity + slack.
+    ///
+    /// That failure is silent. It does not raise an error anywhere; it
+    /// surfaces days later as a paying customer being disconnected. Hence a
+    /// deterministic guard on the exact op sequence.
+    #[tokio::test]
+    async fn a_voucher_refresh_cycles_managed_relays_remove_then_insert() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let byo: RelayUrl = "https://byo.example.org".parse().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![managed.to_string(), byo.to_string()];
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (_tap, mut sup) = start_tapped(cfg).await;
+        assert!(sup.core.relay_transport_bound);
+        assert_eq!(sup.core.relay_auth, None, "no voucher cached at start");
+
+        // The refresh lands.
+        sup.core.set_relay_auth(Some("voucher-1".into()));
+
+        // EXACTLY Remove-then-Insert, for the managed relay ONLY.
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Remove(url)) => assert_eq!(url, managed),
+            other => panic!("expected Remove(managed) first, got {other:?}"),
+        }
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Insert { url, auth_token }) => {
+                assert_eq!(url, managed);
+                assert_eq!(
+                    auth_token.as_deref(),
+                    Some("voucher-1"),
+                    "the re-insert carries the new credential — that IS the ratchet feed"
+                );
+            }
+            other => panic!("expected Insert(managed) second, got {other:?}"),
+        }
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "the BYO relay is never cycled and never sees the voucher"
+        );
+
+        // A second refresh with the SAME token is a no-op: cycling on every
+        // pass would drop a healthy connection daily for nothing.
+        sup.core.set_relay_auth(Some("voucher-1".into()));
+        assert!(sup.relay_ops_rx.try_recv().is_err(), "idempotent");
+
+        // A rotated token cycles again.
+        sup.core.set_relay_auth(Some("voucher-2".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(url)) if url == managed
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { auth_token, .. }) if auth_token.as_deref() == Some("voucher-2")
+        ));
+
+        // CLEARING the credential still cycles: otherwise the seat keeps
+        // transiting on a connection authenticated by a voucher it no longer
+        // holds, which is exactly the state the relay's sweep exists to end.
+        sup.core.set_relay_auth(None);
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(url)) if url == managed
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert {
+                auth_token: None,
+                ..
+            })
+        ));
+    }
+
+    /// The health fold (byzantion/10.5a) over injected relay states — the
+    /// deny grammar is frozen (ledger 7), so classification is table-driven.
+    #[tokio::test]
+    async fn relay_health_folds_the_deny_grammar_from_injected_reasons() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        // iroh wraps the relay's refusal, so the grammar is never at the head
+        // of the rendered error — these are the real shapes.
+        let wrapped = |reason: &str| {
+            Some(format!(
+                "connection failed (The relay denied our authentication ({reason}))"
+            ))
+        };
+
+        // `entitlement:` ⇒ gated. The one class that may suggest subscribing.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("entitlement: voucher expired"),
+            )],
+            1_000,
+        );
+        let h = &sup.core.relay_health[&managed];
+        assert!(h.gated);
+        assert_eq!(h.gate_reason, "entitlement: voucher expired");
+
+        // A reason carrying its OWN parens survives intact — the frozen
+        // grammar includes `entitlement: invalid voucher (<why>)`, so a
+        // stop-at-first-paren scan would truncate a real reason.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("entitlement: invalid voucher (malformed)"),
+            )],
+            1_000,
+        );
+        assert_eq!(
+            sup.core.relay_health[&managed].gate_reason,
+            "entitlement: invalid voucher (malformed)"
+        );
+
+        // `unauthorized:` ⇒ NOT gated. A stale snapshot is not a billing
+        // problem, and rendering it as one tells the operator to buy a
+        // subscription they already have (contract resolution 3).
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("unauthorized: endpoint not in mesh membership"),
+            )],
+            1_000,
+        );
+        let h = &sup.core.relay_health[&managed];
+        assert!(!h.gated, "an authorization deny is never a billing claim");
+        assert_eq!(
+            h.gate_reason,
+            "unauthorized: endpoint not in mesh membership"
+        );
+
+        // An unrecognized error is TRANSIENT — never gated. The seat must not
+        // invent a subscription claim from an error it cannot read.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                Some("connection refused (os error 61)".into()),
+            )],
+            1_000,
+        );
+        let h = &sup.core.relay_health[&managed];
+        assert!(!h.gated);
+        assert_eq!(h.gate_reason, "connection refused (os error 61)");
+
+        // A boundary lookalike must not classify as the grammar.
+        sup.core.sample_relay_health(
+            vec![(managed.clone(), false, Some("notentitlement: nope".into()))],
+            1_000,
+        );
+        assert!(!sup.core.relay_health[&managed].gated);
+
+        // Reconnected: the fold REPLACES, so yesterday's gate reason does not
+        // linger on a healthy relay.
+        sup.core
+            .sample_relay_health(vec![(managed.clone(), true, None)], 1_000);
+        let h = &sup.core.relay_health[&managed];
+        assert!(!h.gated);
+        assert!(h.gate_reason.is_empty());
+    }
+
+    /// H7 (byzantion/10.5a): an entitlement deny forces ONE immediate refetch
+    /// and is then rate-limited, so a permanently-unpaid mesh cannot hot-loop
+    /// the entitlement service while a freshly-paid one activates promptly.
+    #[tokio::test]
+    async fn entitlement_deny_forces_refresh_once_then_rate_limits() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let byo: RelayUrl = "https://byo.example.org".parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (forced_tx, mut forced_rx) = mpsc::channel(1);
+        cfg.entitlement_refresh = Some(forced_tx);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let deny = |url: &RelayUrl| {
+            (
+                url.clone(),
+                false,
+                Some("entitlement: missing voucher".to_string()),
+            )
+        };
+
+        sup.core.sample_relay_health(vec![deny(&managed)], 1_000);
+        assert!(
+            forced_rx.try_recv().is_ok(),
+            "the first deny forces a fetch"
+        );
+
+        // Immediately again: rate-limited.
+        sup.core.sample_relay_health(vec![deny(&managed)], 1_001);
+        assert!(
+            forced_rx.try_recv().is_err(),
+            "a second deny inside the window must not queue another fetch"
+        );
+
+        // Just inside the window: still limited.
+        sup.core.sample_relay_health(
+            vec![deny(&managed)],
+            1_000 + FORCED_REFRESH_MIN_INTERVAL_SECS - 1,
+        );
+        assert!(forced_rx.try_recv().is_err());
+
+        // Past it: one more.
+        sup.core.sample_relay_health(
+            vec![deny(&managed)],
+            1_000 + FORCED_REFRESH_MIN_INTERVAL_SECS,
+        );
+        assert!(forced_rx.try_recv().is_ok(), "the window reopens");
+
+        // A BYO relay's entitlement-shaped deny forces nothing: the seat
+        // never had a voucher for it and fetching one changes nothing.
+        sup.core.sample_relay_health(vec![deny(&byo)], 9_000);
+        assert!(forced_rx.try_recv().is_err());
+
+        // Neither does a non-entitlement deny on the managed relay.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                Some("unauthorized: endpoint not in mesh membership".into()),
+            )],
+            9_000,
+        );
+        assert!(forced_rx.try_recv().is_err());
     }
 
     /// The dial-time chokepoint, live (two endpoints on loopback): under an
@@ -4585,6 +5274,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
@@ -4694,6 +5388,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
@@ -4918,6 +5617,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
@@ -5593,6 +6297,11 @@ mod tests {
             relay_ops: mpsc::unbounded_channel().0,
             relay_transport_bound: false,
             relay_map_belief: vec![],
+            relay_auth: None,
+            managed_suffixes: vec![],
+            relay_health: HashMap::new(),
+            forced_refresh_at: HashMap::new(),
+            entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events,
             a2a_handler: None,
@@ -6604,6 +7313,11 @@ mod tests {
                 relay_ops: mpsc::unbounded_channel().0,
                 relay_transport_bound: false,
                 relay_map_belief: vec![],
+                relay_auth: None,
+                managed_suffixes: vec![],
+                relay_health: HashMap::new(),
+                forced_refresh_at: HashMap::new(),
+                entitlement_refresh: None,
                 stripped_hint_warned: HashSet::new(),
                 registry: HashMap::new(),
                 last_presence: HashMap::new(),

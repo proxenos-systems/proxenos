@@ -424,19 +424,28 @@ impl IrohTransport {
         Ok(Box::new(IrohConn { conn }))
     }
 
-    /// Insert `url` into the endpoint's live relay map (byzantion/5.3) with
-    /// the default relay configuration. A purely mechanical seam — the policy
-    /// deciding WHAT may be inserted (the signed relay ceiling) lives
-    /// entirely above it, in the supervisor's reconcile. Returns whether an
-    /// existing configuration was replaced. No-op once the endpoint closed.
+    /// Insert `url` into the endpoint's live relay map (byzantion/5.3),
+    /// optionally carrying `auth_token` as this relay's connect-time bearer
+    /// credential (byzantion/10.5a). A purely mechanical seam — the policy
+    /// deciding WHAT may be inserted (the signed relay ceiling) and WHICH
+    /// relays deserve a token (the managed-suffix match) lives entirely above
+    /// it, in the supervisor. Returns whether an existing configuration was
+    /// replaced. No-op once the endpoint closed.
     ///
     /// Note the recorded posture floor: an endpoint bound
     /// `RelayMode::Disabled` constructs no relay transport, so inserts only
     /// take live effect on an endpoint bound with a relay posture — the
     /// caller stages the 0→n flip until rebind.
-    pub async fn insert_relay(&self, url: RelayUrl) -> bool {
-        let config = Arc::new(iroh::RelayConfig::from(url.clone()));
-        self.endpoint.insert_relay(url, config).await.is_some()
+    pub async fn insert_relay(&self, url: RelayUrl, auth_token: Option<&str>) -> bool {
+        let config = iroh::RelayConfig::from(url.clone());
+        let config = match auth_token {
+            Some(token) => config.with_auth_token(token),
+            None => config,
+        };
+        self.endpoint
+            .insert_relay(url, Arc::new(config))
+            .await
+            .is_some()
     }
 
     /// Remove `url` from the endpoint's live relay map (byzantion/5.3) — the
@@ -451,6 +460,32 @@ impl IrohTransport {
     /// offline operation deterministic without discovery.
     pub fn bound_sockets(&self) -> Vec<SocketAddr> {
         self.endpoint.bound_sockets().into_iter().collect()
+    }
+
+    /// A point-in-time sample of each home relay's connection state
+    /// (byzantion/10.5a): `(url, connected, last_error)`. iroh exposes this as
+    /// a `Watcher`; the supervisor samples it on its existing tick rather than
+    /// holding a watch task, so this flattens to the current value and the
+    /// error to its display string.
+    ///
+    /// `last_error` is the relay's own refusal text when it refused — which is
+    /// where the entitlement gate's `entitlement:` / `unauthorized:` grammar
+    /// reaches the seat. It is REMOTE-SUPPLIED and carries no authority: the
+    /// seat classifies it for display and never branches admission on it.
+    pub fn home_relay_status(&self) -> Vec<(RelayUrl, bool, Option<String>)> {
+        use iroh::Watcher as _;
+        self.endpoint
+            .home_relay_status()
+            .get()
+            .into_iter()
+            .map(|s| {
+                (
+                    s.url().clone(),
+                    s.is_connected(),
+                    s.last_error().map(ToString::to_string),
+                )
+            })
+            .collect()
     }
 }
 
@@ -957,12 +992,18 @@ mod tests {
         assert!(t.remove_relay(&a).await, "the bind-time relay exists");
         assert!(!t.remove_relay(&a).await, "a second removal finds nothing");
         assert!(
-            !t.insert_relay(b.clone()).await,
+            !t.insert_relay(b.clone(), None).await,
             "a fresh insert replaces nothing"
         );
         assert!(
-            t.insert_relay(b.clone()).await,
+            t.insert_relay(b.clone(), None).await,
             "a re-insert replaces the existing config"
+        );
+        // byzantion/10.5a: the same seam carries an optional bearer token —
+        // the Remove+Insert ratchet cycle's insert half.
+        assert!(
+            t.insert_relay(b.clone(), Some("voucher")).await,
+            "a credentialed re-insert replaces the bare config"
         );
         assert!(t.remove_relay(&b).await);
     }
