@@ -309,9 +309,33 @@ message MeshRelayAuthorizedProto {
 }
 
 // One relay of the EFFECTIVE set (authorized ∩ selected).
+//
+// Fields 3-6 are byzantion/10.5a's proto3 tail-append — the phase's ENTIRE
+// wire footprint (ledger 6: no new IPC tag, no grant, no migration). They live
+// on the EFFECTIVE message, not the authorized one, because health only exists
+// for a relay the seat actually homes on: an authorized-but-unselected relay
+// has no connection and therefore nothing honest to report. An old writer
+// leaves all four at their proto3 defaults, which read as "no health known"
+// (gated=false, empty reason, tier 0) — never as gated.
 message MeshRelayEffectiveProto {
   string name = 1;
   string url = 2;  // the signed raw string (what binds and self-publishes)
+  // This relay refused the seat on ENTITLEMENT grounds. Set only by the
+  // `entitlement:` deny class — an `unauthorized:` deny (a stale snapshot,
+  // warming contention) is a real problem but NOT a billing one, and must not
+  // reach the subscribe banner (contract resolution 3).
+  bool gated = 3;
+  // The relay's own refusal text, empty when connected. UNTRUSTED display
+  // data (hardening H8): whichever relay answers authored it, and a BYO relay
+  // in the ceiling is a semi-trusted operator. Bounded at the seat, bounded
+  // again and classified into project-authored copy at the display layer;
+  // nothing branches on it.
+  string gate_reason = 4;
+  // The seat's cached voucher tier, 0 = none / not a managed relay. Decoded
+  // WITHOUT verification (the seat pins no issuer key) — display only.
+  uint32 tier = 5;
+  // That voucher's expiry, RFC 3339 with the `Z` suffix; empty when none.
+  string tier_expiry = 6;
 }
 
 // The seat's relay posture: the ceiling, the operator's selection beneath

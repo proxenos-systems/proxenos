@@ -2243,9 +2243,20 @@ impl SupervisorCore {
                 effective: ceiling
                     .effective
                     .iter()
-                    .map(|r| proto::MeshRelayEffectiveProto {
-                        name: r.name.clone(),
-                        url: r.raw.clone(),
+                    .map(|r| {
+                        // byzantion/10.5a: the RAM-only advisory health, if
+                        // this relay has been sampled. Absent = all defaults,
+                        // which reads as "no health known" — the same shape an
+                        // old writer produces, deliberately.
+                        let health = self.relay_health.get(&r.url).cloned().unwrap_or_default();
+                        proto::MeshRelayEffectiveProto {
+                            name: r.name.clone(),
+                            url: r.raw.clone(),
+                            gated: health.gated,
+                            gate_reason: health.gate_reason,
+                            tier: health.tier,
+                            tier_expiry: health.tier_expiry,
+                        }
                     })
                     .collect(),
                 bootstrap_active: !ceiling.active(),
@@ -6870,6 +6881,13 @@ mod tests {
         assert_eq!(r.effective[0].name, "fsn1");
         assert!(!r.bootstrap_active);
         assert!(r.staged_rebind, "effective nonempty, transport unbound");
+        // byzantion/10.5a: an UNSAMPLED relay reports the all-default shape —
+        // byte-identical to what an old writer sends. "No health known" must
+        // never render as gated.
+        assert!(!r.effective[0].gated);
+        assert!(r.effective[0].gate_reason.is_empty());
+        assert_eq!(r.effective[0].tier, 0);
+        assert!(r.effective[0].tier_expiry.is_empty());
 
         // Peers: the one NON-SELF member; no connection history = gone with
         // empty reason/transition — never an error.
@@ -6902,6 +6920,90 @@ mod tests {
         });
         let c = core.mesh_status().coordinator.unwrap();
         assert!(!c.connections[0].connected);
+    }
+
+    /// byzantion/10.5a: the four-field tail-append reaches the wire from the
+    /// RAM-only fold, and an OLD WRITER decodes as "no health known".
+    ///
+    /// The old-writer arm is the one that matters for compatibility: a
+    /// pre-10.5a daemon emits a two-field message, so the four new fields
+    /// arrive at their proto3 defaults. Those defaults must read as absence,
+    /// never as a claim — `gated = false` on a relay nobody sampled, not
+    /// `gated` because the field was missing.
+    #[tokio::test]
+    async fn relay_health_reaches_the_wire_and_an_old_writer_decodes_as_unknown() {
+        use prost::Message as _;
+        use proxenos_proto::ipc as proto;
+
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let root = MeshRoot::generate();
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        core.managed_suffixes = vec!["relay.proxenos.test".to_string()];
+        let snap = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &[(id_self, "dev-self")],
+            &[("fsn1", "https://fsn1.relay.proxenos.test")],
+        );
+        assert!(matches!(
+            core.try_install(&snap, SnapshotSource::File),
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        let url: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        core.sample_relay_health(
+            vec![(
+                url,
+                false,
+                Some("The relay denied our authentication (entitlement: voucher expired)".into()),
+            )],
+            1_000,
+        );
+
+        let effective = core.mesh_status().relays.unwrap().effective;
+        assert_eq!(effective.len(), 1);
+        assert!(effective[0].gated);
+        assert_eq!(effective[0].gate_reason, "entitlement: voucher expired");
+        // No voucher is cached in this core, so the tier half stays absent
+        // even though the relay IS managed — the badge reports what the seat
+        // holds, not what it wishes it held.
+        assert_eq!(effective[0].tier, 0);
+        assert!(effective[0].tier_expiry.is_empty());
+
+        // The old-writer shape: only fields 1-2 on the wire.
+        let old_writer = proto::MeshRelayEffectiveProto {
+            name: "fsn1".into(),
+            url: "https://fsn1.relay.proxenos.test".into(),
+            ..Default::default()
+        };
+        let mut bytes = Vec::new();
+        old_writer.encode(&mut bytes).unwrap();
+        let decoded = proto::MeshRelayEffectiveProto::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.name, "fsn1");
+        assert!(
+            !decoded.gated,
+            "an absent field is 'no health known', never a gate claim"
+        );
+        assert!(decoded.gate_reason.is_empty());
+        assert_eq!(decoded.tier, 0);
+        assert!(decoded.tier_expiry.is_empty());
     }
 
     /// The staged_rebind truth table + the selection present/absent marker
