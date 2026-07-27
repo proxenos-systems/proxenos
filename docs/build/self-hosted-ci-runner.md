@@ -518,9 +518,131 @@ Each is independently revertible; none is entered until the previous is green.
 | 2 | ~~**Quota + timers**, no runner yet~~ — **DONE 2026-07-26** | **MET:** cap enforced (a 300 MiB write capped at 99 MiB with `/var` 165 G free and both tenants unaffected); both watchdog thresholds fire; the 5-min timer self-triggered | remove project id; `systemctl disable --now` the timers |
 | 3 | ~~**One runner**, label `frigg-ci`, `vars.LINUX_RUNNER` left **unset**~~ — **DONE 2026-07-26** | **MET:** `frigg-1` online/idle, labels `[self-hosted, Linux, X64, frigg-ci]`, repo variables still **0** | `systemctl disable --now gh-runner@1`; `config.sh remove` |
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
-| 5 | **Flip** — set `vars.LINUX_RUNNER=frigg-ci` | second (warm) run's compile segment is materially shorter than baseline; first run is cold (~20–25m) and is not the measurement | unset the variable — instant, no deploy |
+| 5 | ~~**Flip** — set `vars.LINUX_RUNNER=frigg-ci`~~ — **DONE 2026-07-27** | **MET, decisively:** 11 samples (1 cold + 10 warm across five change sizes). Warm `linux` **472–625s** vs a 1585s same-tree hosted control; workflow wall clock **710–919s** vs a 1535–1698s baseline. Kill criterion (<~18m) cleared at every size, worst case 42% under. See "Measured result" below | unset the variable — instant, no deploy |
 | 6 | ~~**SMT on** (runtime write)~~ — **DONE**, out of order (it is a cheap runtime toggle and everything after milestone 1 measured on 16 threads) | `nproc` = 16 | `echo off > /sys/devices/system/cpu/smt/control` |
 | 7 | **Second runner** | only once single-runner queueing is observed to hurt | `systemctl disable --now gh-runner@2` |
+
+---
+
+## Measured result (milestone 5, 2026-07-27)
+
+Eleven samples on a scratch PR: one cold, then ten warm spanning five change
+sizes chosen by dependency fan-in, with repeats at three of them so the numbers
+carry a variance estimate rather than a single hopeful reading. Every sample
+green. Control is run `30222234057` — the **same tree** on a hosted runner, not
+the week-old baseline.
+
+### The `linux` job, warm
+
+| change | touches | fan-in | lint+doc | test | **wall** |
+|---|---|---|---|---|---|
+| docs-only | a doc file | — | 16 / 18s | 449 / 447s | **476 / 475s** |
+| leaf crate | `proxenos-doctor` | 0 | 17 / 18s | 446 / 447s | **472 / 474s** |
+| mid crate | `proxenos-routing` | 4 | 32 / 33s | 470 / 472s | **512 / 515s** |
+| wide crate | `proxenos-store` | 14 | 61s | 525s | **595s** |
+| widest | `proxenos-types` | **20** | 71 / 72 / 74s | 544 / 541 / 539s | **625 / 623 / 622s** |
+
+Repeats land within **0.6%** (the three `widest` runs span 3s on a ~10-minute
+job). Cost scales monotonically with fan-in exactly as expected, so the spread is
+change size, not noise.
+
+### Where the time went (vs the same-tree hosted control)
+
+| segment | hosted | frigg warm | note |
+|---|---|---|---|
+| hosted-runner tax | 146s | **0s** | disappears entirely |
+| harness setup | 11s | 4–8s | — |
+| lint+doc (pure compile) | 415s | **16–74s** | the warm cache; `clippy` 320s → 1s on a docs-only change |
+| test steps (compile + run) | 1009s | 446–544s | compile half gone; execution is the floor |
+| **`linux` wall** | **1585s** | **472–625s** | **2.5–3.4×** |
+
+### The metric that actually matters
+
+| | baseline (3 runs) | measured (10 warm) |
+|---|---|---|
+| `linux` | 1519 / 1552 / 1585s | **472–625s** |
+| `linux-app-build` (hosted, untouched) | 781 / 851s | 695–903s |
+| **workflow wall clock** | **1535–1698s** | **710–919s**, mean **813s** |
+
+**Workflow wall clock equals `linux-app-build` + ~15s in every sample.** `linux`
+is no longer the critical path: its worst case (625s) is 70s *below* the best
+`linux-app-build` (695s). The plan projected "→ ~14–15m, bounded by
+`linux-app-build`"; the measured mean is 13m33s.
+
+**Therefore the phase-2 trigger has fired.** This document said to revisit
+`linux-app-build` "once `linux` measures consistently under ~12 min". It does, at
+every change size. Further work on `linux` buys **zero** wall clock; the next
+gain, if wanted, is `linux-app-build` inside an `ubuntu:22.04` container to
+preserve the glibc floor.
+
+### Two predictions the measurement overturned
+
+**The test half got FASTER, not slower.** This plan's leading risk was that
+serialized sandbox tests would regress 10–20% on Zen 1 — "the leading candidate
+for abandoning the effort". Measured from nextest's own execution timings on an
+identical 1133-test set (1133 run / 7 skipped on *both* runners):
+
+| step | hosted | frigg |
+|---|---|---|
+| nextest (workspace) | 301.5s | 230.6s |
+| ipc / mesh / daemon / agora (mesh) | 220.4s | 196.4s |
+| **comparable total** | **521.8s** | **427.0s** — **18% faster** |
+
+Plus the Firecracker live tier at 13.7s, which hosted cannot run at all.
+
+**Cold, frigg is SLOWER than hosted.** The cold run was 1514s vs the 1585s
+control — only 4.5%, because its lint+doc segment was **489s against hosted's
+415s (18% slower)**. Zen 1 loses on raw compile; the entire win is the warm cache
+plus the vanished tax. Worth stating plainly: this result does not generalize to
+a runner without a warm `target/`.
+
+### Disk
+
+| point | quota used | `_work` |
+|---|---|---|
+| pre-flip | 2.47 GB | 0 |
+| after the cold run | 25.31 GB | 22.81 GB |
+| after docs / leaf changes | 25.31 GB | 22.81 GB (flat) |
+| after wide / widest rebuilds | **28.02 GB** | 25.51 GB |
+| samples 9–11 | **28.02 GB** (plateau) | 25.51 GB |
+
+Growth is **bounded, not linear**: one full build plus one wide rebuild reaches
+steady state at 28 GB — **25% of the 110 GB cap**. Two runners would be roughly
+56 GB, still comfortably inside it. (The sample-4 row is absent from the series:
+its snapshot ran while the host was wedging and every field came back empty.
+Recorded as the incident's fingerprint rather than interpolated.)
+
+Queue wait was 9–14s on every sample; no queueing was observed, so **milestone 7
+stays untriggered**.
+
+### The stability finding — read `future/0009` before adopting this
+
+The measurement was interrupted at sample 4 by a **whole-host livelock**:
+multiple CPUs at 100% system, stuck tasks all `systemd-nsresourced` /
+`systemd-userwork`, RCU stalled, recovery by physical power cycle. Root cause is
+**not** this workload and not the hardware — it is `systemd-nsresourced`
+(systemd ≥ 256) whose BPF-LSM hooks sit on every userns-context
+`chown`/`mkdir`/`mknod`/`symlink`/`link` and on every namespace free.
+`ubuntu-latest` is systemd 255 and has no such daemon, which is why the identical
+suite never wedges there.
+
+Mitigated on frigg by masking the unit; proven by 906 sandbox tests with zero
+lockups, then seven full CI runs (samples 5–11) with `restarts=0` and both
+inference tenants up throughout. Full mechanism, evidence and disclosure posture:
+`docs/future/0009`.
+
+**The mask is not yet codified.** It is a live change on frigg alone and belongs
+in `homelab-iac`'s runner play; a reimage would silently reintroduce a defect
+that takes the whole box down. That is the one item standing between this
+measurement and adopting the runner.
+
+Paired repeats across the change (samples 2/3 with the daemon active, 7/8 with it
+masked) came in at 476→475s and 472→474s — **within 0.4%**, so the mask is
+performance-neutral for CI and the two halves pool into one series. Noted because
+the standalone sandbox suite *did* speed up (103.5s → 94.2s); that 9% does not
+survive into a full run, and projecting it would have overclaimed.
+
+---
 
 **How success is measured, not assumed:** the same
 `gh run view --json jobs` decomposition used to build this plan, over ≥5 warm
