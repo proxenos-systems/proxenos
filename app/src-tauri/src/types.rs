@@ -815,12 +815,54 @@ pub struct MeshRelayAuthorizedView {
     pub region: Option<String>,
 }
 
-/// One relay of the effective set.
+/// One relay of the effective set, plus its advisory entitlement health
+/// (byzantion/10.5a — the tag-98 four-field tail-append, classified).
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct MeshRelayEffectiveView {
     pub name: String,
     pub url: String,
+    /// Which kind of refusal this relay reported, if any. The classification
+    /// happens HERE rather than in the pane so the raw remote text never has
+    /// to drive a branch in the view layer (hardening H8).
+    pub gate_class: RelayGateClass,
+    /// Project-authored copy for `gate_class`, safe to render as the primary
+    /// message. `None` when the relay is healthy.
+    pub gate_label: Option<String>,
+    /// The relay's OWN refusal text, truncated. Remote-authored — render it
+    /// as secondary detail (a `title=`), never as the headline, and never as
+    /// markup.
+    pub gate_detail: Option<String>,
+    /// The seat's voucher tier on this relay; `None` = no voucher, or not a
+    /// Proxenos-managed relay.
+    pub tier: Option<u32>,
+    /// That voucher's expiry (RFC 3339); `None` when there is none.
+    pub tier_expiry: Option<String>,
+}
+
+/// How a relay's refusal reads — the closed enum the Fleet pane branches on
+/// (byzantion/10.5a, contract resolution 3).
+///
+/// The three arms surface in three DIFFERENT places, which is the whole point
+/// of classifying rather than printing `gate_reason`: only `Entitlement` is a
+/// billing fact, so only it may suggest subscribing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum RelayGateClass {
+    /// Connected, or never sampled — nothing to report.
+    None,
+    /// `entitlement:` — this mesh has no active subscription for this relay.
+    /// The ONE class that reaches the subscribe banner.
+    Entitlement,
+    /// `unauthorized:` — membership or warming contention. A real problem, but
+    /// telling this operator to buy a subscription would be a WRONG answer,
+    /// not merely an unhelpful one: they may already have one.
+    Unauthorized,
+    /// Anything else — a transport failure, a rate limit, an unrecognized
+    /// string. Rendered causally and neutrally: the seat saw a failure, it did
+    /// not learn that this mesh is unsubscribed.
+    Transient,
 }
 
 /// One peer row: presence + reason + the RAM-only 6.1 retentions

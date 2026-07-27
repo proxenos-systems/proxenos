@@ -18,6 +18,7 @@ use crate::daemon::DaemonState;
 use crate::types::{
     AppError, MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView, MeshPeerView,
     MeshRelayAuthorizedView, MeshRelayEffectiveView, MeshRelaysView, MeshStatusView,
+    RelayGateClass,
 };
 use proxenos_proto::ipc as proto;
 use proxenos_types::hex;
@@ -65,17 +66,89 @@ fn relays_view(r: Option<&proto::MeshRelaysProto>) -> MeshRelaysView {
         // empty PRESENT selection is the opt-out-of-every-relay
         // posture, never inferred from emptiness.
         selection: r.selection_present.then(|| r.selection.clone()),
-        effective: r
-            .effective
-            .iter()
-            .map(|e| MeshRelayEffectiveView {
-                name: e.name.clone(),
-                url: e.url.clone(),
-            })
-            .collect(),
+        effective: r.effective.iter().map(effective_view).collect(),
         bootstrap_active: r.bootstrap_active,
         staged_rebind: r.staged_rebind,
     }
+}
+
+/// Hard cap on the relay-authored `gate_reason` this view carries
+/// (hardening H8).
+///
+/// The daemon already bounds it once; this is the DISPLAY bound, and it is
+/// much tighter for a layout reason rather than a safety one: an unbounded
+/// reason reflows the Relays table and pushes the relay-selection editor —
+/// the app's one config-write surface — off the screen. The pinned CSP and
+/// Svelte's auto-escaping already stop script; what remains is text-level
+/// social engineering, which is why the raw string is secondary detail and
+/// never the headline.
+const GATE_DETAIL_MAX: usize = 200;
+
+/// One effective relay + its classified health (byzantion/10.5a).
+fn effective_view(e: &proto::MeshRelayEffectiveProto) -> MeshRelayEffectiveView {
+    let (gate_class, gate_label) = classify_gate(e.gated, &e.gate_reason);
+    MeshRelayEffectiveView {
+        name: e.name.clone(),
+        url: e.url.clone(),
+        gate_class,
+        gate_label: gate_label.map(str::to_string),
+        gate_detail: nullable(&truncate(&e.gate_reason)),
+        // Tier 0 is the wire's "no voucher / not managed" sentinel; the view
+        // folds it to None so the pane never re-interprets a zero.
+        tier: (e.tier != 0).then_some(e.tier),
+        tier_expiry: nullable(&e.tier_expiry),
+    }
+}
+
+/// Classify a relay's refusal into the closed enum + project-authored copy
+/// (contract resolution 3).
+///
+/// `gated` is the daemon's own reading of the `entitlement:` prefix and is
+/// authoritative for THAT class; the reason string is only consulted to tell
+/// an `unauthorized:` deny from an unrecognized failure. Anything the seat
+/// cannot classify is TRANSIENT — a rate-limit blip or a service outage must
+/// never render as "you are not subscribed", because the seat has no evidence
+/// for that claim and a paying customer would be the one reading it.
+fn classify_gate(gated: bool, reason: &str) -> (RelayGateClass, Option<&'static str>) {
+    if gated {
+        return (
+            RelayGateClass::Entitlement,
+            Some("This mesh has no active subscription for this relay."),
+        );
+    }
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return (RelayGateClass::None, None);
+    }
+    if reason.starts_with("unauthorized:") {
+        // Two known shapes behind the one prefix, and they mean different
+        // things to an operator — a stale snapshot is fixed by publishing a
+        // ceremony, contention by waiting.
+        let label = if reason.contains("warming") {
+            "The relay is at capacity for new meshes; retrying."
+        } else {
+            "This seat is not in the membership snapshot the relay holds."
+        };
+        return (RelayGateClass::Unauthorized, Some(label));
+    }
+    (
+        RelayGateClass::Transient,
+        Some("Could not reach this relay; the seat is retrying."),
+    )
+}
+
+/// Truncate at a char boundary — the reason is remote-authored and need not
+/// be ASCII, so a byte-index slice would panic.
+fn truncate(s: &str) -> String {
+    let s = s.trim();
+    if s.len() <= GATE_DETAIL_MAX {
+        return s.to_string();
+    }
+    let end = (0..=GATE_DETAIL_MAX)
+        .rev()
+        .find(|i| s.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!("{}…", &s[..end])
 }
 
 fn peer_view(p: &proto::MeshPeerProto) -> MeshPeerView {
@@ -257,6 +330,111 @@ mod tests {
         }));
         assert_eq!(r.authorized[0].region, None);
         assert_eq!(r.authorized[1].region.as_deref(), Some("eu-central"));
+    }
+
+    /// byzantion/10.5a, contract resolution 3: the deny-class matrix. Each
+    /// class surfaces in a DIFFERENT place in the pane, so misclassifying is
+    /// not a cosmetic slip — it either tells a paying operator to go buy a
+    /// subscription, or hides a real problem entirely.
+    #[test]
+    fn the_deny_class_matrix_separates_billing_from_everything_else() {
+        let relay = |gated: bool, reason: &str| {
+            effective_view(&proto::MeshRelayEffectiveProto {
+                name: "fsn1".into(),
+                url: "https://fsn1.relay.proxenos.systems".into(),
+                gated,
+                gate_reason: reason.into(),
+                ..Default::default()
+            })
+        };
+
+        // Healthy: nothing to render.
+        let ok = relay(false, "");
+        assert_eq!(ok.gate_class, RelayGateClass::None);
+        assert_eq!(ok.gate_label, None);
+        assert_eq!(ok.gate_detail, None);
+
+        // `entitlement:` ⇒ the ONE class that may suggest subscribing.
+        let gated = relay(true, "entitlement: voucher expired");
+        assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
+        assert!(gated.gate_label.is_some());
+        assert_eq!(
+            gated.gate_detail.as_deref(),
+            Some("entitlement: voucher expired")
+        );
+
+        // `unauthorized:` ⇒ NOT billing. A stale snapshot is fixed by
+        // publishing a ceremony; telling this operator to subscribe is a
+        // wrong answer, not just an unhelpful one.
+        let stale = relay(false, "unauthorized: endpoint not in mesh membership");
+        assert_eq!(stale.gate_class, RelayGateClass::Unauthorized);
+        assert!(
+            stale
+                .gate_label
+                .as_deref()
+                .is_some_and(|l| l.contains("membership snapshot"))
+        );
+        let warming = relay(false, "unauthorized: warming window at capacity");
+        assert_eq!(warming.gate_class, RelayGateClass::Unauthorized);
+        assert!(
+            warming
+                .gate_label
+                .as_deref()
+                .is_some_and(|l| l.contains("capacity"))
+        );
+
+        // Unrecognized ⇒ transient, and the copy is CAUSAL, never a claim
+        // about subscription state the seat has no evidence for.
+        let blip = relay(false, "connection refused (os error 61)");
+        assert_eq!(blip.gate_class, RelayGateClass::Transient);
+        let label = blip.gate_label.unwrap();
+        assert!(label.contains("retrying"));
+        assert!(
+            !label.to_lowercase().contains("subscri"),
+            "a transient failure must never read as an unsubscribed claim: {label}"
+        );
+
+        // `gated` is authoritative for its own class: a relay that sets it
+        // without the prefix is still a billing deny (the daemon classified
+        // it), and one that merely SAYS `entitlement:` without it is not.
+        assert_eq!(relay(true, "").gate_class, RelayGateClass::Entitlement);
+        assert_eq!(
+            relay(false, "entitlement: pay me").gate_class,
+            RelayGateClass::Transient,
+            "a relay cannot promote itself into the billing class by text alone"
+        );
+    }
+
+    /// Hardening H8: `gate_reason` is relay-authored. It is length-bounded
+    /// here so an unbounded reason cannot reflow the Relays table and push the
+    /// selection editor — the app's one config-write surface — off screen.
+    #[test]
+    fn a_relay_authored_reason_is_length_bounded_at_a_char_boundary() {
+        let long = effective_view(&proto::MeshRelayEffectiveProto {
+            gate_reason: "é".repeat(500),
+            ..Default::default()
+        });
+        let detail = long.gate_detail.unwrap();
+        // Bounded, with the ellipsis marking the truncation honestly.
+        assert!(detail.len() <= GATE_DETAIL_MAX + "…".len());
+        assert!(detail.ends_with('…'));
+        // The multi-byte content survives as valid UTF-8 — a byte-index slice
+        // here would have panicked rather than truncated.
+        assert!(detail.starts_with('é'));
+    }
+
+    #[test]
+    fn tier_zero_is_no_voucher() {
+        let none = effective_view(&proto::MeshRelayEffectiveProto::default());
+        assert_eq!(none.tier, None);
+        assert_eq!(none.tier_expiry, None);
+        let paid = effective_view(&proto::MeshRelayEffectiveProto {
+            tier: 1,
+            tier_expiry: "2026-08-01T00:00:00Z".into(),
+            ..Default::default()
+        });
+        assert_eq!(paid.tier, Some(1));
+        assert_eq!(paid.tier_expiry.as_deref(), Some("2026-08-01T00:00:00Z"));
     }
 
     #[test]

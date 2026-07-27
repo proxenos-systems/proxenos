@@ -39,6 +39,7 @@
     type FleetSelectionStatus,
     type LaunchAgentStatus,
     type MeshStatusView,
+    type RelayGateClass,
   } from "../ipc";
 
   /** The last-good frame; null = never loaded this session. */
@@ -88,6 +89,29 @@
   const effectiveNames = $derived.by(
     () => new Set((status?.relays.effective ?? []).map((e) => e.name)),
   );
+  /** ceremony name -> its effective row, so the authorized table can render
+   * byzantion/10.5a's entitlement health on the row the operator is already
+   * reading. Only effective relays have health: an authorized-but-unselected
+   * relay has no connection and nothing honest to report. */
+  const effectiveByName = $derived.by(
+    () => new Map((status?.relays.effective ?? []).map((e) => [e.name, e])),
+  );
+  /** The relays currently gated on ENTITLEMENT — the only class that may
+   * suggest subscribing (contract resolution 3). An `unauthorized:` deny is a
+   * real problem but not a billing one, and a transient failure is not even
+   * evidence of one. */
+  const gatedRelays = $derived.by(() =>
+    (status?.relays.effective ?? []).filter((e) => e.gate_class === "entitlement"),
+  );
+  /** Short Status-cell text per deny class. Deliberately terse — the
+   * explanatory sentence and the relay's own (untrusted) text live in the
+   * tooltip, so a long refusal can never wrap the cell and shift the table. */
+  function gateBadge(cls: RelayGateClass | undefined): string {
+    if (cls === "entitlement") return "not subscribed";
+    if (cls === "unauthorized") return "not admitted";
+    if (cls === "transient") return "unreachable";
+    return "";
+  }
   /** device_uuid -> user_id, from the installed set — the closest
    * thing to a display name before byzantion/6.4. */
   const userByUuid = $derived.by(
@@ -574,6 +598,24 @@
       ? "Relay ceiling installed but staged — it binds at the next daemon restart."
       : ""}
   </p>
+  <!-- The subscribe banner (byzantion/10.5a). Always-mounted reserved slot
+       (no-CLS), and reached ONLY by the entitlement class: an operator whose
+       real problem is a stale snapshot must not be told to go buy a
+       subscription, and one seeing a rate-limit blip must not be told they
+       are unsubscribed. Both of those render in the relay row instead. -->
+  <div class="subscribe-slot">
+    {#if gatedRelays.length > 0}
+      <p class="gated-banner">
+        <strong>Proxenos relays serve subscribed meshes.</strong>
+        Subscribe on your phone in Proxenos Root, use your own relay, or run
+        LAN-only — this mesh keeps working on every path except the
+        Proxenos-operated relays.
+        <span class="muted">
+          Affected: {gatedRelays.map((r) => r.name).join(", ")}
+        </span>
+      </p>
+    {/if}
+  </div>
   <!-- Reserved slot (no-CLS): restart honesty + the staged badge + the
        restart affordance (byzantion/6.3, ADR 0021 d3). -->
   <div class="staged-slot">
@@ -624,6 +666,30 @@
               {/if}
               {#if effectiveNames.has(r.name)}
                 <span class="badge effective" title="in the effective set — what this seat binds and self-publishes">effective</span>
+              {/if}
+              <!-- byzantion/10.5a. The tier badge names the credential this
+                   seat presents HERE, so a BYO relay shows none even on a
+                   paying mesh. `gate_label` is project-authored copy; the
+                   relay's own text is secondary detail in `title=` only —
+                   remote-authored, never the headline (hardening H8). -->
+              {#if effectiveByName.get(r.name)?.tier}
+                <span
+                  class="badge tier"
+                  title={effectiveByName.get(r.name)?.tier_expiry
+                    ? `subscription voucher valid until ${effectiveByName.get(r.name)?.tier_expiry}`
+                    : "subscription voucher presented to this relay"}
+                >subscribed</span>
+              {/if}
+              {#if effectiveByName.get(r.name)?.gate_class !== "none"}
+                {@const e = effectiveByName.get(r.name)}
+                <!-- Short, fixed-width-ish badge text so a long refusal can
+                     never wrap the Status cell and shift the rows below; the
+                     project-authored sentence and the relay's own text ride
+                     the tooltip. -->
+                <span
+                  class="badge {e?.gate_class}"
+                  title={[e?.gate_label, e?.gate_detail].filter(Boolean).join(" — ")}
+                >{gateBadge(e?.gate_class)}</span>
               {/if}
             </td>
           </tr>
@@ -1264,5 +1330,43 @@
   .badge.staged {
     background: rgba(237, 108, 2, 0.12);
     color: var(--warn);
+  }
+
+  /* byzantion/10.5a relay-health badges. `gated` is the billing class and
+     reads as an error; the other two are informational — an unauthorized
+     deny or a transport blip is not a payment problem and must not look
+     like one. */
+  .badge.tier {
+    background: rgba(46, 125, 50, 0.12);
+    color: var(--ok);
+  }
+
+  .badge.entitlement {
+    background: rgba(198, 40, 40, 0.1);
+    color: var(--err);
+  }
+
+  .badge.unauthorized,
+  .badge.transient {
+    background: rgba(237, 108, 2, 0.12);
+    color: var(--warn);
+  }
+
+  /* Reserved slot (no-CLS): the subscribe banner appears and disappears with
+     the entitlement gate, so the table below must not move when it does. */
+  .subscribe-slot {
+    min-height: 40px;
+    max-width: 860px;
+    margin: 0 0 6px;
+  }
+
+  .gated-banner {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(198, 40, 40, 0.08);
+    border: 1px solid rgba(198, 40, 40, 0.2);
+    font-size: 13px;
+    line-height: 1.45;
   }
 </style>

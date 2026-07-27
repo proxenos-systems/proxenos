@@ -33,6 +33,7 @@ import type { MeshMemberView } from "./bindings/MeshMemberView";
 import type { MeshRelaysView } from "./bindings/MeshRelaysView";
 import type { MeshRelayAuthorizedView } from "./bindings/MeshRelayAuthorizedView";
 import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
+import type { RelayGateClass } from "./bindings/RelayGateClass";
 import type { MeshPeerView } from "./bindings/MeshPeerView";
 import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
 import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
@@ -74,6 +75,7 @@ export type {
   MeshRelaysView,
   MeshRelayAuthorizedView,
   MeshRelayEffectiveView,
+  RelayGateClass,
   MeshPeerView,
   MeshCoordinatorView,
   MeshCoordinatorConnView,
