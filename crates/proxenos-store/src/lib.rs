@@ -389,3 +389,5 @@ mod tests {
         assert_eq!(bob_roles, vec![("operator".to_string(),)]);
     }
 }
+
+// measurement sample 5 (wide)
