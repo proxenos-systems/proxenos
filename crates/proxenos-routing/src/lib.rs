@@ -61,3 +61,5 @@ pub use types::{
 // Re-export the pool-registry types that appear in routing's public API so
 // downstream crates import them from one place.
 pub use proxenos_pools::{CapabilityClass, Modality, ModelFacts};
+
+// measurement sample 4 (mid)
