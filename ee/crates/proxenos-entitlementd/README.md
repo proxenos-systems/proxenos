@@ -201,13 +201,20 @@ its next refresh. Doing step 1 late rejects every seat immediately.
 
 # Runbook 3 — App Store Connect prerequisites
 
-> **STATUS: NOT YET EXECUTED.** As of byzantion/10.4 no Apple Developer Program
-> membership, app record, or agreement exists for this. The device leg — a real
-> sandbox purchase reaching an active row and a minted voucher, and a
-> cancellation stopping the mint — is **deferred to byzantion/10.5 as its hard
-> gate**. Everything the service does with Apple artifacts is proven
-> hermetically against an in-process Apple-shaped chain, which is *not* the
-> same as being proven against Apple.
+> **STATUS: IN PROGRESS (2026-07-27).** Steps 0–5 are being executed on an
+> existing personal Apple Developer membership (team `9ZFZ9363G2`): the
+> throwaway App ID `dustin.douglas.TestingPleaseIgnore` is registered (explicit,
+> In-App Purchase enabled by default) and the ASC app record `TestingPleaseIgnore`
+> exists. Steps 6–7 — the sandbox Server-Notifications URL and the
+> `test-notification` verify — are BLOCKED on a publicly-reachable HTTPS
+> deployment of this service, which does not exist yet.
+>
+> The device leg itself — a real sandbox purchase reaching an active row and a
+> minted voucher, and a cancellation stopping the mint — remains **byzantion/10.5b's
+> hard gate** and is NOT discharged by any of the above. Everything the service
+> does with Apple artifacts is still proven only hermetically, against an
+> in-process Apple-shaped chain, which is *not* the same as being proven against
+> Apple.
 
 Work the list in order; several steps gate the ones after them.
 
@@ -235,13 +242,34 @@ Two riders worth knowing:
 - **The real app will use an EXPLICIT App ID, not a wildcard.** Wildcard App IDs
   cannot carry In-App Purchase, push, App Groups, Associated Domains, or iCloud,
   and Root needs IAP plus keychain sharing.
-- **Keep the IAP product ids identical across the two app records.** Product ids
-  are unique per *account*, so the personal-team sandbox app and the later PBC
-  production app can both use `…relay.monthly` / `…relay.yearly`. Identical ids
-  keep recorded sandbox JWS fixtures representative, since entitlementd matches
-  `productId` exactly. If App Store Connect refuses at creation time, namespace
-  the sandbox ids — that costs fixture realism, not correctness. **Verify at
-  creation rather than assume.**
+- **The sandbox product ids are NAMESPACED, not identical to production.**
+  *(AS-BUILT, 2026-07-27 — this rider previously asked for identical ids.)* The
+  rehearsal registers `dustin.douglas.relay.monthly` / `.yearly`; production
+  keeps `systems.proxenos.relay.monthly` / `.yearly`.
+
+  The original reasoning stands as far as it goes — product ids are unique per
+  *account*, so a personal-team claim should not block the PBC team — but the
+  instruction it carried ("verify at creation rather than assume") turned out
+  to be unsatisfiable: App Store Connect's own tooltip says only *"after you
+  use a Product ID for one product, it can't be used again, even if the product
+  is deleted"*, and states no scope. Cross-account behaviour cannot be observed
+  until the second account exists, which is after the claim would already be
+  permanent. When the check is impossible, take the conservative branch.
+
+  So the same rule the throwaway bundle id follows applies here: **stake
+  nothing in the `systems.proxenos.` namespace from the personal team.** The
+  cost is the one the rider already priced — fixture realism, not correctness.
+  entitlementd takes product ids as CONFIG (`--app-store-product-id`), so the
+  recorded fixtures and the test policy carry the sandbox ids and agree with
+  each other, while production passes the real ones; nothing about the H6 chain
+  predicate, which is what those fixtures exist to prove, depends on the
+  string.
+
+  The consequence to remember at rehearsal time: product ids live in THREE
+  places that must agree (`Subscription.swift`'s `productIDs`,
+  `Proxenos.storekit`, and entitlementd's `--app-store-product-id`), so the
+  first two need the same **local, uncommitted** treatment as the bundle id
+  below. The committed sources keep production.
 
 The bundle-id switch is a **local, uncommitted** `PRODUCT_BUNDLE_IDENTIFIER`
 change in the Xcode project; the committed `pbxproj` keeps production. Because

@@ -34,7 +34,7 @@
           },
           "localizations" : [
             {
-              "description" : "Relay transit for the mesh this phone roots, billed monthly.",
+              "description" : "Relay transit for the rooted mesh, billed monthly.",
               "displayName" : "Relay — monthly",
               "locale" : "en_US"
             }
@@ -61,7 +61,7 @@
           },
           "localizations" : [
             {
-              "description" : "Relay transit for the mesh this phone roots, billed yearly.",
+              "description" : "Relay transit for the rooted mesh, billed yearly.",
               "displayName" : "Relay — yearly",
               "locale" : "en_US"
             }
