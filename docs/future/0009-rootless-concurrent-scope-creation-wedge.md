@@ -381,6 +381,36 @@ trustworthy for CI.
 **Do not file the upstream systemd report.** It is framed around mechanism B as
 the cause, which incident 2 contradicts.
 
+## Trial log (append one row per arm; a clean arm is NOT evidence)
+
+Wedges are intermittent on a ~7-10 h scale and a clean 9.9 h boot predates all of
+this, so no single surviving arm concludes anything. Record actual observed
+values, not requested ones.
+
+| arm | SMT | probe | outcome |
+|---|---|---|---|
+| boot -3 (04:14-08:39) | on | rev 1 (**inert** - see below) | **WEDGED** at 08:39:46, 4 h 25 m. Idle. The `xe` vblank trace |
+| boot -2 (08:50-15:45) | on | rev 1 (inert) | **WEDGED** at 15:45:56, 6 h 55 m |
+| boot 0 (18:10-) | **off** (`nosmt` karg) | rev 2 | **CLEAN 12 h 01 m**, then SMT flipped on in place |
+| boot 0 cont. (06:28-) | **on** (runtime) | rev 2 | running |
+
+**The 12 h clean arm is confounded three ways** and cannot attribute: SMT off AND
+`systemd-nsresourced` masked AND a probe that keeps the GPU awake. It is the
+longest clean run on record and the first under a stressor that verifiably works
+(200 bursts, 202 inferences, GPU confirmed at `gt-c0` 2233 MHz, 0 vblank
+timeouts) - but the busy-GPU probe may itself suppress the fault, since both
+actual incidents happened with the GPU idle in `gt-c6` at `freq=0`.
+
+**A harness defect worth repeating for the next reader.** A per-boot SMT
+alternation unit was written that toggled `/sys/devices/system/cpu/smt/control`,
+without checking that SMT was pinned structurally by a `mitigations=auto,nosmt`
+karg. It could not have worked, and had it appeared to run it would have labelled
+an arm "SMT on" that was not. It has been removed. SMT is controlled at the karg
+layer; a runtime write is possible only because the control file reads `off`
+rather than `forceoff`, and it does NOT survive a reboot - so after any
+auto-reboot the arm silently reverts to SMT off. The probe's per-minute `smt=`
+field is the authority on which arm actually ran.
+
 ## Follow-up (optional, pre-release)
 
 - **(B, do first if the runner is adopted)** codify the `systemd-nsresourced`
