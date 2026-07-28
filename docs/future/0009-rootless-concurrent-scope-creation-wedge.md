@@ -4,17 +4,17 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Blocking:** **Blocks adopting the self-hosted Linux CI runner — root cause
-> UNRESOLVED.** `frigg` livelocked twice (2026-07-27), the second time with the
-> `systemd-nsresourced` mask applied AND at idle, so that mask is not the fix.
-> Not blocking any release; `vars.LINUX_RUNNER` is unset, so CI runs hosted
+> UNRESOLVED.** `frigg` livelocked three times (2026-07-27), the second and third
+> with the `systemd-nsresourced` mask applied AND at idle, so that mask is not the
+> fix. Not blocking any release; `vars.LINUX_RUNNER` is unset, so CI runs hosted
 > **Note:** Two mechanisms are documented here and a third thing is going on.
 > (A) concurrent transient-scope creation over the session bus — mitigated by
 > test serialization. (B) `systemd-nsresourced`'s BPF-LSM hooks on systemd >=
 > 256 — masked, which removed those tasks from the stuck list but did NOT stop
-> the host locking up. (C) an unexplained whole-host livelock, twice, with
+> the host locking up. (C) an unexplained whole-host livelock, three times, with
 > disjoint stuck tasks; leading hypothesis is the `xe` (Arc B50) console-repaint
-> path, on direct evidence — see "Second incident". The Zen 1 / SMT erratum is
-> the weaker alternative. Production is unaffected
+> path, on direct evidence — see "Second incident" and the trial log's reading of
+> the third. The Zen 1 / SMT erratum is the weaker alternative. Production is unaffected
 > by A and B (`proxd` creates sandboxes on demand, not in bursts). **Three earlier
 > claims in this note are RETRACTED and marked inline: the "tests self-skip on
 > unprivileged runners" scoping, the reasoning that excluded hardware, and the
@@ -387,19 +387,51 @@ Wedges are intermittent on a ~7-10 h scale and a clean 9.9 h boot predates all o
 this, so no single surviving arm concludes anything. Record actual observed
 values, not requested ones.
 
-| arm | SMT | probe | outcome |
-|---|---|---|---|
-| boot -3 (04:14-08:39) | on | rev 1 (**inert** - see below) | **WEDGED** at 08:39:46, 4 h 25 m. Idle. The `xe` vblank trace |
-| boot -2 (08:50-15:45) | on | rev 1 (inert) | **WEDGED** at 15:45:56, 6 h 55 m |
-| boot 0 (18:10-) | **off** (`nosmt` karg) | rev 2 | **CLEAN 12 h 01 m**, then SMT flipped on in place |
-| boot 0 cont. (06:28-) | **on** (runtime) | rev 2 | running |
+Boots are dated, not numbered relative to now - the `-N` indices shift under
+every reboot and this table outlives them.
 
-**The 12 h clean arm is confounded three ways** and cannot attribute: SMT off AND
-`systemd-nsresourced` masked AND a probe that keeps the GPU awake. It is the
-longest clean run on record and the first under a stressor that verifiably works
-(200 bursts, 202 inferences, GPU confirmed at `gt-c0` 2233 MHz, 0 vblank
-timeouts) - but the busy-GPU probe may itself suppress the fault, since both
-actual incidents happened with the GPU idle in `gt-c6` at `freq=0`.
+| arm (UTC) | SMT | probe | outcome |
+|---|---|---|---|
+| 07-27 04:14-08:39 | on | **none** | **WEDGED** at 08:39:46, 4 h 25 m. Idle. The `xe` vblank trace |
+| 07-27 08:50-15:45 | on | rev 1 to 09:21, then **rev 2** | **WEDGED** at ~15:45:55, 6 h 55 m. Idle |
+| 07-27 18:10 - 07-28 06:28 | **off** (`nosmt` karg) | rev 2 | **CLEAN 12 h 16 m**, then SMT flipped on in place |
+| 07-28 06:28-08:05 | **on** (runtime) | rev 2 | CLEAN 1 h 37 m, ended deliberately (capture-path test, below) |
+| 07-28 08:14- | **on** (runtime, re-flipped 08:18) | rev 2 | running |
+
+> **The probe column was wrong in both wedge rows when this table was first
+> written, and the correction changes what the clean arm means.** The probe log's
+> first line is `2026-07-27T09:06:18Z`, which falls inside the *second* wedged
+> boot - so the boot that produced the `xe` vblank trace ran **no probe at all**.
+> And the second wedged boot ran **rev 2** from 09:21:22 onward, not rev 1: its
+> kernel log carries real `LOCKUP-PROBE burst` lines with the GPU at `gt-c0`
+> 2233-2250 MHz.
+
+**So the 12 h 16 m clean arm is confounded by one variable, not three.** The
+"a probe that keeps the GPU awake may itself suppress the fault" hedge is
+**falsified**: rev 2 ran for 6 h 24 m of the second wedged boot and the host
+wedged anyway. `systemd-nsresourced` was masked across both that boot and the
+clean one, so it does not separate them either. What is left is SMT - still
+n=1, still not evidence, but no longer three-way ambiguous.
+
+### The second wedge's discriminator, read
+
+Rev 2 records GT state precisely so a wedge says which half fired, and that
+reading was never taken. The probe's last written line is:
+
+```
+2026-07-27T15:45:54Z i=343 load=0.24 0.15 0.16 smt=on gt=gt-c6 freq=0 pm=active
+```
+
+The loop writes its `<3>` kmsg **before** the log line, and `i=343`'s kmsg is the
+first thing missing from the journal - `i=342`'s is present, and unrelated mesh
+lines keep landing until 15:45:56. There is no shutdown sequence, so this was a
+wedge and not a reboot. The last thing that happened before the journal died was
+a console repaint issued against a GPU in `gt-c6` at `freq=0`.
+
+By the probe's own reading key that is the **sleeping-GPU** arm, not compute
+contention - and it agrees with the vblank incident, which was also idle. Both
+captured wedges now point the same way: a repaint waking a deeply-idle Arc, not
+a repaint contending with Vulkan compute.
 
 **A harness defect worth repeating for the next reader.** A per-boot SMT
 alternation unit was written that toggled `/sys/devices/system/cpu/smt/control`,
@@ -410,6 +442,64 @@ layer; a runtime write is possible only because the control file reads `off`
 rather than `forceoff`, and it does NOT survive a reboot - so after any
 auto-reboot the arm silently reverts to SMT off. The probe's per-minute `smt=`
 field is the authority on which arm actually ran.
+
+### Capture paths, tested by deliberate crash - both failed
+
+Three incidents have produced one trace between them, because recovery is a
+reset and a reset writes nothing. Two crash-surviving capture paths were tried
+on 2026-07-28. **Both were verified by deliberately panicking the box
+(`echo c > /proc/sysrq-trigger`) rather than by reading their status output**,
+and both failed - which is the whole reason to test them, since "registered",
+"operational" and "loaded" all reported success beforehand.
+
+**`efi_pstore` - non-functional, do not rely on it.** Everything reads correct:
+`pstore: Registered efi_pstore as persistent store backend`, `/sys/fs/pstore`
+mounted, `efivarfs` rw with 145 variables, `pstore_disable=N` (the
+`efi_pstore.pstore_disable=0` karg is already set), `record_size=1024`. A
+verified panic at 08:06:42 wrote **nothing**; `/sys/fs/pstore` was empty on the
+next boot.
+
+**`kdump` - armed, correctly configured, capture kernel still fails.**
+`kexec-tools` 2.0.32 and `kdump.service` ship on the image; only the reservation
+was missing, so `crashkernel=512M` was appended (`kdumpctl estimate` recommends
+272M, so it is not undersized) and the unit enabled. It arms cleanly
+(`kexec: loaded kdump kernel`, `kexec_crash_loaded=1`), and it resolves the
+awkward ostree layout **correctly** - the capture initramfs carries
+`xfs /dev/disk/by-uuid/<root>` plus
+`path /ostree/deploy/fedora-coreos/var/crash`, which is right for a composefs
+`/` with `/var` on `/dev/sda4`. A verified panic at 08:13:30 still produced no
+vmcore. The box returned in **36 s**, against **58 s** for the first crash: the
+first waited out `kernel.panic=30` before resetting, the second did not, so
+`crash_kexec()` did fire and the capture kernel booted and then died on its own
+`panic=10`.
+
+Two things follow, both cheap:
+
+- The capture initramfs loads **`xe`** (4.8 MB, second-largest module after
+  `xfs`) - the capture kernel initialises the exact driver under suspicion, on a
+  GPU whose state the panic just left arbitrary. `modprobe.blacklist=xe` has been
+  appended to `KDUMP_COMMANDLINE_APPEND` in `/etc/sysconfig/kdump` and the
+  initramfs rebuilt. **This is UNVERIFIED** - it costs a reboot to prove, and the
+  arm running at the time was not worth spending. Treat kdump as broken until a
+  vmcore actually lands in `/var/crash`.
+- `kdump-capture.service` logs `StandardError=journal+console`, so the capture
+  kernel's failure is **printed on the physical screen**. One deliberate crash
+  watched at the monitor settles this in a single shot, with no instrumentation
+  at all.
+
+`/etc/sysctl.d/99-lockup-capture.conf` now sets `softlockup_panic=1`,
+`hardlockup_panic=1`, `panic_on_oops=1`, `panic=30`. That is capture-only - it
+does not touch the stimulus - and it is what makes a livelock reach kdump at all
+rather than spinning until the hardware watchdog resets it. It also shortens
+unattended recovery from 60 s to 30 s. Delete the file to revert.
+
+**This unblocks the step the note records as blocked.** The fbcon unbind
+(`echo 0 > /sys/class/vtconsole/vtcon1/bind`) was gated on a wired netconsole
+listener because unbinding removes the only capture path that has ever worked.
+A working kdump replaces that prerequisite outright - its dump runs in panic
+context straight from the kernel ring buffer and never touches the console. So
+the ordering is now: fix kdump, prove it with a deliberate crash, *then* unbind
+fbcon - and no listener box is needed.
 
 ## Follow-up (optional, pre-release)
 
