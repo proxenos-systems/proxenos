@@ -230,27 +230,35 @@ pub enum ApiFlavor {
 }
 
 /// Whether a backend of `kind` can serve `flavor` — the [`FilterStage::Flavor`]
-/// rule. oMLX, LM Studio, and vLLM speak both shapes natively (vLLM ships a
-/// native Anthropic `/v1/messages` on the default server since v0.11.1 —
+/// rule. oMLX, LM Studio, vLLM, and llama.cpp speak both shapes natively (vLLM
+/// ships a native Anthropic `/v1/messages` on the default server since v0.11.1 —
 /// superseding the older expectation that it would extend only the
-/// OpenAI-compatible arm); the hosted families each speak their own. New
-/// backend kinds are admitted **conservatively**: a kind not named here serves
-/// no flavor (it is filtered out until added deliberately — e.g. a future
-/// Lemonade backend).
+/// OpenAI-compatible arm; llama.cpp's server serves `/v1/messages` too, verified
+/// live on the b6xxx series — non-streaming, the full streaming SSE event set,
+/// and `tool_use` blocks with `stop_reason: "tool_use"`). The hosted families
+/// each speak their own. New backend kinds are admitted **conservatively**: a
+/// kind not named here serves no flavor (it is filtered out until added
+/// deliberately — e.g. a future Lemonade backend).
 ///
 /// NOTE: the kind membership is a `matches!` allow-list, NOT a compile-checked
 /// exhaustive match — adding a `BackendKind` variant does **not** error here, so
 /// forgetting to admit a new dual-flavor local engine is a *silent* bug (it would
-/// be unroutable). `flavor_admits_lm_studio_on_both_flavors` and
-/// `flavor_admits_vllm_on_both_flavors` guard exactly this.
+/// be unroutable). `flavor_admits_lm_studio_on_both_flavors`,
+/// `flavor_admits_vllm_on_both_flavors`, and
+/// `flavor_admits_llama_cpp_on_both_flavors` guard exactly this.
 pub fn flavor_admits_kind(flavor: ApiFlavor, kind: BackendKind) -> bool {
     use BackendKind as K;
     match flavor {
-        ApiFlavor::Anthropic => matches!(kind, K::Mlx | K::LmStudio | K::Vllm | K::Anthropic),
+        ApiFlavor::Anthropic => {
+            matches!(
+                kind,
+                K::Mlx | K::LmStudio | K::Vllm | K::LlamaCpp | K::Anthropic
+            )
+        }
         ApiFlavor::OpenAiCompatible => {
             matches!(
                 kind,
-                K::Mlx | K::LmStudio | K::Vllm | K::OpenAiCompatible | K::OpenAi
+                K::Mlx | K::LmStudio | K::Vllm | K::LlamaCpp | K::OpenAiCompatible | K::OpenAi
             )
         }
     }

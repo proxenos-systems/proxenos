@@ -21,6 +21,7 @@
 #![deny(missing_docs)]
 
 pub mod anthropic;
+pub mod llamacpp;
 pub mod lmstudio;
 pub mod mlx;
 pub mod openai_compatible;
@@ -28,6 +29,7 @@ pub mod reconcile;
 pub mod vllm;
 
 pub use anthropic::AnthropicAdapter;
+pub use llamacpp::LlamaCppAdapter;
 pub use lmstudio::LmStudioAdapter;
 pub use mlx::MlxAdapter;
 pub use openai_compatible::OpenAiCompatibleAdapter;

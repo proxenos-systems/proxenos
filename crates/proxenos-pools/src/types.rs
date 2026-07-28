@@ -97,6 +97,12 @@ pub enum BackendKind {
     /// (`/v1/chat/completions`) and the native Anthropic (`/v1/messages`) wire
     /// flavors, like oMLX. Probed via its native `/api/v1/models` REST API.
     LmStudio,
+    /// The `llama.cpp` server — a cross-platform local engine that, like LM
+    /// Studio and oMLX, serves BOTH the OpenAI (`/v1/chat/completions`) and the
+    /// native Anthropic (`/v1/messages`) wire flavors, so Claude Code reaches it
+    /// with no translation. Probed via `GET /v1/models`, whose `data[].meta`
+    /// block carries real context/params/size/quantization facts.
+    LlamaCpp,
     /// A generic hosted OpenAI-compatible API (Cerebras, Groq, Together,
     /// OpenRouter, …), distinguished from its peers by `endpoint_url`.
     OpenAiCompatible,
@@ -119,7 +125,8 @@ impl BackendKind {
             BackendKind::Mlx
             | BackendKind::Lemonade
             | BackendKind::Vllm
-            | BackendKind::LmStudio => true,
+            | BackendKind::LmStudio
+            | BackendKind::LlamaCpp => true,
             BackendKind::OpenAiCompatible
             | BackendKind::Anthropic
             | BackendKind::OpenAi
@@ -659,6 +666,7 @@ pub fn backend_kind_str(k: BackendKind) -> &'static str {
         BackendKind::Lemonade => "lemonade",
         BackendKind::Vllm => "vllm",
         BackendKind::LmStudio => "lm_studio",
+        BackendKind::LlamaCpp => "llama_cpp",
         BackendKind::OpenAiCompatible => "openai_compatible",
         BackendKind::Anthropic => "anthropic",
         BackendKind::OpenAi => "openai",
