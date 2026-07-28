@@ -390,13 +390,18 @@ values, not requested ones.
 Boots are dated, not numbered relative to now - the `-N` indices shift under
 every reboot and this table outlives them.
 
+Durations are boot-to-end, rounded to the minute; where probe coverage started
+later than the boot, the covered span is given separately.
+
 | arm (UTC) | SMT | probe | outcome |
 |---|---|---|---|
-| 07-27 04:14-08:39 | on | **none** | **WEDGED** at 08:39:46, 4 h 25 m. Idle. The `xe` vblank trace |
-| 07-27 08:50-15:45 | on | rev 1 to 09:21, then **rev 2** | **WEDGED** at ~15:45:55, 6 h 55 m. Idle |
-| 07-27 18:10 - 07-28 06:28 | **off** (`nosmt` karg) | rev 2 | **CLEAN 12 h 16 m**, then SMT flipped on in place |
-| 07-28 06:28-08:05 | **on** (runtime) | rev 2 | CLEAN 1 h 37 m, ended deliberately (capture-path test, below) |
-| 07-28 08:14- | **on** (runtime, re-flipped 08:18) | rev 2 | running |
+| 07-27 04:14-08:39 | on | **none** | **WEDGED** at 08:39:46, 4 h 26 m. Idle. First anomaly: the `xe` vblank timeout on crtc 0 |
+| 07-27 08:50-15:45 | on | rev 1 to 09:21, then **rev 2** | **WEDGED** at ~15:45:55, 6 h 55 m. Idle. Nothing reached disk |
+| 07-27 18:10 - 07-28 06:29 | **off** (`nosmt` karg) | rev 2 (from 18:13) | **CLEAN 12 h 19 m** (12 h 16 m probe-covered), then SMT flipped on in place |
+| 07-28 06:29-08:06 | **on** (runtime) | rev 2 | CLEAN 1 h 37 m, ended deliberately (capture-path test, below) |
+| 07-28 08:14-09:39 | **on** (runtime, re-flipped 08:19) | rev 2 | CLEAN 1 h 25 m, ended by an operator reset |
+| 07-28 10:44-19:09 | **on** (runtime, re-flipped 10:51) | rev 2 | **CLEAN 8 h 25 m** (8 h 18 m SMT-on), ended deliberately to start the C-state arm |
+| 07-28 19:16- | on (**native**, no karg) | rev 2 | running - the first `processor.max_cstate=1` arm (below) |
 
 > **The probe column was wrong in both wedge rows when this table was first
 > written, and the correction changes what the clean arm means.** The probe log's
@@ -406,7 +411,7 @@ every reboot and this table outlives them.
 > kernel log carries real `LOCKUP-PROBE burst` lines with the GPU at `gt-c0`
 > 2233-2250 MHz.
 
-**So the 12 h 16 m clean arm is confounded by one variable, not three.** The
+**So the 12 h 19 m clean arm is confounded by one variable, not three.** The
 "a probe that keeps the GPU awake may itself suppress the fault" hedge is
 **falsified**: rev 2 ran for 6 h 24 m of the second wedged boot and the host
 wedged anyway. `systemd-nsresourced` was masked across both that boot and the
@@ -500,6 +505,62 @@ A working kdump replaces that prerequisite outright - its dump runs in panic
 context straight from the kernel ring buffer and never touches the console. So
 the ordering is now: fix kdump, prove it with a deliberate crash, *then* unbind
 fbcon - and no listener box is needed.
+
+### SMT is weakening, and the Zen 1 line was probed with the wrong knob
+
+SMT-on arms have now run 8 h 25 m, 1 h 37 m and 1 h 25 m clean, against wedges at
+4 h 26 m and 6 h 55 m. The longest single SMT-on arm outlives both wedges.
+
+One caveat was over-stated here and is withdrawn: the runtime-flip arms ran under
+`mitigations=auto,nosmt` with SMT re-enabled after boot, which looked like it
+might not be comparable to the wedged boots' native SMT. It is - the observable
+mitigation state is identical either way (`spectre_v2: … STIBP: disabled`,
+`retbleed: … SMT vulnerable`, the same VMSCAPE warning); only the
+`SMT mitigations: on` vs `auto` line differs. So those arms count.
+
+The Zen 1 alternative, meanwhile, has never actually been tested. The kernel
+names one Zen 1 defect at boot:
+
+```
+AMD Zen1 DIV0 bug detected. Disable SMT for full protection.
+```
+
+That is a speculative data-leak bug, and SMT *is* its mitigation - but it does not
+hang hosts. The Ryzen 1000 defect matching this symptom is the idle/low-load
+freeze, whose documented mitigations are the BIOS *Power Supply Idle Control →
+Typical Current Idle* setting or removing the deep C-state. **SMT is not its
+mitigation**, so every SMT arm so far has been turning a knob that does not touch
+it. The two hypotheses were conflated under one "Zen 1 / SMT" heading.
+
+The host is deep-idle nearly all the time: over the 8 h arm, `cpu0` C2 residency
+was 28,670 s of 29,280 s uptime (**98 %**), entered 1.19 M times, while the probe's
+duty cycle is only ~12 %. Both captured wedges were idle.
+
+### The C-state arm (running)
+
+Baseline restored to the configuration that actually wedged - `mitigations=auto`,
+SMT native from boot, the `nosmt` karg removed - plus exactly one new variable:
+`processor.max_cstate=1`. **Verified on the way up rather than assumed**:
+`/sys/devices/system/cpu/cpu0/cpuidle/` now lists only POLL and C1, C2 is gone,
+and C1 residency is ~94 %, so the box still idles, just shallowly. Tctl 36.4 °C,
+so the lost C-state costs nothing thermally.
+
+Two host facts worth recording, both methodology-relevant:
+
+- **This board exposes no AMD CBS menu**, so *Power Supply Idle Control* cannot be
+  set at all (the only power item is `ErP Ready`, which is S5 standby compliance,
+  not runtime C-states). The kernel karg is the only lever for this hypothesis
+  here, and a clean result therefore implicates deep C-states without isolating
+  the power-delivery mechanism the erratum is usually attributed to.
+- **`rpm-ostreed-automatic.timer` had a different image digest staged** (7 packages
+  upgraded, same kernel). It would have applied silently on any wedge-triggered
+  auto-reboot, changing the OS mid-experiment with nothing in the trial log to
+  show for it. Dropped with `rpm-ostree cleanup -p` and the timer disabled for the
+  duration.
+
+Reading it: wedges landed at 4 h 26 m and 6 h 55 m and the clean SMT-on record is
+8 h 25 m, so this arm has to clear roughly **10 h to be interesting and 24 h to be
+worth acting on**. Anything shorter is inside noise already observed.
 
 ## Follow-up (optional, pre-release)
 
