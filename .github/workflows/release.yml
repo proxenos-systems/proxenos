@@ -118,6 +118,17 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
+          # base image on a non-Linux target, so this macOS job never invokes
+          # assets/base-image/build.sh and the level has nothing to act on.
+          # It is pinned anyway so the release path does not silently start
+          # shipping the fast-default (level 12, +13.5 MB) artifact if that
+          # short-circuit ever changes — a shipped-artifact size regression is
+          # exactly the kind of thing that would go unnoticed.
+          # NOTE: this does NOT govern the AVF guest image
+          # (assets/macos-guest/build.sh has its own zstd invocation, built in
+          # the separate `guest-image` job).
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # Parity with the AppImage job + fail-safe: pin the dev-only Critic
           # pane off so an ambient VITE_PROXENOS_CRITIC=1 (e.g. a dogfood shell)
           # can't leak it into a signed, notarized DMG. (The macOS build script,
@@ -200,6 +211,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # Max-compression base image for SHIPPED artifacts only. build.sh
+          # defaults to level 12 (~7s) because that cost is paid on every cold
+          # dev + CI build; 22 costs ~4 min more but is paid once per release
+          # and keeps user-facing downloads at their current size — the tar is
+          # include_bytes!'d into proxd, so it rides in this AppImage and in
+          # every signed updater package built from it.
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # Ship WITHOUT the dev-only Critic pane: the build script defaults
           # VITE_PROXENOS_CRITIC to 1 (dogfooding), so a real release must pin it
           # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).

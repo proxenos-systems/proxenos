@@ -14,7 +14,9 @@
 #   2. Build the OCI image via podman (or docker).
 #   3. Export the rootfs as an uncompressed tar.
 #   4. Re-tar deterministically (sorted, fixed mtime/owner, no atime).
-#   5. zstd --ultra -22 --long=27 for stable, small output.
+#   5. zstd for stable, small output. Level defaults to 12 (fast; what dev and
+#      cold CI pay) and is raised to 22 for releases via
+#      PROXENOS_BASE_IMAGE_ZSTD_LEVEL — see step 5 for the measurements.
 #
 # Reproducibility:
 #   - The base image is pinned by sha256 in Containerfile.
@@ -25,12 +27,21 @@
 #   - SOURCE_DATE_EPOCH=1 fixes timestamps in the re-tar step.
 #   - --sort=name + --owner=0 + --group=0 + --numeric-owner + the
 #     PAX header tweak strip every host-specific bit from tar headers.
-#   - zstd is deterministic given identical input.
+#   - zstd is deterministic given identical input AND identical settings —
+#     which is why the worker count is pinned (-T4, never -T0) and the level
+#     is an explicit input rather than a host-dependent default.
 #
 # Two rebuilds on the SAME machine produce byte-identical output. Two
 # rebuilds on DIFFERENT machines additionally require the same rustc,
-# musl-target, tar and zstd versions plus the same pinned Debian digest.
+# musl-target, tar and zstd versions plus the same pinned Debian digest —
+# and now the same PROXENOS_BASE_IMAGE_ZSTD_LEVEL.
 # Drift in the daemon's embedded hash means one of those inputs changed.
+#
+# NOTE: nothing pins the artifact's HASH VALUE. `base_image.rs` computes the
+# SHA-256 at runtime and uses it purely as a re-unpack sentinel, so changing
+# the level changes the bytes, the sentinel fires once, and the guest tree is
+# re-unpacked. Reproducibility here means "same inputs -> same bytes", not
+# "these particular bytes forever".
 
 set -euo pipefail
 
@@ -183,9 +194,38 @@ tar --sort=name \
     -cf "$OUT_DIR/rootfs.tar" \
     -C "$ROOTFS_STAGE" .
 
-# 5. Compress with zstd's max-compression long mode.
-echo "build-base-image: zstd --ultra -22 --long=27" >&2
-zstd --ultra -22 --long=27 -q -f \
+# 5. Compress. The LEVEL is tunable; the window and thread count are not.
+#
+# Measured on the real 394 MiB rootfs (zstd 1.5.7, Ryzen 1700):
+#
+#   -12 --long=27 -T4        7s   108.0 MB   <- default (what dev + cold CI pay)
+#   -12 --long=27           11s   108.0 MB
+#   -12                     11s   115.0 MB
+#   -19 --long=27          105s    95.7 MB
+#   --ultra -22 --long=27  ~260s   94.5 MB   <- release (paid once per release)
+#
+# Two of those numbers decide the shape here. `--long=27` is FREE at level 12
+# (identical time, 6.9 MB smaller), so it is fixed rather than tunable. And
+# `--ultra -22` buys only 1.2% over `-19 --long=27` for ~2.5x the time, so it
+# is not worth paying on every cold build — but it IS worth paying per release,
+# because this artifact is embedded into `proxd` via `include_bytes!` and so
+# lands in every DMG, AppImage, and signed updater download.
+#
+# `-T4` is a FIXED worker count, deliberately never `-T0`. zstd's multithreaded
+# output depends on the number of workers, so `-T0` (auto = nproc) would make
+# the artifact depend on the build machine's core count — breaking the
+# cross-machine reproducibility this script promises above, and silently
+# shifting the moment a host's SMT setting changes. A pinned count keeps
+# "same inputs -> same bytes" true.
+ZSTD_LEVEL="${PROXENOS_BASE_IMAGE_ZSTD_LEVEL:-12}"
+ZSTD_THREADS=4
+zstd_args=("-${ZSTD_LEVEL}" --long=27 "-T${ZSTD_THREADS}" -q -f)
+# zstd requires --ultra to accept levels above 19.
+if [ "$ZSTD_LEVEL" -gt 19 ]; then
+    zstd_args=(--ultra "${zstd_args[@]}")
+fi
+echo "build-base-image: zstd ${zstd_args[*]}" >&2
+zstd "${zstd_args[@]}" \
      "$OUT_DIR/rootfs.tar" \
      -o "$OUT_DIR/proxenos-base-image.tar.zst"
 
