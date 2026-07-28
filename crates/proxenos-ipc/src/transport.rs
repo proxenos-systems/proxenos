@@ -482,7 +482,22 @@ impl IrohTransport {
                 (
                     s.url().clone(),
                     s.is_connected(),
-                    s.last_error().map(ToString::to_string),
+                    // ALTERNATE formatting is load-bearing, not cosmetic: an
+                    // `AnyError`'s plain `Display` renders only the FIRST
+                    // non-transparent frame, and iroh's outermost frame is the
+                    // generic "Failed to connect to relay server". The relay's
+                    // typed `entitlement:` / `unauthorized:` reason sits three
+                    // frames down, so `{}` silently discards exactly the text
+                    // the seat classifies on — shipped that way until the
+                    // byzantion/10.5a twin captured it live.
+                    //
+                    // The guard is CROSS-CRATE by necessity: reconstructing a
+                    // layered `AnyError` needs `n0-error`, which is only a
+                    // transitive dependency here. Reverting this to
+                    // `ToString::to_string` compiles clean and fails
+                    // `proxenos-agora`'s `local_twin::no_voucher_denied_at_connect`
+                    // and `local_twin::typed_reason_prefix_stable`.
+                    s.last_error().map(|e| format!("{e:#}")),
                 )
             })
             .collect()

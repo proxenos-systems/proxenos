@@ -29,6 +29,11 @@ use proxenos_mesh::coord::{
 use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot, VerifierPolicy};
 use tokio_util::sync::CancellationToken;
 
+/// The byzantion/10.5a local twin — a REAL entitlement-gated relay. Rides this
+/// binary rather than its own (the consolidation direction above) and reuses
+/// the helpers below.
+mod local_twin;
+
 const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
