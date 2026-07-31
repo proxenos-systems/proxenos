@@ -336,6 +336,15 @@ mod tests {
     /// class surfaces in a DIFFERENT place in the pane, so misclassifying is
     /// not a cosmetic slip — it either tells a paying operator to go buy a
     /// subscription, or hides a real problem entirely.
+    ///
+    /// LINK 3 of the three-link wire→pane chain: link 1 is `proxenos-agora`'s
+    /// `local_twin::typed_reason_prefix_stable` (a REAL gated relay's typed
+    /// refusal survives the wire to the seat, live), link 2 is
+    /// `proxenos-mesh`'s
+    /// `relay_health_reaches_the_wire_and_an_old_writer_decodes_as_unknown`
+    /// (that refusal ⇒ tag-98's `gated`/`gate_reason`). This test takes the
+    /// wire fields to the pane's classes. The three share the frozen deny
+    /// grammar — keep the citations in sync.
     #[test]
     fn the_deny_class_matrix_separates_billing_from_everything_else() {
         let relay = |gated: bool, reason: &str| {

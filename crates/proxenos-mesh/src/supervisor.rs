@@ -7237,6 +7237,17 @@ mod tests {
     /// byzantion/10.5a: the four-field tail-append reaches the wire from the
     /// RAM-only fold, and an OLD WRITER decodes as "no health known".
     ///
+    /// LINK 2 of the three-link wire→pane chain. The injected reason here is
+    /// live-captured by link 1 — `proxenos-agora`'s
+    /// `local_twin::typed_reason_prefix_stable` proves a real gated relay +
+    /// iroh's wrapping render exactly this grammar to `home_relay_status()`
+    /// — and link 3 is `app/src-tauri/src/fleet.rs`'s
+    /// `the_deny_class_matrix_separates_billing_from_everything_else`, which
+    /// takes this message's `gated`/`gate_reason` to the pane's classes. A
+    /// live twin cannot reach this fold (its plain-HTTP relay is
+    /// unrepresentable in a signed ceiling), so the chain is these three
+    /// tests sharing the frozen deny grammar — keep the citations in sync.
+    ///
     /// The old-writer arm is the one that matters for compatibility: a
     /// pre-10.5a daemon emits a two-field message, so the four new fields
     /// arrive at their proto3 defaults. Those defaults must read as absence,
