@@ -700,6 +700,23 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `Bearer`** (401 → `Unauthorized` → the reconcile retry-once); bench `Unsupported`;
   kinds stay 51, no tag/proto/migration/dep. Full text in `invariants.md`; deep-dive
   `docs/architecture/backends.md`.
+- llama.cpp adapter: `LlamaCpp` is **`Local` + dual-flavor** (both
+  `flavor_admits_kind` arms + the direct guard test; routes without `allow_hosted`) —
+  the fourth local engine, earning its place on ACCELERATION BREADTH (the Vulkan
+  build reaches Intel Arc/Battlemage, rootless, `/dev/dri/renderD128` only). The
+  dual-flavor claim is live-probed, not doc-sourced: `/v1/messages` returns the
+  Anthropic shape non-streaming, the COMPLETE streaming SSE event set, and
+  `tool_use` + `stop_reason:"tool_use"`. Probe = `GET /v1/models`, whose body
+  carries TWO views (Ollama `models[]` for `capabilities` + OpenAI `data[]` whose
+  `meta` has the facts) — NOT reusable by `VllmAdapter`. **`model_variant_id` is the
+  BASENAME minus `.gguf`, never the server path** (the vLLM never-store-`root` leak
+  rule; safe only for the single-model deployment v1 claims); **context is the
+  SERVED `n_ctx`, never `n_ctx_train`**; residency degenerate **`Resident`**;
+  generative filter is capability-based (`completion`) — STRONGER than vLLM's
+  registration-scoped narrowing; `Bearer` on the probe (401 → retry-once); bench
+  `Unsupported`; destructive-empty holds. Kinds stay 51; the ONE wire addition is
+  append-only `BACKEND_KIND_LLAMA_CPP = 5` (local range 1–99); no migration/dep.
+  Full text in `invariants.md`; deep-dive `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
   grants, `RecipeManage`-gated (`SandboxLifecycle` direct-scoped to the recipe's declared
   TIER — byzantion/8.3, formerly from the owner template — + `NetworkPolicy`

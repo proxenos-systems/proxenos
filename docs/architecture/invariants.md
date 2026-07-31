@@ -1021,6 +1021,50 @@ See also `docs/architecture/sandboxing.md`,
   `Unsupported` (`future/0027`). Inference dispatch, transport, credentials,
   routing, and audit are reused unchanged (kinds stay 51; no IPC tag, proto,
   migration, or dep). Subsystem treatment: `docs/architecture/backends.md`.
+- **llama.cpp is a `Local`, dual-flavor backend** — the fourth local engine,
+  earning its place on acceleration breadth (the Vulkan build reaches Intel
+  Arc / Battlemage, which none of the other three do; rootless, needs only
+  `/dev/dri/renderD128`, ships its own userspace driver stack).
+  `BackendKind::LlamaCpp` is `SovereigntyClass::Local` and `flavor_admits_kind`
+  admits it on **both** `ApiFlavor` arms, so it routes WITHOUT `allow_hosted`
+  and Claude Code reaches it with no translation. The dual-flavor claim is
+  grounded in live probes of `/v1/messages`, not upstream docs: the genuine
+  Anthropic shape non-streaming, the COMPLETE streaming SSE event set
+  (`message_start` / `content_block_start` / `content_block_delta` /
+  `content_block_stop` / `message_delta` / `message_stop`), and `tool_use`
+  blocks with `stop_reason: "tool_use"`. The direct guard
+  (`flavor_admits_llama_cpp_on_both_flavors`) pins both arms of the
+  non-compile-checked `matches!` allow-list — the same trap that left vLLM
+  silently unroutable for six phases. The ONE wire addition is the append-only
+  `BACKEND_KIND_LLAMA_CPP = 5`, inside the proto's documented local-engine
+  range (1–99); the `"llama_cpp"` discriminant is append-only like its peers.
+- **`LlamaCppAdapter` probes `GET /v1/models`, whose body carries TWO views of
+  the same models** — an Ollama-style `models[]` (carrying `capabilities`) and
+  an OpenAI-style `data[]` whose `meta` block carries the facts. It is neither
+  the plain OpenAI nor the plain Ollama shape, which is why `VllmAdapter`
+  (expecting `data[].root`/`parent`) cannot serve it. `data[]` supplies facts,
+  `models[]` supplies the generative allow-list, correlated by id.
+  **`model_variant_id` is the BASENAME minus `.gguf`, never the server path** —
+  `id` is a filesystem path and storing it repeats exactly the leak vLLM's
+  never-store-`root` rule prevents; safe because the server ignores the
+  request's `model` field for a single-model deployment, the only one v1
+  claims (a multi-model router deployment is out of scope — the revisit
+  trigger is someone running one). **Context is the SERVED `n_ctx`, never
+  `n_ctx_train`** (reporting the trained window would promise capacity the
+  running server rejects — Amendment 07 again). Residency is the degenerate
+  honest case: **every listed model → `Resident`** (one process, one model,
+  held for its lifetime — the vLLM `Pinned` precedent), so `ensure_loaded`
+  keeps the default no-op and `trigger_bench` stays `Unsupported`. The
+  generative filter is **capability-based** (`capabilities` must contain
+  `completion`) — deliberately STRONGER than vLLM's registration-scoped
+  narrowing, because llama.cpp actually publishes capabilities; an entry with
+  no correlating `models[]` row is still admitted, since `data[]` is
+  authoritative and treating a shape change as non-generative would blank every
+  pool. The probe attaches `Bearer` when a credential is configured (the
+  optional `--api-key`); 401 → `Unauthorized` → the reconcile retry-once;
+  keyless is the default loopback posture. Destructive-empty holds: a reachable
+  server listing nothing is an `Err`, never zero pools. Kinds stay 51; no IPC
+  tag, migration, or dep. Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
   to EXACTLY the recipe's declared isolation tier — byzantion/8.3; formerly
