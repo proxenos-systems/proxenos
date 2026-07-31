@@ -1,0 +1,18 @@
+{"ts_unix_ms":1785533739533,"event":"slot_created","slot":"81dfe32c15163c459abaee69fc5af33d4160bd23453b8fe6c5097f5a0636508a"}
+{"ts_unix_ms":1785533739537,"event":"slot_filled","slot":"81dfe32c15163c459abaee69fc5af33d4160bd23453b8fe6c5097f5a0636508a"}
+{"ts_unix_ms":1785533749162,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"0","detail":"missing voucher"}
+{"ts_unix_ms":1785533749164,"event":"allow","endpoint_id":"4f73f166e194c2b315f281f3308b487d9b736dd0848b2a66099cab8f4f412ddf","connection_id":"1","slot":"81dfe32c15163c459abaee69fc5af33d4160bd23453b8fe6c5097f5a0636508a"}
+{"ts_unix_ms":1785533749186,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"2","detail":"missing voucher"}
+{"ts_unix_ms":1785533749215,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"3","detail":"missing voucher"}
+{"ts_unix_ms":1785533749294,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"4","detail":"missing voucher"}
+{"ts_unix_ms":1785533749427,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"5","detail":"missing voucher"}
+{"ts_unix_ms":1785533749707,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"6","detail":"missing voucher"}
+{"ts_unix_ms":1785533750185,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"7","detail":"missing voucher"}
+{"ts_unix_ms":1785533751018,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"8","detail":"missing voucher"}
+{"ts_unix_ms":1785533752857,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"9","detail":"missing voucher"}
+{"ts_unix_ms":1785533756411,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"10","detail":"missing voucher"}
+{"ts_unix_ms":1785533764405,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"11","detail":"missing voucher"}
+{"ts_unix_ms":1785533775989,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"12","detail":"missing voucher"}
+{"ts_unix_ms":1785533806198,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"13","detail":"missing voucher"}
+{"ts_unix_ms":1785533827915,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"14","detail":"missing voucher"}
+{"ts_unix_ms":1785533848981,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"15","detail":"missing voucher"}

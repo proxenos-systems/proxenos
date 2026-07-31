@@ -862,6 +862,44 @@ Subscribe affordance is copy + the phone, not a browser open).
 gated local agora; a voucherless seat renders the typed `entitlement:`
 reason in the Fleet pane.
 
+> **CLOSED** (verification commits `8f27a37`, `ab7f478`, `1f62ca4`,
+> `6165b21`, + the two closing this record). Version stays `0.21.0`
+> (milestone, not phase close); audit kinds stay **51**; no new IPC tag,
+> grant, or root migration; the phase's wire footprint is now exactly TWO
+> append-only elements on the tag-98 body (the four-field effective tail +
+> the `bootstrap` list at field 7 — see the decision-6 as-built rider).
+>
+> **What verification found and shipped.** The local twin
+> (`crates/proxenos-agora/tests/coord/local_twin.rs` — the first test in
+> the tree to spawn an iroh-relay server) caught, on its first run, that
+> the seat flattened every relay refusal to its outermost error frame:
+> `classify_deny` never saw the typed grammar and the subscribe banner was
+> structurally unreachable (fixed: alternate rendering in
+> `home_relay_status`). It then measured that iroh resolves a relay's
+> `auth_token` once, at actor creation — the ratchet cycle and relay-side
+> disconnects are both no-ops for a LIVE actor (two standing tripwire arms
+> assert this and fail loudly when iroh changes it) — which made the
+> gated-and-differing endpoint REBIND the shipped cure (see the
+> resolution-2 as-built note). The pane half then found `mesh_status`
+> rendered relay rows only from the installed ceiling, so the
+> activation-moment seat (epoch 0) could never see the banner — cured by
+> the bootstrap relay list (the resolution-2 sibling note;
+> operator-ratified against a fold on correct-by-construction grounds).
+>
+> **The exit, recorded** (`results/M10.5a.jsonl`, PASS on both arms;
+> transcripts + the Fleet-pane screenshot beside it; stand-up scripts in
+> `tools/m105a/`): a seat that started VOUCHERLESS activated live against
+> a hermetic-local entitlementd — fetched, was admitted on its first relay
+> connect through the gated agora (one `allow`, zero denies), and reported
+> `tier=1` on its own tag-98 — while the voucherless seat's pane rendered
+> the subscribe banner and the `not subscribed` bootstrap row, the raw
+> typed reason riding tooltip-only per H8. Both activation mechanisms hold
+> live evidence: the map-cycle path here (the fetch beat actor creation),
+> the rebind path in `voucher_refresh_rebinds_and_admits_live`. The
+> Bun-runner test recast recorded at `161796d` stands; the wire→pane
+> chain closes with links 1–2 live and link 3 deterministic + this
+> observation.
+
 > **CONTRACT RESOLUTION 1 — the dormancy gate carries a bootstrap clause
 > (10.5.0).** The gate as first written ("a managed-suffix relay in the
 > effective ceiling") leaves a bootstrap seat dormant forever: at installed
