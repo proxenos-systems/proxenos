@@ -338,12 +338,29 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
                 "region": nullable(&a.region),
             })).collect::<Vec<_>>(),
             "selection": if r.selection_present { json!(r.selection) } else { Value::Null },
+            // byzantion/10.5a: the advisory entitlement health rides both
+            // row kinds — the CLI renders the wire verbatim (nullable
+            // absence like every other tag-98 sentinel), classification
+            // stays the app's concern.
             "effective": r.effective.iter().map(|e| json!({
                 "name": e.name,
                 "url": e.url,
+                "gated": e.gated,
+                "gate_reason": nullable(&e.gate_reason),
+                "tier": if e.tier == 0 { Value::Null } else { json!(e.tier) },
+                "tier_expiry": nullable(&e.tier_expiry),
             })).collect::<Vec<_>>(),
             "bootstrap_active": r.bootstrap_active,
             "staged_rebind": r.staged_rebind,
+            // byzantion/10.5a as-built: the epoch-0 bootstrap rows — the
+            // separate list, mirroring the wire's provenance split.
+            "bootstrap": r.bootstrap.iter().map(|b| json!({
+                "url": b.url,
+                "gated": b.gated,
+                "gate_reason": nullable(&b.gate_reason),
+                "tier": if b.tier == 0 { Value::Null } else { json!(b.tier) },
+                "tier_expiry": nullable(&b.tier_expiry),
+            })).collect::<Vec<_>>(),
         })
     });
     let peers: Vec<Value> = s
