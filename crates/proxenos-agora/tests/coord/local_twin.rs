@@ -703,10 +703,13 @@ const SWAP_OBSERVATION: Duration = Duration::from_secs(10);
 ///   backoff is `.without_max_times()` (`:355`). It retries forever with the
 ///   stale credential.
 ///
-/// Consequence for this product: `set_relay_auth`'s Remove-then-Insert cycle
-/// (`supervisor.rs`) cannot complete a paid activation on a running daemon.
-/// The credential takes effect on the next bind — see
-/// `voucher_refresh_ratchet_takes_effect_on_rebind`, which passes.
+/// Consequence for this product: the map cycle alone cannot complete a paid
+/// activation on a running daemon, and an endpoint older than the voucher
+/// validity re-presents its expired birth token on every reconnect. The
+/// seat-side CURE is the supervisor's gated-and-differing endpoint rebind
+/// (byzantion/10.5a as-built, `maybe_enqueue_rebind`), proven live by
+/// `voucher_refresh_rebinds_and_admits_live` below; the raw next-bind
+/// mechanism it rides is `voucher_refresh_ratchet_takes_effect_on_rebind`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_live_relay_auth_swap_never_re_authenticates() {
     let dir = tempfile::tempdir().unwrap();
@@ -837,4 +840,107 @@ async fn a_relay_side_disconnect_reconnects_with_the_original_token() {
          rebind workaround. Events: {:?}",
         twin.events()
     );
+}
+
+/// The voucher-refresh rebind, END TO END (byzantion/10.5a as-built) — the
+/// arm that turns the two tripwires' measured limitation into a working
+/// activation, live: denied at connect → H7 nudges the daemon → the fresh
+/// voucher lands (`RelayAuthClient::set`, the daemon's exact call) → the
+/// supervisor's gated-and-differing trigger enqueues an endpoint rebind
+/// through the ordered executor → the FRESH endpoint presents the voucher at
+/// connect → the relay ADMITS. No process restarted anywhere.
+///
+/// This is the arm that must FAIL if the rebind machinery regresses to the
+/// pre-fix behaviour, where the only cure was a daemon restart. The
+/// blast-radius half (an accept loop and the rebound side's own dials
+/// surviving the swap) is proven at the transport layer by proxenos-ipc's
+/// `rebind_preserves_identity_and_accept_follows_the_successor`; a
+/// supervisor-level presence-recovery twin is deliberately NOT built here —
+/// it would need an installed snapshot for admission, and any installed
+/// snapshot activates the relay ceiling, which strips a plain-HTTP loopback
+/// relay (see the module doc). Conn-loss recovery is generic supervisor
+/// machinery with its own coverage; what rebind adds beyond conn loss is
+/// exactly the transport-layer pair above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn voucher_refresh_rebinds_and_admits_live() {
+    use proxenos_mesh::{KeepaliveConfig, MeshConfig, MeshSupervisor};
+    use tokio_util::sync::CancellationToken;
+
+    let dir = tempfile::tempdir().unwrap();
+    let id = seat_id(dir.path(), "sup");
+    let twin = GatedTwin::start(dir.path(), &[(id, "dev-sup")]).await;
+
+    let root_pub_path = dir.path().join("sup/root-pub.sec1");
+    std::fs::write(&root_pub_path, twin.root.root_public_sec1()).unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        // Absent on purpose: the bootstrap window (see the module doc).
+        snapshot_path: dir.path().join("sup/snapshot.bin"),
+        transport_key_path: dir.path().join("sup/transport.key"),
+        capability_key_path: dir.path().join("sup/capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![twin.url.clone()],
+        relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: managed_suffixes(),
+        entitlement_refresh: Some(tx),
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_millis(200),
+        static_peers: vec![],
+        coordinators: vec![],
+        lan_discovery: false,
+        loopback_only: true,
+        events: None,
+        a2a_handler: None,
+        inference_handler: None,
+        advertise_inference: false,
+        serve_coordinator: false,
+    })
+    .await
+    .unwrap();
+    let relay_auth = sup.relay_auth_client();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    // Denied at connect (no voucher), and H7 nudges — the activation's
+    // first half, already proven by the classifier arm; here it sequences
+    // the second half.
+    tokio::time::timeout(PATIENCE, rx.recv())
+        .await
+        .expect("H7 must nudge the refresh")
+        .expect("the refresh channel stays open");
+    assert!(
+        twin.recorded("entitlement_deny", Some("missing voucher")),
+        "events: {:?}",
+        twin.events()
+    );
+
+    // The daemon's fetch succeeded — the fresh voucher lands exactly the way
+    // entitlement::refresh_task delivers it.
+    let voucher = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
+    relay_auth.set(Some(voucher)).await;
+
+    // The supervisor rebinds and the relay ADMITS the seat.
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if twin.recorded("allow", None) && twin.slot().live_conn_count() > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect(
+        "the fresh voucher must be presented WITHOUT a restart — the \
+         gated-and-differing rebind is the mechanism under test",
+    );
+
+    token.cancel();
+    let _ = run.await;
 }

@@ -879,6 +879,31 @@ reason in the Fleet pane.
 > consequence of a probe result — the cycle is what feeds the slot horizon, and
 > a regression there is swept-connection-shaped, not error-shaped.
 
+> **AS-BUILT (10.5a verification) — the cycle cannot reach a LIVE relay
+> actor; the endpoint rebind is the missing half.** The local twin measured
+> what resolution 2 left informational, and the answer is sharper than the
+> question: iroh resolves a relay's `auth_token` ONCE, at `ActiveRelayActor`
+> creation — neither the Remove-then-Insert cycle nor a relay-side disconnect
+> ever re-reads it, and a denied home-relay actor never exits (standing
+> tripwires: the agora twin's
+> `a_live_relay_auth_swap_never_re_authenticates` and its disconnect
+> sibling). Without more, a first activation stalls until a daemon restart —
+> and any seat whose uptime exceeds the voucher validity re-presents its
+> expired birth token on the next reconnect, same stall. The as-built cure is
+> seat-side: `IrohTransport::rebind` swaps the inner endpoint beneath the
+> shared handle (identity, ALPNs, admission hook, and discovery posture
+> preserved; ONLY the relay posture changes; in-flight accepts follow the
+> successor by generation), and the supervisor enqueues one rebind — through
+> the same ordered relay-op executor, so an install can never interleave —
+> iff a managed relay is GATED and the stored credential differs from the one
+> the endpoint was bound with, rate-limited to the H7 cadence. A healthy
+> daily refresh never rebinds (nothing is refusing the seat; dropping live
+> connections for an unrequested credential would be pure damage). Proven
+> live, no restart: `local_twin::voucher_refresh_rebinds_and_admits_live`
+> (deny → H7 nudge → fresh voucher → rebind → admitted). The cycle stands as
+> written — it feeds relay actors created later and, via every fresh
+> admission, the slot horizon.
+
 > **HARD GATE, inherited from 10.4 (the house honest-descope rule) — now
 > byzantion/10.5b.** It does not close until the **App Store device leg** runs
 > and is recorded:

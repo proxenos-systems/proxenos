@@ -454,6 +454,15 @@ pub(crate) enum Event {
     /// every live managed relay so the new token is re-presented, which is
     /// what ratchets the relay's per-slot entitlement horizon.
     SetRelayAuth { token: Option<String> },
+    /// The ordered executor finished a [`RelayOp::Rebind`] (byzantion/10.5a
+    /// as-built): on `ok` the loop records the credential the fresh endpoint
+    /// was bound with and whether it carries a relay posture. Failure leaves
+    /// `relay_auth_bound` standing so the next gated deny retries.
+    RelayRebound {
+        token: Option<String>,
+        relay_bound: bool,
+        ok: bool,
+    },
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -668,6 +677,17 @@ pub(crate) enum RelayOp {
         auth_token: Option<String>,
     },
     Remove(RelayUrl),
+    /// Rebind the WHOLE endpoint with this relay posture (byzantion/10.5a
+    /// as-built — the voucher-refresh cure). Rides the same ordered queue as
+    /// Insert/Remove so an install landing mid-refresh can never interleave
+    /// its map ops across the swap. Carries the complete posture (a complete
+    /// instruction, like Insert's token): the executor rebuilds the
+    /// `RelayMode` from these, never from shared state at drain time.
+    Rebind {
+        urls: Vec<String>,
+        token: Option<String>,
+        suffixes: Vec<String>,
+    },
 }
 
 /// The supervisor's single-threaded core. Every handler is a synchronous
@@ -747,6 +767,12 @@ const GATE_REASON_MAX: usize = 512;
 /// enough that a paid activation shows up while the operator is still looking
 /// at the screen.
 const FORCED_REFRESH_MIN_INTERVAL_SECS: u64 = 600;
+
+/// Minimum seconds between endpoint rebinds (byzantion/10.5a as-built) — the
+/// voucher-refresh rebind's flap guard, deliberately the same cadence as
+/// H7's forced-fetch limiter: the rebind only ever follows a fetch, so the
+/// two limiters describe one loop.
+const REBIND_MIN_INTERVAL_SECS: u64 = 600;
 
 /// Classify a relay's rendered `last_error`, returning the class and the
 /// relay's OWN reason text extracted from iroh's wrapper. Pure and total.
@@ -857,6 +883,20 @@ pub(crate) struct SupervisorCore {
     /// badge. `None` = no voucher cached — the LAN-only, BYO, and
     /// never-subscribed postures all sit here and make no HTTP call.
     relay_auth: Option<String>,
+    /// The credential the LIVE endpoint was (re)bound with — the rebind
+    /// trigger's comparison base (byzantion/10.5a as-built). Distinct from
+    /// [`relay_auth`](Self::relay_auth) because iroh resolves a relay's
+    /// `auth_token` once, at actor creation: a fresher cached voucher is
+    /// unpresentable until a rebind, and this field is how the trigger knows
+    /// one is pending. Updated ONLY by [`Event::RelayRebound`] (rebind
+    /// completion), never optimistically — a failed rebind must leave the
+    /// difference standing so the next gated deny retries.
+    relay_auth_bound: Option<String>,
+    /// When the last endpoint rebind was enqueued (unix secs) — the
+    /// [`REBIND_MIN_INTERVAL_SECS`] limiter's base. A rebind drops every
+    /// live connection on the seat, so a broken credential loop must not
+    /// flap the endpoint.
+    last_rebind_at: u64,
     /// Host suffixes naming Proxenos-managed relays (`[mesh.entitlement]
     /// managed_suffixes`). Empty = the voucher attaches nowhere, which is the
     /// fail-closed reading — see [`RelayAuth`](crate::endpoint::RelayAuth).
@@ -1194,6 +1234,10 @@ impl SupervisorCore {
             }
             self.relay_health.insert(url, health);
         }
+        // After the fold, so the trigger scans the freshly recorded gates:
+        // covers the "gate observed while a fresh credential is already
+        // cached" entry (the set_relay_auth call site covers the other).
+        self.maybe_enqueue_rebind(now);
     }
 
     /// H7: an entitlement deny must not wait out the daily backoff — the paid
@@ -1267,10 +1311,20 @@ impl SupervisorCore {
     /// surface as an error, it surfaces as a healthy paying mesh being swept
     /// at validity + slack, which is why the ordering has its own test.
     ///
-    /// (The build-time question of whether `insert_relay` alone re-dials is
-    /// deliberately not load-bearing. It was left informational: dropping the
-    /// Remove half would be a separate, deliberate change with its own test,
-    /// not a silent consequence of a probe result.)
+    /// The 10.5a build left "does `insert_relay` alone re-dial" as an
+    /// informational question; the local twin then MEASURED the sharper
+    /// fact (byzantion/10.5a verification): iroh resolves a relay's
+    /// `auth_token` ONCE, at `ActiveRelayActor` creation, and neither this
+    /// cycle nor a relay-side disconnect ever re-reads it — a live actor
+    /// keeps the credential it was born with (the agora twin's
+    /// `a_live_relay_auth_swap_never_re_authenticates` and its disconnect
+    /// sibling are the standing tripwires; when iroh changes this, they fail
+    /// loudly). The cycle therefore feeds relay actors created LATER — and
+    /// the slot horizon, via every fresh admission — while the live-actor
+    /// half is [`maybe_enqueue_rebind`](Self::maybe_enqueue_rebind): when a
+    /// managed relay is GATED and the stored credential differs from the one
+    /// the endpoint was bound with, the whole endpoint rebinds — the one
+    /// client-side lever that reaches a live actor.
     pub(crate) fn set_relay_auth(&mut self, token: Option<String>) {
         if self.relay_auth == token {
             return;
@@ -1308,6 +1362,63 @@ impl SupervisorCore {
         #[cfg(test)]
         self.tap(TapEvent::RelayAuthCycled {
             urls: managed.iter().map(ToString::to_string).collect(),
+        });
+        self.maybe_enqueue_rebind(now_unix());
+    }
+
+    /// Enqueue a full endpoint rebind iff the freshly stored credential
+    /// cannot reach the live relay actor any other way (byzantion/10.5a
+    /// as-built; see [`set_relay_auth`](Self::set_relay_auth) for the
+    /// measured iroh behaviour this cures).
+    ///
+    /// The trigger is deliberately narrow — ALL of:
+    /// - the stored credential differs from the one the endpoint was bound
+    ///   with (a rebind would actually change what is presented);
+    /// - some managed relay is currently GATED (`entitlement:`-class deny) —
+    ///   the relay is refusing us and only a re-presented credential can fix
+    ///   it. A healthy daily refresh never rebinds: the relays are connected,
+    ///   nothing is asking for the new token, and dropping every live
+    ///   connection for it would be pure damage;
+    /// - the [`REBIND_MIN_INTERVAL_SECS`] limiter allows it.
+    ///
+    /// Both entries to this state call here: a fresh credential landing while
+    /// gated ([`set_relay_auth`](Self::set_relay_auth)) and a gate observed
+    /// while a fresh credential is already cached (the health fold). Together
+    /// they cover first activation AND the long-uptime case — an endpoint
+    /// older than the voucher validity re-presents its expired birth token on
+    /// the next reconnect, is denied, H7 refetches, and this rebind is what
+    /// ends the loop (before it, only a daemon restart did).
+    fn maybe_enqueue_rebind(&mut self, now: u64) {
+        if self.relay_auth == self.relay_auth_bound {
+            return;
+        }
+        if !self
+            .relay_health
+            .iter()
+            .any(|(url, health)| health.gated && self.is_managed_relay(url))
+        {
+            return;
+        }
+        if now.saturating_sub(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
+            return;
+        }
+        self.last_rebind_at = now;
+        let urls: Vec<String> = self
+            .relay_map_belief
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        tracing::info!(
+            target: "mesh",
+            relays = urls.len(),
+            credential = self.relay_auth.is_some(),
+            "managed relay gated and the fresh credential is unpresentable \
+             on the live endpoint; rebinding"
+        );
+        let _ = self.relay_ops.send(RelayOp::Rebind {
+            urls,
+            token: self.relay_auth.clone(),
+            suffixes: self.managed_suffixes.clone(),
         });
     }
 
@@ -2092,6 +2203,16 @@ impl SupervisorCore {
                 }
             }
             Event::SetRelayAuth { token } => self.set_relay_auth(token),
+            Event::RelayRebound {
+                token,
+                relay_bound,
+                ok,
+            } => {
+                if ok {
+                    self.relay_auth_bound = token;
+                    self.relay_transport_bound = relay_bound;
+                }
+            }
             Event::InferenceDial {
                 peer_device_uuid,
                 grant_payload,
@@ -2931,7 +3052,9 @@ impl MeshSupervisor {
             relay_ops,
             relay_transport_bound,
             relay_map_belief,
-            relay_auth: cfg.relay_auth_token,
+            relay_auth: cfg.relay_auth_token.clone(),
+            relay_auth_bound: cfg.relay_auth_token,
+            last_rebind_at: 0,
             managed_suffixes: cfg.managed_relay_suffixes,
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -3086,6 +3209,7 @@ impl MeshSupervisor {
         // installs.
         {
             let transport = core.transport.clone();
+            let events = core.tx.clone();
             let token = shutdown.clone();
             core.tasks.spawn(async move {
                 loop {
@@ -3098,6 +3222,42 @@ impl MeshSupervisor {
                             }
                             Some(RelayOp::Remove(url)) => {
                                 transport.remove_relay(&url).await;
+                            }
+                            Some(RelayOp::Rebind { urls, token, suffixes }) => {
+                                // byzantion/10.5a as-built: the voucher-refresh
+                                // rebind. The op carries the complete posture;
+                                // completion reports back so the loop's
+                                // `relay_auth_bound` moves only on success.
+                                let auth = crate::endpoint::RelayAuth {
+                                    token: token.as_deref(),
+                                    managed_suffixes: &suffixes,
+                                };
+                                let ok = match crate::endpoint::relay_mode(&urls, auth) {
+                                    Ok(mode) => match transport.rebind(mode).await {
+                                        Ok(()) => true,
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                target: "mesh",
+                                                error = %e,
+                                                "endpoint rebind failed; the old \
+                                                 endpoint stays live"
+                                            );
+                                            false
+                                        }
+                                    },
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            target: "mesh",
+                                            error = %e,
+                                            "rebind posture did not compose; skipped"
+                                        );
+                                        false
+                                    }
+                                };
+                                let relay_bound = !urls.is_empty();
+                                let _ = events
+                                    .send(Event::RelayRebound { token, relay_bound, ok })
+                                    .await;
                             }
                             None => break,
                         }
@@ -4416,6 +4576,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -4536,6 +4698,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -4970,6 +5134,146 @@ mod tests {
         ));
     }
 
+    /// The voucher-refresh rebind trigger (byzantion/10.5a as-built): a
+    /// GATED managed relay plus a credential the live endpoint was not bound
+    /// with enqueue exactly one `RelayOp::Rebind` — after the cycle, on the
+    /// same ordered queue — and the trigger stays quiet on every other
+    /// combination (healthy relays, an already-bound credential, the rate
+    /// limiter's window).
+    #[tokio::test]
+    async fn a_gated_managed_relay_and_a_fresh_credential_rebind_the_endpoint() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![managed.to_string()];
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let wrapped = |reason: &str| {
+            Some(format!(
+                "connection failed (The relay denied our authentication ({reason}))"
+            ))
+        };
+
+        // The relay denies (no voucher yet). No credential differs from
+        // `None` bound-at-start, so the fold alone must NOT rebind.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("entitlement: missing voucher"),
+            )],
+            1_000,
+        );
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "a gate with no fresh credential has nothing to rebind FOR"
+        );
+
+        // The refresh lands: the cycle, THEN the rebind, in queue order.
+        sup.core.set_relay_auth(Some("voucher-1".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(url)) if url == managed
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { .. })
+        ));
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Rebind {
+                urls,
+                token,
+                suffixes,
+            }) => {
+                assert_eq!(urls, vec![managed.to_string()]);
+                assert_eq!(token.as_deref(), Some("voucher-1"));
+                assert_eq!(suffixes, vec!["relay.proxenos.test".to_string()]);
+            }
+            other => panic!("expected Rebind third, got {other:?}"),
+        }
+
+        // Completion moves the bound credential; a rotated token while STILL
+        // gated cycles again but sits out the rebind rate window.
+        sup.core.on_event(Event::RelayRebound {
+            token: Some("voucher-1".into()),
+            relay_bound: true,
+            ok: true,
+        });
+        assert_eq!(sup.core.relay_auth_bound.as_deref(), Some("voucher-1"));
+        sup.core.set_relay_auth(Some("voucher-2".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(_))
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { .. })
+        ));
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "the rate limiter must keep a credential loop from flapping the endpoint"
+        );
+
+        // Outside the window, a HEALTHY relay still never rebinds: nothing
+        // is refusing us, so dropping every live connection would be pure
+        // damage. (This is the arm that keeps the daily refresh disruption-free.)
+        sup.core.last_rebind_at = 0;
+        sup.core
+            .sample_relay_health(vec![(managed.clone(), true, None)], 2_000);
+        sup.core.set_relay_auth(Some("voucher-3".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(_))
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { .. })
+        ));
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "a healthy daily refresh must never drop live connections"
+        );
+
+        // A FAILED rebind leaves the difference standing (retry material).
+        sup.core.on_event(Event::RelayRebound {
+            token: Some("voucher-3".into()),
+            relay_bound: true,
+            ok: false,
+        });
+        assert_eq!(
+            sup.core.relay_auth_bound.as_deref(),
+            Some("voucher-1"),
+            "failure must not pretend the fresh credential was presented"
+        );
+
+        // The other entry to the state: the gate OBSERVED while the fresh
+        // credential already sits cached — the long-uptime reconnect case.
+        sup.core.last_rebind_at = 0;
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("entitlement: voucher expired"),
+            )],
+            3_000,
+        );
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Rebind { token, .. }) => {
+                assert_eq!(token.as_deref(), Some("voucher-3"));
+            }
+            other => panic!("expected the fold-path Rebind, got {other:?}"),
+        }
+    }
+
     /// The health fold (byzantion/10.5a) over injected relay states — the
     /// deny grammar is frozen (ledger 7), so classification is table-driven.
     #[tokio::test]
@@ -5286,6 +5590,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -5400,6 +5706,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -5629,6 +5937,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -6309,6 +6619,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
+            relay_auth_bound: None,
+            last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
             forced_refresh_at: HashMap::new(),
@@ -7416,6 +7728,8 @@ mod tests {
                 relay_transport_bound: false,
                 relay_map_belief: vec![],
                 relay_auth: None,
+                relay_auth_bound: None,
+                last_rebind_at: 0,
                 managed_suffixes: vec![],
                 relay_health: HashMap::new(),
                 forced_refresh_at: HashMap::new(),

@@ -25,7 +25,7 @@
 //!   presence live above this seam.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -288,10 +288,33 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 type InflightHandshake =
     std::pin::Pin<Box<dyn Future<Output = Result<Connection, ConnectingError>> + Send>>;
 
+/// The bind inputs [`IrohTransport::rebind`] must reproduce (byzantion/10.5a):
+/// everything the original bind consumed EXCEPT the relay posture (supplied
+/// per rebind — it is the thing that changed) and the secret key (read back
+/// from the live endpoint — identity is permanent across rebinds).
+struct BindRecipe {
+    alpns: Vec<Vec<u8>>,
+    admission: AdmissionHook,
+    loopback_only: bool,
+    lan_service: Option<String>,
+}
+
 /// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
 /// dial-by-`EndpointId`, hole-punch + relay fallback).
 pub struct IrohTransport {
-    endpoint: Endpoint,
+    // `(endpoint, generation)` — swapped atomically by `rebind`, read (and
+    // cloned out — iroh's `Endpoint` is an Arc-backed handle) by every other
+    // method. The generation lets `accept` distinguish "MY endpoint closed
+    // because a rebind replaced it" (follow the successor) from "the
+    // transport closed" (report `Closed`). One lock holds both so a reader
+    // can never pair a new endpoint with a stale generation. Never held
+    // across an await.
+    endpoint: RwLock<(Endpoint, u64)>,
+    // The construction recipe `rebind` rebuilds from. Retained rather than
+    // re-derived: ALPNs and the mDNS service name are not readable back off
+    // a bound endpoint, and the admission hook must be the SAME hook (the
+    // shared membership view) or a rebind would silently fork enforcement.
+    recipe: BindRecipe,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
     // one at a time would serialize every admission behind the slowest peer —
@@ -299,6 +322,11 @@ pub struct IrohTransport {
     // (~30 s). Behind a tokio Mutex: concurrent `accept` callers serialize,
     // which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<FuturesUnordered<InflightHandshake>>,
+    // Serializes rebinds. The supervisor's ordered relay-op executor is the
+    // one production caller, so this is belt-and-suspenders — but two
+    // concurrent rebinds interleaving build/swap/close would leak a live
+    // endpoint, which is worth a Mutex to make unrepresentable.
+    rebind_serial: tokio::sync::Mutex<()>,
 }
 
 impl IrohTransport {
@@ -357,6 +385,40 @@ impl IrohTransport {
         loopback_only: bool,
         lan_discovery: Option<&str>,
     ) -> Result<Self, MeshError> {
+        let recipe = BindRecipe {
+            alpns: alpns.clone(),
+            admission: admission.clone(),
+            loopback_only,
+            lan_service: lan_discovery.map(str::to_string),
+        };
+        let endpoint = Self::build_endpoint(
+            secret,
+            alpns,
+            relay,
+            admission,
+            loopback_only,
+            lan_discovery,
+        )
+        .await?;
+        Ok(Self {
+            endpoint: RwLock::new((endpoint, 0)),
+            recipe,
+            inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
+            rebind_serial: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// The one endpoint constructor — `bind` and `rebind` MUST produce
+    /// identically configured endpoints (same preset, same hook, same
+    /// discovery posture) or a rebind would be a silent posture change.
+    async fn build_endpoint(
+        secret: SecretKey,
+        alpns: Vec<Vec<u8>>,
+        relay: RelayMode,
+        admission: AdmissionHook,
+        loopback_only: bool,
+        lan_discovery: Option<&str>,
+    ) -> Result<Endpoint, MeshError> {
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
             .alpns(alpns)
@@ -373,21 +435,87 @@ impl IrohTransport {
                 .bind_addr((Ipv4Addr::LOCALHOST, 0))
                 .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
         }
-        let endpoint = builder
+        builder
             .bind()
             .await
-            .map_err(|e| MeshError::Bind(e.to_string()))?;
-        Ok(Self {
-            endpoint,
-            inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
-        })
+            .map_err(|e| MeshError::Bind(e.to_string()))
+    }
+
+    /// The current endpoint handle (cloned out — never hold the slot lock
+    /// across an await).
+    fn current(&self) -> Endpoint {
+        self.endpoint
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .clone()
+    }
+
+    /// The current endpoint with its rebind generation — `accept`'s basis for
+    /// telling a replaced endpoint from a closed transport.
+    fn current_with_generation(&self) -> (Endpoint, u64) {
+        let slot = self.endpoint.read().unwrap_or_else(PoisonError::into_inner);
+        (slot.0.clone(), slot.1)
+    }
+
+    /// Replace the inner endpoint with a freshly bound one carrying `relay`
+    /// as its relay posture (byzantion/10.5a — the seat-side voucher-refresh
+    /// cure). Identity (the secret key), ALPNs, the admission hook, and the
+    /// discovery posture are preserved from the original bind; ONLY the relay
+    /// posture changes.
+    ///
+    /// This exists because iroh resolves a relay's `auth_token` ONCE, at
+    /// `ActiveRelayActor` creation, and `insert_relay`/`remove_relay` never
+    /// restart a live actor — so a rotated credential is unpresentable on a
+    /// running endpoint (measured live by `proxenos-agora`'s
+    /// `local_twin::a_live_relay_auth_swap_never_re_authenticates`; a
+    /// relay-side disconnect does not help either, per its sibling arm).
+    /// Rebinding is the one client-side lever that reaches the actor.
+    ///
+    /// Every clone of this transport heals automatically: the swap happens
+    /// beneath the shared handle, in-flight `accept` follows the successor by
+    /// generation, and the next dial/status call reads the new endpoint. The
+    /// cost is real and deliberate: every live QUIC connection on the old
+    /// endpoint drops (callers re-dial by their existing machinery) and the
+    /// local sockets re-bind to fresh ephemeral ports (peers re-learn them
+    /// from the next directory publish).
+    ///
+    /// Failure ordering is fail-safe: the new endpoint is FULLY bound before
+    /// the swap, so a bind error leaves the old endpoint live and untouched.
+    pub async fn rebind(&self, relay: RelayMode) -> Result<(), MeshError> {
+        let _serial = self.rebind_serial.lock().await;
+        let secret = self.current().secret_key().clone();
+        let fresh = Self::build_endpoint(
+            secret,
+            self.recipe.alpns.clone(),
+            relay,
+            self.recipe.admission.clone(),
+            self.recipe.loopback_only,
+            self.recipe.lan_service.as_deref(),
+        )
+        .await?;
+        let (old, generation) = {
+            let mut slot = self
+                .endpoint
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let old = std::mem::replace(&mut slot.0, fresh);
+            slot.1 += 1;
+            (old, slot.1)
+        };
+        old.close().await;
+        tracing::info!(target: "mesh", generation, "mesh endpoint rebound");
+        Ok(())
     }
 
     /// Escape hatch to the underlying iroh endpoint for iroh-specific
     /// configuration the seam deliberately does not model (e.g. custom relay
     /// or discovery wiring). Code that only speaks the seam never needs it.
-    pub fn endpoint(&self) -> &Endpoint {
-        &self.endpoint
+    /// A clone of the CURRENT endpoint (an Arc-backed handle): a
+    /// [`rebind`](Self::rebind) replaces the inner endpoint, so a held return
+    /// value can go stale — re-call rather than retain.
+    pub fn endpoint(&self) -> Endpoint {
+        self.current()
     }
 
     /// Dial `peer` with its home-relay URL as the addressing hint
@@ -417,7 +545,7 @@ impl IrohTransport {
             addr = addr.with_ip_addr(*hint);
         }
         let conn = self
-            .endpoint
+            .current()
             .connect(addr, alpn)
             .await
             .map_err(|e| MeshError::Dial(e.to_string()))?;
@@ -442,7 +570,7 @@ impl IrohTransport {
             Some(token) => config.with_auth_token(token),
             None => config,
         };
-        self.endpoint
+        self.current()
             .insert_relay(url, Arc::new(config))
             .await
             .is_some()
@@ -452,14 +580,14 @@ impl IrohTransport {
     /// mechanical twin of [`insert_relay`](Self::insert_relay). Returns
     /// whether an entry existed. No-op once the endpoint closed.
     pub async fn remove_relay(&self, url: &RelayUrl) -> bool {
-        self.endpoint.remove_relay(url).await.is_some()
+        self.current().remove_relay(url).await.is_some()
     }
 
     /// The locally bound socket addresses — usable as dial `hints` by peers
     /// that can reach this endpoint directly (same host / LAN), keeping
     /// offline operation deterministic without discovery.
     pub fn bound_sockets(&self) -> Vec<SocketAddr> {
-        self.endpoint.bound_sockets().into_iter().collect()
+        self.current().bound_sockets().into_iter().collect()
     }
 
     /// A point-in-time sample of each home relay's connection state
@@ -474,7 +602,7 @@ impl IrohTransport {
     /// seat classifies it for display and never branches admission on it.
     pub fn home_relay_status(&self) -> Vec<(RelayUrl, bool, Option<String>)> {
         use iroh::Watcher as _;
-        self.endpoint
+        self.current()
             .home_relay_status()
             .get()
             .into_iter()
@@ -507,7 +635,9 @@ impl IrohTransport {
 #[async_trait]
 impl MeshTransport for IrohTransport {
     fn local_id(&self) -> MeshId {
-        *self.endpoint.id().as_bytes()
+        // Invariant across rebinds: `rebind` re-uses the live endpoint's
+        // secret key, so either generation answers identically.
+        *self.current().id().as_bytes()
     }
 
     async fn dial(
@@ -523,7 +653,7 @@ impl MeshTransport for IrohTransport {
             addr = addr.with_ip_addr(*hint);
         }
         let conn = self
-            .endpoint
+            .current()
             .connect(addr, alpn)
             .await
             .map_err(|e| MeshError::Dial(e.to_string()))?;
@@ -538,14 +668,20 @@ impl MeshTransport for IrohTransport {
         // stalled or slow peer cannot head-of-line-block admissions, because
         // the next incoming is polled while earlier ones are still shaking.
         let mut inflight = self.inflight.lock().await;
+        let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
             tokio::select! {
-                maybe = self.endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
+                maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
                         Some(incoming) => inflight.push(Box::pin(incoming.into_future())),
                         None => {
                             // Endpoint closed: drain what's already
-                            // handshaking, then report closure.
+                            // handshaking, then either follow a rebind's
+                            // successor endpoint (byzantion/10.5a — the swap
+                            // is invisible to accept-loop callers, whose
+                            // "accept() only errs when the endpoint closed"
+                            // invariant must keep meaning THE TRANSPORT) or
+                            // report closure.
                             while let Some(res) = inflight.next().await {
                                 match res {
                                     Ok(conn) => return Ok(Box::new(IrohConn { conn })),
@@ -554,6 +690,12 @@ impl MeshTransport for IrohTransport {
                                         "mesh inbound handshake failed (admission reject or transport error)"
                                     ),
                                 }
+                            }
+                            let (successor, current_generation) = self.current_with_generation();
+                            if current_generation > generation {
+                                endpoint = successor;
+                                generation = current_generation;
+                                continue;
                             }
                             return Err(MeshError::Closed);
                         }
@@ -1021,6 +1163,118 @@ mod tests {
             "a credentialed re-insert replaces the bare config"
         );
         assert!(t.remove_relay(&b).await);
+    }
+
+    /// byzantion/10.5a: `rebind` swaps the inner endpoint beneath the shared
+    /// handle — identity is preserved, a PENDING `accept` follows the
+    /// successor endpoint by generation, and a post-rebind dial to the fresh
+    /// sockets lands through the SAME accept call chain. This is the
+    /// mechanism the supervisor's voucher-refresh rebind rides; without the
+    /// generation-follow, every accept loop in the codebase would read a
+    /// rebind as transport shutdown.
+    #[tokio::test]
+    async fn rebind_preserves_identity_and_accept_follows_the_successor() {
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "dev-a")).unwrap(),
+            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+
+        let a = Arc::new(
+            IrohTransport::bind_local(
+                sk_a,
+                vec![ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap();
+
+        // One long-lived accept task echoing every admitted connection — the
+        // supervisor's accept-loop shape. It must survive the rebind: exactly
+        // two echoes, no `Closed` in between.
+        let (served_tx, mut served_rx) = tokio::sync::mpsc::unbounded_channel();
+        let server = a.clone();
+        let accept_task = tokio::spawn(async move {
+            while let Ok(conn) = server.accept().await {
+                let peer = conn.peer_id();
+                let stream = conn.accept_stream().await.unwrap();
+                let mut framed = IpcConnection::from_iroh_stream(stream, peer);
+                let msg: PingResponse = framed.recv().await.unwrap().unwrap();
+                framed.send(&msg).await.unwrap();
+                let _ = framed.recv::<PingResponse>().await; // client close
+                let _ = served_tx.send(peer);
+            }
+        });
+
+        let d = Duration::from_secs(10);
+        let pre_hints = a.bound_sockets();
+        try_roundtrip(&b, id_a, &pre_hints).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(d, served_rx.recv()).await.unwrap(),
+            Some(id_b)
+        );
+
+        // The rebind: same identity, fresh endpoint (and, on loopback,
+        // fresh ephemeral ports).
+        a.rebind(RelayMode::Disabled).await.unwrap();
+        assert_eq!(a.local_id(), id_a, "identity is permanent across rebinds");
+
+        // The dial targets the NEW sockets — a peer re-learning the seat's
+        // address, as the directory publish cycle does in production.
+        let post_hints = a.bound_sockets();
+        assert!(!post_hints.is_empty());
+        try_roundtrip(&b, id_a, &post_hints).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(d, served_rx.recv()).await.unwrap(),
+            Some(id_b),
+            "the SAME accept task serves across the rebind"
+        );
+
+        // And the rebound side's OWN outbound dial rides the new endpoint —
+        // the supervisor's redial machinery depends on exactly this.
+        let (b_served_tx, mut b_served_rx) = tokio::sync::mpsc::unbounded_channel();
+        let b = Arc::new(b);
+        {
+            let b = b.clone();
+            tokio::spawn(async move {
+                if let Ok(conn) = b.accept().await {
+                    let peer = conn.peer_id();
+                    let stream = conn.accept_stream().await.unwrap();
+                    let mut framed = IpcConnection::from_iroh_stream(stream, peer);
+                    let msg: PingResponse = framed.recv().await.unwrap().unwrap();
+                    framed.send(&msg).await.unwrap();
+                    let _ = framed.recv::<PingResponse>().await;
+                    let _ = b_served_tx.send(peer);
+                }
+            });
+        }
+        try_roundtrip(&a, id_b, &b.bound_sockets()).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(d, b_served_rx.recv()).await.unwrap(),
+            Some(id_a)
+        );
+
+        assert!(
+            !accept_task.is_finished(),
+            "a rebind must never read as transport shutdown to an accept loop"
+        );
+        accept_task.abort();
     }
 
     /// LIVE-gated (real mDNS multicast on the local segment — deliberately
