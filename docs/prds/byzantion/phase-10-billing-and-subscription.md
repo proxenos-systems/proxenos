@@ -251,7 +251,12 @@ ADR 0010 permits either). Revisit: the second `ee/` crate re-triggers
 grant (27 stays free), no root-workspace migration (0007 stays free),
 **audit kinds stay 51**. The UI signal is a proto3 tail-append of FOUR
 fields `{gated, gate_reason, tier, tier_expiry}` (0046 §6's actual set)
-on the tag-98 reply's per-relay message. The `ee/` workspace's own
+on the tag-98 reply's per-relay message. *(AS-BUILT, 10.5a verification —
+operator-ratified: the enumeration grew by ONE more append-only element,
+`MeshRelayBootstrapProto` + `MeshRelaysProto.bootstrap = 7`, so the
+subscribe banner can reach an epoch-0 seat — the activation moment. The
+hard items are untouched: tag 99 free, grant 27 free, migrations end at
+0006, kinds 51. Full rationale in the §10.5a as-built note below.)* The `ee/` workspace's own
 SQLite migrations are its own store, outside the root count. Rejected: a
 `MeshEvent`/audit-kind for entitlement transitions (durably records
 subscription posture per tick — against ADR 0020's grain; 0046 §6 already
@@ -904,6 +909,30 @@ reason in the Fleet pane.
 > written — it feeds relay actors created later and, via every fresh
 > admission, the slot horizon.
 
+> **AS-BUILT (10.5a verification) — the bootstrap relay list: the banner
+> could not reach the activation moment.** Verification's pane half found
+> that `mesh_status()` rendered relay rows ONLY from the installed ceiling —
+> so an epoch-0 seat, denied `entitlement: missing voucher` by the managed
+> relay it is homed on, showed an EMPTY relay list and the subscribe banner
+> could never render. That seat is contract resolution 3's primary audience:
+> the fresh install whose operator has not yet subscribed. The fix is a
+> SEPARATE append-only message, `MeshRelayBootstrapProto` (url + the four
+> health fields, deliberately NO name — a bootstrap relay has no ceremony
+> name) at `MeshRelaysProto.bootstrap = 7`, populated iff the ceiling is
+> inactive, from the seat's live relay-map posture. Deliberately NOT a fold
+> into `effective` (the operator weighed and rejected that on
+> correct-by-construction grounds): every effective row stays signed-derived
+> structurally, no consumer ever needs a flag to know a row's provenance,
+> and version skew cannot mislabel (an old app renders nothing at bootstrap
+> rather than config rows dressed as ceremony rows). `bootstrap_active`
+> stays — a LAN-only bootstrap seat is `active` with an EMPTY list. The pane
+> unions both lists into the banner filter and renders bootstrap rows as
+> their own labeled table. Tests:
+> `bootstrap_relays_reach_the_wire_as_their_own_list` (deterministic),
+> `local_twin::bootstrap_gate_reaches_the_wire_live` (the typed gate read
+> out of the REAL tag-98 body — link 2 of the wire→pane chain, now live),
+> `a_bootstrap_row_classifies_like_an_effective_row` (the pane classifier).
+
 > **HARD GATE, inherited from 10.4 (the house honest-descope rule) — now
 > byzantion/10.5b.** It does not close until the **App Store device leg** runs
 > and is recorded:
@@ -1138,8 +1167,11 @@ on all lanes.
   StoreKit exception; egress allow-list; signing/ceremony offline —
   beside the mesh phone-app lines); the `future/0039` note re-verified
   (activation gate still Open, deliberately).
-- **10.5a:** the tag-98 append recorded beside the byzantion/6.1
-  mesh-status invariant (four fields, proto3 tail, advisory).
+- **10.5a:** the tag-98 appends recorded beside the byzantion/6.1
+  mesh-status invariant (the four-field effective tail AND the separate
+  `bootstrap` list at field 7 — proto3 tail-only, advisory; effective
+  rows stay signed-derived by construction, bootstrap rows are the
+  epoch-0 config posture).
 - **Close:** CLAUDE.md status snapshot + phase table; `versioning.md`
   PLANNED marker dropped; byzantion README phase-10 CLOSED; the
   data-inventory contract's final as-built pass.

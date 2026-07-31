@@ -17,8 +17,8 @@
 use crate::daemon::DaemonState;
 use crate::types::{
     AppError, MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView, MeshPeerView,
-    MeshRelayAuthorizedView, MeshRelayEffectiveView, MeshRelaysView, MeshStatusView,
-    RelayGateClass,
+    MeshRelayAuthorizedView, MeshRelayBootstrapView, MeshRelayEffectiveView, MeshRelaysView,
+    MeshStatusView, RelayGateClass,
 };
 use proxenos_proto::ipc as proto;
 use proxenos_types::hex;
@@ -49,6 +49,7 @@ fn relays_view(r: Option<&proto::MeshRelaysProto>) -> MeshRelaysView {
             effective: Vec::new(),
             bootstrap_active: false,
             staged_rebind: false,
+            bootstrap: Vec::new(),
         };
     };
     MeshRelaysView {
@@ -69,6 +70,7 @@ fn relays_view(r: Option<&proto::MeshRelaysProto>) -> MeshRelaysView {
         effective: r.effective.iter().map(effective_view).collect(),
         bootstrap_active: r.bootstrap_active,
         staged_rebind: r.staged_rebind,
+        bootstrap: r.bootstrap.iter().map(bootstrap_view).collect(),
     }
 }
 
@@ -97,6 +99,21 @@ fn effective_view(e: &proto::MeshRelayEffectiveProto) -> MeshRelayEffectiveView 
         // folds it to None so the pane never re-interprets a zero.
         tier: (e.tier != 0).then_some(e.tier),
         tier_expiry: nullable(&e.tier_expiry),
+    }
+}
+
+/// One bootstrap-window relay + its classified health (byzantion/10.5a
+/// as-built) — the same classification pipeline as [`effective_view`], over
+/// the activation-moment rows the ceiling cannot yet describe.
+fn bootstrap_view(b: &proto::MeshRelayBootstrapProto) -> MeshRelayBootstrapView {
+    let (gate_class, gate_label) = classify_gate(b.gated, &b.gate_reason);
+    MeshRelayBootstrapView {
+        url: b.url.clone(),
+        gate_class,
+        gate_label: gate_label.map(str::to_string),
+        gate_detail: nullable(&truncate(&b.gate_reason)),
+        tier: (b.tier != 0).then_some(b.tier),
+        tier_expiry: nullable(&b.tier_expiry),
     }
 }
 
@@ -444,6 +461,47 @@ mod tests {
         });
         assert_eq!(paid.tier, Some(1));
         assert_eq!(paid.tier_expiry.as_deref(), Some("2026-08-01T00:00:00Z"));
+    }
+
+    /// byzantion/10.5a as-built: a bootstrap row rides the SAME
+    /// classification pipeline as an effective row — same closed enum, same
+    /// project-authored copy, same H8 truncation — so the subscribe banner's
+    /// one trigger class means one thing on both lists.
+    #[test]
+    fn a_bootstrap_row_classifies_like_an_effective_row() {
+        let gated = bootstrap_view(&proto::MeshRelayBootstrapProto {
+            url: "http://127.0.0.1:4242".into(),
+            gated: true,
+            gate_reason: "entitlement: missing voucher".into(),
+            ..Default::default()
+        });
+        assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
+        assert_eq!(
+            gated.gate_label.as_deref(),
+            Some("This mesh has no active subscription for this relay.")
+        );
+        assert_eq!(
+            gated.gate_detail.as_deref(),
+            Some("entitlement: missing voucher")
+        );
+
+        // The relay cannot promote itself into the billing class by text
+        // alone on a bootstrap row either — `gated` is the daemon's own
+        // classification, authoritative for that class.
+        let liar = bootstrap_view(&proto::MeshRelayBootstrapProto {
+            url: "http://127.0.0.1:4242".into(),
+            gated: false,
+            gate_reason: "entitlement: pay me".into(),
+            ..Default::default()
+        });
+        assert_eq!(liar.gate_class, RelayGateClass::Transient);
+
+        let healthy = bootstrap_view(&proto::MeshRelayBootstrapProto {
+            url: "http://127.0.0.1:4242".into(),
+            ..Default::default()
+        });
+        assert_eq!(healthy.gate_class, RelayGateClass::None);
+        assert_eq!(healthy.tier, None);
     }
 
     #[test]

@@ -2387,6 +2387,35 @@ impl SupervisorCore {
                 staged_rebind: ceiling.active()
                     && !ceiling.effective.is_empty()
                     && !self.relay_transport_bound,
+                // byzantion/10.5a as-built: the bootstrap-window rows — the
+                // config relays the seat is ACTUALLY homed on at epoch 0,
+                // with the same health fold as effective rows. Rendered from
+                // `relay_map_belief` (the live-map posture the bind
+                // established and the ops maintain), so what the pane shows
+                // is what the endpoint holds. This is how the subscribe
+                // banner reaches the activation-moment operator: before this
+                // list, an epoch-0 seat rendered NO relay rows at all and
+                // contract resolution 3's copy could never reach its primary
+                // audience. Kept OUT of `effective` on purpose — see the
+                // proto comments; live-asserted by the agora twin's
+                // `bootstrap_gate_reaches_the_wire_live`.
+                bootstrap: if ceiling.active() {
+                    vec![]
+                } else {
+                    self.relay_map_belief
+                        .iter()
+                        .map(|url| {
+                            let health = self.relay_health.get(url).cloned().unwrap_or_default();
+                            proto::MeshRelayBootstrapProto {
+                                url: url.to_string(),
+                                gated: health.gated,
+                                gate_reason: health.gate_reason,
+                                tier: health.tier,
+                                tier_expiry: health.tier_expiry,
+                            }
+                        })
+                        .collect()
+                },
             }
         };
 
@@ -7300,7 +7329,13 @@ mod tests {
             1_000,
         );
 
-        let effective = core.mesh_status().relays.unwrap().effective;
+        let relays = core.mesh_status().relays.unwrap();
+        assert!(
+            relays.bootstrap.is_empty(),
+            "an ACTIVE ceiling renders no bootstrap rows — the two lists are \
+             mutually exclusive by construction"
+        );
+        let effective = relays.effective;
         assert_eq!(effective.len(), 1);
         assert!(effective[0].gated);
         assert_eq!(effective[0].gate_reason, "entitlement: voucher expired");
@@ -7327,6 +7362,64 @@ mod tests {
         assert!(decoded.gate_reason.is_empty());
         assert_eq!(decoded.tier, 0);
         assert!(decoded.tier_expiry.is_empty());
+    }
+
+    /// byzantion/10.5a as-built: at installed epoch 0 the tag-98 reply
+    /// carries the seat's config relays as BOOTSTRAP rows — the separate
+    /// list, never folded into `effective` (whose rows stay signed-derived
+    /// by construction). This is what puts the subscribe banner in front of
+    /// the activation-moment operator; live-asserted end-to-end by the agora
+    /// twin's `bootstrap_gate_reaches_the_wire_live`.
+    #[tokio::test]
+    async fn bootstrap_relays_reach_the_wire_as_their_own_list() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![managed.to_string()];
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        // Before any sample: the row exists (the seat IS homed on it) with
+        // no health known — the same absence shape as an unsampled
+        // effective row.
+        let relays = sup.core.mesh_status().relays.unwrap();
+        assert!(relays.bootstrap_active);
+        assert!(
+            relays.effective.is_empty(),
+            "epoch 0 has no ceiling — nothing may render as signed-derived"
+        );
+        assert_eq!(relays.bootstrap.len(), 1);
+        assert_eq!(relays.bootstrap[0].url, managed.to_string());
+        assert!(!relays.bootstrap[0].gated);
+        assert!(relays.bootstrap[0].gate_reason.is_empty());
+
+        // A typed deny lands: the fold reaches the bootstrap row exactly as
+        // it reaches an effective row.
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                Some(
+                    "connection failed (The relay denied our authentication \
+                     (entitlement: missing voucher))"
+                        .into(),
+                ),
+            )],
+            1_000,
+        );
+        let relays = sup.core.mesh_status().relays.unwrap();
+        assert!(relays.bootstrap[0].gated);
+        assert_eq!(
+            relays.bootstrap[0].gate_reason,
+            "entitlement: missing voucher"
+        );
     }
 
     /// The staged_rebind truth table + the selection present/absent marker

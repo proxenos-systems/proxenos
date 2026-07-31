@@ -798,6 +798,13 @@ pub struct MeshRelaysView {
     /// A nonempty effective set with no relay transport bound — staged
     /// until the daemon restarts (the byzantion/5.3 0→n floor).
     pub staged_rebind: bool,
+    /// The bootstrap-window rows (byzantion/10.5a as-built): the config
+    /// relays the seat is homed on at epoch 0, classified exactly like
+    /// effective rows. A SEPARATE list by construction — an effective row
+    /// derives from a ceremony artifact, a bootstrap row from operator
+    /// config, and no flag-checking is ever needed to tell them apart.
+    /// Empty whenever a ceiling is installed.
+    pub bootstrap: Vec<MeshRelayBootstrapView>,
 }
 
 /// One authorized relay of the installed ceiling.
@@ -837,6 +844,29 @@ pub struct MeshRelayEffectiveView {
     /// Proxenos-managed relay.
     pub tier: Option<u32>,
     /// That voucher's expiry (RFC 3339); `None` when there is none.
+    pub tier_expiry: Option<String>,
+}
+
+/// One bootstrap-window relay + its classified health (byzantion/10.5a
+/// as-built — the activation-moment rows). Deliberately has NO `name`
+/// field: a bootstrap relay has no ceremony name, and a field that cannot
+/// be truthful should not exist. Health/classification semantics are
+/// identical to [`MeshRelayEffectiveView`].
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshRelayBootstrapView {
+    /// The parse-normalized config `relay_urls` entry.
+    pub url: String,
+    /// See [`MeshRelayEffectiveView::gate_class`].
+    pub gate_class: RelayGateClass,
+    /// See [`MeshRelayEffectiveView::gate_label`].
+    pub gate_label: Option<String>,
+    /// See [`MeshRelayEffectiveView::gate_detail`] (remote-authored;
+    /// tooltip-only, never the headline — hardening H8).
+    pub gate_detail: Option<String>,
+    /// See [`MeshRelayEffectiveView::tier`].
+    pub tier: Option<u32>,
+    /// See [`MeshRelayEffectiveView::tier_expiry`].
     pub tier_expiry: Option<String>,
 }
 

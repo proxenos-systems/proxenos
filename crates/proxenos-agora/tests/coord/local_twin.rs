@@ -24,16 +24,23 @@
 //! 3. **tag-98 → pane** — `app/src-tauri/src/fleet.rs`, test
 //!    `the_deny_class_matrix_separates_billing_from_everything_else`.
 //!
-//! Links 2 and 3 stay deterministic unit-level by necessity, not by choice:
-//! `mesh_status()` renders `relays.effective` only from the INSTALLED ceiling,
-//! and a ceiling entry must be `https` (`mesh_cert::relay_url_canonical`
-//! refuses any other scheme at mint AND at verify). A plain-HTTP loopback relay
-//! is therefore unrepresentable in a signed snapshot, so the twin necessarily
-//! lives in the bootstrap window (epoch 0) where `effective` is empty. Reaching
-//! tag-98 live would need an HTTPS twin, which `relay::spawn` cannot produce
-//! (it builds only `CertConfig::LetsEncrypt`). **"The twin passed" therefore
-//! does not mean "the pane was proven live"** — that claim belongs to the
-//! recorded operator observation, not to this file.
+//! Link 2 is live as of the bootstrap relay list
+//! (`bootstrap_gate_reaches_the_wire_live` reads the typed gate out of the
+//! real `QueryMeshStatusResponse`). It was live-unreachable at first build:
+//! `mesh_status()` renders `relays.effective` only from the INSTALLED
+//! ceiling, a ceiling entry must be `https`
+//! (`mesh_cert::relay_url_canonical` refuses any other scheme at mint AND at
+//! verify), and a hermetic relay cannot obtain a verifiable certificate — so
+//! the twin necessarily lives in the bootstrap window (epoch 0), where
+//! `effective` rendered nothing. The as-built fix is the SEPARATE
+//! `MeshRelaysProto.bootstrap` list (never a fold into `effective`, whose
+//! rows stay signed-derived by construction) — product-motivated, not test
+//! convenience: an epoch-0 seat denied by a managed relay is the ACTIVATION
+//! moment, and the subscribe banner must be able to reach that operator.
+//! Link 3 stays deterministic unit-level (the pane classifier is
+//! desktop-gated in a crate the mesh lane never builds). **"The twin passed"
+//! still does not mean "the pane was proven live"** — that final claim
+//! belongs to the recorded operator observation, not to this file.
 //!
 //! `no_voucher_deny_reaches_the_seat_classifier` closes as much of the gap as
 //! code can: it runs the REAL `classify_deny` over the REAL wrapped string via
@@ -939,6 +946,112 @@ async fn voucher_refresh_rebinds_and_admits_live() {
     .expect(
         "the fresh voucher must be presented WITHOUT a restart — the \
          gated-and-differing rebind is the mechanism under test",
+    );
+
+    token.cancel();
+    let _ = run.await;
+}
+
+/// byzantion/10.5a as-built: the typed gate reaches the REAL tag-98 wire
+/// body, live — the arm the bootstrap relay list makes possible.
+///
+/// Before that list, link 2 of the wire→pane chain was live-unreachable by
+/// construction: `effective` renders only from the installed ceiling, a
+/// ceiling entry must be `https`, and a hermetic relay cannot get a
+/// verifiable certificate — so the twin's epoch-0 seat rendered NO relay
+/// rows and link 2 lived on injected strings alone. The bootstrap list is
+/// the as-built fix (and not test convenience: an epoch-0 seat denied by a
+/// managed relay is the ACTIVATION moment, and the subscribe banner has to
+/// be able to reach that operator). This arm closes the loop: a real relay's
+/// real refusal, through the real supervisor, read out of the real
+/// `QueryMeshStatusResponse` — the exact bytes the Fleet pane consumes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bootstrap_gate_reaches_the_wire_live() {
+    use proxenos_mesh::{KeepaliveConfig, MeshConfig, MeshSupervisor};
+    use tokio_util::sync::CancellationToken;
+
+    let dir = tempfile::tempdir().unwrap();
+    let id = seat_id(dir.path(), "wire");
+    let twin = GatedTwin::start(dir.path(), &[(id, "dev-wire")]).await;
+
+    let root_pub_path = dir.path().join("wire/root-pub.sec1");
+    std::fs::write(&root_pub_path, twin.root.root_public_sec1()).unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        snapshot_path: dir.path().join("wire/snapshot.bin"),
+        transport_key_path: dir.path().join("wire/transport.key"),
+        capability_key_path: dir.path().join("wire/capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![twin.url.clone()],
+        relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: managed_suffixes(),
+        entitlement_refresh: Some(tx),
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_millis(200),
+        static_peers: vec![],
+        coordinators: vec![],
+        lan_discovery: false,
+        loopback_only: true,
+        events: None,
+        a2a_handler: None,
+        inference_handler: None,
+        advertise_inference: false,
+        serve_coordinator: false,
+    })
+    .await
+    .unwrap();
+    let status_client = sup.mesh_status_client();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    // The H7 nudge proves the deny was sampled and classified; the status
+    // read then rides the same event queue, so the fold is already folded.
+    tokio::time::timeout(PATIENCE, rx.recv())
+        .await
+        .expect("H7 must nudge")
+        .expect("channel open");
+
+    let relays = tokio::time::timeout(PATIENCE, async {
+        loop {
+            let relays = status_client
+                .status()
+                .await
+                .expect("supervisor running")
+                .relays
+                .expect("relays present on a mesh seat");
+            if relays.bootstrap.iter().any(|b| b.gated) {
+                return relays;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the typed gate must reach the tag-98 body");
+
+    assert!(relays.bootstrap_active);
+    assert!(
+        relays.effective.is_empty(),
+        "nothing may render as signed-derived at epoch 0"
+    );
+    assert_eq!(relays.bootstrap.len(), 1);
+    // Parse-compare: the wire carries the parse-normalized URL.
+    assert_eq!(
+        relays.bootstrap[0].url.parse::<iroh::RelayUrl>().unwrap(),
+        twin.url.parse::<iroh::RelayUrl>().unwrap()
+    );
+    assert!(
+        relays.bootstrap[0]
+            .gate_reason
+            .contains("entitlement: missing voucher"),
+        "got {:?}",
+        relays.bootstrap[0].gate_reason
     );
 
     token.cancel();

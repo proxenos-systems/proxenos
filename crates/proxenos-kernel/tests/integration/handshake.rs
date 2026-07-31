@@ -853,6 +853,10 @@ async fn query_mesh_status_gates_and_relays_the_report() {
             }],
             bootstrap_active: false,
             staged_rebind: true,
+            // A pre-10.5a writer emits no bootstrap rows; empty is that
+            // writer's faithful shape (the field itself is the 10.5a
+            // as-built append — see MeshRelayBootstrapProto).
+            bootstrap: vec![],
         }),
         peers: vec![proto::MeshPeerProto {
             device_uuid: "dev-odin".to_string(),

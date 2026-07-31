@@ -100,9 +100,19 @@
    * suggest subscribing (contract resolution 3). An `unauthorized:` deny is a
    * real problem but not a billing one, and a transient failure is not even
    * evidence of one. */
-  const gatedRelays = $derived.by(() =>
-    (status?.relays.effective ?? []).filter((e) => e.gate_class === "entitlement"),
-  );
+  const gatedRelays = $derived.by(() => [
+    // byzantion/10.5a as-built: BOTH lists feed the banner — an effective
+    // row (installed ceiling) and a bootstrap row (epoch 0, the activation
+    // moment) carry the same classified gate, and the activation-moment
+    // operator is exactly who the banner exists for. A bootstrap row has no
+    // ceremony name, so its URL is the label.
+    ...(status?.relays.effective ?? [])
+      .filter((e) => e.gate_class === "entitlement")
+      .map((e) => ({ label: e.name })),
+    ...(status?.relays.bootstrap ?? [])
+      .filter((b) => b.gate_class === "entitlement")
+      .map((b) => ({ label: b.url })),
+  ]);
   /** Short Status-cell text per deny class. Deliberately terse — the
    * explanatory sentence and the relay's own (untrusted) text live in the
    * tooltip, so a long refusal can never wrap the cell and shift the table. */
@@ -611,7 +621,7 @@
         LAN-only — this mesh keeps working on every path except the
         Proxenos-operated relays.
         <span class="muted">
-          Affected: {gatedRelays.map((r) => r.name).join(", ")}
+          Affected: {gatedRelays.map((r) => r.label).join(", ")}
         </span>
       </p>
     {/if}
@@ -630,6 +640,49 @@
       <span class="muted">This daemon isn't app-managed — restart it manually to apply.</span>
     {/if}
   </div>
+  {#if status.relays.bootstrap.length > 0}
+    <!-- byzantion/10.5a as-built: the bootstrap-window rows — the config
+         relays this seat is ACTUALLY homed on before any ceiling installs.
+         A separate table because they are a separate thing: nothing here is
+         ceremony-derived, so nothing here may sit among the signed rows.
+         This table is where the activation-moment operator sees their
+         relay's status (and, via the banner above, the subscribe copy). -->
+    <table class="data relays">
+      <thead>
+        <tr>
+          <th>Bootstrap relay (from config)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each status.relays.bootstrap as b (b.url)}
+          <tr>
+            <td class="mono">{b.url}</td>
+            <td>
+              <span
+                class="badge bootstrap"
+                title="from config relay_urls — no relay ceiling is installed yet (epoch 0)"
+              >bootstrap</span>
+              {#if b.tier}
+                <span
+                  class="badge tier"
+                  title={b.tier_expiry
+                    ? `subscription voucher valid until ${b.tier_expiry}`
+                    : "subscription voucher presented to this relay"}
+                >subscribed</span>
+              {/if}
+              {#if b.gate_class !== "none"}
+                <span
+                  class="badge {b.gate_class}"
+                  title={[b.gate_label, b.gate_detail].filter(Boolean).join(" — ")}
+                >{gateBadge(b.gate_class)}</span>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
   {#if status.relays.authorized.length === 0}
     <p class="muted">No authorized relays in the installed ceiling.</p>
   {:else}
@@ -1327,6 +1380,10 @@
     color: var(--ok);
   }
 
+  .badge.bootstrap {
+    background: rgba(120, 120, 120, 0.12);
+    color: var(--fg-muted);
+  }
   .badge.staged {
     background: rgba(237, 108, 2, 0.12);
     color: var(--warn);

@@ -338,6 +338,31 @@ message MeshRelayEffectiveProto {
   string tier_expiry = 6;
 }
 
+// One BOOTSTRAP-window relay row (byzantion/10.5a as-built): a config
+// `relay_urls` entry the seat is homed on at installed epoch 0, with the
+// same RAM-only advisory health as an effective row. A SEPARATE message —
+// never folded into `MeshRelayEffectiveProto` — so `effective` keeps its
+// signed-provenance invariant by construction: every effective row derives
+// from a ceremony artifact, every bootstrap row from operator config, and
+// no reader can confuse them by forgetting a flag. Deliberately has NO
+// `name` field: a bootstrap relay has no ceremony name, and a field that
+// cannot be truthful should not exist. This row is what lets the Fleet
+// pane's subscribe banner reach the ACTIVATION-moment operator — a fresh
+// seat denied by a managed relay before its first snapshot installs.
+message MeshRelayBootstrapProto {
+  // The parse-normalized config `relay_urls` entry (normalized because the
+  // seat's live relay map holds parsed URLs; the signed-raw discipline of
+  // effective rows has no signed raw string to preserve here).
+  string url = 1;
+  // Identical semantics + trust posture to the MeshRelayEffectiveProto
+  // fields of the same names (gated/gate_reason/tier/tier_expiry —
+  // hardening H8 applies: gate_reason is UNTRUSTED relay-authored text).
+  bool gated = 2;
+  string gate_reason = 3;
+  uint32 tier = 4;
+  string tier_expiry = 5;
+}
+
 // The seat's relay posture: the ceiling, the operator's selection beneath
 // it, the effective intersection, and the two window flags.
 message MeshRelaysProto {
@@ -350,11 +375,19 @@ message MeshRelaysProto {
   repeated string selection = 3;
   repeated MeshRelayEffectiveProto effective = 4;
   // Installed epoch 0: nothing installed, config `relay_urls` in force.
+  // NOT redundant with `bootstrap` below: a LAN-only bootstrap seat is
+  // `bootstrap_active = true` with an EMPTY bootstrap list.
   bool bootstrap_active = 5;
   // A nonempty effective set with no relay transport bound — the 0→n
   // rebind floor (byzantion/5.3): the ceiling is installed but staged
   // until the daemon restarts.
   bool staged_rebind = 6;
+  // The bootstrap-window relay rows (byzantion/10.5a as-built): populated
+  // iff `bootstrap_active`, from the seat's live relay-map posture. Old
+  // writers omit it (an empty list — the pre-10.5a rendering); old readers
+  // ignore it. See MeshRelayBootstrapProto for why this is not folded into
+  // `effective`.
+  repeated MeshRelayBootstrapProto bootstrap = 7;
 }
 
 // One peer row: presence + reason + the RAM-only 6.1 retentions
