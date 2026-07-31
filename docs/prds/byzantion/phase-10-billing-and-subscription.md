@@ -33,8 +33,9 @@
 > voucher artifact) is the trunk. 10.2 (the relay gate) and 10.3 (the
 > `ee/` bring-up) parallelize after 10.1; 10.4 needs 10.3 plus the App
 > Store Connect ops; 10.5a needs 10.1 (fixtures) and meets 10.2 in the
-> local-twin e2e; 10.6 (production flip + capstone) is last and needs
-> everything. Live validation serializes on operator presence: the phone
+> local-twin e2e; 10.6a (the deploy half) supplies 10.5b's public-HTTPS
+> prerequisite; 10.6b (flip + capstone) is last and needs everything.
+> Live validation serializes on operator presence: the phone
 > (sandbox purchases) and fsn1 (the production relay).
 > **Version:** NO bump during the phase (bump-at-close only). Close
 > version: **`0.22.0`**. **Audit kinds STAY 51 — this phase adds ZERO
@@ -81,14 +82,15 @@ Standing commitments this phase inherits:
    metadatum — *"root X is paid"* — held only at the `ee/` entitlement
    service, never at the relay.
 
-The phase lands billing in seven moves: **(10.0)** ratify ADR 0028 + amend
+The phase lands billing in eight moves: **(10.0)** ratify ADR 0028 + amend
 the standing docs; **(10.1)** the voucher artifact in `proxenos-mesh-cert`
 — the trust primitive, golden-vectored from birth; **(10.2)** the relay-side
 admission gate + the multi-tenant slot registry in `proxenos-agora`;
 **(10.3)** the `ee/` workspace bring-up + the entitlement service core +
 the boundary apparatus; **(10.4)** the App Store rail + Proxenos Root's
 bounded StoreKit pane + the deployable artifact; **(10.5a)** the seat's
-voucher fetch/attach/refresh + the desktop app's tier signal; **(10.6)**
+voucher fetch/attach/refresh + the desktop app's tier signal; **(10.6a)**
+the production entitlement service + the vouchered fleet; **(10.6b)**
 the production fsn1 flip + the recorded capstone. Close at `0.22.0`.
 
 ## Goals
@@ -120,7 +122,7 @@ the production fsn1 flip + the recorded capstone. Close at `0.22.0`.
    fetch/cache/attach scoped to managed-suffix relays; the refresh cycle
    that ratchets the slot horizon; the tag-98 four-field proto3 append +
    the Fleet pane's tier badge and honest gated-relay copy.
-6. **The recorded capstone on real infrastructure** (10.6): a
+6. **The recorded capstone on real infrastructure** (10.6a+10.6b): a
    sandbox-purchase-backed paying mesh relaying through fsn1 under
    `Production` + the SE root; a voucherless seat denied typed; the
    multi-tenant, expiry, BYO, and LAN-only arms — `results/M10.6.jsonl`,
@@ -480,7 +482,7 @@ out of envelope.) Test: a non-member Fetch of an existing foreign slot is
 indistinguishable from an unknown authority.
 
 **H2 — The relay's own colocated coordinator is self-admitted (10.2; gates
-10.6).** In hosted mode the coordinator endpoint opens a relay-client
+10.6b).** In hosted mode the coordinator endpoint opens a relay-client
 connection to its own relay (`coord.relay_urls`), which hits `on_connect`
 and — having no voucher — is denied `entitlement: missing voucher`, killing
 fleet-wide membership distribution at the flip. `run_hosted` knows its own
@@ -986,23 +988,58 @@ reason in the Fleet pane.
 > Deferring it again requires the same explicit naming — it may not quietly
 > become 10.6's problem, and no capstone arm may stand in for it.
 
-**byzantion/10.6 — the production flip + the recorded capstone
-(+ close).** First half, the LOAD-BEARING deploy order: the production issuer
-ceremony (key minted per the 10.4 runbook; pubkey pinned on fsn1 —
-production pins ONLY the production issuer) → entitlementd deployed
-(target: the operator's call at execution — default proposal a separate
-small instance at `entitlement.proxenos.systems`, keeping the issuer key
-off the relay box; fsn1-colocated is the recorded fallback) →
-`comp add` the house root (open-ended) → VERIFY the fleet's seats hold
-fetched vouchers → fsn1 flipped to `[relay.entitlement]` (rollback =
-config revert, safe by 10.2's byte-identical guarantee); house-mesh
-continuity watched across the flip — the fleet's own daily fetch is the
-production pipeline canary from this point on. Second half: the recorded capstone
-(arms below) → `results/M10.6.jsonl`; then the close: version `0.22.0`
-+ CLAUDE.md status snapshot + phase-table row + versioning PLANNED-marker
-drop + README phase-10 CLOSED + the staged invariants text applied
-as-built. *Exit:* capstone PASS runtime-computed; the close commit green
-on all lanes.
+> **RENAMED at byzantion/10.6a.** What was one 10.6 milestone is now
+> **10.6a** (the production entitlement service + the vouchered fleet:
+> the issuer ceremony, the deploy at `entitlement.proxenos.systems`, the
+> house comp row, the fleet roll, per-seat voucher verification —
+> closeable on its own recorded acceptance) and **10.6b** (the fsn1 flip
+> + the recorded capstone + the close). The split exists so the deploy
+> half can close on verified fleet vouchers without claiming the flip,
+> and so 10.5b's hard gate gains its prerequisite (a publicly-reachable
+> HTTPS deployment) without the flip riding along. "10.6" unqualified
+> continues to name the pair; `results/M10.6.jsonl` stays the single
+> capstone record, written at 10.6b; the 10.6a exit records to
+> `results/M10.6a.jsonl`. `colocated_coordinator_survives_the_flip` (H2)
+> stays 10.6b's opening arm, run live BEFORE the flip.
+
+**byzantion/10.6a — the production entitlement service + the vouchered
+fleet.** *What lands where:* the LOAD-BEARING deploy order, flip excluded:
+the production issuer ceremony (key minted per the 10.4 runbook ON the
+deploy box, no backup by design — pre-pin loss is a five-minute re-key,
+and nothing pins the key until 10.6b) → entitlementd deployed behind
+public HTTPS (the hosting call RESOLVED at planning, operator-ratified: a
+separate small instance — Hetzner cx23, fsn1 — at
+`entitlement.proxenos.systems`, keeping the issuer key off the relay box;
+Caddy-terminated TLS with a grey-cloud DNS record, so voucher bearer
+tokens never transit a third-party terminator; the SANDBOX App-Store rail
+configured from deploy so 10.5b needs zero redeploy — `serve` never dials
+Apple) → `comp add` the house root (open-ended), ordered BEFORE the DNS
+record exists (any 404 reads as the TYPED `unknown_root` refusal and a
+quiet daily backoff — pre-DNS comp-add makes that race structurally
+impossible) → the fleet's seats rolled to ≥10.5a binaries → VERIFY the
+seats hold fetched vouchers (`voucher.b64` + the tag-98 effective row
+`tier=1`, `gated=false` pre-flip; named deferrals recorded,
+deferred-never-masks-pass). Explicitly NOT here: the fsn1 flip (fsn1 is
+not touched at all this milestone) and ANY Apple/ASC call — the deploy
+UNBLOCKS Runbook 3 steps 6–7, which open 10.5b, operator-driven. *Exit:*
+`results/M10.6a.jsonl` PASS runtime-computed — the split recorded, the
+issuer ceremony recorded (public values only), `healthz` over valid
+public TLS, the house comp row live, mint controls (loopback + public
+positive, fixture-root negative typed), per-seat voucher verification,
+fsn1 untouched.
+
+**byzantion/10.6b — the production flip + the recorded capstone
+(+ close).** *What lands where:* the flip order: the production issuer
+pubkey pinned on fsn1 (production pins ONLY the production issuer) →
+`colocated_coordinator_survives_the_flip` (H2) run live → fsn1 flipped to
+`[relay.entitlement]` (rollback = config revert, safe by 10.2's
+byte-identical guarantee); house-mesh continuity watched across the flip
+— the fleet's own daily fetch is the production pipeline canary from this
+point on. Then the recorded capstone (arms below) → `results/M10.6.jsonl`;
+then the close: version `0.22.0` + CLAUDE.md status snapshot + phase-table
+row + versioning PLANNED-marker drop + README phase-10 CLOSED + the staged
+invariants text applied as-built. *Exit:* capstone PASS runtime-computed;
+the close commit green on all lanes.
 
 ## Runbook (the load-bearing ops facts)
 
@@ -1030,15 +1067,15 @@ on all lanes.
   10.5b sandbox rehearsal against Apple's real chain, and a green
   `SKTestSession` run proves nothing about it. Trigger to revisit: a second
   consumer for a shared iOS scheme.
-- **The issuer ceremony (10.4 runbook, executed at 10.6):** generate
+- **The issuer ceremony (10.4 runbook, executed at 10.6a):** generate
   P-256 (file, 0600), derive `issuer_key_id` (8-byte SHA-256 prefix),
   record the pubkey in the fsn1 pinning config; rotation = pin both,
   rotate mint, unpin old. The key never enters the repo.
-- **fsn1 (the production flip):** the 10.6 deploy order is load-bearing
-  (issuer ceremony → entitlementd → `comp add` the house root → verify
-  the fleet's seats hold vouchers → flip); `chown proxenos:proxenos` any
-  root-installed snapshot per the standing ops note; rollback is the
-  config revert.
+- **fsn1 (the production flip):** the 10.6a→10.6b order is load-bearing
+  (10.6a: issuer ceremony → entitlementd → `comp add` the house root →
+  verify the fleet's seats hold vouchers; 10.6b: pin the issuer pub → H2
+  live → flip); `chown proxenos:proxenos` any root-installed snapshot per
+  the standing ops note; rollback is the config revert.
 - **The capstone drive:** one session; the phone (sandbox purchase) → the
   paying-mesh seat → fsn1 arms; the local twin runs the accelerated
   expiry/isolation arms; every arm lands in `results/M10.6.jsonl` with
@@ -1153,10 +1190,12 @@ on all lanes.
   Apple-signed sandbox artifacts (recorded during 10.4) + the local
   test-chain dev mode; a fixture-drift on Apple chain rotation is a
   known, cheap re-record.
-- **entitlementd hosting:** the deployment target is the operator's call
-  at 10.6 (separate small instance recommended; fsn1-colocated
-  fallback recorded — colocating puts the issuer key on the relay box,
-  the custody caveat to weigh).
+- **entitlementd hosting:** RESOLVED at 10.6a planning (operator-ratified):
+  a separate small instance (Hetzner cx23, fsn1) at
+  `entitlement.proxenos.systems`, Caddy-terminated TLS on a grey-cloud
+  record, the sandbox App-Store rail configured from deploy — the issuer
+  key stays off the relay box, honoring the recorded custody caveat
+  (fsn1-colocated was the fallback; the caveat is why it lost).
 - **The own-fleet outage tail (accepted, ledger rider):** with no exempt
   admission path, an entitlementd outage longer than ~7–8 days (cached
   voucher validity + slack) degrades the operator's own fleet to
@@ -1210,9 +1249,9 @@ on all lanes.
   `bootstrap` list at field 7 — proto3 tail-only, advisory; effective
   rows stay signed-derived by construction, bootstrap rows are the
   epoch-0 config posture).
-- **Close:** CLAUDE.md status snapshot + phase table; `versioning.md`
-  PLANNED marker dropped; byzantion README phase-10 CLOSED; the
-  data-inventory contract's final as-built pass.
+- **Close (10.6b):** CLAUDE.md status snapshot + phase table;
+  `versioning.md` PLANNED marker dropped; byzantion README phase-10
+  CLOSED; the data-inventory contract's final as-built pass.
 
 ## What this phase does NOT cover
 
