@@ -108,6 +108,21 @@ links here rather than carrying the detail inline.
   (the make-or-break selection — without it the assignment cannot be dual-licensed),
   then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
   `arm: true` + branch protection); no external PRs are accepted until armed.
+  **Signature-store plumbing (decided 2026-07-31)**: implement arming via the
+  `contributor-assistant/github-action` (CLA Assistant Lite — gates the PR until
+  the contributor click-signs via PR comment) and point its signature store at a
+  **private** repo, superseding the yml scaffold's "dedicated branch/file in
+  this repo" suggestion (update that comment when arming) — either
+  `proxenos-systems/corporate-records` (live as of 2026-07-31: the
+  company-records archive whose `ip/` holds the executed founder/entity
+  agreements; the action's API commits are GitHub-web-flow-signed, so that
+  repo's required-signatures ruleset stays green) or a dedicated
+  `cla-signatures` repo (smaller blast radius — the public repo's workflow
+  token needs `contents: write` on whichever store it targets). Pick at arming
+  time; the executed heavyweight instruments (entity CLAs, employee/contractor
+  IP assignments) are deposited in `corporate-records/ip/` either way, each
+  beside a note of the CLA text version signed (commit hash of
+  `CLA-individual.md` / `CLA-entity.md`).
   (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
   **formed** (**Proxenos Systems PBC**, a Delaware public benefit corporation) and
   the founder→PBC IP assignment is **executed** — not via the standalone
