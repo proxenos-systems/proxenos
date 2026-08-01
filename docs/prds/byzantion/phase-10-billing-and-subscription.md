@@ -1028,6 +1028,63 @@ public TLS, the house comp row live, mint controls (loopback + public
 positive, fixture-root negative typed), per-seat voucher verification,
 fsn1 untouched.
 
+> **CLOSED** (2026-07-31/08-01; split commit `6c69806`, execution merge
+> `7b258ce` — origin/main folded in, zero conflicts, full gates + mesh
+> lanes green on both hosts; this record's commit closes it). Version
+> stays `0.21.0` (milestone, not phase close); audit kinds stay **51**;
+> no new IPC tag, grant, proto field, or migration — the milestone is
+> ops + docs by construction.
+>
+> **The exit, recorded** (`results/M10.6a.jsonl`, PASS on all nine
+> evaluated arms + ONE named deferral; transcripts beside it —
+> deploy/controls/three seat-status captures): the production
+> entitlement service is LIVE at `https://entitlement.proxenos.systems`
+> — `proxenos-entitlement-1` (Hetzner cx23, fsn1), Caddy + Let's
+> Encrypt on a grey-cloud record, the SANDBOX App-Store rail mounted
+> from deploy (`serve` never dials Apple), issuer
+> `b5e587ff4a25ec65` minted on-box (seed 0600 uid-10001, no backup by
+> design), the house root comp'd open-ended BEFORE the DNS record
+> existed (the typed-404 quiet-backoff race structurally closed).
+> mac-dev, odin-dev, and Mjolnir hold fetched vouchers on PURE seat
+> defaults — zero config edits, zero fsn1 changes: standing up DNS +
+> service flipped the fleet from hourly transport-retry to live fetch,
+> and the fleet's daily fetch is the production pipeline canary from
+> this point on.
+>
+> **DESCOPED, honestly (the house rule: named, never masked).** frigg
+> was NOT rolled: the box is down (operator-reported at plan approval;
+> unresolved livelock history) and was not even ssh'd. Its probe → roll
+> (onto the merged branch — plain pre-merge phase-10 would fail its
+> whole `list_backends` on the kind-5 rows) → voucher verification is a
+> named **10.6b PRE-FLIP gate**: a post-flip fsn1 denies a voucherless
+> frigg at reconnect, so the flip may not run until frigg verifies (or
+> its absence is re-named at 10.6b with the same explicitness).
+>
+> **10.5b is UNBLOCKED.** Runbook 3 steps 6–7 (the ASC sandbox
+> Server-Notifications URL — public HTTPS now exists — then
+> `request-test-notification` before any purchase) are actionable,
+> operator-driven Apple calls. Zero Apple/ASC calls were made in
+> 10.6a; the `.p8`'s move to its durable home + the box is a
+> credential move, not a call.
+>
+> **AS-BUILT riders** (full chains in
+> `transcripts/M10.6a-deploy.log`): trixie's Docker needs
+> `docker-buildx` (the Dockerfile's cache mounts require BuildKit) AND
+> `docker-cli` (split out of `docker.io`); the issuer key lands
+> `0600 uid 10001` by construction when `keygen` runs in-container
+> through the bind mount (group renders as the image's internal gid —
+> mode 600 nullifies it); the seat-roll failure class of the day was
+> environment, not code — the empty-guest-image hatch fires when a
+> selfhost rebuild runs without `PROXENOS_PREBUILT_*` set (macOS twin
+> of the recorded Linux `SELFHOST_BASE_IMAGE` rule; the daemon then
+> hangs at the boot-time guest-image step, and the isolated smoke does
+> NOT catch it — the auto-rollback did, twice), and odin's backend
+> doctor surfaced a rotted Secret-Service D-Bus context at restart
+> (the frigg-recipe `PROXENOS_SKIP_BACKEND_DOCTOR=1` drop-in now
+> stands on odin too); on Windows, proxd selects its state dir by the
+> `--state-dir` FLAG (the selfhost ExecStart idiom), never
+> `PROXENOS_STATE_DIR`.
+
 **byzantion/10.6b — the production flip + the recorded capstone
 (+ close).** *What lands where:* the flip order: the production issuer
 pubkey pinned on fsn1 (production pins ONLY the production issuer) →
