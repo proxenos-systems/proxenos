@@ -16,10 +16,8 @@
 
 33 independent finder lenses over the tree (15 scoped to the phase-10 delta, 18
 sweeping the rest), each finding then handed to a separate adversarial refuter
-instructed to kill it. 110 raw findings; this PRD carries the repo-wide subset.
-Verification state is recorded per item — `confirmed (read)` means the deciding
-code was read directly and the chain reproduced; `converged (N)` means N lenses
-that could not see each other landed on the same defect.
+instructed to kill it. 121 raw findings, 121 verdicts; this PRD carries the
+repo-wide subset (66 findings — 57 confirmed, 9 refuted).
 
 The tree was clean going in: `cargo clippy -D warnings` green on the workspace,
 the mesh-feature crates, and `ee/`; all test lanes passing (ipc 20, mesh 75,
@@ -31,39 +29,50 @@ changed test is the regression evidence.
 Explicitly **not** in scope: release-engineering items (they have their own
 checklist), documented deferrals in `docs/future/`, missing features, and style.
 
-### ⚠️ Verification is uneven — read this before triaging
+### Verification is COMPLETE — and it moved a lot
 
-The run ended by hitting the session usage limit: **154 agents, 99 completed, 55
-errored**, and the failures were not distributed evenly. Every failure was a
-*refuter*, and almost all of them were the **repo-wide** lenses —
-`r-sbx-linux`, `r-sbx-fc-p9`, `r-sbx-avf`, `r-windows`, `r-store`, `r-creds`,
-`r-audit`, `r-caps`, `r-endpoint`, `r-routing`, `r-backends`, `r-mesh`,
-`r-meshcert`, `r-ipc`, `r-recipes-net`, `r-app`, `r-crosscut`.
+The first run died on the session limit with 55 refuters unrun. A resume
+(`resumeFromRunId`, finders replayed from cache) closed the gap: **154 agents,
+154 completed, 0 errors — 121 findings, 121 verdicts.**
 
-Net effect on confidence:
+| Bucket | Confirmed | Refuted |
+|---|---|---|
+| phase-10 (the separate worklist) | 47 | 8 |
+| **repo-wide (this PRD)** | **57** | **9** |
 
-| Bucket | Confirmed | Refuted | Unverified |
-|---|---|---|---|
-| phase-10 (the separate worklist) | 47 | 8 | few |
-| **repo-wide (this PRD)** | **8** | **3** | **most** |
+Verification was worth its cost. In this bucket it **killed three of the
+headline findings this PRD was originally built around** and corrected the
+severity of most of the rest downward:
 
-So most findings in this document carry the *finder's* evidence and my own reading
-where I did it, but **not** an independent adversarial check. That matters,
-because in the phase-10 bucket — which did get verified — the refuters overturned
-8 findings, including two I had personally confirmed by reading. A similar
-fraction here should be assumed wrong until checked.
+- the ADR-0027 **symlink-containment bypass** — refuted (was M1's second item);
+- **ceremony v3 cross-member key-slot unification** — refuted (was M13, a whole
+  milestone);
+- the **UDS socket-steal** — refuted (was M12's lead item).
 
-Practical guidance: **verify before fixing**, especially M1 (I read `fc_shares`
-myself, so that one stands), M4 (a spec decision either way), and M6's
-`arcbox-vz` item (flagged in-place as needing confirmation). Re-running just the
-verification is cheap relative to the finding pass — the finders are all cached,
-so `Workflow({scriptPath, resumeFromRunId})` in the same session replays them for
-free and re-runs only the dead refuters.
+Severity corrections, all downward: the two redirect findings and the Windows
+pipe descriptor high→medium; the empty-`ports` lattice high→medium; the NaN
+scorer high→medium; the mesh serve panic high→**low** (the panic is confirmed by
+execution, but the "persistent per-peer serving outage" blast radius was not
+upheld); the llama.cpp path leak medium→low.
 
-Two further caveats on the verdicts that *did* land: the safety classifier was
-unavailable when reviewing the `r-audit` and `r-creds` refuters, so their output
-warrants an extra look; and two refuter agents wrote scratch tests into the tree
-despite read-only instructions (captured, run, and reverted — `git status` clean).
+Net: **1 critical, 6 high** survive in this bucket, and the ordering below is
+rewritten to match. The largest high-severity cluster is now M6 (lifecycle),
+not the credential-egress work this PRD originally led with.
+
+**A process lesson worth recording.** The socket-steal finding was refuted
+because it is already tracked as
+[`docs/future/0020-stale-socket-steal-liveness.md`](../future/0020-stale-socket-steal-liveness.md)
+— `Status: Open`, `Severity: low`, `Blocking: Not blocking`, indexed in the
+lint-enforced tracker. The finder asserted no deferral existed and that claim was
+not checked before it reached this document. **Grep `docs/future/` for any
+finding before acting on it**; the tracker exists precisely so this does not
+happen twice.
+
+One caveat on the verdicts: the safety classifier was unavailable when reviewing
+the `r-audit` and `r-creds` refuters, so those warrant an extra look. Across both
+runs seven agents wrote into the tree despite read-only instructions; everything
+was captured, run where it was evidence, and reverted (`git status` clean, fmt
+clean, tests green).
 
 ## Decision
 
@@ -74,17 +83,17 @@ flagged as **decide first**; they must not be "fixed" by picking the convenient
 side.
 
 **No new dependencies.** No new IPC tag, no new audit kind, no migration, no new
-capability. Two items touch `third_party/p9` (already vendored via
-`[patch.crates-io]`) and one touches `third_party/arcbox-vz` (already vendored);
-both are existing patch surfaces, so neither is a new divergence.
+capability. One item touches `third_party/p9` and one `third_party/arcbox-vz`,
+both already vendored via `[patch.crates-io]` — existing patch surfaces, so
+neither is a new divergence.
 
 Normative specs touched: `invariants.md` (the p9/landlock fail-closed claim, the
-ADR-0027 symlink-containment claim, the llama.cpp `model_variant_id` rule, the
-endpoint byte-for-byte pass-through claim, the Windows "pipe ACL is the access
-boundary" claim), ADR 0027, the three-keys-kept-distinct rule (ADR 0011/0015, see
-M13), `IdentityStore`'s `uid_or_sid` contract (see M12), and
+llama.cpp `model_variant_id` rule, the endpoint byte-for-byte pass-through claim,
+the Windows "pipe ACL is the access boundary" claim), `IdentityStore`'s
+`uid_or_sid` contract (see M12), and
 `docs/prds/v1.0/phase-3-network-policy.md` (self-inconsistent on empty `ports` —
-see M4).
+see M4). ADR 0027 is **no longer** touched: its symlink-containment claim was the
+refuted finding.
 
 ### Data inventory — no new data stream
 
@@ -98,11 +107,13 @@ because the fix creates one.
 | Prompt body on a 307/308 redirect (**removed by M2**) | full inference request body | daemon → backend → redirect target | nowhere on our side | today: per request. Ended by M2. |
 | `model_variant_id` carrying a host filesystem path (**removed by M9**) | Windows username + model directory layout | pools table → endpoint `/v1/models` → app → **every mesh peer** via `cross_node_view` | `pools` table, durable | today: until the pool is removed by a probe. Ended by M9 (basename only); existing rows need a re-probe to be rewritten. |
 
-### Custody table — credential and key custody are in scope (M2, M13)
+### Custody table — credential custody is in scope (M2, M2b)
 
-Covers the resolved backend secret on the two paths M2 changes, plus the mesh key
-slots M13 concerns. Nothing about custody *changes* — the table records where the
-material is today and which step each milestone closes.
+Covers the resolved backend secret on the paths M2 changes and M2b repairs.
+Nothing about custody *changes* — the table records where the material is today
+and which step each milestone closes. (The mesh key-slot rows are retained for
+context even though M13 was refuted: the two seeds really do share an encoding,
+which is why the confusion was plausible enough to file.)
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
@@ -112,8 +123,8 @@ material is today and which step each milestone closes.
 | On the wire to the configured backend | `x-api-key` / `Authorization` header | plaintext over TLS | the operator-configured backend host |
 | **On the wire after a redirect (today)** | same header, replayed | plaintext over TLS | **any host the backend names** — this is the step M2 removes |
 | Audit | `credential.resolved` | consumer + backend id only, never the secret | anyone with audit read |
-| Mesh transport seed (M13) | `<state_dir>/mesh/*.key`, 0600 (owner-only DACL on Windows) | 64 hex chars = a 32-byte Ed25519 seed | the seat's own user |
-| Mesh capability seed (M13) | `<state_dir>/mesh/capability.key`, 0600 | same encoding — which is why one can be fed to the other's constructor | the seat's own user |
+| Mesh transport seed (context) | `<state_dir>/mesh/*.key`, 0600 (owner-only DACL on Windows) | 64 hex chars = a 32-byte Ed25519 seed | the seat's own user |
+| Mesh capability seed (context) | `<state_dir>/mesh/capability.key`, 0600 | same encoding — which is why one can be fed to the other's constructor | the seat's own user |
 | Mesh root (unchanged) | iPhone Secure Enclave | hardware-held, non-extractable | the operator's phone, under biometric/passcode |
 
 ### Disclosure
@@ -128,10 +139,7 @@ is user-visible — it needs a release note naming the kernel condition and the
 NetworkPolicy grants depending on which side of the ambiguity is chosen; whichever
 is picked gets its own release note. M12's Windows half changes who may open the
 host pipe and begins recording a real SID — a behaviour change on that platform,
-and an advisory alongside M1/M2. M13 tightens what a ceremony request may declare,
-so a previously-accepted malformed request will now be refused; the release note
-should name that so an operator who hits it knows it is deliberate. Everything else
-is invisible to users.
+and an advisory alongside M1/M2. Everything else is invisible to users.
 
 ---
 
@@ -159,23 +167,6 @@ in production"), as does `invariants.md:1917-1919`. **Fix:** return the
 `RulesetStatus` and have `serve_p9_connection` close the stream on anything other
 than enforced; replace the version heuristic with a real ABI probe.
 
-**R2 — ADR-0027 symlink containment is bypassable by chaining two admitted links.**
-`third_party/p9/src/server/mod.rs:889-902` · **high**. The containment walk scores
-every non-`..` target component as `+1` depth without stat'ing it, so a component
-that *is* a previously-planted symlink to an ancestor is scored `+1` while it
-really contributes `−1` — a two-level error per hop. `Tsymlink(dir, "p", "..")` is
-admitted by design (depth 1 → 0). `Tsymlink(dir, "esc", "p/../secret")` walks
-lexically to depth 2, never negative, and is admitted — but resolves outside the
-share. Each admitted link is a fresh building block, so k iterations reach `/`.
-The operator's own `grep -r`/`tar`/backup over their workspace then follows it.
-This is *not* the recorded rename-TOCTOU residual — no rename is involved. The
-test suite pins the four escapes it thought of and has no chained case. **Fix:**
-stop scoring lexically — resolve under containment (`openat2` with
-`RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS` relative to the retained root fd, or a
-component-wise `O_PATH|O_NOFOLLOW` walk), keeping the absolute-target and
-out-of-root-parent-fid checks as cheap pre-filters. ADR 0027's security claim has
-to be restated to whatever the fix actually delivers.
-
 **R3 — unbounded fid table lets a guest exhaust the daemon's descriptors.**
 `third_party/p9/src/server/mod.rs:672` · **high**. `walk` inserts an fd-holding
 `Fid` for any unused client-chosen `newfid`, with no cap; only client-driven
@@ -188,8 +179,17 @@ IPC `accept()`, other sandboxes' control channels — starts returning EMFILE.
 the vendored server; consider accelerating the ADR-0026 out-of-process sidecar.
 
 **Acceptance:** a host with Landlock unavailable refuses the writable bind at
-create (test with the probe forced false); a chained-symlink escape is refused and
-has a regression test; a fid flood is refused with EMFILE past the ceiling.
+create (test with the probe forced false); a fid flood is refused with EMFILE past
+the ceiling.
+
+> **Refuted here, recorded so it is not re-raised:** a chained-symlink escape
+> (two individually-admitted `Tsymlink`s whose lexical depth ignores symlink
+> components) *does* work — the verifier reproduced it — but it is a second route
+> to the residual **ADR 0027 already accepts, documents, and pins with an
+> executable test** (`fc_shares.rs:739` admits `symlink("toroot", "..")` by
+> design). It grants a guest nothing the accepted route does not. If the accepted
+> residual is ever revisited, both routes close together; on its own it is not a
+> defect.
 
 ## M2 — credentialed requests follow redirects
 
@@ -483,59 +483,12 @@ The correct primitive already exists and is used one file over:
 an SDDL scoped to the daemon's own user SID plus `SY`, and populate a real SID via
 `ImpersonateNamedPipeClient` + `GetTokenInformation(TokenUser)`.
 
-**R40 — UDS bind unlinks and steals a live daemon's socket.**
-`crates/proxenos-ipc/src/listener.rs:137-153` · **high**. The `EADDRINUSE`
-recovery unlinks and rebinds on the stated premise that "the caller's daemon-state
-lockfile is what makes that safe". The premise is false: the lock is
-`<state_dir>/daemon.lock` (state-dir scoped) while `default_socket_path(uid)` is
-`${XDG_RUNTIME_DIR}/proxenos-<uid>.sock` and takes no state dir. So a second daemon
-with a *different* `--state-dir` acquires a different lock, succeeds, unlinks the
-first daemon's **live** socket, and rebinds. Both daemons' `socket-path` discovery
-files then name the same path, so every client silently connects to the second
-daemon — different store, different sessions, different credentials — with no error
-on either side. `Drop` then unconditionally removes the path, leaving the first
-daemon running and permanently unreachable with no log line.
-
-This is directly reachable from the repo's own dogfood setup: the selfhost daemon
-runs with `--state-dir $SELFHOST_HOME/state` while a dev `proxd` uses the default,
-and neither the launchd plist nor the systemd unit sets `XDG_RUNTIME_DIR`/`TMPDIR`.
-That only the smoke-test path isolates it is evidence the collision is known but
-unhandled on the real path. **Fix:** derive the socket path from the locked
-resource (`<state_dir>/daemon.sock`, or a state-dir hash when a short AF_UNIX path
-is needed); probe with `connect()` before unlinking and refuse if it answers;
-record `(dev, ino)` at bind so `Drop` only removes its own socket.
-
 **R41 —** `accept_unix` propagates transient `accept(2)` errors while tokio leaves
 readiness set, so the daemon accept loop busy-spins · **low**.
 
 **Acceptance:** on Windows, a second local account cannot open the host pipe, and
 `uid_or_sid` carries a real SID; on Unix, starting a second daemon with a different
 state dir neither steals nor deletes the first's socket.
-
-## M13 — ceremony v3 admits cross-member key-slot unification
-
-`ios/ProxenosRoot/ProxenosRoot/CeremonyRequest.swift:217-239` · **high**.
-
-The decode keeps two independent sets (`endpoints`, `capabilities`) and checks
-`capability_pubkey != endpoint_id` only *within* a member. Nothing rejects setting
-member A's `capability_pubkey` to member B's `endpoint_id` — and endpoint ids are
-public (they ride every snapshot and render in the Fleet pane). All four existing
-guards pass, `verify_cert` admits the cert, and the phone's diff screen shows only
-`prefix(8)…→prefix(8)…`, so the operator cannot see that the new value is another
-member's endpoint.
-
-Consequence: the transport keyfile is 64 hex chars encoding the 32-byte Ed25519
-seed, which is exactly the input `CapabilityKey::from_seed` takes. So whoever holds
-B's transport secret can mint capability envelopes that `verify_envelope` accepts
-as issued by **A**, yielding `Requestor::FleetPeer { device_uuid: "A" }` with A's
-grants on every seat. That defeats the "three keys kept distinct" rule (ADR
-0011/0015) at the composition layer.
-
-**Fix:** reject any request where a `capability_pubkey` appears in the `endpoints`
-set (or vice versa) across the whole member list, not just per-member — and
-enforce it authoritatively in `proxenos-mesh-cert` at mint, with the phone check
-staying loud pre-validation per the existing discipline. Render enough of the key
-on the diff screen (or a named collision warning) that the operator can see it.
 
 **R42 —** `verify_envelope`'s documented audience/presenter contract is inverted
 relative to every call site · **low** (doc side, but on a security-critical
@@ -561,6 +514,26 @@ Recorded so a future pass does not spend budget rediscovering them.
 - **A transient backend fault does not burn a `use_count_limit` slot**
   (`credentials/src/broker.rs:1024`). Filed as a transient fault being thereafter
   reported as a permanent `permission_denied`; refuted.
+- **The ADR-0027 chained-symlink escape is an already-accepted residual**
+  (`third_party/p9/src/server/mod.rs:889`). Mechanism reproduced, but it reaches
+  only the residual ADR 0027 documents and pins with a test. See M1.
+- **Ceremony v3 cross-member key-slot unification does not escalate**
+  (`ios/…/CeremonyRequest.swift:229`). The gap is real — `endpoints` and
+  `capabilities` are two independent sets, compared only within a member — but the
+  sole path to a unified cert is a Secure-Enclave root signature, past which an
+  attacker has a strictly better move (add their own member with full grants).
+  Worth tidying as hygiene; not an authorization defect.
+- **The UDS socket-steal is a tracked deferral**
+  (`proxenos-ipc/src/listener.rs:146`) — `docs/future/0020`, Open, low, explicitly
+  non-blocking. Should never have reached this PRD.
+- **`since_sequence`'s `u64 → i64` cast is not exploitable**
+  (`audit/src/sqlite.rs:161`). Distinct from the confirmed inclusive-vs-exclusive
+  bug (R10b) on the same line — that one stands, this one does not.
+- **Actor UUIDs hashed by parsed value do not hide rows**
+  (`audit/src/hash.rs:90`); and **`verify_chain`'s tail-truncation blindness**
+  (`audit/src/sqlite.rs:192`) is accurate as a mechanical observation but not a
+  defect — refuted with reasoning worth reading if audit-chain work is ever
+  reopened.
 
 ## Alternatives considered
 
@@ -624,45 +597,42 @@ pinning test green has not landed.
 Ordered by blast radius. Each is independently landable and independently
 revertible.
 
-0. **Re-run the dead refuters first.** `Workflow({scriptPath, resumeFromRunId:
-   'wf_a0b70c92-09c'})` in the originating session replays all 33 finders from
-   cache and re-runs only the 55 that died, so this costs verification tokens
-   only. Do it before sizing anything below — on the phase-10 bucket the same
-   pass overturned 8 findings. Acceptance: every item in this PRD carries a
-   verdict, and refuted ones move to the section above.
-1. **M1 — the p9 boundary.** Acceptance: with the landlock probe forced
-   unavailable, a writable `Bind` is refused at create and no unconfined server is
-   ever spawned; a chained two-symlink escape is refused, with a regression test
-   alongside the existing four; a fid flood is refused past a ceiling. Devbox-run,
-   since the privileged path cfg-outs on macOS.
-2. **M2 + M2b — credential egress and rotation.** Acceptance: a test backend
-   answering 302 to a second host produces no second request from either client
-   and the dispatch path returns the 3xx verbatim; and an enroll→rotate→read
-   round-trip through the *stored* reference returns the new bytes with no second
-   keychain account created.
-3. **M3 — panics and caps.** Acceptance: `[]`, `1`, `"x"`, `true` on the mesh
-   inference plane each return a typed refusal and the serve loop survives; an
-   over-cap body returns a flavor-correct error; an out-of-range `ttl_seconds`
-   returns `bad_request`.
-4. **M4 — decide, then fix.** Acceptance: a written decision (ADR if it changes
-   the lattice's meaning), `is_subset_of` and `admits` agreeing on every case in a
-   shared table, both mirror cases asserted, and the PRD's self-contradiction
-   resolved in the same commit.
-5. **M5 — routing.** Acceptance: a pool reporting NaN/Inf throughput never ranks
-   above a finite one, asserted at both ingest and comparator.
-6. **M6 — one cross-backend lifecycle test**, then the individual fixes under it.
-   Acceptance: for all four backends, post-`destroy` leaves no registered egress
-   policy, no live listener, no retained nonce; identity-checked kills everywhere a
-   kill exists.
-7. **M12 — listener identity.** Acceptance: the Windows pipe is SDDL-scoped and a
-   second local account is refused; `uid_or_sid` carries a real SID; a second
-   daemon with a different state dir neither steals nor deletes the first's
-   socket. The Windows half is Mjolnir-gated (the lane is clippy-only in CI).
-8. **M13 — ceremony key slots.** Acceptance: a request unifying one member's
-   capability key with another member's endpoint id is refused, on the phone and
-   authoritatively at mint, with a fixture pinning the refusal.
-9. **M7–M11** as ordinary follow-ups, triaged: fix, or drop if genuinely
-   negligible. No "deferred" notes.
+Re-ordered after full verification. The old ordering led with credential egress;
+the corrected severities put the sandbox boundary first and the lifecycle cluster
+second.
+
+1. **M1 — the p9 boundary** (1 critical + 1 high). Acceptance: with the landlock
+   probe forced unavailable, a writable `Bind` is refused at create and no
+   unconfined server is ever spawned; a fid flood is refused past a ceiling.
+   Devbox-run, since the privileged path cfg-outs on macOS.
+2. **M6 — lifecycle** (4 highs — now the largest cluster). Land one cross-backend
+   test first, then the individual fixes under it. Acceptance: for all four
+   backends, post-`destroy` leaves no registered egress policy, no live listener,
+   no retained nonce; identity-checked kills everywhere a kill exists; and a
+   Windows daemon restart leaves no live UVM. The `arcbox-vz` item is **confirmed**
+   (it was flagged as needing checking in the first draft) — treat the vendored
+   patch as in-scope.
+3. **M2b — rotation** (high). Acceptance: an enroll→rotate→read round-trip through
+   the *stored* reference returns the new bytes, with no second keychain account
+   created. Cheapest high in the set; do it early.
+4. **M2 — credential egress** (medium ×2, downgraded from high). Acceptance: a
+   test backend answering 302 to a second host produces no second request from
+   either client, and the dispatch path returns the 3xx verbatim.
+5. **M4 — decide, then fix** (medium). Acceptance: a written decision (ADR if it
+   changes the lattice's meaning), `is_subset_of` and `admits` agreeing on every
+   case in a shared table, both mirror cases asserted, and the PRD's
+   self-contradiction resolved in the same commit. Still the one item that must
+   not be "fixed" by picking the convenient side.
+6. **M5 — routing** (medium). Acceptance: a pool reporting NaN/Inf throughput
+   never ranks above a finite one, asserted at both ingest and comparator.
+7. **M12 — listener identity** (medium). Acceptance: the Windows pipe is
+   SDDL-scoped, a second local account is refused, and `uid_or_sid` carries a real
+   SID. Mjolnir-gated (the lane is clippy-only in CI). The socket-steal half is
+   gone — it is `future/0020`.
+8. **M3 and M7–M11** as ordinary follow-ups, triaged: fix, or drop if genuinely
+   negligible. No "deferred" notes. M3's mesh-plane panic is real and
+   execution-confirmed but low — the guard is a two-line `is_object()` check, so
+   it is worth taking opportunistically rather than scheduling.
 
 ## Before submitting — hard-requirement check
 
