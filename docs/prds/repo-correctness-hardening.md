@@ -31,6 +31,40 @@ changed test is the regression evidence.
 Explicitly **not** in scope: release-engineering items (they have their own
 checklist), documented deferrals in `docs/future/`, missing features, and style.
 
+### ⚠️ Verification is uneven — read this before triaging
+
+The run ended by hitting the session usage limit: **154 agents, 99 completed, 55
+errored**, and the failures were not distributed evenly. Every failure was a
+*refuter*, and almost all of them were the **repo-wide** lenses —
+`r-sbx-linux`, `r-sbx-fc-p9`, `r-sbx-avf`, `r-windows`, `r-store`, `r-creds`,
+`r-audit`, `r-caps`, `r-endpoint`, `r-routing`, `r-backends`, `r-mesh`,
+`r-meshcert`, `r-ipc`, `r-recipes-net`, `r-app`, `r-crosscut`.
+
+Net effect on confidence:
+
+| Bucket | Confirmed | Refuted | Unverified |
+|---|---|---|---|
+| phase-10 (the separate worklist) | 47 | 8 | few |
+| **repo-wide (this PRD)** | **8** | **3** | **most** |
+
+So most findings in this document carry the *finder's* evidence and my own reading
+where I did it, but **not** an independent adversarial check. That matters,
+because in the phase-10 bucket — which did get verified — the refuters overturned
+8 findings, including two I had personally confirmed by reading. A similar
+fraction here should be assumed wrong until checked.
+
+Practical guidance: **verify before fixing**, especially M1 (I read `fc_shares`
+myself, so that one stands), M4 (a spec decision either way), and M6's
+`arcbox-vz` item (flagged in-place as needing confirmation). Re-running just the
+verification is cheap relative to the finding pass — the finders are all cached,
+so `Workflow({scriptPath, resumeFromRunId})` in the same session replays them for
+free and re-runs only the dead refuters.
+
+Two further caveats on the verdicts that *did* land: the safety classifier was
+unavailable when reviewing the `r-audit` and `r-creds` refuters, so their output
+warrants an extra look; and two refuter agents wrote scratch tests into the tree
+despite read-only instructions (captured, run, and reverted — `git status` clean).
+
 ## Decision
 
 Fix the defects below. They are ordinary bug fixes against existing normative
@@ -185,6 +219,32 @@ the client.
 back to the caller. **Acceptance:** a test backend answering 302 to a second host
 results in no second request and (for dispatch) the 3xx passed through verbatim.
 
+## M2b — credential rotation is a silent no-op against the production backend
+
+`crates/proxenos-credentials/src/backend/keyring.rs:116` · **high** · *confirmed*
+
+`KeyringBackend::put` is the only one of the three `StorageBackend` methods
+missing the `cred-` prefix-idempotence guard. `Broker::rotate` passes the
+already-canonical stored reference (`backend_ref.reference`, contractually opaque
+to the broker), so `account_for` yields `cred-cred-<uuid>` — a brand-new keychain
+account. The new secret is written *there*, and the live account is untouched.
+
+So rotation silently fails against the default production backend: the RPC returns
+success, a `credential.rotated` audit entry is appended, and every reader keeps
+serving the **old** bytes. That is the wrong behaviour in exactly the situation
+rotation exists for — the operator rotates because the key leaked, is told it
+worked, and the leaked key stays live. Secondary effect: the new plaintext secret
+is left in an orphaned keychain item that `revoke` never deletes and `reconcile`
+cannot see.
+
+This lands next to M2 deliberately: M2 is how a key escapes, and this is why
+rotating it afterwards would not have helped.
+
+**Fix:** single-source the account derivation in the backend (not the broker — the
+reference must stay opaque) and use it in all three methods. **Acceptance:** a
+test that enrolls, rotates, and then reads back through the *stored* reference,
+asserting the new bytes — plus one asserting no second account exists.
+
 ## M3 — reachable panics and unbounded input on the serving planes
 
 **R6 — the mesh serve path panics on a valid-JSON non-object body.**
@@ -216,13 +276,27 @@ non-streaming path.
 
 **R9 — `IssueHandleRequest.ttl_seconds` reaches a panicking `Add`.**
 `crates/proxenos-kernel/src/dispatch/credentials.rs:421` → `broker.rs:707-710` ·
-**medium**. The wire `uint64` is converted straight to a `Duration` with no range
-check; `OffsetDateTime + Duration` is documented to panic out of range. Every
-other field on that request has an explicit `bad_request` arm. The panic aborts
-the connection task, which (with R11 below) also skips session cleanup. The
-`as i64` cast additionally wraps past 2^63 into a negative duration, minting an
-already-expired handle rather than refusing. **Fix:** range-refuse at dispatch and
-make the broker use `checked_add`.
+**low** (*confirmed, with the severity corrected down by its verifier*). The wire
+`uint64` is converted straight to a `Duration` with no range check; every other
+field on that request has an explicit `bad_request` arm. Two distinct wrong
+behaviours, not one: a TTL past ~7,973 years hits `OffsetDateTime + Duration`,
+whose `Add` is a documented panic, aborting the connection task (and so skipping
+the session cleanup R33 already describes); and a lossy `as i64` cast past 2^63
+wraps to a *negative* duration, minting an already-expired handle instead of
+refusing. Downgraded from medium because the trigger is **not** reachable
+unprivileged — it needs an owner session already holding `CredentialUse`. **Fix:**
+range-refuse at dispatch beside the sibling validations, and make the broker use
+`checked_add`.
+
+**R10b — `AuditQuery::since_sequence` is inclusive but documented and consumed as
+exclusive.** `crates/proxenos-audit/src/sqlite.rs:161` vs `lib.rs:111-113` ·
+**medium** · *confirmed*. The doc promises `sequence > since_sequence`; the SQL
+emits `>=`. Both cursor consumers were written against the documented contract and
+advance to the last sequence they received, so every poll re-receives its cursor
+entry. User-visible in the Pools pane: `feedCursor = page[last].sequence` then
+prepend, so the same entry accumulates in a keyed `{#each}` from the second poll
+on. The doc and both consumers agree, so the SQL is the outlier. **Fix:** one
+operator character, plus a test pinning the exclusive contract.
 
 ## M4 — capability lattice disagrees with enforcement on empty `ports` — **decide first**
 
@@ -473,6 +547,21 @@ ATS-check defect; fix both in one pass).
 
 ---
 
+## Considered and refuted — do not re-raise
+
+Findings that were filed against this bucket and killed by their verifier.
+Recorded so a future pass does not spend budget rediscovering them.
+
+- **`attenuate`'s revoked-parent guard is not an exploitable race**
+  (`capabilities/src/engine.rs:288`). Filed as a non-atomic read-decide-write
+  leaving a live child that escapes the cascade; refuted.
+- **`seed_default_templates` does not insert duplicate template rows**
+  (`engine.rs:200`). Filed as dedupe-on-encoded-payload-bytes breaking across a
+  grant-encoding change; refuted.
+- **A transient backend fault does not burn a `use_count_limit` slot**
+  (`credentials/src/broker.rs:1024`). Filed as a transient fault being thereafter
+  reported as a permanent `permission_denied`; refuted.
+
 ## Alternatives considered
 
 **File each as a `docs/future/NNNN` note instead of one PRD.** Rejected for the
@@ -535,14 +624,22 @@ pinning test green has not landed.
 Ordered by blast radius. Each is independently landable and independently
 revertible.
 
+0. **Re-run the dead refuters first.** `Workflow({scriptPath, resumeFromRunId:
+   'wf_a0b70c92-09c'})` in the originating session replays all 33 finders from
+   cache and re-runs only the 55 that died, so this costs verification tokens
+   only. Do it before sizing anything below — on the phase-10 bucket the same
+   pass overturned 8 findings. Acceptance: every item in this PRD carries a
+   verdict, and refuted ones move to the section above.
 1. **M1 — the p9 boundary.** Acceptance: with the landlock probe forced
    unavailable, a writable `Bind` is refused at create and no unconfined server is
    ever spawned; a chained two-symlink escape is refused, with a regression test
    alongside the existing four; a fid flood is refused past a ceiling. Devbox-run,
    since the privileged path cfg-outs on macOS.
-2. **M2 — redirect policy.** Acceptance: a test backend answering 302 to a second
-   host produces no second request from either client, and the dispatch path
-   returns the 3xx to the caller verbatim.
+2. **M2 + M2b — credential egress and rotation.** Acceptance: a test backend
+   answering 302 to a second host produces no second request from either client
+   and the dispatch path returns the 3xx verbatim; and an enroll→rotate→read
+   round-trip through the *stored* reference returns the new bytes with no second
+   keychain account created.
 3. **M3 — panics and caps.** Acceptance: `[]`, `1`, `"x"`, `true` on the mesh
    inference plane each return a typed refusal and the serve loop survives; an
    over-cap body returns a flavor-correct error; an out-of-range `ttl_seconds`
