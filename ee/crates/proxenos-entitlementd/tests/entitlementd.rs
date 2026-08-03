@@ -260,7 +260,10 @@ async fn dated_comp_stops_minting_at_period_end() {
 /// (identical inputs ⇒ identical bytes).
 #[tokio::test]
 async fn comp_voucher_indistinguishable_from_app_store() {
-    let h = harness(NO_LIMIT).await;
+    // The App-Store-mounted harness, because leg 2 seeds an app_store row and
+    // redemption now scopes those to the deployment's environment: on a
+    // rail-less deployment an app_store row is out of scope by construction.
+    let h = rail_harness().await;
     let root = fresh_root();
     let root_hex = encode_hex(&root);
     let hash_hex = encode_hex(&root_pub_hash(&root));
@@ -278,8 +281,8 @@ async fn comp_voucher_indistinguishable_from_app_store() {
     sqlx::query(
         "INSERT INTO subscriptions \
          (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
-          created_at, updated_at) \
-         VALUES (?, 'app_store', 'txn-indist', 'active', NULL, 1, 1)",
+          environment, created_at, updated_at) \
+         VALUES (?, 'app_store', 'txn-indist', 'active', NULL, 'Sandbox', 1, 1)",
     )
     .bind(&hash_hex)
     .execute(h.repo.pool())
@@ -2179,4 +2182,116 @@ async fn a_delayed_renewal_cannot_revive_a_refunded_row() {
     let (status, body) = post_voucher(&h.router, &root_hex).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the refund stands");
     assert_eq!(body["error"], "subscription_inactive");
+}
+
+// =============================================================================
+// Redemption scope (the phase-10 audit, P6). `AppStorePolicy::admits` enforces
+// the deployment's Apple environment at ADMISSION only; `active_at` was the
+// entire redemption predicate — status and period, no rail, no environment. So
+// a store file that outlived its deployment's configuration kept minting.
+// =============================================================================
+
+/// A second router over the SAME store at a different App Store environment —
+/// the sandbox->production flip on an un-wiped volume.
+fn reconfigured_rail_router(repo: &SqliteSubscriptionRepo, environment: Environment) -> Router {
+    let signer = SoftwareVoucherSigner::new(VoucherIssuerKey::generate());
+    router(
+        AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
+            policy: AppStorePolicy {
+                bundle_id: BUNDLE_ID.to_string(),
+                product_ids: vec![PRODUCT_ID.to_string()],
+                environment,
+            },
+            anchors: common::chain().anchors(),
+        }),
+    )
+}
+
+/// The hazard migration 0002's comment cites, closed: flip a deployment from
+/// sandbox to production without wiping the volume and every sandbox-born row
+/// must stop minting.
+///
+/// This is not hypothetical bookkeeping — sandbox purchases are free and renew
+/// every ~5 minutes, so a surviving sandbox row is unlimited free relay transit
+/// from a subscription Apple never charged for.
+#[tokio::test]
+async fn a_sandbox_row_does_not_mint_in_a_production_deployment() {
+    let h = rail_harness().await;
+    let root = mesh_root(0xb0);
+    let root_hex = encode_hex(&root.verifying_key().to_sec1_bytes());
+    let jws = transaction_jws("2000000000000500", SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, _) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK, "a sandbox row mints in sandbox");
+
+    // The same store, now served by a production deployment.
+    let production = reconfigured_rail_router(&h.repo, Environment::Production);
+    let (status, body) = post_voucher(&production, &root_hex).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["error"], "subscription_inactive",
+        "rows exist, none is redeemable here — not `unknown_root`"
+    );
+
+    // The row itself is untouched and still live: it is out of SCOPE, not dead.
+    let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert!(rows[0].active_at(now_unix()));
+
+    // And comp rows cross the flip untouched — they are the operator's record,
+    // not Apple's, and carry no environment at all.
+    let comp_root = fresh_root();
+    let comp_hash = encode_hex(&root_pub_hash(&comp_root));
+    comp::add(&h.repo, &comp_hash, comp::CompUntil::Never, now_unix())
+        .await
+        .expect("comp row");
+    let (status, _) = post_voucher(&production, &encode_hex(&comp_root)).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "comp rows are exempt by construction"
+    );
+}
+
+/// Fail-closed when the rail is not configured at all: a comp-only deployment
+/// redeems comp rows and nothing else.
+///
+/// The sharp edge, recorded rather than hidden: an operator who UNSETS the
+/// bundle id on a box with live App Store customers cuts them off. That is
+/// `AppStorePolicy`'s own doctrine — a deployment states its environment and
+/// everything else is refused — carried to redemption, and the fail-open
+/// alternative is the defect itself. `root_status` logs one WARN per excluded
+/// row so the state is diagnosable rather than mysterious.
+#[tokio::test]
+async fn an_unconfigured_rail_redeems_only_comp_rows() {
+    let h = harness(NO_LIMIT).await;
+    let store_root = fresh_root();
+    let store_hash = encode_hex(&root_pub_hash(&store_root));
+    sqlx::query(
+        "INSERT INTO subscriptions \
+         (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+          environment, created_at, updated_at) \
+         VALUES (?, 'app_store', 'txn-unconfigured', 'active', NULL, 'Sandbox', 1, 1)",
+    )
+    .bind(&store_hash)
+    .execute(h.repo.pool())
+    .await
+    .expect("app_store row");
+
+    let (status, body) = post_voucher(&h.router, &encode_hex(&store_root)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "subscription_inactive");
+
+    let comp_root = fresh_root();
+    comp::add(
+        &h.repo,
+        &encode_hex(&root_pub_hash(&comp_root)),
+        comp::CompUntil::Never,
+        now_unix(),
+    )
+    .await
+    .expect("comp row");
+    let (status, _) = post_voucher(&h.router, &encode_hex(&comp_root)).await;
+    assert_eq!(status, StatusCode::OK);
 }

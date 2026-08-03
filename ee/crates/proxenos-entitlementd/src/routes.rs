@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::signer::VoucherSigner;
-use crate::store::{RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
+use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
 use crate::subscribe::NonceStore;
 
 /// Operational voucher validity: 7 days — ADR 0028 decision 7's
@@ -389,7 +389,17 @@ async fn voucher(
     let hash_hex = crate::encode_hex(&proxenos_mesh_cert::root_pub_hash(&root_pub_sec1));
 
     let now_i64 = i64::try_from(now).expect("unix time fits i64 until 2262");
-    let status = match state.repo.root_status(&hash_hex, now_i64).await {
+    // The deployment's Apple environment is enforced at REDEMPTION, not only at
+    // admission (`AppStorePolicy::admits`). A store file outlives a deployment's
+    // configuration — which is why migration 0002 records the environment PER
+    // ROW — and sandbox purchases are free and renew every ~5 minutes, so a
+    // sandbox->production flip on an un-wiped volume would otherwise mint full
+    // paid-tier vouchers from rows Apple never charged for. Comp rows are exempt
+    // by construction; a deployment with no rail configured redeems only those.
+    let policy = RedemptionPolicy {
+        app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
+    };
+    let status = match state.repo.root_status(&hash_hex, now_i64, policy).await {
         Ok(status) => status,
         Err(e) => {
             tracing::error!(root = %hash_hex, error = %e, "subscription lookup failed");

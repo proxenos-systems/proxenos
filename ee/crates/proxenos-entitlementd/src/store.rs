@@ -18,6 +18,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 use sqlx::{Row as _, SqlitePool};
 
 use crate::appstore::fold::{NotificationEvent, RowMutation, fold};
+use crate::appstore::model::Environment;
 
 /// Every column [`row_to_subscription`] reads, in one place — four queries
 /// select the same set, and a list that drifts between them fails at runtime
@@ -119,13 +120,61 @@ pub struct Subscription {
     pub updated_at: i64,
 }
 
+/// What a redemption accepts BEYOND status and period.
+///
+/// Deliberately a struct rather than a bare environment argument: the
+/// [`SubscriptionRepo`] seam stays rail-agnostic in SHAPE — a future rail adds
+/// a field here rather than a second parameter — and the mint still never
+/// learns which rail paid (the signer surface takes no rail input).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RedemptionPolicy {
+    /// The Apple environment this deployment admits, or `None` when the App
+    /// Store rail is not configured. Applied to `app_store` rows ONLY.
+    pub app_store_environment: Option<Environment>,
+}
+
+impl RedemptionPolicy {
+    /// Whether this deployment may redeem `row` at all — deployment scope, not
+    /// time.
+    ///
+    /// Comp rows are exempt by construction: they carry no environment
+    /// (migration 0002 leaves the column NULL for them) and are the operator's
+    /// own record, not Apple's.
+    fn admits(&self, row: &Subscription) -> bool {
+        match row.rail {
+            Rail::Comp => true,
+            // H6's "ENFORCE ... not merely record it", carried from admission to
+            // redemption: strict equality on the PARSED value, never a string
+            // compare, so a future Apple environment fails closed rather than
+            // matching by accident. All three degenerate cases — no configured
+            // rail, a row with no recorded environment, a row recording a value
+            // this binary cannot parse — refuse.
+            Rail::AppStore => match (self.app_store_environment, row.environment.as_deref()) {
+                (Some(admitted), Some(recorded)) => Environment::parse(recorded) == Some(admitted),
+                _ => false,
+            },
+        }
+    }
+}
+
 impl Subscription {
-    /// The ONE definition of "this row entitles at `now`": active status AND
-    /// (`current_period_end` absent OR strictly in the future — the exclusive
-    /// bound, matching the voucher payload's grain).
+    /// The TEMPORAL half of the gate: active status AND (`current_period_end`
+    /// absent OR strictly in the future — the exclusive bound, matching the
+    /// voucher payload's grain).
+    ///
+    /// NOT the whole redemption predicate — see [`Subscription::redeemable_at`].
+    /// A row can be perfectly live and still not redeemable HERE: a sandbox row
+    /// in a production deployment is exactly that.
     pub fn active_at(&self, now_unix: i64) -> bool {
         self.status == SubscriptionStatus::Active
             && self.current_period_end.is_none_or(|end| now_unix < end)
+    }
+
+    /// The ONE definition of "this row entitles at `now`, in THIS deployment" —
+    /// what `/v1/voucher` asks. [`Subscription::active_at`] AND the deployment
+    /// scope.
+    pub fn redeemable_at(&self, now_unix: i64, policy: RedemptionPolicy) -> bool {
+        self.active_at(now_unix) && policy.admits(self)
     }
 }
 
@@ -313,11 +362,18 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
 /// today the state holds the concrete SQLite impl and calls through the trait).
 #[async_trait::async_trait]
 pub trait SubscriptionRepo: Send + Sync {
-    /// Classify a root at `now` — see [`RootStatus`].
+    /// Classify a root at `now` under this deployment's `policy` — see
+    /// [`RootStatus`] and [`RedemptionPolicy`].
+    ///
+    /// `policy` is the one dent in this seam's rail-agnosticism, and it is
+    /// deliberate: the alternative is the route re-implementing half the
+    /// predicate, which is exactly the fragmentation `active_at` was written to
+    /// prevent. The mint still learns nothing about which rail paid.
     async fn root_status(
         &self,
         root_pub_hash: &str,
         now_unix: i64,
+        policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError>;
 }
 
@@ -767,12 +823,33 @@ impl SubscriptionRepo for SqliteSubscriptionRepo {
         &self,
         root_pub_hash: &str,
         now_unix: i64,
+        policy: RedemptionPolicy,
     ) -> Result<RootStatus, StoreError> {
         let rows = self.rows_for_root(root_pub_hash).await?;
         if rows.is_empty() {
             return Ok(RootStatus::Unknown);
         }
-        match rows.into_iter().find(|row| row.active_at(now_unix)) {
+        // A live row this deployment may not redeem is the case worth a line:
+        // it is the sandbox->production flip on an un-wiped volume, and an
+        // operator staring at an active row that mints nothing has no other way
+        // to see why. Bounded by the rate limiter on the one route that calls
+        // this.
+        for row in &rows {
+            if row.active_at(now_unix) && !policy.admits(row) {
+                tracing::warn!(
+                    row = row.id,
+                    recorded = row.environment.as_deref().unwrap_or("<none>"),
+                    admitted = policy
+                        .app_store_environment
+                        .map_or("<rail unconfigured>", Environment::as_str),
+                    "an active row is out of this deployment's redemption scope"
+                );
+            }
+        }
+        match rows
+            .into_iter()
+            .find(|row| row.redeemable_at(now_unix, policy))
+        {
             Some(row) => Ok(RootStatus::Active(Box::new(row))),
             None => Ok(RootStatus::Inactive),
         }
@@ -821,7 +898,7 @@ mod tests {
     async fn fresh_root_is_unknown() {
         let (_dir, repo) = temp_repo().await;
         let status = repo
-            .root_status(&"0".repeat(64), 1_000)
+            .root_status(&"0".repeat(64), 1_000, RedemptionPolicy::default())
             .await
             .expect("status");
         assert!(matches!(status, RootStatus::Unknown));
@@ -837,19 +914,23 @@ mod tests {
 
         // Strictly before the end: active.
         assert!(matches!(
-            repo.root_status(&hash, 1_999).await.expect("status"),
+            repo.root_status(&hash, 1_999, RedemptionPolicy::default())
+                .await
+                .expect("status"),
             RootStatus::Active(_)
         ));
         // AT the end (exclusive bound): inactive, and distinguishable from unknown.
         assert!(matches!(
-            repo.root_status(&hash, 2_000).await.expect("status"),
+            repo.root_status(&hash, 2_000, RedemptionPolicy::default())
+                .await
+                .expect("status"),
             RootStatus::Inactive
         ));
         // Open-ended comp never lapses.
         let hash2 = "b".repeat(64);
         repo.insert_comp(&hash2, None, 1_000).await.expect("insert");
         assert!(matches!(
-            repo.root_status(&hash2, i64::MAX - 1)
+            repo.root_status(&hash2, i64::MAX - 1, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)
