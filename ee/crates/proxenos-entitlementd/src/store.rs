@@ -242,6 +242,12 @@ pub enum StoreError {
 /// Open (creating if missing) + migrate the store at `path`. The only door to
 /// a pool — every caller (serve, the comp CLI, tests) gets the same WAL +
 /// migration treatment.
+///
+/// `busy_timeout` is deliberately left at sqlx's 5 s default: the two
+/// read-decide-write paths begin IMMEDIATE, so contention parks at BEGIN where
+/// the busy handler CAN help, and each holds the write lock for three small
+/// statements against a local file. Readers never contend at all — WAL readers
+/// do not block writers, and `/v1/voucher` reads outside any transaction.
 pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
     let opts = SqliteConnectOptions::new()
         .filename(path)
@@ -374,7 +380,21 @@ impl SqliteSubscriptionRepo {
         signed_date_ms: i64,
         now_unix: i64,
     ) -> Result<BindOutcome, BindError> {
-        let mut tx = self.pool.begin().await.map_err(StoreError::from)?;
+        // IMMEDIATE, not sqlx's default DEFERRED. A deferred transaction takes
+        // its read snapshot at the SELECT below and only reaches for the write
+        // lock at the UPDATE/INSERT — and if any other connection committed in
+        // between, SQLite answers SQLITE_BUSY_SNAPSHOT (extended code 517) and
+        // REFUSES to wait, because waiting cannot resolve an already-stale
+        // snapshot. `busy_timeout` is powerless there, and the snapshot is
+        // database-wide, so a write to a DIFFERENT row is enough. IMMEDIATE
+        // takes the write lock at BEGIN, so the snapshot this read-decide-write
+        // decides on is the one it writes against, and contention degrades to a
+        // busy_timeout wait instead of a hard 500 on `/v1/subscribe`.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(StoreError::from)?;
 
         let existing = sqlx::query(
             "SELECT id, root_pub_hash, rebind_count, last_event_signed_date, current_period_end \
@@ -538,7 +558,11 @@ impl SqliteSubscriptionRepo {
         event: &NotificationEvent<'_>,
         now_unix: i64,
     ) -> Result<AppliedFold, StoreError> {
-        let mut tx = self.pool.begin().await?;
+        // IMMEDIATE, for the reason spelled out on
+        // [`Self::bind_app_store_transaction`] — and this is the path most
+        // likely to interleave with it, since an Apple delivery can land
+        // while a seat is binding the same subscription.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let existing = match event.original_transaction_id() {
             Some(id) => sqlx::query(&format!(
@@ -785,5 +809,172 @@ mod tests {
         .execute(repo.pool())
         .await;
         result.expect_err("out-of-vocabulary rail must refuse at the CHECK");
+    }
+
+    /// Seed a bare app_store row directly — the two transaction-isolation tests
+    /// below care only that two DISTINCT rows exist to write to.
+    async fn seed_app_store_row(repo: &SqliteSubscriptionRepo, txn: &str, root: char) {
+        sqlx::query(
+            "INSERT INTO subscriptions \
+             (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+              created_at, updated_at) \
+             VALUES (?, 'app_store', ?, 'active', NULL, 1, 1)",
+        )
+        .bind(root.to_string().repeat(64))
+        .bind(txn)
+        .execute(repo.pool())
+        .await
+        .expect("seed");
+    }
+
+    /// Why the store begins IMMEDIATE (byzantion/10.4b). Deterministic
+    /// interleave: A reads under a DEFERRED snapshot, B commits a write to a
+    /// DIFFERENT row, and A's own write then dies with `SQLITE_BUSY_SNAPSHOT` —
+    /// extended code 517, immediately rather than after a wait, because
+    /// `busy_timeout` cannot rescue a snapshot another connection has already
+    /// invalidated.
+    ///
+    /// This drives raw `pool.begin()` on purpose: it pins the HAZARD, not the
+    /// store. Without it, someone "simplifying" `begin_with` back to `begin`
+    /// would find the whole suite still green — the failure needs an
+    /// interleaving no ordinary test creates.
+    #[tokio::test]
+    async fn a_deferred_read_decide_write_loses_its_snapshot() {
+        let (_dir, repo) = temp_repo().await;
+        seed_app_store_row(&repo, "txn-a", 'a').await;
+        seed_app_store_row(&repo, "txn-b", 'b').await;
+
+        // A: BEGIN DEFERRED, then read — the read snapshot starts here.
+        let mut a = repo.pool().begin().await.expect("begin a");
+        let row = sqlx::query("SELECT id FROM subscriptions WHERE rail_subscription_id = 'txn-a'")
+            .fetch_one(&mut *a)
+            .await
+            .expect("a reads under its snapshot");
+        let a_id: i64 = row.try_get("id").expect("id");
+
+        // B: a whole competing write transaction on another pooled connection,
+        // committed before A ever reaches for the write lock.
+        let mut b = repo.pool().begin().await.expect("begin b");
+        sqlx::query(
+            "UPDATE subscriptions SET rebind_count = 1 WHERE rail_subscription_id = 'txn-b'",
+        )
+        .execute(&mut *b)
+        .await
+        .expect("b writes");
+        b.commit().await.expect("b commits");
+
+        // A's write now upgrades a stale snapshot. Note the row is a DIFFERENT
+        // one from B's: the invalidation is database-wide, not row-level, which
+        // is why row-disjoint callers are no defence.
+        let err = sqlx::query("UPDATE subscriptions SET rebind_count = 1 WHERE id = ?")
+            .bind(a_id)
+            .execute(&mut *a)
+            .await
+            .expect_err("a deferred upgrade after a foreign commit must fail");
+        let sqlx::Error::Database(db) = err else {
+            panic!("expected a database error, got {err:?}");
+        };
+        assert_eq!(
+            db.code().as_deref(),
+            Some("517"),
+            "SQLITE_BUSY_SNAPSHOT — the code busy_timeout cannot rescue"
+        );
+    }
+
+    /// The fix, on the same interleave. An IMMEDIATE transaction takes the write
+    /// lock at BEGIN, so nothing can invalidate the snapshot it decides on and
+    /// its own write always lands; the competing writer waits at ITS begin,
+    /// where the busy handler does work, and commits after.
+    ///
+    /// The ASSERTION is deterministic ("A never fails"); the interleaving is
+    /// best-effort, because a test that had to WIN a race would be flaky.
+    /// `yield_now` makes B's begin likely, never required.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_immediate_read_decide_write_keeps_its_snapshot() {
+        let (_dir, repo) = temp_repo().await;
+        seed_app_store_row(&repo, "txn-a", 'a').await;
+        seed_app_store_row(&repo, "txn-b", 'b').await;
+
+        let mut a = repo
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .expect("begin a");
+        let row = sqlx::query("SELECT id FROM subscriptions WHERE rail_subscription_id = 'txn-a'")
+            .fetch_one(&mut *a)
+            .await
+            .expect("a reads under its snapshot");
+        let a_id: i64 = row.try_get("id").expect("id");
+
+        let pool = repo.pool().clone();
+        let b = tokio::spawn(async move {
+            let mut b = pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .expect("b waits for the write lock rather than failing");
+            sqlx::query(
+                "UPDATE subscriptions SET rebind_count = 1 WHERE rail_subscription_id = 'txn-b'",
+            )
+            .execute(&mut *b)
+            .await
+            .expect("b writes");
+            b.commit().await.expect("b commits");
+        });
+        tokio::task::yield_now().await;
+
+        sqlx::query("UPDATE subscriptions SET rebind_count = 1 WHERE id = ?")
+            .bind(a_id)
+            .execute(&mut *a)
+            .await
+            .expect("an IMMEDIATE transaction never loses its snapshot");
+        a.commit().await.expect("a commits");
+        b.await.expect("join");
+
+        // Both landed: B serialized AFTER A rather than displacing it.
+        let rows = repo
+            .rows_for_root(&"a".repeat(64))
+            .await
+            .expect("rows for a");
+        assert_eq!(rows[0].rebind_count, 1, "a's write committed");
+        let rows = repo
+            .rows_for_root(&"b".repeat(64))
+            .await
+            .expect("rows for b");
+        assert_eq!(rows[0].rebind_count, 1, "b's write committed too");
+    }
+
+    /// Smoke: concurrent binds on distinct transactions serialize rather than
+    /// erroring.
+    ///
+    /// Deliberately NOT the P29 regression evidence — an earlier test of exactly
+    /// this shape PASSED under the broken code, because racing tasks on distinct
+    /// rows rarely produce the read-then-foreign-commit interleaving. The
+    /// deterministic pair above carries the proof; this guards the real API.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_binds_serialize_rather_than_failing() {
+        let (_dir, repo) = temp_repo().await;
+        let mut tasks = Vec::new();
+        for worker in 0..4u8 {
+            let repo = repo.clone();
+            tasks.push(tokio::spawn(async move {
+                for round in 0..10u8 {
+                    let root = format!("{worker:02x}{round:02x}{}", "0".repeat(60));
+                    repo.bind_app_store_transaction(
+                        &root,
+                        &format!("txn-{worker}-{round}"),
+                        "relay.monthly",
+                        "Sandbox",
+                        Some(2_000_000_000),
+                        1_000,
+                        1_000,
+                    )
+                    .await
+                    .expect("a concurrent bind must serialize, never fail");
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.expect("join");
+        }
     }
 }
