@@ -53,6 +53,15 @@ SIGNING_FILES=(
 # they belong here.
 NETWORK_SYMBOLS='URLSession|URLRequest|NWConnection|NWBrowser|NWListener|CFStream|NSURLConnection|Network\.framework|socket\('
 
+# The ATS vehicle and the leaf keys it can carry. `NSAppTransportSecurity` is
+# the parent `invariants.md` names, and it is load-bearing on its own: the
+# dictionary under it can weaken the posture through a key none of the three
+# below mention (`NSAllowsArbitraryLoadsInWebContent`, a future addition),
+# so matching only the leaves would let the widening arrive unnamed. In this
+# app the token would show up as an `INFOPLIST_KEY_NSAppTransportSecurity…`
+# build setting, which this pattern matches by substring.
+ATS_SYMBOLS='NSAppTransportSecurity|NSAllowsArbitraryLoads|NSExceptionDomains|NSExceptionAllowsInsecureHTTPLoads'
+
 fail=0
 note() { printf '  %s\n' "$*"; }
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -73,10 +82,39 @@ fi
 # The app generates its Info.plist from build settings
 # (GENERATE_INFOPLIST_FILE = YES), so the pbxproj is where an exception would
 # actually live; any committed plist is checked too, for the day that changes.
-ats_hits="$(grep -rlE 'NSAllowsArbitraryLoads|NSExceptionDomains|NSExceptionAllowsInsecureHTTPLoads' \
-  "$PBXPROJ" ios/ProxenosRoot --include='*.plist' 2>/dev/null || true)"
+#
+# The premise first. A check that scans the wrong bytes prints the same PASS as
+# one that scans the right ones, and that PASS is quoted in commit bodies as
+# evidence — which is exactly how the single-grep form survived (it passed
+# `--include='*.plist'` alongside an explicitly-named pbxproj, and grep applies
+# the glob to every path it is handed, not just the ones it walks). So assert a
+# token that MUST be in the pbxproj before believing anything about the tokens
+# that must not be.
+if grep -qE 'GENERATE_INFOPLIST_FILE' "$PBXPROJ" 2>/dev/null; then
+  note "self-test: GENERATE_INFOPLIST_FILE is visible in the pbxproj"
+else
+  bad "self-test: GENERATE_INFOPLIST_FILE not found in $PBXPROJ — either the file moved or this grep cannot read it; the ATS result below cannot be trusted"
+fi
+
+# Two greps, so the glob governs the recursive arm ALONE. The recursive arm
+# also skips derived build output: whether the operator happens to have built
+# recently must not change the answer, and a generated Info.plist under build/
+# is a copy of the pbxproj's own settings rather than an independent source.
+ats_hits="$(
+  {
+    grep -lE "$ATS_SYMBOLS" "$PBXPROJ" 2>/dev/null || true
+    grep -rlE "$ATS_SYMBOLS" ios/ProxenosRoot --include='*.plist' \
+      --exclude-dir=build --exclude-dir=xcuserdata 2>/dev/null || true
+  } | sort -u
+)"
+# Reported, not hidden: the count is 0 today, and a reader who sees "0 committed
+# plist(s)" knows the pbxproj arm is the whole check rather than assuming a
+# plist somewhere was also cleared.
+plists_scanned="$(find ios/ProxenosRoot -name '*.plist' \
+  -not -path '*/build/*' -not -path '*/xcuserdata/*' | grep -c . || true)"
+
 if [ -z "$ats_hits" ]; then
-  pass "no App Transport Security exception"
+  pass "no App Transport Security exception (pbxproj + ${plists_scanned} committed plist(s))"
 else
   bad "App Transport Security exception present"
   printf '%s\n' "$ats_hits" | while read -r m; do [ -n "$m" ] && note "$m"; done
