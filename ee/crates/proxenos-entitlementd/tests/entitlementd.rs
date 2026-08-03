@@ -1147,8 +1147,12 @@ async fn one_transaction_binds_one_mesh() {
     let (status, _) = post_subscribe(&h.router, &first_root, &jws).await;
     assert_eq!(status, StatusCode::OK);
 
-    // The SAME transaction, now claimed by a different mesh.
-    let (status, body) = post_subscribe(&h.router, &second_root, &jws).await;
+    // The same TRANSACTION, re-read from StoreKit and so re-signed with a fresh
+    // stamp, now claimed by a different mesh. The stamp must advance and the
+    // period must not: a stale artifact may reconfirm a binding but never move
+    // one, and a rebind never raises the period on its own.
+    let rebind_jws = transaction_jws("2000000000000005", SIGNED_DATE_MS + 1_000, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &second_root, &rebind_jws).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["outcome"], "rebound");
 
@@ -1187,19 +1191,32 @@ async fn rebinding_is_rate_bounded() {
     let h = rail_harness().await;
     let jws = transaction_jws("2000000000000006", SIGNED_DATE_MS, EXPIRES_MS);
 
-    // The first bind plus MAX rebinds all succeed.
+    // The first bind plus MAX rebinds all succeed. Each rebind carries a
+    // strictly-newer stamp (StoreKit re-signs at every read) and the SAME
+    // expiry — so the budget is spent by rebinding alone, never refilled by a
+    // period advance riding along, which is what makes the bound observable.
     let (status, _) = post_subscribe(&h.router, &mesh_root(0x50), &jws).await;
     assert_eq!(status, StatusCode::OK);
     for i in 0..MAX_REBINDS_PER_PERIOD {
         let root = mesh_root(0x51 + u8::try_from(i).unwrap());
-        let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+        let fresh = transaction_jws(
+            "2000000000000006",
+            SIGNED_DATE_MS + 1_000 * (i + 1),
+            EXPIRES_MS,
+        );
+        let (status, body) = post_subscribe(&h.router, &root, &fresh).await;
         assert_eq!(status, StatusCode::OK, "rebind {i}: {body}");
         assert_eq!(body["outcome"], "rebound");
     }
 
     // The next one is refused, and nothing moves.
     let farmer = mesh_root(0x60);
-    let (status, body) = post_subscribe(&h.router, &farmer, &jws).await;
+    let farmer_jws = transaction_jws(
+        "2000000000000006",
+        SIGNED_DATE_MS + 1_000 * (MAX_REBINDS_PER_PERIOD + 1),
+        EXPIRES_MS,
+    );
+    let (status, body) = post_subscribe(&h.router, &farmer, &farmer_jws).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "rebind_rate_exceeded");
     let farmer_hash = encode_hex(&root_pub_hash(&farmer.verifying_key().to_sec1_bytes()));
@@ -1233,11 +1250,15 @@ async fn only_a_period_advance_moves_the_period_or_resets_the_rebind_count() {
         let txn = "2000000000000200";
         let jws = transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS);
 
-        // Bind, then rebind, so the counter is non-zero and observable.
+        // Bind, then rebind, so the counter is non-zero and observable. The
+        // rebind's stamp advances (a rebind refuses a stale artifact) while its
+        // period does not, so the precondition below is a spent budget and not
+        // a refilled one.
         let (status, _) = post_subscribe(&h.router, &mesh_root(0x70), &jws).await;
         assert_eq!(status, StatusCode::OK, "{label}: first bind");
         let holder = mesh_root(0x71);
-        let (status, body) = post_subscribe(&h.router, &holder, &jws).await;
+        let rebind_jws = transaction_jws(txn, SIGNED_DATE_MS + 500, EXPIRES_MS);
+        let (status, body) = post_subscribe(&h.router, &holder, &rebind_jws).await;
         assert_eq!(status, StatusCode::OK, "{label}: rebind: {body}");
         assert_eq!(body["outcome"], "rebound", "{label}");
 
@@ -1725,4 +1746,261 @@ async fn an_oversized_body_is_refused() {
     let body = vec![b'x'; proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES + 1];
     let (status, _) = post_notification_body(&h.router, body).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+// =============================================================================
+// Rebind integrity (the phase-10 audit, P3). The rebind branch used to read
+// neither the artifact's stamp nor the row's status, so an archived pre-refund
+// JWS — which carries no `revocationDate` and so passes every gate upstream of
+// the store — could walk ONE paid subscription across unboundedly many meshes.
+// Each arm below was an exploit before it was a test.
+// =============================================================================
+
+/// One month, for periods that must differ observably.
+const MONTH_MS: i64 = 30 * 24 * 3600 * 1000;
+
+/// The exploit, closed: a stale artifact may RECONFIRM a binding (the same-root
+/// `unchanged` arm) but never MOVE one.
+///
+/// Before the fix this replay was the whole farm: the rebind wrote the stale
+/// artifact's EARLIER period, which made the holder's next ordinary bind look
+/// like a period advance, and an advance resets `rebind_count` — so alternating
+/// two artifacts walked one subscription across mesh after mesh, each cycle
+/// ending with a full budget and a paid voucher for a fresh root.
+#[tokio::test]
+async fn a_stale_artifact_cannot_move_a_binding_or_refill_the_budget() {
+    let h = rail_harness().await;
+    let txn = "2000000000000300";
+    let holder = mesh_root(0x80);
+    let farmer = mesh_root(0x81);
+
+    // The holder binds the NEWER artifact.
+    let fresh = transaction_jws(txn, SIGNED_DATE_MS + 5_000, EXPIRES_MS + MONTH_MS);
+    let (status, _) = post_subscribe(&h.router, &holder, &fresh).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The farmer presents the archived one — older stamp, shorter period.
+    let archived = transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &farmer, &archived).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "rebind_stale_artifact");
+
+    // Nothing moved, in either direction.
+    let farmer_hash = encode_hex(&root_pub_hash(&farmer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&farmer_hash)
+            .await
+            .expect("rows")
+            .is_empty(),
+        "a refused rebind must write nothing"
+    );
+    let holder_hash = encode_hex(&root_pub_hash(&holder.verifying_key().to_sec1_bytes()));
+    let rows = h.repo.rows_for_root(&holder_hash).await.expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].rebind_count, 0, "the budget was not refilled");
+    assert_eq!(
+        rows[0].current_period_end,
+        Some((EXPIRES_MS + MONTH_MS) / 1000),
+        "the period was not walked backwards"
+    );
+    assert!(rows[0].active_at(now_unix()));
+
+    // And the farmer is a stranger to the store — not merely unentitled.
+    let (status, body) = post_voucher(
+        &h.router,
+        &encode_hex(&farmer.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "unknown_root");
+}
+
+/// A rebind writes `max(prior, presented)`, never the presented period alone.
+///
+/// Pinned separately from the arm above because it is the half that survives
+/// even when the staleness guard admits the artifact: without it, a legitimate
+/// rebind carrying a SHORTER period sets the row up so the holder's next bind
+/// reads as an advance and refills the rebind budget.
+#[tokio::test]
+async fn a_rebind_never_lowers_the_period() {
+    let h = rail_harness().await;
+    let txn = "2000000000000301";
+    let first = mesh_root(0x82);
+    let second = mesh_root(0x83);
+    let long = EXPIRES_MS + MONTH_MS;
+
+    let (status, _) = post_subscribe(
+        &h.router,
+        &first,
+        &transaction_jws(txn, SIGNED_DATE_MS, long),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Newer stamp, SHORTER period: the rebind is admitted, the period is not.
+    let (status, body) = post_subscribe(
+        &h.router,
+        &second,
+        &transaction_jws(txn, SIGNED_DATE_MS + 1_000, EXPIRES_MS),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "rebound");
+
+    let hash = encode_hex(&root_pub_hash(&second.verifying_key().to_sec1_bytes()));
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(
+        rows[0].current_period_end,
+        Some(long / 1000),
+        "the rebind carried the longer period forward"
+    );
+    assert_eq!(rows[0].rebind_count, 1);
+
+    // The follow-up therefore does NOT read as an advance, so the budget stays
+    // spent — this is the assertion the exploit needed to fail.
+    let (status, body) = post_subscribe(
+        &h.router,
+        &second,
+        &transaction_jws(txn, SIGNED_DATE_MS + 2_000, long),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "updated");
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(
+        rows[0].rebind_count, 1,
+        "a non-advancing re-present must not refill the budget"
+    );
+}
+
+/// A refunded subscription cannot entitle a fresh mesh.
+///
+/// REFUND deliberately leaves `rail_subscription_id` in place, so the row stays
+/// findable — and it stamps the row with the refund's own, later `signedDate`.
+/// The archived pre-refund JWS is therefore stale by construction, which is
+/// what the rebind arm's first guard catches. Before the fix this minted
+/// paid-tier vouchers for a subscription Apple had already refunded.
+#[tokio::test]
+async fn a_refunded_transaction_cannot_be_rebound_to_a_fresh_root() {
+    let h = rail_harness().await;
+    let txn = "2000000000000302";
+    let (_root, root_hex) = subscribed(&h, 0x84, txn).await;
+
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "deactivated");
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "the refunded mesh is cut off"
+    );
+
+    // The archived purchase, replayed under a mesh that never paid.
+    let farmer = mesh_root(0x85);
+    let archived = transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &farmer, &archived).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "rebind_stale_artifact");
+
+    let farmer_hash = encode_hex(&root_pub_hash(&farmer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&farmer_hash)
+            .await
+            .expect("rows")
+            .is_empty(),
+        "a refunded transaction must not entitle a fresh root"
+    );
+    // No row at all — so the farmer is unknown, not inactive.
+    let (status, body) = post_voucher(
+        &h.router,
+        &encode_hex(&farmer.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "unknown_root");
+}
+
+/// The second guard, reached only when the artifact IS newer than the
+/// deactivating event: a dead subscription has nothing to move.
+#[tokio::test]
+async fn an_inactive_subscription_cannot_be_rebound_without_a_later_period() {
+    let h = rail_harness().await;
+    let txn = "2000000000000303";
+    let (_root, _root_hex) = subscribed(&h, 0x86, txn).await;
+
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, _) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Strictly newer than the refund, and carrying the SAME period — so it
+    // clears the staleness guard and lands on the inactive-row one.
+    let farmer = mesh_root(0x87);
+    let newer = transaction_jws(txn, EVENT_SIGNED_MS + 1_000, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &farmer, &newer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "rebind_subscription_inactive");
+
+    let farmer_hash = encode_hex(&root_pub_hash(&farmer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&farmer_hash)
+            .await
+            .expect("rows")
+            .is_empty()
+    );
+}
+
+/// The escape hatch, so nobody later "tightens" the guard above into a blanket
+/// never-rebind-out-of-inactive: a genuine resubscribe keeps the same
+/// `originalTransactionId` and DOES carry a later period, and a re-rooted mesh
+/// must still be able to claim it.
+#[tokio::test]
+async fn a_resubscribe_may_rebind_an_inactive_subscription() {
+    let h = rail_harness().await;
+    let txn = "2000000000000304";
+    let (_root, _root_hex) = subscribed(&h, 0x88, txn).await;
+
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, _) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Newer AND carrying a later period: a real resubscribe.
+    let rerooted = mesh_root(0x89);
+    let resubscribe = transaction_jws(txn, EVENT_SIGNED_MS + 1_000, EXPIRES_MS + MONTH_MS);
+    let (status, body) = post_subscribe(&h.router, &rerooted, &resubscribe).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "rebound");
+
+    let hash = encode_hex(&root_pub_hash(&rerooted.verifying_key().to_sec1_bytes()));
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].active_at(now_unix()));
+    assert_eq!(
+        rows[0].current_period_end,
+        Some((EXPIRES_MS + MONTH_MS) / 1000)
+    );
+    assert_eq!(rows[0].rebind_count, 1);
+
+    let (status, _) = post_voucher(
+        &h.router,
+        &encode_hex(&rerooted.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "a resubscribed mesh mints again");
 }

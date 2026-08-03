@@ -305,6 +305,34 @@ pub async fn subscribe(
             );
             refusal(StatusCode::CONFLICT, "rebind_rate_exceeded")
         }
+        // 409, the sibling of `rebind_rate_exceeded`: the store's current state
+        // conflicts with what was asked, and presenting a fresher artifact
+        // resolves it. Read the transaction from StoreKit again and retry — do
+        // NOT back off as the rate refusal asks.
+        Err(BindError::RebindStaleArtifact {
+            signed_date_ms,
+            row_signed_date_ms,
+        }) => {
+            tracing::warn!(
+                root = %hash_hex,
+                signed_date_ms,
+                row_signed_date_ms,
+                "refusing rebind: the artifact is not newer than the binding it would move"
+            );
+            refusal(StatusCode::CONFLICT, "rebind_stale_artifact")
+        }
+        // 403, this service's "this artifact does not entitle" code (beside
+        // `transaction_revoked` and `unknown_product`). Named `rebind_`-first so
+        // it can never be confused with `/v1/voucher`'s `subscription_inactive`,
+        // which answers a different question.
+        Err(BindError::RebindSubscriptionInactive { row_id }) => {
+            tracing::warn!(
+                root = %hash_hex,
+                row_id,
+                "refusing rebind: the holding subscription is inactive and the artifact adds no period"
+            );
+            refusal(StatusCode::FORBIDDEN, "rebind_subscription_inactive")
+        }
         Err(BindError::Store(e)) => {
             tracing::error!(root = %hash_hex, error = %e, "subscription bind failed");
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")

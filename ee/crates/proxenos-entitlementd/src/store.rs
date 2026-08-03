@@ -214,9 +214,59 @@ pub enum BindError {
         /// The count already recorded (the attempt would have exceeded it).
         rebind_count: i64,
     },
+    /// The presented artifact is not strictly newer than the one the row has
+    /// already folded, AND it names a DIFFERENT mesh root.
+    ///
+    /// A stale artifact may RECONFIRM a binding — that is the same-root
+    /// `Unchanged` arm, deliberately a success — but it may never MOVE one. An
+    /// archived pre-refund JWS carries no `revocationDate`, so nothing upstream
+    /// of the store refuses it; this is where it stops.
+    #[error(
+        "artifact is not newer than the binding it would move \
+         (presented {signed_date_ms}, row {row_signed_date_ms})"
+    )]
+    RebindStaleArtifact {
+        /// The presented artifact's stamp.
+        signed_date_ms: i64,
+        /// The stamp the row has already folded.
+        row_signed_date_ms: i64,
+    },
+    /// The row holding this transaction is INACTIVE — lapsed, refunded, or
+    /// already rebound away — and the presented artifact carries no later
+    /// period, so there is no live subscription to move.
+    ///
+    /// Deliberately not a blanket "never rebind out of inactive": a genuine
+    /// resubscribe keeps the same `originalTransactionId` and DOES carry a
+    /// later period, and a re-rooted mesh must still be able to claim it.
+    /// Carrying a later period is the line between the two.
+    #[error("cannot rebind an inactive subscription without a later period (row {row_id})")]
+    RebindSubscriptionInactive {
+        /// The inactive row the rebind would have moved out of.
+        row_id: i64,
+    },
     /// An underlying store fault.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// Does `presented` advance past `prior`?
+///
+/// The ONE definition, shared by the same-root arm (where it decides whether
+/// the period and the rebind budget move at all) and the rebind arm (where it
+/// decides which of the two periods the new row carries). Two copies of this
+/// rule would drift, and the drift would be a revenue drift.
+///
+/// `None` prior means "never expires": a dated artifact advances past it (the
+/// byzantion/10.4a convention, preserved verbatim). Unreachable on the
+/// app_store rail — `/v1/subscribe` refuses `missing_expires_date` — but stated
+/// rather than assumed. [`crate::appstore::fold::fold`] applies the same rule
+/// and must agree with it.
+fn period_advances(presented: Option<i64>, prior: Option<i64>) -> bool {
+    match (presented, prior) {
+        (Some(new), Some(prior)) => new > prior,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
 }
 
 /// Store faults. `UnknownDiscriminant` means a row written by a NEWER schema
@@ -397,7 +447,8 @@ impl SqliteSubscriptionRepo {
             .map_err(StoreError::from)?;
 
         let existing = sqlx::query(
-            "SELECT id, root_pub_hash, rebind_count, last_event_signed_date, current_period_end \
+            "SELECT id, root_pub_hash, status, rebind_count, last_event_signed_date, \
+             current_period_end \
              FROM subscriptions WHERE rail = 'app_store' AND rail_subscription_id = ?",
         )
         .bind(rail_subscription_id)
@@ -431,6 +482,13 @@ impl SqliteSubscriptionRepo {
             Some(row) => {
                 let prior_id: i64 = row.try_get("id").map_err(StoreError::from)?;
                 let prior_root: String = row.try_get("root_pub_hash").map_err(StoreError::from)?;
+                let prior_status_str: String = row.try_get("status").map_err(StoreError::from)?;
+                let prior_status = SubscriptionStatus::parse(&prior_status_str).ok_or(
+                    StoreError::UnknownDiscriminant {
+                        id: prior_id,
+                        column: "status",
+                    },
+                )?;
                 let prior_rebinds: i64 = row.try_get("rebind_count").map_err(StoreError::from)?;
                 let prior_signed: Option<i64> = row
                     .try_get("last_event_signed_date")
@@ -439,10 +497,29 @@ impl SqliteSubscriptionRepo {
                     .try_get("current_period_end")
                     .map_err(StoreError::from)?;
 
+                // Both guards are properties of the ARTIFACT, not of which root
+                // presented it, so they are computed ONCE above the
+                // root-identity branch. The staleness guard used to live inside
+                // the same-root arm alone, and the rebind arm read neither it
+                // nor `status` — which is what let an archived pre-refund JWS
+                // walk one paid subscription across unboundedly many meshes.
+                let stale = prior_signed.is_some_and(|prior| signed_date_ms <= prior);
+                // The ONE period rule, both arms: a bind may raise the period,
+                // never lower it. On the rebind arm this also closes the
+                // exploit's second half — a rebind that wrote the stale
+                // artifact's EARLIER period made the next same-root bind look
+                // like an advance, and an advance resets `rebind_count`.
+                let advances = period_advances(current_period_end, prior_period);
+                let period = if advances {
+                    current_period_end
+                } else {
+                    prior_period
+                };
+
                 if prior_root == root_pub_hash {
                     // Same mesh: a renewal or a replayed purchase. Stale
                     // artifacts are a no-op, never a backwards period move.
-                    if prior_signed.is_some_and(|prior| signed_date_ms <= prior) {
+                    if stale {
                         BindOutcome::Unchanged { id: prior_id }
                     } else {
                         // byzantion/10.4a: `signed_date_ms` orders EVENTS, but
@@ -453,16 +530,6 @@ impl SqliteSubscriptionRepo {
                         // bought three more rebinds and could walk
                         // `current_period_end` backwards, which is the whole
                         // thing MAX_REBINDS_PER_PERIOD exists to bound.
-                        let advances = match (current_period_end, prior_period) {
-                            (Some(new), Some(prior)) => new > prior,
-                            (Some(_), None) => true,
-                            (None, _) => false,
-                        };
-                        let period = if advances {
-                            current_period_end
-                        } else {
-                            prior_period
-                        };
                         let rebind_count = if advances { 0 } else { prior_rebinds };
                         sqlx::query(
                             "UPDATE subscriptions SET status = 'active', \
@@ -483,9 +550,35 @@ impl SqliteSubscriptionRepo {
                         BindOutcome::Updated { id: prior_id }
                     }
                 } else {
+                    // --- REBIND: this transaction is moving to a DIFFERENT
+                    // mesh. Three refusals, most specific first; every one of
+                    // them writes NOTHING, because the transaction rolls back
+                    // on drop.
+
+                    // (1) A stale artifact may reconfirm a binding but never
+                    //     move one. The refunded-artifact replay dies here:
+                    //     REFUND leaves `rail_subscription_id` in place (see
+                    //     `apply_notification`) and stamps the row with the
+                    //     refund's own, later signedDate, so an archived
+                    //     pre-refund JWS is stale by construction.
+                    if stale {
+                        return Err(BindError::RebindStaleArtifact {
+                            signed_date_ms,
+                            row_signed_date_ms: prior_signed.unwrap_or(i64::MIN),
+                        });
+                    }
+                    // (2) A dead subscription has nothing to move. See the
+                    //     variant's docs for why this is "inactive AND not
+                    //     advancing" rather than a blanket refusal.
+                    if prior_status == SubscriptionStatus::Inactive && !advances {
+                        return Err(BindError::RebindSubscriptionInactive { row_id: prior_id });
+                    }
+                    // (3) The H5(a) rate bound. LAST, so a replay is diagnosed
+                    //     as a replay however much budget happens to be left —
+                    //     the count in this refusal is a number the client acts
+                    //     on, and it must mean what it says.
                     let rebind_count = prior_rebinds + 1;
                     if rebind_count > MAX_REBINDS_PER_PERIOD {
-                        // Nothing is written: the transaction rolls back on drop.
                         return Err(BindError::RebindRateExceeded {
                             rebind_count: prior_rebinds,
                         });
@@ -506,6 +599,12 @@ impl SqliteSubscriptionRepo {
                     .await
                     .map_err(StoreError::from)?;
 
+                    // `period` is max(prior, presented), never the presented
+                    // value alone. `rebind_count` is NOT reset even on an
+                    // advancing rebind: resetting would let one artifact both
+                    // spend and refund a rebind in a single call. The budget
+                    // still refills per period — via `apply_notification`'s
+                    // Renew arm, which fires only on a genuine advance.
                     let id = sqlx::query(
                         "INSERT INTO subscriptions \
                          (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
@@ -515,7 +614,7 @@ impl SqliteSubscriptionRepo {
                     )
                     .bind(root_pub_hash)
                     .bind(rail_subscription_id)
-                    .bind(current_period_end)
+                    .bind(period)
                     .bind(plan)
                     .bind(environment)
                     .bind(signed_date_ms)
