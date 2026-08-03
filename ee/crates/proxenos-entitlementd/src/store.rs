@@ -680,7 +680,11 @@ impl SqliteSubscriptionRepo {
         let mutation = fold(event, existing.as_ref());
         let row_id = existing.as_ref().map(|row| row.id);
         // Every writing arm stamps the artifact that caused it, which is what
-        // makes the replay guard cover deactivations as well as renewals.
+        // makes the replay guard cover deactivations as well as renewals. Safe
+        // for `Deactivate` and `Touch` because the fold emits those two ONLY for
+        // a strictly-newer artifact, so this stamp already IS the max. `Renew`
+        // is the exception and carries its own — it may legitimately arrive
+        // late, and writing an older stamp there would rewind the guard.
         let stamp = event.transaction.map(|t| t.signed_date);
 
         if let (Some(id), Some(stamp)) = (row_id, stamp) {
@@ -688,7 +692,15 @@ impl SqliteSubscriptionRepo {
                 RowMutation::Renew {
                     current_period_end,
                     plan,
+                    last_event_signed_date,
                 } => {
+                    // `rebind_count = 0` is correct HERE because `fold` emits
+                    // Renew only on a period ADVANCE — the same condition
+                    // `bind_app_store_transaction` requires before resetting.
+                    // Do not re-derive the advance test in this SQL: two copies
+                    // would drift, and the drift is money. The stamp is the
+                    // fold's `max(stored, incoming)`, not the ambient one, so a
+                    // late-but-advancing renewal cannot rewind the guard.
                     sqlx::query(
                         "UPDATE subscriptions SET status = 'active', current_period_end = ?, \
                          plan = ?, last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
@@ -696,7 +708,7 @@ impl SqliteSubscriptionRepo {
                     )
                     .bind(current_period_end)
                     .bind(plan)
-                    .bind(stamp)
+                    .bind(last_event_signed_date)
                     .bind(now_unix)
                     .bind(id)
                     .execute(&mut *tx)

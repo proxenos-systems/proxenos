@@ -1551,13 +1551,18 @@ async fn a_stale_notification_cannot_undo_a_renewal() {
     let (root, root_hex) = subscribed(&h, 0x53, "2000000000000103").await;
     let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
 
-    let inner = transaction_jws("2000000000000103", EVENT_SIGNED_MS + 10, EXPIRES_MS);
-    let (status, _) = post_notification(
+    // The renewal must actually RENEW — carry a later period, not just a later
+    // stamp. Re-presenting the same expiry is a Touch, which would leave this
+    // test green while testing nothing its name claims.
+    let renewed_to = EXPIRES_MS + 30 * 24 * 3600 * 1000;
+    let inner = transaction_jws("2000000000000103", EVENT_SIGNED_MS + 10, renewed_to);
+    let (status, body) = post_notification(
         &h.router,
         &notification_jws("DID_RENEW", None, EVENT_SIGNED_MS + 10, Some(&inner)),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "renewed", "the precondition is a renewal");
 
     // An older EXPIRED, delivered late.
     let stale = transaction_jws("2000000000000103", EVENT_SIGNED_MS, EXPIRES_MS);
@@ -2003,4 +2008,175 @@ async fn a_resubscribe_may_rebind_an_inactive_subscription() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "a resubscribed mesh mints again");
+}
+
+// =============================================================================
+// Notification ordering vs period arithmetic (the phase-10 audit, P4 + P5).
+// The fold's strictly-newer guard used to sit above the type dispatch, so it
+// governed advances as well as deactivations. Two defects fell out of that one
+// placement, and they run in opposite directions.
+// =============================================================================
+
+/// P4: a newer notification that advances nothing must not refill the H5(a)
+/// rebind budget.
+///
+/// `rebind_count = 0` was a literal in the Renew UPDATE, and `fold` emitted
+/// Renew for any newer SUBSCRIBED/DID_RENEW regardless of period. So a caller
+/// who burned their whole budget in the window between `/v1/subscribe` and
+/// Apple's asynchronous delivery had it refilled by an event that advanced
+/// nothing.
+#[tokio::test]
+async fn a_non_advancing_renewal_notification_does_not_refill_the_rebind_budget() {
+    let h = rail_harness().await;
+    let txn = "2000000000000400";
+
+    // Spend the whole budget. Each rebind advances the stamp and holds the
+    // expiry, so nothing refills it along the way.
+    let (status, _) = post_subscribe(
+        &h.router,
+        &mesh_root(0x90),
+        &transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for i in 0..MAX_REBINDS_PER_PERIOD {
+        let root = mesh_root(0x91 + u8::try_from(i).unwrap());
+        let jws = transaction_jws(txn, SIGNED_DATE_MS + 100 * (i + 1), EXPIRES_MS);
+        let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+        assert_eq!(status, StatusCode::OK, "rebind {i}: {body}");
+    }
+    let holder = mesh_root(0x91 + u8::try_from(MAX_REBINDS_PER_PERIOD - 1).unwrap());
+    let holder_hash = encode_hex(&root_pub_hash(&holder.verifying_key().to_sec1_bytes()));
+    let rows = h.repo.rows_for_root(&holder_hash).await.expect("rows");
+    assert_eq!(rows[0].rebind_count, MAX_REBINDS_PER_PERIOD, "budget spent");
+
+    // A newer SUBSCRIBED carrying the SAME period: ordering only.
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws(
+            "SUBSCRIBED",
+            Some("INITIAL_BUY"),
+            EVENT_SIGNED_MS,
+            Some(&inner),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["outcome"], "touched",
+        "a non-advancing renewal records the ordering and nothing else"
+    );
+
+    let rows = h.repo.rows_for_root(&holder_hash).await.expect("rows");
+    assert_eq!(
+        rows[0].rebind_count, MAX_REBINDS_PER_PERIOD,
+        "the budget must not refill"
+    );
+    assert_eq!(
+        rows[0].current_period_end,
+        Some(EXPIRES_MS / 1000),
+        "and the period must not move"
+    );
+
+    // The bound still holds. A strictly-newer, non-advancing artifact so the
+    // RATE arm is the one that fires, not the staleness arm.
+    let farmer = mesh_root(0x9f);
+    let jws = transaction_jws(txn, EVENT_SIGNED_MS + 1_000, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &farmer, &jws).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "rebind_rate_exceeded");
+}
+
+/// P5: a `DID_RENEW` Apple delivers late still advances the period.
+///
+/// Before the fix, a `DID_CHANGE_RENEWAL_STATUS` that overtook the renewal it
+/// followed stamped the row, and the renewal was then discarded as
+/// `stale_event` — the row kept its old period and lapsed a full period early,
+/// with no self-healing path, because the next event is the EXPIRED.
+#[tokio::test]
+async fn a_delayed_renewal_still_advances_the_period() {
+    let h = rail_harness().await;
+    let txn = "2000000000000401";
+    let (root, root_hex) = subscribed(&h, 0xa0, txn).await;
+    let hash = encode_hex(&root_pub_hash(&root.verifying_key().to_sec1_bytes()));
+
+    // The Touch at S2 lands FIRST and stamps the row.
+    let s2 = EVENT_SIGNED_MS + 2_000;
+    let inner = transaction_jws(txn, s2, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("DID_CHANGE_RENEWAL_STATUS", None, s2, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "touched");
+
+    // The DID_RENEW it followed arrives at S1 < S2, carrying a later period.
+    let s1 = EVENT_SIGNED_MS + 1_000;
+    let renewed_to = EXPIRES_MS + 30 * 24 * 3600 * 1000;
+    let inner = transaction_jws(txn, s1, renewed_to);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("DID_RENEW", None, s1, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "renewed", "a late renewal still renews");
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(
+        rows[0].current_period_end,
+        Some(renewed_to / 1000),
+        "the period advanced"
+    );
+    assert_eq!(
+        rows[0].last_event_signed_date,
+        Some(s2),
+        "and the stamp did NOT rewind — writing S1 here would re-admit the \
+         deactivation the row has already refused"
+    );
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// The guard on P5's relaxation. Renew writes `status = 'active'`, so a
+/// `DID_RENEW` delivered after the `REFUND` it predates would otherwise
+/// resurrect a refunded row — and hand it a longer period than it ever had.
+#[tokio::test]
+async fn a_delayed_renewal_cannot_revive_a_refunded_row() {
+    let h = rail_harness().await;
+    let txn = "2000000000000402";
+    let (_root, root_hex) = subscribed(&h, 0xa1, txn).await;
+
+    let s2 = EVENT_SIGNED_MS + 2_000;
+    let inner = transaction_jws(txn, s2, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, s2, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "deactivated");
+    let (status, _) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A renewal that predates the refund, carrying a LATER period.
+    let inner = transaction_jws(
+        txn,
+        EVENT_SIGNED_MS + 1_000,
+        EXPIRES_MS + 30 * 24 * 3600 * 1000,
+    );
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("DID_RENEW", None, EVENT_SIGNED_MS + 1_000, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "ignored");
+    assert_eq!(body["reason"], "stale_event");
+
+    let (status, body) = post_voucher(&h.router, &root_hex).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the refund stands");
+    assert_eq!(body["error"], "subscription_inactive");
 }

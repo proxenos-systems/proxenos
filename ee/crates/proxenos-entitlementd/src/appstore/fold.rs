@@ -29,9 +29,15 @@
 //!    keeps what they paid for until `current_period_end`. "Cancellation stops
 //!    minting" is realized by the `EXPIRED` that follows (≈5 minutes later under
 //!    accelerated sandbox renewals, a month later in production).
-//! 3. **Ordering is by the transaction's own `signedDate`.** Apple retries for
-//!    days and does not guarantee order, so an `EXPIRED` delivered after a
-//!    `DID_RENEW` must not deactivate a row that has since renewed.
+//! 3. **Ordering is by the transaction's own `signedDate`, and it governs what
+//!    TAKES entitlement away — not what extends it.** Apple retries for days
+//!    and does not guarantee order, so an `EXPIRED` delivered after a
+//!    `DID_RENEW` must not deactivate a row that has since renewed. But a
+//!    renewal is defined by the PERIOD it carries, so one that arrives late is
+//!    applied when it advances the period on a still-LIVE row, writing
+//!    `max(stored, incoming)` for the stamp so the guard never rewinds. A
+//!    stale-but-advancing renewal is safe to apply; a stale deactivation is
+//!    not, and a late renewal may never revive a row a REFUND already killed.
 //!
 //! On which `signedDate`: the row's `last_event_signed_date` is written by
 //! [`crate::store::SqliteSubscriptionRepo::bind_app_store_transaction`] from the
@@ -41,7 +47,7 @@
 //! and let a replay slip through on the difference.
 
 use crate::appstore::model::{NotificationPayload, TransactionPayload};
-use crate::store::{Rail, Subscription};
+use crate::store::{Rail, Subscription, SubscriptionStatus};
 
 /// Apple's notification-type vocabulary, as the strings the rail acts on. Kept
 /// as `&str` comparisons rather than an enum on purpose: an unrecognized type
@@ -92,13 +98,26 @@ pub enum RowMutation {
     /// A period advance: the row becomes (or stays) active with a new end.
     ///
     /// This also resets `rebind_count`, which is what makes H5(a)'s "≈3 rebinds
-    /// per period" mean *per period* without a fourth bookkeeping column — the
-    /// same reset `bind_app_store_transaction` performs on its own advance.
+    /// per period" mean *per period* without a fourth bookkeeping column. The
+    /// reset is sound BECAUSE this variant is now emitted only on an advance: a
+    /// newer event that advances nothing is a [`RowMutation::Touch`]. Do not
+    /// move the advance test into the SQL — one writer deciding "advance" on a
+    /// different rule from the other is a revenue drift.
     Renew {
         /// Exclusive upper bound, unix SECONDS (converted from Apple's ms).
         current_period_end: i64,
         /// Apple's `productId` for this period.
         plan: String,
+        /// What `last_event_signed_date` must BECOME: `max(row's, this event's)`.
+        ///
+        /// A renewal applies on the strength of the PERIOD it carries, so it may
+        /// legitimately arrive after a later event has already stamped the row.
+        /// Writing this event's own stamp there would rewind the ordering guard
+        /// and re-admit the deactivation it has already refused.
+        /// [`RowMutation::Deactivate`] and [`RowMutation::Touch`] need no such
+        /// field: they are emitted only for a strictly-newer artifact, so the
+        /// event's own stamp already IS the max.
+        last_event_signed_date: i64,
     },
     /// The row stops entitling now: `EXPIRED`, `REFUND`, or any revoked
     /// transaction.
@@ -154,22 +173,40 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
         };
     }
 
-    // Rule 3: strictly-newer only. Equal stamps are replays of an event already
-    // folded, so they are refused by the same comparison.
-    if row
+    // Rule 3, split. ORDERING and PERIOD ARITHMETIC are separate questions, the
+    // way `bind_app_store_transaction` already separates them.
+    //
+    // Ordering governs every event that TAKES entitlement away — a stale
+    // EXPIRED must never undo a renewal already folded. But a renewal is
+    // defined by the PERIOD it carries, and Apple neither orders deliveries nor
+    // gives up retrying for days: a DID_CHANGE_RENEWAL_STATUS that overtakes
+    // the DID_RENEW it followed used to stamp the row and get that renewal
+    // discarded as `stale_event`, lapsing a paying subscriber a full period
+    // early with no self-healing path (the next event is the EXPIRED, which
+    // only deactivates).
+    let fresher = row
         .last_event_signed_date
-        .is_some_and(|prior| transaction.signed_date <= prior)
-    {
-        return RowMutation::None {
-            reason: "stale_event",
-        };
-    }
+        .is_none_or(|prior| transaction.signed_date > prior);
+    // What the row's stamp becomes if this event writes: never a rewind.
+    let stamp = row
+        .last_event_signed_date
+        .map_or(transaction.signed_date, |prior| {
+            prior.max(transaction.signed_date)
+        });
+    let stale = || RowMutation::None {
+        reason: "stale_event",
+    };
 
     // A revoked transaction deactivates under ANY notification type — Apple can
     // report a refund through more than one shape, and none of them should be
-    // able to leave a revoked transaction entitling.
+    // able to leave a revoked transaction entitling. It is a deactivation, so
+    // it obeys the strict guard like every other one.
     if transaction.revocation_date.is_some() {
-        return RowMutation::Deactivate;
+        return if fresher {
+            RowMutation::Deactivate
+        } else {
+            stale()
+        };
     }
 
     match notification_type {
@@ -183,14 +220,58 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
             None => RowMutation::None {
                 reason: "missing_expires_date",
             },
-            Some(expires_ms) => RowMutation::Renew {
-                current_period_end: expires_ms.div_euclid(1000),
-                plan: transaction.product_id.clone(),
-            },
+            Some(expires_ms) => {
+                let current_period_end = expires_ms.div_euclid(1000);
+                // The SAME rule as `store::period_advances`. The two must agree:
+                // one writer resetting the rebind budget on a different notion
+                // of "advance" than the other is a revenue drift.
+                let advances = row
+                    .current_period_end
+                    .is_none_or(|prior| current_period_end > prior);
+                let renew = || RowMutation::Renew {
+                    current_period_end,
+                    plan: transaction.product_id.clone(),
+                    last_event_signed_date: stamp,
+                };
+                match (fresher, advances) {
+                    // The ordinary renewal.
+                    (true, true) => renew(),
+                    // Newer, but it advances nothing — a re-delivered
+                    // SUBSCRIBED, a plan change inside the period. Record the
+                    // ordering and NOTHING else: this arm used to return Renew,
+                    // whose `rebind_count = 0` refilled the H5(a) rebind budget
+                    // for a caller who had just spent it, and whose verbatim
+                    // period write could walk the expiry backwards.
+                    (true, false) => RowMutation::Touch,
+                    // Late, but it carries a LATER period than the row holds,
+                    // on a row that is still LIVE. Apply it: `stamp` is the max,
+                    // so the ordering guard does not rewind.
+                    //
+                    // The Active clause is load-bearing, not defensive. Renew
+                    // sets `status = 'active'`; without it a DID_RENEW delivered
+                    // AFTER the REFUND it predates would resurrect a refunded
+                    // row and hand it a longer period than it ever had. Only the
+                    // newest word on a row may change its STATUS.
+                    (false, true) if row.status == SubscriptionStatus::Active => renew(),
+                    (false, _) => stale(),
+                }
+            }
         },
-        kind::EXPIRED | kind::REFUND => RowMutation::Deactivate,
+        kind::EXPIRED | kind::REFUND => {
+            if fresher {
+                RowMutation::Deactivate
+            } else {
+                stale()
+            }
+        }
         // Rule 2: auto-renew off is about the NEXT period.
-        kind::DID_CHANGE_RENEWAL_STATUS => RowMutation::Touch,
+        kind::DID_CHANGE_RENEWAL_STATUS => {
+            if fresher {
+                RowMutation::Touch
+            } else {
+                stale()
+            }
+        }
         _ => RowMutation::None {
             reason: "unhandled_type",
         },
@@ -265,6 +346,8 @@ mod tests {
         let renewed = RowMutation::Renew {
             current_period_end: EXPIRES_MS / 1000,
             plan: "relay.monthly".to_string(),
+            // Fresher than the row's stamp, so the max is this event's own.
+            last_event_signed_date: SIGNED_MS,
         };
         assert_eq!(case("SUBSCRIBED", Some("INITIAL_BUY")), renewed);
         assert_eq!(case("SUBSCRIBED", Some("RESUBSCRIBE")), renewed);
@@ -336,6 +419,12 @@ mod tests {
 
     /// Apple retries for days, unordered: a stale EXPIRED must not undo a
     /// renewal that has already been folded.
+    ///
+    /// It drives EXPIRED, and that scope is the whole design — the guard is
+    /// relaxed for `SUBSCRIBED`/`DID_RENEW`, never for anything that takes
+    /// entitlement away. See `only_a_renewal_may_arrive_out_of_order` for the
+    /// boundary and `a_late_but_advancing_renewal_still_applies` for the
+    /// relaxation itself.
     #[test]
     fn a_stale_event_is_ignored() {
         let existing = row(Some(SIGNED_MS));
@@ -495,11 +584,132 @@ mod tests {
             RowMutation::Renew {
                 current_period_end: 1,
                 plan: String::new(),
+                last_event_signed_date: 1,
             }
             .label(),
             RowMutation::Deactivate.label(),
             RowMutation::Touch.label(),
         ];
         assert_eq!(labels, ["ignored", "renewed", "deactivated", "touched"]);
+    }
+
+    /// Rule 3's relaxation: a renewal is defined by the PERIOD it carries, so
+    /// one that Apple delivers out of order still applies.
+    ///
+    /// The scenario: a `DID_CHANGE_RENEWAL_STATUS` at S2 overtakes the
+    /// `DID_RENEW` at S1 it followed. Before this, the Touch stamped the row and
+    /// the renewal was then discarded as `stale_event` — the row kept its old
+    /// period, lapsed a full period early, and had no self-healing path, because
+    /// the next event is the EXPIRED, which only deactivates.
+    #[test]
+    fn a_late_but_advancing_renewal_still_applies() {
+        let existing = row(Some(SIGNED_MS));
+        let late = transaction(SIGNED_MS - 5);
+        let n = notification("DID_RENEW", None);
+        let outcome = fold(
+            &NotificationEvent {
+                notification: &n,
+                transaction: Some(&late),
+            },
+            Some(&existing),
+        );
+        assert_eq!(
+            outcome,
+            RowMutation::Renew {
+                current_period_end: EXPIRES_MS / 1000,
+                plan: "relay.monthly".to_string(),
+                // The MAX, not this event's own: writing S1 here would rewind
+                // the guard and re-admit a deactivation the row already refused.
+                last_event_signed_date: SIGNED_MS,
+            }
+        );
+    }
+
+    /// The guard on the guard. Renew writes `status = 'active'`, so admitting a
+    /// late renewal unconditionally would let a `DID_RENEW` delivered AFTER the
+    /// `REFUND` it predates resurrect a refunded row — and hand it a longer
+    /// period than it ever had. Only the newest word on a row may change its
+    /// status.
+    #[test]
+    fn a_late_renewal_cannot_revive_a_deactivated_row() {
+        let mut refunded = row(Some(SIGNED_MS));
+        refunded.status = SubscriptionStatus::Inactive;
+        let late = transaction(SIGNED_MS - 5);
+        let n = notification("DID_RENEW", None);
+        assert_eq!(
+            fold(
+                &NotificationEvent {
+                    notification: &n,
+                    transaction: Some(&late),
+                },
+                Some(&refunded),
+            ),
+            RowMutation::None {
+                reason: "stale_event"
+            }
+        );
+    }
+
+    /// A newer event that advances nothing records the ordering and NOTHING
+    /// else. This arm used to return Renew, whose `rebind_count = 0` refilled
+    /// the H5(a) rebind budget for a caller who had just spent it, and whose
+    /// verbatim period write could walk the expiry backwards.
+    #[test]
+    fn a_newer_renewal_that_advances_nothing_only_touches() {
+        let existing = row(Some(SIGNED_MS - 1));
+        for expires in [
+            existing.current_period_end.expect("period") * 1000, // equal
+            (existing.current_period_end.expect("period") - 1_000) * 1000, // earlier
+        ] {
+            let mut txn = transaction(SIGNED_MS);
+            txn.expires_date = Some(expires);
+            let n = notification("DID_RENEW", None);
+            assert_eq!(
+                fold(
+                    &NotificationEvent {
+                        notification: &n,
+                        transaction: Some(&txn),
+                    },
+                    Some(&existing),
+                ),
+                RowMutation::Touch,
+                "expires {expires}"
+            );
+        }
+    }
+
+    /// The relaxation's boundary, in one place: ONLY a renewal may arrive out of
+    /// order. Everything that takes entitlement away still obeys the strict
+    /// guard, which is what stops a stale EXPIRED undoing a renewal already
+    /// folded.
+    #[test]
+    fn only_a_renewal_may_arrive_out_of_order() {
+        let existing = row(Some(SIGNED_MS));
+        let stale_txn = transaction(SIGNED_MS - 5);
+        let mut revoked = transaction(SIGNED_MS - 5);
+        revoked.revocation_date = Some(SIGNED_MS - 5);
+        for (ty, txn) in [
+            ("EXPIRED", &stale_txn),
+            ("REFUND", &stale_txn),
+            ("DID_CHANGE_RENEWAL_STATUS", &stale_txn),
+            // A revoked transaction short-circuits above the type dispatch — it
+            // is a deactivation, so it obeys the guard like every other one.
+            ("DID_RENEW", &revoked),
+        ] {
+            let n = notification(ty, None);
+            assert_eq!(
+                fold(
+                    &NotificationEvent {
+                        notification: &n,
+                        transaction: Some(txn),
+                    },
+                    Some(&existing),
+                ),
+                RowMutation::None {
+                    reason: "stale_event"
+                },
+                "{ty}"
+            );
+        }
     }
 }
