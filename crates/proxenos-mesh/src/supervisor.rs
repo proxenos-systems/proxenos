@@ -1206,9 +1206,18 @@ impl SupervisorCore {
         // WITHOUT verification: the seat pins no issuer key, so it cannot
         // verify one and must not pretend to. Display only — admission is the
         // relay's decision, made against its own pinned set.
+        //
+        // Validity is part of the claim (byzantion/10 audit P21): an expired
+        // cached voucher entitles nothing, and reporting its tier draws a green
+        // `subscribed` badge whose own tooltip names a past date, beside the red
+        // gate badge — and it survives restart, because the cache file is
+        // re-read at boot. Absence is the honest report, and `0`/`""` is the
+        // shape the wire already has for it. The bound is EXCLUSIVE, mesh-cert's
+        // own grain: the badge must not claim validity one second longer than
+        // the relay would honour it.
         let (tier, tier_expiry) = match self.decoded_voucher() {
-            Some(p) => (p.tier, rfc3339_unix(p.expires_at_unix)),
-            None => (0, String::new()),
+            Some(p) if now < p.expires_at_unix => (p.tier, rfc3339_unix(p.expires_at_unix)),
+            _ => (0, String::new()),
         };
 
         for (url, connected, last_error) in samples {
@@ -5558,6 +5567,71 @@ mod tests {
         let h = &sup.core.relay_health[&managed];
         assert!(!h.gated);
         assert!(h.gate_reason.is_empty());
+    }
+
+    /// byzantion/10 audit P21: the tier half of the fold reports the cached
+    /// voucher's claim, so it must also report its VALIDITY. An expired cache
+    /// otherwise draws a green `subscribed` badge whose tooltip names a date in
+    /// the past, right beside the red gate badge and the subscribe banner — the
+    /// exact state the pane exists to explain — and it survives restart,
+    /// because the cache file is re-read at boot.
+    #[tokio::test]
+    async fn an_expired_cached_voucher_reports_no_tier() {
+        let root = MeshRoot::generate();
+        let managed: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        // Without this the relay is not managed and the tier is zeroed for a
+        // different reason entirely — a false green on the expiry legs.
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let voucher = proxenos_mesh_cert::mint_voucher(
+            &issuer,
+            proxenos_mesh_cert::RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1: root.root_public_sec1(),
+                tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                issued_at_unix: 1_000,
+                expires_at_unix: 2_000,
+                issuer_key_id: vec![], // stamped by mint
+            },
+        )
+        .unwrap();
+        sup.core.relay_auth = Some(proxenos_mesh_cert::encode_token(&voucher));
+
+        // Inside the window: the badge reports what the seat holds.
+        sup.core
+            .sample_relay_health(vec![(managed.clone(), true, None)], 1_500);
+        let h = &sup.core.relay_health[&managed];
+        assert_eq!(h.tier, proxenos_mesh_cert::VOUCHER_TIER_PAID);
+        assert!(
+            h.tier_expiry.starts_with("1970-01-01T00:33:20"),
+            "expiry rendered, got {}",
+            h.tier_expiry
+        );
+
+        // At the bound: mesh-cert's window is exclusive, so this is expired.
+        sup.core
+            .sample_relay_health(vec![(managed.clone(), true, None)], 2_000);
+        let h = &sup.core.relay_health[&managed];
+        assert_eq!(h.tier, 0, "expiry is exclusive");
+        assert!(h.tier_expiry.is_empty());
+
+        // Well past — where a cancelled subscription settles, and where the
+        // stale badge used to sit forever.
+        sup.core
+            .sample_relay_health(vec![(managed.clone(), true, None)], 9_999);
+        let h = &sup.core.relay_health[&managed];
+        assert_eq!(h.tier, 0);
+        assert!(h.tier_expiry.is_empty());
     }
 
     /// H7 (byzantion/10.5a): an entitlement deny forces ONE immediate refetch
