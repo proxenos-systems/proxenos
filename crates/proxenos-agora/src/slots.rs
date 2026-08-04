@@ -254,6 +254,10 @@ impl CoordInstallSink for MeshSlot {
 pub struct SweptConn {
     /// The endpoint disconnected.
     pub endpoint: [u8; 32],
+    /// The EXACT connection disconnected. `live` is keyed by connection, and
+    /// one endpoint can hold several — on this slot or on another one — so the
+    /// sweep's unit is the connection, never the endpoint.
+    pub conn: ConnectionId,
     /// The owning slot's key.
     pub slot: [u8; 32],
     /// The JSONL kind emitted (`entitlement_disconnect` / `warming_expired` /
@@ -493,9 +497,16 @@ impl SlotRegistry {
     /// 2. else warming → keep (the provisional admits ride the window);
     /// 3. else empty (window lapsed still-empty) → disconnect all
     ///    (`warming_expired`);
-    /// 4. else filled → disconnect live endpoints ∉ the set
+    /// 4. else filled → disconnect live connections whose endpoint is ∉ the set
     ///    (`revocation_disconnect`; this is the fill-time squatter eviction and
     ///    ordinary revocation, one pass).
+    ///
+    /// The unit is the CONNECTION, not the endpoint: each `(cid, endpoint)`
+    /// pair in this slot's `live` map is disconnected by its exact
+    /// `ConnectionId`, so a sweep on one slot cannot reach the same endpoint's
+    /// connection to another, and `found` reports whether THAT connection was
+    /// registered rather than whether the endpoint was. Membership (rule 4) is
+    /// still decided by endpoint — that is what the snapshot names.
     ///
     /// Registry read lock is dropped before any `clients.disconnect`; the sweep
     /// is idempotent (a still-registered conn is re-targeted next tick until
@@ -510,16 +521,29 @@ impl SlotRegistry {
             .collect();
         let mut swept = Vec::new();
         for slot in &slots {
-            let mut endpoints: Vec<[u8; 32]> = slot
+            // (connection, endpoint) pairs — NOT deduped endpoints. `live` is
+            // keyed by `ConnectionId` and `Clients::disconnect(_, None)` tears
+            // down EVERY registered connection for the endpoint, active and
+            // inactive alike. An endpoint holding a member connection on slot B
+            // and a warming connection on slot A therefore lost both when A's
+            // window lapsed, and `found` reported true merely because the
+            // endpoint was registered somewhere. The decision below is
+            // per-connection, so the action is too.
+            let mut conns: Vec<(ConnectionId, [u8; 32])> = slot
                 .live
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .values()
-                .copied()
+                .iter()
+                .map(|(cid, ep)| (*cid, *ep))
                 .collect();
-            endpoints.sort_unstable();
-            endpoints.dedup();
-            if endpoints.is_empty() {
+            // Deterministic order for the tests and the event stream.
+            // `ConnectionId` is an opaque process-unique handle and is not
+            // `Ord`, so its `Display` form breaks ties within an endpoint.
+            conns.sort_unstable_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| a.0.to_string().cmp(&b.0.to_string()))
+            });
+            if conns.is_empty() {
                 continue;
             }
 
@@ -531,7 +555,7 @@ impl SlotRegistry {
             }
             let empty = slot.state.membership_is_empty();
 
-            for endpoint in endpoints {
+            for (cid, endpoint) in conns {
                 let reason = if entitlement_expired {
                     "entitlement_disconnect"
                 } else if empty {
@@ -542,17 +566,18 @@ impl SlotRegistry {
                     "revocation_disconnect"
                 };
                 let found = EndpointId::from_bytes(&endpoint)
-                    .map(|e| clients.disconnect(e, None))
+                    .map(|e| clients.disconnect(e, Some(cid)))
                     .unwrap_or(false);
                 self.events.emit_slot(
                     reason,
                     Some(endpoint),
-                    None,
+                    Some(cid),
                     Some(slot.root_pub_hash),
                     Some(format!("found_live_conn={found}")),
                 );
                 swept.push(SweptConn {
                     endpoint,
+                    conn: cid,
                     slot: slot.root_pub_hash,
                     reason,
                     found,
@@ -842,6 +867,75 @@ mod tests {
         assert_eq!(swept.len(), 1, "only the squatter is evicted");
         assert_eq!(swept[0].endpoint, squatter);
         assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    #[test]
+    fn a_sweep_targets_connections_not_endpoints() {
+        // One endpoint, two connections, two slots: a MEMBER connection on
+        // slot B and a warming connection on slot A. When A's window lapses,
+        // A's sweep must reach exactly the connection seated on A.
+        //
+        // `live` is keyed by `ConnectionId`, but the sweep used to dedup to
+        // endpoints and pass `None` to `Clients::disconnect`, which tears down
+        // every registered connection for that endpoint — including B's, which
+        // no rule on A had any opinion about.
+        let reg = registry();
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let both = ids(1)[0];
+
+        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        a.ratchet(NOW + 10 * SLACK);
+        b.ratchet(NOW + 10 * SLACK);
+        // B is filled and `both` is a member there; A stays empty (warming).
+        b.install(
+            &snapshot_bytes(&root_b, 1, &[(both, "dev-x")], &[]),
+            IngestSource::Publish,
+        );
+        let cid_a = conn(both);
+        let cid_b = conn(both);
+        reg.record_live(&a, both, cid_a);
+        reg.record_live(&b, both, cid_b);
+
+        // A's window lapses while still empty ⇒ warming_expired on A ONLY.
+        let swept = reg.sweep(&Clients::default(), NOW + WARMING + 1);
+        assert_eq!(swept.len(), 1, "one connection, not one endpoint");
+        assert_eq!(swept[0].slot, a.root_pub_hash());
+        assert_eq!(swept[0].conn, cid_a, "A's connection, by id");
+        assert_ne!(swept[0].conn, cid_b, "never B's");
+        assert_eq!(swept[0].reason, "warming_expired");
+        // B still tracks its own connection; nothing on B was decided.
+        assert_eq!(b.live_conn_count(), 1);
+    }
+
+    #[test]
+    fn a_sweep_reports_every_connection_of_a_revoked_endpoint() {
+        // The other half: within ONE slot, an endpoint holding two connections
+        // loses both — but as two decisions naming two ids, not one action
+        // that happens to catch both.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, squatter) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 10 * SLACK);
+        reg.record_live(&slot, member, conn(member));
+        let s1 = conn(squatter);
+        let s2 = conn(squatter);
+        reg.record_live(&slot, squatter, s1);
+        reg.record_live(&slot, squatter, s2);
+
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        let swept = reg.sweep(&Clients::default(), NOW);
+        assert_eq!(swept.len(), 2, "both of the squatter's connections");
+        assert!(swept.iter().all(|s| s.endpoint == squatter));
+        assert!(swept.iter().all(|s| s.reason == "revocation_disconnect"));
+        let ids: Vec<_> = swept.iter().map(|s| s.conn).collect();
+        assert!(ids.contains(&s1) && ids.contains(&s2));
     }
 
     /// H3's self-inclusion clause (byzantion/10.5.0): while a slot is EMPTY it
