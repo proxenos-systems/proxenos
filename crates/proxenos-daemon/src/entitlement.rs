@@ -116,6 +116,16 @@ pub fn write_cached_voucher(mesh_dir: &Path, token: &str) -> std::io::Result<()>
     std::fs::rename(&temp_path, &final_path)
 }
 
+/// Delete the cached voucher. An ABSENT cache is success: the state this is
+/// reaching for is "this seat holds no voucher", and a seat that never had one
+/// is already there.
+pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(mesh_dir.join(VOUCHER_CACHE_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 /// The seat's relay posture, as far as the dormancy gate cares.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Posture {
@@ -385,11 +395,28 @@ pub async fn refresh_task<F, Fut>(
                 delay = FetchOutcome::Refused(reason).next_delay(&settings);
                 if voucher_held {
                     voucher_held = false;
+                    // The seat is holding a credential the issuer will not
+                    // renew. Drop it on BOTH horizons: the cache, so a restart
+                    // cannot resurrect it (`mesh.rs` seeds the supervisor from
+                    // this file at boot), and the live install, so the pane
+                    // stops claiming a tier and relay actors created from here
+                    // on stop presenting it. Cache first: a cache-write failure
+                    // must not stop the live clear (the `Minted` arm takes the
+                    // same posture), and a supervisor that died mid-clear
+                    // leaves a cache that is already gone.
+                    //
+                    // Live QUIC connections are deliberately untouched — insert
+                    // and remove never restart a live relay actor — so transit
+                    // ends when the relay's own slot horizon lapses, not here.
+                    if let Err(e) = clear_cached_voucher(&mesh_dir) {
+                        tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
+                    }
+                    relay_auth.set(None).await;
                     tracing::warn!(
                         target: "mesh",
                         reason,
                         "the entitlement service now declines this mesh; the \
-                         relay voucher will not be renewed"
+                         relay voucher has been dropped"
                     );
                 } else {
                     // Quiet and daily: the settled state of an unpaid mesh is
@@ -824,5 +851,29 @@ mod tests {
         write_cached_voucher(&mesh_dir, "first").unwrap();
         write_cached_voucher(&mesh_dir, "second").unwrap();
         assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("second"));
+    }
+
+    /// byzantion/10 audit P21: the lapse drops the cache, so a restart cannot
+    /// resurrect a credential the issuer has already declined to renew —
+    /// `mesh.rs` seeds the supervisor from this very file at boot, which is
+    /// what made the stale tier survive restarts.
+    #[test]
+    fn clearing_the_cache_is_absent_safe_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        // Clearing a cache that was never written is success, not an error:
+        // the state it wants is the state it is already in.
+        clear_cached_voucher(&mesh_dir).unwrap();
+
+        write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+        clear_cached_voucher(&mesh_dir).unwrap();
+        assert_eq!(
+            read_cached_voucher(&mesh_dir),
+            None,
+            "a restart reads nothing"
+        );
+        // Idempotent: a second refusal on the same settled state is not an
+        // error worth logging.
+        clear_cached_voucher(&mesh_dir).unwrap();
     }
 }
