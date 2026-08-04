@@ -33,9 +33,10 @@
 //! Slot creation is purchase-gated: only the voucher-verified relay path
 //! ([`SlotRegistry::get_or_create`]) or the boot seed creates a slot; the
 //! coordinator only ever fills existing ones. A (re)created slot's install
-//! gate floors at the max epoch EVER installed for its root this process
-//! lifetime (hardening H3 — the floor survives prune, NOT restart; the
-//! recorded ZDR cost).
+//! gate refuses anything BELOW the max epoch EVER installed for its root this
+//! process lifetime (hardening H3 — the floor survives prune, NOT restart; the
+//! recorded ZDR cost) while still admitting that epoch itself, which is how a
+//! returning mesh refills its own recreated slot.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -170,10 +171,12 @@ impl MeshSlot {
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
-    /// root + install-iff-greater), floored at the max epoch EVER installed
-    /// for this root this process lifetime (hardening H3 — a slot recreated
-    /// after a prune refuses a revoked ex-member's retained stale snapshot;
-    /// the floor resets only at process restart, recorded as the ZDR cost),
+    /// root + install-iff-greater), under the max epoch EVER installed for
+    /// this root this process lifetime as a REPLAY floor (hardening H3 — a
+    /// slot recreated after a prune refuses a revoked ex-member's retained
+    /// stale snapshot, which necessarily predates its own revocation, while
+    /// the mesh's live epoch still refills the slot; the floor resets only at
+    /// process restart, recorded as the ZDR cost),
     /// then the empty→non-empty `slot_filled` telemetry and a sweep wake (a
     /// fill evicts squatters; a revocation sweeps — both ride the run loop's
     /// next sweep, bounded by one `sweep_secs`).
@@ -1032,7 +1035,10 @@ mod tests {
         // Hardening H3: a revoked ex-member holding a retained stale
         // (self-including) snapshot + a free voucher must not re-seed a slot
         // that was pruned and recreated — the registry's process-lifetime
-        // floor refuses any epoch ≤ the max ever installed for that root.
+        // floor refuses any epoch BELOW the max ever installed for that root.
+        // Strictly below: the floor is a replay bar, not a second
+        // install-iff-greater. See `a_pruned_slot_is_refilled_at_its_own_epoch`
+        // for the honest half the two-rule split exists to keep working.
         let reg = registry();
         let root = MeshRoot::generate();
         let idv = ids(2);
@@ -1073,18 +1079,11 @@ mod tests {
                 candidate: 1
             }
         ));
-        // … and equal-to-floor refuses too (install-iff-greater semantics).
-        assert!(matches!(
-            recreated.install(
-                &snapshot_bytes(&root, 2, &legit_only, &[]),
-                IngestSource::Publish
-            ),
-            InstallOutcome::RollbackRefused {
-                current: 2,
-                candidate: 2
-            }
-        ));
-        assert!(!recreated.is_member(&ex_member), "the replay never seeded");
+        assert!(
+            recreated.state.membership_is_empty(),
+            "the replay never seeded"
+        );
+        assert!(!recreated.is_member(&ex_member));
         // A genuinely fresher epoch installs normally.
         assert!(matches!(
             recreated.install(
@@ -1092,6 +1091,63 @@ mod tests {
                 IngestSource::Publish
             ),
             InstallOutcome::Installed { epoch: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn a_pruned_slot_is_refilled_at_its_own_epoch() {
+        // The honest half of H3's floor, and the reason the two comparisons
+        // are separate. A paying mesh idles past its horizon + slack, the slot
+        // is pruned, and a seat returns with a valid voucher: it is warming-
+        // admitted and publishes THE SNAPSHOT IT HAS, which is the mesh's
+        // current epoch — exactly the floor. Under one `<=` against
+        // `max(installed, floor)` that refuses itself, the slot never fills,
+        // warming lapses, prune drops it, and the cycle repeats until the
+        // relay process restarts. The floor is a replay bar (`< floor`); the
+        // install-iff-greater rule is against the INSTALLED epoch, which a
+        // fresh slot leaves at 0.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+        let members = [(a, "dev-a"), (b, "dev-b")];
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1);
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 7, &members, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 7, .. }
+        ));
+
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+
+        // The returning seat republishes epoch 7 — its own current snapshot,
+        // equal to the remembered floor.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 7, &members, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 7, .. }
+        ));
+        assert!(recreated.is_member(&a) && recreated.is_member(&b));
+        // And the ordinary install-iff-greater rule still holds against what
+        // is now installed: a second epoch-7 publish is not newer.
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 7, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 7,
+                candidate: 7
+            }
         ));
     }
 

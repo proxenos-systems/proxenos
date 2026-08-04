@@ -211,13 +211,15 @@ impl AgoraState {
     }
 
     /// [`install`](Self::install) under an external epoch floor (byzantion/10.2
-    /// hardening H3): install-iff-greater compares the candidate against
-    /// `max(installed epoch, floor)`, so a hosted slot recreated after a prune
-    /// refuses any candidate at or below the epoch its registry remembers ever
-    /// installing for this root — a revoked ex-member's retained stale
-    /// (self-including) snapshot cannot re-seed the fresh, empty slot. Floor 0
-    /// (every single-mesh caller, via `install`) is behavior-identical to the
-    /// pre-floor gate.
+    /// hardening H3). Two SEPARATE rules decide: a candidate strictly BELOW
+    /// `floor` is a replay and is refused, and — independently — a candidate
+    /// not strictly greater than the INSTALLED epoch is the ordinary
+    /// install-iff-greater refusal. So a hosted slot recreated after a prune
+    /// refuses a revoked ex-member's retained stale (self-including) snapshot,
+    /// which necessarily predates the epoch that revoked them, while the
+    /// mesh's own live epoch — equal to the floor, strictly greater than the
+    /// fresh slot's 0 — still refills it. Floor 0 (every single-mesh caller,
+    /// via `install`) is behavior-identical to the pre-floor gate.
     pub fn install_floored(
         &self,
         bytes: &[u8],
@@ -319,18 +321,34 @@ impl AgoraState {
 
         let (epoch, members, removed) = {
             let mut cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
-            // `current` is the EFFECTIVE floor: the installed epoch or the
-            // caller's remembered one, whichever is higher (H3 — honest in
-            // the refusal too: a recreated slot reports the remembered max).
-            let current = cur.epoch().max(floor);
-            if candidate.epoch() <= current {
+            let installed = cur.epoch();
+            // Two rules, deliberately separate. A candidate strictly BELOW
+            // anything ever installed for this root is a replay (H3); a
+            // candidate not strictly newer than what IS installed is the
+            // ordinary install-iff-greater refusal. Folding them into one `<=`
+            // against `max(installed, floor)` permanently locks a returning
+            // mesh out of a slot recreated after a prune: there the installed
+            // epoch is 0 while the floor is the mesh's own live epoch, so its
+            // CURRENT snapshot refuses itself and nothing can ever fill the
+            // slot again. H3's threat is a revoked ex-member's retained
+            // snapshot, necessarily at an epoch strictly below the one that
+            // revoked them — `<` defeats it, and the `<=` bought only the
+            // honest refill's permanent denial.
+            if candidate.epoch() < floor || candidate.epoch() <= installed {
                 let cand = candidate.epoch();
+                // Honest in the refusal: report the effective bar the
+                // candidate failed, so a recreated slot names the remembered
+                // floor rather than its own 0. `installed`/`floor` ride the
+                // tracing line so the operator can tell the two rules apart.
+                let current = installed.max(floor);
                 drop(cur);
                 tracing::warn!(
                     target: "agora",
                     source = %source,
                     current,
                     candidate = cand,
+                    installed,
+                    floor,
                     "snapshot_rollback_refused"
                 );
                 return InstallOutcome::RollbackRefused {
