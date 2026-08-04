@@ -332,6 +332,11 @@ operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release. (macOS code-sign detection is
 RESOLVED at v1.0/8.6 — the codesign self-probe.) Detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
+Separately unscheduled and blocking nothing:
+[`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
+— 40 confirmed repo-wide findings from the 2026-08-01 audit, **1 critical + 6 high**,
+zero milestones implemented; the critical (fail-open landlock in the FC 9p share
+server) is byzantion/9.3 code and still live.
 
 ## Naming conventions
 
@@ -1062,6 +1067,16 @@ or change an invariant, write it **in full there** and add/update **one line** h
   worth vetoing, and the acceptance criteria you'll verify against.
 - After implementation, run the acceptance gate locally. Don't claim a
   commit is ready unless all four checks are green.
+- **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
+  close without a per-item close-text line:** what shipped, how it differs from
+  the spec, and which test pins it — *and that the test was proved to
+  discriminate* (splice it onto the pre-fix code and watch it fail). The
+  population is bounded (~8/phase) and the act is the mechanism: you cannot cite
+  a test you do not have. Writing byzantion/10's P27 citation is what revealed
+  `GATE_REASON_MAX` had no test at all — deleting the `truncate` call left the
+  whole workspace green. But a named test is not proof: `2d7365f` wrote one test
+  per H-item in the same commit as the prose and three of the four pinned the
+  wrong shape.
 - **Show the commit message for review before running `git commit`.**
   Commit bodies are deliberately verbose: what changed, what tests
   cover it, what deps were added, and any noted deviations.
