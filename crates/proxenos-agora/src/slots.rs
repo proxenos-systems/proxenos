@@ -725,6 +725,32 @@ impl SlotRegistry {
         pruned
     }
 
+    /// Drop every remembered epoch floor (hardening H3), returning how many
+    /// roots were forgotten. The operator's in-band recovery lever, wired to
+    /// SIGHUP.
+    ///
+    /// The floor is a process-lifetime replay bar with exactly one documented
+    /// escape: a process restart. That is a blunt instrument — it drops every
+    /// tenant's live connections to recover one — and it is needed for a real
+    /// state (byzantion/10 audit P32): a relay whose floor lags a revocation it
+    /// never received can be refilled at that floor by the revoked device,
+    /// which ends warming and strands seats added at the newer epoch.
+    ///
+    /// This confers nothing new. Clearing the floors is precisely what the
+    /// restart already does, and triggering either requires shell on the relay
+    /// host, so the capability is identical and only the blast radius changes.
+    /// What it costs is honesty in the invariant: the floor now survives PRUNE
+    /// and is reset by RESTART **or SIGHUP**.
+    pub fn clear_epoch_floors(&self) -> usize {
+        let mut floors = self
+            .epoch_floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let count = floors.len();
+        floors.clear();
+        count
+    }
+
     #[cfg(test)]
     fn slot_count(&self) -> usize {
         self.slots
@@ -1358,6 +1384,61 @@ mod tests {
         );
         assert!(reg.any_admits(&member, NOW + WARMING));
         assert!(!reg.any_admits(&stranger, NOW + WARMING));
+    }
+
+    #[test]
+    fn sighup_clears_the_epoch_floors_and_unstrands_the_slot() {
+        // The P32 recovery lever. A relay whose floor lags a revocation it
+        // never received can be refilled AT that floor by a stale publisher,
+        // which ends warming and strands seats added at the newer epoch. The
+        // documented escape was a process restart — which drops every other
+        // tenant's connections to recover one. SIGHUP does the same clearing.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1);
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 9, &[(a, "dev-a"), (b, "dev-b")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 9, .. }
+        ));
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+
+        // The floor survives the prune, so anything below 9 is still refused.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 9,
+                candidate: 8
+            }
+        ));
+
+        // SIGHUP forgets it — for every root, exactly as a restart would.
+        assert_eq!(reg.clear_epoch_floors(), 1, "one root was remembered");
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 8, .. }
+        ));
+        // Idempotent: a second SIGHUP has nothing left to forget.
+        assert_eq!(
+            reg.clear_epoch_floors(),
+            1,
+            "the epoch-8 install re-armed it"
+        );
+        assert_eq!(reg.clear_epoch_floors(), 0);
     }
 
     #[test]

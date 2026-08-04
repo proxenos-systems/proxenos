@@ -2669,7 +2669,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   for a prober that never binds); and the bar is possession of
   `root_pub_sec1`, the same bar at which the entitlement service already splits
   404-never-subscribed from 403-lapsed (`future/0046` §11 Q3, open and
-  accepted).
+  accepted). Design record + the structural closure that would make H1
+  unconditional:
+  [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md).
   **(H2 — the relay self-admits its OWN colocated coordinator.)** In hosted
   mode the coordinator endpoint dials its own relay voucher-less; the gate
   short-circuits `admit_entitlement` to Allow for EXACTLY the process's own
@@ -2705,12 +2707,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   unauthenticated), be warming-admitted to the recreated slot, and refill it.
   Filling ENDS warming, so seats added at the revoking epoch or later are then
   refused on both planes and cannot publish the newer snapshot to correct it,
-  until an agora restart clears the floor. It is a race, not a certainty — an
+  until the floor is cleared. It is a race, not a certainty — an
   honest seat that reconnects first publishes the newer epoch and the stale
   snapshot is refused below it — and the same stale view persists anyway on a
   slot that never pruned. The folded `<=` refused this case, at the price of
   refusing every honest refill as well; both readings are recorded rather than
-  one being asserted as costless.
+  one being asserted as costless. **Recovery is SIGHUP**
+  (`SlotRegistry::clear_epoch_floors`, wired to the hosted run loop's existing
+  SIGHUP arm) — exactly the clearing a restart already performs, without
+  dropping every other tenant's connections to recover one. So the floor
+  survives PRUNE and is reset by RESTART **or SIGHUP**; triggering either needs
+  shell on the relay host, so the lever confers nothing an operator did not
+  already have. Design record and the structural closure that would remove the
+  residual:
+  [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md).
   **(H4 — warming is per-connection-bounded.)** A voucher-holder is not a
   member (`/v1/voucher` is unauthenticated, root keys are semi-public), so
   warming admits are capped at `WARMING_MAX_CONCURRENT = 2` live connections

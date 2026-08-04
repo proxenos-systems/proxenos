@@ -646,6 +646,9 @@ open.
 ### P31 — a hosted mesh's coordinator directory is never populated
 `crates/proxenos-mesh/src/coordinator.rs:154-196` · **medium** · confirmed (read)
 
+**Durable home: [`future/0059`](../../future/0059-hosted-coordinator-directory-never-populated.md).**
+This entry goes away with the file; that one does not.
+
 `session()` sends its `DirPublish` self-publish as the FIRST frame, before the
 poll interval whose first tick issues the binding fetch. On the hosted router
 that lands in Phase 1, where directory requests are refused
@@ -669,6 +672,11 @@ binding fetch was the client's first frame. It is the second.
 
 ### P32 — P1's at-floor admit is safe only while the relay's floor tracks the mesh
 `crates/proxenos-agora/src/store.rs:337` · **medium** · converged (2) + confirmed (read)
+
+**Durable home: [`future/0058`](../../future/0058-coordinator-publish-requires-an-admitted-fetch.md)**,
+together with P13 — they are one structural fact seen from two sides. The
+normative residuals are in `invariants.md` under H1 and H3. This entry goes away
+with the file; those do not.
 
 The P1 ruling (split the comparison; admit a candidate exactly AT the floor) was
 justified on the grounds that a snapshot at the floor is the mesh's current one,
@@ -696,9 +704,10 @@ revocation view is best-effort and that the SEAT's own admission, not the
 relay's, is the security boundary.
 
 Recorded as-built in `invariants.md` H3 rather than silently reverting the
-ruling. The operator's call: accept it as a bounded residual (current state), or
-narrow the at-floor admit — e.g. admit an at-floor refill without ending the
-warming window, so a holder of a newer snapshot can still reach the gate.
+ruling. **Ruled 2026-08-03: accept as a bounded residual**, with SIGHUP wired to
+clear the epoch floors so recovery no longer needs the restart that drops every
+other tenant's connections. The structural closure — which also closes P13 — is
+`future/0058`.
 
 ---
 

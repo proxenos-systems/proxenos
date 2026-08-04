@@ -489,6 +489,13 @@ mod run_loop {
                             "boot snapshot re-read failed; keeping installed state"
                         ),
                     }
+                    // And clear the H3 epoch floors — the operator's in-band
+                    // recovery from a tenant stranded behind a stale floor
+                    // (`future/0058` / audit P32), without dropping every other
+                    // tenant's connections the way the restart that already
+                    // clears them does.
+                    let forgotten = registry.clear_epoch_floors();
+                    tracing::info!(forgotten, "SIGHUP: epoch floors cleared");
                 }
                 _ = wake.notified() => {
                     let swept = registry.sweep(relay_service.clients(), crate::boot::now_unix());
