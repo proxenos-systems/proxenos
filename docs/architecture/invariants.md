@@ -2695,6 +2695,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   PRUNE, not process RESTART** — a hosted relay's revocation view is
   best-effort and resets at restart (the ZDR cost); the SEAT's own admission,
   not the relay's, is the security boundary.
+  **Second honest limit, recorded with the split (byzantion/10 audit P32): the
+  at-floor admit is safe only while the floor TRACKS the mesh's epoch.** `floor`
+  is the max epoch THIS RELAY ever installed, not the mesh's signed epoch. If a
+  revocation ceremony advances the mesh while its seats are offline — which is
+  exactly the idle window `prune` requires — the relay's floor stays at the
+  pre-revocation epoch, and the revoked device, which is inside its own retained
+  snapshot at that epoch, can obtain a voucher (`/v1/voucher` is
+  unauthenticated), be warming-admitted to the recreated slot, and refill it.
+  Filling ENDS warming, so seats added at the revoking epoch or later are then
+  refused on both planes and cannot publish the newer snapshot to correct it,
+  until an agora restart clears the floor. It is a race, not a certainty — an
+  honest seat that reconnects first publishes the newer epoch and the stale
+  snapshot is refused below it — and the same stale view persists anyway on a
+  slot that never pruned. The folded `<=` refused this case, at the price of
+  refusing every honest refill as well; both readings are recorded rather than
+  one being asserted as costless.
   **(H4 — warming is per-connection-bounded.)** A voucher-holder is not a
   member (`/v1/voucher` is unauthenticated, root keys are semi-public), so
   warming admits are capped at `WARMING_MAX_CONCURRENT = 2` live connections

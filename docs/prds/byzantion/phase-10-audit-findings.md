@@ -635,6 +635,73 @@ tests simply never created the interleaving.
 
 ---
 
+## Found by reviewing the fixes (tranche B, 2026-08-03)
+
+An adversarial review of tranche B's own diff (5 lenses + a skeptic per finding,
+7 raised, 3 survived refutation). One was fixed in the same tranche
+(`929cba2` — the coord deadlines could not fire across an await inside their own
+`select!` arm, which defeated most of P14 and part of P12b). The two below are
+open.
+
+### P31 — a hosted mesh's coordinator directory is never populated
+`crates/proxenos-mesh/src/coordinator.rs:154-196` · **medium** · confirmed (read)
+
+`session()` sends its `DirPublish` self-publish as the FIRST frame, before the
+poll interval whose first tick issues the binding fetch. On the hosted router
+that lands in Phase 1, where directory requests are refused
+(`refused_before_fetch(true)`, `coord_server.rs`); the client debug-logs the
+refusal and never re-publishes — the self-publish happens exactly once per
+session. So on a hosted relay no member's `NodeAddr` ever enters the
+coordinator directory, and derived dialing has nothing to work with for a
+paying tenant.
+
+PRE-EXISTING since 10.2, not a tranche-B regression, and the directory is
+advisory (membership distribution is unaffected). Two shapes of fix: publish the
+directory entry after the first successful fetch instead of before it (a client
+change, affects both personas), or let Phase 1 accept `DirPublish` from a peer
+whose slot has already been resolved. The second is the smaller diff but needs
+an H1 read — Phase 1 currently refuses every directory request identically
+regardless of slot state, and making that answer state-dependent is the shape
+that creates an oracle.
+
+Also corrected in `929cba2`: `PHASE1_BIND_DEADLINE`'s docstring claimed the
+binding fetch was the client's first frame. It is the second.
+
+### P32 — P1's at-floor admit is safe only while the relay's floor tracks the mesh
+`crates/proxenos-agora/src/store.rs:337` · **medium** · converged (2) + confirmed (read)
+
+The P1 ruling (split the comparison; admit a candidate exactly AT the floor) was
+justified on the grounds that a snapshot at the floor is the mesh's current one,
+and that a hostile version would require the root to have signed two snapshots at
+one epoch. That holds only when `floor >= the revoking epoch`. `floor` is the max
+epoch THIS RELAY ever installed — not the mesh's signed epoch.
+
+Chain, verified end to end by two independent readers: mesh at epoch 12
+(S12 ∋ {A, B}); seats go offline; the phone revokes B at epoch 13 and S13 never
+reaches the relay, so the floor stays 12; after ~14 d idle `prune` drops the slot
+and keeps the floor; B obtains a `tier=paid` voucher (`/v1/voucher` is
+unauthenticated, root keys semi-public — H4's own premise), is warming-admitted
+to the recreated slot, and publishes its retained S12. Self-inclusion passes
+because B IS in S12; `AlreadyCurrent` cannot fire (fresh slot, `bytes: None`);
+`12 < 12` is false and `12 <= 0` is false — so S12 installs. Filling ENDS
+warming, so any seat added at epoch 13+ is then refused on both planes and cannot
+publish S13 to correct it, until an agora restart clears the floor. The folded
+`<=` refused this exact publish.
+
+Bounding facts, all verified: it is a RACE — an honest seat that reconnects first
+publishes S13 and B's S12 is then refused below it; the same stale relay view
+persists anyway on a slot that never pruned, so B's transit is not new, only its
+re-establishment after a prune is; and H3 already records that the relay's
+revocation view is best-effort and that the SEAT's own admission, not the
+relay's, is the security boundary.
+
+Recorded as-built in `invariants.md` H3 rather than silently reverting the
+ruling. The operator's call: accept it as a bounded residual (current state), or
+narrow the at-floor admit — e.g. admit an at-floor refill without ending the
+warming window, so a holder of a newer snapshot can still reach the gate.
+
+---
+
 ## Proven by running code
 
 `phase-10-audit-repro-tests.patch` (untracked, beside this file) collects the
