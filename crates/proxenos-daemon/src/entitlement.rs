@@ -174,6 +174,110 @@ impl FetchOutcome {
     }
 }
 
+/// Cap on the entitlement response body proxd will buffer.
+///
+/// A voucher token is a few hundred bytes and the largest refusal a few dozen,
+/// so this is orders of magnitude of headroom for every real answer — while a
+/// compromised or broken endpoint can no longer stream proxd toward OOM, taking
+/// sandboxes, inference and the mesh supervisor with it. It is the number the
+/// entitlement service puts on its own largest inbound body, RESTATED rather
+/// than shared: `ee/` is a separate cargo workspace and the AGPL half must not
+/// depend on it.
+///
+/// Peak residency is this plus one hyper frame — the check runs after a frame
+/// arrives, not mid-frame.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Read at most [`MAX_RESPONSE_BYTES`] of `response`'s body.
+///
+/// Separate from [`fetch_once`] despite the single call site because it carries
+/// one rule that would be invisible buried mid-function: `Content-Length` is a
+/// HINT, never the bound. A hostile server may omit it or lie about it, so it
+/// is only an early-out that avoids reading a body honestly declared too large;
+/// the accumulation below is what actually holds. The `Vec` is deliberately not
+/// pre-allocated from the declared length — a lie must not be an allocation
+/// primitive.
+async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
+    if let Some(declared) = response.content_length()
+        && declared > MAX_RESPONSE_BYTES as u64
+    {
+        return Err(format!(
+            "response declares {declared} bytes; the cap is {MAX_RESPONSE_BYTES}"
+        ));
+    }
+    let mut body: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    return Err(format!("response body exceeded {MAX_RESPONSE_BYTES} bytes"));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => return Ok(body),
+            Err(e) => return Err(format!("response body read failed: {e}")),
+        }
+    }
+}
+
+/// Classify one ANSWERED request. Pure: status + body bytes in, outcome out.
+///
+/// A refusal is the service SAYING SO, never the status alone. A reverse proxy
+/// whose route stopped matching, a `url` carrying a path prefix, and a WAF page
+/// all answer 404/403 with a body of their own — and reading those as "this
+/// mesh has no subscription" backs off to the quiet daily cadence and
+/// un-vouchers a PAYING fleet a week later with no WARN anywhere. So the two
+/// refusal arms require the service's own discriminant AND the status it ships
+/// with.
+///
+/// Split out of [`fetch_once`] because the table test below is its second
+/// caller: `fetch_once` is otherwise only reachable over a socket, and this
+/// decision deserves to be exercised directly.
+fn classify_response(status: u16, body: &[u8]) -> FetchOutcome {
+    #[derive(serde::Deserialize)]
+    struct VoucherResponse {
+        token: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct ErrorResponse {
+        error: String,
+    }
+
+    if (200..300).contains(&status) {
+        return match serde_json::from_slice::<VoucherResponse>(body) {
+            Ok(v) if !v.token.is_empty() => FetchOutcome::Minted(v.token),
+            Ok(_) => FetchOutcome::Unreachable("empty token in a 200 response".into()),
+            Err(e) => FetchOutcome::Unreachable(format!("undecodable voucher response: {e}")),
+        };
+    }
+    let discriminant = serde_json::from_slice::<ErrorResponse>(body).ok();
+    match (status, discriminant.as_ref().map(|e| e.error.as_str())) {
+        // The two typed refusal arms `/v1/voucher` distinguishes: the root is
+        // unknown to the store, or rows exist but none entitles now. Both are
+        // settled answers ABOUT THIS MESH — the only two that earn the quiet
+        // daily cadence.
+        (404, Some("unknown_root")) => FetchOutcome::Refused("unknown_root"),
+        (403, Some("subscription_inactive")) => FetchOutcome::Refused("subscription_inactive"),
+        // Everything else stays loud on the short cadence, and the two most
+        // plausibly mistaken for refusals are why: `rate_limited` (429) is
+        // contract resolution 3's third state — the service declined to
+        // ANSWER, and rendering that as "unsubscribed" is exactly the misread
+        // this check exists to prevent — while `malformed_root_key` (400) is a
+        // bug on THIS side that must not settle into a daily shrug.
+        //
+        // The discriminant is worth naming, because it is how an operator tells
+        // a rate-limit blip from a misrouted proxy — but it comes off the wire
+        // into a log line, so only a short plain token is echoed. Anything else
+        // is reported by status alone rather than pasted into the log.
+        (_, Some(d))
+            if d.len() <= 32 && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+        {
+            FetchOutcome::Unreachable(format!("HTTP {status} ({d})"))
+        }
+        _ => FetchOutcome::Unreachable(format!("HTTP {status}")),
+    }
+}
+
 /// POST the full SEC1 root key and read back a voucher.
 async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -> FetchOutcome {
     // The full 65-byte key, never the hash: the hash preimage IS the auth bar
@@ -185,27 +289,10 @@ async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -
         Ok(r) => r,
         Err(e) => return FetchOutcome::Unreachable(e.to_string()),
     };
-    let status = response.status();
-    if status.is_success() {
-        #[derive(serde::Deserialize)]
-        struct VoucherResponse {
-            token: String,
-        }
-        return match response.json::<VoucherResponse>().await {
-            Ok(v) if !v.token.is_empty() => FetchOutcome::Minted(v.token),
-            Ok(_) => FetchOutcome::Unreachable("empty token in a 200 response".into()),
-            Err(e) => FetchOutcome::Unreachable(format!("undecodable voucher response: {e}")),
-        };
-    }
-    match status.as_u16() {
-        // The two typed refusal arms entitlementd distinguishes: the root is
-        // unknown to the store (404), or rows exist but none entitles now
-        // (403). Both are settled answers.
-        404 => FetchOutcome::Refused("unknown_root"),
-        403 => FetchOutcome::Refused("subscription_inactive"),
-        // Everything else — 429, 5xx, a proxy's error page — is a transport
-        // problem wearing an HTTP status. Retry on the short cadence.
-        other => FetchOutcome::Unreachable(format!("HTTP {other}")),
+    let status = response.status().as_u16();
+    match read_bounded(response).await {
+        Ok(body) => classify_response(status, &body),
+        Err(e) => FetchOutcome::Unreachable(e),
     }
 }
 
@@ -238,6 +325,13 @@ pub async fn refresh_task<F, Fut>(
             return;
         }
     };
+    // Whether this seat is currently PRESENTING a voucher — seeded from the
+    // cache, because a restart into a lapsed subscription is still a seat
+    // holding a credential. Its only job is to make the held→refused edge
+    // visible exactly once: that edge is the un-vouchering event an operator
+    // must see, and the settled unpaid state after it must stay silent. A plain
+    // `bool` rather than a named state type — two states, one reader.
+    let mut voucher_held = read_cached_voucher(&mesh_dir).is_some();
     // The immediate-first-pass idiom (reconcile_pools' shape): a seat that
     // just restarted with an expiring cached voucher should refresh now, not
     // in a day.
@@ -284,13 +378,24 @@ pub async fn refresh_task<F, Fut>(
                     tracing::warn!(target: "mesh", error = %e, "voucher cache write failed");
                 }
                 relay_auth.set(Some(token)).await;
+                voucher_held = true;
                 tracing::info!(target: "mesh", "relay voucher refreshed");
             }
             FetchOutcome::Refused(reason) => {
-                // Quiet and daily: this is the settled state of an unpaid
-                // mesh, not an incident.
-                tracing::debug!(target: "mesh", reason, "entitlement service declined; no voucher");
                 delay = FetchOutcome::Refused(reason).next_delay(&settings);
+                if voucher_held {
+                    voucher_held = false;
+                    tracing::warn!(
+                        target: "mesh",
+                        reason,
+                        "the entitlement service now declines this mesh; the \
+                         relay voucher will not be renewed"
+                    );
+                } else {
+                    // Quiet and daily: the settled state of an unpaid mesh is
+                    // not an incident.
+                    tracing::debug!(target: "mesh", reason, "entitlement service declined; no voucher");
+                }
             }
             FetchOutcome::Unreachable(why) => {
                 let outcome = FetchOutcome::Unreachable(why);
@@ -485,6 +590,231 @@ mod tests {
         // token reads to the relay as a malformed voucher.
         std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), "   \n").unwrap();
         assert_eq!(read_cached_voucher(&mesh_dir), None);
+    }
+
+    /// byzantion/10 audit P19: a refusal is the service SAYING SO, never the
+    /// status alone. Any 404/403 used to become a settled "no subscription" —
+    /// so a Caddy route that stopped matching, a `url` carrying a path prefix,
+    /// or an orange-clouded WAF turned every paying seat's fetch into a quiet
+    /// daily backoff, and the whole fleet lost transit a week later with no
+    /// WARN anywhere.
+    #[test]
+    fn only_the_services_own_discriminant_is_a_refusal() {
+        let refusal = |d: &str| format!(r#"{{"error":"{d}"}}"#).into_bytes();
+
+        // The two arms `/v1/voucher` really ships.
+        assert_eq!(
+            classify_response(404, &refusal("unknown_root")),
+            FetchOutcome::Refused("unknown_root")
+        );
+        assert_eq!(
+            classify_response(403, &refusal("subscription_inactive")),
+            FetchOutcome::Refused("subscription_inactive")
+        );
+
+        // The same statuses from something that is not the service.
+        for body in [
+            &b"<html><body>404 Not Found</body></html>"[..],
+            &b""[..],
+            &br#"{"error":"not_found"}"#[..],
+        ] {
+            assert!(
+                matches!(classify_response(404, body), FetchOutcome::Unreachable(_)),
+                "a 404 that is not the service's own answer is a transport problem"
+            );
+        }
+        // The right discriminant under the wrong status is nobody's answer.
+        assert!(matches!(
+            classify_response(403, &refusal("unknown_root")),
+            FetchOutcome::Unreachable(_)
+        ));
+
+        // The three other bodies the service sends. `rate_limited` is contract
+        // resolution 3's third state — the service declined to ANSWER — and
+        // must never render as an unsubscribed claim; `malformed_root_key` is
+        // a bug on this side and stays loud.
+        for (status, d) in [
+            (429, "rate_limited"),
+            (400, "malformed_root_key"),
+            (500, "internal"),
+        ] {
+            match classify_response(status, &refusal(d)) {
+                FetchOutcome::Unreachable(why) => assert!(why.contains(d), "{why}"),
+                other => panic!("{status} {d} must not be a refusal, got {other:?}"),
+            }
+        }
+
+        // A long or non-token discriminant is reported by status alone: it
+        // reaches an hourly WARN, so it must not be a paste-anything channel.
+        let shouty = refusal(&"a".repeat(64));
+        assert_eq!(
+            classify_response(500, &shouty),
+            FetchOutcome::Unreachable("HTTP 500".into())
+        );
+
+        // The success arm, unchanged.
+        assert_eq!(
+            classify_response(200, br#"{"token":"dG9r"}"#),
+            FetchOutcome::Minted("dG9r".into())
+        );
+        assert!(matches!(
+            classify_response(200, br#"{"token":""}"#),
+            FetchOutcome::Unreachable(_)
+        ));
+        assert!(matches!(
+            classify_response(200, b"not json"),
+            FetchOutcome::Unreachable(_)
+        ));
+    }
+
+    /// The same split, over a real socket: `wiremock` is already a dev-dep, so
+    /// the classification is proven end to end rather than only as a pure
+    /// function.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_service_refusal_and_a_proxy_error_are_told_apart_over_the_wire() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let root = [0x04u8; 65];
+
+        let service = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"error": "unknown_root"})),
+            )
+            .mount(&service)
+            .await;
+        assert_eq!(
+            fetch_once(&client, &service.uri(), &root).await,
+            FetchOutcome::Refused("unknown_root")
+        );
+
+        // Nothing mounted: the server's own unmatched-route 404 stands in for
+        // every proxy error page. This is the leg that fails pre-fix.
+        let stray = MockServer::start().await;
+        assert!(matches!(
+            fetch_once(&client, &stray.uri(), &root).await,
+            FetchOutcome::Unreachable(_)
+        ));
+
+        let happy = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"token": "dG9rZW4"})),
+            )
+            .mount(&happy)
+            .await;
+        assert_eq!(
+            fetch_once(&client, &happy.uri(), &root).await,
+            FetchOutcome::Minted("dG9rZW4".into()),
+            "the streaming read must still deliver a normal body whole"
+        );
+    }
+
+    /// byzantion/10 audit P22: `response.json()` read the whole body with no
+    /// cap, so the only bound was the 30 s timeout — a compromised or broken
+    /// endpoint could drive proxd toward OOM on every refresh, taking
+    /// sandboxes, inference and the mesh supervisor with it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_oversized_response_body_is_refused_rather_than_buffered() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("x".repeat(MAX_RESPONSE_BYTES + 1)),
+            )
+            .mount(&server)
+            .await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let outcome = fetch_once(&client, &server.uri(), &[0x04u8; 65]).await;
+        assert!(
+            matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("the cap is")),
+            "an over-cap body is a transport failure, never a refusal: {outcome:?}"
+        );
+    }
+
+    /// The `Content-Length` early-out is advisory, so the bound that actually
+    /// holds is the accumulation — and the shape that reaches it is a chunked
+    /// response with no declared length. Hand-rolled, because wiremock always
+    /// declares one. The body is FINITE and unterminated on purpose: an unfixed
+    /// build reads the whole megabyte and then trips on the incomplete body
+    /// rather than buffering at loopback speed until the timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_undeclared_body_is_cut_off_at_the_cap() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            // Drain the request head AND its declared body: a half-read
+            // request can wedge the write side on some stacks.
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                let Ok(n) = sock.read(&mut tmp).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let len = String::from_utf8_lossy(&buf[..end])
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Transfer-Encoding: chunked\r\n\r\n";
+            if sock.write_all(head).await.is_err() {
+                return;
+            }
+            // 256 * 4 KiB = 1 MiB — comfortably past the cap, and bounded.
+            let chunk = format!("1000\r\n{}\r\n", "x".repeat(4096));
+            for _ in 0..256 {
+                if sock.write_all(chunk.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let outcome = fetch_once(&client, &format!("http://{addr}"), &[0x04u8; 65]).await;
+        assert!(
+            matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("exceeded")),
+            "an undeclared body is cut at the cap, not buffered: {outcome:?}"
+        );
+        server.abort();
     }
 
     #[test]
