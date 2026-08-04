@@ -167,7 +167,9 @@ pub struct SubscribeRequest {
 struct SubscribeResponse {
     /// `created` | `updated` | `unchanged` | `rebound`.
     outcome: &'static str,
-    /// Unix seconds, exclusive; the client may show it.
+    /// Unix seconds, exclusive; the client may show it. The period the ROW
+    /// holds after the bind, never the submitted artifact's — see
+    /// [`BindOutcome`].
     current_period_end: Option<i64>,
 }
 
@@ -267,11 +269,25 @@ pub async fn subscribe(
 
     match outcome {
         Ok(outcome) => {
-            let label = match outcome {
-                BindOutcome::Created { .. } => "created",
-                BindOutcome::Updated { .. } => "updated",
-                BindOutcome::Unchanged { .. } => "unchanged",
-                BindOutcome::Rebound { .. } => "rebound",
+            // The period reported is the one the ROW holds, which the store
+            // decided — not `expires_ms`, which is only what this artifact
+            // claimed. A replay and a non-advancing renewal both deliberately
+            // keep the prior period, so echoing the submission would name an
+            // expiry the store does not hold. Advisory either way (the phone
+            // acts on StoreKit, not on this field), so it is an accuracy fix.
+            let (label, current_period_end) = match outcome {
+                BindOutcome::Created {
+                    current_period_end, ..
+                } => ("created", current_period_end),
+                BindOutcome::Updated {
+                    current_period_end, ..
+                } => ("updated", current_period_end),
+                BindOutcome::Unchanged {
+                    current_period_end, ..
+                } => ("unchanged", current_period_end),
+                BindOutcome::Rebound {
+                    current_period_end, ..
+                } => ("rebound", current_period_end),
             };
             // The rebind case is the one worth noticing in operations; the
             // root hash is the loggable identifier, never the key itself.
@@ -292,7 +308,7 @@ pub async fn subscribe(
                 StatusCode::OK,
                 Json(SubscribeResponse {
                     outcome: label,
-                    current_period_end: Some(expires_ms.div_euclid(1000)),
+                    current_period_end,
                 }),
             )
                 .into_response()

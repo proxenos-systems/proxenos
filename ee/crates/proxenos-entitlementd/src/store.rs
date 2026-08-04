@@ -209,12 +209,21 @@ pub const MAX_REBINDS_PER_PERIOD: i64 = 3;
 /// What [`SqliteSubscriptionRepo::bind_app_store_transaction`] did. Returned
 /// rather than inferred so the caller can log the rebind case distinctly —
 /// it is the one worth noticing in operations.
+///
+/// Every variant carries the period the ROW holds when the call returns, which
+/// is not always the one the submitted artifact carried: `Unchanged` keeps the
+/// prior period by definition, and `Updated`/`Rebound` keep it whenever the
+/// artifact does not advance it. The caller has no other way to learn that —
+/// it holds only what it submitted — so echoing the submission would name an
+/// expiry the store does not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindOutcome {
     /// First bind of this transaction.
     Created {
         /// The new row.
         id: i64,
+        /// The period the row now holds.
+        current_period_end: Option<i64>,
     },
     /// Same mesh, newer artifact. The period advances only if the artifact
     /// carries a later one (byzantion/10.4a) — a newer non-advancing event
@@ -223,6 +232,9 @@ pub enum BindOutcome {
     Updated {
         /// The row updated.
         id: i64,
+        /// The period the row now holds — the PRIOR one unless this artifact
+        /// advanced it.
+        current_period_end: Option<i64>,
     },
     /// Same mesh, artifact not newer than what the row already folded — a
     /// replay or an out-of-order delivery. Deliberately a success: the caller
@@ -230,6 +242,8 @@ pub enum BindOutcome {
     Unchanged {
         /// The untouched row.
         id: i64,
+        /// The period the untouched row holds.
+        current_period_end: Option<i64>,
     },
     /// The transaction moved to a DIFFERENT mesh root.
     Rebound {
@@ -239,6 +253,9 @@ pub enum BindOutcome {
         previous_id: i64,
         /// The new cumulative count for this period.
         rebind_count: i64,
+        /// The period the new row holds — `max(prior, presented)`, so a rebind
+        /// on a shorter artifact keeps the longer period it moved.
+        current_period_end: Option<i64>,
     },
 }
 
@@ -533,7 +550,10 @@ impl SqliteSubscriptionRepo {
                 .await
                 .map_err(StoreError::from)?
                 .last_insert_rowid();
-                BindOutcome::Created { id }
+                BindOutcome::Created {
+                    id,
+                    current_period_end,
+                }
             }
             Some(row) => {
                 let prior_id: i64 = row.try_get("id").map_err(StoreError::from)?;
@@ -576,7 +596,10 @@ impl SqliteSubscriptionRepo {
                     // Same mesh: a renewal or a replayed purchase. Stale
                     // artifacts are a no-op, never a backwards period move.
                     if stale {
-                        BindOutcome::Unchanged { id: prior_id }
+                        BindOutcome::Unchanged {
+                            id: prior_id,
+                            current_period_end: prior_period,
+                        }
                     } else {
                         // byzantion/10.4a: `signed_date_ms` orders EVENTS, but
                         // only a period ADVANCE may move the period or reset
@@ -603,7 +626,10 @@ impl SqliteSubscriptionRepo {
                         .execute(&mut *tx)
                         .await
                         .map_err(StoreError::from)?;
-                        BindOutcome::Updated { id: prior_id }
+                        BindOutcome::Updated {
+                            id: prior_id,
+                            current_period_end: period,
+                        }
                     }
                 } else {
                     // --- REBIND: this transaction is moving to a DIFFERENT
@@ -687,6 +713,7 @@ impl SqliteSubscriptionRepo {
                         id,
                         previous_id: prior_id,
                         rebind_count,
+                        current_period_end: period,
                     }
                 }
             }

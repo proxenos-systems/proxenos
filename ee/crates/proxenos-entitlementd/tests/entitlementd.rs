@@ -1127,12 +1127,63 @@ async fn a_stale_artifact_is_a_no_op() {
     let (status, body) = post_subscribe(&h.router, &root, &stale).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["outcome"], "unchanged");
+    // byzantion/10 audit P28: the 200 body names the period the ROW holds, not
+    // the one the submitted artifact carried. `unchanged` is the arm where the
+    // two differ most plainly — the store deliberately kept the longer period.
+    assert_eq!(
+        body["current_period_end"],
+        serde_json::json!(EXPIRES_MS / 1000),
+        "the response must not report the stale artifact's shorter period"
+    );
 
     let rows = h.repo.rows_for_root(&hash).await.expect("rows");
     assert_eq!(
         rows[0].current_period_end,
         Some(EXPIRES_MS / 1000),
         "the stale artifact must not shorten the period"
+    );
+}
+
+/// byzantion/10 audit P28: a REBIND is the third arm where the row's period and
+/// the artifact's diverge — the new row carries `max(prior, presented)`, so a
+/// rebind on a shorter (but strictly newer) artifact keeps the longer period it
+/// moved. No other test reaches this arm: the rebind tests all re-present the
+/// same expiry.
+#[tokio::test]
+async fn a_rebind_reports_the_period_the_row_keeps() {
+    const MONTH_MS: i64 = 30 * 24 * 3600 * 1000;
+    let h = rail_harness().await;
+    let txn = "2000000000000210";
+    let holder = mesh_root(0x78);
+    let hash = encode_hex(&root_pub_hash(&holder.verifying_key().to_sec1_bytes()));
+
+    let (status, _) = post_subscribe(
+        &h.router,
+        &mesh_root(0x77),
+        &transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Strictly newer stamp (a rebind refuses a stale artifact) carrying a
+    // SHORTER period — a re-read of an artifact whose window Apple later
+    // shortened, or simply an older period on a re-signed read.
+    let shorter = transaction_jws(txn, SIGNED_DATE_MS + 1_000, EXPIRES_MS - MONTH_MS);
+    let (status, body) = post_subscribe(&h.router, &holder, &shorter).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["outcome"], "rebound");
+    assert_eq!(
+        body["current_period_end"],
+        serde_json::json!(EXPIRES_MS / 1000),
+        "the response must report the period the new row kept, not the shorter \
+         one it was handed"
+    );
+
+    let rows = h.repo.rows_for_root(&hash).await.expect("rows");
+    assert_eq!(
+        rows[0].current_period_end,
+        Some(EXPIRES_MS / 1000),
+        "a rebind never lowers the period"
     );
 }
 
@@ -1273,6 +1324,14 @@ async fn only_a_period_advance_moves_the_period_or_resets_the_rebind_count() {
         let newer = transaction_jws(txn, EVENT_SIGNED_MS, new_expires);
         let (status, body) = post_subscribe(&h.router, &holder, &newer).await;
         assert_eq!(status, StatusCode::OK, "{label}: re-present: {body}");
+        // byzantion/10 audit P28: the body reports the row's period, so the
+        // non-advancing arms report the PRIOR one rather than the submission.
+        let expected_period = if advances { new_expires } else { EXPIRES_MS } / 1000;
+        assert_eq!(
+            body["current_period_end"],
+            serde_json::json!(expected_period),
+            "{label}: the response must name the period the row holds"
+        );
 
         let rows = h.repo.rows_for_root(&hash).await.expect("rows");
         assert_eq!(rows.len(), 1, "{label}");
