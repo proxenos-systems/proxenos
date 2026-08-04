@@ -288,6 +288,53 @@ mod run_loop {
         Ok(())
     }
 
+    /// Load and validate the pinned issuer public keys — raw 65-byte SEC1
+    /// files, plural for rotation and (`future/0057`) for deployment rings.
+    ///
+    /// Validated HERE, at startup, and loudly, because [`verify_voucher`]
+    /// deliberately will not: it SKIPS a pinned key that does not parse, since
+    /// the 8-byte `issuer_key_id` is a hint and an 8-byte collision with a
+    /// junk pin must never deny a mesh whose real issuer is also pinned. That
+    /// is right for verification and wrong for configuration. A malformed pin
+    /// — a trailing newline making the file 66 bytes, a 130-character hex
+    /// paste where raw bytes belong, a compressed 33-byte key (P24) — is
+    /// otherwise silently inert: every seat denied `entitlement: invalid
+    /// voucher (unknown_issuer)` while startup logged success. The empty-list
+    /// bail's own message, "no voucher could ever verify", describes exactly
+    /// the state it failed to catch.
+    ///
+    /// Each accepted pin logs its `issuer_key_id`, which is the value a
+    /// voucher's selector is matched against — the one line that makes an
+    /// `unknown_issuer` denial diagnosable without a debugger, and the one
+    /// that says which RING this relay belongs to.
+    ///
+    /// [`verify_voucher`]: proxenos_mesh_cert::verify_voucher
+    fn load_issuer_pins(paths: &[std::path::PathBuf]) -> anyhow::Result<Vec<Vec<u8>>> {
+        let mut issuers: Vec<Vec<u8>> = Vec::with_capacity(paths.len());
+        for path in paths {
+            let bytes = std::fs::read(path)
+                .map_err(|e| anyhow::anyhow!("read issuer_pub {}: {e}", path.display()))?;
+            if !proxenos_mesh_cert::valid_pub_sec1(&bytes) {
+                anyhow::bail!(
+                    "issuer_pub {} is not a 65-byte uncompressed SEC1 point ({} bytes): \
+                     no voucher signed by it could ever verify",
+                    path.display(),
+                    bytes.len()
+                );
+            }
+            tracing::info!(
+                issuer_pub = %path.display(),
+                issuer_key_id = %hex(&proxenos_mesh_cert::issuer_key_id_of(&bytes)),
+                "issuer pin loaded"
+            );
+            issuers.push(bytes);
+        }
+        if issuers.is_empty() {
+            anyhow::bail!("[relay.entitlement] issuer_pubs is empty: no voucher could ever verify");
+        }
+        Ok(issuers)
+    }
+
     /// The hosted multi-tenant run path (byzantion/10.2, ADR 0028): an N-slot
     /// gate keyed by `root_pub_hash`. The operator's own mesh is a boot-seeded
     /// slot (membership bootstrap — still voucher-gated, no exempt path);
@@ -314,16 +361,7 @@ mod run_loop {
             .expect("guarded: coordinator is Some");
 
         // Pin the issuer public keys (raw SEC1 bytes, loaded like root_pub).
-        let mut issuers: Vec<Vec<u8>> = Vec::with_capacity(ent.issuer_pubs.len());
-        for path in &ent.issuer_pubs {
-            issuers.push(
-                std::fs::read(path)
-                    .map_err(|e| anyhow::anyhow!("read issuer_pub {}: {e}", path.display()))?,
-            );
-        }
-        if issuers.is_empty() {
-            anyhow::bail!("[relay.entitlement] issuer_pubs is empty: no voucher could ever verify");
-        }
+        let issuers = load_issuer_pins(&ent.issuer_pubs)?;
 
         // ONE operational event sink shared by the gate and the registry.
         let events = Arc::new(EventLog::new(config.events_jsonl.clone()));
@@ -476,6 +514,94 @@ mod run_loop {
         let _ = coord_task.await;
         server.shutdown().await?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::PathBuf;
+
+        use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
+
+        use super::load_issuer_pins;
+
+        /// Write `bytes` into `dir` as `name` and return the path.
+        fn pin_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).expect("write pin");
+            path
+        }
+
+        #[test]
+        fn a_valid_pin_loads_and_its_key_id_is_the_voucher_selector() {
+            let dir = tempfile::tempdir().unwrap();
+            let a = VoucherIssuerKey::from_seed(&[7u8; 32]).unwrap();
+            let b = VoucherIssuerKey::from_seed(&[9u8; 32]).unwrap();
+            let paths = [
+                pin_file(&dir, "a.sec1", &a.public_sec1()),
+                pin_file(&dir, "b.sec1", &b.public_sec1()),
+            ];
+
+            let loaded = load_issuer_pins(&paths).expect("both pins load");
+            assert_eq!(loaded, vec![a.public_sec1(), b.public_sec1()]);
+            // What the startup line reports is exactly what a voucher's
+            // `issuer_key_id` is matched against.
+            assert_eq!(issuer_key_id_of(&loaded[0]), a.issuer_key_id());
+            assert_eq!(issuer_key_id_of(&loaded[1]), b.issuer_key_id());
+        }
+
+        #[test]
+        fn a_malformed_pin_bails_naming_the_path_and_the_length() {
+            // Each of these is a real way to produce the file, each yields an
+            // `issuer_key_id` no voucher can carry, and each was previously
+            // accepted at startup and then silently skipped at every verify.
+            let key = VoucherIssuerKey::from_seed(&[7u8; 32]).unwrap();
+            let sec1 = key.public_sec1();
+            let mut trailing_newline = sec1.clone();
+            trailing_newline.push(b'\n');
+            let hex_paste = proxenos_types::hex(&sec1).into_bytes();
+            let compressed = {
+                // The 33-byte form: parses as a point, hashes differently.
+                let mut c = vec![0x02u8];
+                c.extend_from_slice(&sec1[1..33]);
+                c
+            };
+
+            let cases: &[(&str, Vec<u8>, usize)] = &[
+                ("newline.sec1", trailing_newline, 66),
+                ("hex.sec1", hex_paste, 130),
+                ("compressed.sec1", compressed, 33),
+                ("empty.sec1", Vec::new(), 0),
+            ];
+            for (name, bytes, want_len) in cases {
+                let dir = tempfile::tempdir().unwrap();
+                let path = pin_file(&dir, name, bytes);
+                let err = match load_issuer_pins(std::slice::from_ref(&path)) {
+                    Ok(_) => panic!("{name} must not load"),
+                    Err(e) => e.to_string(),
+                };
+                assert!(err.contains(&path.display().to_string()), "{name}: {err}");
+                assert!(
+                    err.contains(&format!("({want_len} bytes)")),
+                    "{name}: {err}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_missing_pin_and_an_empty_list_both_bail() {
+            let dir = tempfile::tempdir().unwrap();
+            let missing = dir.path().join("nope.sec1");
+            let err = load_issuer_pins(std::slice::from_ref(&missing))
+                .expect_err("a missing file is fatal")
+                .to_string();
+            assert!(err.contains("read issuer_pub"), "{err}");
+            assert!(err.contains(&missing.display().to_string()), "{err}");
+
+            let err = load_issuer_pins(&[])
+                .expect_err("an empty list is fatal")
+                .to_string();
+            assert!(err.contains("no voucher could ever verify"), "{err}");
+        }
     }
 }
 

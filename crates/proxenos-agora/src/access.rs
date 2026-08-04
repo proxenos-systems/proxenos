@@ -616,6 +616,91 @@ mod tests {
         );
     }
 
+    /// Why `run_loop::load_issuer_pins` bails rather than warns (P15): a pin
+    /// that does not parse is not a pin. `verify_voucher` SKIPS it — correctly,
+    /// since the 8-byte selector is a hint and a junk pin must never deny a mesh
+    /// whose real issuer is also pinned — so the gate behaves exactly as if
+    /// nothing were pinned, and every seat is denied for a reason naming the
+    /// VOUCHER. Nothing downstream can tell the operator otherwise, because
+    /// from here nothing is wrong: the config parsed, the gate is up.
+    #[tokio::test]
+    async fn a_pin_that_does_not_parse_denies_every_seat_as_unknown_issuer() {
+        let iss = issuer();
+        // The 66-byte file: `printf` or an editor adding a trailing newline.
+        let mut malformed = iss.public_sec1();
+        malformed.push(b'\n');
+        let (_reg, gate) = hosted_gate(&[malformed]);
+        let now = crate::boot::now_unix();
+        let token = token_for(&iss, &MeshRoot::generate(), now, 3600);
+        assert_eq!(
+            deny_reason(
+                gate.on_connect(&request_with_token(test_ids(1)[0], Some(&token)))
+                    .await
+            ),
+            "entitlement: invalid voucher (unknown_issuer)"
+        );
+    }
+
+    /// The ring boundary (`future/0057`): a ring is `{issuer keypair,
+    /// entitlementd, relay set, app build}`, and separation between rings is
+    /// STRUCTURAL — a ring's relays pin that ring's issuer and are never told
+    /// another's, so a pre-release voucher is not *refused* on production, it
+    /// is unverifiable there. Every ring boundary rests on `issuer_pubs` being
+    /// plural and on `verify_voucher` selecting from it, so both directions are
+    /// pinned here at the gate, not just inside the cert crate.
+    #[tokio::test]
+    async fn a_rings_voucher_verifies_only_where_its_issuer_is_pinned() {
+        let ring_a = issuer();
+        let ring_b = VoucherIssuerKey::from_seed(&[0x5Au8; 32]).expect("valid P-256 scalar");
+        let seat = test_ids(1)[0];
+        let now = crate::boot::now_unix();
+        let root = MeshRoot::generate();
+        let token_a = token_for(&ring_a, &root, now, 3600);
+        let token_b = token_for(&ring_b, &root, now, 3600);
+
+        // Ring A's relay pins only A. A's voucher is admitted (warming — the
+        // slot is empty); B's is not even a claim it can evaluate.
+        let (_ra, relay_a) = hosted_gate(&[ring_a.public_sec1()]);
+        assert!(matches!(
+            relay_a
+                .on_connect(&request_with_token(seat, Some(&token_a)))
+                .await,
+            Access::Allow
+        ));
+        assert_eq!(
+            deny_reason(
+                relay_a
+                    .on_connect(&request_with_token(seat, Some(&token_b)))
+                    .await
+            ),
+            "entitlement: invalid voucher (unknown_issuer)"
+        );
+
+        // And symmetrically, so this is a boundary rather than an ordering.
+        let (_rb, relay_b) = hosted_gate(&[ring_b.public_sec1()]);
+        assert_eq!(
+            deny_reason(
+                relay_b
+                    .on_connect(&request_with_token(seat, Some(&token_a)))
+                    .await
+            ),
+            "entitlement: invalid voucher (unknown_issuer)"
+        );
+
+        // A relay pinning BOTH admits both — the rotation overlap the plural
+        // set exists for (pin both, rotate mint, unpin old), and the only
+        // supported way a ring boundary is ever crossed.
+        let (_rab, relay_ab) = hosted_gate(&[ring_a.public_sec1(), ring_b.public_sec1()]);
+        for token in [&token_a, &token_b] {
+            assert!(matches!(
+                relay_ab
+                    .on_connect(&request_with_token(seat, Some(token)))
+                    .await,
+                Access::Allow
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn valid_voucher_admits_member_and_warming_denies_post_fill_nonmember() {
         let iss = issuer();
