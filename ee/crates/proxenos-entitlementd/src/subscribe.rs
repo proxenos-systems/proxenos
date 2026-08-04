@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::model::TransactionPayload;
-use crate::routes::{AppState, client_ip, refusal, refusal_retry_after};
+use crate::routes::{AppState, RETRY_AFTER_MAX_SECS, client_ip, refusal, refusal_retry_after};
 use crate::store::{BindError, BindOutcome};
 
 /// How long an issued nonce stays usable. Long enough for a StoreKit purchase
@@ -51,15 +51,47 @@ use crate::store::{BindError, BindOutcome};
 /// nonce is worthless by the time it could be replayed.
 pub const SUBSCRIBE_NONCE_TTL_SECS: u64 = 120;
 
-/// Entries beyond this trigger an expired-entry sweep on the next issue — a
-/// stale-accumulation bound, mirroring the rate limiter's shape.
-const NONCE_MAP_SWEEP_LEN: usize = 4096;
+/// Hard ceiling on nonces held in ONE generation (byzantion/10 audit P10) —
+/// the twin of [`crate::routes::RATE_MAP_MAX_SOURCES`], refused the same way.
+///
+/// A nonce is minted for anyone who asks, so this map grows with request RATE,
+/// not with subscriber count. The shape this replaces swept expired entries
+/// whenever the map was large — and under sustained load nothing is expired, so
+/// the scan ran on every call while holding the mutex `/v1/subscribe` shares.
+/// Beyond this ceiling issuance is REFUSED, which leaves every already-issued
+/// nonce spendable: a caller mid-purchase still binds, and only a new attempt
+/// is turned away. Evicting the oldest instead would strand the one caller who
+/// has already paid Apple, and would hand an attacker a targeted lever.
+///
+/// The bound is PER GENERATION, not across both, precisely so a filled
+/// generation cannot deny the next one: a burst that fills the current epoch
+/// holds entries that are all dead one TTL later, and counting them would keep
+/// refusing for a whole further TTL — turning a memory bound into an outage on
+/// the one path where money moves. Total residency stays hard at twice this,
+/// a few MB at ~40 bytes an entry.
+const NONCE_MAP_MAX_PER_GENERATION: usize = 32_768;
 
 /// Server-issued, single-use nonces for [`crate::pop`].
 pub struct NonceStore {
     ttl_secs: u64,
-    /// nonce -> expiry (unix seconds).
-    issued: Mutex<HashMap<[u8; 32], u64>>,
+    live: Mutex<Generations>,
+}
+
+/// Issued nonces with their expiry (unix seconds), in the two generations that
+/// can hold a live one.
+///
+/// Holding the generation ONCE rather than an expiry per entry to sweep is the
+/// rate limiter's trick ([`crate::routes::RateLimiter`]) with one map more: a
+/// nonce issued at `t` is valid until `t + ttl`, which always lands in the NEXT
+/// generation, so exactly two are ever reachable and the older one can be
+/// dropped whole. Everything in it expired before the current generation began,
+/// so reclaim is a deallocation rather than a scan — and it happens at most
+/// once per TTL, never per call.
+struct Generations {
+    /// `now / ttl` of `current`.
+    epoch: u64,
+    current: HashMap<[u8; 32], u64>,
+    previous: HashMap<[u8; 32], u64>,
 }
 
 impl NonceStore {
@@ -71,22 +103,57 @@ impl NonceStore {
     /// A store with an explicit TTL (tests drive expiry deterministically).
     pub fn with_ttl(ttl_secs: u64) -> Self {
         Self {
-            ttl_secs,
-            issued: Mutex::new(HashMap::new()),
+            // Also the generation length, so it is a divisor: a zero TTL would
+            // panic in `issue`. Floored rather than refused because the only
+            // caller is a test seam.
+            ttl_secs: ttl_secs.max(1),
+            live: Mutex::new(Generations {
+                epoch: 0,
+                current: HashMap::new(),
+                previous: HashMap::new(),
+            }),
         }
     }
 
-    /// Mint a fresh nonce valid until `now + ttl`.
-    pub fn issue(&self, now_unix: u64) -> [u8; 32] {
+    /// Mint a fresh nonce valid until `now + ttl`, or `None` when this
+    /// generation is at [`NONCE_MAP_MAX_PER_GENERATION`].
+    ///
+    /// The bytes are drawn BEFORE the lock even though a refusal wastes them:
+    /// entropy is cheap and unshared, the mutex is neither, and `/v1/subscribe`
+    /// waits behind it.
+    pub fn issue(&self, now_unix: u64) -> Option<[u8; 32]> {
         use rand_core::RngCore as _;
         let mut nonce = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut nonce);
-        let mut issued = self.issued.lock().expect("nonce store mutex poisoned");
-        if issued.len() >= NONCE_MAP_SWEEP_LEN {
-            issued.retain(|_, expiry| *expiry > now_unix);
+
+        let mut guard = self.live.lock().expect("nonce store mutex poisoned");
+        let live = &mut *guard;
+        let epoch = now_unix / self.ttl_secs;
+        if live.epoch != epoch {
+            let carried = std::mem::take(&mut live.current);
+            // One generation back is still spendable; two back cannot be. A
+            // backwards clock step lands here too and drops both, which costs
+            // the holders one extra round trip and never admits a dead nonce.
+            live.previous = if epoch == live.epoch + 1 {
+                carried
+            } else {
+                HashMap::new()
+            };
+            live.epoch = epoch;
         }
-        issued.insert(nonce, now_unix + self.ttl_secs);
-        nonce
+        if live.current.len() >= NONCE_MAP_MAX_PER_GENERATION {
+            // Saturated: refuse rather than grow or evict. Visible by design —
+            // a purchase rail's honest rate is orders of magnitude below this,
+            // so reaching it means a flood. Warned per refusal, exactly as
+            // `RateLimiter::admit` does, so the two read as one decision.
+            tracing::warn!(
+                live = live.current.len(),
+                "nonce store generation at capacity; refusing to issue"
+            );
+            return None;
+        }
+        live.current.insert(nonce, now_unix + self.ttl_secs);
+        Some(nonce)
     }
 
     /// Spend a nonce. Returns whether it was live.
@@ -97,12 +164,25 @@ impl NonceStore {
     /// challenge, which is exactly what single-use is for. The cost is that a
     /// client retrying after a transient failure fetches a new nonce, which is
     /// one extra round trip on a path that already involves a purchase.
+    ///
+    /// Deliberately does NOT rotate: nothing grows without an [`issue`], so
+    /// reclaiming on the write path alone is enough and the spend path keeps
+    /// the shortest critical section there is.
+    ///
+    /// [`issue`]: NonceStore::issue
     pub fn consume(&self, nonce: &[u8], now_unix: u64) -> bool {
         let Ok(key) = <[u8; 32]>::try_from(nonce) else {
             return false;
         };
-        let mut issued = self.issued.lock().expect("nonce store mutex poisoned");
-        match issued.remove(&key) {
+        let mut guard = self.live.lock().expect("nonce store mutex poisoned");
+        let live = &mut *guard;
+        // Both generations, and the entry's own expiry still decides: the
+        // generational reclaim bounds MEMORY and never widens the TTL.
+        let found = live
+            .current
+            .remove(&key)
+            .or_else(|| live.previous.remove(&key));
+        match found {
             Some(expiry) => expiry > now_unix,
             None => false,
         }
@@ -138,7 +218,16 @@ pub async fn subscribe_nonce(
             state.subscribe_rate.retry_after_secs(now),
         );
     }
-    let nonce = state.nonces.issue(now);
+    let Some(nonce) = state.nonces.issue(now) else {
+        // Transient and caller-blameless, so it is a 503 rather than one of
+        // the request-shaped 4xx refusals: the honest wait is one TTL, the
+        // longest a generation can take to age out.
+        return refusal_retry_after(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "nonce_capacity",
+            state.nonces.ttl_secs.min(RETRY_AFTER_MAX_SECS),
+        );
+    };
     (
         StatusCode::OK,
         Json(NonceResponse {
@@ -353,5 +442,119 @@ pub async fn subscribe(
             tracing::error!(root = %hash_hex, error = %e, "subscription bind failed");
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live_len(store: &NonceStore) -> usize {
+        let live = store.live.lock().expect("mutex");
+        live.current.len() + live.previous.len()
+    }
+
+    /// byzantion/10 audit P10: the map has a hard ceiling, and reaching it
+    /// refuses NEW nonces rather than evicting live ones. A caller holding a
+    /// nonce has a purchase in flight, and evicting it would strand a
+    /// transaction Apple has already taken money for.
+    #[test]
+    fn a_nonce_flood_is_bounded_and_cannot_evict_a_live_nonce() {
+        let store = NonceStore::with_ttl(120);
+        let in_flight = store.issue(0).expect("the first nonce is issued");
+
+        let mut refused = 0usize;
+        for _ in 0..(NONCE_MAP_MAX_PER_GENERATION + 1_000) {
+            if store.issue(0).is_none() {
+                refused += 1;
+            }
+        }
+        assert!(
+            refused >= 1_000,
+            "the ceiling must refuse new nonces, refused {refused}"
+        );
+        assert_eq!(
+            live_len(&store),
+            NONCE_MAP_MAX_PER_GENERATION,
+            "the generation stops at the ceiling"
+        );
+
+        assert!(
+            store.consume(&in_flight, 1),
+            "a flood must not evict a live nonce"
+        );
+    }
+
+    /// The ceiling is PER GENERATION, so a burst that fills one cannot deny
+    /// the next. Counting both generations instead would hold a whole TTL of
+    /// provably-dead entries against every arriving caller — a memory bound
+    /// turned into an outage on the one path where money moves.
+    #[test]
+    fn a_filled_generation_does_not_deny_the_next_one() {
+        let store = NonceStore::with_ttl(120);
+        for _ in 0..(NONCE_MAP_MAX_PER_GENERATION + 10) {
+            let _ = store.issue(0);
+        }
+        assert!(
+            store.issue(120).is_some(),
+            "the first caller of the next generation is admitted"
+        );
+        assert!(store.issue(239).is_some(), "and so is the last");
+        assert!(
+            live_len(&store) <= 2 * NONCE_MAP_MAX_PER_GENERATION,
+            "residency is still bounded"
+        );
+    }
+
+    /// Reclaim is generational, not a per-call scan. Crossing ONE boundary
+    /// keeps everything, and 99 further calls inside that epoch reclaim
+    /// nothing; crossing a SECOND drops the older generation whole.
+    ///
+    /// The counts discriminate: a sweep running on the t=120 call would also
+    /// have dropped generation 1, whose entries expire exactly then.
+    #[test]
+    fn reclaim_is_generational_not_a_per_call_sweep() {
+        let store = NonceStore::with_ttl(60);
+        for _ in 0..100 {
+            store.issue(0).expect("issued"); // generation 0
+        }
+        for _ in 0..100 {
+            store.issue(60).expect("issued"); // generation 1 — one rotation, not 100
+        }
+        assert_eq!(live_len(&store), 200, "one boundary keeps both generations");
+
+        store.issue(120).expect("issued"); // generation 2
+        assert_eq!(
+            live_len(&store),
+            101,
+            "generation 0 goes as one drop; generation 1 stays, expired entries and all"
+        );
+    }
+
+    /// The reclaim bounds MEMORY only: a nonce stays spendable across the
+    /// rotation that moves it, and its own expiry still decides.
+    #[test]
+    fn a_nonce_survives_a_rotation_and_expires_exactly() {
+        let store = NonceStore::with_ttl(60);
+        let nonce = store.issue(30).expect("issued"); // expires at 90, generation 0
+        store.issue(61).expect("issued"); // rotates `nonce` into the previous generation
+        assert!(
+            store.consume(&nonce, 89),
+            "still spendable one generation back"
+        );
+        assert!(!store.consume(&nonce, 89), "single use");
+
+        let store = NonceStore::with_ttl(60);
+        let stale = store.issue(30).expect("issued");
+        store.issue(61).expect("issued");
+        assert!(
+            !store.consume(&stale, 90),
+            "expiry is exclusive, and the rotation did not widen it"
+        );
+
+        assert!(
+            !store.consume(&[0u8; 31], 0),
+            "a wrong-length nonce is refused"
+        );
     }
 }

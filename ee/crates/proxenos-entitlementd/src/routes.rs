@@ -118,7 +118,7 @@ const RATE_MAP_MAX_SOURCES: usize = 65_536;
 /// told to wait five minutes retries, gets a cheap second refusal and a
 /// smaller hint, and recovers promptly when the window does turn over or the
 /// operator raises the limit. Bounded hints beat long sleeps.
-const RETRY_AFTER_MAX_SECS: u64 = 300;
+pub(crate) const RETRY_AFTER_MAX_SECS: u64 = 300;
 
 /// How much more generous the notification bucket is than the voucher one.
 ///
