@@ -2619,7 +2619,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   four single-mesh kinds (`allow`/`deny`/`disconnect`/`revocation_disconnect`)
   emit byte-identically and the six hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
-  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). `membership_is_empty`
+  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
+  also traced regardless of the sink, so the emission LEVEL follows the
+  attribution: slot-attributed lines emit at `debug` (below the binary's `info`
+  default) and slot-less lines at `info`. Unsetting `events_jsonl` is therefore
+  half the ZDR mitigation and the filter is the other half — a hosted deployment
+  running at `debug` on a persistent journal retains the paying roster with the
+  sink off. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
   closed. Everything is RAM-only; the ZDR guard stays green (no
   `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an
@@ -2654,11 +2660,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   10.6 order (without it, the flip kills fleet-wide membership distribution).
   **(H3 — a (re)created slot's epoch floor survives prune.)** `SlotRegistry`
   keeps a process-lifetime `root_pub_hash → max epoch ever installed` map that
-  `prune()` NEVER clears; a slot's install gate refuses any candidate at or
-  below the remembered max (`AgoraState::install_floored`; floor 0 — every
-  single-mesh caller — is behavior-identical to plain `install`), so a revoked
-  ex-member's retained stale self-including snapshot + a free voucher cannot
-  re-seed a pruned-then-recreated slot. **Honest limit: the floor survives
+  `prune()` NEVER clears. **AS-BUILT (byzantion/10 audit P1): the floor is a
+  REPLAY bar, and the install-iff-greater rule is a separate comparison** —
+  `AgoraState::install_floored` refuses `candidate < floor` OR
+  `candidate <= installed`, never one `<=` against `max(installed, floor)`. A
+  revoked ex-member's retained stale self-including snapshot + a free voucher
+  cannot re-seed a pruned-then-recreated slot, because such a snapshot
+  necessarily predates the epoch that revoked them; the mesh's OWN current
+  epoch, equal to the floor, still refills the slot, which the folded `<=`
+  refused — a permanent lockout recoverable only by an agora restart or a phone
+  ceremony. Floor 0 (every single-mesh caller) stays behavior-identical to
+  plain `install`. **Honest limit: the floor survives
   PRUNE, not process RESTART** — a hosted relay's revocation view is
   best-effort and resets at restart (the ZDR cost); the SEAT's own admission,
   not the relay's, is the security boundary.

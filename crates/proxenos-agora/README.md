@@ -28,7 +28,11 @@ the crate has no persistence API. Boot state is a read-only,
 deployment-authored snapshot file (re-read on SIGHUP; the service never
 writes it). Restart ⇒ deny-all until re-fed by the deploy channel. The
 operational event stream (JSONL) is deployment-configurable; a strict-ZDR
-deployment ships it off-box or disables it.
+deployment ships it off-box or disables it. Disabling it is only half the
+mitigation, because every event is also traced: slot-attributed events (the
+ones naming a tenant `root_pub_hash`) trace at `debug` and so stay off a
+journal under the default `info` filter, but a deployment that raises
+`RUST_LOG` to `debug` puts the paying roster on disk with the sink unset.
 
 Empty under default features — everything is behind the `mesh` feature, so
 the default `--workspace` gate grows no iroh/iroh-relay dependency. Built and

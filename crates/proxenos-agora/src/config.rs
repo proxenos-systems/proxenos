@@ -39,6 +39,13 @@ pub struct Config {
     /// The operational event stream (JSONL), deployment-configurable — a
     /// strict-ZDR deployment ships it off-box or leaves it unset. Never the
     /// seat's tamper-evident chain.
+    ///
+    /// Unsetting it is only half the mitigation: every event is ALSO traced
+    /// regardless of this sink. Slot-attributed events (the ones carrying a
+    /// tenant `root_pub_hash`) trace at `debug`, so the default `info` filter
+    /// keeps them off a hosted box's journal — but a deployment that widens
+    /// `RUST_LOG` to `debug` puts the paying roster back on disk with this
+    /// unset. See `events.rs`.
     pub events_jsonl: Option<PathBuf>,
     /// The relay role. Absent = relay off.
     pub relay: Option<RelaySection>,
