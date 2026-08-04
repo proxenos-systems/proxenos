@@ -2033,6 +2033,55 @@ CLAUDE.md "Versioning conventions" carries the short rule).
     to `proxenos-sandbox`) grows those crates. `tokei` + `git log` are authoritative; each
     summary carries a "metrics note" saying so.
 
+- **A doc citation is a claim about the tree, and the tree is checked (the
+  "citations resolve" rule).** When a normative doc says a property is *pinned
+  by* / *tripwired by* / *asserted by* / *guarded by* / *enforced by* / *proven
+  by* / *covered by* a backticked name, that name is load-bearing: the reader
+  stops looking because the sentence told them where the enforcement lives. A
+  renamed or deleted test turns the sentence into unpinned prose with no diff
+  anywhere and no red anywhere — the same end state as an invariant that was
+  never enforced, reached more quietly. Three mechanical checks therefore run
+  over the normative corpus (`CLAUDE.md`, `docs/architecture/**.md` including
+  this file, `docs/decisions/**.md`; fenced code blocks stripped first).
+  **(1)** Every backticked `lower_snake` identifier inside a citation clause
+  must resolve — first against the `#[test]`/`#[tokio::test]` index, else
+  against a whole-word token scan of the tree. **(2)** Where a bullet cites an
+  in-repo `.sh` script as its enforcer, every backticked `CamelCase` /
+  underscore-joined / `*.swift` / `*.rs` token in that bullet must appear
+  literally in that script — a grep-based assertion that never greps for the
+  token the rule is about prints PASS forever (byzantion/10 audit, P23: the
+  bounded-egress script's pattern omitted the very
+  `INFOPLIST_KEY_NSAppTransportSecurity*` token this file names as the vehicle).
+  The arm is restricted to shell scripts on purpose; a program with structured
+  logic is not checkable by substring. **(3)** A doc-cited `` `CONST = N` ``
+  must equal the Rust `const`/`static` or proto enum member of that name;
+  non-literal initializers (`24 * 3600`) never enter the index and are skipped,
+  never evaluated — a lint that evaluates Rust is a Rust evaluator. The code
+  index is DERIVED from `git ls-files`, not curated: it inherits `.gitignore`,
+  needs no root or extension list, picks up a new crate the day it lands, and —
+  because untracked files are invisible to it — a citation can never be
+  satisfied by a scratch file in the working tree. The one curated list is a
+  two-entry deny-list (`spikes/`, `third_party/`) excluded from the *test* index
+  only: an invariant pinned to a throwaway or a vendored upstream test silently
+  unpins on a spike cleanup or a vendor bump, so citing one must fail.
+  **What this rule is not:** it never requires an invariant to cite anything —
+  the citation verb is what makes a name a claim rather than a mention, and
+  dropping it would put 1283 backticked identifiers in scope instead of 21 —
+  and it cannot tell a real pin from a test that pins the wrong shape. The
+  byzantion/10 audit found three tests whose names and citations were flawless
+  and whose assertions could not reach the property they were named for
+  (`2d7365f` wrote all four H1–H4 tests and their citations in one commit).
+  Naming the test at a milestone close is a checklist discipline; this rule only
+  keeps the names that exist honest, and the cheapest way to silence it —
+  deleting the citation — is caught by review, not by code. `docs/prds/**`,
+  `docs/foundation/**` and `docs/future/**` are out of scope: a PRD is a dated
+  record of what was planned and built, not a contract re-read before a change,
+  and `docs/future/` is forward-looking by construction. That exclusion is
+  legitimate **only while a phase close recasts its normative content into this
+  file** (the AS-BUILT rule) — if that stops, the scope widens. Enforced by
+  `node tools/tracker/tracker.mjs cite`, run from `tracker.mjs lint` in the
+  `docs-tracker` CI job; grammar and scope list in `tools/tracker/README.md`.
+
 - **Tracked-doc headers are machine-read; GitHub issues are a generated mirror
   (the docs tracker, ADR 0025).** The `docs/decisions/` header grammar — H1
   `# ADR NNNN — Title` with the number matching the filename; first blockquote

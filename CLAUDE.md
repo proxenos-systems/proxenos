@@ -876,6 +876,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   docs are CI-checked (`docs_cite_current_*` in `proxenos-audit`); milestone/phase status
   lives in the phase summary / PRD header + `git log` (a milestone commit updates its
   status header); phase-summary LOC/counts are close-time snapshots.
+- Doc citations are checked against the tree: a backticked `snake_case` name after
+  *pinned/tripwired/asserted/guarded/enforced/proven/covered by|in* must resolve (tests
+  first, then any code symbol; the index is derived from `git ls-files`, with `spikes/` +
+  `third_party/` tests excluded on purpose), a cited `.sh` enforcer must literally contain
+  the tokens its bullet names, and a doc-cited `` `CONST = N` `` must equal the code's.
+  `tracker.mjs cite`, run from `tracker.mjs lint`; scope is CLAUDE.md +
+  `docs/architecture/**` + `docs/decisions/**` (PRDs are dated records, out of scope). It
+  never REQUIRES a citation, and it cannot tell a real pin from a test that pins the wrong
+  shape. Full text in invariants.md.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`, the `docs-tracker` CI job); README index tables are
   generated regions — edit docs, run `tracker.mjs index`, never the table. GitHub
