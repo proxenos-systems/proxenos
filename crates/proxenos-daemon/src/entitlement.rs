@@ -673,11 +673,25 @@ mod tests {
 
         // A long or non-token discriminant is reported by status alone: it
         // reaches an hourly WARN, so it must not be a paste-anything channel.
+        // BOTH conjuncts are exercised — length here, charset below. Without
+        // the second case the allow-list could be deleted and this stays green.
         let shouty = refusal(&"a".repeat(64));
         assert_eq!(
             classify_response(500, &shouty),
             FetchOutcome::Unreachable("HTTP 500".into())
         );
+        for hostile in [
+            // A forged log line: short enough to pass the length bound.
+            r#"{"error":"ok\n WARN paid"}"#,
+            r#"{"error":"unknown root"}"#,
+            r#"{"error":"héllo"}"#,
+        ] {
+            assert_eq!(
+                classify_response(500, hostile.as_bytes()),
+                FetchOutcome::Unreachable("HTTP 500".into()),
+                "only a plain token may be echoed into a log line"
+            );
+        }
 
         // The success arm, unchanged.
         assert_eq!(

@@ -2800,14 +2800,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   again far harder (`GATE_DETAIL_MAX = 200` bytes, with an ellipsis) and
   classifies the deny into a closed enum with project-authored copy, so the
   raw string reaches the pane as `title=` detail and never as the headline.
-  **Only the UI and the seat's own refetch branch on it**, and that is stated
-  rather than denied: `gated` is the seat's classification of the relay's OWN
-  prefix, so a ceiling relay does choose its deny class — an `entitlement:`
-  refusal both raises the pane's subscribe banner and fires the seat's forced
-  voucher refetch (rate-limited to one per relay per 10 min). That residual is
-  inherent and accepted — a relay in the ceiling is already phone-authorized,
-  the banner leads only to project-authored copy and OS-mediated StoreKit, and
-  no admission, routing, or authorization input reads the string. What IS
+  **Three things branch on it, and that is stated rather than denied**: `gated`
+  is the seat's classification of the relay's OWN prefix, so a ceiling relay
+  does choose its deny class. An `entitlement:` refusal (1) raises the pane's
+  subscribe banner, (2) fires the seat's forced voucher refetch — rate-limited
+  to one per relay per 10 min — and (3) satisfies one of the three clauses of
+  the endpoint-rebind trigger, which when the other two also hold DROPS every
+  live QUIC connection on this seat. The third is the consequential one and is
+  bounded by the other two clauses: the stored credential must differ from the
+  bound one AND `REBIND_MIN_INTERVAL_SECS` must have elapsed, so a relay
+  asserting the prefix on a seat whose credential is settled changes nothing.
+  The residual is inherent and accepted — a relay in the ceiling is already
+  phone-authorized, the banner leads only to project-authored copy and
+  OS-mediated StoreKit, and no admission, routing, or authorization input reads
+  the string. What IS
   structurally denied is the app promoting a relay into the BILLING class from
   text: `classify_gate` reads the wire `gated` bit ALONE for that, and consults
   the string only to split the two non-billing classes (`unauthorized:` from
