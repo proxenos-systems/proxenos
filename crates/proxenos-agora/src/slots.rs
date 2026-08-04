@@ -39,7 +39,7 @@
 //! returning mesh refills its own recreated slot.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use iroh::EndpointId;
@@ -85,6 +85,13 @@ pub struct MeshSlot {
     boot_seeded: bool,
     /// This slot's live relay connections: connection id → endpoint.
     live: Mutex<HashMap<ConnectionId, [u8; 32]>>,
+    /// Set by [`SlotRegistry::prune`] when this slot leaves the registry map,
+    /// under the SAME `live` lock the admission recorders take. A pruned slot
+    /// survives only as an `Arc` some racing caller already resolved; the
+    /// sweep iterates the registry map and can never reach it again, so
+    /// anything seated or installed here would be invisible forever. Every
+    /// path that would give a detached slot new work refuses it.
+    detached: AtomicBool,
     events: Arc<EventLog>,
     /// Fired on every successful install so the run loop sweeps promptly
     /// (sweep-on-fill for squatters; per-slot revocation).
@@ -118,6 +125,7 @@ impl MeshSlot {
             created_at: now,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
+            detached: AtomicBool::new(false),
             events: registry.events.clone(),
             wake: registry.wake.clone(),
             epoch_floors: registry.epoch_floors.clone(),
@@ -149,6 +157,13 @@ impl MeshSlot {
     /// Whether `id` is in this slot's verified membership set.
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
         self.state.is_member(id)
+    }
+
+    /// Whether [`SlotRegistry::prune`] has dropped this slot from the registry.
+    /// A detached slot is unreachable by the sweep, so it takes no new
+    /// connections and no new installs; the caller re-resolves.
+    pub fn detached(&self) -> bool {
+        self.detached.load(Ordering::Acquire)
     }
 
     /// This slot's live relay connection count — the input to the warming
@@ -198,6 +213,18 @@ impl MeshSlot {
         source: IngestSource,
         publisher: Option<[u8; 32]>,
     ) -> InstallOutcome {
+        // A detached slot takes no installs. `epoch_floors` is SHARED across
+        // every slot for a root, so an install here would advance the floor
+        // that the live, registry-resident slot for the same root gates on,
+        // from a membership set nothing will ever sweep. The refusal reuses
+        // `Invalid`, which is `InstallDisposition`'s existing vocabulary for
+        // "the snapshot may be fine, this publish is not" — the phase adds no
+        // wire surface.
+        if self.detached() {
+            return InstallOutcome::Invalid {
+                reason: "slot no longer registered (pruned); reconnect".to_string(),
+            };
+        }
         let floor = *self
             .epoch_floors
             .lock()
@@ -409,7 +436,8 @@ impl SlotRegistry {
     }
 
     /// Record an admitted relay connection against its slot (for sweep
-    /// targeting + `on_disconnect` attribution).
+    /// targeting + `on_disconnect` attribution). Returns `false` iff the slot
+    /// is DETACHED — the caller must re-resolve rather than seat into it.
     ///
     /// Lock discipline, shared with [`Self::try_record_warming_live`] and
     /// [`Self::remove_live`]: the slot's `live` map and the registry's
@@ -417,20 +445,34 @@ impl SlotRegistry {
     /// takes them in the opposite order, so holding both would be an ABBA
     /// deadlock; a connection cannot disconnect before its admission returns,
     /// so the momentary gap between the two is not observable.
-    pub fn record_live(&self, slot: &Arc<MeshSlot>, endpoint: [u8; 32], cid: ConnectionId) {
-        slot.live
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(cid, endpoint);
+    ///
+    /// The detach check is under `live`, not under the registry lock, because
+    /// this path never takes the registry lock at all — `get_or_create`
+    /// released it before returning the `Arc`. `live` is the ONE lock this and
+    /// `prune` share, so taking the decision there makes "observed empty, now
+    /// detached" and "checked detached, now seated" mutually exclusive.
+    #[must_use = "a refused seat means the slot was pruned; re-resolve it"]
+    pub fn record_live(&self, slot: &Arc<MeshSlot>, endpoint: [u8; 32], cid: ConnectionId) -> bool {
+        {
+            let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.detached() {
+                return false;
+            }
+            live.insert(cid, endpoint);
+        }
         self.conn_index
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(cid, slot.root_pub_hash);
+        true
     }
 
     /// Record a WARMING admit subject to the concurrency cap, checking and
     /// inserting under ONE lock (byzantion/10.4a). Returns `false` when the
-    /// slot is already at `cap`, in which case nothing is recorded.
+    /// slot is at `cap` OR detached, in which case nothing is recorded; the two
+    /// are distinguishable by [`MeshSlot::detached`] and are mutually exclusive
+    /// at the moment of the check, since `prune` only detaches a slot it
+    /// observed with NO live connections.
     ///
     /// The cap was previously a `live_conn_count()` read followed by a
     /// separate `record_live`, with the lock released in between: N concurrent
@@ -439,6 +481,7 @@ impl SlotRegistry {
     /// are exactly the ones a squatter drives in parallel — H4's threat model
     /// is concurrent connections, so a check that only holds under sequential
     /// admission is not a cap at all.
+    #[must_use = "a refused seat is either the H4 cap or a pruned slot; both need a decision"]
     pub fn try_record_warming_live(
         &self,
         slot: &Arc<MeshSlot>,
@@ -448,7 +491,7 @@ impl SlotRegistry {
     ) -> bool {
         {
             let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
-            if live.len() >= cap {
+            if slot.detached() || live.len() >= cap {
                 return false;
             }
             live.insert(cid, endpoint);
@@ -601,12 +644,17 @@ impl SlotRegistry {
                 if slot.boot_seeded {
                     return true;
                 }
-                let has_live = !slot
-                    .live
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_empty();
-                if has_live {
+                // Observe emptiness and mark the slot detached under ONE hold
+                // of `live`. The registry write lock is not enough: an
+                // admission that already resolved this slot holds an `Arc` and
+                // never takes the registry lock again, so without this it could
+                // seat a connection into a slot we are removing — one the sweep
+                // iterates the registry map and can never reach, so it would be
+                // neither warming-expired, entitlement-disconnected, nor
+                // revocation-swept. Unbounded free transit where the design
+                // bounds it at `warming_secs`.
+                let live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+                if !live.is_empty() {
                     return true;
                 }
                 let empty_past_window = slot.state.membership_is_empty()
@@ -616,6 +664,7 @@ impl SlotRegistry {
                     horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
                 let prune = empty_past_window || entitlement_lapsed;
                 if prune {
+                    slot.detached.store(true, Ordering::Release);
                     pruned.push(*key);
                 }
                 !prune
@@ -830,7 +879,7 @@ mod tests {
             IngestSource::Publish,
         );
         slot.ratchet(NOW + 1000); // horizon = NOW+1000
-        reg.record_live(&slot, member, conn(member));
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
 
         // now == horizon + slack: NOT swept (strict `>`).
         assert!(
@@ -853,8 +902,8 @@ mod tests {
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.ratchet(NOW + 10 * SLACK); // not entitlement-expired
         // Both admitted during warming (empty slot).
-        reg.record_live(&slot, member, conn(member));
-        reg.record_live(&slot, squatter, conn(squatter));
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
+        assert!(reg.record_live(&slot, squatter, conn(squatter)), "seated");
         // While warming, the sweep keeps both.
         assert!(reg.sweep(&Clients::default(), NOW).is_empty());
 
@@ -895,8 +944,8 @@ mod tests {
         );
         let cid_a = conn(both);
         let cid_b = conn(both);
-        reg.record_live(&a, both, cid_a);
-        reg.record_live(&b, both, cid_b);
+        assert!(reg.record_live(&a, both, cid_a), "seated");
+        assert!(reg.record_live(&b, both, cid_b), "seated");
 
         // A's window lapses while still empty ⇒ warming_expired on A ONLY.
         let swept = reg.sweep(&Clients::default(), NOW + WARMING + 1);
@@ -920,11 +969,11 @@ mod tests {
         let (member, squatter) = (idv[0], idv[1]);
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.ratchet(NOW + 10 * SLACK);
-        reg.record_live(&slot, member, conn(member));
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
         let s1 = conn(squatter);
         let s2 = conn(squatter);
-        reg.record_live(&slot, squatter, s1);
-        reg.record_live(&slot, squatter, s2);
+        assert!(reg.record_live(&slot, squatter, s1), "seated");
+        assert!(reg.record_live(&slot, squatter, s2), "seated");
 
         slot.install(
             &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
@@ -1079,7 +1128,7 @@ mod tests {
         let stranger = ids(1)[0];
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.ratchet(NOW + 10 * SLACK);
-        reg.record_live(&slot, stranger, conn(stranger));
+        assert!(reg.record_live(&slot, stranger, conn(stranger)), "seated");
         // Inside the window: kept.
         assert!(reg.sweep(&Clients::default(), NOW + WARMING - 1).is_empty());
         // Window lapsed, still empty: the provisional admit is dropped.
@@ -1270,7 +1319,7 @@ mod tests {
         let member = ids(1)[0];
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         let cid = conn(member);
-        reg.record_live(&slot, member, cid);
+        assert!(reg.record_live(&slot, member, cid), "seated");
         assert_eq!(
             slot.live.lock().unwrap().len(),
             1,
@@ -1279,5 +1328,60 @@ mod tests {
         let key = reg.remove_live(cid);
         assert_eq!(key, Some(slot.root_pub_hash()));
         assert!(slot.live.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pruned_slot_refuses_new_seats_and_new_installs() {
+        // `get_or_create` releases the registry lock before the caller records
+        // the connection, so a tick landing in between drops the slot and
+        // leaves the admission holding an `Arc` the registry no longer knows
+        // about. `sweep` iterates the registry map, so a connection seated
+        // there is never warming-expired, never entitlement-disconnected and
+        // never revocation-swept: unbounded free transit where the design
+        // bounds it at `warming_secs`.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+        let orphan = reg.get_or_create(&root.root_public_sec1(), NOW);
+        assert!(!orphan.detached());
+
+        // The window lapses while empty ⇒ pruned, and the Arc we still hold is
+        // exactly what a racing admission would have.
+        assert_eq!(reg.prune(NOW + WARMING), vec![orphan.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+        assert!(orphan.detached());
+
+        // Neither recorder will seat into it, and nothing lands in `live` or
+        // the registry's connection index.
+        assert!(!reg.record_live(&orphan, a, conn(a)));
+        assert!(!reg.try_record_warming_live(&orphan, b, conn(b), WARMING_MAX_CONCURRENT));
+        assert_eq!(orphan.live_conn_count(), 0);
+        assert_eq!(reg.remove_live(conn(a)), None, "nothing was indexed");
+
+        // Nor will it take an install. `epoch_floors` is SHARED per root, so an
+        // install here would advance the floor that the live slot for the same
+        // root gates on, out of a membership set nothing sweeps.
+        assert!(matches!(
+            orphan.install(
+                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Invalid { .. }
+        ));
+        assert!(orphan.state.membership_is_empty());
+
+        // And the re-mint is clean: a fresh slot for the same root seats
+        // normally and is NOT locked out by a floor the orphan advanced.
+        let fresh = reg.get_or_create(&root.root_public_sec1(), NOW + WARMING);
+        assert!(!fresh.detached());
+        assert!(reg.record_live(&fresh, a, conn(a)));
+        assert!(matches!(
+            fresh.install(
+                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 5, .. }
+        ));
     }
 }

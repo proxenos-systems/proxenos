@@ -58,6 +58,12 @@ use proxenos_mesh_cert::{AuthorizedSet, VoucherError, decode_token, verify_vouch
 use crate::events::EventLog;
 use crate::slots::{SlotRegistry, WARMING_MAX_CONCURRENT};
 
+/// How many times an admission re-resolves its slot after losing the seat to a
+/// concurrent `prune`. A bound, not a convergence argument: `prune` runs on the
+/// registry tick, so a second loss inside one synchronous admission is not a
+/// state the loop can persist in.
+const SEAT_ATTEMPTS: usize = 2;
+
 /// The AuthorizedSet-backed relay gate. See the module docs.
 #[derive(Debug)]
 pub struct MeshAccessControl {
@@ -271,60 +277,105 @@ impl MeshAccessControl {
             }
         };
 
-        // 4. purchase-gated slot registration + the per-slot horizon ratchet.
-        let slot = ent.registry.get_or_create(verified.root_pub_sec1(), now);
-        slot.ratchet(verified.expires_at_unix());
+        // 4 + 5. purchase-gated slot registration, the per-slot horizon
+        //    ratchet, and admission = membership OR warming (the bounded
+        //    provisional window).
+        //
+        //    Bounded retry, because `get_or_create` releases the registry lock
+        //    before we seat: the tick's `prune` can drop the slot in between
+        //    and leave us holding a DETACHED `Arc`. The recorders refuse one,
+        //    and re-resolving mints exactly the slot a prune landing one
+        //    instant earlier would have produced — so no legitimate member is
+        //    denied by a race it cannot observe. Two attempts is not a
+        //    convergence argument, it is a bound: prune runs on the tick, so
+        //    losing twice inside one admission is not a state the loop can
+        //    stay in.
+        for attempt in 1..=SEAT_ATTEMPTS {
+            let slot = ent.registry.get_or_create(verified.root_pub_sec1(), now);
+            slot.ratchet(verified.expires_at_unix());
 
-        // 5. admission = membership OR warming (the bounded provisional window).
-        if slot.is_member(&id) {
-            ent.registry.record_live(&slot, id, cid);
-            self.events.emit_slot(
-                "allow",
-                Some(id),
-                Some(cid),
-                Some(slot.root_pub_hash()),
-                None,
-            );
-            return Access::Allow;
-        }
-        if slot.is_warming(now, ent.warming_secs) {
-            // Warming admits are per-connection-bounded (hardening H4): a
-            // free voucher makes the window reachable by anyone, so the cap
-            // keeps a squatter from monopolizing an empty slot's bootstrap
-            // seats against a real (CGNAT) member. Check-and-seat is ONE
-            // operation (byzantion/10.4a) — the threat is concurrent
-            // connections, so a check that only holds sequentially is no cap.
-            if !ent
-                .registry
-                .try_record_warming_live(&slot, id, cid, WARMING_MAX_CONCURRENT)
-            {
+            if slot.is_member(&id) {
+                if !ent.registry.record_live(&slot, id, cid) {
+                    if attempt < SEAT_ATTEMPTS {
+                        continue; // detached: re-resolve
+                    }
+                    return self.seat_race_deny(id, cid, slot.root_pub_hash());
+                }
                 self.events.emit_slot(
-                    "deny",
+                    "allow",
                     Some(id),
                     Some(cid),
                     Some(slot.root_pub_hash()),
-                    Some("warming window at capacity".to_string()),
+                    None,
                 );
-                return Access::Deny {
-                    reason: Some("unauthorized: warming window at capacity".into()),
-                };
+                return Access::Allow;
             }
+            if slot.is_warming(now, ent.warming_secs) {
+                // Warming admits are per-connection-bounded (hardening H4): a
+                // free voucher makes the window reachable by anyone, so the cap
+                // keeps a squatter from monopolizing an empty slot's bootstrap
+                // seats against a real (CGNAT) member. Check-and-seat is ONE
+                // operation (byzantion/10.4a) — the threat is concurrent
+                // connections, so a check that only holds sequentially is no cap.
+                if !ent
+                    .registry
+                    .try_record_warming_live(&slot, id, cid, WARMING_MAX_CONCURRENT)
+                {
+                    // At capacity or detached — mutually exclusive, since
+                    // `prune` only detaches a slot with no live connections.
+                    if slot.detached() {
+                        if attempt < SEAT_ATTEMPTS {
+                            continue;
+                        }
+                        return self.seat_race_deny(id, cid, slot.root_pub_hash());
+                    }
+                    self.events.emit_slot(
+                        "deny",
+                        Some(id),
+                        Some(cid),
+                        Some(slot.root_pub_hash()),
+                        Some("warming window at capacity".to_string()),
+                    );
+                    return Access::Deny {
+                        reason: Some("unauthorized: warming window at capacity".into()),
+                    };
+                }
+                self.events.emit_slot(
+                    "allow",
+                    Some(id),
+                    Some(cid),
+                    Some(slot.root_pub_hash()),
+                    None,
+                );
+                return Access::Allow;
+            }
+            // Valid paid voucher, filled slot, not a member — the membership arm.
             self.events.emit_slot(
-                "allow",
+                "deny",
                 Some(id),
                 Some(cid),
                 Some(slot.root_pub_hash()),
                 None,
             );
-            return Access::Allow;
+            return Access::Deny {
+                reason: Some("unauthorized: endpoint not in mesh membership".into()),
+            };
         }
-        // Valid paid voucher, filled slot, not a member — the membership arm.
+        unreachable!("the seat loop returns on every arm of its last attempt")
+    }
+
+    /// Both seat attempts lost to a prune. Fail CLOSED on the existing wire
+    /// grammar — the seat's classifier reads `unauthorized:` as "not admitted
+    /// here right now", which is exactly right and is not a billing claim — and
+    /// put the actual cause on the event stream's `detail`, where an operator
+    /// can tell it from a real membership refusal.
+    fn seat_race_deny(&self, id: [u8; 32], cid: ConnectionId, slot: [u8; 32]) -> Access {
         self.events.emit_slot(
             "deny",
             Some(id),
             Some(cid),
-            Some(slot.root_pub_hash()),
-            None,
+            Some(slot),
+            Some("seat raced a prune twice; slot detached".to_string()),
         );
         Access::Deny {
             reason: Some("unauthorized: endpoint not in mesh membership".into()),
