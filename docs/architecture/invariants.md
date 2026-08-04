@@ -2801,8 +2801,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   inherent and accepted — a relay in the ceiling is already phone-authorized,
   the banner leads only to project-authored copy and OS-mediated StoreKit, and
   no admission, routing, or authorization input reads the string. What IS
-  structurally denied is the app re-deriving the class from the text: it
-  trusts only the wire `gated` bit. The honest limit: the seat's bound is
+  structurally denied is the app promoting a relay into the BILLING class from
+  text: `classify_gate` reads the wire `gated` bit ALONE for that, and consults
+  the string only to split the two non-billing classes (`unauthorized:` from
+  transient), so a relay answering `gated = false` with `entitlement: pay me`
+  classifies as transient — pinned by
+  `the_deny_class_matrix_separates_billing_from_everything_else`. The honest
+  limit: the seat's bound is
   LENGTH only — no charset or control-character filter — and what stops markup
   is the pinned CSP plus the framework's auto-escaping, leaving text-level
   social engineering as the accepted residual. The `tier`/`tier_expiry` half is
