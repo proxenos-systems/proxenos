@@ -33,6 +33,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -44,7 +45,25 @@ use crate::coord::{
     PublishRefused, coord_request, coord_response, read_frame, write_frame,
 };
 use crate::supervisor::hex;
-use crate::{CLOSE_REVOKED, CLOSE_SHUTDOWN};
+use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
+
+/// How long a HOSTED coord connection may stay in Phase 1 before it is closed
+/// unbound ([`serve_conn_routed`]).
+///
+/// [`serve_conn`] closes a non-member before reading a frame; the hosted router
+/// cannot, because the transport relaxation admits any peer while SOME slot is
+/// warming and refusing here by slot state is exactly the enumeration oracle H1
+/// exists to prevent. Without a bound, a connection admitted during one warming
+/// window parks on `accept_stream()` for the process lifetime — no idle timeout,
+/// no epoch watch, no admission recheck — so N connections opened in one 120 s
+/// window leave N QUIC connections and N tasks resident forever.
+///
+/// A timer is the right bound precisely because it is peer- and
+/// registry-state-independent: it fires identically for a member and a stranger,
+/// so it carries no signal. 30 s is enormous headroom against the real client,
+/// whose poll interval's first tick fires immediately on connect — the binding
+/// fetch is the first frame it sends, one RTT after dial (`coordinator.rs`).
+const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The latest successfully-installed snapshot — the persona's single served
 /// slot AND the coordinator clients' reconciliation source (fetch claims +
@@ -442,12 +461,23 @@ pub async fn serve_conn_routed(
     // epoch arm yet (no slot to watch). Publish/directory before a successful
     // fetch are refused; an unknown-authority fetch — and, indistinguishably,
     // a fetch for a slot the peer is not admitted to (H1) — is refused and
-    // Phase 1 continues (a later fetch may name an admitting slot).
+    // Phase 1 continues (a later fetch may name an admitting slot). The whole
+    // phase is bounded by [`PHASE1_BIND_DEADLINE`].
+    let deadline = tokio::time::sleep(PHASE1_BIND_DEADLINE);
+    tokio::pin!(deadline);
     let (bound, mut epoch_rx) = loop {
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => {
                 conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+                return;
+            }
+            () = &mut deadline => {
+                // Deliberately state-independent: the same close at the same
+                // moment for every unbound connection, so it is not an oracle.
+                tracing::debug!(target: "agora", peer = %hex(&peer), "coord bind deadline; closing unbound");
+                conn.close(CLOSE_PROTOCOL_ERROR, b"bind-deadline");
                 tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
                 return;
             }
@@ -657,4 +687,105 @@ pub async fn dispatch(
         }),
     };
     Some(CoordResponse { body: Some(body) })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use proxenos_ipc::{CloseCause, MeshError, MeshStream, PathMetrics};
+
+    use super::*;
+
+    /// A connection that accepts nothing, ever — the shape of a peer that
+    /// dialled, was admitted by the coarse transport relaxation, and then went
+    /// quiet. `accept_stream`/`closed` are `pending()`, so under a paused clock
+    /// the runtime is idle and the deadline auto-advances.
+    struct SilentConn {
+        peer: MeshId,
+        closes: Mutex<Vec<(u32, Vec<u8>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for SilentConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("silent".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// A resolver that must never be consulted: an unbound connection never
+    /// names an authority, so Phase 1 has nothing to resolve.
+    struct NeverResolves;
+    impl CoordSlotResolver for NeverResolves {
+        fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
+            panic!("Phase 1 resolves only on a fetch; this connection sent none")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unbound_hosted_session_is_closed_on_the_bind_deadline() {
+        // P14: `serve_conn` closes a non-member before reading a frame; the
+        // hosted router cannot, so an admitted-but-silent peer used to park on
+        // `accept_stream()` for the process lifetime — no idle timeout, no
+        // epoch watch, no recheck. N connections opened inside one warming
+        // window leaked N QUIC connections and N tasks, permanently.
+        let conn = Arc::new(SilentConn {
+            peer: [7u8; 32],
+            closes: Mutex::new(Vec::new()),
+        });
+        let started = tokio::time::Instant::now();
+
+        // Returns rather than hanging — the assertion is that this completes.
+        serve_conn_routed(
+            Arc::new(NeverResolves),
+            conn.clone(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert_eq!(
+            conn.closes.lock().unwrap().as_slice(),
+            [(CLOSE_PROTOCOL_ERROR, b"bind-deadline".to_vec())],
+            "closed once, on the documented code + reason"
+        );
+        assert!(
+            started.elapsed() >= PHASE1_BIND_DEADLINE,
+            "and not before the deadline"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_beats_the_bind_deadline() {
+        // Precedence: the `biased;` select puts shutdown first, so a drain
+        // closes `shutdown` and never `bind-deadline`.
+        let conn = Arc::new(SilentConn {
+            peer: [8u8; 32],
+            closes: Mutex::new(Vec::new()),
+        });
+        let token = CancellationToken::new();
+        token.cancel();
+        serve_conn_routed(Arc::new(NeverResolves), conn.clone(), token).await;
+        assert_eq!(
+            conn.closes.lock().unwrap().as_slice(),
+            [(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+    }
 }
