@@ -557,9 +557,18 @@ service); optionally rate-limit `/v1/voucher` per source at 10.3.
 > and iroh keypairs are free. The as-built cap counts DISTINCT ENDPOINTS
 > rather than connections, which raises a squatter's cost from K connections
 > to K keypairs and keeps an honest member's own NAT rebind off its own second
-> seat — cheap defence in depth, explicitly NOT protection for the member. It
-> drops the per-CONNECTION ceiling in exchange: one endpoint may hold several
-> live warming connections.
+> seat — cheap defence in depth, explicitly NOT protection for the member.
+>
+> **Corrected in the same tranche, by its own review.** The first as-built text
+> here said the endpoint count "drops the per-CONNECTION ceiling in exchange:
+> one endpoint may hold several live warming connections", and justified that
+> on iroh-relay retiring the connections a re-registering endpoint replaces. It
+> does not: `Clients::register` parks the replaced connection on an unbounded
+> `inactive` list and reaps it only cooperatively (keepalive timeout, or the
+> active connection ending), so a peer that keeps them open is unbounded — and
+> pre-fix, `live.len() >= cap` had bounded it. What ships is BOTH ceilings:
+> `WARMING_MAX_LIVE_CONNS = WARMING_MAX_CONCURRENT * 2`, one active connection
+> plus one replaced-but-not-yet-unregistered one per seated endpoint.
 >
 > **A SECOND residual is recorded beside the free-transit one: denial of
 > bootstrap.** A squatter holding both warming seats under a victim's root

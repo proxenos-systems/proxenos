@@ -319,6 +319,11 @@ The documented Caddyfile happens to collapse to one line, which is why it has no
 bitten. Fix: `headers.get_all("x-forwarded-for").iter().last()` before the
 `rsplit`.
 
+> **ERRATUM (tranche C).** `.last()` does not compile under the gate:
+> `ValueIter` is a `DoubleEndedIterator` that does not override `last`, so
+> `clippy::double_ended_iterator_last` fires and the `ee` lane runs
+> `-D warnings`. Shipped as `.next_back()`. The diagnosis above is unaffected.
+
 This stands on its own as a **rate-limit bypass** — each request keys a fresh
 bucket, so the per-source limit never binds. (I originally chained it to P8 as a
 cheap way to saturate the source map; drop that half — per P8's refutation the
@@ -338,6 +343,14 @@ the rejected shape.
 Fix: hard ceiling plus amortised eviction (bucket by expiry second, or sweep only
 on growth increments).
 
+> **ERRATUM (tranche C).** "Sweep only on growth increments" DEGENERATES under
+> exactly the load this finding describes: once the post-sweep length sits at
+> the ceiling the watermark cannot rise, so `len >= watermark` holds on every
+> subsequent call and the scan runs per-call again. Shipped as a two-generation
+> rotation instead — no scan on any path. And a ceiling summed across both
+> generations (the first design) turns the memory bound into a full-TTL outage
+> of the purchase path; the shipped bound is PER generation.
+
 ### P11 — `/v1/voucher` has no body cap
 `ee/crates/proxenos-entitlementd/src/routes.rs:258-260` · **low** · single
 
@@ -347,6 +360,12 @@ default for a request whose only legitimate body is ~160 bytes. The `Json`
 extractor runs before the handler, so the rate-limit refusal is reached only after
 the cost is paid. Fix: a tight limit on that route, and check
 `root_pub_sec1.len() != 130` before `decode_hex` allocates.
+
+> **ERRATUM (tranche C).** The length check is a provable no-op and was NOT
+> shipped: `decode_hex` returns `Some(v)` with `v.len() == 65` exactly when the
+> string is 130 ascii hex chars, so any other length already falls to the
+> existing `_ => malformed_root_key` arm. No input distinguishes the two, so no
+> test could either. The body cap shipped alone.
 
 ---
 
