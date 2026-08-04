@@ -306,13 +306,21 @@ pub fn router(state: AppState) -> Router {
 /// used: with one trusted hop that is the address the proxy itself observed,
 /// whether the proxy overwrites the header or appends to it. Entries to the
 /// left are client-supplied and are never read.
+///
+/// "Rightmost" is computed over ALL field lines — the rightmost entry of the
+/// LAST one, not of the first. RFC 9110 §5.3 makes repeated field lines
+/// equivalent to one comma-joined line, and a hop that appends its value as a
+/// SECOND line (HAProxy's `option forwardfor` does exactly this) would otherwise
+/// leave the CLIENT's own line the one read: a fresh rate-limit bucket per
+/// request, i.e. no limit at all. So the `get_all(…).next_back()` is
+/// load-bearing and not a verbose `get`.
 pub(crate) fn client_ip(
     state: &AppState,
     peer: SocketAddr,
     headers: &axum::http::HeaderMap,
 ) -> IpAddr {
     if state.trust_forwarded_for
-        && let Some(value) = headers.get("x-forwarded-for")
+        && let Some(value) = headers.get_all("x-forwarded-for").iter().next_back()
         && let Ok(text) = value.to_str()
         && let Some(ip) = text.rsplit(',').next().and_then(|s| s.trim().parse().ok())
     {

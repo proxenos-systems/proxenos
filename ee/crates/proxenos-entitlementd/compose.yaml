@@ -73,9 +73,11 @@ services:
       # SET THIS behind a proxy — which is every supported deployment. Without
       # it every request is attributed to the proxy's address and the entire
       # fleet shares one bucket; the service warns at startup when it is off.
-      # The RIGHTMOST X-Forwarded-For entry is read, so appending and
-      # overwriting proxies are equally safe (Caddy's `{remote_host}` and
-      # nginx's `$proxy_add_x_forwarded_for` both work). What matters is that
+      # The RIGHTMOST X-Forwarded-For entry ACROSS ALL FIELD LINES is read, so
+      # appending — in place, or as a second header line, which is HAProxy's
+      # `option forwardfor` — and overwriting proxies are equally safe (Caddy's
+      # `{remote_host}` and nginx's `$proxy_add_x_forwarded_for` both work,
+      # and so does HAProxy). What matters is that
       # exactly ONE trusted hop is in front: chain a second proxy without
       # having the outer one rewrite the header and the rightmost entry stops
       # being the one your trusted hop wrote.

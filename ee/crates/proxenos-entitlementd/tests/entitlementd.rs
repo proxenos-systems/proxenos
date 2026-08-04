@@ -538,6 +538,53 @@ async fn voucher_rate_limit_ignores_untrusted_forwarded_for() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
+/// byzantion/10 audit P9: `HeaderMap::get` returns only the FIRST field line,
+/// and RFC 9110 §5.3 makes repeated field lines equivalent to one comma-joined
+/// line. A hop that appends its value as a SECOND line (HAProxy's `option
+/// forwardfor`) therefore leaves the client's own line first — reading it hands
+/// every request a fresh bucket and the per-source limit never binds.
+#[tokio::test]
+async fn voucher_rate_limit_reads_the_last_forwarded_for_field_line() {
+    let h = harness_with(
+        RateLimitConfig {
+            max_per_window: 2,
+            window_secs: 3600,
+        },
+        true,
+    )
+    .await;
+    let root_hex = encode_hex(&fresh_root());
+    let proxy = SocketAddr::from(([10, 0, 0, 1], 9999));
+
+    // The client writes its own line; the trusted hop appends a second one.
+    // Only the hop's line is an address anyone actually observed. Built inline
+    // rather than by widening `voucher_request_forwarded` to a slice, which
+    // would churn its five existing call sites for one new user.
+    let request = |spoofed: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/voucher")
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", spoofed)
+            .header("x-forwarded-for", "198.51.100.7")
+            .extension(ConnectInfo(proxy))
+            .body(Body::from(format!(r#"{{"root_pub_sec1":"{root_hex}"}}"#)))
+            .expect("request")
+    };
+
+    for i in 0..2 {
+        let status = post_request(&h.router, request(&format!("203.0.113.{i}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "admitted request {i}");
+    }
+    // A third spoofed line must not buy a third allowance.
+    let status = post_request(&h.router, request("203.0.113.9")).await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "every request keys on the hop's line, not the client's"
+    );
+}
+
 // =============================================================================
 // The H6 Apple JWS predicate matrix (byzantion/10.4).
 //

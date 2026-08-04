@@ -116,9 +116,12 @@ the failure is otherwise silent: nothing looks wrong until one busy mesh
 starts 429-ing everybody else.
 
 Either proxy style is safe. `client_ip` reads the **rightmost**
-`X-Forwarded-For` entry, which with one trusted hop is the address the proxy
-itself observed, whether the proxy overwrites the header or appends to it —
-entries to the left are client-supplied and are never read. What matters is
+`X-Forwarded-For` entry across **all** field lines, which with one trusted hop
+is the address the proxy itself observed — whether the proxy overwrites the
+header, appends to it in place, or emits its value as a second field line
+(HAProxy's `option forwardfor`). RFC 9110 §5.3 makes the last two the same
+thing, so reading only the first line would make them very different. Entries
+to the left are client-supplied and are never read. What matters is
 that exactly one trusted hop is in front: chain a second proxy without having
 the outer one rewrite the header and the rightmost entry stops being the one
 your trusted hop wrote.
