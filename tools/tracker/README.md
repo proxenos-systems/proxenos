@@ -118,6 +118,23 @@ The clause window runs from the verb to the first blank line, new
 bullet/heading/table row, unquoted `;`, or sentence end; backtick spans never
 terminate it, so `foo.rs` and `v1.0` are safe.
 
+**Why the verb gate is structural, not a convenience** (measured 2026-08-04, so
+the experiment is not worth repeating). Dropping it — checking every backticked
+`lower_snake` identifier in the corpus — puts **1283** identifiers in scope
+instead of 21, and goes red with 19 distinct unresolved. Every one of the 19 was
+inspected and every one is correct prose. They share a grammar: the identifier
+appears inside a **negation, a rename history, or a forward reference** —
+"`set_backend_reachability` *became* `record_backend_probe`", "`backend_memory_state`
+*is not on the trait*", "*there is no general* `set_pool_override`", "the kernel
+*no longer holds* a `sandbox_supervisor`", "`avf_guest_image_corrupted` — added
+*when the code that emits it lands*", "e.g. `vm_3`, `vm_4`" — plus external
+vocabulary (`num_ctx` is an Ollama field, `jetstream_p9` an upstream crate). A
+normative doc names absent things precisely *in order to say they are absent*,
+and no lint can tell that from drift without reading the sentence. The verb is
+what separates a **claim** ("this name enforces the rule") from a **mention**.
+Checking the replacement names in those same sentences is the useful test, and
+all 11 of them resolve.
+
 **The known decay mode:** the cheapest way to clear a dangling-citation failure
 is to delete the citation, which makes the lint green and the doc worse. Nothing
 mechanical sees that — watch the `N tests, M symbols` split in the OK line, and
