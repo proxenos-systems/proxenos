@@ -476,10 +476,25 @@ customer) from "no slot": in `serve_conn_routed` Phase 1, a Fetch that
 resolves to a real slot but whose peer fails `admits` must return
 `fetch_unknown_authority()` and CONTINUE — byte-identical to the unknown-
 authority arm — never `CLOSE_REVOKED`. `CLOSE_REVOKED` is reserved for the
-Phase-2 epoch-advance revocation of an already-bound member. (Slot-existence
+Phase-2 revocation of an already-bound member. (Slot-existence
 is an ADR-0012 §2 operator-only concession; leaking it to other customers is
 out of envelope.) Test: a non-member Fetch of an existing foreign slot is
 indistinguishable from an unknown authority.
+
+> **AS-BUILT (byzantion/10 audit P13).** The property holds for a FILLED
+> slot and NOT while a slot is warming — and cannot be made to. Warming
+> means membership is empty, which is what admits any voucher-holder, so
+> the server holds no bit distinguishing a bootstrapping member from a
+> prober. The audit's proposed fix (answer `fetch_unknown_authority()` for
+> a warming slot too) is not implementable: `coordinator.rs` sends
+> `Publish` only inside the `SendMeYours` response arm, so a seat that
+> never receives a fetch answer never publishes — the slot stays empty
+> forever. The residual is bounded by a filled slot behaving correctly, by
+> the warming window itself (H4's, `warming_secs + 30 s`, with an unbound
+> prober capped at the 30 s Phase-1 bind deadline — P14), and by the bar
+> being possession of `root_pub_sec1`, which is where `future/0046` §11
+> Q3 already accepts the same split. Pinned by
+> `foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming`.
 
 **H2 — The relay's own colocated coordinator is self-admitted (10.2; gates
 10.6b).** In hosted mode the coordinator endpoint opens a relay-client
@@ -1178,7 +1193,9 @@ the close commit green on all lanes.
    `production_policy_and_se_root_named`, `house_mesh_unaffected_by_flip`,
    `typed_reason_prefix_stable`; plus the post-review hardening arms
    `colocated_coordinator_survives_the_flip` (H2 — run BEFORE the flip),
-   `nonmember_fetch_indistinguishable_from_unknown_authority` (H1),
+   `foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming`
+   (H1 — renamed from `nonmember_fetch_indistinguishable_from_unknown_authority`,
+   which overclaimed: see H1's as-built note),
    `stale_snapshot_replay_refused_by_epoch_floor` (H3),
    `one_transaction_binds_one_mesh` (H5), and
    `entitlement_deny_forces_refresh_once` (H7).

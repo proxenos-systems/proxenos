@@ -2641,14 +2641,35 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   milestone, not a phase close).
 - **The 10.2 hosted-gate hardening (post-review 2026-07-23; the PRD's H1–H4).**
   Four residuals folded into the as-built above, each normative:
-  **(H1 — no paid-status enumeration oracle.)** The hosted coord router
+  **(H1 — no paid-status enumeration oracle, for a FILLED slot.)** The hosted
+  coord router
   (`serve_conn_routed` Phase 1) answers a fetch that resolves a real slot the
   peer is NOT admitted to **byte-identically to the unknown-authority arm**
   (`fetch_unknown_authority()`, loop continued) — never a close — so a
   non-member cannot distinguish "root X has a slot" (= is a customer) from "no
   slot"; slot existence stays an ADR 0012 §2 operator-only concession.
-  `CLOSE_REVOKED` is reserved for Phase 2's epoch-advance teardown of an
-  already-bound member.
+  `CLOSE_REVOKED` is reserved for Phase 2's teardown of an already-bound member
+  (epoch advance, the periodic admission recheck, or the pre-dispatch check —
+  byzantion/10 audit P12).
+  **AS-BUILT residual (byzantion/10 audit P13), normative: the property does
+  NOT hold while a slot is WARMING, and cannot be made to.** Warming means
+  membership is empty, which is exactly what admits any voucher-holder, so the
+  server holds no bit distinguishing a bootstrapping member from a prober —
+  there is nothing to branch on. Withholding the warming fetch instead is not
+  available: `coordinator.rs` sends `Publish` only inside the `SendMeYours`
+  response arm, so a seat that never receives a fetch answer never publishes,
+  the slot stays empty, the window lapses, and prune drops it — permanently.
+  Routing `Publish` in Phase 1 to compensate would itself create an oracle,
+  since Phase 1 refuses every publish identically today. The residual is
+  bounded three ways and pinned by
+  `foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming`: a
+  FILLED slot (every working paying mesh) still answers the withheld frame; the
+  window is exactly H4's already-accepted one, now
+  `warming_secs + PHASE2_ADMISSION_RECHECK` (and at most `PHASE1_BIND_DEADLINE`
+  for a prober that never binds); and the bar is possession of
+  `root_pub_sec1`, the same bar at which the entitlement service already splits
+  404-never-subscribed from 403-lapsed (`future/0046` §11 Q3, open and
+  accepted).
   **(H2 — the relay self-admits its OWN colocated coordinator.)** In hosted
   mode the coordinator endpoint dials its own relay voucher-less; the gate
   short-circuits `admit_entitlement` to Allow for EXACTLY the process's own

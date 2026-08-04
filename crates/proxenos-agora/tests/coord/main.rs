@@ -1212,14 +1212,36 @@ mod hosted_multitenant {
         agora.stop().await;
     }
 
-    /// Hardening H1 — no paid-status enumeration oracle: a member of slot A
-    /// that fetches slot B (B exists, the peer ∉ B) on an UNBOUND session
-    /// receives the SAME answer as fetching a nonexistent authority — same
-    /// refusal frame, no connection close — so "root X has a slot" (= is a
-    /// customer) stays an ADR 0012 §2 operator-only concession, never
-    /// another customer's inference.
+    /// Hardening H1 — no paid-status enumeration oracle, AND its recorded
+    /// limit (byzantion/10 audit P13).
+    ///
+    /// For a FILLED slot the property holds: a member of slot A fetching slot
+    /// B (B exists, the peer ∉ B) on an UNBOUND session gets the SAME answer as
+    /// fetching a nonexistent authority — same refusal frame, no connection
+    /// close — so "root X has a slot" (= is a customer) stays an ADR 0012 §2
+    /// operator-only concession rather than another customer's inference.
+    ///
+    /// While a slot is WARMING it does not hold, and cannot be made to. Warming
+    /// means membership is empty, which is what admits any voucher-holder in
+    /// the first place — the server holds no bit that distinguishes a
+    /// bootstrapping member from a prober, so there is nothing to branch on.
+    /// Withholding the warming fetch instead is not available: `coordinator.rs`
+    /// sends `Publish` ONLY inside the `SendMeYours` response arm, so a seat
+    /// that never receives a fetch answer never publishes — the slot stays
+    /// empty, the window lapses, prune drops it, forever. Routing `Publish` in
+    /// Phase 1 to compensate would itself create an oracle, since Phase 1
+    /// currently refuses every publish identically regardless of slot state.
+    ///
+    /// So the residual is pinned here rather than papered over. It is bounded
+    /// three ways: a filled slot — every working paying mesh — still answers
+    /// the withheld frame; the exposure window is exactly H4's already-accepted
+    /// warming window (now `warming_secs + PHASE2_ADMISSION_RECHECK`, and at
+    /// most `PHASE1_BIND_DEADLINE` for a prober that never binds); and the bar
+    /// is possession of `root_pub_sec1`, the same bar at which the entitlement
+    /// service already splits 404-never-subscribed from 403-lapsed
+    /// (`future/0046` §11 Q3, open and accepted).
     #[tokio::test]
-    async fn foreign_slot_fetch_is_indistinguishable_from_unknown_authority() {
+    async fn foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming() {
         use proxenos_mesh::coord_server::{CoordInstallSink, InstallDisposition};
 
         let dir = tempfile::tempdir().unwrap();
@@ -1277,6 +1299,35 @@ mod hosted_multitenant {
             request(&conn, fetch(&auth_a, 1)).await.body,
             Some(coord_response::Body::NotNewer(_))
         ));
+
+        // The recorded limit: a WARMING (empty) slot answers, so its existence
+        // is distinguishable to anyone holding its root key. A fresh
+        // connection, because the one above is now bound to slot A.
+        let root_c = MeshRoot::generate();
+        let auth_c = root_c.root_public_sec1();
+        agora.registry.get_or_create(&auth_c, now_unix());
+        let (_tw, warm_conn) = dial(0xa2, set_from(&snap_a, &auth_a), &agora).await;
+        assert!(
+            matches!(
+                request(&warm_conn, fetch(&auth_c, 0)).await.body,
+                Some(coord_response::Body::NotNewer(_))
+            ),
+            "a warming slot serves any voucher-holder — that IS the warming \
+             relaxation, and its cost is that the slot's existence shows"
+        );
+        assert_eq!(
+            refused_reason(
+                request(
+                    &warm_conn,
+                    fetch(&MeshRoot::generate().root_public_sec1(), 0)
+                )
+                .await
+                .body
+            ),
+            unknown,
+            "while an unknown authority is still withheld — the leak is the \
+             difference between these two answers, bounded by the window"
+        );
 
         agora.stop().await;
     }
