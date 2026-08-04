@@ -146,7 +146,7 @@ pub async fn serve_hosted(
 /// Bridges the [`SlotRegistry`] to the shared coord router: resolve a fetch
 /// authority claim to its slot (NEVER creating one — creation is the
 /// voucher-verified relay path's), exposing the slot's serving state, its
-/// install sink, and a member-or-warming session admission recheck.
+/// install sink, and the session admission predicate.
 struct RegistryResolver {
     registry: Arc<SlotRegistry>,
 }
@@ -155,13 +155,18 @@ impl CoordSlotResolver for RegistryResolver {
     fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot> {
         let slot = self.registry.resolve_by_authority(authority_claim)?;
         let warming_secs = self.registry.warming_secs();
+        let slack_secs = self.registry.sweep_slack_secs();
         let admits_slot = slot.clone();
         Some(ResolvedSlot {
             state: slot.coord_state(),
             sink: slot.clone(), // MeshSlot: CoordInstallSink
+            // The SAME predicate `any_admits` and the sweep read — including
+            // the entitlement horizon, which this closure used to omit
+            // entirely. The clock is read per call, never captured, so the
+            // Phase-2 recheck is a fresh evaluation rather than a replay of
+            // the bind-time answer.
             admits: Arc::new(move |peer: &[u8; 32]| {
-                admits_slot.is_member(peer)
-                    || admits_slot.is_warming(crate::boot::now_unix(), warming_secs)
+                admits_slot.admits_session(peer, crate::boot::now_unix(), warming_secs, slack_secs)
             }),
         })
     }

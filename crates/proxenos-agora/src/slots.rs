@@ -185,6 +185,45 @@ impl MeshSlot {
             && now < self.created_at.saturating_add(warming_secs)
     }
 
+    /// Whether this slot's entitlement horizon has lapsed past `slack` — the
+    /// ONE spelling, shared by [`SlotRegistry::sweep`] and by session
+    /// admission, so the plane that tears a connection down and the plane that
+    /// lets one in cannot disagree about what "paid up" means.
+    ///
+    /// `horizon == 0` is deliberately NOT lapsed: that is a slot no voucher
+    /// has been presented against yet — the boot-seeded operator slot before
+    /// its first member connects. Only a horizon that once advanced can expire.
+    pub fn entitlement_lapsed(&self, now: u64, slack_secs: u64) -> bool {
+        let horizon = self.horizon();
+        horizon > 0 && now > horizon.saturating_add(slack_secs)
+    }
+
+    /// May `peer` hold a session on this slot right now? The singular
+    /// admission predicate, and the same closure the coord router binds with
+    /// and re-checks against:
+    ///
+    /// the slot is still registered, AND its entitlement has not lapsed, AND
+    /// (`peer` is a member OR the slot is warming).
+    ///
+    /// The entitlement conjunct is what `is_member || is_warming` was missing.
+    /// `verify_voucher` runs only on the relay plane, and the sweep's kill list
+    /// comes from `slot.live`, which only relay admission writes — so a coord
+    /// session on a direct or holepunched path was never gated on payment at
+    /// all, and Phase 2's only teardown trigger was an epoch advance, which
+    /// entitlement lapse does not cause. A lapsed mesh could fetch, publish and
+    /// receive notifies indefinitely, for free.
+    pub fn admits_session(
+        &self,
+        peer: &[u8; 32],
+        now: u64,
+        warming_secs: u64,
+        slack_secs: u64,
+    ) -> bool {
+        !self.detached()
+            && !self.entitlement_lapsed(now, slack_secs)
+            && (self.is_member(peer) || self.is_warming(now, warming_secs))
+    }
+
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
     /// root + install-iff-greater), under the max epoch EVER installed for
     /// this root this process lifetime as a REPLAY floor (hardening H3 — a
@@ -361,6 +400,14 @@ impl SlotRegistry {
         self.warming_secs
     }
 
+    /// The configured sweep slack (seconds) — the grace past a slot's
+    /// entitlement horizon. The coord router's admission closure needs it for
+    /// the same reason: it evaluates [`MeshSlot::admits_session`], and both
+    /// planes must read the same lapse bound.
+    pub fn sweep_slack_secs(&self) -> u64 {
+        self.sweep_slack_secs
+    }
+
     /// PURCHASE-GATED registration: get the slot for `root_pub_sec1`, creating
     /// it (empty, warming) if absent. Called ONLY from the voucher-verified
     /// relay path. Idempotent; `slot_created` fires exactly once per key.
@@ -521,14 +568,17 @@ impl SlotRegistry {
     }
 
     /// The coarse transport-admission predicate (the ADR 0028 decision 7
-    /// recast): `id` is a member of some slot, OR some slot is warming. Fail
-    /// closed on a poisoned registry lock.
+    /// recast): SOME slot admits `id` a session — the same
+    /// [`MeshSlot::admits_session`] the coord router binds and re-checks with,
+    /// so the transport gate and the session gate are one rule read at two
+    /// moments rather than two rules that can disagree. Fail closed on a
+    /// poisoned registry lock.
     pub fn any_admits(&self, id: &[u8; 32], now: u64) -> bool {
         let Ok(m) = self.slots.read() else {
             return false;
         };
         m.values()
-            .any(|s| s.is_member(id) || s.is_warming(now, self.warming_secs))
+            .any(|s| s.admits_session(id, now, self.warming_secs, self.sweep_slack_secs))
     }
 
     /// The unified disconnect sweep — sibling of the single-mesh revocation
@@ -590,9 +640,7 @@ impl SlotRegistry {
                 continue;
             }
 
-            let horizon = slot.horizon();
-            let entitlement_expired =
-                horizon > 0 && now > horizon.saturating_add(self.sweep_slack_secs);
+            let entitlement_expired = slot.entitlement_lapsed(now, self.sweep_slack_secs);
             if !entitlement_expired && slot.is_warming(now, self.warming_secs) {
                 continue; // keep the provisional warming admits
             }
@@ -1310,6 +1358,78 @@ mod tests {
         );
         assert!(reg.any_admits(&member, NOW + WARMING));
         assert!(!reg.any_admits(&stranger, NOW + WARMING));
+    }
+
+    #[test]
+    fn a_lapsed_slot_admits_no_session_on_either_plane() {
+        // P12: the session predicate was `is_member || is_warming`, with no
+        // reference to the entitlement horizon. `verify_voucher` runs only on
+        // the relay plane, and the sweep's kill list comes from `slot.live`,
+        // which only relay admission writes — so a coord session on a direct
+        // or holepunched path was never gated on payment, and Phase 2's only
+        // teardown trigger is an epoch advance, which a lapse does not cause.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+
+        // No horizon yet ⇒ NOT lapsed. That is the boot-seeded operator slot
+        // before its first voucher-bearing connect; only a horizon that once
+        // advanced can expire.
+        assert!(!slot.entitlement_lapsed(NOW, SLACK));
+        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
+        assert!(reg.any_admits(&member, NOW));
+
+        slot.ratchet(NOW + 1000);
+        // Strictly `>`, the same boundary the sweep uses.
+        let boundary = NOW + 1000 + SLACK;
+        assert!(!slot.entitlement_lapsed(boundary, SLACK));
+        assert!(slot.admits_session(&member, boundary, WARMING, SLACK));
+
+        let lapsed = boundary + 1;
+        assert!(slot.entitlement_lapsed(lapsed, SLACK));
+        assert!(
+            !slot.admits_session(&member, lapsed, WARMING, SLACK),
+            "membership does not outlive payment"
+        );
+        assert!(
+            !reg.any_admits(&member, lapsed),
+            "and the transport gate reads the same rule"
+        );
+        // Membership itself is untouched — the slot is unpaid, not revoked.
+        assert!(slot.is_member(&member));
+    }
+
+    #[test]
+    fn a_detached_slot_admits_no_session() {
+        // The P18 flag is a conjunct of the same predicate, so a coord session
+        // bound to an orphan loses its admission on the next recheck — the
+        // half of finding P18(b) that does NOT require counting coord sessions
+        // toward `has_live` (which would keep a memberless slot alive past
+        // every prune and unbound H4's recorded residual).
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        slot.ratchet(NOW + 10 * SLACK);
+        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
+
+        // Idle past the horizon + prune slack with no live connections.
+        let later = NOW + 10 * SLACK + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert!(slot.detached());
+        assert!(
+            !slot.admits_session(&member, NOW, WARMING, SLACK),
+            "an orphan admits nobody, paid or not"
+        );
     }
 
     #[test]
