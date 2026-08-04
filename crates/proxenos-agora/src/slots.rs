@@ -22,8 +22,9 @@
 //!   snapshot installs, the membership sweep evicts the squatters
 //!   (`revocation_disconnect`), and if the window lapses still-empty the
 //!   provisional admits are dropped (`warming_expired`). Warming admits are
-//!   per-connection-bounded at [`WARMING_MAX_CONCURRENT`] (hardening H4). A
-//!   boot-seeded slot is pre-filled, so it never warms.
+//!   bounded at [`WARMING_MAX_CONCURRENT`] distinct ENDPOINTS (hardening H4 —
+//!   bounded concurrency, not a defence of the member). A boot-seeded slot is
+//!   pre-filled, so it never warms.
 //! - **the entitlement horizon ratchet**: expiry is per-SLOT, not
 //!   per-connection (a live iroh connection never re-presents its token). Every
 //!   admitted connect ratchets the slot's monotonic horizon to the max voucher
@@ -38,7 +39,7 @@
 //! recorded ZDR cost) while still admitting that epoch itself, which is how a
 //! returning mesh refills its own recreated slot.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -59,14 +60,34 @@ use crate::store::{AgoraState, IngestSource, InstallOutcome};
 /// until its entitlement horizon plus this slack.
 const PRUNE_SLACK_SECS: u64 = 7 * 24 * 3600;
 
-/// Maximum concurrent warming admits per slot (byzantion/10.2 hardening H4).
-/// `/v1/voucher` is unauthenticated and root keys are semi-public, so a
-/// voucher-holder is not the same as a member — and prune→recreate renews the
-/// warming window. The cap bounds what a squatter can occupy: a warming SEAT,
-/// never the window's whole concurrency, leaving a bootstrapping (CGNAT)
-/// member a seat beside one squatter. (The ~`warming_secs` free-transit
-/// residual per prune cycle on a MEMBERLESS slot is recorded in the PRD —
-/// bounded by this cap plus the TTL, deliberately not eliminated.)
+/// Maximum concurrent warming admits per slot, counted as DISTINCT ENDPOINTS
+/// (byzantion/10.2 hardening H4). `/v1/voucher` is unauthenticated and root
+/// keys are semi-public, so a voucher-holder is not the same as a member — and
+/// prune→recreate renews the warming window.
+///
+/// **Bounded concurrency and nothing more** (byzantion/10 audit P2). This is
+/// NOT protection for a bootstrapping member, and the earlier text saying it
+/// left "a bootstrapping (CGNAT) member a seat beside one squatter" claimed a
+/// property no per-slot cap can hold: the voucher is not endpoint-bound and
+/// endpoint keys are free, so any cap K is fillable by K minted keys, and a
+/// warming slot's membership is empty BY CONSTRUCTION — that emptiness is
+/// exactly what admits a voucher-holder — so the relay holds no bit by which it
+/// could prefer a real member. Counting endpoints rather than connections only
+/// raises the price of filling the window from K connections to K keypairs, and
+/// keeps one endpoint's own reconnect from costing it a second seat.
+///
+/// It also deliberately DROPS the per-connection ceiling: an endpoint already
+/// seated is always re-admitted, so `live.len()` on a warming slot is no longer
+/// bounded by this number. Those connections are retired by iroh-relay
+/// replacing a re-registering endpoint and by the server keepalive, never by
+/// this cap — and the membership path (`record_live`) has no cap at all, so
+/// per-endpoint multiplicity is already the steady state for a filled slot.
+///
+/// Two residuals, both recorded in the PRD, both bounded by the window and both
+/// only on a MEMBERLESS slot: an attacker harvests ~`warming_secs` of relay
+/// transit per prune→recreate cycle, and while it holds the window a real
+/// seat's bootstrap is DENIED (`unauthorized: warming window at capacity`)
+/// until those admits lapse.
 pub const WARMING_MAX_CONCURRENT: usize = 2;
 
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
@@ -166,8 +187,9 @@ impl MeshSlot {
         self.detached.load(Ordering::Acquire)
     }
 
-    /// This slot's live relay connection count — the input to the warming
-    /// concurrency cap ([`WARMING_MAX_CONCURRENT`], hardening H4).
+    /// This slot's live relay connection count. NOT the warming cap's input:
+    /// that counts DISTINCT ENDPOINTS over the same map, so an endpoint's
+    /// second connection raises this and not the cap.
     pub fn live_conn_count(&self) -> usize {
         self.live
             .lock()
@@ -514,19 +536,21 @@ impl SlotRegistry {
         true
     }
 
-    /// Record a WARMING admit subject to the concurrency cap, checking and
-    /// inserting under ONE lock (byzantion/10.4a). Returns `false` when the
-    /// slot is at `cap` OR detached, in which case nothing is recorded; the two
-    /// are distinguishable by [`MeshSlot::detached`] and are mutually exclusive
-    /// at the moment of the check, since `prune` only detaches a slot it
-    /// observed with NO live connections.
+    /// Record a WARMING admit subject to the concurrency cap — DISTINCT
+    /// ENDPOINTS, not connections (see [`WARMING_MAX_CONCURRENT`]) — checking
+    /// and inserting under ONE lock (byzantion/10.4a). Returns `false` when
+    /// seating this endpoint would exceed `cap` OR the slot is detached, in
+    /// which case nothing is recorded; the two are distinguishable by
+    /// [`MeshSlot::detached`] and are mutually exclusive at the moment of the
+    /// check, since `prune` only detaches a slot it observed with NO live
+    /// connections.
     ///
     /// The cap was previously a `live_conn_count()` read followed by a
     /// separate `record_live`, with the lock released in between: N concurrent
     /// warming admits could each observe `count < cap` and then all insert,
     /// seating more than the cap. The window is small but the admits it gates
     /// are exactly the ones a squatter drives in parallel — H4's threat model
-    /// is concurrent connections, so a check that only holds under sequential
+    /// is concurrent ADMITS, so a check that only holds under sequential
     /// admission is not a cap at all.
     #[must_use = "a refused seat is either the H4 cap or a pruned slot; both need a decision"]
     pub fn try_record_warming_live(
@@ -538,7 +562,17 @@ impl SlotRegistry {
     ) -> bool {
         {
             let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
-            if slot.detached() || live.len() >= cap {
+            // The predicate is "would seating THIS endpoint exceed `cap`", so an
+            // endpoint already holding a seat is always re-admitted: a reconnect
+            // iroh has not yet unregistered (it deactivates the replaced
+            // connection rather than dropping it) spends the seat it already
+            // owns instead of a second one.
+            let distinct_after = {
+                let mut endpoints: HashSet<&[u8; 32]> = live.values().collect();
+                endpoints.insert(&endpoint);
+                endpoints.len()
+            };
+            if slot.detached() || distinct_after > cap {
                 return false;
             }
             live.insert(cid, endpoint);

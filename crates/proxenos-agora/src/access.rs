@@ -311,12 +311,14 @@ impl MeshAccessControl {
                 return Access::Allow;
             }
             if slot.is_warming(now, ent.warming_secs) {
-                // Warming admits are per-connection-bounded (hardening H4): a
-                // free voucher makes the window reachable by anyone, so the cap
-                // keeps a squatter from monopolizing an empty slot's bootstrap
-                // seats against a real (CGNAT) member. Check-and-seat is ONE
-                // operation (byzantion/10.4a) — the threat is concurrent
-                // connections, so a check that only holds sequentially is no cap.
+                // Warming admits are bounded at WARMING_MAX_CONCURRENT distinct
+                // ENDPOINTS (hardening H4) — bounded concurrency, not a defence
+                // of the member: vouchers are free and so are keypairs, and a
+                // warming slot's membership is empty by construction, so nothing
+                // here can tell a bootstrapping seat from a squatter. Counting
+                // endpoints prices the window in keypairs instead of connections.
+                // Check-and-seat is ONE operation (byzantion/10.4a) — the threat
+                // is concurrent admits, so a sequential-only check is no cap.
                 if !ent
                     .registry
                     .try_record_warming_live(&slot, id, cid, WARMING_MAX_CONCURRENT)
@@ -846,11 +848,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn warming_admits_are_connection_bounded() {
-        // Hardening H4: K concurrent warming admits fill the window; the
-        // (K+1)th is denied typed. Once the squatters lapse (disconnect) a
-        // real bootstrapping member still binds, and after the slot fills it
-        // binds by membership (the cap never applies to members).
+    async fn warming_admits_are_endpoint_bounded() {
+        // Hardening H4 as-built (byzantion/10 audit P2): K DISTINCT endpoints
+        // fill the window and the (K+1)th is denied typed — including a real
+        // bootstrapping seat. That denial is the honest RESIDUAL, not correct
+        // protection: while a slot warms its membership is empty by
+        // construction and vouchers are free, so no per-slot rule can prefer
+        // the member, and counting endpoints instead of connections only prices
+        // the window in keypairs. What the count does buy is below — ONE
+        // endpoint takes ONE seat however many connections it holds.
+        //
+        // Once the squatters lapse (disconnect) a real bootstrapping member
+        // still binds, and after the slot fills it binds by membership (the cap
+        // never applies to members).
         let iss = issuer();
         let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
         let idv = test_ids(WARMING_MAX_CONCURRENT + 1);
@@ -867,6 +877,25 @@ mod tests {
             squatter_reqs.push((*squatter, req.connection_id()));
         }
         // The (K+1)th warming admit — the bootstrapping member — is denied.
+        assert_eq!(
+            deny_reason(
+                gate.on_connect(&request_with_token(member, Some(&token)))
+                    .await
+            ),
+            "unauthorized: warming window at capacity"
+        );
+
+        // A seated endpoint's SECOND connection rides the seat it already
+        // holds: iroh-relay deactivates a replaced connection rather than
+        // unregistering it, so a NAT rebind arrives while the old cid is still
+        // live — and a connection-counted cap spent the whole window on one
+        // honest reconnect.
+        let rebinder = idv[0];
+        let rebind = request_with_token(rebinder, Some(&token));
+        let rebind_cid = rebind.connection_id();
+        assert!(matches!(gate.on_connect(&rebind).await, Access::Allow));
+        squatter_reqs.push((rebinder, rebind_cid));
+        // …and it opened a seat for nobody else.
         assert_eq!(
             deny_reason(
                 gate.on_connect(&request_with_token(member, Some(&token)))
