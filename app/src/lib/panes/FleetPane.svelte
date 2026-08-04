@@ -1415,9 +1415,27 @@
   }
 
   /* Reserved slot (no-CLS): the subscribe banner appears and disappears with
-     the entitlement gate, so the table below must not move when it does. */
+     the entitlement gate, so the table below must not move when it does.
+     40px covered ONE line, and the banner has never been one line
+     (byzantion/10 audit P26).
+
+     Measured in a WKWebView at the configured 1100x720 window — the pane
+     content box is 836px, so the banner wraps at 814px — not derived: WebKit
+     lays the 13px/1.45 text out on an 18px line box rather than the 18.85px
+     the computed style reports, so a banner is 18n + 18 px, i.e. 36 / 54 / 72
+     for one, two and three lines. The 206 characters of fixed copy already
+     wrap to two lines whether `Affected:` names one ceremony or one bootstrap
+     URL; a SECOND gated relay is what takes it to three. 76px covers three
+     with slack, and also covers the 74.55px an engine that does not round the
+     line box down would produce — the Linux and Windows webviews have their
+     own font metrics and are not measured here.
+
+     The affected list is unbounded, so no min-height can make the claim
+     exact; three lines is where the realistic cases stop. Bounding the list
+     would make the reservation exact but changes displayed copy inside a
+     ratified banner, so the residual is recorded rather than papered over. */
   .subscribe-slot {
-    min-height: 40px;
+    min-height: 76px;
     max-width: 860px;
     margin: 0 0 6px;
   }
