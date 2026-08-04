@@ -546,6 +546,35 @@ harvest ~`warming_secs` of relay transit per prune→recreate cycle on a
 MEMBERLESS slot under a victim's root (bounded, not theft of a paying mesh's
 service); optionally rate-limit `/v1/voucher` per source at 10.3.
 
+> **AS-BUILT (byzantion/10 audit P2).** The cap shipped; the property claimed
+> for it does not follow from it. `WARMING_MAX_CONCURRENT` is a
+> bounded-concurrency ceiling and nothing more. It cannot "monopolize the
+> window against a bootstrapping (CGNAT) member" in the member's favour,
+> because during warming membership is EMPTY by construction — that emptiness
+> is exactly what admits any voucher-holder in the first place — so the relay
+> holds no bit by which it could prefer a real member over a prober. And any
+> cap K is simply filled by K minted keys: the voucher is not endpoint-bound
+> and iroh keypairs are free. The as-built cap counts DISTINCT ENDPOINTS
+> rather than connections, which raises a squatter's cost from K connections
+> to K keypairs and keeps an honest member's own NAT rebind off its own second
+> seat — cheap defence in depth, explicitly NOT protection for the member. It
+> drops the per-CONNECTION ceiling in exchange: one endpoint may hold several
+> live warming connections.
+>
+> **A SECOND residual is recorded beside the free-transit one: denial of
+> bootstrap.** A squatter holding both warming seats under a victim's root
+> denies the victim's real seat the only path by which an empty slot can be
+> filled (`unauthorized: warming window at capacity`), and re-takes them on
+> its own reconnect timing when the window lapses. It is bounded by the
+> window, bounded to a MEMBERLESS slot (a paying mesh whose slot is filled no
+> longer warms), and it costs possession of `root_pub_sec1` — the same actor
+> bar `future/0046` §11 Q3 already accepts, though for a different property
+> class (that one accepts a disclosure, this one a bounded denial). The
+> honest-actor version of the same contention self-heals well inside the
+> window, via iroh-relay's server keepalive retiring the NAT-replaced
+> connection. Not eliminated: eliminating it needs a member signal that
+> warming, by definition, does not have.
+
 **H5 — Bind uniqueness + proof-of-possession (10.3/10.4).** One Apple
 transaction must bind at most one mesh, and only the mesh's own root may bind
 it. (a) 10.3 birth migration: `UNIQUE(rail, rail_subscription_id)` (nullable
@@ -606,7 +635,10 @@ is the one confirmed 10.5 display-hardening item, not a broader UI overhaul.)
 >   subscribe copy. This is the only class that may suggest subscribing.
 > - **`unauthorized:` ⇒ `gated = false`**, and it is NOT a billing problem:
 >   `endpoint not in mesh membership` means a stale or unpublished snapshot,
->   `warming window at capacity` means a transient bootstrap contention. These
+>   `warming window at capacity` means the empty slot's bootstrap seats are
+>   full — usually transient contention, possibly a squatter (H4 as-built,
+>   byzantion/10 audit P2: an attacker chooses its own reconnect timing, so
+>   "transient" is an honest-actor reading, not a guarantee). These
 >   surface in the **relay row's status cell** (the classified label, raw text
 >   in `title=`), never in the subscribe banner — telling an operator whose
 >   real problem is a stale snapshot to go buy a subscription is a wrong
@@ -1252,7 +1284,10 @@ the close commit green on all lanes.
 - **Warming is a bounded paid-voucher-shaped hole:** a stranger replaying
   a valid voucher can squat an EMPTY slot for ≤ warming_secs around
   relay restarts. Bounded by sweep-on-fill + purchase-gated vouchers;
-  recorded in ADR 0028.
+  recorded in ADR 0028 — and, at the cap, it DENIES the mesh's own seat
+  the warming path (`unauthorized: warming window at capacity`); bounded
+  to a MEMBERLESS slot and to the window, not eliminated (H4 as-built,
+  byzantion/10 audit P2).
 - **Wall-clock admission at the relay:** expiry checks make relay NTP
   hygiene admission-affecting; the forward-skew allowance absorbs the
   rest.
@@ -1322,7 +1357,10 @@ the close commit green on all lanes.
   mesh-status invariant (the four-field effective tail AND the separate
   `bootstrap` list at field 7 — proto3 tail-only, advisory; effective
   rows stay signed-derived by construction, bootstrap rows are the
-  epoch-0 config posture).
+  epoch-0 config posture). APPLIED at byzantion/10 audit P27, which also
+  records what the append costs: `gate_reason` is relay-authored, so the
+  reply is no longer purely seat-observed, and H8's two-layer bound is
+  named there rather than left implied.
 - **Close (10.6b):** CLAUDE.md status snapshot + phase table;
   `versioning.md` PLANNED marker dropped; byzantion README phase-10
   CLOSED; the data-inventory contract's final as-built pass.

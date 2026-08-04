@@ -995,7 +995,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   for root R AND membership in R's verified snapshot, NO exempt path/no universal
   key (the boot-seeded operator slot stays voucher-gated; the ONE structural
   self: the relay admits its OWN colocated coordinator endpoint, H2) — with a
-  per-slot warming window (capped at 2 concurrent connections, H4) + `AtomicU64`
+  per-slot warming window (capped at 2 concurrent ENDPOINTS, H4 — bounded
+  concurrency only, never a defence of the member; two residuals) + `AtomicU64`
   horizon ratchet + a prune-surviving per-root epoch floor (H3 — restart resets
   it, recorded) + no slot-existence oracle to non-members (H1); a BYO relay is
   private by construction (membership gates USE, existence stays discoverable);
@@ -1006,9 +1007,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   attribution under `Production` + the durable SE root, refusal arms live; the
   host listener gained nothing) — full text in invariants.md.
 - The mesh-status read (byzantion/6.1, ADR 0021): `query_mesh_status`, IPC tag
-  98, `PoolManage`-gated — the seat's OWN state, RAM-only advisory, carries
-  NOTHING about served coordinator traffic and no fetcher-identifying field
-  (recorded-live at 6.5, `results/M6.5.jsonl`) — full text in invariants.md.
+  98, `PoolManage`-gated — the seat's own state plus, since byzantion/10.5a,
+  ONE relay-authored field (`gate_reason` — UNTRUSTED display text, length-
+  bounded at the seat AND again at the pane, classified into project-authored
+  copy; only the UI and the seat's rate-limited voucher refetch read it — the
+  phase-10 PRD's H8, not ADR 0015's). RAM-only advisory, carries NOTHING about
+  served coordinator traffic and no fetcher-identifying field (recorded-live at
+  6.5, `results/M6.5.jsonl`) — full text in invariants.md.
 - The app carries a SECOND v3 ceremony composer (byzantion/6.4, ceiling-only
   over unchanged membership; fixture-pinned parity with the spike reference;
   the phone's diff + replay ledger remain the gate — the app never signs and

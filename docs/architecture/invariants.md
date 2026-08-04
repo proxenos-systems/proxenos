@@ -2721,14 +2721,34 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   already have. Design record and the structural closure that would remove the
   residual:
   [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md).
-  **(H4 — warming is per-connection-bounded.)** A voucher-holder is not a
-  member (`/v1/voucher` is unauthenticated, root keys are semi-public), so
-  warming admits are capped at `WARMING_MAX_CONCURRENT = 2` live connections
-  per slot (`unauthorized: warming window at capacity`, a `deny` event — the
+  **(H4 — warming is bounded-concurrency, and that is ALL it is.)** A
+  voucher-holder is not a member (`/v1/voucher` is unauthenticated, root keys
+  are semi-public), so warming admits are capped at
+  `WARMING_MAX_CONCURRENT = 2` per slot, counted as DISTINCT ENDPOINTS
+  (`unauthorized: warming window at capacity`, a `deny` event — the
   `unauthorized:` family; the parsing-stable grammar gains no new prefix). The
-  cap never applies to members. The recorded residual stands: ~`warming_secs`
-  of relay transit per prune→recreate cycle on a MEMBERLESS slot — bounded,
-  deliberately not eliminated.
+  cap never applies to members. **AS-BUILT residual (byzantion/10 audit P2),
+  normative: the cap protects no one in particular.** It bounds concurrency and
+  nothing else — during warming membership is EMPTY by construction, which is
+  exactly what admits any voucher-holder, so the relay holds no bit by which it
+  could prefer a bootstrapping member over a squatter, and any cap K is filled
+  by K free endpoint keys. Counting endpoints rather than connections raises a
+  squatter's cost from K connections to K keypairs and keeps an honest member's
+  own NAT rebind off its second seat; it is defence in depth, never a guarantee
+  for the member. It also deliberately drops the per-CONNECTION ceiling — one
+  endpoint may hold several live warming connections, retired by iroh-relay
+  replacing a re-registering endpoint and by the server keepalive, never by
+  this cap (the membership path `record_live` has no cap at all, so per-endpoint
+  multiplicity is already the steady state for a filled slot). TWO residuals
+  stand, both bounded by the window and both only on a MEMBERLESS slot:
+  ~`warming_secs` of free relay transit per prune→recreate cycle, and DENIAL OF
+  BOOTSTRAP — a squatter at the cap keeps the victim's real seat out of the only
+  path by which an empty slot can be filled, and re-takes the seats on its own
+  reconnect timing when the window lapses. Both cost possession of
+  `root_pub_sec1`, the same actor bar as `future/0046` §11 Q3 (a different
+  property class — that one accepts a disclosure, this one a bounded denial);
+  neither is eliminated, because eliminating them needs a member signal warming
+  does not have.
 - **A BYO self-hosted relay is private by construction — privacy is the
   membership gate, not the voucher (byzantion/10.2, as-built).** There is no
   allow-all path: `MeshAccessControl` admits only endpoints in the phone-signed
@@ -2752,6 +2772,43 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   roster, no fetch counts (the ADR 0020 ZDR posture; the org-era
   durable-evidence trigger recorded there governs any revisit). A
   mesh-off daemon answers `enabled = false`, never an error.
+  **byzantion/10.5a appends per-relay display health**: a four-field tail
+  (`gated`/`gate_reason`/`tier`/`tier_expiry`) on every effective row, plus a
+  separate `bootstrap` list (field 7) for the epoch-0 config relays the
+  ceiling cannot yet describe. Both are proto3 tail-only, so a pre-10.5a
+  writer decodes as "no health known" — never as gated. The two lists stay
+  distinct messages rather than one flagged message so `effective` keeps its
+  signed-provenance invariant by construction: every effective row derives
+  from a ceremony artifact, every bootstrap row from operator config.
+  **With that append the reply is no longer purely seat-observed.**
+  `gate_reason` is the RELAY's own refusal text — the second remote-authored
+  string on tag 98, structurally identical to `gone_reason`'s peer-authored
+  close text and handled the same way. The phase-10 PRD's hardening **H8**
+  governs it (NOT ADR 0015's H8, which is presence/keepalive and is what the
+  `proxenos-mesh` crate's own H8 references mean). It is UNTRUSTED display
+  data, bounded where it ENTERS the seat rather than only where it is drawn:
+  every `classify_deny` arm truncates at `GATE_REASON_MAX = 512` bytes on a
+  char boundary (pinned by
+  `a_relay_authored_reason_is_bounded_at_the_seat`), and the app truncates
+  again far harder (`GATE_DETAIL_MAX = 200` bytes, with an ellipsis) and
+  classifies the deny into a closed enum with project-authored copy, so the
+  raw string reaches the pane as `title=` detail and never as the headline.
+  **Only the UI and the seat's own refetch branch on it**, and that is stated
+  rather than denied: `gated` is the seat's classification of the relay's OWN
+  prefix, so a ceiling relay does choose its deny class — an `entitlement:`
+  refusal both raises the pane's subscribe banner and fires the seat's forced
+  voucher refetch (rate-limited to one per relay per 10 min). That residual is
+  inherent and accepted — a relay in the ceiling is already phone-authorized,
+  the banner leads only to project-authored copy and OS-mediated StoreKit, and
+  no admission, routing, or authorization input reads the string. What IS
+  structurally denied is the app re-deriving the class from the text: it
+  trusts only the wire `gated` bit. The honest limit: the seat's bound is
+  LENGTH only — no charset or control-character filter — and what stops markup
+  is the pinned CSP plus the framework's auto-escaping, leaving text-level
+  social engineering as the accepted residual. The `tier`/`tier_expiry` half is
+  still the seat's OWN state — its cached voucher, decoded WITHOUT verification
+  because the seat pins no issuer key, reported only while unexpired
+  (byzantion/10 audit P21), display only, never admission.
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
