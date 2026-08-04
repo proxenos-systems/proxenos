@@ -272,19 +272,35 @@ impl VoucherError {
 /// The 8-byte issuer selector for a SEC1 public key: `SHA-256(pub_sec1)[..8]`.
 /// A non-authoritative hint into the pinned set — the full pinned key does the
 /// signature verifying.
-fn issuer_key_id_of(pub_sec1: &[u8]) -> [u8; 8] {
+///
+/// Public so an operator-facing loader (agora's `issuer_pubs` pinning) can log
+/// which pin it holds: the id is exactly what a voucher's `issuer_key_id` is
+/// matched against, so it is the one value that makes a `unknown_issuer` denial
+/// diagnosable from a startup line. Feed it the SAME bytes the pin artifact
+/// carries — see [`valid_pub_sec1`] for why the form matters.
+pub fn issuer_key_id_of(pub_sec1: &[u8]) -> [u8; 8] {
     let digest = Sha256::digest(pub_sec1);
     let mut id = [0u8; 8];
     id.copy_from_slice(&digest[..8]);
     id
 }
 
-/// A voucher's `root_pub_sec1` must be the FULL 65-byte uncompressed SEC1 form
-/// AND a valid point. Both gates, always: [`VerifyingKey::from_sec1_bytes`] also
-/// accepts a 33-byte compressed key, which would hash to a different
-/// `root_pub_hash` — a 10.2 slot key that never matches the mesh's membership
-/// root (a silent isolation bug). The length is the load-bearing half.
-fn valid_root_pub_sec1(bytes: &[u8]) -> bool {
+/// A P-256 public key in a voucher — root or issuer — must be the FULL 65-byte
+/// uncompressed SEC1 form AND a valid point. Both gates, always:
+/// [`VerifyingKey::from_sec1_bytes`] also accepts a 33-byte compressed key, and
+/// every identity this crate derives from these bytes is a hash OF them, so the
+/// compressed form of the same key is a different identity:
+///
+/// - a compressed `root_pub_sec1` hashes to a different [`root_pub_hash`] — a
+///   10.2 slot key that never matches the mesh's membership root (a silent
+///   isolation bug);
+/// - a compressed ISSUER key hashes to a different [`issuer_key_id_of`], so a
+///   correctly-signed voucher carries a selector that can never match the pin
+///   the relay holds — every seat denied `unknown_issuer` with nothing visibly
+///   wrong at either end.
+///
+/// The length is the load-bearing half.
+pub fn valid_pub_sec1(bytes: &[u8]) -> bool {
     bytes.len() == 65 && VerifyingKey::from_sec1_bytes(bytes).is_ok()
 }
 
@@ -324,7 +340,7 @@ pub fn mint_voucher(
     if payload.tier != VOUCHER_TIER_PAID {
         return Err(VoucherError::UnknownTier);
     }
-    if !valid_root_pub_sec1(&payload.root_pub_sec1) {
+    if !valid_pub_sec1(&payload.root_pub_sec1) {
         return Err(VoucherError::BadRootKey);
     }
     check_voucher_shape(&payload)?;
@@ -348,9 +364,12 @@ pub fn mint_voucher(
 /// external signer's own public key — the self-attestation contract: the
 /// external signature MUST be by the key whose SEC1 bytes these are, or the
 /// voucher will not verify) and runs the same validation as [`mint_voucher`];
-/// fails fast ([`VoucherError::BadIssuerKey`]) on an issuer key that does not
-/// parse. Returns `VOUCHER_DOMAIN_LABEL || payload_bytes` — the exact message to
-/// sign (P-256/ECDSA, 64-byte `r||s`); reattach with [`assemble_voucher`].
+/// fails fast ([`VoucherError::BadIssuerKey`]) on an issuer key that is not a
+/// full 65-byte SEC1 point ([`valid_pub_sec1`] — the same gate the root key
+/// gets, because [`mint_voucher`] always stamps the id from the 65-byte form
+/// and a compressed key would stamp one no pin can match). Returns
+/// `VOUCHER_DOMAIN_LABEL || payload_bytes` — the exact message to sign
+/// (P-256/ECDSA, 64-byte `r||s`); reattach with [`assemble_voucher`].
 ///
 /// Note: over the same payload + issuer, this and [`mint_voucher`] produce
 /// **byte-identical** signing bytes (unlike the cert seam, which differs by the
@@ -359,7 +378,7 @@ pub fn voucher_signing_bytes(
     mut payload: RelayVoucherPayload,
     issuer_pub_sec1: &[u8],
 ) -> Result<Vec<u8>, VoucherError> {
-    if VerifyingKey::from_sec1_bytes(issuer_pub_sec1).is_err() {
+    if !valid_pub_sec1(issuer_pub_sec1) {
         return Err(VoucherError::BadIssuerKey);
     }
     payload.format_version = VOUCHER_FORMAT_VERSION;
@@ -367,7 +386,7 @@ pub fn voucher_signing_bytes(
     if payload.tier != VOUCHER_TIER_PAID {
         return Err(VoucherError::UnknownTier);
     }
-    if !valid_root_pub_sec1(&payload.root_pub_sec1) {
+    if !valid_pub_sec1(&payload.root_pub_sec1) {
         return Err(VoucherError::BadRootKey);
     }
     check_voucher_shape(&payload)?;
@@ -509,7 +528,7 @@ pub fn verify_voucher(
     }
 
     // 3–6. the semantic guards, on the now-authenticated payload.
-    if !valid_root_pub_sec1(&payload.root_pub_sec1) {
+    if !valid_pub_sec1(&payload.root_pub_sec1) {
         return Err(VoucherError::BadRootKey);
     }
     if payload.tier != VOUCHER_TIER_PAID {
@@ -976,6 +995,31 @@ mod tests {
         // A bad issuer key fails fast (distinct from a bad root key).
         assert_eq!(
             voucher_signing_bytes(valid_payload(), b"not-a-sec1-key").unwrap_err(),
+            VoucherError::BadIssuerKey
+        );
+        // And a COMPRESSED issuer key too, which is the sharp one: it parses.
+        // `mint_voucher` always stamps `issuer_key_id` from the 65-byte form,
+        // and the pin artifact this repo writes is 65 bytes, so a KMS handing
+        // back compressed SEC1 (several do) would produce a correctly-signed
+        // voucher stamped with a selector no relay pin can ever match — every
+        // seat denied `unknown_issuer`, nothing visibly wrong at either end.
+        // The gate is length, exactly as it is for the root key.
+        let compressed = signer
+            .verifying_key()
+            .to_encoded_point(true)
+            .as_bytes()
+            .to_vec();
+        assert!(
+            VerifyingKey::from_sec1_bytes(&compressed).is_ok() && compressed.len() == 33,
+            "the compressed key must PARSE — the guard is length, not parseability"
+        );
+        assert_ne!(
+            issuer_key_id_of(&compressed),
+            issuer_key_id_of(&issuer_pub),
+            "…and it selects differently, which is the whole harm"
+        );
+        assert_eq!(
+            voucher_signing_bytes(valid_payload(), &compressed).unwrap_err(),
             VoucherError::BadIssuerKey
         );
         // assemble validates the label: cert-labeled or bare bytes refuse.
