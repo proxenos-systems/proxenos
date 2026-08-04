@@ -5569,6 +5569,44 @@ mod tests {
         assert!(h.gate_reason.is_empty());
     }
 
+    /// The phase-10 PRD's hardening H8, the SEAT half: `gate_reason` is
+    /// relay-authored, so the bound belongs where the string enters the seat's
+    /// RAM state, not only where the app draws it again. Every `classify_deny`
+    /// arm must apply it — the transient arm is the one that is easy to lose,
+    /// because it is the only arm that never passes through `extract_reason`.
+    ///
+    /// A regression pin, not a fix: it is green on the tree as it stands, and
+    /// before this test `GATE_REASON_MAX` had no coverage at all — deleting the
+    /// `truncate` call left the whole workspace green.
+    #[test]
+    fn a_relay_authored_reason_is_bounded_at_the_seat() {
+        // Multi-byte on purpose: a byte-index slice would panic, not truncate.
+        let long = "é".repeat(4000);
+        let wrapped = |g: &str| {
+            format!("connection failed (The relay denied our authentication ({g}{long}))")
+        };
+
+        for rendered in [
+            wrapped("entitlement: "),
+            wrapped("unauthorized: "),
+            long.clone(),
+        ] {
+            let (_, reason) = classify_deny(&rendered);
+            assert!(
+                reason.len() <= GATE_REASON_MAX,
+                "an unbounded relay string reached the seat's RAM state"
+            );
+            assert!(!reason.is_empty(), "the bound must truncate, not erase");
+        }
+
+        // Under the bound the text survives whole — the cap must never eat a
+        // real reason from the frozen grammar.
+        let (_, reason) = classify_deny(
+            "connection failed (The relay denied our authentication (entitlement: voucher expired))",
+        );
+        assert_eq!(reason, "entitlement: voucher expired");
+    }
+
     /// byzantion/10 audit P21: the tier half of the fold reports the cached
     /// voucher's claim, so it must also report its VALIDITY. An expired cache
     /// otherwise draws a green `subscribed` badge whose tooltip names a date in
