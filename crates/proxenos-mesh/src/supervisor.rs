@@ -1374,11 +1374,19 @@ impl SupervisorCore {
     /// The trigger is deliberately narrow — ALL of:
     /// - the stored credential differs from the one the endpoint was bound
     ///   with (a rebind would actually change what is presented);
-    /// - some managed relay is currently GATED (`entitlement:`-class deny) —
-    ///   the relay is refusing us and only a re-presented credential can fix
-    ///   it. A healthy daily refresh never rebinds: the relays are connected,
-    ///   nothing is asking for the new token, and dropping every live
-    ///   connection for it would be pure damage;
+    /// - some managed relay IN THE LIVE RELAY MAP is currently GATED
+    ///   (`entitlement:`-class deny) — the relay is refusing us and only a
+    ///   re-presented credential can fix it. A healthy daily refresh never
+    ///   rebinds: the relays are connected, nothing is asking for the new
+    ///   token, and dropping every live connection for it would be pure
+    ///   damage. The scan is over `relay_map_belief`, never over
+    ///   `relay_health` (byzantion/10 audit P20): the health map is
+    ///   insert-only history, so a relay de-authorized or de-selected while
+    ///   gated leaves its `gated` row standing for the process lifetime and
+    ///   would arm this trigger on every daily rotation, on a seat where
+    ///   nothing is refusing anything. The two key spaces do join — the
+    ///   `mesh_status` bootstrap block already looks health up by belief URL,
+    ///   asserted live by the agora twin's `bootstrap_gate_reaches_the_wire_live`;
     /// - the [`REBIND_MIN_INTERVAL_SECS`] limiter allows it.
     ///
     /// Both entries to this state call here: a fresh credential landing while
@@ -1392,11 +1400,9 @@ impl SupervisorCore {
         if self.relay_auth == self.relay_auth_bound {
             return;
         }
-        if !self
-            .relay_health
-            .iter()
-            .any(|(url, health)| health.gated && self.is_managed_relay(url))
-        {
+        if !self.relay_map_belief.iter().any(|url| {
+            self.is_managed_relay(url) && self.relay_health.get(url).is_some_and(|h| h.gated)
+        }) {
             return;
         }
         if now.saturating_sub(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
@@ -1545,6 +1551,18 @@ impl SupervisorCore {
             );
         }
         self.relay_map_belief = new;
+        // A relay leaving the live map takes its RAM-only health and its
+        // forced-refresh stamp with it (byzantion/10 audit P20). Hygiene
+        // rather than the fix — the rebind trigger no longer reads
+        // `relay_health` as posture — but it keeps both insert-only maps
+        // bounded by the relays this seat is actually homed on across a
+        // long-lived process. Deliberately below the three early returns
+        // above: on each of those the belief did not move either, and
+        // pruning at epoch 0 would blank the bootstrap rows the subscribe
+        // banner is drawn from.
+        let belief = &self.relay_map_belief;
+        self.relay_health.retain(|url, _| belief.contains(url));
+        self.forced_refresh_at.retain(|url, _| belief.contains(url));
         #[cfg(test)]
         self.tap(TapEvent::RelayReconciled {
             added: added.iter().map(ToString::to_string).collect(),
@@ -5301,6 +5319,143 @@ mod tests {
             }
             other => panic!("expected the fold-path Rebind, got {other:?}"),
         }
+    }
+
+    /// byzantion/10 audit P20: `relay_health` is insert-only history, so a
+    /// `gated` row outlives the relay it describes. Scanning it as POSTURE
+    /// meant that narrowing `relay_selection` or de-authorizing a region while
+    /// that relay was gated left the trigger armed for the process lifetime —
+    /// and every daily voucher rotation then dropped every live QUIC
+    /// connection (presence, a2a, in-flight mesh inference) on a seat where
+    /// nothing was refusing anything.
+    ///
+    /// Two arms, and the second is why the predicate is the fix rather than
+    /// the prune: `RelayOp::Remove` drains on a separate task, so the same
+    /// tick's `home_relay_status()` can re-insert a departing relay's row
+    /// straight after the prune deleted it.
+    #[tokio::test]
+    async fn a_de_authorized_relays_stale_gate_no_longer_arms_the_rebind_trigger() {
+        let root = MeshRoot::generate();
+        let a: RelayUrl = "https://fsn1.relay.proxenos.test".parse().unwrap();
+        let b: RelayUrl = "https://hel1.relay.proxenos.test".parse().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![a.to_string(), b.to_string()];
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        // H7's channel must exist, or `force_entitlement_refresh` returns
+        // before it ever stamps `forced_refresh_at` and the prune's second
+        // line would be asserted against a map that is empty either way.
+        let (forced_tx, mut forced_rx) = mpsc::channel(1);
+        cfg.entitlement_refresh = Some(forced_tx);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+        assert!(sup.core.relay_transport_bound);
+        assert_eq!(sup.core.relay_map_belief, vec![a.clone(), b.clone()]);
+
+        let wrapped = |reason: &str| {
+            Some(format!(
+                "connection failed (The relay denied our authentication ({reason}))"
+            ))
+        };
+        let id_self = sup.core.local_id;
+
+        // Epoch 1 authorizes both — the belief already matches, so nothing
+        // is enqueued.
+        let snap1 = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &[(id_self, "dev-self")],
+            &[("fsn1", a.as_str()), ("hel1", b.as_str())],
+        );
+        assert!(matches!(
+            sup.core.try_install(&snap1, SnapshotSource::File),
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+        assert!(sup.relay_ops_rx.try_recv().is_err());
+
+        // A healthy, B gated.
+        sup.core.sample_relay_health(
+            vec![
+                (a.clone(), true, None),
+                (b.clone(), false, wrapped("entitlement: voucher expired")),
+            ],
+            1_000,
+        );
+        assert!(sup.core.relay_health[&b].gated);
+        assert!(sup.core.forced_refresh_at.contains_key(&b));
+        assert!(forced_rx.try_recv().is_ok(), "H7 nudged once");
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "no credential differs yet"
+        );
+
+        // Epoch 2 de-authorizes B.
+        let snap2 =
+            snapshot_bytes_with_relays(&root, 2, &[(id_self, "dev-self")], &[("fsn1", a.as_str())]);
+        assert!(matches!(
+            sup.core.try_install(&snap2, SnapshotSource::File),
+            InstallDisposition::Installed { epoch: 2 }
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(url)) if url == b
+        ));
+        assert!(sup.relay_ops_rx.try_recv().is_err());
+        assert_eq!(sup.core.relay_map_belief, vec![a.clone()]);
+        assert!(!sup.core.relay_health.contains_key(&b), "health pruned");
+        assert!(
+            !sup.core.forced_refresh_at.contains_key(&b),
+            "forced-refresh stamp pruned"
+        );
+
+        // ARM 1 — the daily rotation. Two ops, never a third.
+        sup.core.last_rebind_at = 0;
+        sup.core.set_relay_auth(Some("voucher-1".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(url)) if url == a
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { url, auth_token: Some(t), .. }) if url == a && t == "voucher-1"
+        ));
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "a relay that left the live map must not rebind the endpoint on \
+             every rotation"
+        );
+
+        // ARM 2 — the prune's own race. B is sampled again (iroh has not
+        // finished removing it), re-inserting the row the prune deleted. Only
+        // the belief-scoped predicate covers this; a prune-only fix does not.
+        sup.core.last_rebind_at = 0;
+        sup.core.sample_relay_health(
+            vec![
+                (a.clone(), true, None),
+                (b.clone(), false, wrapped("entitlement: voucher expired")),
+            ],
+            2_000,
+        );
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "a resurrected row for a departed relay is still not posture"
+        );
+        sup.core.set_relay_auth(Some("voucher-2".into()));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Remove(_))
+        ));
+        assert!(matches!(
+            sup.relay_ops_rx.try_recv(),
+            Ok(RelayOp::Insert { .. })
+        ));
+        assert!(sup.relay_ops_rx.try_recv().is_err());
     }
 
     /// The health fold (byzantion/10.5a) over injected relay states — the
