@@ -67,9 +67,28 @@ pub const SUBSCRIBE_NONCE_TTL_SECS: u64 = 120;
 /// generation cannot deny the next one: a burst that fills the current epoch
 /// holds entries that are all dead one TTL later, and counting them would keep
 /// refusing for a whole further TTL — turning a memory bound into an outage on
-/// the one path where money moves. Total residency stays hard at twice this,
-/// a few MB at ~40 bytes an entry.
-const NONCE_MAP_MAX_PER_GENERATION: usize = 32_768;
+/// the one path where money moves. Total residency stays hard at twice this.
+///
+/// The VALUE is [`crate::routes::RATE_MAP_MAX_SOURCES`], not a number picked
+/// for feel: that is the most distinct sources the limiter in front of this
+/// endpoint will track at once, so the ceiling says "one nonce per trackable
+/// source per generation before we start refusing", and the two ceilings read
+/// as one decision. ~7 MB resident at both generations full.
+///
+/// **RECORDED RESIDUAL, and it is the honest part.** A per-SOURCE limiter
+/// cannot bound a GLOBAL resource, so no value here makes the ceiling
+/// unreachable: an attacker holding an IPv6 /64 spends addresses freely, and
+/// filling one generation costs ~550 requests/second for one TTL. Reaching it
+/// answers `/v1/subscribe/nonce` with 503 + `Retry-After` for the rest of that
+/// generation — new purchase binds only; already-issued nonces still spend,
+/// `/v1/voucher` is untouched, and it self-heals at the next rotation. That is
+/// accepted rather than eliminated because the shape it REPLACES was worse in
+/// every direction: the same traffic previously ran an O(n) `retain` on every
+/// call while holding this mutex inside an async handler, starving the tokio
+/// workers `/v1/voucher` shares — an unbounded, non-self-healing denial of the
+/// fleet's transit renewal, not just of new purchases. Per-source nonce
+/// accounting would move the bound, not close it, since it is per-source too.
+const NONCE_MAP_MAX_PER_GENERATION: usize = crate::routes::RATE_MAP_MAX_SOURCES;
 
 /// Server-issued, single-use nonces for [`crate::pop`].
 pub struct NonceStore {
@@ -500,10 +519,11 @@ mod tests {
             "the first caller of the next generation is admitted"
         );
         assert!(store.issue(239).is_some(), "and so is the last");
-        assert!(
-            live_len(&store) <= 2 * NONCE_MAP_MAX_PER_GENERATION,
-            "residency is still bounded"
-        );
+        // The tight bound, not `2 * MAX`: the first generation is full and the
+        // second holds exactly the two issues above. Asserting the loose bound
+        // would pass under the summed ceiling this rejects, and under every
+        // other reachable shape — i.e. it would assert nothing.
+        assert_eq!(live_len(&store), NONCE_MAP_MAX_PER_GENERATION + 2);
     }
 
     /// Reclaim is generational, not a per-call scan. Crossing ONE boundary

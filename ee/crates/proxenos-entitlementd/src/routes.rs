@@ -111,7 +111,7 @@ pub struct RateLimitConfig {
 /// Address aggregation (counting an IPv6 /64 as one source) would divide the
 /// key space by a constant but still not bound it, so it is defense in depth
 /// on top of this ceiling rather than a substitute for it.
-const RATE_MAP_MAX_SOURCES: usize = 65_536;
+pub(crate) const RATE_MAP_MAX_SOURCES: usize = 65_536;
 
 /// Ceiling on the `Retry-After` a refusal advertises. The honest value is the
 /// time to the window boundary, which a long window makes absurd; a client
