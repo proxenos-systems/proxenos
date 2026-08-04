@@ -55,6 +55,23 @@ use crate::subscribe::NonceStore;
 /// recorded accepted tail.
 pub const VOUCHER_VALIDITY_SECS: u64 = 7 * 24 * 3600;
 
+/// The largest `/v1/voucher` body accepted (byzantion/10 audit P11).
+///
+/// The only legitimate body is one 130-hex-char field —
+/// `{"root_pub_sec1":"…"}` is 150 bytes on the wire — so a kilobyte is ample
+/// room for whitespace, pretty-printing and an additive field, and is three
+/// orders of magnitude tighter than axum's 2 MiB default. The bound belongs
+/// here for the same reason it does on the JWS routes: `Json` runs BEFORE the
+/// handler, so without it the rate-limit refusal is only reached after the
+/// body has already been buffered.
+///
+/// Deliberately generous rather than tight-fitted: the seat classifies an
+/// unrecognized status as a TRANSPORT fault and retries hourly forever
+/// (`proxenos-daemon`'s `fetch_once`), so a 413 on a legitimate request would
+/// be a silent retry loop rather than a settled answer. Revisit this if
+/// `VoucherRequest` ever gains a field.
+pub const MAX_VOUCHER_BODY_BYTES: usize = 1024;
+
 /// `POST /v1/voucher` rate-limit shape (H4 tail). `max_per_window == 0`
 /// disables the limiter (tests, trusted dev loops).
 #[derive(Debug, Clone, Copy)]
@@ -271,9 +288,12 @@ impl AppState {
 /// than admitted unlimited (fail closed).
 pub fn router(state: AppState) -> Router {
     let app_store_configured = state.app_store.is_some();
-    let mut router = Router::new()
-        .route("/healthz", get(healthz))
-        .route("/v1/voucher", post(voucher));
+    let mut router = Router::new().route("/healthz", get(healthz)).route(
+        "/v1/voucher",
+        // Per-route, NOT router-wide: a shared layer would silently cap the
+        // JWS routes at a kilobyte and refuse every real Apple delivery.
+        post(voucher).layer(DefaultBodyLimit::max(MAX_VOUCHER_BODY_BYTES)),
+    );
     if app_store_configured {
         // Both JWS-bearing routes carry a hard body cap: the work they do is
         // ECDSA over attacker-supplied bytes, so the bound belongs before the

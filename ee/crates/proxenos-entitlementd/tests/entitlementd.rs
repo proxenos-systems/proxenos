@@ -585,6 +585,32 @@ async fn voucher_rate_limit_reads_the_last_forwarded_for_field_line() {
     );
 }
 
+/// byzantion/10 audit P11: the voucher route inherited axum's 2 MiB default for
+/// a request whose only legitimate body is 150 bytes, and `Json` runs before
+/// the handler — so the rate-limit refusal was only reached after the cost was
+/// paid. The bound belongs before the parse here too.
+///
+/// `NO_LIMIT` on purpose: the limiter must not be the thing that answers.
+#[tokio::test]
+async fn an_oversized_voucher_body_is_refused() {
+    let h = harness(NO_LIMIT).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/voucher")
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(SocketAddr::from(PEER)))
+        .body(Body::from(vec![
+            b'x';
+            proxenos_entitlementd::routes::MAX_VOUCHER_BODY_BYTES
+                + 1
+        ]))
+        .expect("request");
+    assert_eq!(
+        post_request(&h.router, request).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
 // =============================================================================
 // The H6 Apple JWS predicate matrix (byzantion/10.4).
 //
