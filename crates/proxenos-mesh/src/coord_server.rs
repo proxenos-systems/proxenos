@@ -65,6 +65,32 @@ use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 /// fetch is the first frame it sends, one RTT after dial (`coordinator.rs`).
 const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 
+/// How often a BOUND hosted coord session re-evaluates its admission
+/// ([`serve_conn_routed`] Phase 2).
+///
+/// Phase 2's only teardown trigger used to be `epoch_rx.changed()`, and
+/// membership does not change when entitlement lapses — so a lapsed tenant kept
+/// its coord session indefinitely, for free. This tick is what turns a lapse
+/// into a teardown, and it makes the coord plane's entitlement bound
+/// `sweep_slack_secs + PHASE2_ADMISSION_RECHECK` (the relay plane's bound is
+/// `sweep_slack_secs` alone, since the registry sweep can reach a relay
+/// connection directly).
+///
+/// A module const rather than config: a configurable value would cost a field
+/// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
+const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
+
+/// The Phase-2 teardown of a bound session that is no longer admitted —
+/// spelled once for its three triggers (epoch advance, periodic recheck,
+/// pre-dispatch). `CLOSE_REVOKED` and the reason bytes are identical whatever
+/// the cause: a peer learns that it is out, never why, and the operator gets
+/// the distinction from the slot's own event stream. Two kill paths reading
+/// state at two moments is the shape that produced this bug.
+fn close_revoked(conn: &Arc<dyn MeshConn>, peer: &MeshId) {
+    tracing::info!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
+    conn.close(CLOSE_REVOKED, b"revoked");
+}
+
 /// The latest successfully-installed snapshot — the persona's single served
 /// slot AND the coordinator clients' reconciliation source (fetch claims +
 /// the `send-me-yours` answer; every member is a re-feeder — the ZDR
@@ -547,6 +573,20 @@ pub async fn serve_conn_routed(
     // Phase 2 — bound to one slot. The epoch arm mirrors serve_conn (Notify a
     // survivor, CLOSE_REVOKED a departed peer — the warming→filled squatter);
     // accepted requests dispatch against the bound slot.
+    //
+    // Admission is re-evaluated on THREE triggers, all calling the same closure
+    // the bind used: an epoch advance, a periodic tick, and immediately before
+    // every dispatch. The epoch arm alone was not enough — membership does not
+    // change when entitlement lapses, so a lapsed tenant's session kept
+    // fetching, publishing and receiving notifies for free until it or the
+    // process ended. The tick is what turns a lapse into a teardown; the
+    // pre-dispatch check is what keeps a lapsed session from being SERVED in
+    // the window before the next tick.
+    let mut recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + PHASE2_ADMISSION_RECHECK,
+        PHASE2_ADMISSION_RECHECK,
+    );
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             biased;
@@ -554,14 +594,19 @@ pub async fn serve_conn_routed(
                 conn.close(CLOSE_SHUTDOWN, b"shutdown");
                 break;
             }
+            _ = recheck.tick() => {
+                if !(bound.admits)(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
+            }
             res = epoch_rx.changed() => {
                 if res.is_err() {
                     break; // state dropped — shutting down
                 }
                 let epoch = *epoch_rx.borrow_and_update();
                 if !(bound.admits)(&peer) {
-                    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_revoked");
-                    conn.close(CLOSE_REVOKED, b"revoked");
+                    close_revoked(&conn, &peer);
                     break;
                 }
                 if let Ok(mut stream) = conn.open_stream().await {
@@ -584,6 +629,13 @@ pub async fn serve_conn_routed(
                         break;
                     }
                 };
+                // Re-check before serving, not only on the tick: between two
+                // ticks a session can lapse, and this is the request that
+                // would have been served for free.
+                if !(bound.admits)(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
                 match dispatch(&bound.state, bound.sink.as_ref(), peer, request).await {
                     Some(r) => {
                         if write_frame(&mut stream, &r).await.is_err() {

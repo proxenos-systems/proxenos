@@ -1280,4 +1280,72 @@ mod hosted_multitenant {
 
         agora.stop().await;
     }
+
+    /// P12: a coord session is entitlement-gated for its whole life, not only
+    /// at bind. `verify_voucher` runs on the RELAY plane and the registry
+    /// sweep's kill list comes from `slot.live`, which only relay admission
+    /// writes — so a coord session on a direct path was untouched by
+    /// `entitlement_disconnect`, and Phase 2's only teardown trigger was an
+    /// epoch advance, which a lapse does not cause. A lapsed mesh kept
+    /// fetching, publishing and receiving notifies indefinitely, for free.
+    #[tokio::test]
+    async fn a_bound_session_is_torn_down_when_its_entitlement_lapses() {
+        use proxenos_mesh::coord_server::{CoordInstallSink, InstallDisposition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root = MeshRoot::generate();
+        let member = *secret(0xc3).public().as_bytes();
+        let now = now_unix();
+        let auth = root.root_public_sec1();
+        let snap = snapshot_bytes(&root, 1, &[(agora_id, "agora"), (member, "dev-c")], &[]);
+
+        agora.registry.get_or_create(&auth, now);
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(matches!(
+            slot.publish(member, snap.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Bind while entitled. The slot has no horizon yet, which is NOT
+        // lapsed — a slot no voucher has been presented against.
+        let (_t, conn) = dial(0xc3, set_from(&snap, &auth), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 0)).await.body,
+            Some(coord_response::Body::Newer(_))
+        ));
+
+        // Now the entitlement lapses. Ratcheting to a horizon far in the past
+        // is how the test reaches the lapsed state without moving the clock;
+        // the mechanism under test is `entitlement_lapsed`, which the ratchet
+        // makes true (`now > 1 + sweep_slack`).
+        slot.ratchet(1);
+        assert!(!agora.registry.any_admits(&member, now));
+
+        // The session is still open — nothing has swept it, which is exactly
+        // the bug. Its next request tears it down instead of being served.
+        let closed = tokio::time::timeout(PATIENCE, async {
+            let _ = tokio::time::timeout(PATIENCE, async {
+                let mut stream = conn.open_stream().await.ok()?;
+                write_frame(&mut stream, &fetch(&auth, 0)).await.ok()?;
+                read_frame::<_, CoordResponse>(&mut stream).await.ok()
+            })
+            .await;
+            conn.closed().await
+        })
+        .await
+        .expect("the lapsed session must be closed, not served");
+        assert_eq!(
+            closed,
+            CloseCause::Peer {
+                code: u64::from(proxenos_mesh::CLOSE_REVOKED),
+                reason: b"revoked".to_vec(),
+            },
+            "torn down as revoked — a peer learns it is out, never why"
+        );
+
+        agora.stop().await;
+    }
 }
