@@ -116,7 +116,7 @@
   /** Short Status-cell text per deny class. Deliberately terse — the
    * explanatory sentence and the relay's own (untrusted) text live in the
    * tooltip, so a long refusal can never wrap the cell and shift the table. */
-  function gateBadge(cls: RelayGateClass | undefined): string {
+  function gateBadge(cls: RelayGateClass): string {
     if (cls === "entitlement") return "not subscribed";
     if (cls === "unauthorized") return "not admitted";
     if (cls === "transient") return "unreachable";
@@ -698,6 +698,12 @@
       </thead>
       <tbody>
         {#each status.relays.authorized as r (r.name)}
+          <!-- undefined for an authorized relay outside the selection: it has
+               no connection, so it has no health to report. Every health badge
+               below is gated on that PRESENCE, not on a field comparison —
+               `?.x !== v` is true on a miss, which is what drew an empty badge
+               on every unselected row (byzantion/10 audit P25). -->
+          {@const eff = effectiveByName.get(r.name)}
           <tr>
             <td>
               <input
@@ -725,24 +731,23 @@
                    paying mesh. `gate_label` is project-authored copy; the
                    relay's own text is secondary detail in `title=` only —
                    remote-authored, never the headline (hardening H8). -->
-              {#if effectiveByName.get(r.name)?.tier}
+              {#if eff && eff.tier}
                 <span
                   class="badge tier"
-                  title={effectiveByName.get(r.name)?.tier_expiry
-                    ? `subscription voucher valid until ${effectiveByName.get(r.name)?.tier_expiry}`
+                  title={eff.tier_expiry
+                    ? `subscription voucher valid until ${eff.tier_expiry}`
                     : "subscription voucher presented to this relay"}
                 >subscribed</span>
               {/if}
-              {#if effectiveByName.get(r.name)?.gate_class !== "none"}
-                {@const e = effectiveByName.get(r.name)}
+              {#if eff && eff.gate_class !== "none"}
                 <!-- Short, fixed-width-ish badge text so a long refusal can
                      never wrap the Status cell and shift the rows below; the
                      project-authored sentence and the relay's own text ride
                      the tooltip. -->
                 <span
-                  class="badge {e?.gate_class}"
-                  title={[e?.gate_label, e?.gate_detail].filter(Boolean).join(" — ")}
-                >{gateBadge(e?.gate_class)}</span>
+                  class="badge {eff.gate_class}"
+                  title={[eff.gate_label, eff.gate_detail].filter(Boolean).join(" — ")}
+                >{gateBadge(eff.gate_class)}</span>
               {/if}
             </td>
           </tr>
