@@ -75,6 +75,22 @@ pub struct RateLimitConfig {
 /// NEW sources and keeps serving established ones, which is fail-closed and
 /// bounds the map at roughly a few MB.
 ///
+/// **What "keeps serving established ones" is worth at THIS endpoint, stated
+/// rather than implied** (byzantion/10 audit P8): very little. Seats refresh
+/// vouchers DAILY — once per ~24 hourly windows — so an arriving seat is
+/// essentially never already in the map, whatever the rollover timing. Under a
+/// flood it takes the collateral 429 with everyone else. The clause protects a
+/// chatty caller, and at this endpoint the only chatty caller is the flood.
+///
+/// That is a defence-in-depth gap in an optional abuse bound, not an
+/// availability defect, for two reasons worth keeping written down. Reaching
+/// the ceiling at all is volumetric: filling 65,536 fresh sources inside one
+/// 3600 s window needs >18 new-source req/s sustained, and refilling it after
+/// each rollover needs ~1,100/s — ~65k fresh TLS handshakes a minute through
+/// the front proxy, a DDoS whose harm exists with or without this map. And the
+/// entitlement design already absorbs a long outage: 7-day vouchers, daily
+/// refresh, 24 h relay slack, so a seat has days of headroom to land one 200.
+///
 /// Address aggregation (counting an IPv6 /64 as one source) would divide the
 /// key space by a constant but still not bound it, so it is defense in depth
 /// on top of this ceiling rather than a substitute for it.
@@ -481,6 +497,22 @@ mod tests {
         assert!(
             limiter.admit(established, 0),
             "a flood must not evict an established source"
+        );
+
+        // …and the honest limit on that, pinned rather than left implied
+        // (byzantion/10 audit P8). "Established" is a WITHIN-window property,
+        // and this endpoint's real clients refresh daily — a whole generation
+        // of windows apart. Across a rollover the established source is an
+        // ordinary new arrival again, so a flood that fills the fresh window
+        // refuses it exactly like any other. Nothing here changed to make this
+        // pass; it states what [`RATE_MAP_MAX_SOURCES`] now documents.
+        let next_window = 3_600;
+        for i in 0..(RATE_MAP_MAX_SOURCES as u128) {
+            let _ = limiter.admit(IpAddr::V6(Ipv6Addr::from(i + 2)), next_window);
+        }
+        assert!(
+            !limiter.admit(established, next_window),
+            "a daily-refresh client is never established when it arrives"
         );
     }
 
