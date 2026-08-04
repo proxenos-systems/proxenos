@@ -1333,6 +1333,72 @@ the close commit green on all lanes.
   since byzantion/1.1; the voucher gates who PAYS, membership gates who
   gets IN).
 
+## The pre-close audit (2026-07-23 → 2026-08-04) — calibration and the killed list
+
+The per-item diagnosis, fix and evidence live in `git log` (the fix commits name
+their `P<N>` in the subject and are verbose by design); `phase-10-audit-findings.md`
+is the working list and is deleted with this close. Two things do NOT survive in
+the log, because nothing is committed for a finding that was killed and nothing
+is committed for a measurement — so they are distilled here.
+
+**Calibration, so the next audit can size itself against something.**
+
+| Pass | Shape | Raised | Survived |
+|---|---|---|---|
+| Bucket 1 (the phase delta) | 15 finder lenses, one adversarial refuter per finding; 154/154 agents | 121 | **29** (P1–P30, no P16) |
+| Tranche-B self-review | 5 lenses + a skeptic per finding | 7 | **3** (P31, P32, and a real defect in tranche B's OWN fix) |
+| Tranche-C design vetting | 8 scouts + 16 skeptics, BEFORE implementation | — | **3 faulty designs caught** |
+| Tranche-C self-review | 5 lenses + a refuter per finding | 9 | **1 confirmed, 1 plausible** |
+
+The shape of the numbers is the lesson: a ~4:1 refutation rate on the first
+sweep, and the reviews of our own fixes each found something real. **Reviewing
+the fix is worth as much as reviewing the code** — tranche B's review found a
+`select!` arm whose body could never be polled, and tranche C's found that P2's
+fix had removed a connection bound while recording the removal as safe on a
+false claim about iroh-relay. Neither was reachable by reviewing the original
+code.
+
+**Refuted and killed — do not re-raise.** Recorded so a future audit does not
+spend budget rediscovering them:
+
+- **The warming cap is not a code defect.** Five independent refuters agreed: no
+  per-slot *or* per-endpoint cap can reserve a bootstrap seat against an attacker
+  who mints free endpoint keys, and membership is empty during warming so no
+  signal can prefer a real member. The CGNAT case self-heals in ~25 s via
+  iroh-relay keepalive, inside the 120 s window. What survived was the prose
+  overclaim, folded into **P2** — see H4's as-built rider above.
+- **The hosted boot slot key needs no length gate.** `AuthorizedSet::from_snapshot`
+  byte-compares the snapshot's authority claim against the pinned bytes *before*
+  any signature check, so a compressed, newline-suffixed or truncated `root_pub`
+  fails `SnapshotAuthorityMismatch` and the process bails before anything binds.
+  Reproduced empirically. Only the error *message* could be friendlier.
+- **The bootstrap relay table is not a no-CLS violation.** The controls the
+  scenario named live inside the `authorized.length === 0` `{:else}` arm and do
+  not exist during the bootstrap window; `bootstrap` and `authorized` are
+  mutually exclusive at the wire; `relay_map_belief` is frozen while the ceiling
+  is inactive, so no poll-driven flap is possible.
+- **The agora JSONL sink does not breach the ZDR contract.** It is opt-in, and
+  `tracing`-level serving telemetry is sanctioned. The real defect ran the other
+  way and is **P30**.
+- **The rate limiter is not a fleet-wide lockout.** The arithmetic does not
+  support it and the ceiling is a documented deliberate 10.4a choice — **P8**.
+
+**One method lesson, recorded because it cost real rework.** Three fix sketches
+were followed and were wrong (`P9`'s `.last()` fails the clippy gate; `P10`'s
+watermark sweep degenerates under exactly the load it targets; `P11`'s length
+check is a provable no-op). In every case the DIAGNOSIS held and only the
+PRESCRIPTION failed. The errata in the findings doc say so per-item; the durable
+rule is that a design naming a specific API call, number or strategy is a
+hypothesis until executed or measured, and the tranche-C scouts/skeptics caught
+all three before a line was implemented.
+
+One item found during the audit was OUT of phase scope and is recorded
+separately rather than fixed here:
+[`future/0060`](../../future/0060-attenuation-empty-ports-are-read-two-ways.md)
+— `AllowedDestination`'s empty `ports` is read as "the default port" by
+`admits` and as "every port" by the attenuation lattice, which is the unsound
+direction. Foundation scope (`proxenos-capabilities`).
+
 ## Staged annotations (applied at the named close; recast as-built per the standing rule)
 
 - **10.0:** ADR 0028 → Accepted; the ADR 0012 §2 addendum; futures
