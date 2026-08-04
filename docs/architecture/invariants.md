@@ -2735,11 +2735,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   by K free endpoint keys. Counting endpoints rather than connections raises a
   squatter's cost from K connections to K keypairs and keeps an honest member's
   own NAT rebind off its second seat; it is defence in depth, never a guarantee
-  for the member. It also deliberately drops the per-CONNECTION ceiling — one
-  endpoint may hold several live warming connections, retired by iroh-relay
-  replacing a re-registering endpoint and by the server keepalive, never by
-  this cap (the membership path `record_live` has no cap at all, so per-endpoint
-  multiplicity is already the steady state for a filled slot). TWO residuals
+  for the member. Because an already-seated endpoint always clears the endpoint
+  count, a SECOND ceiling carries the connection bound the first one drops:
+  `WARMING_MAX_LIVE_CONNS = WARMING_MAX_CONCURRENT * 2` — each seated endpoint
+  may hold one active connection plus one replaced-but-not-yet-unregistered one,
+  which is exactly the honest NAT rebind the endpoint count exists to admit.
+  Both are needed, and the reason is a dependency fact rather than a
+  preference: `iroh-relay` does not CLOSE the connection it replaces (it parks
+  it on an unbounded `inactive` list and reaps it only cooperatively, via the
+  keepalive or the active connection ending), so nothing below us bounds a peer
+  that keeps its replaced connections open. The membership path `record_live`
+  still has no cap — a filled slot's connections belong to signed members,
+  which is a different threat model. TWO residuals
   stand, both bounded by the window and both only on a MEMBERLESS slot:
   ~`warming_secs` of free relay transit per prune→recreate cycle, and DENIAL OF
   BOOTSTRAP — a squatter at the cap keeps the victim's real seat out of the only

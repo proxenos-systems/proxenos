@@ -76,19 +76,47 @@ const PRUNE_SLACK_SECS: u64 = 7 * 24 * 3600;
 /// raises the price of filling the window from K connections to K keypairs, and
 /// keeps one endpoint's own reconnect from costing it a second seat.
 ///
-/// It also deliberately DROPS the per-connection ceiling: an endpoint already
-/// seated is always re-admitted, so `live.len()` on a warming slot is no longer
-/// bounded by this number. Those connections are retired by iroh-relay
-/// replacing a re-registering endpoint and by the server keepalive, never by
-/// this cap — and the membership path (`record_live`) has no cap at all, so
-/// per-endpoint multiplicity is already the steady state for a filled slot.
-///
 /// Two residuals, both recorded in the PRD, both bounded by the window and both
 /// only on a MEMBERLESS slot: an attacker harvests ~`warming_secs` of relay
 /// transit per prune→recreate cycle, and while it holds the window a real
 /// seat's bootstrap is DENIED (`unauthorized: warming window at capacity`)
 /// until those admits lapse.
 pub const WARMING_MAX_CONCURRENT: usize = 2;
+
+/// Connections one warming slot may hold, across all its seated endpoints.
+///
+/// The distinct-ENDPOINT count above admits an endpoint that already holds a
+/// seat, which is the point — a NAT rebind must not cost its own second seat.
+/// But that alone leaves `live` unbounded, and the mechanism is worth stating
+/// exactly, because the first draft of this comment got it wrong.
+///
+/// `iroh_relay::server::clients::Clients::register` does not CLOSE the
+/// connection it replaces: it pushes the old client onto an unbounded
+/// `inactive` `Vec` and sends it a health frame. Reaping is real but
+/// COOPERATIVE — the server keepalive pings an idle client and drops it on a
+/// pong timeout, so a genuinely dead rebind IS reclaimed, and `unregister`
+/// pops one `inactive` entry when the active connection ends. What none of
+/// that bounds is a peer that keeps its replaced connections open on purpose.
+/// Our seat accounting follows those same hooks, so `live` follows it too.
+///
+/// So the ceiling stays, one layer out: `WARMING_MAX_CONCURRENT` endpoints,
+/// each allowed one active connection plus one replaced-but-not-yet-unregistered
+/// one, which is exactly the honest-actor rebind this admits at all. Nothing is
+/// derived from taste — it is the cap times the two states one endpoint can
+/// legitimately occupy at once. It also bounds the distinct-count scan, which
+/// is O(`live.len()`) under the slot lock on every admit, and would otherwise
+/// have gone quadratic in the same connections it failed to bound.
+///
+/// The time bound was never in question and is not what this adds: `sweep`
+/// disconnects EVERY live cid of a lapsed still-empty slot (iroh's `disconnect`
+/// searches `inactive` as well as `active`), and `prune` keeps any slot whose
+/// `live` is non-empty, so the exposure was always at most `warming_secs` plus
+/// a sweep tick. What this bounds is the COUNT inside that window.
+///
+/// The membership path (`record_live`) still has no cap: a FILLED slot's
+/// connections belong to signed members, and bounding those would be a
+/// different decision with a different threat model.
+pub const WARMING_MAX_LIVE_CONNS: usize = WARMING_MAX_CONCURRENT * 2;
 
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
 /// horizon, and its live relay connections. See the module docs.
@@ -572,7 +600,12 @@ impl SlotRegistry {
                 endpoints.insert(&endpoint);
                 endpoints.len()
             };
-            if slot.detached() || distinct_after > cap {
+            // Two ceilings, and both are needed. The endpoint count is what H4
+            // bounds; the connection count is what keeps `live` finite, because
+            // an already-seated endpoint always clears the first one and
+            // iroh-relay does not retire the connection it replaces (see
+            // [`WARMING_MAX_LIVE_CONNS`]).
+            if slot.detached() || distinct_after > cap || live.len() >= WARMING_MAX_LIVE_CONNS {
                 return false;
             }
             live.insert(cid, endpoint);
@@ -1178,6 +1211,45 @@ mod tests {
     /// a fast machine, which is too weak to defend the invariant. Rounds make
     /// the guard near-certain while staying deterministic against correct code
     /// — the assertion holds on EVERY round when check-and-seat is atomic.
+    /// Reviewing P2's own fix turned this up: counting DISTINCT endpoints means
+    /// an already-seated endpoint always clears that count, so the endpoint cap
+    /// alone leaves `live` unbounded. iroh-relay does not close the gap for us —
+    /// `Clients::register` pushes the connection it replaces onto an unbounded
+    /// `inactive` `Vec` and pops one only when the ACTIVE connection
+    /// unregisters — so a peer that reconnects and never closes accumulates
+    /// entries here. [`WARMING_MAX_LIVE_CONNS`] is the second ceiling, and it
+    /// must not cost the honest NAT rebind its seat.
+    #[test]
+    fn a_warming_slot_bounds_connections_as_well_as_endpoints() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(3);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+
+        // Two endpoints take the two seats.
+        for id in &idv[..2] {
+            assert!(reg.try_record_warming_live(&slot, *id, conn(*id), WARMING_MAX_CONCURRENT));
+        }
+        // A third ENDPOINT is refused by the endpoint cap.
+        assert!(!reg.try_record_warming_live(&slot, idv[2], conn(idv[2]), WARMING_MAX_CONCURRENT));
+
+        // Each seated endpoint may rebind ONCE while its replaced connection is
+        // still registered — that is the case the endpoint count exists for.
+        for id in &idv[..2] {
+            assert!(
+                reg.try_record_warming_live(&slot, *id, conn(*id), WARMING_MAX_CONCURRENT),
+                "an honest NAT rebind must not cost a seat"
+            );
+        }
+        assert_eq!(slot.live_conn_count(), WARMING_MAX_LIVE_CONNS);
+
+        // Past that the CONNECTION ceiling refuses, even though the distinct
+        // count is unchanged and the slot is not detached.
+        assert!(!reg.try_record_warming_live(&slot, idv[0], conn(idv[0]), WARMING_MAX_CONCURRENT));
+        assert!(!slot.detached(), "refused by the ceiling, not by a prune");
+        assert_eq!(slot.live_conn_count(), WARMING_MAX_LIVE_CONNS);
+    }
+
     #[test]
     fn the_warming_cap_holds_under_concurrent_admits() {
         use std::sync::Barrier;
