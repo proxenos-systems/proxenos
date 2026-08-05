@@ -1058,6 +1058,62 @@ reason in the Fleet pane.
 > `results/M10.6a.jsonl`. `colocated_coordinator_survives_the_flip` (H2)
 > stays 10.6b's opening arm, run live BEFORE the flip.
 
+**byzantion/10.5.1 — the post-audit fleet refresh (gate; no new code).**
+*Why this exists:* the pre-close audit rewrote the surfaces the two remaining
+milestones take their evidence from, and **every deployed artifact in the
+fleet predates it**. `entitlement.proxenos.systems` was deployed at 10.6a from
+`7b258ce`; since then `store.rs` (+470), `subscribe.rs` (+317),
+`appstore/fold.rs` (+256) and `routes.rs` (+86) changed — `9525d30` (P6)
+alters `/v1/subscribe` behaviour that 10.5b's rehearsal exercises *directly*.
+fsn1 has never run an entitlement-capable `proxenos-agora` at all: it predates
+10.2, and `config.rs`'s `deny_unknown_fields` means the flip cannot even parse
+`[relay.entitlement]` without a new binary. mac-dev, odin-dev and Mjolnir were
+verified on `7b258ce`, before `entitlement.rs` (+443), `supervisor.rs` (+291)
+and `coord_server.rs` (+462) changed — and the capstone arms read exactly
+those behaviours. **Recorded evidence taken against a stale host proves the
+wrong build**, so this gate precedes both 10.5b and 10.6b.
+
+*Scope:* a rollout and a hardware test pass, not a code change. The code is
+already verified — 22 local lanes green at `0c6ba56` (the default gate, the
+eleven mesh-feature lanes the default gate does not reach, the `ee/`
+workspace, the ZDR guard, and the app lane). This milestone moves that code
+onto the machines and proves each one runs it.
+
+*Exit (each host records its build sha):*
+1. `entitlementd` redeployed to post-audit HEAD on the deploy box; `/healthz`,
+   the startup `app store rail enabled environment=Sandbox` line,
+   `trust_forwarded_for=true`, the loopback+public mint controls and the
+   `404 unknown_root` negative all re-verified.
+2. fsn1 running a post-audit `proxenos-agora` binary — **installed, not
+   flipped.** The flip stays 10.6b. New binary first, config second.
+3. mac-dev, odin-dev and Mjolnir re-rolled to post-audit `proxd` and
+   re-verified as seats.
+4. frigg probed → rolled → voucher-verified — discharging the 10.6a deferral
+   (`results/M10.6a.jsonl` arm `seat_frigg_vouchered`) rather than re-naming
+   it. **Back online 2026-08-05** with an operator-applied BIOS change
+   targeting the periodic processor hang; `frigg-1` is registered and online
+   and `LINUX_RUNNER=frigg-ci` was already set, so the `linux` CI job — the
+   only job that executes the mesh-feature lanes, and which cancelled while
+   the box was down — routes to it again with no config change. The BIOS fix
+   is a NEW arm and unvalidated (`future/0009`): the prior livelocks took
+   roughly an hour of uptime to appear, so a green gate run is a data point,
+   not a discharge. If the box regresses, the fallback is unchanged — re-name
+   the deferral with the explicitness the house rule requires (`:1044`) and
+   unset `LINUX_RUNNER` so the mesh lanes run hosted.
+5. Proxenos Root rebuilt from post-audit `ios/` and
+   `ios/tools/assert-bounded-egress.sh` re-run against **that build** —
+   criterion 8's evidence must sit on the artifact the device leg uses. (The
+   script passes 4/4 on the post-audit *tree* as of 2026-08-04, including the
+   self-test `80db582` added; the build-artifact half is what remains.)
+6. The hardware test pass across the refreshed fleet — this is the natural
+   moment for it, and with frigg back it runs the REAL Linux gate rather than
+   the hosted lane (on a non-Linux host the privileged sandbox tests cfg-out
+   and false-pass; `tools/fleet/README.md`). It doubles as the first sustained
+   load on frigg since the BIOS change, so record uptime alongside the result.
+
+*Recorded to `results/M10.5.1.jsonl`* — every other recorded exit in this
+phase produced one, and `results/M10.6.jsonl` stays reserved for the capstone.
+
 **byzantion/10.6a — the production entitlement service + the vouchered
 fleet.** *What lands where:* the LOAD-BEARING deploy order, flip excluded:
 the production issuer ceremony (key minted per the 10.4 runbook ON the
