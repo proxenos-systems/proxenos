@@ -1114,6 +1114,50 @@ onto the machines and proves each one runs it.
 *Recorded to `results/M10.5.1.jsonl`* — every other recorded exit in this
 phase produced one, and `results/M10.6.jsonl` stays reserved for the capstone.
 
+> **CLOSED** (2026-08-05; `results/M10.5.1.jsonl` **PASS on all eight
+> criteria, zero deferrals**; transcripts beside it). The pin: `728de4a` —
+> CI fully green at that sha, the `linux` job's return to `frigg-1` being
+> the run's own first BIOS-arm evidence. Per-exit:
+> 1. entitlementd redeployed — image `m1051-728de4a` (ID recorded in the
+>    jsonl), the five-item verify list green on both the loopback and
+>    public paths; issuer/`.p8` custody untouched (`keygen` never re-run);
+>    rollback staged and unused (the `m106a` image + compose backup,
+>    DB-safe — zero ee migrations in `7b258ce..728de4a`).
+> 2. fsn1 installed-not-flipped — the pinned agora (odin-built,
+>    `--features mesh`) under the byte-untouched config + epoch-17 boot
+>    file; `members=8 epoch=17 policy=Production` at startup, access
+>    control on from first accept, all three live seats redialed in
+>    ~400 ms; no `[relay.entitlement]` activity; the pre-m1051 binary
+>    preserved on-box as the exact rollback.
+> 3. mac-dev + odin-dev rolled → verified → PROMOTED at clean `728de4a`
+>    (as-built rider: selfhost's `git_stamp` counts *untracked* files, so
+>    the repo-root working docs were parked for the re-roll); Mjolnir
+>    window-verified and returned to stopped — two recorded Windows
+>    as-builts held exactly: `Start-Process` proxd dies with its key-ssh
+>    parent (the schtasks `/IT` vehicle is the survivor), and the backend
+>    doctor's DPAPI probe fails in a key-ssh logon (the byzantion/7.2
+>    matrix; the zero-credential window ran the documented skip). Every
+>    seat re-fetched `tier=1 gated=false` through the NEW service and the
+>    NEW relay binary — the P20/P21 classifier surface exercised live.
+> 4. frigg probed → rolled (tmux; git-bundle fast-forward; the one
+>    missing env on BOTH Linux boxes was brew's `dbus-1.pc` for
+>    `libdbus-sys`) → FIRST-EVER voucher → promoted:
+>    `seat_frigg_vouchered` DISCHARGED. Uptime recorded at every step;
+>    the BIOS arm stays an unvalidated hypothesis — the data points and
+>    the 7-day soak criterion are recorded in `future/0009`.
+> 5. Root rebuilt at the pin and installed OVER on the device (SE-root
+>    continuity preserved); `assert-bounded-egress.sh` 4/4 at the same
+>    checkout, self-test included — criterion 8's evidence now sits on a
+>    built artifact, and the 10.5b rehearsal build repeats the run.
+> 6. The hardware pass = the green CI matrix at the pin: the REAL Linux
+>    gate + the mesh-feature lanes + the FC live tier on `frigg-1` at
+>    ~1.5 h uptime, with the macos job's three `--features desktop` steps
+>    covering the local gate's known blind spot.
+>
+> Version stays `0.21.0` (milestone, not close); kinds stay **51**; zero
+> code, wire, or migration changes — ops + docs by construction. 10.5b
+> and 10.6b now proceed against machines that match the code.
+
 **byzantion/10.6a — the production entitlement service + the vouchered
 fleet.** *What lands where:* the LOAD-BEARING deploy order, flip excluded:
 the production issuer ceremony (key minted per the 10.4 runbook ON the

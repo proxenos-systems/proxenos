@@ -15,6 +15,15 @@
 > `vars.LINUX_RUNNER` is NOT unset — it has been `frigg-ci` since 2026-07-27,
 > so the `linux` CI job routes to `frigg-1` and cancelled while the box was
 > offline. That job is the only one executing the `--features mesh` lanes.
+> **First BIOS-arm data points (byzantion/10.5.1, 2026-08-05):** the box
+> survived the full CI `linux` gate (run 31051383870, 22:06–22:17Z) at
+> ~1 h 25 m–1 h 37 m uptime — PAST the historical ~1 h horizon, under full
+> gate load — then a complete workspace build + selfhost roll + voucher
+> fetch through 2 h 19 m uptime, with zero watchdog/MCE/hung-task traces in
+> the boot journal. Positive but not a discharge. **Soak criterion (set at
+> 10.5.1): the BIOS arm counts as discharged after 7 consecutive days of
+> uptime under normal load (CI jobs + llama serving + the vouchered seat)
+> with zero hardware-watchdog resets, recorded here with uptime captures.**
 > **Note:** Two mechanisms are documented here and a third thing is going on.
 > (A) concurrent transient-scope creation over the session bus — mitigated by
 > test serialization. (B) `systemd-nsresourced`'s BPF-LSM hooks on systemd >=

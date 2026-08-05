@@ -1,0 +1,28 @@
+# M10.5.1 exit 2 — fsn1 agora binary refresh (installed, NOT flipped) (2026-08-05)
+# Box: proxenos-relay-1 (hcloud 147380372, cx23 fsn1, 178.105.149.60), up 33 days at swap time
+# Pin: 728de4a
+
+## Build
+cargo build --release -p proxenos-agora --features mesh  (odin, x86_64, at the pin; 26.33s warm)
+sha256 a5f68f069330cf0882d25c5869f072ee0090ffe1745b1d45256988e4e661b903  (27,648,016 bytes)
+
+## Pre-state
+/home/proxenos/bin/proxenos-agora dated Jul 10 21:39 (the 5.5-era v2 build, pre-10.2)
+sha256 4d423c830585649a9de6801ca44207d583e0fafaf144f972e6c86fb02155a0b1 — preserved at /root/proxenos-agora-pre-m1051
+
+## Swap (22:37:38Z)
+install -o proxenos -g proxenos -m 0755 /root/proxenos-agora-m1051 /home/proxenos/bin/proxenos-agora
+systemctl restart proxenos-agora   # binary swap needs restart; reload stays the boot-file verb
+Config, boot file (epoch 17), ACME cache: byte-untouched. NO [relay.entitlement] — the flip stays 10.6b.
+
+## Verify
+journal: snapshot_installed source=boot epoch=17 members=8
+journal: membership boot state loaded members=8 epoch=17 policy=Production
+journal: agora relay up; access control ON from first accept http=Some(0.0.0.0:80) https=Some(0.0.0.0:443)
+journal: agora coordinator up (proxenos/coord/1, ordinary-member admission) endpoint_id=9103e061... epoch=17 policy=Production
+Seats redialed within ~400ms of restart: allow ac34b590... (frigg), 718e2d6d... (odin-dev), 7f48a6fe... (mac-dev)
+Consumer probe (mac-dev): installed_epoch=17, coordinator connected served_epoch=17,
+  fsn1 effective row tier=1 tier_expiry=2026-08-12T03:34:33Z gated=false (pre-roll voucher; refreshed later in exit 3)
+
+## Rollback (staged, unused)
+install -o proxenos -g proxenos -m 0755 /root/proxenos-agora-pre-m1051 /home/proxenos/bin/proxenos-agora && systemctl restart proxenos-agora

@@ -1,0 +1,33 @@
+# M10.5.1 exit 1 — entitlementd redeploy (2026-08-05)
+# Box: proxenos-entitlement-1 (hcloud 157715508, cx23 fsn1, 49.13.74.86)
+# Pin: 728de4a (byzantion/phase-10; CI run 31051383870 fully green at this sha)
+
+## Pre-state (22:25:49Z)
+proxenos-entitlement-1 up 4 days, 22:52
+proxenos-entitlementd-1 proxenos-entitlementd:m106a Up 4 days
+images: m106a = m106a-7b258ce = 9d1b4c1bbeed (retained for rollback)
+/srv/proxenos: asc.p8 0600 10001; issuer.key 0600 10001 (64B); issuer.pub 0644 (65B) — untouched throughout
+
+## Build
+context: git archive 728de4a Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee (282K)
+docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:m1051-728de4a .
+BuildKit cache warm: only proxenos-mesh-cert v0.21.0 + proxenos-entitlementd v0.1.0 recompiled
+image: sha256:b2297466e9b3fdbb783ab826a6a4eacd65a5fde68785bc01af82ea20599714bd
+
+## Cutover
+cp /srv/proxenos/compose.yaml /root/compose.yaml.m106a-backup
+compose image ref: m106a -> m1051-728de4a (line 10; the ONLY edit — repo compose delta since 7b258ce is comment-only)
+docker compose down && up -d  (22:34:43Z)
+
+## Verify (the PRD exit-1 list)
+1. loopback healthz: ok
+2. startup: entitlementd serving listen=0.0.0.0:8650 issuer_pub=04fe1b2b0736060a95f65f68ec9cdb593a8e1b5db0abb3a84ad4d2298a866b04ef56109658cde7dae95085b36017caf59a74c0f4a3bbc1716c3d6af1eacd9aa7e1 rate_limit=60 rate_window_secs=3600 trust_forwarded_for=true
+   startup: app store rail enabled bundle_id=dustin.douglas.TestingPleaseIgnore products=["dustin.douglas.relay.monthly", "dustin.douglas.relay.yearly"] environment="Sandbox"
+   (no XFF warning — trust_forwarded_for=true)
+3. loopback mint positive (house root 04e5190c...50dae): HTTP 200 + token
+4. public healthz https://entitlement.proxenos.systems/healthz: ok HTTP 200 (valid TLS, no -k)
+   public mint positive (house root): HTTP 200 + token
+5. negative (m105a fixture root 0406792b...04928): HTTP 404 {"error":"unknown_root"}
+
+## Rollback (staged, unused)
+compose down; restore /root/compose.yaml.m106a-backup; up -d  (m106a image retained; zero ee migrations in 7b258ce..728de4a so the DB volume is compatible both directions)
