@@ -3,10 +3,18 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** **Blocks adopting the self-hosted Linux CI runner — root cause
-> UNRESOLVED.** `frigg` livelocked twice (2026-07-27), the second time with the
-> `systemd-nsresourced` mask applied AND at idle, so that mask is not the fix.
-> Not blocking any release; `vars.LINUX_RUNNER` is unset, so CI runs hosted
+> **Blocking:** **Root cause UNRESOLVED; a BIOS-level mitigation is UNDER TEST
+> (2026-08-05).** `frigg` livelocked twice (2026-07-27), the second time with
+> the `systemd-nsresourced` mask applied AND at idle, so that mask is not the
+> fix; the box then went off the network ~1 h into the C-state arm and the
+> investigation was shelved. It is back online as of 2026-08-05 with an
+> operator-applied BIOS change targeting the periodic processor hang — a NEW
+> arm, unvalidated: the prior failures took roughly an hour of uptime to
+> appear, so a single green gate run (~15 min) is a data point, not a
+> discharge. Not blocking any release. **Correction (2026-08-05):**
+> `vars.LINUX_RUNNER` is NOT unset — it has been `frigg-ci` since 2026-07-27,
+> so the `linux` CI job routes to `frigg-1` and cancelled while the box was
+> offline. That job is the only one executing the `--features mesh` lanes.
 > **Note:** Two mechanisms are documented here and a third thing is going on.
 > (A) concurrent transient-scope creation over the session bus — mitigated by
 > test serialization. (B) `systemd-nsresourced`'s BPF-LSM hooks on systemd >=
