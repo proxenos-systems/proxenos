@@ -1,0 +1,14 @@
+# M10.5b mint controls — the scratch root (0416452a...22a9e7, hash 13043389...bdcc)
+## while active (2026-08-06T00:53Z)
+{"token":"Cl0IARJBBBZFKi3VzPAiMhZth4xNrsmH3Ayaad9jyo…TRUNCATED"}
+HTTP 200
+# token truncated for the committed record: it is a REAL 7-day voucher for the
+# throwaway root — unusable (admission requires membership in the root's
+# snapshot, and the scratch root roots no mesh) and expiring 2026-08-13, but a
+# live bearer artifact earns no place in a public tree. The visible prefix is
+# the point: BBZFKi3V... decodes to 04 16 45 2a 2d d5... — the scratch root
+# key, embedded in the voucher Apple never saw.
+
+## after EXPIRED (2026-08-06T01:0xZ)
+{"error":"subscription_inactive"}
+HTTP 403

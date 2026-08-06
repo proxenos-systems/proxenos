@@ -1044,6 +1044,66 @@ reason in the Fleet pane.
 > Deferring it again requires the same explicit naming — it may not quietly
 > become 10.6's problem, and no capstone arm may stand in for it.
 
+> **DISCHARGED — byzantion/10.5b CLOSED** (2026-08-05/06; commits `c7647eb`
+> [the capture surface] + `11c8c34` [fixtures + arms] + this record's commit;
+> `results/M10.5b.jsonl` **PASS on all eight arms, zero deferrals**;
+> transcripts beside it). Version stays `0.21.0` (milestone, not phase
+> close); kinds stay **51**; no IPC tag, grant, proto, root migration, or
+> dependency; the deployed service/image/proxy/fsn1/issuer byte-untouched
+> (the 10.5.1 pin held to the end). Per-item, against the clause above:
+>
+> - **ASC prerequisites per the runbook** — executed: agreement ACTIVE
+>   (bank + W-9 Active, screenshots 2026-08-05), the sandbox
+>   Server-Notifications URL set (production empty),
+>   `test-notification` run BEFORE any purchase — the first-ever outbound
+>   App Store Server API call, and the live proof that the byte-pinned
+>   G3+G6 anchors match Apple's REAL chain while nothing depended on it
+>   (`SUCCESS` + `delivered and verified`). The DSA trader declaration
+>   stays outstanding — a named pre-go-live item, not a sandbox gate.
+> - **Purchase → notification → active row → minted voucher** — recorded:
+>   scratch root FIRST (P7's ordering), SUBSCRIBED beat the bind and folded
+>   `ignored/unknown_transaction` (the rail-never-creates invariant doing
+>   its job, live), the bind `created` the row for exactly the QR-exported
+>   scratch root hash, the mint answered 200 + a token embedding that root.
+>   P6 observed live: the Sandbox row redeems because the deployment's
+>   redemption policy is Sandbox. Pinned by
+>   `the_recorded_lifecycle_replays_through_the_fold` +
+>   `the_captured_artifacts_belong_to_the_rehearsal_app` over the real
+>   bytes.
+> - **Cancel → `EXPIRED` → the next mint refused** — recorded: a real
+>   renewal was deliberately waited for (`DID_RENEW`, trial→paid), the
+>   cancel folded `touched` (cancelling is not expiring), `EXPIRED/VOLUNTARY`
+>   folded `deactivated`, the next mint answered 403
+>   `subscription_inactive`. Same two arms pin it; the fold's per-type
+>   outcomes are asserted over Apple's artifacts, not synthetic ones.
+> - **The committed fixtures** — 7 real Apple-signed sandbox JWS + a
+>   provenance README under `ee/crates/proxenos-entitlementd/tests/fixtures/
+>   appstore/`, captured POST-HOC via the App Store Server API from a local
+>   binary (the pin discipline forbade instrumenting the deployed service;
+>   the client's call list grew three→FOUR, consciously). Consumed by six
+>   default-build arms, headline
+>   `every_committed_fixture_verifies_against_apples_production_anchors`.
+>   **The instrument is proven to discriminate three ways:** a tampered
+>   payload byte fails `bad_signature`; a real fixture is refused by the
+>   hermetic chain's anchors (`unpinned_root`); and the lifecycle arm
+>   hard-failed mid-session while `DID_RENEW` was still behind Apple's
+>   history-index lag, passing only once captured.
+>
+> **AS-BUILT recasts.** (1) Fixture capture is a fourth App Store Server
+> API call (`POST /inApps/v1/notifications/history`) + `--dump-dir` on the
+> CLI, run locally — not a service flag and not a proxy tee, both rejected
+> for touching pinned deployed state. (2) The TEST notification proved to
+> appear in notification history (Apple's docs are silent) AND documents
+> `data` PRESENT-but-transactionless — the hermetic model had assumed
+> `data` absent; behavior was already correct, the shape is now
+> evidence-pinned. (3) The scratch SE root cost zero code: the rehearsal
+> bundle id's keychain access group partitions by construction. (4) The
+> planned client/CLI commit split collapsed into one commit (both halves
+> touch `main.rs`; one logical unit). (5) Sandbox ops numbers for the
+> capstone: history lags delivery ~5–10 min, sandbox retention 30 days,
+> the intro trial compresses proportionally (14 days ≈ 4.5 min at
+> "monthly = 5 minutes").
+
 > **RENAMED at byzantion/10.6a.** What was one 10.6 milestone is now
 > **10.6a** (the production entitlement service + the vouchered fleet:
 > the issuer ceremony, the deploy at `entitlement.proxenos.systems`, the

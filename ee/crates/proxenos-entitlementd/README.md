@@ -204,20 +204,16 @@ its next refresh. Doing step 1 late rejects every seat immediately.
 
 # Runbook 3 — App Store Connect prerequisites
 
-> **STATUS: IN PROGRESS (2026-07-27).** Steps 0–5 are being executed on an
-> existing personal Apple Developer membership (team `9ZFZ9363G2`): the
-> throwaway App ID `dustin.douglas.TestingPleaseIgnore` is registered (explicit,
-> In-App Purchase enabled by default) and the ASC app record `TestingPleaseIgnore`
-> exists. Steps 6–7 — the sandbox Server-Notifications URL and the
-> `test-notification` verify — are BLOCKED on a publicly-reachable HTTPS
-> deployment of this service, which does not exist yet.
->
-> The device leg itself — a real sandbox purchase reaching an active row and a
-> minted voucher, and a cancellation stopping the mint — remains **byzantion/10.5b's
-> hard gate** and is NOT discharged by any of the above. Everything the service
-> does with Apple artifacts is still proven only hermetically, against an
-> in-process Apple-shaped chain, which is *not* the same as being proven against
-> Apple.
+> **STATUS: EXECUTED IN FULL (2026-08-05/06).** Steps 0–5 ran on the personal
+> Apple Developer membership (team `9ZFZ9363G2`, throwaway App ID
+> `dustin.douglas.TestingPleaseIgnore`); steps 6–9 ran at the byzantion/10.5b
+> device leg once 10.6a's public HTTPS deployment existed. The hard gate is
+> DISCHARGED: a real sandbox purchase reached an active row and a minted
+> voucher, a cancellation stopped the mint (403 `subscription_inactive`), and
+> the real Apple-signed JWS are committed under `tests/fixtures/appstore/`
+> and consumed by the default-build test suite. Record:
+> `docs/prds/byzantion/results/M10.5b.jsonl`; the list below stays as the
+> reusable runbook (a production go-live walks it again with the real ids).
 
 Work the list in order; several steps gate the ones after them.
 
