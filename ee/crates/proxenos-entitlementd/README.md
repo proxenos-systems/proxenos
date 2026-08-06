@@ -349,6 +349,30 @@ hour — which is what makes the cancel/lapse arm testable in one sitting:
 purchase → notification → active row → minted voucher; cancel → `EXPIRED` →
 the next mint refused.
 
+### 9. Capture the fixtures — promptly (sandbox history is kept 30 days)
+
+The rehearsal's real Apple-signed JWS become the committed conformance
+fixtures (`tests/fixtures/appstore/`). Capture is post-hoc via the App Store
+Server API from a LOCAL build — the deployed service is never instrumented:
+
+```
+proxenos-entitlementd appstore \
+  --key-id <kid> --issuer-id <uuid> --key-file ~/.proxenos/secrets/AuthKey_<kid>.p8 \
+  --bundle-id dustin.douglas.TestingPleaseIgnore --environment sandbox \
+  notification-history --from 2026-08-05T00:00:00Z \
+  --dump-dir ee/crates/proxenos-entitlementd/tests/fixtures/appstore
+# the app-side transaction + renewal artifacts, same directory:
+proxenos-entitlementd appstore … status <originalTransactionId> \
+  --dump-dir ee/crates/proxenos-entitlementd/tests/fixtures/appstore
+# the TEST artifact rides the poll, not history:
+proxenos-entitlementd appstore … test-notification --token <token> \
+  --dump-dir ee/crates/proxenos-entitlementd/tests/fixtures/appstore
+```
+
+Every artifact is verified through the H6 predicate BEFORE it is written, a
+failed verification aborts the capture, and an existing file is refused —
+a re-run can never clobber a committed fixture.
+
 ### Local StoreKit testing (no App Store Connect at all)
 
 `ios/ProxenosRoot/ProxenosRoot/Proxenos.storekit` describes the subscription

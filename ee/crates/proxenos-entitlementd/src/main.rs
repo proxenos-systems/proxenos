@@ -10,7 +10,7 @@
 //! parses, wires, and prints.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use proxenos_entitlementd::appstore::AppStorePolicy;
 use proxenos_entitlementd::appstore::anchors;
 use proxenos_entitlementd::appstore::client::{AppStoreServerApi, AscCredentials};
-use proxenos_entitlementd::appstore::model::Environment;
+use proxenos_entitlementd::appstore::model::{Environment, NotificationPayload};
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{
     SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
@@ -155,6 +155,10 @@ enum AppStoreCmd {
     Status {
         /// Apple's `originalTransactionId`.
         original_transaction_id: String,
+        /// Also write each verified raw JWS as a fixture file
+        /// (`transaction-<signedDateMs>.jws` / `renewal-<signedDateMs>.jws`).
+        #[arg(long)]
+        dump_dir: Option<PathBuf>,
     },
     /// Ask Apple to deliver a TEST notification to the configured URL. Run
     /// this BEFORE any purchase — it is the only way to learn the URL is
@@ -164,6 +168,28 @@ enum AppStoreCmd {
         /// one (Apple needs a moment to attempt delivery).
         #[arg(long)]
         token: Option<String>,
+        /// Also write the verified TEST payload as a fixture file
+        /// (`notification-<signedDateMs>-TEST.jws`).
+        #[arg(long, requires = "token")]
+        dump_dir: Option<PathBuf>,
+    },
+    /// Every notification Apple recorded for the configured URL in a window —
+    /// the 10.5b fixture capture. Sandbox history is kept for only 30 days:
+    /// capture promptly after a rehearsal.
+    NotificationHistory {
+        /// Window start, RFC 3339 (e.g. `2026-08-05T00:00:00Z`).
+        #[arg(long)]
+        from: String,
+        /// Window end, RFC 3339. Defaults to now.
+        #[arg(long)]
+        to: Option<String>,
+        /// Narrow to one subscription (an `originalTransactionId` works).
+        #[arg(long)]
+        transaction_id: Option<String>,
+        /// Also write each verified signedPayload as a fixture file
+        /// (`notification-<signedDateMs>-<TYPE>[-<SUBTYPE>].jws`).
+        #[arg(long)]
+        dump_dir: Option<PathBuf>,
     },
 }
 
@@ -447,14 +473,16 @@ async fn run_appstore(args: AppStoreArgs, cmd: AppStoreCmd) -> anyhow::Result<()
     match cmd {
         AppStoreCmd::Status {
             original_transaction_id,
+            dump_dir,
         } => {
-            let transactions = api
+            let entries = api
                 .subscription_status(&original_transaction_id, now)
                 .await?;
-            if transactions.is_empty() {
+            if entries.is_empty() {
                 println!("no transactions (wrong environment, or Apple knows no such id)");
             }
-            for transaction in transactions {
+            for entry in entries {
+                let transaction = &entry.transaction;
                 println!(
                     "product={}  environment={}  expires={}  revoked={}  txn={}",
                     transaction.product_id,
@@ -467,14 +495,31 @@ async fn run_appstore(args: AppStoreArgs, cmd: AppStoreCmd) -> anyhow::Result<()
                         .map_or_else(|| "no".to_string(), |ms| format_rfc3339(ms / 1000)),
                     transaction.transaction_id,
                 );
+                if let Some(dir) = &dump_dir {
+                    let name = format!("transaction-{}.jws", transaction.signed_date);
+                    let path = dump_fixture(dir, &name, &entry.transaction_raw)?;
+                    println!("  wrote {}", path.display());
+                    if let (Some(raw), Some(ms)) =
+                        (&entry.renewal_raw, entry.renewal_signed_date_ms)
+                    {
+                        let path = dump_fixture(dir, &format!("renewal-{ms}.jws"), raw)?;
+                        println!("  wrote {}", path.display());
+                    }
+                }
             }
         }
-        AppStoreCmd::TestNotification { token: None } => {
+        AppStoreCmd::TestNotification {
+            token: None,
+            dump_dir: _,
+        } => {
             let token = api.request_test_notification(now).await?;
             println!("test notification requested; poll it with:");
             println!("  proxenos-entitlementd appstore … test-notification --token {token}");
         }
-        AppStoreCmd::TestNotification { token: Some(token) } => {
+        AppStoreCmd::TestNotification {
+            token: Some(token),
+            dump_dir,
+        } => {
             let result = api.test_notification_result(&token, now).await?;
             println!(
                 "first send attempt: {}",
@@ -483,16 +528,98 @@ async fn run_appstore(args: AppStoreArgs, cmd: AppStoreCmd) -> anyhow::Result<()
                     .as_deref()
                     .unwrap_or("(not yet attempted)")
             );
-            match result.payload {
-                Some(payload) => println!(
-                    "delivered and verified: notificationType={}",
-                    payload.notification_type
-                ),
-                None => println!("no signed payload yet — retry in a few seconds"),
+            match (result.payload, result.raw) {
+                (Some(payload), raw) => {
+                    println!(
+                        "delivered and verified: notificationType={}",
+                        payload.notification_type
+                    );
+                    if let (Some(dir), Some(raw)) = (&dump_dir, raw) {
+                        let path = dump_fixture(dir, &notification_fixture_name(&payload), &raw)?;
+                        println!("  wrote {}", path.display());
+                    }
+                }
+                _ => println!("no signed payload yet — retry in a few seconds"),
+            }
+        }
+        AppStoreCmd::NotificationHistory {
+            from,
+            to,
+            transaction_id,
+            dump_dir,
+        } => {
+            let start_ms = parse_rfc3339_ms(&from)?;
+            let end_ms = match to {
+                Some(value) => parse_rfc3339_ms(&value)?,
+                None => i64::try_from(now)? * 1000,
+            };
+            let entries = api
+                .notification_history(start_ms, end_ms, transaction_id.as_deref(), now)
+                .await?;
+            if entries.is_empty() {
+                // Written out loud: an empty capture must never read as one
+                // that silently succeeded.
+                println!("no notification records in range (nothing was written)");
+            }
+            for entry in entries {
+                println!(
+                    "{}  {}{}  attempts=[{}]",
+                    format_rfc3339(entry.payload.signed_date / 1000),
+                    entry.payload.notification_type,
+                    entry
+                        .payload
+                        .subtype
+                        .as_deref()
+                        .map(|s| format!("/{s}"))
+                        .unwrap_or_default(),
+                    entry.send_attempt_results.join(","),
+                );
+                if let Some(dir) = &dump_dir {
+                    let path =
+                        dump_fixture(dir, &notification_fixture_name(&entry.payload), &entry.raw)?;
+                    println!("  wrote {}", path.display());
+                }
             }
         }
     }
     Ok(())
+}
+
+/// `notification-<signedDateMs>-<TYPE>[-<SUBTYPE>].jws` — chronology-sortable
+/// and self-describing. Names are for humans; the fixture loader classifies
+/// by verified content, never by filename.
+fn notification_fixture_name(payload: &NotificationPayload) -> String {
+    match &payload.subtype {
+        Some(subtype) => format!(
+            "notification-{}-{}-{subtype}.jws",
+            payload.signed_date, payload.notification_type
+        ),
+        None => format!(
+            "notification-{}-{}.jws",
+            payload.signed_date, payload.notification_type
+        ),
+    }
+}
+
+/// Write one VERIFIED compact JWS as a fixture file. `create_new` refuses an
+/// existing path — a re-run can never clobber a committed fixture.
+fn dump_fixture(dir: &Path, name: &str, jws: &str) -> anyhow::Result<PathBuf> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    let mut file = std::fs::File::create_new(&path)
+        .with_context(|| format!("refusing to overwrite {}", path.display()))?;
+    // One trailing newline for POSIX-friendly diffs. The loader trims it;
+    // trailing ASCII whitespace cannot alter a compact JWS.
+    writeln!(file, "{jws}")?;
+    Ok(path)
+}
+
+/// Parse an RFC 3339 timestamp to Apple milliseconds.
+fn parse_rfc3339_ms(value: &str) -> anyhow::Result<i64> {
+    let parsed = time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+        .with_context(|| format!("{value:?} is not an RFC 3339 timestamp"))?;
+    Ok(i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000)?)
 }
 
 /// Render a unix-seconds bound as RFC 3339 with the `Z` suffix (the house

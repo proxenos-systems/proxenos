@@ -4,7 +4,7 @@
 //! The App Store Server API client (byzantion/10.4) — the one place this
 //! service talks TO Apple rather than being talked to.
 //!
-//! Deliberately three calls, no more:
+//! Deliberately four calls, no more:
 //!
 //! - **`GET /inApps/v1/subscriptions/{originalTransactionId}`** — ask Apple what
 //!   a subscription's state actually is. The notification rail is push, and push
@@ -15,6 +15,13 @@
 //!   pre-purchase wiring check. Apple sends itself a `TEST` notification through
 //!   the configured URL and then tells you what happened, which is the only way
 //!   to find out that the URL is wrong BEFORE a real purchase depends on it.
+//! - **`POST /inApps/v1/notifications/history`** — the 10.5b fixture capture:
+//!   fetch the exact `signedPayload` bytes Apple already delivered (or tried to
+//!   deliver) to the configured URL, so the rehearsal's real artifacts can be
+//!   committed as fixtures. The 10.5.1 pin discipline forbids instrumenting the
+//!   deployed service to save them at receipt time, so capture is post-hoc,
+//!   from a local binary — and sandbox history is kept for only 30 days, so
+//!   promptly after the rehearsal.
 //!
 //! **Apple's own API is not a trust shortcut.** Every response body is a JWS,
 //! and every one of them goes back through the same H6 predicate
@@ -33,11 +40,11 @@
 //! a credential that can read every subscriber's billing state, so a
 //! group-readable one is refused rather than warned about.
 //!
-//! **Honest limit (byzantion/10.4):** the device leg is deferred, so this
-//! module's live HTTP path has never run against Apple. What is covered
-//! hermetically is the JWT construction and the verify-then-decode of a
-//! fixture-chain response; the transport itself is proven at the 10.5
-//! rehearsal.
+//! **Live-proven (byzantion/10.5b):** the transport first ran against Apple at
+//! the rehearsal's wiring check (2026-08-05) — the sandbox test-notification
+//! round-trip delivered and verified through the pinned anchors. The hermetic
+//! coverage (JWT construction, verify-then-decode of a fixture-chain response)
+//! stands unchanged beside it.
 
 use std::path::Path;
 
@@ -202,6 +209,55 @@ pub struct TestNotificationResult {
     /// The verified notification Apple delivered, when it got far enough to
     /// have one.
     pub payload: Option<NotificationPayload>,
+    /// The exact compact JWS behind `payload` — what a committed fixture
+    /// carries. `Some` iff `payload` is (raw is never handed over unverified).
+    pub raw: Option<String>,
+}
+
+/// One transaction Apple currently reports for a subscription, verified, with
+/// the raw artifacts alongside the decode.
+pub struct SubscriptionEntry {
+    /// The exact compact transaction JWS — what a committed fixture carries.
+    pub transaction_raw: String,
+    /// The verified decode of `transaction_raw`.
+    pub transaction: TransactionPayload,
+    /// The raw renewal-info JWS, verified through the same predicate but
+    /// deliberately not modeled — the service reads nothing from it, and a
+    /// decode type with no consumer would be an invented contract.
+    pub renewal_raw: Option<String>,
+    /// The renewal artifact's own `signedDate` (Apple milliseconds), read off
+    /// the verified envelope for fixture naming.
+    pub renewal_signed_date_ms: Option<i64>,
+}
+
+/// One notification Apple recorded for the configured URL, verified.
+pub struct NotificationHistoryEntry {
+    /// The exact compact JWS Apple delivered (or tried to) — what a committed
+    /// fixture carries.
+    pub raw: String,
+    /// The verified decode of `raw`.
+    pub payload: NotificationPayload,
+    /// Apple's per-attempt delivery results (`SUCCESS`, or a failure code),
+    /// oldest first as Apple reports them.
+    pub send_attempt_results: Vec<String>,
+}
+
+/// The history request body, built by name — Apple's field names are
+/// load-bearing and asserted by a test, like the JWT claims. The transaction
+/// filter is ABSENT when unused, not null.
+fn history_request_body(
+    start_ms: i64,
+    end_ms: i64,
+    transaction_id: Option<&str>,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "startDate": start_ms,
+        "endDate": end_ms,
+    });
+    if let Some(id) = transaction_id {
+        body["transactionId"] = id.into();
+    }
+    body
 }
 
 /// The App Store Server API, bound to one environment and one key.
@@ -243,7 +299,7 @@ impl AppStoreServerApi {
         &self,
         original_transaction_id: &str,
         now_unix: u64,
-    ) -> Result<Vec<TransactionPayload>, ClientError> {
+    ) -> Result<Vec<SubscriptionEntry>, ClientError> {
         #[derive(Deserialize)]
         struct Response {
             data: Vec<Group>,
@@ -259,6 +315,8 @@ impl AppStoreServerApi {
         struct LastTransaction {
             #[serde(default)]
             signed_transaction_info: Option<String>,
+            #[serde(default)]
+            signed_renewal_info: Option<String>,
         }
 
         let url = format!(
@@ -266,13 +324,105 @@ impl AppStoreServerApi {
             self.base_url
         );
         let response: Response = self.get(&url, now_unix).await?;
-        response
+        let mut entries = Vec::new();
+        for last in response
             .data
-            .iter()
-            .flat_map(|group| group.last_transactions.iter())
-            .filter_map(|entry| entry.signed_transaction_info.as_deref())
-            .map(|jws| self.verify_and_decode(jws))
-            .collect()
+            .into_iter()
+            .flat_map(|group| group.last_transactions)
+        {
+            let Some(transaction_raw) = last.signed_transaction_info else {
+                continue;
+            };
+            let transaction: TransactionPayload = self.verify_and_decode(&transaction_raw)?;
+            let (renewal_raw, renewal_signed_date_ms) = match last.signed_renewal_info {
+                Some(raw) => {
+                    let verified = verify_apple_jws(&raw, &self.anchors)?;
+                    (Some(raw), Some(verified.signed_date_ms()))
+                }
+                None => (None, None),
+            };
+            entries.push(SubscriptionEntry {
+                transaction_raw,
+                transaction,
+                renewal_raw,
+                renewal_signed_date_ms,
+            });
+        }
+        Ok(entries)
+    }
+
+    /// Every notification Apple recorded for the configured URL in
+    /// `[start_ms, end_ms]` (Apple milliseconds), verified — the fixture
+    /// capture. `transaction_id` narrows to one subscription's notifications
+    /// (Apple accepts an original transaction id there); it is the ONLY filter
+    /// exposed because Apple makes it mutually exclusive with the
+    /// notification-type filter, and a capture wants everything anyway.
+    ///
+    /// Pagination (20 records/page) is followed to the end; a verification
+    /// failure on ANY page aborts the whole call — capture doubles as the
+    /// fixture gate's pre-flight, so a bad artifact must stop it.
+    pub async fn notification_history(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        transaction_id: Option<&str>,
+        now_unix: u64,
+    ) -> Result<Vec<NotificationHistoryEntry>, ClientError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Response {
+            #[serde(default)]
+            notification_history: Vec<Item>,
+            #[serde(default)]
+            has_more: bool,
+            #[serde(default)]
+            pagination_token: Option<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Item {
+            signed_payload: String,
+            #[serde(default)]
+            send_attempts: Vec<Attempt>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Attempt {
+            #[serde(default)]
+            send_attempt_result: Option<String>,
+        }
+
+        let body = history_request_body(start_ms, end_ms, transaction_id);
+        let mut entries = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let url = match &token {
+                None => format!("{}/inApps/v1/notifications/history", self.base_url),
+                Some(t) => format!(
+                    "{}/inApps/v1/notifications/history?paginationToken={t}",
+                    self.base_url
+                ),
+            };
+            let response: Response = self.post(&url, &body, now_unix).await?;
+            for item in response.notification_history {
+                let payload = self.verify_and_decode(&item.signed_payload)?;
+                entries.push(NotificationHistoryEntry {
+                    raw: item.signed_payload,
+                    payload,
+                    send_attempt_results: item
+                        .send_attempts
+                        .into_iter()
+                        .filter_map(|attempt| attempt.send_attempt_result)
+                        .collect(),
+                });
+            }
+            // `hasMore` without a token would spin on the first page forever.
+            token = response.pagination_token.filter(|_| response.has_more);
+            if token.is_none() {
+                break;
+            }
+        }
+        Ok(entries)
     }
 
     /// Ask Apple to deliver a `TEST` notification to the configured URL.
@@ -315,9 +465,12 @@ impl AppStoreServerApi {
             .as_deref()
             .map(|jws| self.verify_and_decode(jws))
             .transpose()?;
+        // `raw` only travels with a successful verify — an unverifiable JWS
+        // errored out on the line above and is never handed to a caller.
         Ok(TestNotificationResult {
             first_send_attempt_result: response.first_send_attempt_result,
             payload,
+            raw: response.signed_payload,
         })
     }
 
@@ -330,6 +483,24 @@ impl AppStoreServerApi {
             .http
             .get(url)
             .bearer_auth(self.credentials.sign_jwt(now_unix));
+        Self::read(request).await
+    }
+
+    async fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+        body: &serde_json::Value,
+        now_unix: u64,
+    ) -> Result<T, ClientError> {
+        // reqwest's `json` feature is deliberately absent (response bodies are
+        // read as text so verification precedes deserialization), so the
+        // request side sets its content type by hand too.
+        let request = self
+            .http
+            .post(url)
+            .bearer_auth(self.credentials.sign_jwt(now_unix))
+            .header("content-type", "application/json")
+            .body(body.to_string());
         Self::read(request).await
     }
 
@@ -481,5 +652,23 @@ mod tests {
         let rendered = format!("{:?}", credentials().0);
         assert!(rendered.contains("<redacted>"));
         assert!(!rendered.contains("BEGIN PRIVATE KEY"));
+    }
+
+    /// Apple's history filter fields are load-bearing names, asserted by name
+    /// like the JWT claims — and the transaction filter must be ABSENT when
+    /// unused (a `null` is not the same request to Apple).
+    #[test]
+    fn the_history_request_body_uses_apples_field_names() {
+        let body = history_request_body(
+            1_700_000_000_000,
+            1_700_000_600_000,
+            Some("2000000123456789"),
+        );
+        assert_eq!(body["startDate"], 1_700_000_000_000_i64);
+        assert_eq!(body["endDate"], 1_700_000_600_000_i64);
+        assert_eq!(body["transactionId"], "2000000123456789");
+
+        let unfiltered = history_request_body(0, 1, None);
+        assert!(unfiltered.get("transactionId").is_none());
     }
 }
