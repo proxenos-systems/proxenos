@@ -2427,3 +2427,341 @@ async fn an_unconfigured_rail_redeems_only_comp_rows() {
     let (status, _) = post_voucher(&h.router, &encode_hex(&comp_root)).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+// =============================================================================
+// 10.5b — the committed-fixture arms: real Apple-signed sandbox artifacts
+// =============================================================================
+//
+// The fixtures under tests/fixtures/appstore/ are the exact compact JWS Apple
+// signed for the device-leg rehearsal (2026-08-05/06, results/M10.5b.jsonl),
+// captured post-hoc via the App Store Server API (`appstore
+// notification-history` / `status` / `test-notification`, each `--dump-dir`).
+// They are the conformance contract the in-process chain cannot provide: proof
+// that the H6 predicate, written against an Apple-SHAPED chain, accepts
+// Apple's REAL output. They carry no key material — Apple holds the only
+// signing key — and they cannot rot: the predicate checks certificate validity
+// at each artifact's own `signedDate`, never at wall clock.
+//
+// Default-build-only: these arms need `anchors::production()`, which a
+// storekit-dev build deliberately does not compile (H6's mutual exclusion).
+// This is the integration binary's one `cfg` — forced, not stylistic.
+#[cfg(not(feature = "storekit-dev"))]
+mod appstore_fixtures {
+    use std::path::PathBuf;
+
+    use proxenos_entitlementd::appstore::AppStorePolicy;
+    use proxenos_entitlementd::appstore::anchors;
+    use proxenos_entitlementd::appstore::fold::{NotificationEvent, RowMutation, fold};
+    use proxenos_entitlementd::appstore::jws::{JwsError, verify_apple_jws};
+    use proxenos_entitlementd::appstore::model::{
+        Environment, NotificationPayload, TransactionPayload,
+    };
+    use proxenos_entitlementd::store::{Rail, Subscription, SubscriptionStatus};
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    /// The rehearsal deployment's policy — the sandbox ids, verbatim from the
+    /// runbook (Runbook 3 step 0: the namespaced throwaway identity).
+    fn rehearsal_policy() -> AppStorePolicy {
+        AppStorePolicy {
+            bundle_id: "dustin.douglas.TestingPleaseIgnore".to_string(),
+            product_ids: vec![
+                "dustin.douglas.relay.monthly".to_string(),
+                "dustin.douglas.relay.yearly".to_string(),
+            ],
+            environment: Environment::Sandbox,
+        }
+    }
+
+    /// Every committed fixture, `(filename, trimmed compact JWS)`, name-sorted.
+    ///
+    /// Hard-required, never self-skipped: this section IS the hard gate's
+    /// committed evidence, so an unreadable or empty directory must FAIL.
+    fn fixtures() -> Vec<(String, String)> {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/appstore");
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| {
+            panic!(
+                "{} is unreadable ({e}) — the committed 10.5b rehearsal fixtures \
+                 are required; see its README and the PRD 10.5b hard-gate clause",
+                dir.display()
+            )
+        });
+        let mut fixtures: Vec<(String, String)> = entries
+            .map(|entry| entry.expect("directory entry"))
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jws"))
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let jws = std::fs::read_to_string(entry.path()).expect("fixture readable");
+                // The dump writes one trailing newline; trailing ASCII
+                // whitespace cannot alter a compact JWS.
+                (name, jws.trim_end().to_string())
+            })
+            .collect();
+        fixtures.sort();
+        assert!(
+            !fixtures.is_empty(),
+            "zero .jws fixtures committed under tests/fixtures/appstore"
+        );
+        fixtures
+    }
+
+    /// A fixture's verified decode, classified by CONTENT — filenames are for
+    /// humans and are never trusted by the instrument.
+    enum Artifact {
+        Notification(NotificationPayload),
+        Transaction(TransactionPayload),
+        /// Renewal info: verified like everything else, but the service reads
+        /// nothing from it, so no decode type exists on purpose.
+        Renewal,
+    }
+
+    fn classify(jws: &str) -> Artifact {
+        let verified = verify_apple_jws(jws, &anchors::production()).expect("verified fixture");
+        let value: serde_json::Value =
+            serde_json::from_slice(verified.payload()).expect("json payload");
+        if value.get("notificationType").is_some() {
+            Artifact::Notification(verified.decode().expect("notification payload"))
+        } else if value.get("transactionId").is_some() {
+            Artifact::Transaction(verified.decode().expect("transaction payload"))
+        } else {
+            Artifact::Renewal
+        }
+    }
+
+    /// The notification fixtures in emission order, each with its nested
+    /// transaction independently re-verified through the same predicate (an
+    /// artifact earns nothing from arriving inside a verified envelope).
+    fn notifications_in_order() -> Vec<(NotificationPayload, Option<TransactionPayload>)> {
+        let mut notifications: Vec<(NotificationPayload, Option<TransactionPayload>)> = fixtures()
+            .iter()
+            .filter_map(|(_, jws)| match classify(jws) {
+                Artifact::Notification(payload) => Some(payload),
+                _ => None,
+            })
+            .map(|payload| {
+                let nested = payload.data.as_ref().and_then(|data| {
+                    data.signed_transaction_info.as_deref().map(|jws| {
+                        verify_apple_jws(jws, &anchors::production())
+                            .expect("nested transaction verifies")
+                            .decode::<TransactionPayload>()
+                            .expect("transaction payload")
+                    })
+                });
+                (payload, nested)
+            })
+            .collect();
+        notifications.sort_by_key(|(payload, _)| payload.signed_date);
+        notifications
+    }
+
+    /// The milestone's conformance headline: every artifact Apple signed for
+    /// the rehearsal passes the predicate that was written against a chain we
+    /// minted ourselves — 3-cert x5c, byte-pinned G3 root + G6 intermediate,
+    /// the App-Store-server OID, raw r||s ES256, validity at `signedDate`.
+    #[test]
+    fn every_committed_fixture_verifies_against_apples_production_anchors() {
+        let anchors = anchors::production();
+        for (name, jws) in fixtures() {
+            verify_apple_jws(&jws, &anchors)
+                .unwrap_or_else(|e| panic!("fixture {name} failed the H6 predicate: {e}"));
+        }
+    }
+
+    /// Every transaction-bearing artifact belongs to the rehearsal app and is
+    /// admitted by the sandbox policy — the fixtures and the deployment
+    /// configuration agree, which is what makes them a usable contract.
+    #[test]
+    fn the_captured_artifacts_belong_to_the_rehearsal_app() {
+        let policy = rehearsal_policy();
+        let mut transactions_seen = 0;
+        for (name, jws) in fixtures() {
+            match classify(&jws) {
+                Artifact::Notification(payload) => {
+                    let nested = payload
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.signed_transaction_info.as_deref());
+                    if let Some(nested) = nested {
+                        let transaction: TransactionPayload =
+                            verify_apple_jws(nested, &anchors::production())
+                                .expect("nested transaction verifies")
+                                .decode()
+                                .expect("transaction payload");
+                        policy
+                            .admits(&transaction)
+                            .unwrap_or_else(|e| panic!("{name}: nested refused: {e}"));
+                        transactions_seen += 1;
+                    }
+                }
+                Artifact::Transaction(transaction) => {
+                    policy
+                        .admits(&transaction)
+                        .unwrap_or_else(|e| panic!("{name}: refused: {e}"));
+                    transactions_seen += 1;
+                }
+                Artifact::Renewal => {}
+            }
+        }
+        assert!(
+            transactions_seen >= 2,
+            "the arm would be vacuous: expected the SUBSCRIBED lifecycle and \
+             the status capture to contribute transactions, saw {transactions_seen}"
+        );
+    }
+
+    /// The recorded lifecycle replays through the PURE fold to the terminal
+    /// deactivated row — the revenue story, over real Apple bytes: purchase
+    /// seeds (as `bind_app_store_transaction` would), the renewal advances,
+    /// the cancel only touches, the expiry deactivates.
+    #[test]
+    fn the_recorded_lifecycle_replays_through_the_fold() {
+        let notifications = notifications_in_order();
+        let require = |kind: &str| {
+            notifications
+                .iter()
+                .find(|(payload, _)| payload.notification_type == kind)
+                .unwrap_or_else(|| panic!("the recorded lifecycle is missing {kind}"))
+        };
+        let (subscribed, Some(first_transaction)) = require("SUBSCRIBED") else {
+            panic!("SUBSCRIBED carried no transaction");
+        };
+        require("DID_RENEW");
+        require("DID_CHANGE_RENEWAL_STATUS");
+        require("EXPIRED");
+
+        // Seed the row the way /v1/subscribe's bind did at the rehearsal.
+        let mut row = Subscription {
+            id: 2,
+            root_pub_hash: "13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc"
+                .to_string(),
+            rail: Rail::AppStore,
+            rail_subscription_id: Some(first_transaction.original_transaction_id.clone()),
+            status: SubscriptionStatus::Active,
+            current_period_end: first_transaction.expires_date.map(|ms| ms / 1000),
+            rebind_count: 0,
+            rebound_at: None,
+            plan: Some(first_transaction.product_id.clone()),
+            environment: Some(first_transaction.environment.clone()),
+            last_event_signed_date: Some(first_transaction.signed_date),
+            superseded_rail_subscription_id: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+
+        let mut renewed = false;
+        let mut deactivated = false;
+        for (payload, transaction) in &notifications {
+            if payload.signed_date <= subscribed.signed_date {
+                continue; // TEST predates the purchase; SUBSCRIBED seeded.
+            }
+            let event = NotificationEvent {
+                notification: payload,
+                transaction: transaction.as_ref(),
+            };
+            let mutation = fold(&event, Some(&row));
+            match (payload.notification_type.as_str(), &mutation) {
+                (
+                    "DID_RENEW",
+                    RowMutation::Renew {
+                        current_period_end,
+                        plan,
+                        last_event_signed_date,
+                    },
+                ) => {
+                    assert!(
+                        Some(*current_period_end) > row.current_period_end,
+                        "a renewal must advance the period"
+                    );
+                    row.status = SubscriptionStatus::Active;
+                    row.current_period_end = Some(*current_period_end);
+                    row.plan = Some(plan.clone());
+                    row.last_event_signed_date = Some(*last_event_signed_date);
+                    row.rebind_count = 0;
+                    renewed = true;
+                }
+                ("DID_CHANGE_RENEWAL_STATUS", RowMutation::Touch) => {
+                    // Cancelling is not expiring: the row STAYS active.
+                    assert_eq!(row.status, SubscriptionStatus::Active);
+                    row.last_event_signed_date = transaction
+                        .as_ref()
+                        .map(|transaction| transaction.signed_date);
+                }
+                ("EXPIRED", RowMutation::Deactivate) => {
+                    row.status = SubscriptionStatus::Inactive;
+                    row.last_event_signed_date = transaction
+                        .as_ref()
+                        .map(|transaction| transaction.signed_date);
+                    deactivated = true;
+                }
+                (other, mutation) => {
+                    panic!("{other} folded unexpectedly as {}", mutation.label())
+                }
+            }
+        }
+        assert!(renewed, "the recorded DID_RENEW did not fold as a renewal");
+        assert!(deactivated, "the recorded EXPIRED did not deactivate");
+        assert_eq!(
+            row.status,
+            SubscriptionStatus::Inactive,
+            "the terminal row must be inactive — the 403 the rehearsal observed"
+        );
+    }
+
+    /// The instrument fires: one flipped payload byte fails the signature
+    /// check (which precedes any payload read), not some later gate.
+    #[test]
+    fn a_tampered_fixture_byte_fails_bad_signature() {
+        let (name, jws) = fixtures().into_iter().next().expect("at least one fixture");
+        let mut segments: Vec<String> = jws.split('.').map(str::to_string).collect();
+        assert_eq!(segments.len(), 3, "{name} is not compact JWS");
+        let mut payload = URL_SAFE_NO_PAD
+            .decode(&segments[1])
+            .expect("payload decodes");
+        *payload.last_mut().expect("non-empty payload") ^= 0x01;
+        segments[1] = URL_SAFE_NO_PAD.encode(&payload);
+        let tampered = segments.join(".");
+        assert!(matches!(
+            verify_apple_jws(&tampered, &anchors::production()),
+            Err(JwsError::BadSignature)
+        ));
+    }
+
+    /// And in the other direction: a REAL Apple fixture is refused by the
+    /// hermetic test chain's anchors. The two chains are not interchangeable
+    /// in either direction — which is exactly what makes both suites honest.
+    #[test]
+    fn a_real_apple_fixture_is_refused_by_the_hermetic_chain() {
+        let (_, jws) = fixtures().into_iter().next().expect("at least one fixture");
+        assert!(matches!(
+            verify_apple_jws(&jws, &crate::common::chain().anchors()),
+            Err(JwsError::UnpinnedRoot)
+        ));
+    }
+
+    /// The TEST artifact documents Apple's true wiring-check shape: `data` is
+    /// PRESENT (bundle id + environment) with no nested transaction — the
+    /// hermetic model assumed `data` absent, corrected here by evidence — and
+    /// it folds to the healthy `test_notification` no-op.
+    #[test]
+    fn the_test_fixture_is_a_transactionless_healthy_wiring_check() {
+        let notifications = notifications_in_order();
+        let (test, nested) = notifications
+            .iter()
+            .find(|(payload, _)| payload.notification_type == "TEST")
+            .expect("the TEST fixture is committed");
+        assert!(nested.is_none());
+        let data = test.data.as_ref().expect("TEST carries a data object");
+        assert!(data.signed_transaction_info.is_none());
+        let event = NotificationEvent {
+            notification: test,
+            transaction: None,
+        };
+        assert_eq!(
+            fold(&event, None),
+            RowMutation::None {
+                reason: "test_notification"
+            }
+        );
+    }
+}
