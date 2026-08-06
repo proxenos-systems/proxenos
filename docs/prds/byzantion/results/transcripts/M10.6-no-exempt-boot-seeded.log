@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 6f5f14b5-fb55-4412-a171-149121210f86 with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   0.008s] (1/1) proxenos-agora access::tests::no_exempt_boot_seeded_member_without_voucher_denies_typed
+────────────
+     Summary [   0.009s] 1 test run: 1 passed, 78 skipped

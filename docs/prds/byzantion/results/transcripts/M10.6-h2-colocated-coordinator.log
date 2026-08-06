@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID bf310525-f0d6-4691-b0bb-4bce5729c298 with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   0.011s] (1/1) proxenos-agora access::tests::colocated_coordinator_survives_the_flip
+────────────
+     Summary [   0.011s] 1 test run: 1 passed, 78 skipped

@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+────────────
+ Nextest run ID 867aefe1-6713-43da-ab48-8d6f2d405e62 with nextest profile: default
+    Starting 2 tests across 3 binaries (77 tests skipped)
+        PASS [   7.863s] (1/2) proxenos-agora::coord local_twin::voucher_refresh_ratchet_takes_effect_on_rebind
+        PASS [  11.249s] (2/2) proxenos-agora::coord local_twin::voucher_refresh_ratchet
+────────────
+     Summary [  11.250s] 2 tests run: 2 passed, 77 skipped

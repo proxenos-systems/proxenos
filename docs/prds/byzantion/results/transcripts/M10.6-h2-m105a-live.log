@@ -1,0 +1,34 @@
+# M10.6 H2 live — the m105a hosted-agora stand-up at the pin (2026-08-06)
+# The rig coordinator self-dials its own gated relay (the fsn1 config shape:
+# [coordinator] relay_urls = the relay's own URL). Fixture software root,
+# allow-dev-software — the self-admission mechanism is policy-independent
+# (it keys on the coordinator's endpoint identity, not cert verification).
+
+## agora.log (coordinator up + the three admission arms)
+2026-08-06T05:11:39.926300Z  INFO proxenos_agora::run_loop: boot-seeded slot loaded (hosted) members=3 epoch=1 policy=AllowDevSoftware
+2026-08-06T05:11:39.948310Z  INFO proxenos_agora::run_loop: agora coordinator up (hosted; slot-resolving router) endpoint_id=72b09467dc0df0aaa67090cda2b4057b411e30a466567b9e321ab14f15f8b415 policy=AllowDevSoftware
+2026-08-06T05:11:42.953093Z  INFO endpoint{id=72b09467dc}:relay-actor: iroh::socket::transports::relay::actor: home is now relay http://127.0.0.1:3340/, was None
+2026-08-06T05:11:42.957021Z  INFO relay-http-serve:conn{peer=127.0.0.1:51899}:handler: proxenos_agora::events: relay access event event="allow" endpoint_id="72b09467dc0df0aaa67090cda2b4057b411e30a466567b9e321ab14f15f8b415" connection_id=1 slot="-" detail="self-admission: the relay's own coordinator endpoint"
+2026-08-06T05:11:45.804710Z  INFO relay-http-serve:conn{peer=127.0.0.1:51902}:handler: proxenos_agora::events: relay access event event="entitlement_deny" endpoint_id="a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc" connection_id=2 slot="-" detail="missing voucher"
+2026-08-06T05:12:11.900958Z  INFO relay-http-serve:conn{peer=127.0.0.1:51927}:handler: proxenos_agora::events: relay access event event="entitlement_deny" endpoint_id="a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc" connection_id=3 slot="-" detail="missing voucher"
+
+## agora-events.jsonl (tail)
+{"ts_unix_ms":1785993101016,"event":"allow","endpoint_id":"4f73f166e194c2b315f281f3308b487d9b736dd0848b2a66099cab8f4f412ddf","connection_id":"0","slot":"81dfe32c15163c459abaee69fc5af33d4160bd23453b8fe6c5097f5a0636508a"}
+{"ts_unix_ms":1785993102957,"event":"allow","endpoint_id":"72b09467dc0df0aaa67090cda2b4057b411e30a466567b9e321ab14f15f8b415","connection_id":"1","detail":"self-admission: the relay's own coordinator endpoint"}
+{"ts_unix_ms":1785993105804,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"2","detail":"missing voucher"}
+{"ts_unix_ms":1785993131901,"event":"entitlement_deny","endpoint_id":"a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc","connection_id":"3","detail":"missing voucher"}
+
+## seat-a.log (vouchered activation)
+2026-08-06T05:10:11.882891Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+2026-08-06T05:10:14.881006Z  INFO endpoint{id=4f73f166e1}:relay-actor: iroh::socket::transports::relay::actor: home is now relay http://127.0.0.1:3340/, was None
+2026-08-06T05:11:11.894233Z  INFO mesh: relay voucher refreshed
+2026-08-06T05:11:11.894289Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+2026-08-06T05:12:11.907018Z  INFO mesh: relay voucher refreshed
+2026-08-06T05:12:11.907080Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+
+## seat-b.log (typed deny -> H7 refresh-once -> transport-fail quiet backoff)
+2026-08-06T05:11:15.383261Z  WARN endpoint{id=a22e402c41}:relay-actor:active-relay{url=http://127.0.0.1:3340/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T05:11:16.882039Z  WARN mesh: entitlement fetch failed; retrying error=error sending request for url (http://127.0.0.1:9/v1/voucher) retry_secs=60
+2026-08-06T05:11:45.805325Z  WARN endpoint{id=a22e402c41}:relay-actor:active-relay{url=http://127.0.0.1:3340/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T05:12:11.901728Z  WARN endpoint{id=a22e402c41}:relay-actor:active-relay{url=http://127.0.0.1:3340/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T05:12:16.885908Z  WARN mesh: entitlement fetch failed; retrying error=error sending request for url (http://127.0.0.1:9/v1/voucher) retry_secs=60

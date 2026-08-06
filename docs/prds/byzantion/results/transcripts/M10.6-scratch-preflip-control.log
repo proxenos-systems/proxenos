@@ -1,0 +1,17 @@
+# M10.6 scratch-mesh pre-flip control (2026-08-06T05:21Z)
+# Genesis: rehearsal-app scratch SE root 13043389…bdcc signed epoch 1
+# (member scratch-seat 4b83aa0d…, relay ceiling fsn1) — request composed by
+# mesh-root compose-request; imported via fileImporter; snapshot + root pub
+# exported back. Purchase leg: SUBSCRIBED/RESUBSCRIBE folded 'renewed' row=2
+# (same originalTransactionId — the same-root bind branch), bind unchanged/
+# updated, direct mint control HTTP 200 (token embeds 0416452a…), seat
+# auto-fetch also 200. Pre-flip fsn1 refuses on MEMBERSHIP, not billing:
+
+2026-08-06T05:21:30.445305Z  INFO mesh: snapshot_installed epoch=1 members=1 source=file
+2026-08-06T05:21:30.981473Z  INFO mesh: relay voucher refreshed
+2026-08-06T05:21:30.981513Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+2026-08-06T05:21:33.466307Z  INFO endpoint{id=4b83aa0de5}:relay-actor: iroh::socket::transports::relay::actor: home is now relay https://fsn1.relay.proxenos.systems/, was None
+2026-08-06T05:21:33.958067Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:21:34.453566Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:21:35.031679Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:21:35.581763Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)

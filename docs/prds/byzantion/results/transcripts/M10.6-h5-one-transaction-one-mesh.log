@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+────────────
+ Nextest run ID 8d9a96c9-e16c-407c-b96a-1e2b8b454f95 with nextest profile: default
+    Starting 1 test across 3 binaries (121 tests skipped)
+        PASS [   0.151s] (1/1) proxenos-entitlementd::entitlementd one_transaction_binds_one_mesh
+────────────
+     Summary [   0.151s] 1 test run: 1 passed, 121 skipped

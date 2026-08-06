@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID d9e1d001-53a8-4d06-8e0b-9e4b93e75b72 with nextest profile: default
+    Starting 1 test across 4 binaries (80 tests skipped)
+        PASS [   0.007s] (1/1) proxenos-mesh supervisor::tests::a_relay_authored_reason_is_bounded_at_the_seat
+────────────
+     Summary [   0.007s] 1 test run: 1 passed, 80 skipped

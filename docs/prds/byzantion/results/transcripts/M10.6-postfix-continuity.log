@@ -1,0 +1,34 @@
+# M10.6 gap-fold-3 — function-level house-mesh continuity, POST-FIX (2026-08-06T06:20Z)
+# mac-dev -> mesh -> odin-dev vLLM gpt-oss-120b, through the entitlement-gated fsn1.
+# Pre-fix this arm FAILED: 'no eligible pool (17 candidates filtered out)', the
+# peer eliminated as peer_unreachable because seat-to-seat presence could not
+# re-form (the empty hosted directory). Post-fix (74e9c47):
+
+## mac-dev fleet view
+{
+  "peers": [
+    {
+      "age_secs": 12,
+      "device_uuid": "odin-dev",
+      "fetched_at": "2026-08-06T06:19:58.278193Z",
+      "pools": [
+        {
+          "backend_instance": "3fcc77a1-5264-4254-8b93-f1f8b40d70a3",
+          "enabled": true,
+          "model_variant_id": "gpt-oss-120b-vllm",
+          "node": "odin"
+        }
+      ],
+      "present": true,
+      "rtt_ms": 5,
+      "views": 2
+    }
+  ]
+}
+
+## the round-trip
+model=local/critic-vllm -> resolved gpt-oss-120b-vllm (odin-dev); content: "proxenos"
+## presence recovery (mac-dev journal)
+2026-08-06T06:08:36.260832Z  INFO mesh: presence_changed peer=ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611 from=gone to=up reason=connected rtt_ms="-"
+2026-08-06T06:17:20.935747Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=up to=gone reason=peer_closed(code=0, reason="shutdown") rtt_ms="-"
+2026-08-06T06:17:26.343574Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=gone to=up reason=connected rtt_ms="-"

@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+────────────
+ Nextest run ID a501ef00-163c-4161-84bd-2f4f9f56a4b9 with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [  13.264s] (1/1) proxenos-agora::coord local_twin::typed_reason_prefix_stable
+────────────
+     Summary [  13.265s] 1 test run: 1 passed, 78 skipped
