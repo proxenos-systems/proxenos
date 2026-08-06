@@ -67,7 +67,10 @@ issuer_pubs = ["$FIX/issuer.pub.sec1"]
 
 [coordinator]
 transport_key = "$RUN/agora.transport.key"
-relay_urls = []
+# The relay's own URL — the fsn1 config shape, so the rig exercises the H2
+# self-admission (the coordinator dials its own gated relay voucher-less)
+# rather than skipping the self-dial entirely (byzantion/10.6b).
+relay_urls = ["http://127.0.0.1:3340"]
 lan_discovery = false
 EOF
 
