@@ -3,24 +3,25 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** **Root cause UNRESOLVED; a BIOS-level mitigation is UNDER TEST
-> (2026-08-05).** `frigg` livelocked twice (2026-07-27), the second time with
-> the `systemd-nsresourced` mask applied AND at idle, so that mask is not the
-> fix; the box then went off the network ~1 h into the C-state arm and the
-> investigation was shelved. It is back online as of 2026-08-05 with an
-> operator-applied BIOS change targeting the periodic processor hang — a NEW
-> arm, unvalidated: the prior failures took roughly an hour of uptime to
-> appear, so a single green gate run (~15 min) is a data point, not a
-> discharge. Not blocking any release. **Correction (2026-08-05):**
-> `vars.LINUX_RUNNER` is NOT unset — it has been `frigg-ci` since 2026-07-27,
-> so the `linux` CI job routes to `frigg-1` and cancelled while the box was
-> offline. That job is the only one executing the `--features mesh` lanes.
+> **Blocking:** **Root cause UNRESOLVED; the BIOS C-state arm is UNDER SOAK,
+> two days clean (2026-08-07).** `frigg` livelocked THREE times (2026-07-26/27
+> — the third reached main only with the trial-log salvage below), the later
+> two with the `systemd-nsresourced` mask applied AND at idle; wedges came at
+> ~40 m (under load), 4 h 26 m and 6 h 55 m (idle) of uptime. The box is back
+> as of 2026-08-05 with an operator-applied BIOS change — C-state disablement,
+> the BIOS-level form of the lever the shelved `processor.max_cstate=1` karg
+> arm reached for — and has run ~2 days clean under normal load: past every
+> prior clean interval (previous best 12 h 19 m) and ~7× the longest pre-wedge
+> uptime, but with the lockup probe NOT running, so the evidence is uptime +
+> CI survival, not probe coverage. Operator confidence ~90%; see "Status
+> 2026-08-07". Not blocking any release. `vars.LINUX_RUNNER` has been
+> `frigg-ci` since 2026-07-27, so the `linux` CI job routes to `frigg-1` —
+> the only job executing the `--features mesh` lanes.
 > **First BIOS-arm data points (byzantion/10.5.1, 2026-08-05):** the box
 > survived the full CI `linux` gate (run 31051383870, 22:06–22:17Z) at
-> ~1 h 25 m–1 h 37 m uptime — PAST the historical ~1 h horizon, under full
-> gate load — then a complete workspace build + selfhost roll + voucher
-> fetch through 2 h 19 m uptime, with zero watchdog/MCE/hung-task traces in
-> the boot journal. Positive but not a discharge. **Soak criterion (set at
+> ~1 h 25 m–1 h 37 m uptime, then a complete workspace build + selfhost roll +
+> voucher fetch through 2 h 19 m uptime, with zero watchdog/MCE/hung-task
+> traces in the boot journal. **Soak criterion (set at
 > 10.5.1): the BIOS arm counts as discharged after 7 consecutive days of
 > uptime under normal load (CI jobs + llama serving + the vouchered seat)
 > with zero hardware-watchdog resets, recorded here with uptime captures.**
@@ -28,10 +29,12 @@
 > (A) concurrent transient-scope creation over the session bus — mitigated by
 > test serialization. (B) `systemd-nsresourced`'s BPF-LSM hooks on systemd >=
 > 256 — masked, which removed those tasks from the stuck list but did NOT stop
-> the host locking up. (C) an unexplained whole-host livelock, twice, with
-> disjoint stuck tasks; leading hypothesis is the `xe` (Arc B50) console-repaint
-> path, on direct evidence — see "Second incident". The Zen 1 / SMT erratum is
-> the weaker alternative. Production is unaffected
+> the host locking up. (C) an unexplained whole-host livelock, three times, with
+> disjoint stuck tasks; leading hypothesis is now the Zen 1 idle/low-load freeze
+> via deep C-states — see "The Zen 1 conflation, untangled" — with the `xe`
+> (Arc B50) console-repaint path, previously the lead on direct evidence,
+> reread as the first visible casualty rather than the origin ("Status
+> 2026-08-07"). Production is unaffected
 > by A and B (`proxd` creates sandboxes on demand, not in bursts). **Three earlier
 > claims in this note are RETRACTED and marked inline: the "tests self-skip on
 > unprivileged runners" scoping, the reasoning that excluded hardware, and the
@@ -377,7 +380,7 @@ shape. It is deliberately **not** reboot-surviving — recovery is a manual powe
 cycle, and a probe that resumed on its own could re-wedge the box before it could
 be inspected.
 
-### State as of writing, and why the obvious next test is blocked
+### State as of 2026-07-27, and why the obvious next test was blocked
 
 `LINUX_RUNNER` unset (CI runs hosted); `systemd-nsresourced` masked; SMT
 restored to ON so the GPU hypothesis can be tested alone. **The box is left
@@ -397,6 +400,159 @@ trustworthy for CI.
 
 **Do not file the upstream systemd report.** It is framed around mechanism B as
 the cause, which incident 2 contradicts.
+
+## The trial arms (2026-07-27 → 07-28), salvaged from the un-merged branch
+
+> This section and the three after it were written on the `docs/lockup-smt-arm`
+> branch (PR #166) during the 07-27/28 investigation and never merged; they are
+> folded in here, condensed, after the fact. The SMT arms read differently now —
+> "The Zen 1 conflation, untangled" below is why they could not have found the
+> fault — but the discipline stands: a clean arm is NOT evidence, wedges were
+> intermittent on a 4–7 h scale, and actual observed values (the probe's
+> per-minute `smt=`/`gt=` fields) are the authority on which arm ran, never the
+> operator's intent.
+
+| arm (UTC) | SMT | probe | outcome |
+|---|---|---|---|
+| 07-27 04:14–08:39 | on | **none** | **WEDGED** at 08:39:46, 4 h 26 m. Idle. First anomaly: the `xe` vblank timeout on crtc 0 |
+| 07-27 08:50–15:45 | on | rev 1 to 09:21, then **rev 2** | **WEDGED** at ~15:45:55, 6 h 55 m. Idle. Nothing reached disk — the THIRD livelock, previously uncounted in this note |
+| 07-27 18:10 – 07-28 06:29 | **off** (`nosmt` karg) | rev 2 (from 18:13) | **CLEAN 12 h 19 m** (12 h 16 m probe-covered), then SMT flipped on in place |
+| 07-28 06:29–08:06 | **on** (runtime) | rev 2 | CLEAN 1 h 37 m, ended deliberately (capture-path test, below) |
+| 07-28 08:14–09:39 | **on** (runtime) | rev 2 | CLEAN 1 h 25 m, ended by an operator reset |
+| 07-28 10:44–19:09 | **on** (runtime) | rev 2 | **CLEAN 8 h 25 m** (8 h 18 m SMT-on), ended deliberately to start the C-state arm |
+| 07-28 19:16– | on (**native**, no karg) | rev 2 | the `processor.max_cstate=1` karg arm — ended ~1 h in when the box went off the network, cause never diagnosed; investigation shelved |
+| 2026-08-05– | on (native) | **none** | the BIOS C-state arm — running; see "Status 2026-08-07" |
+
+Two corrections from the branch matter to the reading. **The probe column was
+wrong in both wedge rows as first written**: the first wedged boot ran no probe
+at all, and the second ran rev 2 — real bursts holding the GPU at `gt-c0`
+2233–2250 MHz — for its last 6 h 24 m and wedged anyway. That **falsifies** the
+"a probe that keeps the GPU awake may itself suppress the fault" hedge, and
+leaves the 12 h 19 m clean arm confounded by ONE variable (SMT), not three. And
+the third wedge's discriminator WAS readable after all: the probe's last written
+line is
+
+```
+2026-07-27T15:45:54Z i=343 load=0.24 0.15 0.16 smt=on gt=gt-c6 freq=0 pm=active
+```
+
+— the loop writes its `<3>` kmsg *before* the log line, `i=343`'s kmsg is the
+first thing missing from the journal, and unrelated mesh lines keep landing for
+two more seconds, so this was a wedge, not a reboot, and the last recorded act
+was a console repaint against a GPU asleep in `gt-c6` at `freq=0`. Both captured
+wedges point at deep idle.
+
+**A harness defect worth repeating for the next reader.** A per-boot SMT
+alternation unit was written that toggled
+`/sys/devices/system/cpu/smt/control`, without checking that SMT was pinned
+structurally by a `mitigations=auto,nosmt` karg. It could not have worked, and
+had it appeared to run it would have produced an arm labelled "SMT on" that was
+not one. It has been removed. SMT is controlled at the karg layer; a runtime
+write is possible only because the control file reads `off` rather than
+`forceoff`, and it does NOT survive a reboot — so after any auto-reboot the arm
+silently reverts to SMT off. Same class of error as the rev-1 probe above: a
+test setup is a claim requiring evidence, exactly like a conclusion.
+
+## Capture paths, tested by deliberate crash — both failed (2026-07-28)
+
+Three incidents produced one trace between them, because recovery is a reset
+and a reset writes nothing. Two crash-surviving capture paths were tried,
+**both verified by deliberately panicking the box
+(`echo c > /proc/sysrq-trigger`) rather than by reading their status output** —
+and both failed, which is the whole reason to test them, since "registered",
+"operational" and "loaded" all reported success beforehand.
+
+**`efi_pstore` — non-functional, do not rely on it.** Everything reads correct:
+`pstore: Registered efi_pstore as persistent store backend`, `/sys/fs/pstore`
+mounted, `efivarfs` rw with 145 variables, `pstore_disable=N`,
+`record_size=1024`. A verified panic at 08:06:42 wrote **nothing**;
+`/sys/fs/pstore` was empty on the next boot.
+
+**`kdump` — armed, correctly configured, capture kernel still fails.**
+`kexec-tools` 2.0.32 and `kdump.service` ship on the image; only the
+reservation was missing, so `crashkernel=512M` was appended (`kdumpctl
+estimate` recommends 272M, so it is not undersized) and the unit enabled. It
+arms cleanly (`kexec_crash_loaded=1`) and resolves the ostree layout correctly
+(`xfs /dev/disk/by-uuid/<root>` plus
+`path /ostree/deploy/fedora-coreos/var/crash`). A verified panic at 08:13:30
+still produced no vmcore — the box returned in 36 s against 58 s for the pstore
+crash, so `crash_kexec()` did fire and the capture kernel booted and then died
+on its own `panic=10`. The capture initramfs loads **`xe`** — initialising, in
+the capture kernel, the exact driver then under suspicion, on a GPU whose state
+the panic just left arbitrary — so `modprobe.blacklist=xe` was appended to
+`KDUMP_COMMANDLINE_APPEND` in `/etc/sysconfig/kdump` and the initramfs rebuilt.
+**UNVERIFIED** — treat kdump as broken until a vmcore actually lands in
+`/var/crash`. `kdump-capture.service` logs to journal+console, so one
+deliberate crash watched at the physical screen settles it.
+
+**These changes are LIVE on frigg and this section is their only
+documentation**: the `crashkernel=512M` karg, the kdump unit enabled, the `xe`
+blacklist in `/etc/sysconfig/kdump`, and
+`/etc/sysctl.d/99-lockup-capture.conf` setting `softlockup_panic=1`,
+`hardlockup_panic=1`, `panic_on_oops=1`, `panic=30`. The sysctl file is
+capture-only — it does not touch the stimulus — and is what makes a livelock
+reach kdump at all rather than spinning until the hardware watchdog resets it;
+it also shortens unattended recovery from 60 s to 30 s. Delete the file to
+revert. A working kdump also replaces the wired-netconsole prerequisite
+recorded above for the fbcon unbind: its dump runs in panic context straight
+from the kernel ring buffer and never touches the console.
+
+## The Zen 1 conflation, untangled — the SMT arms probed the wrong knob (2026-07-28)
+
+The "Zen 1 / SMT (weaker)" heading above conflates two different Ryzen 1000
+defects, and pulling them apart is what opened the arm that now looks like the
+fix.
+
+The kernel names one Zen 1 defect at boot: `AMD Zen1 DIV0 bug detected.
+Disable SMT for full protection.` That is a speculative data-leak bug, and SMT
+genuinely is its mitigation — but it does not hang hosts. The Ryzen 1000 defect
+matching THIS symptom is the documented idle/low-load freeze, whose mitigations
+are the BIOS *Power Supply Idle Control → Typical Current Idle* setting or
+removing the deep C-state. **SMT is not among them — so every SMT arm above was
+turning a knob that cannot touch it.** And the host lives in the fault's
+habitat: over the 8 h 25 m arm, `cpu0` C2 residency was 28,670 s of 29,280 s
+uptime (98%), entered 1.19 M times; both captured wedges were idle. (A
+runtime-flip comparability caveat was raised and withdrawn on the branch: the
+observable mitigation state is identical between a runtime SMT flip and native
+SMT — `STIBP: disabled`, `retbleed: SMT vulnerable` either way — so the SMT-on
+clean arms count, and the longest outlives both wedges.)
+
+The first C-state arm (07-28 19:16) restored the exact configuration that
+wedged — `mitigations=auto`, SMT native from boot, the `nosmt` karg removed —
+plus one variable: `processor.max_cstate=1`, verified on the way up rather than
+assumed (cpuidle lists only POLL and C1, C2 gone, C1 residency ~94%, Tctl
+36.4 °C, so the lost C-state costs nothing thermally). Two methodology facts
+recorded with it: this board exposes **no AMD CBS menu**, so *Power Supply Idle
+Control* cannot be set and a C-state lever is the only one available — a clean
+result implicates deep C-states without isolating the power-delivery mechanism
+the erratum is usually attributed to; and `rpm-ostreed-automatic.timer` had a
+different image digest staged, which would have applied silently on any
+wedge-triggered auto-reboot and changed the OS mid-experiment with nothing in
+the trial log to show for it — dropped (`rpm-ostree cleanup -p`) and the timer
+disabled for the duration. The arm ended ~1 h in when the box went off the
+network, cause never diagnosed, and the investigation was shelved until
+2026-08-05.
+
+## Status 2026-08-07 — the BIOS C-state arm, two days clean
+
+The 2026-08-05 BIOS change is C-state disablement — the BIOS-level form of the
+same lever the shelved karg arm reached for. Since then the box has run ~2 days
+clean under normal load (CI `linux` runs including full gates, llama serving,
+the vouchered seat): past every prior clean interval (previous best 12 h 19 m)
+and ~7× the longest pre-wedge uptime. The lockup probe is NOT running, so there
+is no per-minute arm coverage — by this note's own discipline the evidence is
+uptime + CI survival, not probe data. Operator confidence: ~90%. **The 10.5.1
+soak criterion stands**, and the note stays Open until it discharges.
+
+What this does to the ranking: the Zen 1 idle/low-load freeze via deep C-states
+is promoted to leading hypothesis, and the `xe` console-repaint path — the lead
+above, on direct evidence — is demoted to the observed first anomaly rather
+than the origin. The two are compatible: the measured onset stands (normal →
+vblank timeout → journal loss, inside a second), but under the C-state reading
+a deep-idle stall stops interrupt service and the repaint's vblank wait is
+simply the first thing that visibly starves — on both captured wedges the GPU
+sat in `gt-c6` at `freq=0`, idle. That is an interpretation, not a measurement,
+and it is recorded as such, pending the soak.
 
 ## Follow-up (optional, pre-release)
 
