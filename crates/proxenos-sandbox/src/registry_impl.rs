@@ -318,13 +318,13 @@ impl SandboxRegistry for SandboxRegistryImpl {
         // can be live (reconcile owned the rows at startup), so the
         // idempotent Ok(()) stands.
         #[cfg(target_os = "linux")]
-        if let Some(record) = self.store.get_sandbox(sandbox_id).await? {
-            if record.sandbox.kind == SandboxKind::NativeLinuxVm {
-                return match &self.vm {
-                    Some(vm) => vm.destroy(pass, sandbox_id, reason).await,
-                    None => Ok(()),
-                };
-            }
+        if let Some(record) = self.store.get_sandbox(sandbox_id).await?
+            && record.sandbox.kind == SandboxKind::NativeLinuxVm
+        {
+            return match &self.vm {
+                Some(vm) => vm.destroy(pass, sandbox_id, reason).await,
+                None => Ok(()),
+            };
         }
         self.native.destroy(pass, sandbox_id, reason).await
     }

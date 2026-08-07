@@ -177,10 +177,10 @@ fn parse_status(head: &[u8], uri: &str) -> Result<u16, FcApiError> {
 fn content_length(head: &[u8]) -> Option<usize> {
     let text = String::from_utf8_lossy(head);
     for line in text.split("\r\n") {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                return v.trim().parse().ok();
-            }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("content-length")
+        {
+            return v.trim().parse().ok();
         }
     }
     None

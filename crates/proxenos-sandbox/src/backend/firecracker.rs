@@ -475,7 +475,8 @@ impl FirecrackerBackend {
     /// the AVF rounding, replicated (Firecracker's `vcpu_count` is an
     /// integer too). Returns `(vcpu_count, effective_millicores)`.
     fn cpu_count_and_effective(cpu_millicores: u32) -> (u64, u32) {
-        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as u64;
+        let count =
+            (cpu_millicores / 1000 + u32::from(!cpu_millicores.is_multiple_of(1000))).max(1) as u64;
         (count, count as u32 * 1000)
     }
 
