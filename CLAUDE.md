@@ -302,6 +302,21 @@ VHDX RO rootdisk at a 1 GiB floor, the recorded workspace-edit flagship
 IPC tag, no migration; no new workspace dep (`p9` vendored via `[patch.crates-io]`).
 Deep-dive: `invariants.md` capability + FC + Windows sections.
 
+**Closed: byzantion/phase-10 — billing & subscription** (`0.22.0`; PRD
+`docs/prds/byzantion/phase-10-billing-and-subscription.md`; ADR 0028): relay
+entitlement with zero customer identity — the root-signed voucher artifact
+(10.1) · the hosted multi-tenant agora gate (10.2, H1–H4 hardened) · the first
+`ee/` crate `proxenos-entitlementd` (10.3) · the StoreKit-in-Root sandbox rail
+(10.4) · the tag-98 gated/gate_reason append + Fleet-pane surface (10.5a) ·
+the post-audit fleet refresh (10.5.1) · the device leg against real Apple
+(10.5b, `results/M10.5b.jsonl`) · the production service (10.6a) · the fsn1
+FLIP 2026-08-06 + the capstone (10.6b, `results/M10.6.jsonl` PASS on all 27,
+ZERO deferrals — the flagship `paid_voucher_admitted` on a real sandbox
+purchase; the one seat-side defect `74e9c47` = `future/0059` Resolved). Kinds
+stay **51**; zero new IPC tag/grant/proto/migration in the root workspace.
+Deep-dive: `invariants.md` "Mesh coordinator & device identity" (the
+entitlement-gate + hosted-relay bullets).
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -312,8 +327,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.21.0** (the
-byzantion/phase-9 close; the count moved 49→51 back at byzantion/4.3 with
+Registered audit kinds total **51**; workspace version **0.22.0** (the
+byzantion/phase-10 close; the count moved 49→51 back at byzantion/4.3 with
 the two `mesh.inference_*` kinds — the 0.19.1 vLLM-backend patch detail
 lives in the versioning table + PRD `docs/prds/byzantion/vllm-backend.md`).
 The full version history — every phase close and patch batch back to
@@ -372,7 +387,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (closed) · 10 billing (open) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (closed) · 10 billing (closed) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -1188,7 +1203,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the fleet inference data plane; the cross-node model namespace).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
-  (generation Β) phase plan (phase-1 OPEN).
+  (generation Β) phase plan (phases 1–10 closed).
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte
   reproducibility.
 - `docs/future/` — minor issues not blocking any release (consult before assuming an

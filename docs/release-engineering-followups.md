@@ -270,4 +270,10 @@ links here rather than carrying the detail inline.
   grant is open-ended (`CompUntil::Never`), the one comp row that opts out of
   the time-boxing ADR 0028 cites when justifying the rail, and `comp list` is
   the sole visibility surface — a manual CLI invocation with no startup log and
-  no periodic assertion behind it.
+  no periodic assertion behind it. Finally, **rotate the ASC API key at
+  go-public**: the App-Manager-role App Store Connect API key used through
+  phase-10 development has its key ID embedded in a pushed evidence-transcript
+  FILENAME (the 10.6a deploy log); the key file itself never left its two 0600
+  homes, so the remediation is rotation at the ADR-0009 go-public gate — mint a
+  fresh key, update the box env, revoke the old one — not history rewrite. The
+  DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.

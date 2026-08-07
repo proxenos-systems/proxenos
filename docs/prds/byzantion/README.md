@@ -10,8 +10,9 @@
 > discovery phase was inserted as phase-5 at the phase-4 kickoff, shifting
 > fleet UI and billing to 6 and 7; the Windows seat took 7 at its kickoff,
 > shifting billing to 8; the Firecracker tier took 8, shifting billing
-> to 9); **phase-10 OPEN** (2026-07-22 — the billing PRD ratified, ADR
-> 0028 Accepted; closes at `0.22.0`).
+> to 9); **phase-10 CLOSED** (2026-08-07, `0.22.0` — entitlement enforcement
+> LIVE on fsn1 2026-08-06; `results/M10.6.jsonl` PASS on all 27, zero
+> deferrals).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -218,7 +219,7 @@ twins. ADR
 creation under target containment); close texts in the PRD milestone
 sections.
 
-### byzantion/phase-10 — Billing & subscription — **OPEN** (PRD ratified 2026-07-22, ADR 0028) ([PRD](phase-10-billing-and-subscription.md))
+### byzantion/phase-10 — Billing & subscription — **CLOSED** (2026-08-07, `0.22.0`) ([PRD](phase-10-billing-and-subscription.md))
 
 Relay entitlement with zero customer identity, **subscription-or-nothing**
 ([ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)):
@@ -240,4 +241,5 @@ slack} expiry triple. Zero new wire
 surface — audit kinds stay 51; the tag-98 four-field append is the one UI
 signal. Capstone: the recorded fsn1 traversal under `Production` + the SE
 root with a sandbox payment leg (`results/M10.6.jsonl`); App Store go-live
-rides the ADR-0009 go-public gate. Closes at `0.22.0`.
+rides the ADR-0009 go-public gate. Closed at `0.22.0` (2026-08-07; the
+capstone record is `results/M10.6.jsonl`, the flip 2026-08-06T05:25:34Z).

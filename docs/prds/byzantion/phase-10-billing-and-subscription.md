@@ -1,6 +1,6 @@
 # PRD: byzantion/phase-10 — Billing & subscription (relay entitlement with zero customer identity: the voucher, the AGPL gate, the multi-tenant slot registry, the first `ee/` crate)
 
-> **Status: OPEN** — scope authored + ratified 2026-07-22. [ADR
+> **Status: CLOSED** (2026-08-07, `0.22.0`) — scope authored + ratified 2026-07-22. [ADR
 > 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)
 > is **Accepted** (ratified at byzantion/10.0 — the ADR-0023/0026 pattern:
 > operator sign-off on the resolved-decisions ledger below WAS the PRD
@@ -459,6 +459,22 @@ membership-binding) and its own keys, as today.
 **Structurally absent everywhere at Proxenos:** customer names, emails,
 payment instruments; the voucher in any snapshot; durable relay-side
 usage; any entitlement audit kind.
+
+> **Final as-built pass (10.6b close — acceptance criterion 4).** Verified
+> against the live capstone: the relay's per-mesh state is RAM-only (the
+> restart posture stands; epoch floors survive prune, not restart), and the
+> one durable relay-side artifact is the pre-existing operational access
+> stream `events.jsonl`, whose complete row key set —
+> `[connection_id, detail, endpoint_id, event, slot, ts_unix_ms]` — was
+> enumerated in `results/transcripts/M10.6-flip-fsn1-window.log`: access
+> events, not usage metering, and no identity field of any kind. The
+> voucher-never-in-a-snapshot claim moved from structural to BYTE-PROVEN
+> (`M10.6-voucher-never-rides-snapshot.log` — zero credential windows; the
+> one shared value is the public root key, by design). The conceded row
+> exists only at entitlementd (10.5b/10.6a as recorded); no customer
+> name/email/card exists anywhere at Proxenos; Apple received no
+> root-derived value through the whole live arc (purchase → bind → mint →
+> lapse, twice).
 
 ## Security hardening (normative; post-review 2026-07-23)
 
@@ -1314,6 +1330,81 @@ row + versioning PLANNED-marker drop + README phase-10 CLOSED + the staged
 invariants text applied as-built. *Exit:* capstone PASS runtime-computed;
 the close commit green on all lanes.
 
+> **CLOSED** (2026-08-06/07; the flip 2026-08-06T05:25:34Z, the record + this
+> close on 08-07 after the canary tick — the phase's closing commit bumps
+> `0.22.0`). `results/M10.6.jsonl` **PASS on all 27 arms, ZERO deferrals**,
+> verdict mechanically computed (the jq line is in the record's notes); 40
+> transcripts beside it.
+>
+> **The exit, recorded.** fsn1 enforces entitlement: `[relay.entitlement]`
+> `issuer_pubs = ["/etc/proxenos-agora/issuer.pub"]` (issuer
+> `b5e587ff4a25ec65`, byte-verified on both boxes; pins read ONCE at startup
+> ⇒ the flip verb is `restart`), journal `boot-seeded slot loaded (hosted)
+> members=8 epoch=17 policy=Production` — admission = valid `tier=paid`
+> voucher AND membership, the singular predicate, live under `Production` +
+> the durable M1.5 SE root. The flagship `paid_voucher_admitted` ran on a
+> REAL sandbox purchase: scratch SE root `13043389…bdcc`, purchase →
+> mint → warming admit → epoch-2 publish → `slot_filled` → membership-bound,
+> `gated=false tier=1` — two slots coexisting on production. The house mesh
+> rode through on comp-backed vouchers (9 denies, ALL frigg's, cured in 8 s
+> unattended by H7 + the A1a rebind; zero house denies since 05:25:41Z), and
+> the next-day unattended daily refresh advancing tag-98 `tier_expiry`
+> through the production pipeline is the recorded canary
+> (`canary_cycle_rides_the_flipped_relay`) — the restart-driven roll
+> refreshes were distinguished from the timer tick and NOT counted.
+>
+> **The one code defect (74e9c47 — and `future/0059` had already filed it).**
+> `coordinator::session` self-published its NodeAddr as the session's first
+> frame; the hosted router refuses directory ops until a fetch binds the
+> slot, and the publish never retried — a hosted coordinator's directory
+> stayed permanently EMPTY, derived dialing had no candidates, and the flip
+> took fleet presence dark ~45 min. Fixed by moving the publish behind the
+> first successful fetch; discrimination proved by splicing the pre-fix
+> order back (`the_real_client_publishes_its_node_addr_to_a_hosted_directory`
+> fails, `the_real_client_still_publishes_to_a_single_mesh_directory` still
+> passes). `future/0059` — filed 2026-08-03 as P31, prescribing exactly this
+> fix — is Resolved this phase with its severity corrected upward from live
+> evidence. The generalizable lesson is recorded in invariants.md: 10.2
+> widened only the SERVER side; seat-side state had no hosted end-to-end
+> coverage. Grep `docs/future/` before diagnosing anything.
+>
+> **Two non-defects, named so they are never "fixed".** (1) frigg's 9
+> post-flip denies were real (it bound voucherless) and self-cured in 8 s —
+> `relay_auth_bound` is the bind-time token, not the cache file; the
+> "permanently stranded" hypothesis was wrong and is retracted. (2) The
+> scratch mesh's hour of failed coordinator dials was RIG error: a tenant
+> snapshot must name the coordinator as an ordinary member (symmetric
+> admission — the seat's own hook must admit agora;
+> `two_meshes_fill_isolated_slots_and_cross_slot_is_refused` states it).
+> Framed as ADMISSION, NOT CAPABILITY: membership grants transport admission
+> only — a2a still needs the byzantion/3.2 envelope, inference the tag-25
+> grant.
+>
+> **As-built corrections folded at this close.** H2
+> (`colocated_coordinator_survives_the_flip`) is a gate-level UNIT test
+> (access.rs), not the local-twin arm the staged text assumed — the m105a rig
+> was fixed (`08f834e`) to self-dial its own gated relay and now exercises
+> the real thing live; invariants.md's H2 text recast accordingly. The
+> capstone's deny accounting splits BY ENDPOINT (9 house vs 21 scratch
+> bring-up — a bare `grep -c entitlement_deny` conflates a tenant's normal
+> startup with a fleet fault). The canary's fsn1-side window is EMPTY by
+> design (live QUIC connections are deliberately untouched on refresh; the
+> fresh credential presents at the next bind — tag-98 `tier_expiry` is
+> signed-derived from the held voucher, and the relay-side ratchet-on-rebind
+> is `voucher_refresh_ratchet_takes_effect_on_rebind`). `future/0061` filed:
+> a lapsed subscription queues one transaction per missed renewal and each
+> costs a Face ID prompt on next launch (11 in one burst) — the
+> bind-then-finish ordering is correct and must not change.
+>
+> **Consciously skipped, named (operator-agreed at planning).** The live
+> expired-voucher sweep on fsn1 (twin-by-design — `expired_voucher_swept` is
+> the accelerated twin); the rebind rate-limiter live; a Mjolnir post-flip
+> window (admission is not platform-gated); a live rollback rehearsal
+> (rollback stays STAGED: remove the `[relay.entitlement]` block + restart,
+> backup `/root/agora.toml.pre-m106b`, binary
+> `/root/proxenos-agora-pre-m1051`); live H4/warming-cap arms; the live
+> cross-slot fetch probe (twin-covered; probe surgery not warranted).
+
 ## Runbook (the load-bearing ops facts)
 
 - **App Store Connect (10.4 prerequisite):** Root needs an app record +
@@ -1598,7 +1689,11 @@ direction. Foundation scope (`proxenos-capabilities`).
   named there rather than left implied.
 - **Close (10.6b):** CLAUDE.md status snapshot + phase table;
   `versioning.md` PLANNED marker dropped; byzantion README phase-10
-  CLOSED; the data-inventory contract's final as-built pass.
+  CLOSED; the data-inventory contract's final as-built pass. APPLIED at
+  the 0.22.0 close commit — plus the two as-built recasts the staged text
+  could not know: invariants.md's H2 text (a unit arm + the m105a live
+  stand-up, not a local twin) and the new hosted-directory ordering rule
+  (`74e9c47` / `future/0059`).
 
 ## What this phase does NOT cover
 

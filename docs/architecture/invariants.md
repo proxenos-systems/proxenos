@@ -2183,8 +2183,8 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   / `cargo deny`, ubuntu-only, via `--manifest-path ee/Cargo.toml`). The
   one-way edge is a BUILD fact, not a review rule: the root workspace never
   enumerates `ee/` (not a member), and the root gate is green with `ee/`
-  deleted (proven at 10.3; re-proven as the 10.6 capstone arm
-  `ee_absent_builds_green`).
+  deleted (proven at 10.3; re-proven at the 10.6 capstone —
+  `ee_absent_builds_green`, `results/M10.6.jsonl`).
 
 - **Dependencies must be AGPL-outbound-compatible.** Every dependency must be
   redistributable under an AGPL-3.0-only outbound (permissive, or GPL/AGPL-
@@ -2629,8 +2629,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   infrastructure persona; coordinator-only mode is its formalized LAN
   shape). Coordinators self-advertise the append-only directory service
   string `coord`; seats derive coordinator fetch targets from membership ∩
-  directory (static `[[mesh.coordinators]]` = bootstrap + manual
-  override). Coord serving is membership-admission-gated only —
+  directory (hosted: populated only post-binding-fetch — the 10.6b ordering
+  rule in the hardening bullet below; static `[[mesh.coordinators]]` =
+  bootstrap + manual override). Coord serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
 - **The hosted multi-tenant relay is the standalone agora binary's
@@ -2686,8 +2687,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (own issuer, own entitlement service, zero Proxenos involvement) the **sovereign
   twin of the managed tier**; its docstring carries the one footgun — pinning the
   Proxenos issuer key donates your box to every paying Proxenos mesh (pin your
-  own). No IPC tag, grant, proto, migration, or new dep; version stays 0.21.0 (a
-  milestone, not a phase close).
+  own). No IPC tag, grant, proto, migration, or new dep in the root workspace
+  (the phase closed at 0.22.0 with the wire footprint still zero).
 - **The 10.2 hosted-gate hardening (post-review 2026-07-23; the PRD's H1–H4).**
   Four residuals folded into the as-built above, each normative:
   **(H1 — no paid-status enumeration oracle, for a FILLED slot.)** The hosted
@@ -2727,9 +2728,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   coordinator transport `endpoint_id` (threaded from `run_hosted` into
   `with_entitlement`), before the voucher check. NOT an operator exempt-root —
   the id is the relay recognizing ITSELF, never configuration — so ADR 0028
-  decision 7's no-exempt-ROOT rule is intact. The local twin
-  `colocated_coordinator_survives_the_flip` runs BEFORE the fsn1 flip in the
-  10.6 order (without it, the flip kills fleet-wide membership distribution).
+  decision 7's no-exempt-ROOT rule is intact. H2's arm is AS-BUILT a
+  gate-level unit test — the flip's precondition, asserted by
+  `colocated_coordinator_survives_the_flip` (access.rs) — plus the m105a live
+  stand-up (the rig's coordinator self-dials its own gated relay, the fsn1
+  config shape); both ran at the pin BEFORE the 2026-08-06 flip, and fsn1's
+  coordinator served epoch 17 through its own gated relay after it.
   **(H3 — a (re)created slot's epoch floor survives prune.)** `SlotRegistry`
   keeps a process-lifetime `root_pub_hash → max epoch ever installed` map that
   `prune()` NEVER clears. **AS-BUILT (byzantion/10 audit P1): the floor is a
@@ -2805,6 +2809,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   property class — that one accepts a disclosure, this one a bounded denial);
   neither is eliminated, because eliminating them needs a member signal warming
   does not have.
+  **(The hosted-directory ordering rule — byzantion/10.6b, the flip's one
+  defect.)** A hosted coordinator's directory is populated only after a
+  session's binding fetch — the slot-resolving router refuses directory ops
+  until a fetch binds the slot — and derived dialing (membership ∩ directory)
+  depends on that directory, so a seat-side publisher MUST publish after its
+  first successful fetch, never as the session's first frame (`future/0059`,
+  fixed at `74e9c47`; the pre-fix order left a hosted mesh's directory
+  permanently empty and took fleet presence dark for ~45 minutes at the flip —
+  asserted per router persona by
+  `the_real_client_publishes_its_node_addr_to_a_hosted_directory` and
+  `the_real_client_still_publishes_to_a_single_mesh_directory`, and the
+  byzantion/10.2 lesson stands: the hosted fork widened only the server side;
+  seat-side state needs hosted end-to-end coverage too).
 - **A BYO self-hosted relay is private by construction — privacy is the
   membership gate, not the voucher (byzantion/10.2, as-built).** There is no
   allow-all path: `MeshAccessControl` admits only endpoints in the phone-signed
