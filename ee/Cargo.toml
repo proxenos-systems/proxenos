@@ -22,7 +22,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 # The tier license per ADR 0010: governed by ee/COMMERCIAL-LICENSE.md, not the
 # AGPL that covers the rest of the repository. ee/deny.toml (the gate that
 # actually evaluates this tree) and the root deny.toml both carry the matching

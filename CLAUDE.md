@@ -416,7 +416,9 @@ agent must apply:
 ## Prerequisites
 
 - Rust toolchain pinned in `rust-toolchain.toml` (currently `stable`); workspace
-  MSRV is **1.85** (the edition-2024 floor).
+  MSRV is **1.91** (raised from the 1.85 edition-2024 floor: `time` ≥0.3.47
+  / RUSTSEC-2026-0009 needs 1.88, and the mesh feature's `iroh 1.0.1`
+  already required 1.91 — the old claim was stale for mesh builds).
 - Two system packages are required beyond the toolchain: `protoc` (prost codegen)
   and system `libz3` (for `proxenos-prover`, which links the system solver — the
   `z3` crate's `bundled` feature is deliberately off). The per-distro install matrix

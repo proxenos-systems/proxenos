@@ -27,7 +27,7 @@ exclude = ["third_party/arcbox-vz", "third_party/p9"]
 # version at first seed.
 version = "0.21.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 # Guardrail: no workspace crate is published to crates.io (the core ships as the
