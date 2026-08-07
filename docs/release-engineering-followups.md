@@ -233,16 +233,21 @@ links here rather than carrying the detail inline.
   `proxenos-agora` precedent at byzantion/2.1).
 - **Self-hosted Linux CI runner — flip the posture before the repo goes public**: the
   `linux` job runs on the `frigg` bare-metal box behind the `vars.LINUX_RUNNER` repo
-  variable (plan + design: [`docs/build/self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md)).
-  While the repo is PRIVATE the runners are deliberately **non-ephemeral** with a warm
-  in-tree `target/` — that warm cache IS the speedup, and no untrusted code can reach the
-  box. Going public inverts that: a fork PR would execute attacker-controlled code on a
-  persistent machine holding a warm build cache, a shared `CARGO_HOME`, and a
-  Variables-write token. Before the go-public / merge-queue milestone, three things must
-  change together: (1) re-register the runners `--ephemeral`; (2) replace the warm
-  `target/` with **sccache** + a bounded `SCCACHE_CACHE_SIZE` (this is the workload sccache
+  variable, and `linux-app-build` behind the independent `vars.LINUX_APP_RUNNER`
+  (plan + design: [`docs/build/self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md),
+  incl. its Phase-2 containerized lane).
+  While the repo is PRIVATE the runners are deliberately **non-ephemeral** with warm
+  build caches (the in-tree `target/` + the containerized lane's cache mounts) — that
+  warmth IS the speedup, and no untrusted code can reach the box. Going public inverts
+  that: a fork PR would execute attacker-controlled code on a persistent machine holding
+  warm build caches and a shared `CARGO_HOME`. Before the go-public / merge-queue
+  milestone, three things must change together — **covering BOTH variables/lanes**:
+  (1) re-register the runners `--ephemeral`; (2) replace the warm caches with
+  **sccache** + a bounded `SCCACHE_CACHE_SIZE` (this is the workload sccache
   is actually right for — see the "Alternatives considered" entry, which re-opens here by
-  design); (3) **ensure fork PRs never target a self-hosted runner** — that routing rule,
+  design; the containerized lane is already closer to the ephemeral end-state — its
+  toolchain lives in a rebuildable image, not the host); (3) **ensure fork PRs never
+  target a self-hosted runner** — that routing rule,
   not `nosmt` and not the cache design, is the real control. Note the SMT karg
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs

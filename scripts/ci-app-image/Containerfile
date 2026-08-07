@@ -1,0 +1,58 @@
+# The linux-app-build CI container (built on demand by scripts/ci-app-exec.sh).
+#
+# ubuntu-22.04 is the AppImage's glibc floor (Tauri-2, v1.0/phase-10 decision
+# 5): the artifact must be BUILT against it even when the CI job lands on a
+# modern self-hosted host (frigg, FCOS) — which is the whole reason this image
+# exists. Digest-pinned per house convention (assets/base-image); bump the
+# digest deliberately, never by re-resolving the tag in CI.
+FROM docker.io/library/ubuntu:22.04@sha256:3b06811b2afd352be909dd088a004166d665dc76d38b13eada33522a9d915c6f
+
+# Pinned by the repo's .bun-version via ci-app-exec.sh; the image-freshness
+# hash there covers .bun-version, so a bump rebuilds this image automatically.
+ARG BUN_VERSION
+# >= 3.15 for standard proto3 `optional` (byzantion/9.11). apt's 22.04 protoc
+# is 3.12 — the 22.04 pin is the AppImage's GLIBC floor, not a host-tool floor
+# (the same reasoning as the hosted job's taiki-e protoc install).
+ARG PROTOC_VERSION=29.3
+ARG PROTOC_SHA256=3e866620c5be27664f3d2fa2d656b5f3e09b5152b42f1bedbf427b333e90021a
+ARG NEXTEST_VERSION=0.9.104
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# First group: the exact hosted-job apt list (ci.yml "Install webkit2gtk-4.1 +
+# build deps") — keep them in lockstep. Second group: what the hosted runner
+# image preinstalls that stock ubuntu lacks (compilers + fetch/unpack tools).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev \
+      patchelf libseccomp-dev libdbus-1-dev libz3-dev pkg-config \
+      build-essential curl ca-certificates git file xz-utils unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSLo /tmp/protoc.zip \
+      "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" \
+    && echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c \
+    && unzip -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*' \
+    && rm /tmp/protoc.zip
+
+RUN curl -fsSLo /tmp/bun.zip \
+      "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" \
+    && unzip /tmp/bun.zip -d /tmp \
+    && install -m755 /tmp/bun-linux-x64/bun /usr/local/bin/bun \
+    && rm -rf /tmp/bun.zip /tmp/bun-linux-x64
+
+RUN curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/linux" \
+    | tar zxf - -C /usr/local/bin
+
+# The empty prebuilt base-image hatch, baked at a fixed path (the hosted job's
+# step writes it to $RUNNER_TEMP; ci-app-exec.sh exports this path instead).
+# build.rs copies it and include_bytes! yields &[] — no podman, no musl target.
+RUN mkdir -p /opt/proxenos && touch /opt/proxenos/empty-base-image.tar.zst
+
+COPY ci-app-entry.sh /usr/local/bin/ci-app-entry.sh
+
+# The Rust toolchain is deliberately NOT baked: rustup lives in the persistent
+# /root mount (ci-app-exec.sh) and rust-toolchain.toml drives the version, so a
+# stable release doesn't re-download through the image's ephemeral overlay.
+ENV PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+
+ENTRYPOINT ["/usr/local/bin/ci-app-entry.sh"]

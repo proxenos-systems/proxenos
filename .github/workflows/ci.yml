@@ -70,8 +70,8 @@ jobs:
     # docs/build/self-hosted-ci-runner.md
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
-    # default. This is the only job with a timeout because it is the only one
-    # that can land on hardware we own.
+    # default. Only the jobs that can land on hardware we own carry a timeout
+    # (this one and linux-app-build).
     timeout-minutes: 45
     steps:
       - name: Free up runner disk
@@ -427,22 +427,51 @@ jobs:
     # — this is the one job carrying the GTK/webkit toolchain. ubuntu-22.04 is
     # the Tauri-2 glibc floor (decision 5) so the AppImage runs on
     # same-or-newer-glibc distros, incl. immutable ones (Bazzite/ucore).
-    runs-on: ubuntu-22.04
+    #
+    # Second failover lever, same shape as the linux job's LINUX_RUNNER
+    # (independent — the two jobs flip separately). On the self-hosted runner
+    # (frigg, FCOS — modern glibc) the gate + build commands run inside an
+    # ubuntu-22.04 container via scripts/ci-app-exec.sh, because the glibc
+    # floor is a property of the ARTIFACT, not the host; on hosted the shim is
+    # a transparent exec, so the commands below stay byte-identical on both.
+    # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
+    runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
+    # Same reasoning as the linux job: bound a wedged self-hosted box (hosted
+    # cold-cache runs have reached ~35 min — headroom, but not idle room).
+    timeout-minutes: 45
     steps:
       - name: Free up runner disk
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux
-        # job does.
+        # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        if: runner.environment == 'github-hosted'
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+      # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
+      # frigg-ci label and thus a per-instance _work checkout — default clean's
+      # `git clean -ffdx` here would delete the linux job's warm in-tree
+      # target/ on every app-build run, silently regressing the phase-1 win.
+      # (This job's own build cache lives OUTSIDE the tree, in the container
+      # target mount — see scripts/ci-app-exec.sh.)
       - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      # Toolchain/cache/bun/apt/protoc/nextest setup is hosted-only from here:
+      # the self-hosted path gets all of it from the CI container image
+      # (scripts/ci-app-image/Containerfile) + the persistent /root mount.
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - uses: oven-sh/setup-bun@v2
+        if: runner.environment == 'github-hosted'
         with:
           bun-version-file: .bun-version
       - name: Install webkit2gtk-4.1 + build deps
@@ -453,12 +482,16 @@ jobs:
         # standard proto3 `optional` (byzantion/9.11 needs >= 3.15) — the
         # 22.04 pin is the AppImage's GLIBC floor, not a host-tool floor; a
         # modern protoc is installed below (the windows job's idiom).
+        # KEEP IN LOCKSTEP with scripts/ci-app-image/Containerfile (the
+        # container twin of this list).
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
             libz3-dev pkg-config
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@v2
         with:
           tool: protoc
@@ -469,35 +502,42 @@ jobs:
         # point the documented prebuilt hatch at an empty file — build.rs copies
         # it and include_bytes! yields &[], skipping the podman rootfs + musl
         # entrypoint build. Mirrors the macos job's guest-image hatch; the real
-        # base image is a devbox/release concern.
+        # base image is a devbox/release concern. Hosted only: the container
+        # bakes the same empty file and ci-app-exec.sh exports its path.
+        if: runner.environment == 'github-hosted'
         run: |
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: clippy (proxenos-app, desktop)
-        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: Install cargo-nextest
+        if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: test (proxenos-app, desktop)
         # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
         # doctests, so nextest drops no coverage.
-        run: cargo nextest run -p proxenos-app --features desktop
+        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
       - name: doc (proxenos-app, desktop)
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps -p proxenos-app --features desktop
+        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
+        # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
+        # both runner environments (the container's target dir is a cache mount
+        # outside the workspace — target/... would be empty on the host there).
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: scripts/build-app-appimage-linux.sh
+          APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
+        run: scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
       - name: Upload the AppImage artifact
         uses: actions/upload-artifact@v4
         with:
           name: proxenos-appimage
-          path: target/release/bundle/appimage/*.AppImage
+          path: appimage-out/*.AppImage
           if-no-files-found: error
 
   license:
