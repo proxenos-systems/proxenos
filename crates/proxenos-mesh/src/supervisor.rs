@@ -1171,13 +1171,13 @@ impl SupervisorCore {
     /// content (`None` = absent/unreadable — keep the installed set and
     /// keep polling).
     pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>) {
-        if let Some(bytes) = bytes {
-            if self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice()) {
-                self.try_install(&bytes, SnapshotSource::File);
-                // Remember the bytes regardless of verdict: an unchanged
-                // (still-bad) file must not re-log every tick.
-                self.last_snapshot_bytes = Some(bytes);
-            }
+        if let Some(bytes) = bytes
+            && self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice())
+        {
+            self.try_install(&bytes, SnapshotSource::File);
+            // Remember the bytes regardless of verdict: an unchanged
+            // (still-bad) file must not re-log every tick.
+            self.last_snapshot_bytes = Some(bytes);
         }
         self.sweep();
         self.reconcile_redials();
@@ -2733,10 +2733,10 @@ impl SupervisorCore {
         // the last path (kind + relay) is captured here for the status
         // report, presence connections only (the presence discipline), and
         // survives the connection's removal on the peer record.
-        if kind == ConnKind::Presence {
-            if let Some(record) = self.last_presence.get_mut(&key.peer) {
-                record.last_path = Some((m.path_kind, m.relay_url.clone()));
-            }
+        if kind == ConnKind::Presence
+            && let Some(record) = self.last_presence.get_mut(&key.peer)
+        {
+            record.last_path = Some((m.path_kind, m.relay_url.clone()));
         }
         let path_kind = path_kind_str(m.path_kind);
         let rtt_ms = m
@@ -3389,10 +3389,10 @@ impl MeshSupervisor {
             // Reap finished leaf tasks (non-blocking; events and ticks drive
             // the loop often enough that completion never accumulates).
             while let Some(res) = core.tasks.try_join_next() {
-                if let Err(e) = res {
-                    if e.is_panic() {
-                        tracing::warn!(target: "mesh", error = %e, "mesh task panicked");
-                    }
+                if let Err(e) = res
+                    && e.is_panic()
+                {
+                    tracing::warn!(target: "mesh", error = %e, "mesh task panicked");
                 }
             }
             tokio::select! {

@@ -127,10 +127,10 @@ fn unpack_archive(state_dir: &Path, archive: &[u8]) -> Result<UnpackOutcome, San
     }
 
     let want = hex(&hash_of(archive));
-    if let Some(current) = read_disk_hash(state_dir) {
-        if current == want {
-            return Ok(UnpackOutcome::AlreadyCurrent);
-        }
+    if let Some(current) = read_disk_hash(state_dir)
+        && current == want
+    {
+        return Ok(UnpackOutcome::AlreadyCurrent);
     }
 
     let dir = state_dir.join("firecracker-guest");

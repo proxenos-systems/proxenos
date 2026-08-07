@@ -61,14 +61,13 @@ fn main() {
         let req = read_full_request(&mut stream);
         // Append the raw request BEFORE responding, so once the client sees
         // the 204 for request N the capture for N is already durable.
-        if let Some(ref cap) = capture {
-            if let Ok(mut f) = std::fs::OpenOptions::new()
+        if let Some(ref cap) = capture
+            && let Ok(mut f) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(cap)
-            {
-                let _ = f.write_all(&req);
-            }
+        {
+            let _ = f.write_all(&req);
         }
         let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
         // Drop closes the connection — the backend reads to EOF.
@@ -108,10 +107,10 @@ fn read_full_request(stream: &mut std::os::unix::net::UnixStream) -> Vec<u8> {
 fn content_length(headers: &[u8]) -> usize {
     let text = String::from_utf8_lossy(headers);
     for line in text.split("\r\n") {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                return v.trim().parse().unwrap_or(0);
-            }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("content-length")
+        {
+            return v.trim().parse().unwrap_or(0);
         }
     }
     0

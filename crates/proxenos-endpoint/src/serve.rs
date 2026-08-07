@@ -384,24 +384,22 @@ pub(crate) async fn serve_resolved(
     // inference-path action, not a routing gate. On the mesh path this is the
     // serve-through-load arm: the peer waits under progress heartbeats, never
     // a fast-reject.
-    if matches!(pool.residency, Residency::PagedOut | Residency::Evictable) {
-        if let Some(adapter) = state.adapters.iter().find(|a| a.kind() == backend.kind) {
-            if let Err(e) = adapter
-                .ensure_loaded(
-                    &backend.endpoint_url,
-                    secret.as_ref(),
-                    &pool.model_variant_id,
-                )
-                .await
-            {
-                tracing::warn!(
-                    error = %e,
-                    backend = %backend.id.0,
-                    model = %pool.model_variant_id,
-                    "ensure_loaded failed; forwarding anyway"
-                );
-            }
-        }
+    if matches!(pool.residency, Residency::PagedOut | Residency::Evictable)
+        && let Some(adapter) = state.adapters.iter().find(|a| a.kind() == backend.kind)
+        && let Err(e) = adapter
+            .ensure_loaded(
+                &backend.endpoint_url,
+                secret.as_ref(),
+                &pool.model_variant_id,
+            )
+            .await
+    {
+        tracing::warn!(
+            error = %e,
+            backend = %backend.id.0,
+            model = %pool.model_variant_id,
+            "ensure_loaded failed; forwarding anyway"
+        );
     }
 
     // The model rewrite — the ONLY body mutation; everything else verbatim.

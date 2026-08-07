@@ -60,7 +60,7 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 /// length or a non-hex byte. For SECRET material use the zeroizing decoder in
 /// [`signer`] instead — this one allocates an ordinary `Vec`.
 pub(crate) fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     s.as_bytes()

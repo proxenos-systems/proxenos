@@ -269,14 +269,14 @@ fn map_models(body: &ModelsResponse) -> Result<Vec<DiscoveredPool>, AdapterError
     let mut seen_roots: HashSet<&str> = HashSet::new();
     let mut pools = Vec::new();
     for m in &body.data {
-        if let Some(root) = m.root.as_deref() {
-            if !seen_roots.insert(root) {
-                tracing::debug!(
-                    alias = %m.id,
-                    "vLLM probe: skipping served-model alias (same root already pooled)"
-                );
-                continue;
-            }
+        if let Some(root) = m.root.as_deref()
+            && !seen_roots.insert(root)
+        {
+            tracing::debug!(
+                alias = %m.id,
+                "vLLM probe: skipping served-model alias (same root already pooled)"
+            );
+            continue;
         }
         if let Some(base) = m.parent.as_deref() {
             tracing::debug!(

@@ -288,10 +288,10 @@ fn derive_variant_id(id: &str) -> String {
 /// its absence as "not generative" would blank every pool on a shape change.
 fn map_model(m: &LlamaCppModel, caps: &HashMap<&str, &[String]>) -> Option<DiscoveredPool> {
     let capabilities = caps.get(m.id.as_str());
-    if let Some(caps) = capabilities {
-        if !caps.iter().any(|c| c == "completion") {
-            return None;
-        }
+    if let Some(caps) = capabilities
+        && !caps.iter().any(|c| c == "completion")
+    {
+        return None;
     }
     let mut modality = vec![Modality::Text];
     if capabilities

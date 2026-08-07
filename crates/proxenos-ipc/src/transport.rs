@@ -748,10 +748,10 @@ impl MeshConn for IrohConn {
             if p.is_relay() {
                 relay += 1;
                 // Prefer the selected relay path's URL; else the first seen.
-                if relay_url.is_none() || p.is_selected() {
-                    if let TransportAddr::Relay(url) = p.remote_addr() {
-                        relay_url = Some(url.to_string());
-                    }
+                if (relay_url.is_none() || p.is_selected())
+                    && let TransportAddr::Relay(url) = p.remote_addr()
+                {
+                    relay_url = Some(url.to_string());
                 }
             }
             if p.is_selected() {

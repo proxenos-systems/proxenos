@@ -62,8 +62,8 @@ pub fn parse_until(s: &str) -> Result<CompUntil, CompError> {
     if s == "never" {
         return Ok(CompUntil::Never);
     }
-    let format =
-        time::format_description::parse("[year]-[month]-[day]").expect("static format description");
+    let format = time::format_description::parse_borrowed::<2>("[year]-[month]-[day]")
+        .expect("static format description");
     let date = time::Date::parse(s, &format).map_err(|_| CompError::BadUntil)?;
     Ok(CompUntil::At(date.midnight().assume_utc().unix_timestamp()))
 }
