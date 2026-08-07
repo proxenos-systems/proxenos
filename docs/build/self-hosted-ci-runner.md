@@ -725,6 +725,26 @@ upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
 projection: ~51–61 GB steady state).
 
+### Nightly cache refresh
+
+`.github/workflows/nightly-app-cache-refresh.yml` wipes the executing
+instance's `ci-app-cache/target-<instance>` and rebuilds it cold on a
+schedule (`17 11 * * *` — 4:17am PDT / 3:17am PST, the operator's quiet
+hours; an off-`:00` minute dodges GitHub's contended top-of-hour cron slot).
+Disk steady-state therefore becomes ONE day's growth rather than an unbounded
+plateau — the reason the cache-HDD lever likely never triggers — and the cold
+container path (image rebuild-if-stale, rustup install, network fetches)
+stays continuously proven instead of being discovered broken during an
+incident revert. Deliberately NO added jitter: the collision domain is the
+runner's single job slot, and serialization is structural — the refresh
+queues behind anything running, and vice versa. It wipes its OWN instance's
+dir only (held-idle by construction; a sibling instance may be mid-job), keeps
+the small bounded `/root` mount, is gated `if: vars.LINUX_APP_RUNNER != ''`
+(unsetting the lever disables the nightly wholesale), and mirrors ci.yml's
+step names so it doubles as a standing cold-build time series beside the PR
+lane's warm one. Schedule triggers read the default branch, so it activates
+on merge to main.
+
 ### Measurement
 
 Same idiom as milestone 5: ≥5 warm runs, `gh run view --json jobs`, per-step
