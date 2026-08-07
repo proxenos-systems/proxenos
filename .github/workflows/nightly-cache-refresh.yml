@@ -116,28 +116,18 @@ jobs:
         # gate itself. This also rebuilds the REAL base image via rootless
         # podman (no prebuilt hatch on this lane), re-proving that cold path.
         run: scripts/gate.sh
-      - name: Mesh lanes (build + test, cold)
-        # KEEP IN LOCKSTEP with ci.yml's linux-job mesh steps (test/doctests/
-        # clippy/doc for the mesh-gated crates) — the mesh feature builds
-        # distinct feature-hashed artifacts the gate above never compiles, so
-        # skipping them here would leave the morning's first mesh lane cold.
-        # The FC live tier is deliberately absent: it builds no additional
-        # artifacts (same test binaries, filtered), and it is a coverage
-        # lane for PR runs, not a cache to warm.
-        env:
-          RUSTDOCFLAGS: -D warnings
+      - name: No-mesh opt-out lane (build + test, cold)
+        # KEEP IN LOCKSTEP with ci.yml's linux-job no-mesh check. Since the
+        # 2026-08-07 mesh-default flip (the ADR 0015 addendum) the full gate
+        # above IS the mesh lane; the remaining distinct feature-hashed
+        # artifacts are the opt-out build's (--no-default-features), so warm
+        # those instead — skipping them would leave the morning's first
+        # no-mesh check cold. The FC live tier is deliberately absent: it
+        # builds no additional artifacts (same test binaries, filtered), and
+        # it is a coverage lane for PR runs, not a cache to warm.
         run: |
-          cargo nextest run -p proxenos-ipc --features mesh
-          cargo test --doc -p proxenos-ipc --features mesh
-          cargo nextest run -p proxenos-mesh --features mesh
-          cargo nextest run -p proxenos-daemon --features mesh --profile ci
-          cargo nextest run -p proxenos-agora --features mesh
-          cargo clippy -p proxenos-ipc --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-mesh --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-daemon --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
-          cargo doc --no-deps -p proxenos-mesh --features mesh
-          cargo doc --no-deps -p proxenos-agora --features mesh
+          cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
+          cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
       - name: Report build-cache disk usage
         if: always()
         run: scripts/ci-cache-report.sh

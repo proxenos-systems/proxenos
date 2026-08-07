@@ -427,7 +427,8 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
 }
 
 /// The mesh-status passthrough (byzantion/6.1, ADR 0021): the kernel's
-/// [`MeshStatusSource`] impl over the supervisor's [`MeshStatusClient`],
+/// [`MeshStatusSource`] impl over the supervisor's
+/// [`proxenos_mesh::MeshStatusClient`],
 /// installed into `Kernel::mesh_status` after mesh startup — beside the
 /// dialer, and like the dialer NOT gated on `use_fleet_inference`. The
 /// report is assembled inside the supervisor loop; this adapter only

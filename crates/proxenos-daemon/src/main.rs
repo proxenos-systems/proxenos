@@ -97,16 +97,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
-    // flag, no env). A mesh-less build refuses a mesh-enabled config LOUDLY:
-    // silently ignoring the table would betray operator intent.
+    // flag, no env). A mesh-less (--no-default-features) build refuses a
+    // mesh-enabled config LOUDLY: silently ignoring the table would betray
+    // operator intent.
     let mesh_file = launch.mesh;
     #[cfg(not(feature = "mesh"))]
-    if mesh_file.is_some() {
-        anyhow::bail!(
-            "config.toml has a [mesh] table, but this proxd was built without mesh \
-             support — rebuild with `--features mesh`, or remove the [mesh] table"
-        );
-    }
+    config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
     let store = Store::open(&state_dir)
         .await

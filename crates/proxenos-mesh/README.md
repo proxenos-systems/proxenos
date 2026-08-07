@@ -22,11 +22,14 @@ Scoped hard: M1.3 mesh connections carry the presence protocol and NOTHING
 else — no IPC dispatch, no session mint, no attribution over the mesh
 (`future/0022`); unexpected streams on the presence ALPN are closed unread.
 
-**Empty by default.** All code is behind the crate's `mesh` feature
-(`mesh = ["proxenos-ipc/mesh", …]`), so the default `--workspace` gate builds
-an empty crate and grows no iroh dependency. The daemon wires it via its own
-`mesh` feature; enablement at runtime is the `[mesh]` table in
-`<state_dir>/config.toml` (table presence = mesh on).
+All code is behind the crate's `mesh` feature
+(`mesh = ["proxenos-ipc/mesh", …]`). The daemon wires it via its own `mesh`
+feature — ON by default since 2026-08-07 (the ADR 0015 addendum) — so any
+`--workspace` invocation builds this crate fully via feature unification.
+Caveat: a bare `cargo test -p proxenos-mesh` (outside the workspace build)
+still compiles the empty crate — pass `--features mesh` there. Enablement at
+runtime is the `[mesh]` table in `<state_dir>/config.toml` (table presence =
+mesh on).
 
 The supervisor binds exactly ONE ALPN — `proxenos/presence/1` — and mints the
 production ALPN namespace `proxenos/<service>/<version>` (registry
@@ -39,6 +42,7 @@ rides `future/0036`). Observability is log-only structured tracing on target
 contract the m13 live-run harness parses.
 
 Tests: the hermetic endpoint-pair matrix + the deterministic sweep-race test
-live in-lib (`cargo nextest run -p proxenos-mesh --features mesh`); the
-presence machine's table/proptest pair is in `tests/`, gated
-`required-features = ["mesh"]`.
+live in-lib; the presence machine's table/proptest pair is in `tests/`, gated
+`required-features = ["mesh"]`. All of them run in the default `--workspace`
+gate (the 2026-08-07 flip); a bare per-crate run needs
+`cargo nextest run -p proxenos-mesh --features mesh`.

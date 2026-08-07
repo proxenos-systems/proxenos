@@ -16,7 +16,8 @@
 > CI survival, not probe coverage. Operator confidence ~90%; see "Status
 > 2026-08-07". Not blocking any release. `vars.LINUX_RUNNER` has been
 > `frigg-ci` since 2026-07-27, so the `linux` CI job routes to `frigg-1` —
-> the only job executing the `--features mesh` lanes.
+> since the 2026-08-07 mesh-default flip its `--workspace` gate includes the
+> mesh suites (the former per-crate `--features mesh` lanes are subsumed).
 > **First BIOS-arm data points (byzantion/10.5.1, 2026-08-05):** the box
 > survived the full CI `linux` gate (run 31051383870, 22:06–22:17Z) at
 > ~1 h 25 m–1 h 37 m uptime, then a complete workspace build + selfhost roll +

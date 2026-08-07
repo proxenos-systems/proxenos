@@ -314,10 +314,15 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # ADR 0015 (Accepted): iroh is the mesh transport substrate — QUIC/TLS 1.3,
 # dial-by-Ed25519-EndpointId, hole-punch + relay fallback. Graduated from the
 # spikes/iroh-mesh evaluation (recorded GO evidence: H1 one-way door, H5
-# frames-ride-iroh, H9 provision/revoke). Consumed ONLY behind proxenos-ipc's
-# OFF-by-default `mesh` feature, so the default `--workspace` gate never
-# compiles it; it is in the lock, so cargo-deny vets its full transitive tree
-# (see deny.toml [graph]). Known-accepted consequences of adoption: iroh ships
+# frames-ride-iroh, H9 provision/revoke). Consumed behind proxenos-ipc's
+# `mesh` feature — ON by default since 2026-08-07 (the ADR 0015 addendum;
+# proxenos-daemon/-agora carry `default = ["mesh"]`, so the default
+# `--workspace` gate compiles it; `--no-default-features` on the daemon is
+# the iroh-free opt-out, kept honest by the ci.yml no-mesh check);
+# cargo-deny vets its full transitive tree (deny.toml [graph]:
+# all-features = true + shipped-target scoping — literal since 2026-08-07;
+# before that the default-feature graph skipped everything feature-gated).
+# Known-accepted consequences of adoption: iroh ships
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
 iroh = "1"
@@ -354,9 +359,11 @@ proxenos-ipc = { path = "crates/proxenos-ipc" }
 # feature-gated).
 proxenos-mesh-cert = { path = "crates/proxenos-mesh-cert" }
 # byzantion/1.3: the daemon mesh-connection supervisor (revoked-live-connection
-# teardown + presence/keepalive). EMPTY under default features — all code is
-# behind its `mesh` feature, so the default `--workspace` gate still grows no
-# iroh dependency; the daemon wires it via its own `mesh` feature.
+# teardown + presence/keepalive). All code is behind its `mesh` feature; the
+# daemon wires it via its own `mesh` feature — ON by default since 2026-08-07
+# (the ADR 0015 addendum), so the default `--workspace` gate compiles it. A
+# bare `-p proxenos-mesh` build (outside the workspace unification) is still
+# empty without `--features mesh`.
 proxenos-mesh = { path = "crates/proxenos-mesh" }
 proxenos-identity = { path = "crates/proxenos-identity" }
 proxenos-kernel = { path = "crates/proxenos-kernel" }

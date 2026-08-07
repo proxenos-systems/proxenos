@@ -950,7 +950,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   *publish* a `name→EndpointId` map but never signs the binding. (The 0012 allocator
   rule is dissolved — no address allocation exists.)
 - Transport (ADR 0015): iroh (QUIC/TLS 1.3, dial-by-`EndpointId`) behind the
-  `MeshTransport` seam — `proxenos-ipc`'s OFF-by-default `mesh` feature; admission =
+  `MeshTransport` seam — `proxenos-ipc`'s `mesh` feature, ON by default since
+  2026-08-07 (the ADR 0015 addendum: proxenos-daemon + proxenos-agora carry
+  `default = ["mesh"]`; the compile opt-out is `--no-default-features`, kept
+  honest by the ci.yml no-mesh check; runtime stays `[mesh]`-table-gated);
+  admission =
   the `after_handshake` membership gate against the phone-rooted `AuthorizedSet`,
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
