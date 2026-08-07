@@ -99,16 +99,15 @@ fn probe_cgroup_v2() -> bool {
 /// On Fedora/Aurora, neither knob exists; we default to `true`
 /// because Fedora ships with user namespaces enabled by default.
 fn probe_user_namespaces() -> bool {
-    if let Ok(s) = std::fs::read_to_string("/proc/sys/kernel/unprivileged_userns_clone") {
-        if s.trim() == "0" {
-            return false;
-        }
+    if let Ok(s) = std::fs::read_to_string("/proc/sys/kernel/unprivileged_userns_clone")
+        && s.trim() == "0"
+    {
+        return false;
     }
     if let Ok(s) = std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+        && s.trim() == "1"
     {
-        if s.trim() == "1" {
-            return false;
-        }
+        return false;
     }
     true
 }

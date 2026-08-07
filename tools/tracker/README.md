@@ -7,7 +7,8 @@ This directory is the whole mechanism: one zero-dep ESM script (runs under
 header grammar** the lint enforces.
 
 ```
-node tools/tracker/tracker.mjs lint     # validate schemas + index freshness (CI: docs-tracker)
+node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations (CI: docs-tracker)
+node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                         # reconcile GitHub issues to the docs (CI: tracker.yml)
@@ -64,6 +65,80 @@ issue mirror carry. Kind is the item's nature; Severity exists only where a
 defect-style ranking makes sense. Issue state: Open → open, Resolved →
 closed (completed), Declined → closed (not-planned); labels add `kind:*` and
 `severity:*` to the `tracker:future` + `status:*` set.
+
+## Citation lint (`cite`)
+
+A separate corpus and a separate grammar from the header lint above; it shares
+only the findings/report/exit-code machinery. Scope is the **normative** docs —
+`CLAUDE.md`, `docs/architecture/**.md`, `docs/decisions/**.md`. PRDs,
+`docs/foundation/` and `docs/future/` are deliberately out: a PRD is a dated
+record of what was planned and built, not a contract re-read before a change,
+and stale citations there are history, not drift. That exclusion holds only
+while a phase close recasts normative content into `invariants.md`.
+
+The code index is **derived, not curated**: every git-tracked non-markdown text
+file (`git ls-files`, binaries skipped by a NUL-byte probe). That inherits
+`.gitignore`, needs no root list and no extension allow-list, picks up a new
+crate the day it lands, and — because untracked files are invisible to it — a
+citation can never be satisfied by a scratch file in the working tree. The one
+curated path list left is the two-entry test deny-list below.
+
+Fenced code blocks are blanked first (line numbers preserved). Three checks:
+
+- **Resolution.** After a citation verb — `pinned` / `tripwired` / `asserted` /
+  `guarded` / `enforced` / `proven` / `covered`, each followed by `by` or `in`
+  (the list is append-only, and *not* adversary-proof: "checked by" evades it) —
+  every backticked `lower_snake` identifier in the clause must resolve — the
+  `#[test]` index first, then a whole-word token scan plus source-file
+  basenames. **`spikes/` and `third_party/` are excluded from the *test* index
+  on purpose** — an invariant pinned to a throwaway or a vendored upstream test
+  silently unpins on a spike cleanup or a vendor bump, so citing one must fail;
+  vendored code still contributes symbols, since invariants legitimately name
+  vendored knobs. The identifier class is lowercase with at least one underscore, which is
+  what keeps types, consts, errnos (`EROFS`), paths, crate names and CLI
+  commands out; anything else in the clause is skipped silently. **The lint
+  never requires a citation to exist** — a coverage rule over 199 normative
+  bullets would need ~139 hand exemptions and the exemption list becomes the
+  maintained artifact.
+- **Containment.** Where the clause cites an in-repo `.sh` script, every
+  backticked `CamelCase` / underscore-joined / `*.swift` / `*.rs` token in the
+  *enclosing bullet* (column-0 `- ` to the next one) must appear literally in
+  that script; a trailing `*` is a doc glob and is stripped. Shell only —
+  substring containment is meaningless against structured logic. Kill trigger:
+  if this arm produces two false positives, delete it. It exists on one measured
+  true positive.
+- **Constants.** A single backtick span of the form `` `NAME = N` `` must equal
+  the Rust `const`/`static NAME` or proto enum member. The Rust side must be a
+  **single integer literal**, so a computed initializer (`24 * 3600`) does not
+  resolve and the citation is skipped rather than compared — never evaluate Rust
+  expressions. Names with no code symbol at all (env vars, build flags) are
+  skipped.
+
+The clause window runs from the verb to the first blank line, new
+bullet/heading/table row, unquoted `;`, or sentence end; backtick spans never
+terminate it, so `foo.rs` and `v1.0` are safe.
+
+**Why the verb gate is structural, not a convenience** (measured 2026-08-04, so
+the experiment is not worth repeating). Dropping it — checking every backticked
+`lower_snake` identifier in the corpus — puts **1283** identifiers in scope
+instead of 21, and goes red with 19 distinct unresolved. Every one of the 19 was
+inspected and every one is correct prose. They share a grammar: the identifier
+appears inside a **negation, a rename history, or a forward reference** —
+"`set_backend_reachability` *became* `record_backend_probe`", "`backend_memory_state`
+*is not on the trait*", "*there is no general* `set_pool_override`", "the kernel
+*no longer holds* a `sandbox_supervisor`", "`avf_guest_image_corrupted` — added
+*when the code that emits it lands*", "e.g. `vm_3`, `vm_4`" — plus external
+vocabulary (`num_ctx` is an Ollama field, `jetstream_p9` an upstream crate). A
+normative doc names absent things precisely *in order to say they are absent*,
+and no lint can tell that from drift without reading the sentence. The verb is
+what separates a **claim** ("this name enforces the rule") from a **mention**.
+Checking the replacement names in those same sentences is the useful test, and
+all 11 of them resolve.
+
+**The known decay mode:** the cheapest way to clear a dangling-citation failure
+is to delete the citation, which makes the lint green and the doc worse. Nothing
+mechanical sees that — watch the `N tests, M symbols` split in the OK line, and
+treat a phase that lowers it as having traded an assertion for a green.
 
 ## Generated index regions
 

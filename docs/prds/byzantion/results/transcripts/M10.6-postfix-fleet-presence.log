@@ -1,0 +1,40 @@
+# M10.6 — the presence fix rolled to the fleet (2026-08-06T06:2xZ)
+# Fix 74e9c47; all three live seats promoted onto it.
+
+## mac-dev fleet view (post-roll, both peers present)
+{
+  "peers": [
+    {
+      "age_secs": 7,
+      "device_uuid": "frigg",
+      "fetched_at": "2026-08-06T06:22:01.371919Z",
+      "pools": [
+        {
+          "backend_instance": "5da5c733-9263-4ac3-8978-0e042c01e5b8",
+          "enabled": true,
+          "model_variant_id": "gpt-oss-20b",
+          "node": "frigg"
+        }
+      ],
+      "present": true,
+      "rtt_ms": 12,
+      "views": 1
+    },
+    {
+      "age_secs": 7,
+      "device_uuid": "odin-dev",
+      "fetched_at": "2026-08-06T06:22:01.384945Z",
+      "pools": [
+        {
+          "backend_instance": "3fcc77a1-5264-4254-8b93-f1f8b40d70a3",
+          "enabled": true,
+          "model_variant_id": "gpt-oss-120b-vllm",
+          "node": "odin"
+        }
+      ],
+      "present": true,
+      "rtt_ms": 5,
+      "views": 2
+    }
+  ]
+}

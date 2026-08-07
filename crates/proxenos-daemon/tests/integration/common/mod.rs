@@ -2597,11 +2597,11 @@ async fn drive_live_claude_code_workspace_share(
     let host_edit_path = workspace.path().join(EDIT_FILE);
     let mut observed = None;
     for _ in 0..25 {
-        if let Ok(contents) = std::fs::read_to_string(&host_edit_path) {
-            if contents.contains(EDIT_MARKER) {
-                observed = Some(contents);
-                break;
-            }
+        if let Ok(contents) = std::fs::read_to_string(&host_edit_path)
+            && contents.contains(EDIT_MARKER)
+        {
+            observed = Some(contents);
+            break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }

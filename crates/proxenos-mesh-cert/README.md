@@ -97,6 +97,21 @@ the consolidated rules in `docs/architecture/invariants.md` "Mesh coordinator
   The committed golden vectors under `tests/vectors/` are the cross-language
   conformance contract — fixed-key, `se`-stamped, byte-checked in the default
   gate (which also pins the encoding against prost upgrades).
+- **This crate is the domain-label registry** (byzantion/5.1, ADR 0019): every
+  root-signed artifact signs `LABEL || payload`, and each label is per-type,
+  per-version, and NUL-terminated. There are five families — cert, snapshot,
+  revocation, the byzantion/10.1 relay-entitlement **voucher**
+  (`VOUCHER_DOMAIN_LABEL`; signed by a Proxenos *issuer* key over a mesh root
+  carried as payload data — the one inverted trust direction), and the
+  byzantion/10.4 **subscribe-bind proof-of-possession**
+  (`SUBSCRIBE_BIND_DOMAIN_LABEL`; signed BY a mesh root to prove key
+  possession when binding a purchase). Labels are append-only-versioned — a v2
+  is a NEW constant, never an edit — and the freeze table asserts the whole set
+  stays distinct and non-prefixing, so a sixth family inherits the guard.
+  Subscribe-bind is deliberately **ephemeral**: never stored, no validity
+  window (its server nonce is the window), and so no `Verified…` type; this
+  crate contributes only the byte layout, while the signature check and every
+  entitlement decision live in the commercial `ee/` tier.
 - Trust decisions are the **consumer's**: an untrusted cache can store/serve
   the signed blobs, but `AuthorizedSet::from_snapshot` re-verifies everything
   against the pinned root under an explicitly-chosen policy, and callers

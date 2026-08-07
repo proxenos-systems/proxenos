@@ -7,6 +7,7 @@ Product PRDs for the platform's release tracks.
 ```
 prds/
 ├── README.md            (this file)
+├── repo-correctness-hardening.md   cross-cutting correctness fixes (not phase-scoped)
 ├── v1.0/                v1.0 single-machine platform (generation Α — "argos"; label retained)
 │   ├── README.md        v1.0 phase plan + dependency graph
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)

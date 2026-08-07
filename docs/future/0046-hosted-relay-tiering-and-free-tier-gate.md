@@ -1,6 +1,20 @@
 # future/0046 — Hosted relay tiering: free peer-to-peer, paid fallback
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** byzantion/phase-10 kickoff (2026-07-22) — promoted to
+> [ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md);
+> the ratified subscription-or-nothing model DESCOPES §2–§4 (the free-tier
+> grace/token-bucket/CGNAT machinery — preserved below as the recorded
+> fallback if a free tier is ever added), while §5 (voucher presentation +
+> hosted multi-tenancy) and §6 (the UI signal) carry into the
+> byzantion/phase-10 PRD as build inputs. Billing landed as **phase-10**
+> after the fourth shift — the phase-8/phase-9 labels below are the era's,
+> left as recorded. §11's open questions discharge as: Q1 (CGNAT) answered
+> "LAN-only or BYO" by the tier model; Q2 (IAP surface) resolved as the
+> bounded StoreKit exception in Proxenos Root (with `future/0041` §1); Q3
+> mitigated by the full-key fetch POST; Q4/Q5 resolved in the PRD (the
+> bounded warming window; the {7 d validity / daily refresh / 24 h slack}
+> triple); Q6 decoupled (the binary gate needs no upstream ask).
 > **Kind:** design-input
 > **Blocking:** Not blocking; the product build-out of `0043` §5 — "free
 > peer-to-peer, paid fallback": hosted relays assist connection

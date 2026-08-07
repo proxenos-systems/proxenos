@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID e218198c-7314-4d9c-b7d6-901dbfcc362a with nextest profile: default
+    Starting 2 tests across 3 binaries (77 tests skipped)
+        PASS [   0.010s] (1/2) proxenos-agora slots::tests::sighup_clears_the_epoch_floors_and_unstrands_the_slot
+        PASS [   0.011s] (2/2) proxenos-agora slots::tests::stale_snapshot_replay_refused_by_epoch_floor
+────────────
+     Summary [   0.012s] 2 tests run: 2 passed, 77 skipped

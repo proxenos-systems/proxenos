@@ -238,10 +238,10 @@ fn evaluate_pool(
     // endpoint always does; the dry-run path does not), the pool's backend must
     // speak it. Checked early — a target-matched pool on a wrong-flavor backend
     // reports `Flavor`, not a later stage.
-    if let Some(flavor) = request.api_flavor {
-        if !flavor_admits_kind(flavor, backend.kind()) {
-            return Err(FilterStage::Flavor);
-        }
+    if let Some(flavor) = request.api_flavor
+        && !flavor_admits_kind(flavor, backend.kind())
+    {
+        return Err(FilterStage::Flavor);
     }
 
     // Stage 3 — context-window fit. A stated requirement against unknown facts
@@ -254,10 +254,10 @@ fn evaluate_pool(
     }
 
     // Stage 4 — modality.
-    if let Some(m) = request.required_modality {
-        if !pool.model_facts.modality.contains(&m) {
-            return Err(FilterStage::Modality);
-        }
+    if let Some(m) = request.required_modality
+        && !pool.model_facts.modality.contains(&m)
+    {
+        return Err(FilterStage::Modality);
     }
 
     // Stage 5 — peer presence (byzantion/4.1, remote pools only): candidacy,
@@ -272,13 +272,12 @@ fn evaluate_pool(
         // pools only; the model_filter prefix idiom). Blanket default
         // (`None`) admits everything, so this never fires until an operator
         // scopes fleet use.
-        if let Some(patterns) = fleet_use_patterns {
-            if !patterns
+        if let Some(patterns) = fleet_use_patterns
+            && !patterns
                 .iter()
                 .any(|p| pool.model_variant_id.starts_with(p.as_str()))
-            {
-                return Err(FilterStage::CapabilityGate);
-            }
+        {
+            return Err(FilterStage::CapabilityGate);
         }
     }
 

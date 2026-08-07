@@ -83,7 +83,12 @@ proxenos-routing.workspace = true
 # `serve_host_listener` as a background task when PROXENOS_HTTP_LISTEN is set.
 proxenos-endpoint.workspace = true
 # v1.0/7.2: the daemon builds the dispatch HTTP client passed into EndpointState.
+# byzantion/10.5a also POSTs the voucher fetch over it.
 reqwest.workspace = true
+# byzantion/10.5a: the voucher fetch's one-field request/response bodies.
+# Already in this crate's graph (reqwest's `json` feature and the dev-deps both
+# pull it) — this only makes the edge direct.
+serde_json.workspace = true
 # v1.0/phase-2 (2.4): the oMLX adapter + the periodic pool-registry reconcile
 # the daemon spawns as its first background task.
 proxenos-backends.workspace = true

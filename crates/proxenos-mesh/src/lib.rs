@@ -51,7 +51,7 @@
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
-//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it) |
+//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol |
 //! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
@@ -133,6 +133,11 @@ mod supervisor;
 
 #[cfg(feature = "mesh")]
 pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
+/// The ONE managed-relay matching rule (byzantion/10.5a): the supervisor
+/// decides where a voucher attaches with it, and the daemon decides whether to
+/// fetch one at all with it.
+#[cfg(feature = "mesh")]
+pub use endpoint::relay_url_is_managed;
 #[cfg(feature = "mesh")]
 pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,
@@ -155,7 +160,7 @@ pub use proxenos_mesh_cert::{
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshStatusClient,
-    MeshSupervisor, PeerStatus, PeerStatusClient, StaticPeer,
+    MeshSupervisor, PeerStatus, PeerStatusClient, RelayAuthClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level
@@ -249,6 +254,12 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// Application close code: keepalive protocol violation (unknown frame kind,
 /// or frames on the wrong stream). A recorded M1.3 addition to the spec's
 /// 0–3 table, which assigned no code for the violation close it requires.
+///
+/// Reused by the hosted coord router's Phase-1 bind deadline (byzantion/10,
+/// reason `bind-deadline`): a connection that never named a slot has not
+/// followed the protocol either. Reused rather than minting a sixth code
+/// deliberately — the deadline is state-independent by design, and a code of
+/// its own would tell a prober that this relay runs the hosted router.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 /// Application close code: the connection's selected path transits a relay

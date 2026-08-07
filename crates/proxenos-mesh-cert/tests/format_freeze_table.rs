@@ -21,11 +21,14 @@ use proxenos_mesh_cert::{
     ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
     ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, INFERENCE_ENVELOPE_TTL_SECS,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, RelayEntry, SNAPSHOT_DOMAIN_LABEL,
-    SNAPSHOT_FORMAT_VERSION, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
+    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, RelayEntry, RelayVoucher, RelayVoucherPayload,
+    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL,
+    SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
+    VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
     assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
-    external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope, verify_cert,
-    verify_envelope,
+    external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope, mint_voucher,
+    subscribe_bind_signing_bytes, verify_cert, verify_envelope, verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -984,10 +987,257 @@ fn swift_v2_capability_fixture_is_byte_identical_and_production_valid() {
     assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
 }
 
+// =============================================================================
+// The relay-entitlement voucher (byzantion/10.1, ADR 0028) — the fourth
+// `LABEL || payload` root-signed family, golden-vectored from birth like the
+// cert/snapshot/envelope. P-256/RFC 6979 deterministic, so the committed
+// signature is a pure function of (the vector signer, the labeled message).
+// The voucher's ISSUER is the shared VECTOR_SIGNING_SCALAR (the same signer as
+// every other v2 vector); its SUBJECT is a DISTINCT fixed mesh root — the
+// inverted trust direction made concrete in the fixtures.
+// =============================================================================
+
+/// The fixed entitled-mesh-root scalar — test-only, deliberately public;
+/// continues the fixture byte pattern after `REKEY_CAPABILITY_SEED`
+/// (0x61..=0x80). This is the mesh root the voucher ENTITLES (payload data),
+/// distinct from the issuer that signs it.
+const VECTOR_VOUCHER_ROOT_SCALAR: [u8; 32] = [
+    0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70,
+    0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80,
+];
+
+/// Fixed voucher window bracketing `NOW`, inside the 30-day format ceiling (a
+/// 7-day operational window — entitlementd's real stamp), so the committed
+/// voucher verifies forever under the fixed clock.
+const VECTOR_VOUCHER_ISSUED_AT: u64 = NOW - 3600;
+const VECTOR_VOUCHER_VALIDITY_SECS: u64 = 7 * 24 * 3600;
+
+/// Pin the voucher label bytes and version/tier/window constants — the
+/// normative values from ADR 0028 (the trailing NUL is part of the label).
+/// Moving any of these is a format event; a v2 appends NEW constants.
+#[test]
+fn voucher_domain_label_and_constants_are_pinned() {
+    assert_eq!(VOUCHER_DOMAIN_LABEL, b"proxenos-relay-voucher-v1\0");
+    assert_eq!(VOUCHER_FORMAT_VERSION, 1);
+    assert_eq!(VOUCHER_TIER_PAID, 1);
+    assert_eq!(VOUCHER_MAX_VALIDITY_SECS, 2_592_000);
+    assert_eq!(VOUCHER_FORWARD_SKEW_SECS, 300);
+}
+
+/// Deterministically rebuild the voucher vector: minted by the shared vector
+/// signer over a distinct fixed mesh root, at the fixed voucher window.
+fn build_voucher_vector_artifacts() -> (Vec<u8>, RelayVoucher) {
+    let issuer =
+        VoucherIssuerKey::from_seed(&VECTOR_SIGNING_SCALAR).expect("valid P-256 vector scalar");
+    let issuer_pub = issuer.public_sec1();
+    let root_pub_sec1 = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
+        .unwrap()
+        .verifying_key()
+        .to_sec1_bytes()
+        .to_vec();
+    let voucher = mint_voucher(
+        &issuer,
+        RelayVoucherPayload {
+            format_version: 0, // stamped by mint
+            root_pub_sec1,
+            tier: VOUCHER_TIER_PAID,
+            issued_at_unix: VECTOR_VOUCHER_ISSUED_AT,
+            expires_at_unix: VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS,
+            issuer_key_id: vec![], // stamped by mint
+        },
+    )
+    .unwrap();
+    (issuer_pub, voucher)
+}
+
+#[test]
+fn voucher_golden_vectors_pin_the_encoding() {
+    let (issuer_pub, voucher) = build_voucher_vector_artifacts();
+
+    // Byte-identity against the committed contract.
+    assert_eq!(
+        issuer_pub.as_slice(),
+        &include_bytes!("vectors/voucher-issuer-pub.sec1")[..]
+    );
+    assert_eq!(
+        voucher.payload.as_slice(),
+        &include_bytes!("vectors/voucher-payload.bin")[..]
+    );
+    assert_eq!(
+        voucher.signature.as_slice(),
+        &include_bytes!("vectors/voucher-sig.bin")[..]
+    );
+    assert_eq!(
+        voucher.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/voucher.bin")[..]
+    );
+
+    // The committed voucher itself verifies against the committed issuer under
+    // the fixed clock — decoded from the file, not the rebuild.
+    let committed = RelayVoucher::decode(&include_bytes!("vectors/voucher.bin")[..]).unwrap();
+    let verified = verify_voucher(&committed, &[issuer_pub.as_slice()], NOW)
+        .expect("the committed voucher must verify under the fixed clock");
+    assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+    assert_eq!(
+        verified.expires_at_unix(),
+        VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS
+    );
+    assert_eq!(verified.root_pub_sec1().len(), 65);
+}
+
+// =============================================================================
+// The subscribe-bind proof-of-possession (byzantion/10.4, PRD item H5(b)) —
+// the FIFTH `LABEL || …` root-signed family. Unlike the other four this one is
+// ephemeral (never stored, no validity window — the server nonce is the
+// window), so the vector pins the SIGNING BYTES plus one deterministic root
+// signature over them: exactly the two halves the phone and `ee/` each own.
+// =============================================================================
+
+/// The fixed subscribe-bind nonce — test-only; continues the fixture byte
+/// pattern after `VECTOR_VOUCHER_ROOT_SCALAR` (0x61..=0x80).
+const VECTOR_SUBSCRIBE_NONCE: [u8; SUBSCRIBE_BIND_NONCE_LEN] = [
+    0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90,
+    0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0,
+];
+
+/// A fixed compact-JWS-shaped fixture. Its CONTENT is irrelevant (the layout
+/// hashes it opaquely); its shape keeps the fixture honest about what the real
+/// input looks like.
+const VECTOR_SUBSCRIBE_JWS: &str =
+    "eyJhbGciOiJFUzI1NiJ9.eyJvcmlnaW5hbFRyYW5zYWN0aW9uSWQiOiIyMDAwMDAwMDAwMDAwMDAwIn0.c2lnbmF0dXJl";
+
+/// Pin the subscribe-bind label bytes and the nonce width — the normative
+/// values from the phase-10 PRD (the trailing NUL is part of the label).
+/// Moving either is a format event; a v2 appends NEW constants.
+#[test]
+fn subscribe_bind_domain_label_and_constants_are_pinned() {
+    assert_eq!(SUBSCRIBE_BIND_DOMAIN_LABEL, b"proxenos-subscribe-bind-v1\0");
+    assert_eq!(SUBSCRIBE_BIND_NONCE_LEN, 32);
+}
+
+/// Every root-signed family's label must be distinct AND non-prefixing: a
+/// label that prefixed another would reopen the cross-type confusion the v2
+/// domain separation closed. Checked as a set, so a sixth family inherits it.
+#[test]
+fn every_domain_label_is_distinct_and_non_prefixing() {
+    let labels = [
+        CERT_DOMAIN_LABEL,
+        SNAPSHOT_DOMAIN_LABEL,
+        REVOCATION_DOMAIN_LABEL,
+        ENVELOPE_DOMAIN_LABEL,
+        VOUCHER_DOMAIN_LABEL,
+        SUBSCRIBE_BIND_DOMAIN_LABEL,
+    ];
+    for (i, a) in labels.iter().enumerate() {
+        assert!(a.ends_with(b"\0"), "label {i} must be NUL-terminated");
+        for (j, b) in labels.iter().enumerate() {
+            if i != j {
+                assert!(!a.starts_with(b), "label {i} must not be prefixed by {j}");
+            }
+        }
+    }
+}
+
+/// Deterministically rebuild the subscribe-bind vector: the signing bytes for
+/// the fixed (nonce, jws, root) triple, and the fixed mesh root's RFC 6979
+/// signature over them. The root is the SAME fixture scalar the voucher vector
+/// entitles — the two families meeting on one mesh identity, as they do live.
+fn build_subscribe_bind_vector_artifacts() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let root_key = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR).unwrap();
+    let root_pub = root_key.verifying_key().to_sec1_bytes().to_vec();
+    let signing_bytes =
+        subscribe_bind_signing_bytes(&VECTOR_SUBSCRIBE_NONCE, VECTOR_SUBSCRIBE_JWS, &root_pub)
+            .expect("the fixture triple is well-formed");
+    let sig: Signature = root_key.sign(&signing_bytes);
+    (root_pub, signing_bytes, sig.to_bytes().to_vec())
+}
+
+#[test]
+fn subscribe_bind_golden_vectors_pin_the_layout() {
+    let (root_pub, signing_bytes, sig) = build_subscribe_bind_vector_artifacts();
+
+    assert_eq!(
+        root_pub.as_slice(),
+        &include_bytes!("vectors/subscribe-bind-root-pub.sec1")[..]
+    );
+    assert_eq!(
+        signing_bytes.as_slice(),
+        &include_bytes!("vectors/subscribe-bind-signing-bytes.bin")[..]
+    );
+    assert_eq!(
+        sig.as_slice(),
+        &include_bytes!("vectors/subscribe-bind-sig.bin")[..]
+    );
+
+    // The committed signature verifies against the committed root over the
+    // committed bytes — read from the files, not the rebuild. This is the
+    // whole contract `ee/`'s verifier and the Swift signer must both satisfy.
+    use p256::ecdsa::VerifyingKey;
+    use p256::ecdsa::signature::Verifier as _;
+    let committed_bytes = &include_bytes!("vectors/subscribe-bind-signing-bytes.bin")[..];
+    let committed_sig =
+        Signature::from_slice(&include_bytes!("vectors/subscribe-bind-sig.bin")[..]).unwrap();
+    let verifying =
+        VerifyingKey::from_sec1_bytes(&include_bytes!("vectors/subscribe-bind-root-pub.sec1")[..])
+            .unwrap();
+    verifying
+        .verify(committed_bytes, &committed_sig)
+        .expect("the committed subscribe-bind signature must verify");
+}
+
+/// The refusal arms, as a table: both are caught before any signature exists.
+#[test]
+fn subscribe_bind_refusal_table() {
+    let root_pub = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
+        .unwrap()
+        .verifying_key()
+        .to_sec1_bytes()
+        .to_vec();
+    let cases: [(&str, &[u8], &[u8], SubscribeBindError); 4] = [
+        (
+            "short nonce",
+            &[0u8; SUBSCRIBE_BIND_NONCE_LEN - 1],
+            &root_pub,
+            SubscribeBindError::BadNonceLength,
+        ),
+        (
+            "long nonce",
+            &[0u8; SUBSCRIBE_BIND_NONCE_LEN + 1],
+            &root_pub,
+            SubscribeBindError::BadNonceLength,
+        ),
+        (
+            "empty root key",
+            &VECTOR_SUBSCRIBE_NONCE,
+            &[],
+            SubscribeBindError::BadRootKey,
+        ),
+        (
+            "truncated root key",
+            &VECTOR_SUBSCRIBE_NONCE,
+            &root_pub[..64],
+            SubscribeBindError::BadRootKey,
+        ),
+    ];
+    for (name, nonce, root, expected) in cases {
+        assert_eq!(
+            subscribe_bind_signing_bytes(nonce, VECTOR_SUBSCRIBE_JWS, root),
+            Err(expected),
+            "{name}"
+        );
+    }
+    // The reason vocabulary is append-only — pin the strings.
+    assert_eq!(
+        SubscribeBindError::BadNonceLength.reason(),
+        "bad_nonce_length"
+    );
+    assert_eq!(SubscribeBindError::BadRootKey.reason(), "bad_root_key");
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
-    // Writes ONLY the v2 + envelope families. The v1 files (cert*.bin,
+    // Writes ONLY the v2 + envelope + voucher families. The v1 files (cert*.bin,
     // snapshot-{1,2,4}.bin, swift-*) are frozen history — refusal fixtures —
     // and are NEVER rewritten; the swift-v2-* fixtures are produced by the
     // operator-run Swift suite (produceSwiftFixture, PROXENOS_FIXTURE_OUT_DIR
@@ -1014,4 +1264,17 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("envelope-payload.bin"), &envelope.payload).unwrap();
     std::fs::write(dir.join("envelope-sig.bin"), &envelope.sig).unwrap();
     std::fs::write(dir.join("envelope.bin"), envelope.encode_to_vec()).unwrap();
+
+    // The relay-entitlement voucher family (byzantion/10.1).
+    let (voucher_issuer, voucher) = build_voucher_vector_artifacts();
+    std::fs::write(dir.join("voucher-issuer-pub.sec1"), &voucher_issuer).unwrap();
+    std::fs::write(dir.join("voucher-payload.bin"), &voucher.payload).unwrap();
+    std::fs::write(dir.join("voucher-sig.bin"), &voucher.signature).unwrap();
+    std::fs::write(dir.join("voucher.bin"), voucher.encode_to_vec()).unwrap();
+
+    // The subscribe-bind proof-of-possession family (byzantion/10.4).
+    let (bind_root, bind_bytes, bind_sig) = build_subscribe_bind_vector_artifacts();
+    std::fs::write(dir.join("subscribe-bind-root-pub.sec1"), &bind_root).unwrap();
+    std::fs::write(dir.join("subscribe-bind-signing-bytes.bin"), &bind_bytes).unwrap();
+    std::fs::write(dir.join("subscribe-bind-sig.bin"), &bind_sig).unwrap();
 }

@@ -182,10 +182,13 @@ enum Bound {
 }
 
 impl Bound {
-    fn endpoint(&self) -> &Endpoint {
+    // Owned since the 10.5a A1a rebind: `IrohTransport::endpoint` clones the
+    // current inner endpoint out of its lock, so a reference can't outlive
+    // the accessor. `Endpoint` is a cheap handle.
+    fn endpoint(&self) -> Endpoint {
         match self {
             Self::Graduated(t) => t.endpoint(),
-            Self::Direct(e) => e,
+            Self::Direct(e) => e.clone(),
         }
     }
 }
@@ -592,7 +595,7 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
     };
 
     // --- 1. the relay-forced proxd-frame round-trip ------------------------
-    let a_conn = dial_raw(a.endpoint(), peer_id, &relay_url, GATE_ALPN, DIAL_TIMEOUT).await;
+    let a_conn = dial_raw(&a.endpoint(), peer_id, &relay_url, GATE_ALPN, DIAL_TIMEOUT).await;
     let mut a_framed = match &a_conn {
         Ok(conn) => Some(frame_stream(conn).await?),
         Err(e) => {
@@ -615,7 +618,7 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
 
     // --- 2. unauthorized endpoint refused at the relay ---------------------
     let denied = dial_raw(
-        c.endpoint(),
+        &c.endpoint(),
         peer_id,
         &relay_url,
         GATE_ALPN,
@@ -625,7 +628,7 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
     r.assert_true("M1.1.unauthorized_dial_failed", denied.is_err());
 
     // --- 3. revocation: swap → live disconnect → traffic stops -------------
-    let d_conn = dial_raw(d.endpoint(), peer_id, &relay_url, GATE_ALPN, DIAL_TIMEOUT).await?;
+    let d_conn = dial_raw(&d.endpoint(), peer_id, &relay_url, GATE_ALPN, DIAL_TIMEOUT).await?;
     let mut d_framed = frame_stream(&d_conn).await?;
     request_id += 1;
     r.assert_true(
@@ -661,7 +664,7 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
     // A fresh dial from the revoked endpoint is refused (relay reconnect
     // denied at on_connect → no path to B).
     let redial = dial_raw(
-        d.endpoint(),
+        &d.endpoint(),
         peer_id,
         &relay_url,
         GATE_ALPN,
@@ -855,7 +858,7 @@ pub async fn load(flags: &Flags) -> anyhow::Result<bool> {
     r.record("H3c.frame_bytes", frame_bytes as u64);
 
     let conn = dial_raw(
-        bound.endpoint(),
+        &bound.endpoint(),
         peer_id,
         &relay_url,
         LOAD_ALPN,

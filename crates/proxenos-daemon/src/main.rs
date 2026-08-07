@@ -16,6 +16,11 @@
 mod a2a;
 mod cli;
 mod config;
+// byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
+// and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
+// in `config` beside its siblings, for the same reason.
+#[cfg(feature = "mesh")]
+mod entitlement;
 #[cfg(feature = "mesh")]
 mod fleet;
 // byzantion/4.3: the fleet inference data plane's daemon halves — the
@@ -1183,8 +1188,17 @@ async fn main() -> anyhow::Result<()> {
     // resolved verifier policy; everything after start rides the task loop.
     #[cfg(feature = "mesh")]
     if let Some(mesh_file) = mesh_file {
+        // byzantion/10.5a: resolved before the table is consumed; the seat's
+        // relay-entitlement posture. Defaults alone are DORMANT — nothing here
+        // makes a call until a managed relay is actually in the seat's
+        // posture.
+        let entitlement_settings = entitlement::Settings::resolve(mesh_file.entitlement.as_ref());
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
+        // H7's wake channel: capacity 1, so a full channel already means "a
+        // refetch is pending" and a second deny needs no queue slot.
+        let (forced_tx, forced_rx) = tokio::sync::mpsc::channel(1);
+        cfg.entitlement_refresh = Some(forced_tx);
         // byzantion/2.1: the audit pump — the supervisor surfaces
         // consequential lifecycle facts (snapshot installed/rejected, peer
         // removed) and the DAEMON appends the three mesh.* kinds,
@@ -1220,6 +1234,15 @@ async fn main() -> anyhow::Result<()> {
             ));
         }
         let capability_key_path = cfg.capability_key_path.clone();
+        // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the
+        // hash preimage is the endpoint's auth bar), and `start` consumes the
+        // config — so capture the inputs first. `relay_urls` is the bootstrap
+        // half of the dormancy gate (contract resolution 1).
+        let entitlement_inputs = (
+            cfg.root_pub_path.clone(),
+            cfg.relay_urls.clone(),
+            state_dir.join("mesh"),
+        );
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1245,6 +1268,54 @@ async fn main() -> anyhow::Result<()> {
             .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
             )));
+        // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
+        // seat, like the status wiring and for the same reason — the gate that
+        // decides whether it does anything is the seat's relay POSTURE, not a
+        // config opt-in, so a ceremony that adds a managed relay starts the
+        // fetches without a config edit.
+        {
+            let (root_pub_path, bootstrap_urls, mesh_dir) = entitlement_inputs;
+            match std::fs::read(&root_pub_path) {
+                Ok(root_pub_sec1) => {
+                    let status = supervisor.mesh_status_client();
+                    let relay_auth = supervisor.relay_auth_client();
+                    let token = shutdown.clone();
+                    tasks.spawn(entitlement::refresh_task(
+                        entitlement_settings,
+                        mesh_dir,
+                        root_pub_sec1,
+                        relay_auth,
+                        move || {
+                            let status = status.clone();
+                            let bootstrap_urls = bootstrap_urls.clone();
+                            async move {
+                                let relays = status.status().await.ok()?.relays?;
+                                Some(entitlement::Posture {
+                                    bootstrap_active: relays.bootstrap_active,
+                                    effective: relays
+                                        .effective
+                                        .into_iter()
+                                        .map(|r| r.url)
+                                        .collect(),
+                                    bootstrap_urls,
+                                })
+                            }
+                        },
+                        forced_rx,
+                        token,
+                    ));
+                }
+                // Unreachable in practice: `start` already hard-failed on an
+                // unreadable pinned root. Handled rather than unwrapped so a
+                // future reordering degrades to "no voucher" instead of a
+                // panic.
+                Err(e) => tracing::warn!(
+                    target: "mesh",
+                    error = %e,
+                    "pinned root unreadable; no voucher refresh"
+                ),
+            }
+        }
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on
         // the reconcile_pools idiom (immediate first tick), gated on the
         // operator's `use_fleet_inference` opt-in.

@@ -1,0 +1,85 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 72f6dab5-d9a4-4444-80db-7666193fb39f with nextest profile: default
+    Starting 79 tests across 3 binaries
+        PASS [   0.012s] ( 1/79) proxenos-agora access::tests::colocated_coordinator_survives_the_flip
+        PASS [   0.012s] ( 2/79) proxenos-agora config::tests::entitlement_section_parses_with_defaults_and_overrides
+        PASS [   0.012s] ( 3/79) proxenos-agora access::tests::member_allowed_and_registered_nonmember_denied
+        PASS [   0.013s] ( 4/79) proxenos-agora boot::tests::verifies_against_the_pinned_root_and_fails_closed
+        PASS [   0.013s] ( 5/79) proxenos-agora access::tests::no_exempt_boot_seeded_member_without_voucher_denies_typed
+        PASS [   0.013s] ( 6/79) proxenos-agora access::tests::disconnect_unregisters_only_the_ended_connection
+        PASS [   0.013s] ( 7/79) proxenos-agora access::tests::on_disconnect_attributes_to_the_owning_slot
+        PASS [   0.013s] ( 8/79) proxenos-agora access::tests::a_pin_that_does_not_parse_denies_every_seat_as_unknown_issuer
+        PASS [   0.013s] ( 9/79) proxenos-agora access::tests::entitlement_deny_grammar_is_parsing_stable
+        PASS [   0.014s] (10/79) proxenos-agora access::tests::a_rings_voucher_verifies_only_where_its_issuer_is_pinned
+        PASS [   0.014s] (11/79) proxenos-agora boot::tests::production_policy_empties_a_software_root_snapshot
+        PASS [   0.014s] (12/79) proxenos-agora config::tests::coordinator_section_parses_with_and_without_relays
+        PASS [   0.015s] (13/79) proxenos-agora config::tests::explicit_production_policy_parses
+        PASS [   0.015s] (14/79) proxenos-agora access::tests::valid_voucher_admits_member_and_warming_denies_post_fill_nonmember
+        PASS [   0.016s] (15/79) proxenos-agora access::tests::periodic_sweep_retries_until_the_revoked_endpoint_leaves_the_live_map
+        PASS [   0.016s] (16/79) proxenos-agora access::tests::sweep_disconnects_exactly_the_revoked_live_endpoint
+        PASS [   0.017s] (17/79) proxenos-agora access::tests::admission_follows_the_shared_set_written_by_another_consumer
+        PASS [   0.017s] (18/79) proxenos-agora access::tests::warming_admits_are_endpoint_bounded
+        PASS [   0.008s] (19/79) proxenos-agora config::tests::full_config_parses_with_explicit_dev_policy_and_tls
+        PASS [   0.008s] (20/79) proxenos-agora config::tests::minimal_config_defaults_to_production_policy
+        PASS [   0.010s] (21/79) proxenos-agora config::tests::roles_may_all_be_absent_in_the_parse
+        PASS [   0.009s] (22/79) proxenos-agora config::tests::unknown_keys_are_rejected_everywhere
+        PASS [   0.009s] (23/79) proxenos-agora run_loop::tests::a_malformed_pin_bails_naming_the_path_and_the_length
+        PASS [   0.009s] (24/79) proxenos-agora slots::tests::a_detached_slot_admits_no_session
+        PASS [   0.011s] (25/79) proxenos-agora run_loop::tests::a_missing_pin_and_an_empty_list_both_bail
+        PASS [   0.011s] (26/79) proxenos-agora slots::tests::a_lapsed_slot_admits_no_session_on_either_plane
+        PASS [   0.011s] (27/79) proxenos-agora run_loop::tests::a_valid_pin_loads_and_its_key_id_is_the_voucher_selector
+        PASS [   0.012s] (28/79) proxenos-agora slots::tests::a_pruned_slot_refuses_new_seats_and_new_installs
+        PASS [   0.011s] (29/79) proxenos-agora slots::tests::a_sweep_targets_connections_not_endpoints
+        PASS [   0.012s] (30/79) proxenos-agora slots::tests::a_sweep_reports_every_connection_of_a_revoked_endpoint
+        PASS [   0.011s] (31/79) proxenos-agora slots::tests::a_warming_slot_bounds_connections_as_well_as_endpoints
+        PASS [   0.014s] (32/79) proxenos-agora slots::tests::a_filled_slot_lets_a_member_publish_their_own_removal
+        PASS [   0.014s] (33/79) proxenos-agora slots::tests::a_pruned_slot_is_refilled_at_its_own_epoch
+        PASS [   0.011s] (34/79) proxenos-agora slots::tests::cross_slot_snapshot_is_refused_structurally
+        PASS [   0.012s] (35/79) proxenos-agora slots::tests::an_empty_slot_refuses_a_publisher_the_snapshot_omits
+        PASS [   0.012s] (36/79) proxenos-agora slots::tests::any_admits_is_member_or_warming
+        PASS [   0.011s] (37/79) proxenos-agora slots::tests::get_or_create_is_purchase_gated_and_idempotent
+        PASS [   0.010s] (38/79) proxenos-agora slots::tests::horizon_ratchet_is_monotonic_max
+        PASS [   0.010s] (39/79) proxenos-agora slots::tests::remove_live_clears_both_indexes
+        PASS [   0.011s] (40/79) proxenos-agora slots::tests::ratchet_and_slack_sweep_boundary_is_strict
+        PASS [   0.010s] (41/79) proxenos-agora slots::tests::slot_key_is_the_full_65_byte_sec1_hash
+        PASS [   0.011s] (42/79) proxenos-agora slots::tests::sweep_on_fill_evicts_the_squatter_keeps_the_member
+        PASS [   0.014s] (43/79) proxenos-agora slots::tests::prune_drops_lapsed_empty_slots_keeps_active_and_boot
+        PASS [   0.015s] (44/79) proxenos-agora slots::tests::sighup_clears_the_epoch_floors_and_unstrands_the_slot
+        PASS [   0.012s] (45/79) proxenos-agora slots::tests::warming_lapse_sweeps_the_provisional_admits
+        PASS [   0.012s] (46/79) proxenos-agora store::tests::fetch_arms_and_the_unknown_authority_refusal
+        PASS [   0.015s] (47/79) proxenos-agora slots::tests::stale_snapshot_replay_refused_by_epoch_floor
+        PASS [   0.012s] (48/79) proxenos-agora store::tests::install_pushes_the_epoch_to_subscribers
+        PASS [   0.013s] (49/79) proxenos-agora slots::tests::warming_predicate_empty_in_window_only_and_boot_never
+        PASS [   0.016s] (50/79) proxenos-agora store::tests::install_matrix_verify_failures_keep_the_installed_set
+        PASS [   0.017s] (51/79) proxenos-agora store::tests::directory_about_self_membership_and_prune
+        PASS [   0.019s] (52/79) proxenos-agora store::tests::install_iff_greater_and_the_removal_diff
+        PASS [   0.030s] (53/79) proxenos-agora::coord install_gate_table::epoch_sequences_resolve_to_the_highest_valid_epoch
+        PASS [   0.065s] (54/79) proxenos-agora slots::tests::the_warming_cap_holds_under_concurrent_admits
+        PASS [   1.822s] (55/79) proxenos-agora store::tests::concurrent_installs_keep_membership_and_served_bytes_in_lockstep
+        PASS [   7.044s] (56/79) proxenos-agora::coord directory_publish_query_about_self_and_prune
+        PASS [   8.065s] (57/79) proxenos-agora::coord hosted_multitenant::two_meshes_fill_isolated_slots_and_cross_slot_is_refused
+        PASS [   9.106s] (58/79) proxenos-agora::coord hosted_multitenant::a_bound_session_is_torn_down_when_its_entitlement_lapses
+        PASS [  10.150s] (59/79) proxenos-agora::coord fetch_arms_over_the_wire
+        PASS [  11.221s] (60/79) proxenos-agora::coord hosted_multitenant::foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming
+        PASS [  11.558s] (61/79) proxenos-agora::coord install_gate_proptest::install_gate_is_monotone_and_classifies_exactly
+        PASS [  12.545s] (62/79) proxenos-agora::coord daemon_supervisor_full_loop_via_real_agora
+        PASS [  17.153s] (63/79) proxenos-agora::coord local_twin::a_relay_side_disconnect_reconnects_with_the_original_token
+        PASS [  18.573s] (64/79) proxenos-agora::coord local_twin::paid_voucher_admitted
+        PASS [  19.323s] (65/79) proxenos-agora::coord install_gate_parity_across_personas
+        PASS [  19.329s] (66/79) proxenos-agora::coord local_twin::expired_voucher_swept
+        PASS [  20.253s] (67/79) proxenos-agora::coord local_twin::no_voucher_deny_reaches_the_seat_classifier
+        PASS [  21.013s] (68/79) proxenos-agora::coord local_twin::bootstrap_gate_reaches_the_wire_live
+        PASS [  21.514s] (69/79) proxenos-agora::coord local_twin::unauthorized_deny_is_not_a_billing_claim
+        PASS [  23.043s] (70/79) proxenos-agora::coord local_twin::no_voucher_denied_at_connect
+        PASS [  13.948s] (71/79) proxenos-agora::coord publish_pushes_notify_and_tears_down_the_revoked_member
+        PASS [  13.610s] (72/79) proxenos-agora::coord reconciliation_refeeds_a_stale_coordinator
+        PASS [  13.276s] (73/79) proxenos-agora::coord state_dir_is_byte_unchanged_after_ingest_traffic
+        PASS [  13.303s] (74/79) proxenos-agora::coord stranger_is_refused_at_admission_before_any_coord_byte
+        PASS [  26.885s] (75/79) proxenos-agora::coord local_twin::typed_reason_prefix_stable
+        PASS [  20.510s] (76/79) proxenos-agora::coord local_twin::voucher_refresh_ratchet_takes_effect_on_rebind
+        PASS [  20.478s] (77/79) proxenos-agora::coord local_twin::voucher_refresh_rebinds_and_admits_live
+        PASS [  29.419s] (78/79) proxenos-agora::coord local_twin::a_live_relay_auth_swap_never_re_authenticates
+        PASS [  28.032s] (79/79) proxenos-agora::coord local_twin::voucher_refresh_ratchet
+────────────
+     Summary [  29.882s] 79 tests run: 79 passed, 0 skipped

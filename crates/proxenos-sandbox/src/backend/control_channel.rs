@@ -433,9 +433,9 @@ async fn route_exit_frame(
         }
     }
     let mut attaches = active_attaches.lock().await;
-    if let Some(mut slot) = attaches.remove(&exit.exec_id) {
-        if let Some(tx) = slot.exit_tx.take() {
-            let _ = tx.send(exit);
-        }
+    if let Some(mut slot) = attaches.remove(&exit.exec_id)
+        && let Some(tx) = slot.exit_tx.take()
+    {
+        let _ = tx.send(exit);
     }
 }

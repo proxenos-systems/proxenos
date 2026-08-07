@@ -102,12 +102,24 @@ use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
 
 mod envelope;
+mod subscribe_bind;
+mod voucher;
 
 pub use envelope::{
     CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, ENVELOPE_DEFAULT_TTL_SECS,
     ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
     ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, FLEET_VIEW_ENVELOPE_TTL_SECS,
     INFERENCE_ENVELOPE_TTL_SECS, VerifiedEnvelope, mint_envelope, verify_envelope,
+};
+pub use subscribe_bind::{
+    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
+    subscribe_bind_signing_bytes,
+};
+pub use voucher::{
+    RelayVoucher, RelayVoucherPayload, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifiedVoucher,
+    VoucherError, VoucherIssuerKey, assemble_voucher, decode_token, encode_token, issuer_key_id_of,
+    mint_voucher, root_pub_hash, valid_pub_sec1, verify_voucher, voucher_signing_bytes,
 };
 
 /// The cert-format version this crate mints and validates. Trust-affecting

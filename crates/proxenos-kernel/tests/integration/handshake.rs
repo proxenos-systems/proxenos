@@ -846,9 +846,17 @@ async fn query_mesh_status_gates_and_relays_the_report() {
             effective: vec![proto::MeshRelayEffectiveProto {
                 name: "fsn1".to_string(),
                 url: "https://fsn1.relay.example".to_string(),
+                // byzantion/10.5a's tail-append at its defaults: this fixture
+                // is a pre-10.5a writer's shape, and "no health known" is
+                // exactly what it should read as.
+                ..Default::default()
             }],
             bootstrap_active: false,
             staged_rebind: true,
+            // A pre-10.5a writer emits no bootstrap rows; empty is that
+            // writer's faithful shape (the field itself is the 10.5a
+            // as-built append — see MeshRelayBootstrapProto).
+            bootstrap: vec![],
         }),
         peers: vec![proto::MeshPeerProto {
             device_uuid: "dev-odin".to_string(),

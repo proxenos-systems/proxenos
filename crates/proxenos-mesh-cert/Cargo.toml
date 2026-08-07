@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# byzantion/10.1 (ADR 0028): the relay-entitlement voucher's base64url token
+# codec and its SHA-256 issuer-selector / root-fingerprint. Both are already
+# workspace-registered and graph-neutral to make direct: `base64` is used by
+# proxenos-test-client, and `sha2` is already in this crate's graph transitively
+# via `p256` (ECDSA-over-SHA-256) — a direct dep compiles no new code.
+base64.workspace = true
 # byzantion/3.1: Ed25519 signing/verify for the capability envelope (the
 # distinct cert-tag-9 key; ADR 0015's three-keys rule). See the workspace
 # manifest for the dep-rider rationale.
@@ -15,6 +21,7 @@ ed25519-dalek.workspace = true
 p256 = { workspace = true }
 prost.workspace = true
 rand_core = { workspace = true }
+sha2.workspace = true
 thiserror.workspace = true
 # byzantion/5.1 (ADR 0019): relay-URL canonical-form validation (mint strict,
 # verify drop-with-WARN) lives in this crate; iroh's RelayUrl wraps url::Url,

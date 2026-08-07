@@ -194,10 +194,10 @@ impl BackendAdapter for LmStudioAdapter {
         // `Evictable` (a loaded LM Studio model reports Evictable, never Resident),
         // so without this memo every request would GET the model list; with it,
         // only the first request per window pays the round-trip.
-        if let Some(loaded_at) = *memo {
-            if loaded_at.elapsed() < LOAD_MEMO_TTL {
-                return Ok(());
-            }
+        if let Some(loaded_at) = *memo
+            && loaded_at.elapsed() < LOAD_MEMO_TTL
+        {
+            return Ok(());
         }
 
         // Check-then-load, keyed on the same `loaded_instances` signal the probe

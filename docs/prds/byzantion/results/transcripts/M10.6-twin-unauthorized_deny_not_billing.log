@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID b260f2b8-5d88-4adb-a89a-3902cf0b286a with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   4.116s] (1/1) proxenos-agora::coord local_twin::unauthorized_deny_is_not_a_billing_claim
+────────────
+     Summary [   4.116s] 1 test run: 1 passed, 78 skipped

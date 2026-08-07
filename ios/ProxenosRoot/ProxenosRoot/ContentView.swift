@@ -103,6 +103,17 @@ struct ContentView: View {
                     }
                 }
 
+                // The app's ONE network-bearing surface (byzantion/10.4), kept
+                // a navigation push away from the ceremony flow rather than
+                // folded into it: nothing on this screen gained an origin.
+                Section("Relays") {
+                    NavigationLink {
+                        SubscriptionView(rootExists: model.rootExists)
+                    } label: {
+                        Label("Relay subscription", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                }
+
                 Section {
                     Text(
                         """

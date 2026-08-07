@@ -1,0 +1,101 @@
+# The commercial tier's OWN Cargo workspace (ADR 0010; byzantion/10.3) — the
+# structural realization of the one-way license edge: ee/ crates may depend on
+# the AGPL workspace crates by path (the allowed direction), while the root
+# workspace never enumerates this tree (its members are crates/* and
+# app/src-tauri), so the main acceptance gate, `cargo deny` run, and header
+# sweeps never traverse it. Built and gated explicitly (the CI `ee` job):
+#
+#   cargo fmt --manifest-path ee/Cargo.toml --all -- --check
+#   cargo clippy --manifest-path ee/Cargo.toml --all-targets -- -D warnings
+#   cargo test --manifest-path ee/Cargo.toml
+#   cargo deny --manifest-path ee/Cargo.toml check licenses
+#
+# Versioning is this workspace's own (0.x from birth) — it deliberately does
+# NOT track the root workspace's version: tracking would add an ee/-wide bump
+# at every phase close for zero benefit, and the two trees ship on independent
+# cadences.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+# The tier license per ADR 0010: governed by ee/COMMERCIAL-LICENSE.md, not the
+# AGPL that covers the rest of the repository. ee/deny.toml (the gate that
+# actually evaluates this tree) and the root deny.toml both carry the matching
+# allow entry.
+license = "LicenseRef-Proxenos-Commercial"
+repository = "https://github.com/proxenos-systems/proxenos"
+publish = false
+
+# Mirrors the root workspace's ambient clippy posture (0.18.1); the ee gate's
+# `-D warnings` promotes these to errors.
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[workspace.dependencies]
+# The one cross-workspace edge, in the ONLY allowed direction (ee/ -> AGPL;
+# ADR 0010, invariants.md "Licensing & contribution"). Path-only, no version
+# pin: a root phase-close version bump must never need an ee/ lockstep edit.
+proxenos-mesh-cert = { path = "../crates/proxenos-mesh-cert" }
+# Third-party lines mirror the root workspace's registered versions/feature
+# postures for diffability (this workspace has its own committed lock, so the
+# root dep rules don't bind here — but drift between the two files is a review
+# cost, so divergence needs a reason, noted inline).
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+# base64url-no-pad for the JWS compact segments AND standard base64 for the
+# x5c chain entries — the two alphabets one Apple JWS actually carries.
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+# The Apple JWS predicate (10.4, H6). p256 verifies the ES256 body signature
+# with the leaf's key; p384 verifies the CERTIFICATE signatures, because Apple
+# Root CA - G3 and WWDR G6 are secp384r1 keys signing ecdsa-with-SHA384 — the
+# chain is P-384 even though the payload signature is P-256. Both ride the
+# ecdsa/elliptic-curve/primeorder/sha2 subtree already present via mesh-cert.
+# `pem` is for the App Store Connect API key (10.4): a `.p8` is a PKCS#8 P-256
+# private key in PEM, and DecodePrivateKey::from_pkcs8_pem needs it.
+p256 = { version = "0.13", features = ["pem"] }
+p384 = "0.13"
+# Dev-only: the byte-indistinguishability test decodes RelayVoucherPayload
+# directly (prost::Message is mesh-cert's own encoding surface).
+prost = "0.13"
+rand_core = { version = "0.6", features = ["getrandom"] }
+# The App Store Server API client (10.4). The root workspace registers reqwest
+# with `json` + `stream` as well; this tree deliberately takes NEITHER — the
+# client reads response bodies as text and runs them through the H6 predicate
+# before any deserialization, so a `.json()` convenience would sit on the wrong
+# side of the verify step, and nothing here streams. rustls only: no OpenSSL in
+# the deploy image (see the Dockerfile).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The JWS/x5c digests + the anchor-fingerprint assertions. Already transitive
+# via mesh-cert; the direct line is for the import.
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
+tempfile = "3"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# Dev-only: tower's ServiceExt drives the axum router in-process in the
+# integration tests (already transitive under axum; the direct line is for the
+# `util` feature + the import).
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+# X.509 parsing for the pinned Apple chain: DER decode, SPKI extraction,
+# validity bounds, and extension-by-OID (the App-Store-server signing OID).
+# Deliberately NOT a path-validation library — H6 wants exact anchor pinning
+# and a custom OID, not TLS server-auth semantics. Rides der/const-oid/spki,
+# already in this workspace's lock.
+x509-cert = "0.2"
+# Root registers zeroize with the derive features; this workspace only needs
+# `Zeroizing` (no derives), so the feature list is deliberately narrower.
+zeroize = "1"

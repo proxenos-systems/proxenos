@@ -232,3 +232,105 @@ links here rather than carrying the detail inline.
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs
   cross-thread side channels.
+- **Entitlement deployment rings: decide the pre-release / beta story before
+  the granting lever gets automated.** Today there is one entitlement
+  deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going
+  public changes all three at once: a public repo implies a real
+  test->promote->deploy pipeline across the entitlementd node(s) and the
+  relays, and it is also when a TestFlight ring becomes worth having. The
+  obvious shortcut for either — `comp add` from CI — hands automation a
+  credential granting entitlement to arbitrary roots, reintroducing as "CI has
+  SSH" precisely the admin surface ADR 0028 declined for the granting
+  mechanism. The model, and why it needs no new surface, is
+  [`future/0057`](future/0057-entitlement-deployment-rings.md): a **ring** is
+  `{issuer keypair, entitlementd, relay set, app build}`, and rings separate
+  STRUCTURALLY — a ring's voucher cannot verify on another ring's relays
+  (they never pinned that issuer) and its rows cannot redeem on another ring's
+  service (byzantion/10's P6 environment scoping). CI fixtures ride a ring's
+  issuer with no store rows; TestFlight testers ride it with real ones, which
+  is the part worth wanting: they exercise `/v1/subscribe`, the JWS chain
+  verification, the notification fold and the rebind bookkeeping continuously,
+  which the house comp row structurally cannot, and TestFlight IAP is Sandbox
+  so it costs nothing and renews in ~5 minutes. Four things must be settled
+  together before the first automated deploy or beta build, and the ordering
+  matters: (1) land the audit's **P15 pin validation first** — automating relay
+  config while a malformed `issuer_pubs` pin denies every voucher fleet-wide
+  behind a successful-looking startup log is automating a silent outage;
+  (2) mint the pre-release issuer and pin it on pre-release relays ONLY —
+  production must never be told the key; (3) decide the **bundle id**, and note
+  the wrong choice is silent: the SAME bundle id means a TestFlight install
+  replaces the App Store build, inherits its keychain, and moves a tester's
+  PRODUCTION mesh root onto the pre-release ring (recommended: distinct, which
+  also lands next to `future/0041`'s open "one phone app or two"); (4) give the
+  app **two builds, never a runtime toggle** — `assert-bounded-egress.sh` check
+  4 pins one immutable origin constant for good reason, and teaching it about
+  per-configuration constants is the exact change class that produced audit
+  finding P23, so any edit there must prove the check still FAILS on an
+  injected violation. Also open and cheaper to settle now: the house fleet's
+  grant is open-ended (`CompUntil::Never`), the one comp row that opts out of
+  the time-boxing ADR 0028 cites when justifying the rail, and `comp list` is
+  the sole visibility surface — a manual CLI invocation with no startup log and
+  no periodic assertion behind it. Finally, **rotate the ASC API key at
+  go-public**: the App-Manager-role App Store Connect API key used through
+  phase-10 development has its key ID embedded in a pushed evidence-transcript
+  FILENAME (the 10.6a deploy log); the key file itself never left its two 0600
+  homes, so the remediation is rotation at the ADR-0009 go-public gate — mint a
+  fresh key, update the box env, revoke the old one — not history rewrite. The
+  DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.
+
+- **A refund BEFORE the first bind still creates an `active` subscription
+  (blocks App Store go-live).** Found by the automated review on PR #168
+  (2026-08-07, `54bd3fc`), confirmed link-by-link against the tree.
+  `Repo::bind_app_store_transaction`'s first-bind (`None`) arm inserts
+  `status = 'active'` unconditionally from the presented artifact; every
+  liveness guard — the `stale` ordering check and the prior-status check —
+  lives only in the `Some(row)` rebind arm, where it compares against a prior
+  row. **Distinct from the audit's P3** (refund-then-*rebind*, fixed): with no
+  row bound, P3's guards are structurally inapplicable. The chain: refund
+  before ever calling `/v1/subscribe` → the lone `REFUND` notification hits
+  `fold.rs`'s Rule 1 ("the rail never creates"), is dropped as
+  `unknown_transaction` with a 200, and Apple never resends (V2 retries only on
+  non-2xx) → later `/v1/subscribe` with the cached **pre-refund** JWS passes
+  `subscribe.rs`'s refund gate, which reads the artifact's claim rather than
+  Apple's current state, and `verify_apple_jws` is network-free (validity
+  checked at the artifact's own `signedDate`, no age bound anywhere) → an
+  `active` row mints paid vouchers for a refunded purchase for up to a full
+  period, with no server signal that corrects it. **Unreachable today** — the
+  only live rail is Apple's SANDBOX environment against the rehearsal app and
+  there are no external customers — which is why it is a go-live gate rather
+  than a phase-10 close blocker. Two candidate fixes, each a hypothesis until
+  executed: (1) a live App Store Server `subscription_status` lookup on the
+  first-bind path (authoritative; the client exists but is CLI-only), or (2) an
+  artifact-age bound on `signedDate` (cheap and network-free, but the window
+  must be MEASURED against real purchase→bind latency, not guessed, or
+  legitimate first binds are refused). Whichever ships needs a discriminating
+  repro that FAILS on today's code, in the pattern the phase-10 audit's
+  refuters established.
+
+  **Operator lean, recorded 2026-08-07: fix (1), FAILING CLOSED** — with the
+  blast radius traced against the code rather than assumed. The Apple call
+  would sit on `/v1/subscribe`'s first-bind arm, which is the rarest call in
+  the system (once per mesh per subscription); **no path a paying customer
+  touches goes near Apple.** `POST /v1/voucher` — the daily hot path on every
+  seat — resolves through `root_status`, a pure SQLite read; notification folds
+  are push-driven and make no outbound call; relay admission never contacts
+  entitlementd at all (agora verifies a signature against the pinned issuer).
+  So an Apple outage degrades exactly one thing: NEW first binds. That
+  customer gets a typed refusal, retries when Apple returns, and loses nothing
+  — Apple holds the transaction, the JWS is durable client-side, no row was
+  created, and a retry needs only a fresh nonce. The asymmetry is the
+  argument: fail-closed is loud, attended, and self-correcting, while
+  fail-open is silent and permanently uncorrected (Apple never resends the
+  dropped REFUND, so nothing downstream ever notices the bad row).
+
+  Three traps for whoever implements it. **Do not stack (1) and (2) naively** —
+  a long outage could push a legitimate JWS past an age window and make a real
+  purchase permanently unbindable; pick one, or clock the age from first
+  presentation rather than `signedDate`. **Fail-closed promotes the ASC API key
+  to an availability dependency**, not merely an integrity one: an expired or
+  badly-rotated key silently becomes "no new customer can subscribe", which
+  couples this to the key-rotation item above and argues for a startup
+  assertion plus alerting on that call's error rate. And **the lookup must
+  follow the artifact's own `environment`** — the App Store Server API has
+  separate sandbox and production hosts, so a fixed host makes every sandbox
+  rehearsal bind fail closed against production.

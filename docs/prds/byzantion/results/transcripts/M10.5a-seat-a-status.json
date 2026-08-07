@@ -1,0 +1,29 @@
+{
+  "coordinator": {
+    "connections": [],
+    "served_epoch": 0,
+    "serving": false
+  },
+  "device_uuid": null,
+  "enabled": true,
+  "endpoint_id": "4f73f166e194c2b315f281f3308b487d9b736dd0848b2a66099cab8f4f412ddf",
+  "installed_epoch": 0,
+  "members": [],
+  "peers": [],
+  "relays": {
+    "authorized": [],
+    "bootstrap": [
+      {
+        "gate_reason": null,
+        "gated": false,
+        "tier": 1,
+        "tier_expiry": "2026-08-07T21:37:46Z",
+        "url": "http://127.0.0.1:3340/"
+      }
+    ],
+    "bootstrap_active": true,
+    "effective": [],
+    "selection": null,
+    "staged_rebind": false
+  }
+}

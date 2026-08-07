@@ -1,0 +1,893 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The seat's relay-entitlement half (byzantion/10.5a, ADR 0028): fetch a
+//! voucher for this mesh's root, cache it, and hand it to the supervisor,
+//! which attaches it to Proxenos-managed relays only.
+//!
+//! **Dormancy is the default posture.** The task makes ZERO HTTP calls unless
+//! a managed-suffix relay is actually in play — either in the seat's effective
+//! ceiling, or (contract resolution 1) in config `relay_urls` while the
+//! bootstrap window is open, because at installed epoch 0 the ceiling is not
+//! yet active and `effective` is empty. Without that clause a fresh seat would
+//! stay dormant forever and never fetch the voucher it needs to reach its
+//! coordinator. A LAN-only or pure-BYO seat names no managed relay in either
+//! place and therefore still makes no call at all (contract 8).
+//!
+//! **The failure posture SPLITS** (ADR 0028 decision 7). A TYPED refusal —
+//! the service answered, and the answer is "this root has no active
+//! subscription" — backs off to the ordinary daily cadence, quietly: that is
+//! the steady state of every non-subscriber whose ceiling happens to contain a
+//! managed relay, and hourly logging of it would be noise about a settled
+//! fact. A TRANSPORT failure retries hourly, because a paying mesh needs the
+//! headroom: 7-day vouchers against hourly retries is roughly six days of
+//! entitlement-service outage before a paying mesh blips.
+//!
+//! The voucher is a bearer credential, not a secret in the signing-key sense —
+//! it entitles relay transit for one mesh and nothing else — so the cache is
+//! an ordinary file. It is still written atomically (temp + rename): a
+//! half-written cache read at the next startup would bind with a malformed
+//! token and eat a deny.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use proxenos_mesh::RelayAuthClient;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::MeshEntitlementConfig;
+
+/// Where the fetched voucher is cached, under `<state_dir>/mesh/`.
+const VOUCHER_CACHE_FILE: &str = "voucher.b64";
+
+/// The default entitlement service. Configuration, not a compiled-in
+/// dependency: a self-hoster points this at their own.
+const DEFAULT_ENTITLEMENT_URL: &str = "https://entitlement.proxenos.systems";
+
+/// The default managed-relay suffix — the relays Proxenos operates.
+const DEFAULT_MANAGED_SUFFIX: &str = "relay.proxenos.systems";
+
+/// Steady-state refresh cadence (ADR 0028 decision 7's daily half).
+const DEFAULT_REFRESH_SECS: u64 = 86_400;
+
+/// Floor on the refresh cadence — a misconfigured `refresh_secs = 1` must not
+/// turn a fleet into a flood.
+const MIN_REFRESH_SECS: u64 = 60;
+
+/// Retry cadence after a TRANSPORT failure (the service was unreachable).
+const TRANSPORT_RETRY_SECS: u64 = 3_600;
+
+/// Request/response timeout for one fetch. Generous — this is a background
+/// refresh with a week of validity behind it, so a slow answer beats a retry.
+const FETCH_TIMEOUT_SECS: u64 = 30;
+
+/// The resolved `[mesh.entitlement]` table. Pure — no I/O, no clock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub url: String,
+    pub managed_suffixes: Vec<String>,
+    pub refresh_secs: u64,
+}
+
+impl Settings {
+    /// Resolve the table's defaults. An ABSENT table resolves identically to a
+    /// present-and-empty one: the table selects a service and names suffixes,
+    /// it does not switch the feature on. What switches the feature on is a
+    /// managed relay actually appearing in the seat's posture.
+    pub fn resolve(table: Option<&MeshEntitlementConfig>) -> Self {
+        let url = table
+            .and_then(|t| t.url.clone())
+            .unwrap_or_else(|| DEFAULT_ENTITLEMENT_URL.to_string());
+        let managed_suffixes = table
+            .and_then(|t| t.managed_suffixes.clone())
+            .unwrap_or_else(|| vec![DEFAULT_MANAGED_SUFFIX.to_string()]);
+        let refresh_secs = table
+            .and_then(|t| t.refresh_secs)
+            .unwrap_or(DEFAULT_REFRESH_SECS)
+            .max(MIN_REFRESH_SECS);
+        Self {
+            url,
+            managed_suffixes,
+            refresh_secs,
+        }
+    }
+}
+
+/// Read the cached voucher, if one is there and looks like a token.
+///
+/// Deliberately not verified: the seat pins no issuer key, so it could not
+/// verify one, and a token the relay rejects is not the seat's mistake to
+/// diagnose. The only screening is emptiness — an empty file would attach an
+/// empty bearer credential, which reads to the relay as a malformed voucher
+/// rather than as none.
+pub fn read_cached_voucher(mesh_dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(mesh_dir.join(VOUCHER_CACHE_FILE)).ok()?;
+    let token = raw.trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+/// Write the voucher cache atomically (temp + rename within the same
+/// directory, so the rename is a same-filesystem swap).
+pub fn write_cached_voucher(mesh_dir: &Path, token: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(mesh_dir)?;
+    let final_path = mesh_dir.join(VOUCHER_CACHE_FILE);
+    let temp_path = mesh_dir.join(format!("{VOUCHER_CACHE_FILE}.tmp"));
+    std::fs::write(&temp_path, token)?;
+    std::fs::rename(&temp_path, &final_path)
+}
+
+/// Delete the cached voucher. An ABSENT cache is success: the state this is
+/// reaching for is "this seat holds no voucher", and a seat that never had one
+/// is already there.
+pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(mesh_dir.join(VOUCHER_CACHE_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// The seat's relay posture, as far as the dormancy gate cares.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Posture {
+    /// Installed epoch 0 — the ceiling is not active and config `relay_urls`
+    /// governs the bind.
+    pub bootstrap_active: bool,
+    /// The effective ceiling's relay URLs (authorized ∩ selected).
+    pub effective: Vec<String>,
+    /// Config `relay_urls` — consulted ONLY while `bootstrap_active`.
+    pub bootstrap_urls: Vec<String>,
+}
+
+/// Contract resolution 1: does any Proxenos-managed relay appear where this
+/// seat would actually bind?
+///
+/// The suffix rule is `proxenos_mesh`'s, not a second copy — the supervisor
+/// decides where a voucher ATTACHES with the same function, so the gate and
+/// the attach can never disagree about what "managed" means.
+pub fn should_fetch(posture: &Posture, managed_suffixes: &[String]) -> bool {
+    let candidates: &[String] = if posture.bootstrap_active {
+        &posture.bootstrap_urls
+    } else {
+        &posture.effective
+    };
+    candidates
+        .iter()
+        .any(|url| proxenos_mesh::relay_url_is_managed(url, managed_suffixes))
+}
+
+/// What one fetch attempt produced.
+#[derive(Debug, PartialEq)]
+enum FetchOutcome {
+    /// A voucher was minted for this root.
+    Minted(String),
+    /// The service answered and declined — no active subscription for this
+    /// root, or the root is unknown to it. A settled fact, not an error.
+    Refused(&'static str),
+    /// The service could not be reached, or answered unusably.
+    Unreachable(String),
+}
+
+impl FetchOutcome {
+    /// The delay before the next attempt (ADR 0028 decision 7's split).
+    fn next_delay(&self, settings: &Settings) -> Duration {
+        match self {
+            // A mint and a typed refusal are both ANSWERS: the subscription
+            // state is what it is, and the next scheduled refresh is when it
+            // could next differ.
+            Self::Minted(_) | Self::Refused(_) => Duration::from_secs(settings.refresh_secs),
+            // Unreachable is not an answer. Retry sooner — a paying mesh is
+            // burning voucher validity while the service is down.
+            Self::Unreachable(_) => {
+                Duration::from_secs(TRANSPORT_RETRY_SECS.min(settings.refresh_secs))
+            }
+        }
+    }
+}
+
+/// Cap on the entitlement response body proxd will buffer.
+///
+/// A voucher token is a few hundred bytes and the largest refusal a few dozen,
+/// so this is orders of magnitude of headroom for every real answer — while a
+/// compromised or broken endpoint can no longer stream proxd toward OOM, taking
+/// sandboxes, inference and the mesh supervisor with it. It is the number the
+/// entitlement service puts on its own largest inbound body, RESTATED rather
+/// than shared: `ee/` is a separate cargo workspace and the AGPL half must not
+/// depend on it.
+///
+/// Peak residency is this plus one hyper frame — the check runs after a frame
+/// arrives, not mid-frame.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Read at most [`MAX_RESPONSE_BYTES`] of `response`'s body.
+///
+/// Separate from [`fetch_once`] despite the single call site because it carries
+/// one rule that would be invisible buried mid-function: `Content-Length` is a
+/// HINT, never the bound. A hostile server may omit it or lie about it, so it
+/// is only an early-out that avoids reading a body honestly declared too large;
+/// the accumulation below is what actually holds. The `Vec` is deliberately not
+/// pre-allocated from the declared length — a lie must not be an allocation
+/// primitive.
+async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
+    if let Some(declared) = response.content_length()
+        && declared > MAX_RESPONSE_BYTES as u64
+    {
+        return Err(format!(
+            "response declares {declared} bytes; the cap is {MAX_RESPONSE_BYTES}"
+        ));
+    }
+    let mut body: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    return Err(format!("response body exceeded {MAX_RESPONSE_BYTES} bytes"));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => return Ok(body),
+            Err(e) => return Err(format!("response body read failed: {e}")),
+        }
+    }
+}
+
+/// Classify one ANSWERED request. Pure: status + body bytes in, outcome out.
+///
+/// A refusal is the service SAYING SO, never the status alone. A reverse proxy
+/// whose route stopped matching, a `url` carrying a path prefix, and a WAF page
+/// all answer 404/403 with a body of their own — and reading those as "this
+/// mesh has no subscription" backs off to the quiet daily cadence and
+/// un-vouchers a PAYING fleet a week later with no WARN anywhere. So the two
+/// refusal arms require the service's own discriminant AND the status it ships
+/// with.
+///
+/// Split out of [`fetch_once`] because the table test below is its second
+/// caller: `fetch_once` is otherwise only reachable over a socket, and this
+/// decision deserves to be exercised directly.
+fn classify_response(status: u16, body: &[u8]) -> FetchOutcome {
+    #[derive(serde::Deserialize)]
+    struct VoucherResponse {
+        token: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct ErrorResponse {
+        error: String,
+    }
+
+    if (200..300).contains(&status) {
+        return match serde_json::from_slice::<VoucherResponse>(body) {
+            Ok(v) if !v.token.is_empty() => FetchOutcome::Minted(v.token),
+            Ok(_) => FetchOutcome::Unreachable("empty token in a 200 response".into()),
+            Err(e) => FetchOutcome::Unreachable(format!("undecodable voucher response: {e}")),
+        };
+    }
+    let discriminant = serde_json::from_slice::<ErrorResponse>(body).ok();
+    match (status, discriminant.as_ref().map(|e| e.error.as_str())) {
+        // The two typed refusal arms `/v1/voucher` distinguishes: the root is
+        // unknown to the store, or rows exist but none entitles now. Both are
+        // settled answers ABOUT THIS MESH — the only two that earn the quiet
+        // daily cadence.
+        (404, Some("unknown_root")) => FetchOutcome::Refused("unknown_root"),
+        (403, Some("subscription_inactive")) => FetchOutcome::Refused("subscription_inactive"),
+        // Everything else stays loud on the short cadence, and the two most
+        // plausibly mistaken for refusals are why: `rate_limited` (429) is
+        // contract resolution 3's third state — the service declined to
+        // ANSWER, and rendering that as "unsubscribed" is exactly the misread
+        // this check exists to prevent — while `malformed_root_key` (400) is a
+        // bug on THIS side that must not settle into a daily shrug.
+        //
+        // The discriminant is worth naming, because it is how an operator tells
+        // a rate-limit blip from a misrouted proxy — but it comes off the wire
+        // into a log line, so only a short plain token is echoed. Anything else
+        // is reported by status alone rather than pasted into the log.
+        (_, Some(d))
+            if d.len() <= 32 && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+        {
+            FetchOutcome::Unreachable(format!("HTTP {status} ({d})"))
+        }
+        _ => FetchOutcome::Unreachable(format!("HTTP {status}")),
+    }
+}
+
+/// POST the full SEC1 root key and read back a voucher.
+async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -> FetchOutcome {
+    // The full 65-byte key, never the hash: the hash preimage IS the auth bar
+    // at this endpoint (a leaked bare fingerprint cannot fetch), and the
+    // service derives the store key itself with the one recorded recipe.
+    let body = serde_json::json!({ "root_pub_sec1": proxenos_types::hex(root_pub_sec1) });
+    let endpoint = format!("{}/v1/voucher", url.trim_end_matches('/'));
+    let response = match client.post(&endpoint).json(&body).send().await {
+        Ok(r) => r,
+        Err(e) => return FetchOutcome::Unreachable(e.to_string()),
+    };
+    let status = response.status().as_u16();
+    match read_bounded(response).await {
+        Ok(body) => classify_response(status, &body),
+        Err(e) => FetchOutcome::Unreachable(e),
+    }
+}
+
+/// The daemon's periodic voucher refresh (byzantion/10.5a).
+///
+/// `posture` reads the seat's live relay posture each pass — the dormancy gate
+/// must track a ceiling that changes under it, so it is re-evaluated per pass
+/// rather than decided once at startup. `forced` is H7's wake channel: an
+/// `entitlement:` deny observed by the supervisor lands here and skips the
+/// remaining backoff exactly once per relay per 10 minutes.
+pub async fn refresh_task<F, Fut>(
+    settings: Settings,
+    mesh_dir: PathBuf,
+    root_pub_sec1: Vec<u8>,
+    relay_auth: RelayAuthClient,
+    posture: F,
+    mut forced: tokio::sync::mpsc::Receiver<()>,
+    shutdown: CancellationToken,
+) where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<Posture>>,
+{
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(target: "mesh", error = %e, "entitlement client unavailable; no voucher refresh");
+            return;
+        }
+    };
+    // Whether this seat is currently PRESENTING a voucher — seeded from the
+    // cache, because a restart into a lapsed subscription is still a seat
+    // holding a credential. Its only job is to make the held→refused edge
+    // visible exactly once: that edge is the un-vouchering event an operator
+    // must see, and the settled unpaid state after it must stay silent. A plain
+    // `bool` rather than a named state type — two states, one reader.
+    let mut voucher_held = read_cached_voucher(&mesh_dir).is_some();
+    // The immediate-first-pass idiom (reconcile_pools' shape): a seat that
+    // just restarted with an expiring cached voucher should refresh now, not
+    // in a day.
+    let mut delay = Duration::from_secs(0);
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            _ = tokio::time::sleep(delay) => {}
+            // H7: a deny cuts the wait short. The supervisor already
+            // rate-limited it per relay, so this arm needs no bookkeeping.
+            got = forced.recv() => {
+                if got.is_none() {
+                    break;
+                }
+                tracing::debug!(target: "mesh", "voucher refresh forced by an entitlement deny");
+            }
+        }
+        delay = Duration::from_secs(settings.refresh_secs);
+
+        // Dormancy (contract resolution 1). Re-checked every pass: a ceremony
+        // that adds a managed relay must start the fetches, and one that
+        // removes the last managed relay must stop them.
+        let Some(posture) = posture().await else {
+            // The supervisor is gone or not answering; nothing to serve a
+            // voucher to.
+            continue;
+        };
+        if !should_fetch(&posture, &settings.managed_suffixes) {
+            tracing::debug!(
+                target: "mesh",
+                bootstrap = posture.bootstrap_active,
+                "no managed relay in this seat's posture; entitlement dormant"
+            );
+            continue;
+        }
+
+        match fetch_once(&client, &settings.url, &root_pub_sec1).await {
+            FetchOutcome::Minted(token) => {
+                if let Err(e) = write_cached_voucher(&mesh_dir, &token) {
+                    // The live install still happens: a seat that cannot
+                    // write its cache should relay TODAY and merely lose the
+                    // credential across a restart.
+                    tracing::warn!(target: "mesh", error = %e, "voucher cache write failed");
+                }
+                relay_auth.set(Some(token)).await;
+                voucher_held = true;
+                tracing::info!(target: "mesh", "relay voucher refreshed");
+            }
+            FetchOutcome::Refused(reason) => {
+                delay = FetchOutcome::Refused(reason).next_delay(&settings);
+                if voucher_held {
+                    voucher_held = false;
+                    // The seat is holding a credential the issuer will not
+                    // renew. Drop it on BOTH horizons: the cache, so a restart
+                    // cannot resurrect it (`mesh.rs` seeds the supervisor from
+                    // this file at boot), and the live install, so the pane
+                    // stops claiming a tier and relay actors created from here
+                    // on stop presenting it. Cache first: a cache-write failure
+                    // must not stop the live clear (the `Minted` arm takes the
+                    // same posture), and a supervisor that died mid-clear
+                    // leaves a cache that is already gone.
+                    //
+                    // Live QUIC connections are deliberately untouched — insert
+                    // and remove never restart a live relay actor — so transit
+                    // ends when the relay's own slot horizon lapses, not here.
+                    if let Err(e) = clear_cached_voucher(&mesh_dir) {
+                        tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
+                    }
+                    relay_auth.set(None).await;
+                    tracing::warn!(
+                        target: "mesh",
+                        reason,
+                        "the entitlement service now declines this mesh; the \
+                         relay voucher has been dropped"
+                    );
+                } else {
+                    // Quiet and daily: the settled state of an unpaid mesh is
+                    // not an incident.
+                    tracing::debug!(target: "mesh", reason, "entitlement service declined; no voucher");
+                }
+            }
+            FetchOutcome::Unreachable(why) => {
+                let outcome = FetchOutcome::Unreachable(why);
+                delay = outcome.next_delay(&settings);
+                let FetchOutcome::Unreachable(why) = outcome else {
+                    unreachable!()
+                };
+                tracing::warn!(
+                    target: "mesh",
+                    error = %why,
+                    retry_secs = delay.as_secs(),
+                    "entitlement fetch failed; retrying"
+                );
+            }
+        }
+    }
+    tracing::debug!(target: "mesh", "voucher refresh task stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn suffixes() -> Vec<String> {
+        vec!["relay.proxenos.systems".to_string()]
+    }
+
+    #[test]
+    fn an_absent_table_resolves_to_the_documented_defaults() {
+        let s = Settings::resolve(None);
+        assert_eq!(s.url, DEFAULT_ENTITLEMENT_URL);
+        assert_eq!(s.managed_suffixes, vec![DEFAULT_MANAGED_SUFFIX.to_string()]);
+        assert_eq!(s.refresh_secs, DEFAULT_REFRESH_SECS);
+    }
+
+    #[test]
+    fn a_present_table_overrides_and_the_cadence_is_floored() {
+        let s = Settings::resolve(Some(&MeshEntitlementConfig {
+            url: Some("https://ent.example".into()),
+            managed_suffixes: Some(vec!["relay.example".into()]),
+            refresh_secs: Some(1),
+        }));
+        assert_eq!(s.url, "https://ent.example");
+        assert_eq!(s.managed_suffixes, vec!["relay.example".to_string()]);
+        assert_eq!(s.refresh_secs, MIN_REFRESH_SECS, "a flood is clamped away");
+
+        // An EMPTY suffix list is the explicit no-managed-relays posture, and
+        // must not fall back to the default (which would attach a voucher the
+        // operator asked not to send).
+        let s = Settings::resolve(Some(&MeshEntitlementConfig {
+            url: None,
+            managed_suffixes: Some(vec![]),
+            refresh_secs: None,
+        }));
+        assert!(s.managed_suffixes.is_empty());
+    }
+
+    /// Contract 8: a LAN-only or pure-BYO seat makes zero entitlement calls.
+    #[test]
+    fn a_seat_with_no_managed_relay_stays_dormant() {
+        let lan_only = Posture {
+            bootstrap_active: false,
+            effective: vec![],
+            bootstrap_urls: vec!["https://fsn1.relay.proxenos.systems".into()],
+        };
+        assert!(
+            !should_fetch(&lan_only, &suffixes()),
+            "an installed LAN-only ceiling ignores config relay_urls entirely"
+        );
+
+        let byo = Posture {
+            bootstrap_active: false,
+            effective: vec!["https://relay.example.org".into()],
+            bootstrap_urls: vec![],
+        };
+        assert!(!should_fetch(&byo, &suffixes()));
+
+        // No configured suffixes: nothing can ever match.
+        let managed = Posture {
+            bootstrap_active: false,
+            effective: vec!["https://fsn1.relay.proxenos.systems".into()],
+            bootstrap_urls: vec![],
+        };
+        assert!(!should_fetch(&managed, &[]));
+    }
+
+    /// Contract resolution 1: the bootstrap clause. Without it a fresh seat
+    /// stays dormant forever — at installed epoch 0 the ceiling is inactive
+    /// and `effective` is empty, so the ceiling test alone can never fire.
+    #[test]
+    fn the_bootstrap_window_reads_config_relay_urls() {
+        let fresh = Posture {
+            bootstrap_active: true,
+            effective: vec![],
+            bootstrap_urls: vec!["https://fsn1.relay.proxenos.systems".into()],
+        };
+        assert!(should_fetch(&fresh, &suffixes()));
+
+        // Bootstrapping against a BYO relay is still dormant.
+        let fresh_byo = Posture {
+            bootstrap_active: true,
+            effective: vec![],
+            bootstrap_urls: vec!["https://relay.example.org".into()],
+        };
+        assert!(!should_fetch(&fresh_byo, &suffixes()));
+    }
+
+    #[test]
+    fn an_installed_ceiling_with_a_managed_relay_fetches() {
+        let installed = Posture {
+            bootstrap_active: false,
+            effective: vec![
+                "https://relay.example.org".into(),
+                "https://fsn1.relay.proxenos.systems".into(),
+            ],
+            bootstrap_urls: vec![],
+        };
+        assert!(should_fetch(&installed, &suffixes()));
+    }
+
+    #[test]
+    fn suffix_matching_respects_the_label_boundary() {
+        let lookalike = Posture {
+            bootstrap_active: false,
+            effective: vec!["https://evilrelay.proxenos.systems".into()],
+            bootstrap_urls: vec![],
+        };
+        assert!(!should_fetch(&lookalike, &suffixes()));
+
+        // The bare suffix is itself a managed relay.
+        let bare = Posture {
+            bootstrap_active: false,
+            effective: vec!["https://relay.proxenos.systems".into()],
+            bootstrap_urls: vec![],
+        };
+        assert!(should_fetch(&bare, &suffixes()));
+    }
+
+    /// ADR 0028 decision 7: a typed refusal is an ANSWER (daily, quiet); an
+    /// unreachable service is not (hourly, so a paying mesh keeps its
+    /// headroom).
+    #[test]
+    fn the_backoff_splits_typed_refusal_from_transport_failure() {
+        let settings = Settings::resolve(None);
+        assert_eq!(
+            FetchOutcome::Refused("subscription_inactive").next_delay(&settings),
+            Duration::from_secs(DEFAULT_REFRESH_SECS)
+        );
+        assert_eq!(
+            FetchOutcome::Minted("tok".into()).next_delay(&settings),
+            Duration::from_secs(DEFAULT_REFRESH_SECS)
+        );
+        assert_eq!(
+            FetchOutcome::Unreachable("connection refused".into()).next_delay(&settings),
+            Duration::from_secs(TRANSPORT_RETRY_SECS)
+        );
+
+        // The retry never OVERSHOOTS a deliberately short cadence: a test or
+        // dev loop asking for 60 s must not be pushed out to an hour.
+        let brisk = Settings {
+            refresh_secs: 60,
+            ..Settings::resolve(None)
+        };
+        assert_eq!(
+            FetchOutcome::Unreachable("down".into()).next_delay(&brisk),
+            Duration::from_secs(60)
+        );
+    }
+
+    #[test]
+    fn the_cache_round_trips_and_screens_empties() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        assert_eq!(
+            read_cached_voucher(&mesh_dir),
+            None,
+            "absent = no credential"
+        );
+
+        write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("dG9rZW4"));
+        assert!(
+            !mesh_dir.join(format!("{VOUCHER_CACHE_FILE}.tmp")).exists(),
+            "the temp file is renamed away, never left behind"
+        );
+
+        // A trailing newline (an operator's editor) is not a different token.
+        std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), "dG9rZW4\n").unwrap();
+        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("dG9rZW4"));
+
+        // An empty cache is NO credential, not an empty one: an empty bearer
+        // token reads to the relay as a malformed voucher.
+        std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), "   \n").unwrap();
+        assert_eq!(read_cached_voucher(&mesh_dir), None);
+    }
+
+    /// byzantion/10 audit P19: a refusal is the service SAYING SO, never the
+    /// status alone. Any 404/403 used to become a settled "no subscription" —
+    /// so a Caddy route that stopped matching, a `url` carrying a path prefix,
+    /// or an orange-clouded WAF turned every paying seat's fetch into a quiet
+    /// daily backoff, and the whole fleet lost transit a week later with no
+    /// WARN anywhere.
+    #[test]
+    fn only_the_services_own_discriminant_is_a_refusal() {
+        let refusal = |d: &str| format!(r#"{{"error":"{d}"}}"#).into_bytes();
+
+        // The two arms `/v1/voucher` really ships.
+        assert_eq!(
+            classify_response(404, &refusal("unknown_root")),
+            FetchOutcome::Refused("unknown_root")
+        );
+        assert_eq!(
+            classify_response(403, &refusal("subscription_inactive")),
+            FetchOutcome::Refused("subscription_inactive")
+        );
+
+        // The same statuses from something that is not the service.
+        for body in [
+            &b"<html><body>404 Not Found</body></html>"[..],
+            &b""[..],
+            &br#"{"error":"not_found"}"#[..],
+        ] {
+            assert!(
+                matches!(classify_response(404, body), FetchOutcome::Unreachable(_)),
+                "a 404 that is not the service's own answer is a transport problem"
+            );
+        }
+        // The right discriminant under the wrong status is nobody's answer.
+        assert!(matches!(
+            classify_response(403, &refusal("unknown_root")),
+            FetchOutcome::Unreachable(_)
+        ));
+
+        // The three other bodies the service sends. `rate_limited` is contract
+        // resolution 3's third state — the service declined to ANSWER — and
+        // must never render as an unsubscribed claim; `malformed_root_key` is
+        // a bug on this side and stays loud.
+        for (status, d) in [
+            (429, "rate_limited"),
+            (400, "malformed_root_key"),
+            (500, "internal"),
+        ] {
+            match classify_response(status, &refusal(d)) {
+                FetchOutcome::Unreachable(why) => assert!(why.contains(d), "{why}"),
+                other => panic!("{status} {d} must not be a refusal, got {other:?}"),
+            }
+        }
+
+        // A long or non-token discriminant is reported by status alone: it
+        // reaches an hourly WARN, so it must not be a paste-anything channel.
+        // BOTH conjuncts are exercised — length here, charset below. Without
+        // the second case the allow-list could be deleted and this stays green.
+        let shouty = refusal(&"a".repeat(64));
+        assert_eq!(
+            classify_response(500, &shouty),
+            FetchOutcome::Unreachable("HTTP 500".into())
+        );
+        for hostile in [
+            // A forged log line: short enough to pass the length bound.
+            r#"{"error":"ok\n WARN paid"}"#,
+            r#"{"error":"unknown root"}"#,
+            r#"{"error":"héllo"}"#,
+        ] {
+            assert_eq!(
+                classify_response(500, hostile.as_bytes()),
+                FetchOutcome::Unreachable("HTTP 500".into()),
+                "only a plain token may be echoed into a log line"
+            );
+        }
+
+        // The success arm, unchanged.
+        assert_eq!(
+            classify_response(200, br#"{"token":"dG9r"}"#),
+            FetchOutcome::Minted("dG9r".into())
+        );
+        assert!(matches!(
+            classify_response(200, br#"{"token":""}"#),
+            FetchOutcome::Unreachable(_)
+        ));
+        assert!(matches!(
+            classify_response(200, b"not json"),
+            FetchOutcome::Unreachable(_)
+        ));
+    }
+
+    /// The same split, over a real socket: `wiremock` is already a dev-dep, so
+    /// the classification is proven end to end rather than only as a pure
+    /// function.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_service_refusal_and_a_proxy_error_are_told_apart_over_the_wire() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let root = [0x04u8; 65];
+
+        let service = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"error": "unknown_root"})),
+            )
+            .mount(&service)
+            .await;
+        assert_eq!(
+            fetch_once(&client, &service.uri(), &root).await,
+            FetchOutcome::Refused("unknown_root")
+        );
+
+        // Nothing mounted: the server's own unmatched-route 404 stands in for
+        // every proxy error page. This is the leg that fails pre-fix.
+        let stray = MockServer::start().await;
+        assert!(matches!(
+            fetch_once(&client, &stray.uri(), &root).await,
+            FetchOutcome::Unreachable(_)
+        ));
+
+        let happy = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"token": "dG9rZW4"})),
+            )
+            .mount(&happy)
+            .await;
+        assert_eq!(
+            fetch_once(&client, &happy.uri(), &root).await,
+            FetchOutcome::Minted("dG9rZW4".into()),
+            "the streaming read must still deliver a normal body whole"
+        );
+    }
+
+    /// byzantion/10 audit P22: `response.json()` read the whole body with no
+    /// cap, so the only bound was the 30 s timeout — a compromised or broken
+    /// endpoint could drive proxd toward OOM on every refresh, taking
+    /// sandboxes, inference and the mesh supervisor with it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_oversized_response_body_is_refused_rather_than_buffered() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("x".repeat(MAX_RESPONSE_BYTES + 1)),
+            )
+            .mount(&server)
+            .await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let outcome = fetch_once(&client, &server.uri(), &[0x04u8; 65]).await;
+        assert!(
+            matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("the cap is")),
+            "an over-cap body is a transport failure, never a refusal: {outcome:?}"
+        );
+    }
+
+    /// The `Content-Length` early-out is advisory, so the bound that actually
+    /// holds is the accumulation — and the shape that reaches it is a chunked
+    /// response with no declared length. Hand-rolled, because wiremock always
+    /// declares one. The body is FINITE and unterminated on purpose: an unfixed
+    /// build reads the whole megabyte and then trips on the incomplete body
+    /// rather than buffering at loopback speed until the timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_undeclared_body_is_cut_off_at_the_cap() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            // Drain the request head AND its declared body: a half-read
+            // request can wedge the write side on some stacks.
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                let Ok(n) = sock.read(&mut tmp).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let len = String::from_utf8_lossy(&buf[..end])
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            let head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Transfer-Encoding: chunked\r\n\r\n";
+            if sock.write_all(head).await.is_err() {
+                return;
+            }
+            // 256 * 4 KiB = 1 MiB — comfortably past the cap, and bounded.
+            let chunk = format!("1000\r\n{}\r\n", "x".repeat(4096));
+            for _ in 0..256 {
+                if sock.write_all(chunk.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .build()
+            .unwrap();
+        let outcome = fetch_once(&client, &format!("http://{addr}"), &[0x04u8; 65]).await;
+        assert!(
+            matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("exceeded")),
+            "an undeclared body is cut at the cap, not buffered: {outcome:?}"
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn a_rewrite_replaces_the_previous_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        write_cached_voucher(&mesh_dir, "first").unwrap();
+        write_cached_voucher(&mesh_dir, "second").unwrap();
+        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("second"));
+    }
+
+    /// byzantion/10 audit P21: the lapse drops the cache, so a restart cannot
+    /// resurrect a credential the issuer has already declined to renew —
+    /// `mesh.rs` seeds the supervisor from this very file at boot, which is
+    /// what made the stale tier survive restarts.
+    #[test]
+    fn clearing_the_cache_is_absent_safe_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        // Clearing a cache that was never written is success, not an error:
+        // the state it wants is the state it is already in.
+        clear_cached_voucher(&mesh_dir).unwrap();
+
+        write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+        clear_cached_voucher(&mesh_dir).unwrap();
+        assert_eq!(
+            read_cached_voucher(&mesh_dir),
+            None,
+            "a restart reads nothing"
+        );
+        // Idempotent: a second refusal on the same settled state is not an
+        // error worth logging.
+        clear_cached_voucher(&mesh_dir).unwrap();
+    }
+}

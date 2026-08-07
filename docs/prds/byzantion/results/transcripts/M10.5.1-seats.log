@@ -1,0 +1,59 @@
+# M10.5.1 exits 3+4 — the seat rolls (2026-08-05)
+# Pin: 728de4a. Order: entitlementd (exit 1) -> fsn1 binary (exit 2) -> seats, so every
+# seat verification below rides the post-audit service AND the post-audit relay.
+# Per-seat verify = voucher.b64 present + fleet status fsn1 effective row
+# tier=1, tier_expiry in (now, now+7d], gated=false. Full JSONs beside this file.
+
+## mac-dev (exit 3)
+PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=~/.cache/proxenos-macos-guest-real.tar.zst tools/selfhost/selfhost update
+First attempt stamped 728de4a-dirty — selfhost's git_stamp counts UNTRACKED files
+(the four phase-10 working docs at repo root); parked them, re-rolled clean, restored.
+current=lkg=728de4a (PROMOTED). voucher.b64 refreshed 22:46Z (post-roll boot fetch
+through the new entitlementd — expiry moved 03:34 -> 22:46).
+fleet status: installed_epoch=17, coord connected, tier=1 tier_expiry=2026-08-12T22:46:15Z gated=false
+
+## odin-dev (exit 3)
+Checkout fast-forwarded 7b258ce -> 728de4a via git bundle (gh not on odin's
+non-interactive PATH; bundle keeps the tree pure). SELFHOST_BASE_IMAGE=~/.cache/proxenos-base-image-real.tar.zst.
+First update attempt failed: libdbus-sys needs brew's dbus-1.pc — fixed by sourcing
+~/.fleet-toolchain-env (the tools/fleet README recipe) before selfhost update.
+current=lkg=728de4a (PROMOTED). PROXENOS_SKIP_BACKEND_DOCTOR drop-in survived the unit rewrite.
+journal 22:43:13Z: "relay voucher refreshed"
+fleet status: installed_epoch=17, coord connected, tier=1 tier_expiry=2026-08-12T22:43:13Z gated=false
+
+## Mjolnir (exit 3 — ephemeral seat, verified-in-window, returned to stopped)
+Checkout fast-forwarded to 728de4a (git fetch works on-box). Build 40.19s warm:
+cargo build --features proxenos-daemon/mesh -p proxenos-daemon -p proxenos-test-client
+Start-Process proxd died with its key-ssh parent session (Windows kills the tree);
+re-launched via schtasks /IT wrapper (the m74 interactive-token vehicle) — pid survived.
+Backend doctor DPAPI probe fails in a key-ssh logon (the recorded byzantion/7.2 matrix,
+the daemon's own error names it); window ran with PROXENOS_SKIP_BACKEND_DOCTOR=1 —
+this window performs zero credential operations (mesh + voucher + tag-98 only).
+proxd ready state_dir=C:\Users\dustin\m74\state socket=\\.\pipe\proxenos version=0.21.0
+journal 22:50:23Z: "relay voucher refreshed" (voucher.b64 mtime matches)
+fleet status: device=mjolnir, installed_epoch=17, coord connected,
+  tier=1 tier_expiry=2026-08-12T22:52:04Z gated=false
+Teardown: taskkill proxd (pid 7792), schtasks task deleted, wrapper removed — stopped
+posture confirmed (0 proxd processes). The voucher file persists by design.
+
+## frigg (exit 4 — the M10.6a seat_frigg_vouchered deferral, DISCHARGED)
+Probe before touching (box back 2026-08-05 after the operator BIOS change, future/0009):
+  22:52:54Z up 2:12 (/proc/uptime 7939.40 -> boot 20:40:35Z); llama-server +
+  proxenos-dogfood active; zero watchdog/mce/hung/stall traces in the boot journal;
+  CI quiet window confirmed (no runs in progress).
+NOTE: the box had ALREADY survived the full CI linux gate run (22:06-22:17Z, runner
+frigg-1, run 31051383870) at ~1h25m-1h37m uptime — PAST the historical ~1h livelock
+horizon, under full gate load.
+Roll under tmux (session m1051), ~/ci-validate/proxenos fast-forwarded 9c8eeb6 ->
+728de4a via git bundle (basis = merge-base 6f31c08). First attempt failed on the same
+libdbus-sys/dbus-1.pc gap — fixed with brew shellenv + explicit PKG_CONFIG_PATH
+(/home/linuxbrew/.linuxbrew/lib/pkgconfig) in the tmux run script.
+SELFHOST_BASE_IMAGE=~/.cache/proxenos-base-image-real.tar.zst (REQUIRED on Linux).
+current=lkg=728de4a (PROMOTED, 22:59:40Z, up 2:19). Doctor-skip drop-in survived.
+Backend list intact on the new build: gpt-oss-20b routable (the kind-5 llama_cpp pool
+decodes + serves). FIRST-EVER voucher: voucher.b64 215B 22:59Z;
+journal 22:59:01Z: "relay voucher refreshed"
+fleet status: device=frigg, installed_epoch=17, coord connected,
+  tier=1 tier_expiry=2026-08-12T22:59:01Z gated=false
+Uptime recorded at every step: probe 2:12, build-done 2:18, promote 2:19. The BIOS fix
+stays an unvalidated hypothesis (future/0009 Open) — soak criterion in the close text.

@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 999d12d9-5f8f-40c2-b504-972cf8b04ee1 with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   1.123s] (1/1) proxenos-agora::coord hosted_multitenant::foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming
+────────────
+     Summary [   1.124s] 1 test run: 1 passed, 78 skipped

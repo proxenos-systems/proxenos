@@ -1,0 +1,206 @@
+# M10.6a deploy transcript — proxenos-entitlement-1 (accumulating; assembled 2026-07-31)
+# Redactions applied for the committed copy: ASC key-id/issuer-id values,
+# minted voucher tokens (length/prefix only). The issuer SEED never appears
+# anywhere (keygen prints only public values).
+
+## A — branch state
+- A1: PRD 10.6a/10.6b split committed: 6c69806 (signed G), full gate PASSED (macOS).
+- A2: merge origin/main -> byzantion/phase-10: 7b258ce (signed G), ZERO conflicts.
+  16 commits in: llamacpp adapter (6600de5 et al.), postcss/bun-audit fix (2921223).
+  Gates at 7b258ce: Mac scripts/gate.sh FULL PASS; Odin remote-gate FULL PASS.
+  Mesh lanes Mac: ipc 20/20 (+1 doctest), mesh 75/75, agora 65/65, daemon 91/91,
+  app --lib 55/55 — ALL PASS. Mesh lanes Odin: ipc 21/21, mesh 75/75, agora 65/65,
+  daemon 101/101 (--profile ci), ipc doctest 1/1 — ALL PASS.
+  Branch pushed; origin/byzantion/phase-10 @ 7b258ce.
+
+## B1 — provision (2026-07-31)
+- hcloud (admin ctx, reverted to readonly after): firewall entitlement-fw
+  (id 11399772; in: tcp/22, tcp/80, tcp/443, icmp) + server
+  proxenos-entitlement-1 (id 157715508, cx23, debian-13, fsn1,
+  ssh-key proxenos-mesh-mac). IPv4 49.13.74.86, IPv6 2a01:4f8:c015:b09f::/64.
+- Served-key match verified before create: hcloud proxenos-mesh-mac MD5
+  8e:8f:de:f8:94:24:83:b9:8a:c2:7e:13:94:4b:aa:2f == agent "proxenos-mesh ssh key".
+- Host key pinned on first scan: ED25519 SHA256:+9cl/pwqXOEfbKBS+YwdP9qvO8576fh1EVqLFuNBVwA
+- First login OK: Debian GNU/Linux 13 (trixie), x86_64.
+
+## B2 — base prep
+- Packages: docker.io 26.1.5, docker-cli (trixie splits the client — install
+  explicitly), docker-compose 2.26.1 (linked as cli-plugin so `docker compose`
+  works), caddy 2.6.2 (installed, DISABLED until B8), unattended-upgrades.
+- docker active; 4G /swapfile live + fstab; NTPSynchronized=yes;
+  sshd PasswordAuthentication no (drop-in 50-hardening.conf).
+
+## B3 — image build (on-box, git-archive context subset @ 7b258ce)
+- git archive HEAD {Cargo.toml,Cargo.lock,.dockerignore,crates/proxenos-mesh-cert,ee}
+  -> /srv/build/proxenos.
+- ATTEMPT 1 FAILED: Dockerfile RUN --mount=type=cache needs BuildKit; Debian
+  stock `docker build` is the legacy builder ("the --mount option requires
+  BuildKit"). FIX: apt install docker-buildx; DOCKER_BUILDKIT=1.
+- ATTEMPT 2: DOCKER_BUILDKIT=1 docker build -f ee/crates/proxenos-entitlementd/Dockerfile
+  -t proxenos-entitlementd:m106a -t proxenos-entitlementd:m106a-7b258ce .
+  -> (result appended below)
+
+## Pre-staged during build
+- /srv/proxenos created (0750 10001:10001); deploy compose.yaml placed
+  (sandbox rail: env=sandbox, throwaway bundle id, namespaced product ids;
+  ASC ids in env [REDACTED in this committed copy]; log caps 10m x 3);
+  /etc/caddy/Caddyfile placed (the compose-trailer worked example, real name).
+- .p8: moved on Mac to ~/.proxenos/secrets/AuthKey_GGX4Z26KZB.p8 (0600, out of
+  Downloads); staged on box at /srv/asc.p8.staging (0600) pending final
+  placement.
+- House root: ROOT_HASH=9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c
+  (SHA-256 over the 65-byte ~/.proxenos/selfhost/state/mesh/root-pub.sec1;
+  byte-identical to ~/m24-artifacts/root-pub.sec1; hash prefix matches the
+  epoch-14 phone-ceremony fingerprint 9ed016bec53df028).
+- Negative-control key: ~/proxenos-m105a/fixtures/root-pub.sec1 (the m105a
+  fixture root).
+
+## B3 result
+- BuildKit build SUCCEEDED: image proxenos-entitlementd:m106a (+ :m106a-7b258ce),
+  sha256:9d1b4c1bbeed3bdd57655a7d42bf444b7308cb1e6fc5afc7481ce0e04f51e1d4.
+
+## B4 — issuer ceremony (2026-07-31, on-box, in-container)
+- docker run --rm -v /srv/proxenos:/work proxenos-entitlementd:m106a keygen
+  --out /work/issuer.key --pub-out /work/issuer.pub
+- issuer_pub_sec1: 04fe1b2b0736060a95f65f68ec9cdb593a8e1b5db0abb3a84ad4d2298a866b04ef56109658cde7dae95085b36017caf59a74c0f4a3bbc1716c3d6af1eacd9aa7e1
+- issuer_key_id:   b5e587ff4a25ec65
+- Custody as-built: issuer.key 600 10001:999 64 bytes (group renders as the
+  image's internal gid; mode 600 nullifies group — loader checks mode, kernel
+  checks owner uid 10001: both hold). issuer.pub 644 10001:999 65 bytes
+  (world-readable by design). NO seed backup, by design (Runbook 2).
+- /srv/proxenos/asc.p8: 600 10001:10001 257 bytes.
+
+## B6 — compose up + comp add + loopback controls (DNS still nonexistent)
+- docker compose up -d: started. healthz: ok.
+- Startup log: "entitlementd serving listen=0.0.0.0:8650 issuer_pub=04fe1b…
+  rate_limit=60 rate_window_secs=3600 trust_forwarded_for=true" (NO
+  forwarded-for warning) + "app store rail enabled
+  bundle_id=dustin.douglas.TestingPleaseIgnore
+  products=[dustin.douglas.relay.monthly, dustin.douglas.relay.yearly]
+  environment=Sandbox".
+- comp add 9ed016be… --until never -> "comp grant added (row 1)".
+- comp list -> "9ed016be…f0cf7b8c  rail=comp  status=active  until=never  id=1".
+- Mint control (house root, loopback): HTTP 200, token minted
+  (prefix "Cl0IARJBBOUZ…", ~215 chars — token REDACTED per bearer rule).
+- Negative control (m105a fixture root): HTTP 404 (unknown_root). Typed
+  refusal path verified.
+
+## B7 — DNS (operator-created on signal, 2026-07-31)
+- entitlement.proxenos.systems A 49.13.74.86, GREY cloud. Verified at
+  opal.ns.cloudflare.com AND 1.1.1.1 (both answer the box IP — grey-cloud
+  proven by the answer itself). Never queried via the homelab resolver
+  pre-confirmation.
+- (Mid-window note: one ssh Permission-denied blip = the Bitwarden vault
+  flip while the operator was in Cloudflare; resolved by re-serving the
+  key. Recorded as the standing agent-serve gotcha, nothing box-side.)
+
+## B8 — Caddy + public controls
+- systemctl enable --now caddy; "certificate obtained successfully"
+  (ACME production) ~4 s after start. OCSP-staple warn is expected (LE
+  dropped OCSP).
+- Public healthz (NO -k): ok. TLS 1.3; subject CN=entitlement.proxenos.systems;
+  issuer Let's Encrypt YE2; expires 2026-10-29. This is the ATS/Apple
+  reachability evidence.
+- Public mint (house root): HTTP 200 + token (prefix "Cl0IARJBBOUZ…",
+  REDACTED) — exercises the Caddy hop + rightmost-XFF attribution.
+- Public negative (fixture root): HTTP 404 (unknown_root).
+- B COMPLETE: the service is live at https://entitlement.proxenos.systems,
+  voucher rail + sandbox App-Store rail mounted, house root comped
+  open-ended, fsn1 untouched.
+
+## C — fleet rolls (consumers first; frigg SKIPPED per operator — box down)
+
+### C2 odin-dev — VERIFIED + PROMOTED (completed before mac-dev; see incident)
+- Branch pushed into Odin's clone over ssh (no GitHub creds there);
+  checkout byzantion/phase-10 @ 7b258ce.
+- ATTEMPT 1 FAILED + INCIDENT: the new daemon died at boot — "backend
+  doctor probe failed … DBus error: The name is not activatable" (no
+  Secret Service in the current user context) — and the auto-rollback
+  build ALSO crash-looped on the same error: the environment had rotted
+  (the old daemon's boot-time probe predated the loss), the roll only
+  surfaced it. odin-dev was briefly DOWN (restart counter 7).
+- FIX (the frigg-recipe drop-in, already memory-recorded 2026-07-31 by a
+  prior session): ~/.config/systemd/user/proxenos-dogfood.service.d/
+  override.conf with Environment=PROXENOS_SKIP_BACKEND_DOCTOR=1 +
+  daemon-reload + reset-failed + restart → service active on the LKG,
+  mesh reconnected.
+- ATTEMPT 2 SUCCEEDED: update → current 7b258ce; healthz green.
+- VERIFICATION (23:55:57Z): voucher.b64 present (215 B); log line
+  "relay voucher refreshed"; tag-98: installed_epoch=17,
+  bootstrap_active=false, effective[fsn1] = {gated:false,
+  gate_reason:null, tier:1, tier_expiry:"2026-08-07T23:55:57Z"} —
+  exactly now+7d. ZERO seat config edits (pure defaults). PROMOTED
+  7b258ce → lkg.
+
+### C1 mac-dev — two failed attempts, root cause found, rerun in flight
+- ATTEMPT 1+2 FAILED IDENTICALLY: isolated smoke PASS → swap → real
+  restart → /healthz never answers → auto-rollback to 5c136ab (the
+  rollback worked both times; seat stayed healthy on the old build).
+- Live capture (attempt 2): the new daemon boots → identity → audit
+  chain (30350) → templates → "backend doctor probe ok" at 23:56:49.719
+  → SILENCE (no guest-image line, no listener, no ready) until the
+  rollback kill; the completing boot logs version="0.20.0" (the OLD
+  binary).
+- ROOT CAUSE: the selfhost RELEASE build re-ran proxenos-sandbox's build
+  script (the merge touched proxenos-ipc) WITHOUT
+  PROXENOS_PREBUILT_MACOS_GUEST_IMAGE → the empty-file hatch fired —
+  target/release/build/proxenos-sandbox-*/out/ shows ALL FOUR guest
+  images at 0 BYTES (vs the real 147,967,646-byte
+  ~/.cache/proxenos-macos-guest-real.tar.zst). The daemon's boot-time
+  guest-image step then hangs against the empty embedded artifact.
+  (The kickoff trap, executed incompletely by the agent: the var was
+  exported for the gates but not inside the selfhost invocation. Odin
+  survived the same class because SELFHOST_BASE_IMAGE — the Linux twin
+  — WAS set.)
+- ATTEMPT 3 SUCCEEDED (var set): current 7b258ce, healthz green.
+- VERIFICATION (23:59:43Z): voucher.b64 present (215 B); log "relay
+  voucher refreshed"; tag-98: installed_epoch=17, bootstrap_active=false,
+  effective[fsn1] = {gated:false, gate_reason:null, tier:1,
+  tier_expiry:"2026-08-07T23:59:43Z"}. ZERO seat config edits.
+  PROMOTED 7b258ce → lkg.
+- Unexplained line, recorded honestly: a "relay voucher refreshed" at
+  23:51:06.798Z sits inside attempt-1's failure/rollback window and maps
+  cleanly to neither binary's timeline (the rolled-back 0.20.0 binary
+  has no fetch code; the killed 7b258ce had received shutdown 22 s
+  earlier — possibly its in-flight fetch task draining). Not
+  load-bearing: the verification stands on the 23:59:43 fetch + the
+  live tag-98 read against the RUNNING 7b258ce.
+
+### C3 Mjolnir — ephemeral seat window (verify-in-window, return-to-stopped)
+- win-pwsh gotcha #1: a .ps1 with `$ErrorActionPreference='Stop'` +
+  native `2>&1` dies on the FIRST git stderr line (PS 5.1
+  NativeCommandError), thrown as CLIXML which win-pwsh strips → silent
+  no-op with exit 0. Rewrote with EAP=Continue + cmd /c-wrapped
+  redirects + explicit $LASTEXITCODE checks.
+- Build: clone fetched + checked out @ 7b258ce; the archive-dir prebuilt
+  picked up via PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE → embedded
+  windows-guest 158,733,454 bytes (real, not the hatch). BUILD-DONE.
+- Window attempt 1 NOT-VERIFIED + gotcha #2: `$env:PROXENOS_STATE_DIR`
+  is NOT the daemon's state-dir selector (proxd takes the `--state-dir`
+  FLAG — selfhost's ExecStart idiom). The daemon booted on the DEFAULT
+  state dir (C:\Users\Dustin\AppData\Local\proxenos — fresh store
+  seeded, audit chain started, global pipe \\.\pipe\proxenos bound,
+  version 0.21.0), mesh off (no config there) → fleet status
+  {"enabled": false}. Side note kept: the boot log shows "Windows guest
+  image unpacked hash=4063af8b…" — the prebuilt-embed path validated at
+  runtime. The accidental default-state dir is left in place (dormant,
+  harmless).
+- Window attempt 2 VERIFIED (2026-08-01T00:12Z): proxd --state-dir
+  C:\Users\dustin\m74\state (boot head: node=mjolnir, audit chain
+  entries_checked=236 — the REAL m74 store; "Windows guest image
+  unpacked hash=4063af8b…"). fleet status: effective[fsn1] =
+  {gated:false, gate_reason:null, tier:1,
+  tier_expiry:"2026-08-08T00:12:19Z"}; bootstrap_active=false;
+  voucher.b64 215 B at m74\state\mesh\ (00:12:20); log "relay voucher
+  refreshed". Seat STOPPED after capture (pid 18308) — returned to the
+  prior stopped posture; the voucher persists on disk.
+
+## C COMPLETE (3/3 in-scope seats vouchered; frigg the named deferral)
+- mac-dev: tier=1, expiry 2026-08-07T23:59:43Z, promoted 7b258ce.
+- odin-dev: tier=1, expiry 2026-08-07T23:55:57Z, promoted 7b258ce.
+- mjolnir: tier=1, expiry 2026-08-08T00:12:19Z, window-verified, stopped.
+- frigg: DEFERRED (box down, operator-reported 2026-07-31; no ssh
+  attempt); probe → roll (merged branch) → verify = the named 10.6b
+  PRE-FLIP gate.
+- fsn1: ZERO sessions this milestone; every verified seat's fsn1 row
+  shows gated=false (the pre-flip posture observed fleet-wide).

@@ -1,0 +1,50 @@
+# cargo-deny configuration for the ee/ (commercial-tier) workspace — the root
+# deny.toml's allow-list plus the tier's own LicenseRef; keep the shared part
+# in sync with the root file when its list moves. The graph here is the ee/
+# crates (LicenseRef-Proxenos-Commercial) over the AGPL path-dep subtree, so
+# both sides of the one-way edge must be allowed.
+#
+# Run:  cargo deny --manifest-path ee/Cargo.toml check licenses
+
+[graph]
+# Same shipped-target scoping as the root file (see the rationale there);
+# entitlementd deploys on Linux with a macOS dev loop, but the identical list
+# keeps the two files diffable and costs nothing.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+[licenses]
+# The root allow-list (AGPL-3.0-only-compatible outbound) + the tier license.
+allow = [
+    # Permissive
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",            # Boost Software License (permissive; NOT Business Source)
+    "Unicode-3.0",        # unicode-ident (current)
+    "Unicode-DFS-2016",   # unicode-ident (older)
+    "CC0-1.0",            # public-domain dedication
+    "CDLA-Permissive-2.0", # webpki-roots' Mozilla CA-cert data set (permissive, no copyleft)
+    # File-scope copyleft, AGPL-compatible inbound
+    "MPL-2.0",
+    # GPL/AGPL family — the path-dep AGPL crates and any v3-compatible copyleft deps
+    "GPL-3.0-only",
+    "AGPL-3.0-only",
+    # The tier's own license (ADR 0010; ee/COMMERCIAL-LICENSE.md governs).
+    "LicenseRef-Proxenos-Commercial",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"   # informational, not a gate

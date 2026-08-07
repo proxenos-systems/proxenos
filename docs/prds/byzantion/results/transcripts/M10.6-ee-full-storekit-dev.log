@@ -1,0 +1,121 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+────────────
+ Nextest run ID aaa8ebd5-88db-4ae5-b710-645d6c8af692 with nextest profile: default
+    Starting 115 tests across 3 binaries
+        PASS [   0.009s] (  1/115) proxenos-entitlementd appstore::fold::tests::an_unknown_transaction_is_a_no_op
+        PASS [   0.009s] (  2/115) proxenos-entitlementd appstore::fold::tests::a_refund_deactivates_immediately
+        PASS [   0.009s] (  3/115) proxenos-entitlementd appstore::fold::tests::a_renewal_without_an_expiry_is_refused
+        PASS [   0.009s] (  4/115) proxenos-entitlementd appstore::fold::tests::a_row_with_no_prior_stamp_accepts_any_event
+        PASS [   0.010s] (  5/115) proxenos-entitlementd appstore::anchors::dev_tests::dev_builds_have_no_apple_production_fallback
+        PASS [   0.010s] (  6/115) proxenos-entitlementd appstore::client::tests::the_history_request_body_uses_apples_field_names
+        PASS [   0.010s] (  7/115) proxenos-entitlementd appstore::fold::tests::a_comp_row_is_never_touched_by_the_rail
+        PASS [   0.010s] (  8/115) proxenos-entitlementd appstore::client::tests::a_malformed_key_is_refused
+        PASS [   0.010s] (  9/115) proxenos-entitlementd appstore::fold::tests::auto_renew_disabled_does_not_deactivate
+        PASS [   0.010s] ( 10/115) proxenos-entitlementd appstore::fold::tests::a_late_but_advancing_renewal_still_applies
+        PASS [   0.010s] ( 11/115) proxenos-entitlementd appstore::fold::tests::a_newer_renewal_that_advances_nothing_only_touches
+        PASS [   0.010s] ( 12/115) proxenos-entitlementd appstore::fold::tests::a_stale_event_is_ignored
+        PASS [   0.010s] ( 13/115) proxenos-entitlementd appstore::fold::tests::a_late_renewal_cannot_revive_a_deactivated_row
+        PASS [   0.015s] ( 14/115) proxenos-entitlementd appstore::client::tests::the_xcode_environment_has_no_server_api
+        PASS [   0.015s] ( 15/115) proxenos-entitlementd appstore::client::tests::debug_redacts_the_key
+        PASS [   0.006s] ( 16/115) proxenos-entitlementd appstore::tests::policy_refusal_table
+        PASS [   0.008s] ( 17/115) proxenos-entitlementd appstore::fold::tests::labels_are_stable_and_distinct
+        PASS [   0.007s] ( 18/115) proxenos-entitlementd appstore::model::tests::notification_payload_accepts_a_test_notification
+        PASS [   0.017s] ( 19/115) proxenos-entitlementd appstore::client::tests::the_bearer_token_carries_every_claim_apple_requires
+        PASS [   0.008s] ( 20/115) proxenos-entitlementd appstore::fold::tests::only_a_renewal_may_arrive_out_of_order
+        PASS [   0.007s] ( 21/115) proxenos-entitlementd appstore::model::tests::transaction_payload_tolerates_extra_and_absent_fields
+        PASS [   0.007s] ( 22/115) proxenos-entitlementd appstore::model::tests::environment_round_trips_and_fails_closed
+        PASS [   0.007s] ( 23/115) proxenos-entitlementd appstore::tests::admits_both_products_of_the_group
+        PASS [   0.008s] ( 24/115) proxenos-entitlementd appstore::fold::tests::transaction_less_notifications_are_distinguished
+        PASS [   0.008s] ( 25/115) proxenos-entitlementd appstore::model::tests::notification_payload_reads_nested_jws_and_subtype
+        PASS [   0.008s] ( 26/115) proxenos-entitlementd appstore::fold::tests::the_event_table_decides_correctly
+        PASS [   0.008s] ( 27/115) proxenos-entitlementd comp::tests::hash_normalizes_and_refuses
+        PASS [   0.020s] ( 28/115) proxenos-entitlementd appstore::client::tests::the_bearer_token_signature_verifies_under_the_key
+        PASS [   0.022s] ( 29/115) proxenos-entitlementd appstore::client::tests::the_two_environments_use_different_hosts
+        PASS [   0.008s] ( 30/115) proxenos-entitlementd comp::tests::until_parses_never_dates_and_junk
+        PASS [   0.015s] ( 31/115) proxenos-entitlementd comp::tests::add_refuses_duplicate_active_but_not_expired
+        PASS [   0.008s] ( 32/115) proxenos-entitlementd routes::tests::a_window_rollover_clears_the_generation
+        PASS [   0.008s] ( 33/115) proxenos-entitlementd routes::tests::the_retry_after_hint_is_bounded_at_both_ends
+        PASS [   0.008s] ( 34/115) proxenos-entitlementd signer::tests::loader_refuses_malformed_and_absent
+        PASS [   0.017s] ( 35/115) proxenos-entitlementd comp::tests::remove_deletes_comp_rows_only
+        PASS [   0.012s] ( 36/115) proxenos-entitlementd pop::tests::malformed_inputs_are_refused
+        PASS [   0.015s] ( 37/115) proxenos-entitlementd pop::tests::a_genuine_proof_verifies
+        PASS [   0.015s] ( 38/115) proxenos-entitlementd pop::tests::a_signature_by_a_different_root_is_refused
+        PASS [   0.006s] ( 39/115) proxenos-entitlementd subscribe::tests::a_nonce_survives_a_rotation_and_expires_exactly
+        PASS [   0.022s] ( 40/115) proxenos-entitlementd pop::tests::substituting_any_component_breaks_the_proof
+        PASS [   0.023s] ( 41/115) proxenos-entitlementd signer::tests::loader_refuses_broad_permissions
+        PASS [   0.024s] ( 42/115) proxenos-entitlementd signer::tests::keygen_refuses_overwrite
+        PASS [   0.024s] ( 43/115) proxenos-entitlementd signer::tests::keygen_load_mint_verify_round_trip
+        PASS [   0.007s] ( 44/115) proxenos-entitlementd subscribe::tests::reclaim_is_generational_not_a_per_call_sweep
+        PASS [   0.006s] ( 45/115) proxenos-entitlementd tests::decode_hex_refuses_junk
+        PASS [   0.006s] ( 46/115) proxenos-entitlementd tests::hex_round_trips
+        PASS [   0.026s] ( 47/115) proxenos-entitlementd store::tests::fresh_root_is_unknown
+        PASS [   0.026s] ( 48/115) proxenos-entitlementd store::tests::rebind_bookkeeping_defaults_from_birth
+        PASS [   0.025s] ( 49/115) proxenos-entitlementd store::tests::unknown_discriminant_refuses_loudly
+        PASS [   0.033s] ( 50/115) proxenos-entitlementd store::tests::a_deferred_read_decide_write_loses_its_snapshot
+        PASS [   0.031s] ( 51/115) proxenos-entitlementd store::tests::comp_row_activates_and_dates_are_exclusive
+        PASS [   0.035s] ( 52/115) proxenos-entitlementd signer::tests::the_pinned_public_file_is_what_a_relay_verifies_against
+        PASS [   0.028s] ( 53/115) proxenos-entitlementd store::tests::h5a_unique_rail_subscription_id
+        PASS [   0.035s] ( 54/115) proxenos-entitlementd store::tests::an_immediate_read_decide_write_keeps_its_snapshot
+        PASS [   0.014s] ( 55/115) proxenos-entitlementd::entitlementd a_rate_limited_refusal_advertises_a_bounded_retry_after
+        PASS [   0.054s] ( 56/115) proxenos-entitlementd store::tests::concurrent_binds_serialize_rather_than_failing
+        PASS [   0.073s] ( 57/115) proxenos-entitlementd::entitlementd a_chain_that_is_not_three_certificates_is_refused
+        PASS [   0.108s] ( 58/115) proxenos-entitlementd routes::tests::a_source_flood_is_bounded_and_cannot_evict_an_established_source
+        PASS [   0.104s] ( 59/115) proxenos-entitlementd::entitlementd a_payload_without_a_signed_date_is_refused
+        PASS [   0.108s] ( 60/115) proxenos-entitlementd::entitlementd a_genuine_artifact_verifies_and_yields_its_payload
+        PASS [   0.108s] ( 61/115) proxenos-entitlementd::entitlementd a_leaf_without_the_app_store_oid_is_refused
+        PASS [   0.114s] ( 62/115) proxenos-entitlementd::entitlementd a_chain_not_valid_at_the_signed_date_is_refused
+        PASS [   0.127s] ( 63/115) proxenos-entitlementd::entitlementd a_purchase_binds_a_row_and_yields_a_voucher
+        PASS [   0.152s] ( 64/115) proxenos-entitlementd subscribe::tests::a_filled_generation_does_not_deny_the_next_one
+        PASS [   0.153s] ( 65/115) proxenos-entitlementd subscribe::tests::a_nonce_flood_is_bounded_and_cannot_evict_a_live_nonce
+        PASS [   0.164s] ( 66/115) proxenos-entitlementd::entitlementd a_rebind_reports_the_period_the_row_keeps
+        PASS [   0.210s] ( 67/115) proxenos-entitlementd::entitlementd a_foreign_notification_is_accepted_but_not_folded
+        PASS [   0.101s] ( 68/115) proxenos-entitlementd::entitlementd a_signature_of_the_wrong_shape_is_refused
+        PASS [   0.108s] ( 69/115) proxenos-entitlementd::entitlementd a_signature_by_the_wrong_key_is_refused
+        PASS [   0.203s] ( 70/115) proxenos-entitlementd::entitlementd a_refund_deactivates_immediately
+        PASS [   0.220s] ( 71/115) proxenos-entitlementd::entitlementd a_rebind_never_lowers_the_period
+        PASS [   0.125s] ( 72/115) proxenos-entitlementd::entitlementd a_sandbox_row_does_not_mint_in_a_production_deployment
+        PASS [   0.011s] ( 73/115) proxenos-entitlementd::entitlementd an_oversized_voucher_body_is_refused
+        PASS [   0.107s] ( 74/115) proxenos-entitlementd::entitlementd a_tampered_payload_is_refused
+        PASS [   0.021s] ( 75/115) proxenos-entitlementd::entitlementd an_unconfigured_rail_redeems_only_comp_rows
+        PASS [   0.201s] ( 76/115) proxenos-entitlementd::entitlementd a_renewal_advances_the_period
+        PASS [   0.065s] ( 77/115) proxenos-entitlementd::entitlementd alg_none_is_refused
+        PASS [   0.247s] ( 78/115) proxenos-entitlementd::entitlementd a_refunded_transaction_cannot_be_rebound_to_a_fresh_root
+        PASS [   0.165s] ( 79/115) proxenos-entitlementd::entitlementd a_stale_artifact_cannot_move_a_binding_or_refill_the_budget
+        PASS [   0.111s] ( 80/115) proxenos-entitlementd::entitlementd a_test_notification_is_accepted
+        PASS [   0.288s] ( 81/115) proxenos-entitlementd::entitlementd a_delayed_renewal_cannot_revive_a_refunded_row
+        PASS [   0.070s] ( 82/115) proxenos-entitlementd::entitlementd an_oversized_body_is_refused
+        PASS [   0.020s] ( 83/115) proxenos-entitlementd::entitlementd comp_cli_round_trip
+        PASS [   0.013s] ( 84/115) proxenos-entitlementd::entitlementd healthz_answers
+        PASS [   0.020s] ( 85/115) proxenos-entitlementd::entitlementd cross_workspace_round_trip
+        PASS [   0.020s] ( 86/115) proxenos-entitlementd::entitlementd dated_comp_stops_minting_at_period_end
+        PASS [   0.165s] ( 87/115) proxenos-entitlementd::entitlementd a_stale_artifact_is_a_no_op
+        PASS [   0.306s] ( 88/115) proxenos-entitlementd::entitlementd a_cancellation_stops_the_mint
+        PASS [   0.302s] ( 89/115) proxenos-entitlementd::entitlementd a_delayed_renewal_still_advances_the_period
+        PASS [   0.067s] ( 90/115) proxenos-entitlementd::entitlementd an_unpinned_intermediate_is_refused
+        PASS [   0.067s] ( 91/115) proxenos-entitlementd::entitlementd an_unpinned_root_is_refused
+        PASS [   0.015s] ( 92/115) proxenos-entitlementd::entitlementd rate_limit_trips_per_source
+        PASS [   0.008s] ( 93/115) proxenos-entitlementd::entitlementd refusal_reasons_are_stable_and_distinct
+        PASS [   0.020s] ( 94/115) proxenos-entitlementd::entitlementd refusal_arms_are_distinct_and_typed
+        PASS [   0.079s] ( 95/115) proxenos-entitlementd::entitlementd an_unverifiable_notification_is_refused
+        PASS [   0.251s] ( 96/115) proxenos-entitlementd::entitlementd a_resubscribe_may_rebind_an_inactive_subscription
+        PASS [   0.014s] ( 97/115) proxenos-entitlementd::entitlementd the_rail_is_absent_when_unconfigured
+        PASS [   0.018s] ( 98/115) proxenos-entitlementd::entitlementd voucher_rate_limit_ignores_untrusted_forwarded_for
+        PASS [   0.018s] ( 99/115) proxenos-entitlementd::entitlementd voucher_rate_limit_keys_on_the_forwarded_client
+        PASS [   0.014s] (100/115) proxenos-entitlementd::entitlementd voucher_rate_limit_reads_the_last_forwarded_for_field_line
+        PASS [   0.065s] (101/115) proxenos-entitlementd::entitlementd malformed_input_is_refused_without_panicking
+        PASS [   0.082s] (102/115) proxenos-entitlementd::entitlementd comp_voucher_indistinguishable_from_app_store
+        PASS [   0.069s] (103/115) proxenos-entitlementd::entitlementd key_nominating_header_fields_are_refused
+        PASS [   0.077s] (104/115) proxenos-entitlementd::entitlementd other_algorithms_are_refused_even_with_a_valid_signature
+        PASS [   0.153s] (105/115) proxenos-entitlementd::entitlementd an_unknown_transaction_creates_nothing
+        PASS [   0.399s] (106/115) proxenos-entitlementd::entitlementd a_non_advancing_renewal_notification_does_not_refill_the_rebind_budget
+        PASS [   0.282s] (107/115) proxenos-entitlementd::entitlementd a_stale_notification_cannot_undo_a_renewal
+        PASS [   0.130s] (108/115) proxenos-entitlementd::entitlementd the_proof_of_possession_gate_holds
+        PASS [   0.246s] (109/115) proxenos-entitlementd::entitlementd an_inactive_subscription_cannot_be_rebound_without_a_later_period
+        PASS [   0.167s] (110/115) proxenos-entitlementd::entitlementd one_transaction_binds_one_mesh
+        PASS [   0.160s] (111/115) proxenos-entitlementd::entitlementd rebinding_to_the_same_root_is_a_renewal_not_a_rebind
+        PASS [   0.205s] (112/115) proxenos-entitlementd::entitlementd rail_refusal_arms
+        PASS [   0.202s] (113/115) proxenos-entitlementd::entitlementd the_nested_transaction_is_verified_separately
+        PASS [   0.296s] (114/115) proxenos-entitlementd::entitlementd rebinding_is_rate_bounded
+        PASS [   0.482s] (115/115) proxenos-entitlementd::entitlementd only_a_period_advance_moves_the_period_or_resets_the_rebind_count
+────────────
+     Summary [   0.825s] 115 tests run: 115 passed, 0 skipped

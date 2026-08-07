@@ -1,0 +1,18 @@
+# M10.5b fixture capture — post-hoc via the App Store Server API, local binary (never the deployed service)
+## notification-history --from 2026-08-06T00:20:00Z (first pass; index lag left 3 pending)
+2026-08-06T00:27:28Z  TEST  attempts=[SUCCESS]
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/notification-1785976048679-TEST.jws
+2026-08-06T00:51:08Z  SUBSCRIBED/INITIAL_BUY  attempts=[SUCCESS]
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/notification-1785977468992-SUBSCRIBED-INITIAL_BUY.jws
+## status 2000001216928020
+product=dustin.douglas.relay.monthly  environment=Sandbox  expires=2026-08-06T01:00:29Z  revoked=no  txn=2000001216928900
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/transaction-1785978145578.jws
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/renewal-1785978145578.jws
+## notification-history --from 2026-08-06T00:52:00Z (re-poll)
+2026-08-06T00:55:46Z  DID_RENEW  attempts=[SUCCESS]
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/notification-1785977746448-DID_RENEW.jws
+## notification-history --from 2026-08-06T00:56:00Z (final)
+2026-08-06T00:58:56Z  DID_CHANGE_RENEWAL_STATUS/AUTO_RENEW_DISABLED  attempts=[SUCCESS]
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/notification-1785977936766-DID_CHANGE_RENEWAL_STATUS-AUTO_RENEW_DISABLED.jws
+2026-08-06T01:00:36Z  EXPIRED/VOLUNTARY  attempts=[SUCCESS]
+  wrote ee/crates/proxenos-entitlementd/tests/fixtures/appstore/notification-1785978036988-EXPIRED-VOLUNTARY.jws

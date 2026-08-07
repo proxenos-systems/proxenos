@@ -288,10 +288,10 @@ impl CapabilityEngine for CapabilityEngineImpl {
         if parent.revoked_at.is_some() {
             return Err(CapabilityError::Revoked);
         }
-        if let Some(exp) = parent.expires_at {
-            if exp <= OffsetDateTime::now_utc() {
-                return Err(CapabilityError::Expired);
-            }
+        if let Some(exp) = parent.expires_at
+            && exp <= OffsetDateTime::now_utc()
+        {
+            return Err(CapabilityError::Expired);
         }
         if !child_grant.is_at_most_as_permissive_as(&parent.grant) {
             return Err(CapabilityError::AttenuationOverreach);
@@ -368,12 +368,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
                 .await;
             return Err(CapabilityError::Revoked);
         }
-        if let Some(exp) = cap.expires_at {
-            if exp <= OffsetDateTime::now_utc() {
-                self.emit_denied_fail_closed(id, &required_kind, "expired", &context, true)
-                    .await;
-                return Err(CapabilityError::Expired);
-            }
+        if let Some(exp) = cap.expires_at
+            && exp <= OffsetDateTime::now_utc()
+        {
+            self.emit_denied_fail_closed(id, &required_kind, "expired", &context, true)
+                .await;
+            return Err(CapabilityError::Expired);
         }
         if let Err(reason) = check_binding(&cap, &context) {
             self.emit_denied_fail_closed(id, &required_kind, reason, &context, true)

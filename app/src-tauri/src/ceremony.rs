@@ -453,6 +453,10 @@ mod tests {
                 effective: Vec::new(),
                 bootstrap_active: false,
                 staged_rebind: false,
+                // A ceiling is installed here (`installed_epoch: 11`), and the
+                // bootstrap list is empty exactly then — the two are mutually
+                // exclusive at the wire.
+                bootstrap: Vec::new(),
             },
             peers: Vec::new(),
             coordinator: MeshCoordinatorView {

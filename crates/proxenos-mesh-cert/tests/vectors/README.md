@@ -1,4 +1,4 @@
-# Golden vectors (byzantion/1.5; envelope family byzantion/3.1; v2 family byzantion/5.1)
+# Golden vectors (byzantion/1.5; envelope family byzantion/3.1; v2 family byzantion/5.1; voucher family byzantion/10.1)
 
 The repo's first committed cross-language conformance contract: fixed-key,
 `se`-stamped artifacts assembled via the external-signer mint API and signed
@@ -33,6 +33,25 @@ history: `regenerate_golden_vectors` never rewrites them.
 | `envelope-sig.bin` | byzantion/3.1 — the 64-byte Ed25519 (RFC 8032, deterministic) signature over the domain-separated message |
 | `envelope.bin` | byzantion/3.1 — the full encoded `CapabilityEnvelope`; `envelope_golden_vectors_pin_the_frozen_encoding` also verifies it end-to-end against a deterministic in-memory member set |
 
+## The voucher family (byzantion/10.1, ADR 0028 — live pins)
+
+The relay-entitlement voucher: the fourth `LABEL || payload` root-signed family
+(P-256/RFC 6979 deterministic, its own `proxenos-relay-voucher-v1\0` label). Its
+ISSUER is the shared `VECTOR_SIGNING_SCALAR` (the same signer as every other
+vector); its SUBJECT is a DISTINCT fixed mesh root (`VECTOR_VOUCHER_ROOT_SCALAR`)
+— the inverted trust direction (the signer is NOT the key the artifact names).
+
+| File | Contents |
+|---|---|
+| `voucher-issuer-pub.sec1` | The Proxenos issuer's 65-byte uncompressed SEC1 public key — what a relay PINS to verify vouchers (not the entitled mesh root, which is payload data) |
+| `voucher-payload.bin` | The bare signed-over `RelayVoucherPayload` (the signature covers `VOUCHER_DOMAIN_LABEL \|\| payload` — the label is NOT in this file) |
+| `voucher-sig.bin` | The 64-byte `r\|\|s` P-256 issuer signature over the labeled message |
+| `voucher.bin` | The full encoded `RelayVoucher` (161 bytes → a ~215-char base64url token) |
+
+`voucher_golden_vectors_pin_the_encoding` (default gate) byte-compares a fresh
+rebuild against these files and verifies the committed voucher against the
+committed issuer under the fixed clock.
+
 ## The v1 family (refusal fixtures — frozen, never regenerated)
 
 | File | Origin |
@@ -59,7 +78,7 @@ it verifies `cert-v2-sig.bin` over `CERT_DOMAIN_LABEL || cert-v2-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change (writes ONLY the v2 + envelope families):
+vector change (writes ONLY the v2 + envelope + voucher families):
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \

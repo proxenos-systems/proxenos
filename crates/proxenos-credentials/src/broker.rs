@@ -338,10 +338,10 @@ impl BrokerImpl {
     /// backend.
     pub(crate) async fn sweep_lock(&self, id: CredentialId) {
         let mut write = self.locks.write().await;
-        if let Some(arc) = write.get(&id) {
-            if Arc::strong_count(arc) == 1 {
-                write.remove(&id);
-            }
+        if let Some(arc) = write.get(&id)
+            && Arc::strong_count(arc) == 1
+        {
+            write.remove(&id);
         }
     }
 
@@ -977,13 +977,13 @@ impl BrokerImpl {
         // semantics treat session-bound as "any task in this
         // session is fine", so we only enforce match for
         // task-bound.
-        if let Some(bound_task) = handle.granted_to_task {
-            if calling_task != Some(bound_task) {
-                return Err(CredentialError::HandleBindingMismatch {
-                    bound: Some(bound_task),
-                    caller: calling_task,
-                });
-            }
+        if let Some(bound_task) = handle.granted_to_task
+            && calling_task != Some(bound_task)
+        {
+            return Err(CredentialError::HandleBindingMismatch {
+                bound: Some(bound_task),
+                caller: calling_task,
+            });
         }
 
         // 3. Validate operation.

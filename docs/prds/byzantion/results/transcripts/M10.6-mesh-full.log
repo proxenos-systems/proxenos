@@ -1,0 +1,87 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+────────────
+ Nextest run ID 22bd722d-3291-4580-8c9a-d9dacede8e3a with nextest profile: default
+    Starting 81 tests across 4 binaries
+        PASS [   0.010s] ( 1/81) proxenos-mesh keepalive::tests::frame_layout_is_kind_then_seq_be
+        PASS [   0.011s] ( 2/81) proxenos-mesh coord::tests::oversized_frame_claim_is_refused_before_allocation
+        PASS [   0.011s] ( 3/81) proxenos-mesh endpoint::tests::relay_mode_attaches_per_url_and_leaves_byo_bare
+        PASS [   0.011s] ( 4/81) proxenos-mesh endpoint::tests::suffix_matching_respects_the_label_boundary
+        PASS [   0.011s] ( 5/81) proxenos-mesh endpoint::tests::the_token_attaches_to_managed_relays_only
+        PASS [   0.011s] ( 6/81) proxenos-mesh endpoint::tests::an_absent_or_empty_credential_attaches_nowhere
+        PASS [   0.011s] ( 7/81) proxenos-mesh keepalive::tests::frame_roundtrip_and_unknown_kind
+        PASS [   0.012s] ( 8/81) proxenos-mesh coord::tests::early_close_is_io_not_a_hang
+        PASS [   0.012s] ( 9/81) proxenos-mesh a2a::tests::frames_round_trip_every_arm
+        PASS [   0.012s] (10/81) proxenos-mesh coord_server::tests::a_session_stalled_mid_frame_is_closed_on_the_bind_deadline
+        PASS [   0.012s] (11/81) proxenos-mesh coord_server::tests::shutdown_beats_the_bind_deadline
+        PASS [   0.012s] (12/81) proxenos-mesh coord::tests::frames_round_trip_every_arm
+        PASS [   0.012s] (13/81) proxenos-mesh inference::tests::frames_round_trip_every_arm
+        PASS [   0.012s] (14/81) proxenos-mesh coord_server::tests::an_unbound_hosted_session_is_closed_on_the_bind_deadline
+        PASS [   0.018s] (15/81) proxenos-mesh keyfile::tests::capability_key_is_optional_never_generated_and_provision_seeded
+        PASS [   0.018s] (16/81) proxenos-mesh endpoint::tests::no_relays_is_disabled_and_a_bad_url_refuses
+        PASS [   0.018s] (17/81) proxenos-mesh keyfile::tests::first_startup_creates_0600_and_reload_is_stable
+        PASS [   0.010s] (18/81) proxenos-mesh relays::tests::selection_narrows_and_never_widens
+        PASS [   0.010s] (19/81) proxenos-mesh relays::tests::permits_is_parsed_equality_and_bootstrap_permits_everything
+        PASS [   0.010s] (20/81) proxenos-mesh relays::tests::self_relay_url_derives_from_ceiling_then_bootstrap
+        PASS [   0.011s] (21/81) proxenos-mesh relays::tests::selection_absent_takes_all_authorized
+        PASS [   0.011s] (22/81) proxenos-mesh supervisor::tests::a_relay_authored_reason_is_bounded_at_the_seat
+        PASS [   0.017s] (23/81) proxenos-mesh keyfile::tests::group_or_world_accessible_key_is_refused
+        PASS [   0.015s] (24/81) proxenos-mesh keyfile::tests::load_only_variant_never_generates_and_adopts_a_provisioned_key
+        PASS [   0.015s] (25/81) proxenos-mesh keyfile::tests::malformed_key_file_is_refused
+        PASS [   0.016s] (26/81) proxenos-mesh keyfile::tests::provisioned_secret_seeds_the_identity
+        LEAK [   0.211s] (27/81) proxenos-mesh relays::tests::unparseable_authorized_url_drops_fail_closed
+        PASS [   0.454s] (28/81) proxenos-mesh inference::tests::frame_proptest::header_kv_and_chunks_round_trip
+        PASS [   7.391s] (29/81) proxenos-mesh supervisor::tests::derived_coordinator_reconcile_rules
+        PASS [   8.476s] (30/81) proxenos-mesh supervisor::tests::inbound_publish_installs_sweeps_immediately_and_replies
+        PASS [   9.603s] (31/81) proxenos-mesh supervisor::tests::a_gated_managed_relay_and_a_fresh_credential_rebind_the_endpoint
+        PASS [  10.712s] (32/81) proxenos-mesh supervisor::tests::a_de_authorized_relays_stale_gate_no_longer_arms_the_rebind_trigger
+        PASS [  11.808s] (33/81) proxenos-mesh supervisor::tests::bootstrap_relays_reach_the_wire_as_their_own_list
+        PASS [  12.924s] (34/81) proxenos-mesh supervisor::tests::boot_install_before_bind_sets_the_relay_posture
+        PASS [   0.008s] (35/81) proxenos-mesh supervisor::tests::mesh_status_wire_vocabularies_mirror_presence_and_path_sets
+        PASS [  14.036s] (36/81) proxenos-mesh supervisor::tests::coordinator_source_installs_via_push_and_tears_down_files_untouched
+        PASS [  15.128s] (37/81) proxenos-mesh supervisor::tests::a2a_alpn_bound_iff_handler_configured_and_presence_unaffected
+        PASS [  16.217s] (38/81) proxenos-mesh supervisor::tests::ceiling_reconcile_diffs_the_live_map_and_stages_under_disabled
+        PASS [  17.302s] (39/81) proxenos-mesh supervisor::tests::a_voucher_refresh_cycles_managed_relays_remove_then_insert
+        PASS [  18.386s] (40/81) proxenos-mesh supervisor::tests::derived_dial_targets_respect_presence_self_override_and_membership
+        PASS [  19.522s] (41/81) proxenos-mesh supervisor::tests::client_refeeds_a_stale_coordinator_and_republishes_on_reconnect
+        PASS [  20.574s] (42/81) proxenos-mesh supervisor::tests::an_expired_cached_voucher_reports_no_tier
+        PASS [  22.339s] (43/81) proxenos-mesh supervisor::tests::equal_or_lower_epoch_is_refused_and_tears_nothing_down
+        PASS [  22.425s] (44/81) proxenos-mesh supervisor::tests::entitlement_deny_forces_refresh_once_then_rate_limits
+        PASS [  23.871s] (45/81) proxenos-mesh supervisor::tests::capability_key_custody_at_startup
+        PASS [  24.762s] (46/81) proxenos-mesh supervisor::tests::install_gate_classifies_the_disposition_table
+        PASS [  25.835s] (47/81) proxenos-mesh supervisor::tests::keepalive_timeout_degrades_then_goes_gone_with_the_close_observed
+        PASS [  19.646s] (48/81) proxenos-mesh supervisor::tests::mesh_status_last_transition_is_monotonic_under_a_scripted_machine
+        PASS [  19.376s] (49/81) proxenos-mesh supervisor::tests::mesh_status_renders_members_relays_epoch_and_coordinator
+        PASS [  21.260s] (50/81) proxenos-mesh supervisor::tests::mesh_status_live_peer_up_with_path_then_gone_with_advancing_timestamps
+        PASS [  19.456s] (51/81) proxenos-mesh supervisor::tests::mesh_status_selection_marker_and_staged_rebind_truth_table
+        PASS [  19.696s] (52/81) proxenos-mesh supervisor::tests::mesh_status_serving_flag_and_static_coordinator_target
+        PASS [  19.649s] (53/81) proxenos-mesh supervisor::tests::mint_for_peer_strips_out_of_ceiling_hints_once_per_epoch
+        PASS [  19.660s] (54/81) proxenos-mesh supervisor::tests::one_gate_arbitrates_both_sources_and_feeds_the_audit_events
+        PASS [  20.015s] (55/81) proxenos-mesh supervisor::tests::out_of_ceiling_static_hint_strips_and_the_dial_completes_direct
+        PASS [  19.499s] (56/81) proxenos-mesh supervisor::tests::outbound_a2a_call_refuses_keyless_then_round_trips
+        PASS [  19.816s] (57/81) proxenos-mesh supervisor::tests::path_report_at_keepalive_cadence_with_direct_loopback_fields
+        PASS [  19.547s] (58/81) proxenos-mesh supervisor::tests::path_report_unconditional_without_pongs_and_verbatim_from_path
+        PASS [  19.554s] (59/81) proxenos-mesh supervisor::tests::peer_statuses_report_presence_rtt_and_directory_flags
+        PASS [  19.208s] (60/81) proxenos-mesh supervisor::tests::register_routes_coord_fail_closed_and_the_sweep_covers_it
+        PASS [   0.009s] (61/81) proxenos-mesh::presence_table display_strings_are_the_parsing_contract
+        PASS [   0.006s] (62/81) proxenos-mesh::presence_table full_transition_matrix
+        PASS [   0.006s] (63/81) proxenos-mesh::presence_table gone_is_absorbing_for_every_input
+        PASS [   0.006s] (64/81) proxenos-mesh::presence_table peer_presence_fold
+        PASS [   0.740s] (65/81) proxenos-mesh::presence_proptest gone_is_absorbing_and_misses_are_monotone_between_pongs
+        PASS [  18.158s] (66/81) proxenos-mesh supervisor::tests::relay_health_folds_the_deny_grammar_from_injected_reasons
+        PASS [  18.808s] (67/81) proxenos-mesh supervisor::tests::relay_health_reaches_the_wire_and_an_old_writer_decodes_as_unknown
+        PASS [  18.097s] (68/81) proxenos-mesh supervisor::tests::relay_sweep_keys_on_the_selected_path
+        PASS [  17.008s] (69/81) proxenos-mesh supervisor::tests::sweep_every_tick_closes_conns_the_install_missed
+        PASS [  15.834s] (70/81) proxenos-mesh supervisor::tests::sweep_kills_inflight_a2a_conn_on_epoch_advance
+        PASS [  20.029s] (71/81) proxenos-mesh supervisor::tests::source_arbitration_proptest::any_interleaving_resolves_to_the_highest_valid_epoch
+        PASS [  16.253s] (72/81) proxenos-mesh supervisor::tests::teardown_on_epoch_advance_closes_both_directions_and_spares_unaffected
+        PASS [  16.380s] (73/81) proxenos-mesh supervisor::tests::two_supervisors_sustain_up_and_graceful_shutdown_carries_the_cause
+        PASS [  15.595s] (74/81) proxenos-mesh::coord_serving a_seat_learns_a_second_coordinator_from_the_directory
+        PASS [  14.944s] (75/81) proxenos-mesh::coord_serving coord_dial_is_refused_when_not_serving
+        PASS [  14.571s] (76/81) proxenos-mesh::coord_serving embedded_coordinator_distributes_a_revocation_end_to_end
+        PASS [  13.813s] (77/81) proxenos-mesh::coord_serving fetch_serves_newer_and_send_me_yours_refeeds_a_stale_seat
+        PASS [  13.909s] (78/81) proxenos-mesh::coord_serving served_traffic_emits_no_events_and_byte_identical_republish_is_silent
+        PASS [  13.211s] (79/81) proxenos-mesh::coord_serving state_dir_is_byte_unchanged_after_served_traffic
+        PASS [  12.742s] (80/81) proxenos-mesh::coord_serving stranger_is_refused_at_admission_before_any_coord_byte
+        PASS [  26.059s] (81/81) proxenos-mesh supervisor::tests::source_arbitration_proptest::the_gate_is_monotone_and_classifies_exactly
+────────────
+     Summary [  52.349s] 81 tests run: 81 passed (1 leaky), 0 skipped

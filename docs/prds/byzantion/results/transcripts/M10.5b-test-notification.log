@@ -1,0 +1,9 @@
+# M10.5b step C — test-notification round-trip (2026-08-06T00:27Z; in-container CLI at the pin)
+## send
+test notification requested; poll it with:
+  proxenos-entitlementd appstore … test-notification --token 23000f21-1f9c-4a3a-a30f-667bc2bb6fcd_1785976048694
+## poll (+8s) + service logs
+first send attempt: SUCCESS
+delivered and verified: notificationType=TEST
+=== service logs (last 3m) ===
+entitlementd-1  | 2026-08-06T00:27:28.981655Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=TEST subtype="-" outcome="ignored" reason="test_notification" row=-1

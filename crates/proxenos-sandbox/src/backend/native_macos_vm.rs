@@ -359,7 +359,8 @@ impl NativeMacOsVmBackend {
     /// unit-tested directly (`cpu_count_and_effective_rounds_up`) without booting
     /// the Virtualization framework. 1500 millicores -> 2 cores -> 2000 effective.
     fn cpu_count_and_effective(cpu_millicores: u32) -> (usize, u32) {
-        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as usize;
+        let count = (cpu_millicores / 1000 + u32::from(!cpu_millicores.is_multiple_of(1000))).max(1)
+            as usize;
         (count, count as u32 * 1000)
     }
 

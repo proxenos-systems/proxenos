@@ -512,19 +512,19 @@ impl Pool {
         if self.model_variant_id.trim().is_empty() {
             return Err(PoolError::InvalidDescriptor("model_variant_id is empty"));
         }
-        if let Some(sv) = &self.serving_variant {
-            if sv.trim().is_empty() {
-                return Err(PoolError::InvalidDescriptor(
-                    "serving_variant Some(\"\"); use None for the plain pool",
-                ));
-            }
+        if let Some(sv) = &self.serving_variant
+            && sv.trim().is_empty()
+        {
+            return Err(PoolError::InvalidDescriptor(
+                "serving_variant Some(\"\"); use None for the plain pool",
+            ));
         }
-        if let Some(ts) = &self.effective_throughput {
-            if ts.measured_at_concurrency == 0 {
-                return Err(PoolError::InvalidDescriptor(
-                    "effective_throughput.measured_at_concurrency must be >= 1",
-                ));
-            }
+        if let Some(ts) = &self.effective_throughput
+            && ts.measured_at_concurrency == 0
+        {
+            return Err(PoolError::InvalidDescriptor(
+                "effective_throughput.measured_at_concurrency must be >= 1",
+            ));
         }
         reject_blank(
             self.last_probed_at.as_deref(),

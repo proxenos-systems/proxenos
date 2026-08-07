@@ -1,0 +1,82 @@
+{
+  "identifier" : "6B3F2A10",
+  "nonRenewingSubscriptions" : [
+  ],
+  "products" : [
+  ],
+  "settings" : {
+    "_billingIssuesEnabled" : false,
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21C4D8E0",
+      "localizations" : [
+      ],
+      "name" : "Proxenos Relay",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+          ],
+          "codeOffers" : [
+          ],
+          "displayPrice" : "2.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "5A1C7E92",
+          "introductoryOffer" : {
+            "internalID" : "9D2B4F60",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "Relay transit for the rooted mesh, billed monthly.",
+              "displayName" : "Relay — monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "systems.proxenos.relay.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Relay monthly",
+          "subscriptionGroupID" : "21C4D8E0",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+          ],
+          "codeOffers" : [
+          ],
+          "displayPrice" : "29.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "7F8A3C14",
+          "introductoryOffer" : {
+            "internalID" : "3E6D9B58",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "Relay transit for the rooted mesh, billed yearly.",
+              "displayName" : "Relay — yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "systems.proxenos.relay.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Relay yearly",
+          "subscriptionGroupID" : "21C4D8E0",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

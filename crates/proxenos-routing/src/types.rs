@@ -162,10 +162,10 @@ impl RouteAlias {
         if self.name.trim().is_empty() {
             return Err(RoutingError::InvalidAlias("name is empty"));
         }
-        if let AliasTarget::Model(m) = &self.target {
-            if m.trim().is_empty() {
-                return Err(RoutingError::InvalidAlias("model target is empty"));
-            }
+        if let AliasTarget::Model(m) = &self.target
+            && m.trim().is_empty()
+        {
+            return Err(RoutingError::InvalidAlias("model target is empty"));
         }
         Ok(())
     }

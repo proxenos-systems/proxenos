@@ -1,0 +1,34 @@
+{
+  "note": "Captured during the ephemeral verify-in-window run 2026-08-01T00:12Z (the seat runs per-window on Mjolnir by standing posture; stopped after capture). The capture pipe truncated the JSON head (members/peers list); the load-bearing relays block, boot-head proof, voucher file, and log marker are complete.",
+  "boot_head": [
+    "2026-08-01T00:12:17.190133Z  INFO proxd: resolved node identity node=mjolnir",
+    "2026-08-01T00:12:19.539360Z  INFO proxd: Windows guest image unpacked hash=4063af8b92cacbaf81a156965afda4f359ad647dff3626e310c9f8380a9f002b",
+    "2026-08-01T00:12:19.554175Z  INFO proxd: audit chain verified entries_checked=236 fast_start=false"
+  ],
+  "relays": {
+    "authorized": [
+      {
+        "name": "fsn1",
+        "region": "eu-fsn1",
+        "roles": 1,
+        "url": "https://fsn1.relay.proxenos.systems"
+      }
+    ],
+    "bootstrap": [],
+    "bootstrap_active": false,
+    "effective": [
+      {
+        "gate_reason": null,
+        "gated": false,
+        "name": "fsn1",
+        "tier": 1,
+        "tier_expiry": "2026-08-08T00:12:19Z",
+        "url": "https://fsn1.relay.proxenos.systems"
+      }
+    ],
+    "selection": null,
+    "staged_rebind": false
+  },
+  "voucher_b64": "C:\\Users\\dustin\\m74\\state\\mesh\\voucher.b64 215 bytes 2026-07-31 17:12:20 (local)",
+  "log_marker": "2026-08-01T00:12:20.148227Z  INFO mesh: relay voucher refreshed"
+}

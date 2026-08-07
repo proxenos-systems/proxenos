@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 43032520-b07b-47d1-a2ca-a59ed475df90 with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   1.121s] (1/1) proxenos-agora::coord hosted_multitenant::two_meshes_fill_isolated_slots_and_cross_slot_is_refused
+────────────
+     Summary [   1.122s] 1 test run: 1 passed, 78 skipped
