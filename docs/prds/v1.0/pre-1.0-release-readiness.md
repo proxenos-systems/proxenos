@@ -99,6 +99,20 @@ construction (see §3).
    public-release deliverable and ride the founder-signing / CI-secrets gate
    (`docs/release-engineering-followups.md`). The build plumbing exists and is
    exercised per phase; no signed artifact is cut for this readiness pass.
+7. **Masked dependency advisories — re-disposition at the cut** *(added
+   2026-08-07 with the advisories-lane split; cut-gated, not `0.10.8` work)*.
+   Advisory checking is the scheduled non-blocking `advisories.yml` lane, and
+   `deny.toml`'s `[advisories]` ignore list masks the advisories with no
+   in-req fix path — each entry carries a written reason + revisit trigger. A
+   mask is a pre-release loan, not a disposition: the release that cuts
+   `1.0.0` re-runs the disposition and clears the set — as of 2026-08-07 that
+   is RUSTSEC-2024-0437 (protobuf 3.2.0, a REAL vulnerability riding the
+   invariant-pinned `libcontainer =0.6.0`; the youki bump security review is
+   the fix path), RUSTSEC-2024-0436 (paste, same pin), and the five rust-unic
+   advisories (RUSTSEC-2025-{0075,0080,0081,0098,0100}) riding `tauri-utils`'s
+   `urlpattern ^0.3`. Any mask that survives the cut needs an explicit
+   per-entry accepted-risk decision, not a silent carry. Current posture +
+   backlog: `docs/release-engineering-followups.md`.
 
 ---
 

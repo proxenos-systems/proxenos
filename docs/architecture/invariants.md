@@ -1489,7 +1489,8 @@ Capabilities above; this section covers the app + the distribution build.)
   `app/src/lib/ipc.ts` is the only file that names invoke-command strings; the
   frontend never speaks frames. Svelte 5 runes only; Bun is
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
-  `svelte-check` + `bun audit` are in the gate.
+  `svelte-check` is in the gate; `bun audit` runs in the scheduled
+  non-blocking advisories lane (`docs/release-engineering-followups.md`).
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that
   appears, disappears, or resizes MUST NOT move already-placed elements. Give
   transient/conditional content a *reserved* slot that fills in place — an

@@ -78,11 +78,13 @@ cargo run -p proxenos-app   # in another shell: the app, attaching to the dev se
 Checks (all run in CI's `app` job):
 
 ```sh
-bun audit                          # dependency advisories
 cargo test -p proxenos-app --lib   # ts-rs codegen (+ unit tests); regenerate bindings
 bun run check                      # svelte-check + tsc
 bun run build                      # production bundle -> dist/
 ```
+
+`bun audit` (dependency advisories) runs in the scheduled advisories lane
+(`.github/workflows/advisories.yml`), not the `app` job.
 
 The branding mark (the symbolon — a split token whose halves key
 together) is inlined in `src/lib/Symbolon.svelte` and copied to

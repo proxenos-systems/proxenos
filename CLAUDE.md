@@ -1139,7 +1139,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   at a pane review ⇒ the recorded React fallback fires). `svelte-check` is in the
   gate (CI `app` job) beside the ts-rs codegen drift check.
 - **Bun is package manager + script runner only** (pinned `.bun-version`, CI
-  installs exactly that; `bun.lock` committed; `bun audit` in CI). Vite stays the
+  installs exactly that; `bun.lock` committed; `bun audit` in the scheduled
+  advisories lane). Vite stays the
   bundler; nothing shipped executes under Bun; never upgrade Bun across the
   Zig→Rust rewrite boundary until the Rust core is the soaked stable channel.
 - **Frontend types are generated, never hand-written**: command DTOs live in

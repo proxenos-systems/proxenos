@@ -1,11 +1,13 @@
-# cargo-deny configuration — the dependency-license gate for the AGPL-3.0-only core.
+# cargo-deny configuration — the dependency-license gate for the AGPL-3.0-only
+# core, plus the advisory policy for the scheduled advisories lane.
 #
 # Asserts every dependency is redistributable under an AGPL-3.0-only outbound:
 # permissive (MIT / Apache / BSD / ISC / Zlib / Unicode / Boost), or a
 # GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
 # See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
 #
-# Run:  cargo deny check licenses
+# Run:  cargo deny check licenses     (PR-blocking — ci.yml `license` job)
+#       cargo deny check advisories   (scheduled, non-blocking — advisories.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
@@ -66,3 +68,33 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+
+[advisories]
+# Advisories are deliberately NOT a PR gate: the scheduled advisories lane
+# (.github/workflows/advisories.yml) runs `cargo deny check advisories` daily,
+# loud but non-blocking (posture: docs/release-engineering-followups.md).
+# House rule: every ignore entry carries a written reason and a revisit
+# trigger — zero unexplained entries. cargo-deny warns when an ignored
+# advisory stops matching the graph, so stale entries surface on their own.
+#
+# A yanked release is upstream pulling a version, often for cause; "deny" is
+# free here (this section never gates a PR) and makes the lane loud on it.
+yanked = "deny"
+ignore = [
+    # -- Stuck behind the libcontainer =0.6.0 invariant pin (CLAUDE.md
+    #    "Sandboxing"; a bump is a security review). Both entries clear at
+    #    that review, which MUST re-run this disposition.
+    { id = "RUSTSEC-2024-0437", reason = "protobuf 3.2.0 stack overflow on untrusted input; libcontainer 0.6.0 pins protobuf ==3.2.0 and libcontainer itself is invariant-pinned =0.6.0. Exposure: the parser sits on libcontainer's CRIU checkpoint integration, which Proxenos never invokes. Revisit: the libcontainer/youki bump security review." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is archived (unmaintained, no vulnerability); 1.0.15 is its final release, reached via netlink-packet-core <- libcontainer =0.6.0. Revisit: the libcontainer/youki bump security review." },
+    # -- The rust-unic org is unmaintained wholesale (one announcement, five
+    #    advisories). Reached only via urlpattern 0.3 <- tauri-utils ^0.3 — a
+    #    build-dependency of proxenos-app (tauri-build) parsing no untrusted
+    #    input — and no fixed release exists inside tauri-utils' req
+    #    (`cargo update -p urlpattern` moves nothing). Revisit: Tauri
+    #    upgrades — check whether tauri-utils moved off urlpattern/rust-unic.
+    { id = "RUSTSEC-2025-0075", reason = "unic-char-range: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
+    { id = "RUSTSEC-2025-0080", reason = "unic-common: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
+    { id = "RUSTSEC-2025-0081", reason = "unic-char-property: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
+    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
+    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
+]
