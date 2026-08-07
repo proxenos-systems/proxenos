@@ -61,7 +61,7 @@ bounded by `linux-app-build`.
 | job | decision | reasoning |
 |---|---|---|
 | **`linux`** | **→ frigg** | The whole critical path; all ~17m of compressible time is here. |
-| `linux-app-build` | **stay hosted (`ubuntu-22.04`)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. |
+| `linux-app-build` | ~~**stay hosted (`ubuntu-22.04`)**~~ **superseded — Phase 2 (below)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. *Both premises expired at milestone 5: the trigger fired, and Phase 2 moves the job inside an ubuntu-22.04 container so the floor holds on frigg.* |
 | `preflight` | stay hosted | 6–8s; keeping it hosted means frigg's health never gates the workflow. |
 | `macos` | stay hosted | No macOS hardware in the fleet. |
 | `windows` | stay hosted | 3m24s, off critical path; Mjolnir out of scope. |
@@ -70,7 +70,8 @@ bounded by `linux-app-build`.
 **Phase-2 trigger, recorded but not done now:** once `linux` measures
 consistently under **~12 min**, `linux-app-build` becomes the critical path.
 Only then move it, and only **inside an `ubuntu:22.04` container** to preserve
-the glibc floor.
+the glibc floor. *(FIRED at milestone 5 — see "Measured result"; the move is
+"Phase 2 — `linux-app-build` in a container", below.)*
 
 ### Verified live on frigg (not inherited from an earlier session)
 
@@ -472,6 +473,7 @@ the go-public posture change is recorded in
   the AppImage glibc floor (a correctness break for users), and it buys zero
   wall clock while `linux` is slower than it. **Re-open when `linux` is
   consistently under ~12 min**, and then only in an `ubuntu:22.04` container.
+  *(Re-opened: the condition held at every milestone-5 sample — Phase 2, below.)*
 - **Branch-aware cache eviction.** Lost to correction (1): one `_work` dir is
   reused across refs, so there is no per-branch target dir to evict.
 - **PR comments for disk reporting.** Lost because it needs
@@ -498,7 +500,7 @@ the go-public posture change is recorded in
 | **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs sitting in "Queued" | The watchdog unsets `vars.LINUX_RUNNER` host-side within 5 min. Manual lever is instant. A hard panic mid-job still costs one 45-min timeout. |
 | **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | XFS project quota returns ENOSPC to the runner only; the halt path stops runners and fails over to hosted. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
-| **The watchdog token is a long-lived secret on the box** | n/a | Scoped to Variables-write on one repo; mode 0600; revocable in the UI. Open question 2 offers dropping it. |
+| ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side IS the failover mechanism; the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |
 
 **Rollback** is per-step and listed in the milestone table; every step reverts
 independently, and the whole effort reverts by unsetting one repo variable.
@@ -520,7 +522,9 @@ Each is independently revertible; none is entered until the previous is green.
 | 4 | **`ci.yml` PR** merged, still hosted | CI green with the variable unset — proves every guard no-ops on hosted | revert the PR |
 | 5 | ~~**Flip** — set `vars.LINUX_RUNNER=frigg-ci`~~ — **DONE 2026-07-27** | **MET, decisively:** 11 samples (1 cold + 10 warm across five change sizes). Warm `linux` **472–625s** vs a 1585s same-tree hosted control; workflow wall clock **710–919s** vs a 1535–1698s baseline. Kill criterion (<~18m) cleared at every size, worst case 42% under. See "Measured result" below | unset the variable — instant, no deploy |
 | 6 | ~~**SMT on** (runtime write)~~ — **DONE**, out of order (it is a cheap runtime toggle and everything after milestone 1 measured on 16 threads) | `nproc` = 16 | `echo off > /sys/devices/system/cpu/smt/control` |
-| 7 | **Second runner** | only once single-runner queueing is observed to hurt | `systemctl disable --now gh-runner@2` |
+| 7 | **Second runner** | ~~only once single-runner queueing is observed to hurt~~ **re-scoped by Phase 2 (2026-08-07):** deferred to the planned 5900XT upgrade (16c/32t) — with both jobs on one box, a second instance on the Ryzen 1700 mostly re-divides the same CPU, while 5900XT gives each instance ~8 dedicated cores | `systemctl disable --now gh-runner@2` |
+| 8 | **Phase-2 `ci.yml` PR** merged, still hosted (`vars.LINUX_APP_RUNNER` unset) | CI green with the variable unset, **and** the downloaded `proxenos-appimage` artifact is a real type-2 AppImage (the upload-path change is what a green checkmark alone doesn't prove) | revert the PR |
+| 9 | **Phase-2 flip** — set `vars.LINUX_APP_RUNNER=frigg-ci` | after the milestone-8 hosted run and the off-CI pre-warm. *As-built (operator call, 2026-08-07): flipped immediately, NOT gated on the `future/0009` soak — added CI load is exactly the "normal load" the soak criterion counts, so coverage strengthens the arm. The iac slice/sweep changes follow separately; the wrapper degrades gracefully without the slice.* | unset the variable — instant, no deploy, independent of `LINUX_RUNNER` |
 
 ---
 
@@ -631,10 +635,10 @@ lockups, then seven full CI runs (samples 5–11) with `restarts=0` and both
 inference tenants up throughout. Full mechanism, evidence and disclosure posture:
 `docs/future/0009`.
 
-**The mask is not yet codified.** It is a live change on frigg alone and belongs
-in `homelab-iac`'s runner play; a reimage would silently reintroduce a defect
-that takes the whole box down. That is the one item standing between this
-measurement and adopting the runner.
+**The mask is codified** (stale claim fixed 2026-08-07): it landed in
+`homelab-iac`'s runner play as `ci_runner_mask_nsresourced: true`
+(`host_vars/frigg.yml`), so a reimage reapplies it rather than silently
+reintroducing a defect that takes the whole box down.
 
 Paired repeats across the change (samples 2/3 with the daemon active, 7/8 with it
 masked) came in at 476→475s and 472→474s — **within 0.4%**, so the mask is
@@ -656,6 +660,86 @@ for `linux-app-build` in phase 2.
 ~18 min after milestone 6, the compile half is not the bottleneck the
 measurement suggests — unset the variable, keep frigg as a devbox, and stop.
 No sunk-cost continuation.
+
+---
+
+## Phase 2 — `linux-app-build` in a container (designed 2026-08-07)
+
+The milestone-5 trigger fired (above): workflow wall clock equals
+`linux-app-build` + ~15s in every sample, so the remaining gain is this job.
+The 22.04 pin is a property of the **artifact**, not the host, so the job moves
+into an ubuntu-22.04 container on frigg — the container is the mechanism that
+preserves the glibc floor, not a convenience.
+
+### Mechanism
+
+- **A second, independent lever:** `vars.LINUX_APP_RUNNER` (unset ⇒ hosted
+  `ubuntu-22.04`, exactly as before). The two jobs flip separately; the
+  watchdog/runbook resume instructions name both variables.
+- **One transparent shim, not twin steps:** every gate command runs through
+  `scripts/ci-app-exec.sh` — a plain `exec "$@"` on hosted (commands stay
+  byte-identical in `ci.yml`), a `podman run` of the CI container on
+  self-hosted. Same step names on both environments keeps the
+  `gh run view --json jobs` decomposition directly comparable.
+- **The image** builds on demand from `scripts/ci-app-image/` (digest-pinned
+  `ubuntu:22.04` base; the hosted job's apt list + compilers; pinned protoc;
+  bun pinned by `--build-arg` from `.bun-version`). Freshness is a content
+  hash over the build context + `.bun-version`, carried in an image **label**
+  on the stable `:current` tag — a rebuild leaves the superseded image
+  dangling for the existing TTL prune (hash-suffixed *tags* would accumulate
+  ~2 GB per edit, unpruned).
+- **Caches** are bind mounts under the existing quota: a per-runner-instance
+  `~ghrunner/ci-app-cache/target-<instance>` (`CARGO_TARGET_DIR` — never the
+  in-tree `target/`, which belongs to the host-side `linux` job; never shared
+  across instances, because tauri's bundle phase writes outside any cargo
+  lock) plus one persistent `/root` mount (rustup, cargo registry, bun cache,
+  and `~/.cache/tauri` — the EGL repack reads the linuxdeploy plugin the
+  bundle step downloads there, so both must see the same `$HOME`).
+- **Containment:** `--cgroup-parent=ci-app.slice` — rootless podman payloads
+  otherwise land in user-manager scopes *outside* the runner unit's
+  CPUQuota/MemoryHigh, and a release compile must not starve the inference
+  tenant. The slice unit is iac-provisioned; absent, systemd creates it
+  unbounded (degraded, never failing). `--security-opt label=disable` because
+  FCOS SELinux is enforcing and `:Z` would relabel a ~20 GB target per run.
+- **Artifact staging:** the build script's optional `APPIMAGE_OUT` copies the
+  final AppImage to a workspace-relative dir, giving the upload step one path
+  valid on both environments (the container's target dir is not host-visible
+  at `target/...`). Optional so `release.yml` — which uploads updater
+  artifacts straight from the target dir, and stays hosted — is untouched.
+- **Checkout keeps the `linux` job's `clean:` guard** (milestone-8 row): the
+  two jobs share a `_work` checkout, and a default clean here would wipe the
+  other job's warm target on every run.
+
+### Serialization is accepted (operator call, 2026-08-07)
+
+One runner serves both jobs, so `linux` and `linux-app-build` **serialize**;
+the warm mean may regress vs the hosted-app-build 813s baseline. Accepted
+because the metric is the end-to-end **distribution**: frigg idles 20+ min
+today waiting on the hosted job, persistent caches eliminate the cold class
+(~35 min hosted) entirely, and hosted queue variance goes with it.
+Serialization also removes concurrent-contention risk while `future/0009`'s
+soak completes — and the flip itself deliberately did NOT wait for the soak
+(milestone-9 row): the added job is more of the load the criterion measures.
+The second instance (milestone 7) waits for the 5900XT
+upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
+until measurements show the 110 GiB cap actually binds (single-runner
+projection: ~51–61 GB steady state).
+
+### Measurement
+
+Same idiom as milestone 5: ≥5 warm runs, `gh run view --json jobs`, per-step
+against the frozen baseline (hosted app-build warm 695–903s; wall 710–919s,
+mean 813s; cold ~35 min). Track separately: the app-build steps vs the hosted
+band; the **artifact-upload step** (~100–150 MB over the home uplink — if
+upload dominates and erases the win, that is a kill input, not tuning); the
+serialized handoff wait; `systemd-cgls` placement under `ci-app.slice`; the
+slice's `memory.peak`; the quota plateau after one cold + five warm runs.
+**Kill criteria:** frigg warm app-build persistently ≥ the hosted warm band;
+quota steady-state >80% with no lever left; any `future/0009`-class wedge —
+unset `LINUX_APP_RUNNER`, frigg keeps serving `linux` alone. The hosted
+tiebreaker rule above applies verbatim to this job too. All frozen numbers
+assume 16 threads; if the `future/0009` endgame lands on an `nosmt` posture,
+re-baseline before reading a slow warm series as a kill signal.
 
 ---
 
