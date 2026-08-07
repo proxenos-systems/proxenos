@@ -12,7 +12,9 @@
 //! (failure-isolated: one dead peer never stalls the pass), then sync
 //! presence into the view (loss ⇒ slice not-present, never deleted; the
 //! 2×-cadence staleness window is the backstop). The mint happens inside
-//! the supervisor loop at [`proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS`]
+//! the supervisor loop at `proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS`
+//! (a plain reference — mesh-cert is only a dev-dep of this crate, so an
+//! intra-doc link cannot resolve to it)
 //! via the typed client method; `on_behalf_of` is the nil-UUID sentinel
 //! (kernel work — no originating session exists).
 //!

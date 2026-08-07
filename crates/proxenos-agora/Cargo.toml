@@ -25,7 +25,12 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = []
+# ON by default since 2026-08-07 (the ADR 0015 addendum, in lockstep with
+# proxenos-daemon's flip): nothing depends on this crate, so the daemon's
+# default cannot reach it via feature unification — the crate carries its own
+# default so the bin + `coord` test (required-features = ["mesh"]) build in
+# the default `--workspace` gate.
+default = ["mesh"]
 mesh = [
     "dep:anyhow",
     "dep:async-trait",

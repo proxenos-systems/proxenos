@@ -29,10 +29,11 @@ So this daemon is a **fully separate artifact**:
   becomes permanent. **Linux has no per-binary signing step** (the Secret Service
   keys by service name, not binary identity), so the copy is run as-is.
 - **Fleet member** (2026-07-16, the ADR 0012 dogfood-topology decision): each
-  selfhost is an ordinary phone-ceremonied member of the operator's fleet, so
-  proxd builds with `--features proxenos-daemon/mesh` by default
-  (`SELFHOST_FEATURES` overrides; a mesh-less proxd refuses a `config.toml`
-  carrying a `[mesh]` table). Off-box models are consumed over the mesh
+  selfhost is an ordinary phone-ceremonied member of the operator's fleet.
+  Mesh is the workspace default since 2026-08-07 (the ADR 0015 addendum), so
+  a plain build suffices (`SELFHOST_FEATURES` remains an override hook —
+  e.g. `--no-default-features` for a mesh-less proxd, which refuses a
+  `config.toml` carrying a `[mesh]` table). Off-box models are consumed over the mesh
   (`[mesh] use_fleet_inference`) or served over it (`serve_inference`) — never
   by registering another box's engine at a LAN `endpoint_url`; the daemon
   refuses that at registration (the ADR 0012 addendum, full text in

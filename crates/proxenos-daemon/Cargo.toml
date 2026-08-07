@@ -13,11 +13,19 @@ path = "src/main.rs"
 
 # byzantion/1.3: the daemon's FIRST feature table. `mesh` is wiring only —
 # config keys, the supervisor spawn, state-dir paths; logic and tests live in
-# proxenos-mesh. OFF by default: the default `--workspace` gate builds a
-# mesh-less proxd and grows no iroh dependency. A mesh-less proxd REFUSES a
-# config.toml with a `[mesh]` table (loudly, at startup) rather than silently
-# ignoring operator intent.
+# proxenos-mesh. ON by default since 2026-08-07 (ADR 0015 addendum: the mesh
+# is the adoption driver, and the mesh-less/mesh-ful split bit repeatedly —
+# release sidecars shipped mesh-less, mesh-graph advisories went unscanned).
+# Workspace feature unification then lights proxenos-ipc/mesh up for every
+# member of any `--workspace` invocation, so the default gate IS the mesh
+# gate. The compile-time opt-out is `--no-default-features` (iroh-free by
+# construction — proxenos-mesh is an optional dep); the no-mesh CI check in
+# ci.yml keeps that build compiling and its refusal arm tested. A mesh-less
+# proxd REFUSES a config.toml with a `[mesh]` table (loudly, at startup)
+# rather than silently ignoring operator intent; runtime enablement stays
+# config-gated either way ([mesh] table presence = mesh on).
 [features]
+default = ["mesh"]
 mesh = [
     "dep:proxenos-mesh",
     "proxenos-mesh/mesh",

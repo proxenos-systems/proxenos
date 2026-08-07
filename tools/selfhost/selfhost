@@ -89,12 +89,11 @@ OMLX_ENDPOINT="${SELFHOST_OMLX_ENDPOINT:-http://127.0.0.1:8000/v1}"
 OMLX_BASE="${OMLX_ENDPOINT%/v1}"
 SMOKE_PORT="${SELFHOST_SMOKE_PORT:-8646}"
 PROFILE="${SELFHOST_PROFILE:-release}"
-# The selfhosts are fleet members (the 2026-07-16 ADR 0012 dogfood-topology
-# decision): off-box models reach them over the mesh, so proxd builds with the
-# mesh feature by default (crate-qualified — proxenos-test-client has no such
-# feature). Override (e.g. SELFHOST_FEATURES="") for a mesh-less build — note a
-# mesh-less proxd refuses a config.toml carrying a [mesh] table.
-FEATURES="${SELFHOST_FEATURES:---features proxenos-daemon/mesh}"
+# Mesh is the workspace default since 2026-08-07 (the ADR 0015 addendum), so
+# no feature flag is needed; SELFHOST_FEATURES survives as an override hook
+# (e.g. "--no-default-features" for a mesh-less proxd — which refuses a
+# config.toml carrying a [mesh] table).
+FEATURES="${SELFHOST_FEATURES:-}"
 KEEP="${SELFHOST_KEEP:-5}"
 # Default to STABLE signing (the whole point — keychain recognizes proxd across
 # updates, one "Always Allow" becomes permanent). Override PROXD_SIGN_ID to

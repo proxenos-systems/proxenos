@@ -220,6 +220,24 @@ pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
     toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
 }
 
+/// A mesh-less build refuses operator mesh intent LOUDLY, never silently:
+/// `[mesh]` table presence is enablement, so a build that cannot honor it
+/// must fail startup. Compiled only when the `mesh` feature is off — since
+/// the 2026-08-07 default flip (ADR 0015 addendum) that means a
+/// `--no-default-features` build, and the no-mesh CI check is the lane that
+/// builds this arm and runs its test.
+#[cfg(not(feature = "mesh"))]
+pub fn refuse_mesh_config_if_unbuilt(mesh: &Option<MeshFileConfig>) -> anyhow::Result<()> {
+    if mesh.is_some() {
+        anyhow::bail!(
+            "config.toml has a [mesh] table, but this proxd was built without mesh \
+             support (--no-default-features) — rebuild with the default `mesh` feature, \
+             or remove the [mesh] table"
+        );
+    }
+    Ok(())
+}
+
 /// The launch defaults after layering flag ▸ env ▸ file ▸ default.
 #[derive(Debug)]
 pub struct ResolvedLaunchDefaults {
@@ -632,5 +650,33 @@ mod tests {
         };
         let r = resolve(&m, &a, file);
         assert_eq!(r.mesh.unwrap().snapshot_poll_secs, Some(7));
+    }
+}
+
+// The refusal arm exists only on a mesh-less (--no-default-features) build,
+// so its test compiles only there too — the no-mesh CI check runs it
+// (`cargo nextest run -p proxenos-daemon --no-default-features -E 'test(mesh_refusal)'`).
+// The default gate never sees this module.
+#[cfg(all(test, not(feature = "mesh")))]
+mod mesh_refusal {
+    use super::*;
+
+    #[test]
+    fn mesh_table_refused_when_built_without_mesh() {
+        let table: MeshFileConfig =
+            toml::from_str("").expect("an empty [mesh] table parses (presence = enablement)");
+        let err = refuse_mesh_config_if_unbuilt(&Some(table))
+            .expect_err("a [mesh] table must refuse on a mesh-less build");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("[mesh] table"), "names the table: {msg}");
+        assert!(
+            msg.contains("--no-default-features"),
+            "names the cause + remedy: {msg}"
+        );
+    }
+
+    #[test]
+    fn mesh_refusal_absent_table_passes() {
+        refuse_mesh_config_if_unbuilt(&None).expect("no [mesh] table, no refusal");
     }
 }
