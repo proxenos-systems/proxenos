@@ -2366,6 +2366,58 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the workspace-registered `base64`); neither is on the signature-trust
   path (byte-exact P-256 over full SEC1 keys). Kinds stay 51; no IPC tag,
   grant, proto, or migration. Golden-vectored in the DEFAULT gate.
+- **A FIRST bind confirms liveness with the rail, and fails CLOSED
+  (post-byzantion/10, 2026-08-07).** `/v1/subscribe` creating a subscription
+  — no row yet for that `originalTransactionId` — asks the App Store Server
+  API whether the subscription is live, and refuses when it cannot get an
+  answer. Every other arm has a row whose own event history is the guard (the
+  byzantion/10 audit's P3 fix) and MUST NOT touch the network: that scope is
+  what makes fail-closed defensible, since `/v1/voucher` — the daily hot path
+  on every seat — is a pure store read, folds are push-driven, and relay
+  admission never contacts the service at all. The rules:
+  - **The guard lives in the store's create arm**, not the caller:
+    `bind_app_store_transaction` refuses with
+    `BindError::FirstBindNeedsRailConfirmation` unless handed
+    `FirstBindLiveness::Confirmed`. The caller cannot know it is a create
+    until the store's SELECT says so, and a second copy of that predicate in
+    the handler is precisely the drift `period_advances` exists to prevent.
+    The whole finding was a guard placed in the other arm.
+  - **The rail call is OUTSIDE the store transaction.** The bind opens
+    `BEGIN IMMEDIATE` (audit P29), so a lookup threaded into it would hold
+    SQLite's write lock across a call to Apple and serialize every writer
+    behind Apple's latency. Two short transactions, never one long one.
+  - **Only signed fields decide.** `confirm_live` reads the transaction JWS
+    Apple signed — `revocationDate` above all. The unsigned numeric `status`
+    in the response envelope is the trust shortcut `appstore/client`'s module
+    docs refuse, so it is never read; the consequence, recorded, is that
+    Apple's billing GRACE period is not modeled and such a subscription binds
+    only once a renewal advances its expiry. Apple's answer also re-clears
+    `AppStorePolicy::admits` — a genuine reply about another app confirms
+    nothing.
+  - **Two refusals, both closed**: 403 `subscription_not_live` (the rail says
+    refunded/expired/absent/not-ours; the log names which of the six) and 503
+    + `Retry-After` `rail_unavailable`. Neither writes a row, so a retry needs
+    only a fresh nonce, and Proxenos Root leaves the transaction unfinished so
+    Apple re-delivers it.
+  - **The environment cannot diverge by construction.** ONE `Environment`
+    value builds both `AppStorePolicy` and the client, and `admits` has
+    already enforced strict equality at gate 4 before the bind — so the host
+    reached is always the environment enforced. Apple's sandbox and production
+    are different HOSTS; a fixed one would make every sandbox rehearsal bind
+    fail closed against production.
+  - **The bypass is compile-gated, never runtime.** `LivenessCheck`'s
+    `NoRailXcodeOnly` variant is `#[cfg(feature = "storekit-dev")]`, so a
+    production binary cannot express it — the same mutual exclusion
+    `appstore::anchors` uses for the trust chain. A storekit-dev build serves
+    only `--app-store-environment xcode`, and a production-anchored build
+    refuses that environment outright.
+  - **Fail-closed makes the App Store Connect key an AVAILABILITY dependency
+    for new subscriptions**, so it is asserted twice: custody-checked and
+    parsed at startup (a refusal to START, not a refusal to every later
+    customer), and a DETACHED background probe logging
+    `event="asc_key_rejected"` at ERROR. The probe must never block startup —
+    that would hand `/v1/voucher` the Apple dependency this whole scope
+    exists to keep off it.
 - **External-signer minting keeps the ⑥ stamping discipline
   (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
   force-stamps `format_version`/`transport_key_kind`/`key_provenance`/

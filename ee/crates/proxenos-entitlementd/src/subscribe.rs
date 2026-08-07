@@ -25,6 +25,13 @@
 //! verifications on chain walking, and no store write is reachable until all
 //! four pass.
 //!
+//! A FIRST bind clears a fifth gate the other four cannot stand in for: the
+//! rail's own account of whether the subscription is live right now
+//! ([`crate::appstore::liveness`]). Gates 3 and 4 read the artifact in hand, and
+//! an artifact signed before a refund says nothing about the refund. The store
+//! decides when that gate applies, because only it knows whether a row exists —
+//! see [`FirstBindLiveness`].
+//!
 //! The nonce store is in-memory. Single-instance is the recorded posture for
 //! this phase (`future/0043` §3 owns multi-region), and a restart simply makes
 //! a client fetch another nonce — there is nothing here worth the write
@@ -42,9 +49,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::appstore::jws::verify_apple_jws;
+use crate::appstore::liveness::{LivenessCheck, NotLive, confirm_live};
 use crate::appstore::model::TransactionPayload;
-use crate::routes::{AppState, RETRY_AFTER_MAX_SECS, client_ip, refusal, refusal_retry_after};
-use crate::store::{BindError, BindOutcome};
+use crate::routes::{
+    AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, refusal, refusal_retry_after,
+};
+use crate::store::{BindError, BindOutcome, FirstBindLiveness};
 
 /// How long an issued nonce stays usable. Long enough for a StoreKit purchase
 /// sheet plus a Secure-Enclave presence tap, short enough that a captured
@@ -362,18 +372,38 @@ pub async fn subscribe(
     let hash_hex = crate::encode_hex(&proxenos_mesh_cert::root_pub_hash(&root_pub_sec1));
     let now_i64 = i64::try_from(now).expect("unix time fits i64 until 2262");
 
-    let outcome = state
-        .repo
-        .bind_app_store_transaction(
-            &hash_hex,
-            &transaction.original_transaction_id,
-            &transaction.product_id,
-            &transaction.environment,
-            Some(expires_ms.div_euclid(1000)),
-            verified.signed_date_ms(),
-            now_i64,
-        )
-        .await;
+    let bind = async |liveness| {
+        state
+            .repo
+            .bind_app_store_transaction(
+                &hash_hex,
+                &transaction.original_transaction_id,
+                &transaction.product_id,
+                &transaction.environment,
+                Some(expires_ms.div_euclid(1000)),
+                verified.signed_date_ms(),
+                now_i64,
+                liveness,
+            )
+            .await
+    };
+
+    let mut outcome = bind(FirstBindLiveness::NotConsulted).await;
+    if matches!(outcome, Err(BindError::FirstBindNeedsRailConfirmation)) {
+        // The store found no row, so this would CREATE — and a create is the
+        // one arm with no prior event to check the artifact against. Ask the
+        // rail.
+        //
+        // Deliberately OUTSIDE the store transaction. `bind_app_store_transaction`
+        // opens BEGIN IMMEDIATE (the audit's P29 fix), so a lookup threaded
+        // into it would hold SQLite's write lock across a call to Apple and
+        // serialize every other writer behind Apple's latency. Two short
+        // transactions beat one long one holding a network round trip.
+        match confirm_with_rail(app_store, &transaction, &hash_hex, now, now_i64).await {
+            Ok(()) => outcome = bind(FirstBindLiveness::Confirmed).await,
+            Err(refusal) => return refusal,
+        }
+    }
 
     match outcome {
         Ok(outcome) => {
@@ -457,11 +487,104 @@ pub async fn subscribe(
             );
             refusal(StatusCode::FORBIDDEN, "rebind_subscription_inactive")
         }
+        // Unreachable: the retry above passes `Confirmed`, which is the only
+        // thing this refusal asks for. Reaching it means the store's create
+        // precondition changed without this handler learning — a bug, and a
+        // loud one, never a silent create.
+        Err(BindError::FirstBindNeedsRailConfirmation) => {
+            tracing::error!(
+                root = %hash_hex,
+                "the store asked for rail confirmation twice; refusing the bind"
+            );
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
         Err(BindError::Store(e)) => {
             tracing::error!(root = %hash_hex, error = %e, "subscription bind failed");
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }
     }
+}
+
+/// How long a client should wait before re-presenting after the rail could not
+/// be consulted. Bounded and short: the transaction is durable on the phone and
+/// Apple re-delivers it anyway, so this is a hint, not a schedule.
+const RAIL_RETRY_AFTER_SECS: u64 = 60;
+
+/// Ask the rail whether this subscription is live, before a FIRST binding is
+/// created. `Err` carries the response to send.
+///
+/// Both refusals fail CLOSED, and the asymmetry is the argument: an unreachable
+/// rail costs one customer one retry on the rarest call in the system, while
+/// admitting the bind writes a row that mints paid vouchers with no server
+/// signal that ever corrects it — the dropped `REFUND` is not re-sent.
+async fn confirm_with_rail(
+    app_store: &AppStoreConfig,
+    transaction: &TransactionPayload,
+    root_hash_hex: &str,
+    now: u64,
+    now_unix: i64,
+) -> Result<(), Response> {
+    #[cfg_attr(
+        not(feature = "storekit-dev"),
+        expect(
+            clippy::infallible_destructuring_match,
+            reason = "LivenessCheck's second variant is storekit-dev-only, by design"
+        )
+    )]
+    let source = match &app_store.liveness {
+        LivenessCheck::Rail(source) => source,
+        // Local StoreKit testing is entirely on-device; there is no Apple to
+        // ask. Only a `storekit-dev` build can express this.
+        #[cfg(feature = "storekit-dev")]
+        LivenessCheck::NoRailXcodeOnly => {
+            tracing::warn!(
+                root = %root_hash_hex,
+                "storekit-dev build: creating a binding with no rail confirmation"
+            );
+            return Ok(());
+        }
+    };
+
+    let reported = match source
+        .current_transactions(&transaction.original_transaction_id, now)
+        .await
+    {
+        Ok(reported) => reported,
+        Err(e) => {
+            // ERROR, not WARN: sustained occurrences mean no new customer can
+            // subscribe, which is the failure this posture trades for. It is
+            // the event an operator alerts on.
+            tracing::error!(
+                root = %root_hash_hex,
+                detail = %e.detail,
+                "refusing a first bind: the billing rail could not be consulted"
+            );
+            return Err(refusal_retry_after(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "rail_unavailable",
+                RAIL_RETRY_AFTER_SECS.min(RETRY_AFTER_MAX_SECS),
+            ));
+        }
+    };
+
+    confirm_live(
+        &reported,
+        &transaction.original_transaction_id,
+        &app_store.policy,
+        now_unix,
+    )
+    .map_err(|not_live: NotLive| {
+        tracing::warn!(
+            root = %root_hash_hex,
+            reason = not_live.reason(),
+            "refusing a first bind: the rail reports no live subscription"
+        );
+        // 403, beside `transaction_revoked` — the same "this does not entitle"
+        // answer, reached because the RAIL said so rather than the artifact.
+        // Which of the six conditions it was stays in the log: the client's
+        // remedy is identical for all of them.
+        refusal(StatusCode::FORBIDDEN, "subscription_not_live")
+    })
 }
 
 #[cfg(test)]

@@ -1037,6 +1037,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the
   host listener gained nothing) — full text in invariants.md.
+- A FIRST bind on the Apple rail confirms liveness with the App Store Server API
+  and fails CLOSED (post-byzantion/10): the guard lives in the store's CREATE
+  arm (`FirstBindLiveness`), the call sits outside the `BEGIN IMMEDIATE`
+  transaction, only signed fields decide, the environment cannot diverge (one
+  `Environment` builds policy AND client), the `storekit-dev` bypass is
+  compile-gated, and existing subscribers never wait on Apple — full text in
+  invariants.md.
 - The mesh-status read (byzantion/6.1, ADR 0021): `query_mesh_status`, IPC tag
   98, `PoolManage`-gated — the seat's own state plus, since byzantion/10.5a,
   ONE relay-authored field (`gate_reason` — UNTRUSTED display text, length-
