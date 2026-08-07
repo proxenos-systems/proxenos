@@ -405,8 +405,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
-      - name: Audit frontend dependencies
-        run: bun audit
       - name: ts-rs codegen drift check
         # The committed app/src/lib/bindings/*.ts must match a fresh
         # export from the Rust DTOs — the single-source-of-truth rule.

@@ -1,0 +1,95 @@
+name: Advisories
+
+# Upstream security advisories are time-triggered facts, not tree facts — a
+# new RUSTSEC entry or npm advisory turns a check red with zero diff in the
+# repo (the DOMPurify GHSA-55q2-fjhq-7xh7 red-wall, fixed at 7a1b6e7, was the
+# forcing case). Deterministic dependency gates (licenses, bans) stay
+# PR-blocking in ci.yml; this scheduled lane owns the non-deterministic
+# advisory feeds: loud — a failing run emails the owner via default Actions
+# notifications — but never PR-blocking. Posture + backlog disposition:
+# docs/release-engineering-followups.md.
+#
+# Cron caveats (tracker.yml's, same trade): schedule events can be delayed at
+# peak times, and on a public repo the cron auto-disables after 60 days of
+# repo inactivity.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+  # TEMPORARY (this PR only): run on the PR to prove the lane red against the
+  # known advisory backlog before the backlog-disposition commits land, and
+  # green after. Removed before merge — advisories never gate a PR.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        # Prebuilt via install-action (the nextest/protoc idiom) — the license
+        # job's `cargo install cargo-deny --locked` compiles for minutes, which
+        # is fine there (cached toolchain job) but pure waste on a no-compile
+        # daily lane.
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo-deny advisories (root workspace)
+        id: root
+        run: cargo deny check advisories
+      - name: cargo-deny advisories (ee/)
+        id: ee
+        # Report ee even when the root check is red — one run answers for both
+        # workspaces.
+        if: ${{ !cancelled() }}
+        run: cargo deny --manifest-path ee/Cargo.toml check advisories
+      - name: Remediation probe (is the fix a plain `cargo update`?)
+        # Zero-authority triage aid: many advisories are fixed by a released
+        # semver-compatible version, in which case the whole remediation is a
+        # lockfile-only `cargo update` committed through a normal PR. Probe
+        # that case in the runner's throwaway checkout (nothing is pushed;
+        # this workflow holds `contents: read`) and answer in the run summary.
+        # The job still fails — the probe informs, never rescues.
+        if: ${{ failure() }}
+        run: |
+          summary() { echo "$1" >>"$GITHUB_STEP_SUMMARY"; }
+          if [ "${{ steps.root.outcome }}" = "failure" ]; then
+            if cargo update && cargo deny check advisories; then
+              summary "### Root workspace: mechanical fix AVAILABLE"
+              summary "A conservative \`cargo update\` clears the advisory failure. Run it locally, review the lockfile diff, and land it through a normal PR."
+            else
+              summary "### Root workspace: no mechanical fix"
+              summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.91 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
+            fi
+          fi
+          if [ "${{ steps.ee.outcome }}" = "failure" ]; then
+            if cargo update --manifest-path ee/Cargo.toml && cargo deny --manifest-path ee/Cargo.toml check advisories; then
+              summary "### ee/: mechanical fix AVAILABLE"
+              summary "A conservative \`cargo update --manifest-path ee/Cargo.toml\` clears the advisory failure."
+            else
+              summary "### ee/: no mechanical fix"
+              summary "Needs a version-req bump or a reasoned \`ee/deny.toml\` ignore."
+            fi
+          fi
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+      - name: bun audit
+        # No probe step needed here: bun audit's own output names the fixed
+        # versions (as it did for DOMPurify 3.4.13).
+        run: bun audit
