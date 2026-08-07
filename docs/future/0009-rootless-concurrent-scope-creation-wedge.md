@@ -403,7 +403,7 @@ the cause, which incident 2 contradicts.
 
 ## The trial arms (2026-07-27 → 07-28), salvaged from the un-merged branch
 
-> This section and the three after it were written on the `docs/lockup-smt-arm`
+> This section and the two after it were written on the `docs/lockup-smt-arm`
 > branch (PR #166) during the 07-27/28 investigation and never merged; they are
 > folded in here, condensed, after the fact. The SMT arms read differently now —
 > "The Zen 1 conflation, untangled" below is why they could not have found the
