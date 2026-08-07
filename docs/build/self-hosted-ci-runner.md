@@ -725,25 +725,42 @@ upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
 projection: ~51–61 GB steady state).
 
-### Nightly cache refresh
+### Nightly cache refresh — both lanes
 
-`.github/workflows/nightly-app-cache-refresh.yml` wipes the executing
-instance's `ci-app-cache/target-<instance>` and rebuilds it cold on a
-schedule (`17 11 * * *` — 4:17am PDT / 3:17am PST, the operator's quiet
-hours; an off-`:00` minute dodges GitHub's contended top-of-hour cron slot).
-Disk steady-state therefore becomes ONE day's growth rather than an unbounded
-plateau — the reason the cache-HDD lever likely never triggers — and the cold
-container path (image rebuild-if-stale, rustup install, network fetches)
-stays continuously proven instead of being discovered broken during an
-incident revert. Deliberately NO added jitter: the collision domain is the
-runner's single job slot, and serialization is structural — the refresh
-queues behind anything running, and vice versa. It wipes its OWN instance's
-dir only (held-idle by construction; a sibling instance may be mid-job), keeps
-the small bounded `/root` mount, is gated `if: vars.LINUX_APP_RUNNER != ''`
-(unsetting the lever disables the nightly wholesale), and mirrors ci.yml's
-step names so it doubles as a standing cold-build time series beside the PR
-lane's warm one. Schedule triggers read the default branch, so it activates
-on merge to main.
+`.github/workflows/nightly-cache-refresh.yml` wipes BOTH self-hosted build
+caches and rebuilds them cold on a schedule (`17 11 * * *` — 4:17am PDT /
+3:17am PST, the operator's quiet hours; an off-`:00` minute dodges GitHub's
+contended top-of-hour cron slot): `refresh-app` wipes the executing
+instance's `ci-app-cache/target-<instance>` (keeping the small bounded
+`/root` mount), and `refresh-linux` runs a deliberate `git clean -ffdx` on
+the `_work` checkout — the exact operation the CI lanes' checkout guard
+prevents, run while the job holds the instance's only slot so the tree is
+idle by construction — then rebuilds via `scripts/gate.sh` (the canonical
+runner, zero command drift) plus the mesh lanes (LOCKSTEP with ci.yml).
+
+Each lane's disk steady-state therefore becomes ONE day's growth rather than
+an unbounded plateau — the reason the cache-HDD lever likely never triggers.
+TTL-based sweeping cannot bound these dirs: a workspace-wide rebuild (an MSRV
+bump, an edition change) refreshes every artifact mtime and resets the sweep
+clock — observed 2026-08-07, when the in-tree target had grown 25.5G→60G in
+eleven days while the daily cargo-sweep pass reported "Cleaned nothing /
+0.00 B" (working as designed; everything was fresher than the TTL). The
+sweep stays as the backstop for what the nightly doesn't cover (the podman
+store's TTL prune).
+
+The cold paths (container image rebuild-if-stale, rustup install, the REAL
+base-image build via rootless podman, network fetches) stay continuously
+proven instead of being discovered broken during an incident revert; measured
+cold cycles: app lane 12m29s (2026-08-07 validation run). Deliberately NO
+added jitter: the collision domain is the runner's single job slot, and
+serialization is structural — a refresh queues behind anything running, and
+vice versa; the two jobs also serialize against each other. Per-lane gating
+(`if: vars.LINUX_APP_RUNNER != ''` / `vars.LINUX_RUNNER != ''`) means
+unsetting a lever disables that lane's nightly wholesale. Step names mirror
+the CI lanes where possible, so the nightly doubles as a standing cold-build
+time series beside the PR lanes' warm one. A red nightly is a SIGNAL, never
+a merge blocker. Schedule triggers read the default branch, so changes
+activate on merge to main.
 
 ### Measurement
 
