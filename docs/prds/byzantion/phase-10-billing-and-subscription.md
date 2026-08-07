@@ -1396,6 +1396,22 @@ the close commit green on all lanes.
 > costs a Face ID prompt on next launch (11 in one burst) — the
 > bind-then-finish ordering is correct and must not change.
 >
+> **One defect found at the close, named not fixed here.** The automated
+> review on PR #168 surfaced a refund-BEFORE-first-bind gap in
+> `bind_app_store_transaction`'s `None` arm (it inserts `active`
+> unconditionally; every liveness guard lives in the rebind arm, where it
+> compares against a prior row — so the audit's P3 fix is structurally
+> inapplicable when no row exists). Confirmed link-by-link against the tree,
+> and **distinct from every arm this capstone records**: it needs a real
+> non-sandbox purchase to be reachable, and the only live rail is Apple's
+> SANDBOX environment with no external customers. It is therefore an App Store
+> **go-live gate**, recorded in full — chain, two candidate fixes, and the
+> failure-posture decision each carries — in
+> [`docs/release-engineering-followups.md`](../../release-engineering-followups.md),
+> not a phase-10 close blocker. Acceptance criterion 7 stands as recorded (the
+> purchase → fold → mint → cancel → 403 sequence was proven live twice); this
+> is a different sequence that no arm claimed.
+>
 > **Consciously skipped, named (operator-agreed at planning).** The live
 > expired-voucher sweep on fsn1 (twin-by-design — `expired_voucher_swept` is
 > the accelerated twin); the rebind rate-limiter live; a Mjolnir post-flip

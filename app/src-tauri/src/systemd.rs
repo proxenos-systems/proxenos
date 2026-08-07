@@ -83,10 +83,10 @@ fn resolve_proxd_with(
     known: &[&str],
     bundled: Option<PathBuf>,
 ) -> Option<(PathBuf, bool)> {
-    if let Some(p) = env_override {
-        if p.exists() {
-            return Some((p, false));
-        }
+    if let Some(p) = env_override
+        && p.exists()
+    {
+        return Some((p, false));
     }
     if let Some(p) = on_path {
         return Some((p, false));

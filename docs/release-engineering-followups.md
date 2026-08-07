@@ -277,3 +277,34 @@ links here rather than carrying the detail inline.
   homes, so the remediation is rotation at the ADR-0009 go-public gate — mint a
   fresh key, update the box env, revoke the old one — not history rewrite. The
   DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.
+
+- **A refund BEFORE the first bind still creates an `active` subscription
+  (blocks App Store go-live).** Found by the automated review on PR #168
+  (2026-08-07, `54bd3fc`), confirmed link-by-link against the tree.
+  `Repo::bind_app_store_transaction`'s first-bind (`None`) arm inserts
+  `status = 'active'` unconditionally from the presented artifact; every
+  liveness guard — the `stale` ordering check and the prior-status check —
+  lives only in the `Some(row)` rebind arm, where it compares against a prior
+  row. **Distinct from the audit's P3** (refund-then-*rebind*, fixed): with no
+  row bound, P3's guards are structurally inapplicable. The chain: refund
+  before ever calling `/v1/subscribe` → the lone `REFUND` notification hits
+  `fold.rs`'s Rule 1 ("the rail never creates"), is dropped as
+  `unknown_transaction` with a 200, and Apple never resends (V2 retries only on
+  non-2xx) → later `/v1/subscribe` with the cached **pre-refund** JWS passes
+  `subscribe.rs`'s refund gate, which reads the artifact's claim rather than
+  Apple's current state, and `verify_apple_jws` is network-free (validity
+  checked at the artifact's own `signedDate`, no age bound anywhere) → an
+  `active` row mints paid vouchers for a refunded purchase for up to a full
+  period, with no server signal that corrects it. **Unreachable today** — the
+  only live rail is Apple's SANDBOX environment against the rehearsal app and
+  there are no external customers — which is why it is a go-live gate rather
+  than a phase-10 close blocker. Two candidate fixes, each a hypothesis until
+  executed: (1) a live App Store Server `subscription_status` lookup on the
+  first-bind path (authoritative; the client exists but is CLI-only — the real
+  decision is the failure posture, since fail-open leaves a fraud window on
+  outage and fail-closed makes Apple's availability ours on the one path where
+  money moves), or (2) an artifact-age bound on `signedDate` (cheap and
+  network-free, but the window must be MEASURED against real purchase→bind
+  latency, not guessed, or legitimate first binds are refused). Whichever
+  ships needs a discriminating repro that FAILS on today's code, in the
+  pattern the phase-10 audit's refuters established.
