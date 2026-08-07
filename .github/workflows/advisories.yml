@@ -17,10 +17,6 @@ on:
   schedule:
     - cron: '23 5 * * *'
   workflow_dispatch:
-  # TEMPORARY (this PR only): run on the PR to prove the lane red against the
-  # known advisory backlog before the backlog-disposition commits land, and
-  # green after. Removed before merge — advisories never gate a PR.
-  pull_request:
 
 permissions:
   contents: read

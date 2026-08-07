@@ -247,6 +247,38 @@ links here rather than carrying the detail inline.
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs
   cross-thread side channels.
+- **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
+  loans that clear at the release.** Split 2026-08-07 (the DOMPurify
+  GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
+  upstream advisories are time-triggered facts, not tree facts, so PR CI keeps
+  only the deterministic dependency gates (`cargo deny check licenses` in the
+  `license`/`ee` jobs; bans stay warn-informational) and
+  `.github/workflows/advisories.yml` owns the advisory feeds — daily cron +
+  `workflow_dispatch`, `contents: read`, failing runs email the owner via
+  default Actions notifications (no hand-filed issues; ADR 0025 makes issues a
+  generated mirror). The lane runs `cargo deny check advisories` on the root
+  AND `ee/` workspaces plus `bun audit` (moved wholly out of the `app` job),
+  and on failure a zero-authority **remediation probe** runs a conservative
+  `cargo update` in the runner's throwaway checkout and answers "is the fix a
+  plain lockfile update?" in the run summary — no auto-PR, no write token
+  (Dependabot security updates remain a possible follow-up for the npm/bun
+  side; its Cargo support is weak exactly where this repo's backlog lived —
+  transitive, lockfile-only bumps). House rule: every `deny.toml`
+  `[advisories]` ignore carries a written reason + revisit trigger — zero
+  unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
+  updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
+  RUSTSEC-2026-0173 (proc-macro-error2, dropped via getset 0.1.7) and the
+  yanked spin 0.9.8; seven advisories are MASKED with reasons —
+  RUSTSEC-2024-0437 (protobuf 3.2.0, a REAL vulnerability riding the
+  invariant-pinned `libcontainer =0.6.0`; the youki bump security review is
+  the fix path and must re-run this disposition), RUSTSEC-2024-0436 (paste,
+  same pin), and the five rust-unic advisories
+  (RUSTSEC-2025-{0075,0080,0081,0098,0100}) riding tauri-utils' `urlpattern
+  ^0.3` (re-check at Tauri upgrades). **A mask is a pre-release loan, not a
+  disposition: before a tagged release, re-run the disposition and clear the
+  set — any mask that survives needs an explicit per-entry accepted-risk
+  decision, never a silent carry** (the cut-gated twin of this item is
+  `docs/prds/v1.0/pre-1.0-release-readiness.md` §2 item 7).
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going

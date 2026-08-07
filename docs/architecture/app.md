@@ -171,7 +171,7 @@ analysis and the revisit rule are in [`landscape.md`](landscape.md).
 - Jobs add no audit kinds and no authority; kinds stay **43**.
 - The four oMLX tenets; zero engine-management UI.
 - The updater key is pinned, no remote content in the WebView, the
-  lockfile is committed, `bun audit` is green in CI.
+  lockfile is committed, `bun audit` runs in the scheduled advisories lane.
 - The daemon helper updates with the app — one version, one bundle.
 - `config.toml` is the only sanctioned daemon-behaviour addition outside
   8.1/8.2; the codesign self-probe is startup-logging only.
