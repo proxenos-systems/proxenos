@@ -114,7 +114,7 @@ tools/selfhost/selfhost uninstall [--purge]
 
 **`update`** builds the current tree (with the empty-guest-image hatch by default —
 inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does;
-set `SELFHOST_BASE_IMAGE` for a **sandbox-capable** daemon, see below), copies + signs
+**on Linux that default does not boot** — set `SELFHOST_BASE_IMAGE`, see below), copies + signs
 a stamped `proxd-<sha>`,
 **smoke-tests it in isolation** (a throwaway port + temp state + memory backend:
 boot, `GET /v1/models`, expect 200 — no inference cost, no collision with the
@@ -135,6 +135,15 @@ hatch (both `PROXENOS_PREBUILT_*_IMAGE` → an empty placeholder), so `proxd` em
 rootfs and `sandbox create` fails. That's right for the offload tooling — which only
 needs inference routing — and it keeps the build a fast plain Rust compile.
 
+> **On Linux the hatch is not optional-but-degraded, it is fatal.** `main.rs` calls
+> `proxenos_sandbox::unpack_if_needed` **unconditionally at boot** on Linux, and that
+> function hard-errors on an empty archive (`embedded base-image archive is empty --
+> build.rs may have skipped the rootfs build`). The macOS and Windows guest-image
+> unpackers are conditional; the Linux one is not. So a hatch-built `proxd` fails
+> `smoke` on Linux and `install`/`update` abort — **`SELFHOST_BASE_IMAGE` is REQUIRED
+> on Linux, even for a routing-only daemon.** (Seen on Odin 2026-06-27 and again on
+> frigg 2026-07-26; each costs a full build cycle before the failure surfaces.)
+
 To dogfood the **real product** — launching agents in sandboxes — build `proxd` with a
 real base image:
 
@@ -144,8 +153,14 @@ SELFHOST_BASE_IMAGE=/abs/path/to/proxenos-base-image.tar.zst \
 ```
 
 - **`SELFHOST_BASE_IMAGE`** (Linux) and **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) are
-  independent — pin only the one for your host. Linux-first; on macOS leave the guest
-  knob unset and the daemon stays routing-only there ("Linux now, macOS later").
+  independent — pin only the one for your host. On macOS both are genuinely optional
+  (leave the guest knob unset and the daemon stays routing-only); on Linux the base
+  image is a boot prerequisite, per the note above.
+- **Where to get one without a rebuild:** any prior `cargo build -p proxenos-sandbox`
+  on that host already produced one at
+  `target/<profile>/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst` — copy it
+  somewhere outside `target/` (`~/.cache/…`) and pin that. Check the size first: a tree
+  whose last build used the hatch has a **0-byte** artifact in that path.
 - **Footgun:** the image must live **outside** the repo `target/` tree. build.rs's
   `copy_prebuilt` copies the source onto `OUT_DIR/<artifact>`, so a same-tree source
   aliases the destination and is **truncated to 0 bytes** → an empty (broken) embedded

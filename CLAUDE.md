@@ -302,6 +302,21 @@ VHDX RO rootdisk at a 1 GiB floor, the recorded workspace-edit flagship
 IPC tag, no migration; no new workspace dep (`p9` vendored via `[patch.crates-io]`).
 Deep-dive: `invariants.md` capability + FC + Windows sections.
 
+**Closed: byzantion/phase-10 — billing & subscription** (`0.22.0`; PRD
+`docs/prds/byzantion/phase-10-billing-and-subscription.md`; ADR 0028): relay
+entitlement with zero customer identity — the root-signed voucher artifact
+(10.1) · the hosted multi-tenant agora gate (10.2, H1–H4 hardened) · the first
+`ee/` crate `proxenos-entitlementd` (10.3) · the StoreKit-in-Root sandbox rail
+(10.4) · the tag-98 gated/gate_reason append + Fleet-pane surface (10.5a) ·
+the post-audit fleet refresh (10.5.1) · the device leg against real Apple
+(10.5b, `results/M10.5b.jsonl`) · the production service (10.6a) · the fsn1
+FLIP 2026-08-06 + the capstone (10.6b, `results/M10.6.jsonl` PASS on all 27,
+ZERO deferrals — the flagship `paid_voucher_admitted` on a real sandbox
+purchase; the one seat-side defect `74e9c47` = `future/0059` Resolved). Kinds
+stay **51**; zero new IPC tag/grant/proto/migration in the root workspace.
+Deep-dive: `invariants.md` "Mesh coordinator & device identity" (the
+entitlement-gate + hosted-relay bullets).
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -312,8 +327,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.21.0** (the
-byzantion/phase-9 close; the count moved 49→51 back at byzantion/4.3 with
+Registered audit kinds total **51**; workspace version **0.22.0** (the
+byzantion/phase-10 close; the count moved 49→51 back at byzantion/4.3 with
 the two `mesh.inference_*` kinds — the 0.19.1 vLLM-backend patch detail
 lives in the versioning table + PRD `docs/prds/byzantion/vllm-backend.md`).
 The full version history — every phase close and patch batch back to
@@ -332,6 +347,11 @@ operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release. (macOS code-sign detection is
 RESOLVED at v1.0/8.6 — the codesign self-probe.) Detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
+Separately unscheduled and blocking nothing:
+[`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
+— 40 confirmed repo-wide findings from the 2026-08-01 audit, **1 critical + 6 high**,
+zero milestones implemented; the critical (fail-open landlock in the FC 9p share
+server) is byzantion/9.3 code and still live.
 
 ## Naming conventions
 
@@ -367,7 +387,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (closed) · 10 billing (sketch) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (closed) · 10 billing (closed) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -411,7 +431,9 @@ agent must apply:
 ## Prerequisites
 
 - Rust toolchain pinned in `rust-toolchain.toml` (currently `stable`); workspace
-  MSRV is **1.85** (the edition-2024 floor).
+  MSRV is **1.91** (raised from the 1.85 edition-2024 floor: `time` ≥0.3.47
+  / RUSTSEC-2026-0009 needs 1.88, and the mesh feature's `iroh 1.0.1`
+  already required 1.91 — the old claim was stale for mesh builds).
 - Two system packages are required beyond the toolchain: `protoc` (prost codegen)
   and system `libz3` (for `proxenos-prover`, which links the system solver — the
   `z3` crate's `bundled` feature is deliberately off). The per-distro install matrix
@@ -876,6 +898,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   docs are CI-checked (`docs_cite_current_*` in `proxenos-audit`); milestone/phase status
   lives in the phase summary / PRD header + `git log` (a milestone commit updates its
   status header); phase-summary LOC/counts are close-time snapshots.
+- Doc citations are checked against the tree: a backticked `snake_case` name after
+  *pinned/tripwired/asserted/guarded/enforced/proven/covered by|in* must resolve (tests
+  first, then any code symbol; the index is derived from `git ls-files`, with `spikes/` +
+  `third_party/` tests excluded on purpose), a cited `.sh` enforcer must literally contain
+  the tokens its bullet names, and a doc-cited `` `CONST = N` `` must equal the code's.
+  `tracker.mjs cite`, run from `tracker.mjs lint`; scope is CLAUDE.md +
+  `docs/architecture/**` + `docs/decisions/**` (PRDs are dated records, out of scope). It
+  never REQUIRES a citation, and it cannot tell a real pin from a test that pins the wrong
+  shape. Full text in invariants.md.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`, the `docs-tracker` CI job); README index tables are
   generated regions — edit docs, run `tracker.mjs index`, never the table. GitHub
@@ -897,13 +928,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   alone doesn't permit proprietary relicensing; load-bearing for the dual-license.
 - Mesh/RoT coordinator is **in-repo** (ADR 0010): base coordinator AGPL in the
   workspace; the multi-user/enterprise tier in `ee/` (commercial `LicenseRef`,
-  source-available, excluded from the default build, entitlement-gated). `ee/` exists as of
-  byzantion/2.1 as scaffolding (no crates; `COMMERCIAL-LICENSE.md` governs; CI
-  enforces the boundary both directions; the tier's own workspace manifest +
-  the `deny.toml` `LicenseRef` arrive with the first crate).
+  source-available, excluded from the default build). `ee/` is LIVE as of
+  byzantion/10.3 — first crate `proxenos-entitlementd`, the tier's own workspace +
+  committed lock + `ee/deny.toml`; CI = the boundary both directions + the positive
+  commercial-header check + the ubuntu-only `ee` job; the activation gate stays
+  Open (`future/0039` — self-gating the entitlement source is circular).
 - License boundary is a **one-way edge**: `ee/` may depend on AGPL crates, **no AGPL
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
-  AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
+  AGPL, never in `ee/`. Both `deny.toml`s accept the `LicenseRef` (live at 10.3);
+  the root gate stays green with `ee/` deleted.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
 - Mobile apps ship **AGPL-3.0-only**; for app repos the HA-CAA is a **distribution
   prerequisite** (App Store terms are (A)GPL-incompatible — VLC precedent);
@@ -955,6 +988,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   marshaling-only, and the committed vectors under
   `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
   contract — full text in invariants.md.
+- Proxenos Root's egress is BOUNDED and the subscription pane is the scoped
+  exception (byzantion/10.4): exactly two origins (the entitlement service +
+  OS-mediated StoreKit), ONE network-bearing source file with a constant
+  origin, no ATS exception, and the eight ceremony/signing files byte-unchanged
+  — asserted by `ios/tools/assert-bounded-egress.sh` (runbook-invoked; there is
+  no iOS CI lane). The subscribe-bind message is the ONE bounded native-Swift
+  assembly (a challenge-response, vector-pinned); ARTIFACT assembly stays
+  FFI-only — full text in invariants.md.
 - The ceremony request schema is v3 (byzantion/5.2): `capability_pubkey` stays
   REQUIRED per member (the v2 rules) and **`relays` is REQUIRED, may be empty**
   (LAN-only explicit — a stale composer fails loudly); Proxenos Root accepts v3
@@ -978,14 +1019,39 @@ or change an invariant, write it **in full there** and add/update **one line** h
   service string `coord` published AND consumed (derived coordinator polling;
   static `[[mesh.coordinators]]` = bootstrap + manual override) — full text in
   invariants.md.
+- The hosted multi-tenant relay is entitlement-gated (byzantion/10.2, ADR 0028
+  dec 7): the standalone agora binary's `run_hosted` fork (absent
+  `[relay.entitlement]` ⇒ single-mesh, byte-identical) is an N-slot registry keyed
+  by `root_pub_hash`; admission is the SINGULAR predicate — a `tier=paid` voucher
+  for root R AND membership in R's verified snapshot, NO exempt path/no universal
+  key (the boot-seeded operator slot stays voucher-gated; the ONE structural
+  self: the relay admits its OWN colocated coordinator endpoint, H2) — with a
+  per-slot warming window (capped at 2 concurrent ENDPOINTS, H4 — bounded
+  concurrency only, never a defence of the member; two residuals) + `AtomicU64`
+  horizon ratchet + a prune-surviving per-root epoch floor (H3 — restart resets
+  it, recorded) + no slot-existence oracle to non-members (H1); a BYO relay is
+  private by construction (membership gates USE, existence stays discoverable);
+  RAM-only, ZDR-green; kinds STAY 51, no tag/grant/proto/migration/dep — full
+  text in invariants.md (incl. the 10.2 hardening bullet).
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the
   host listener gained nothing) — full text in invariants.md.
+- A FIRST bind on the Apple rail confirms liveness with the App Store Server API
+  and fails CLOSED (post-byzantion/10): the guard lives in the store's CREATE
+  arm (`FirstBindLiveness`), the call sits outside the `BEGIN IMMEDIATE`
+  transaction, only signed fields decide, the environment cannot diverge (one
+  `Environment` builds policy AND client), the `storekit-dev` bypass is
+  compile-gated, and existing subscribers never wait on Apple — full text in
+  invariants.md.
 - The mesh-status read (byzantion/6.1, ADR 0021): `query_mesh_status`, IPC tag
-  98, `PoolManage`-gated — the seat's OWN state, RAM-only advisory, carries
-  NOTHING about served coordinator traffic and no fetcher-identifying field
-  (recorded-live at 6.5, `results/M6.5.jsonl`) — full text in invariants.md.
+  98, `PoolManage`-gated — the seat's own state plus, since byzantion/10.5a,
+  ONE relay-authored field (`gate_reason` — UNTRUSTED display text, length-
+  bounded at the seat AND again at the pane, classified into project-authored
+  copy; only the UI and the seat's rate-limited voucher refetch read it — the
+  phase-10 PRD's H8, not ADR 0015's). RAM-only advisory, carries NOTHING about
+  served coordinator traffic and no fetcher-identifying field (recorded-live at
+  6.5, `results/M6.5.jsonl`) — full text in invariants.md.
 - The app carries a SECOND v3 ceremony composer (byzantion/6.4, ceiling-only
   over unchanged membership; fixture-pinned parity with the spike reference;
   the phone's diff + replay ledger remain the gate — the app never signs and
@@ -1025,6 +1091,16 @@ or change an invariant, write it **in full there** and add/update **one line** h
   worth vetoing, and the acceptance criteria you'll verify against.
 - After implementation, run the acceptance gate locally. Don't claim a
   commit is ready unless all four checks are green.
+- **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
+  close without a per-item close-text line:** what shipped, how it differs from
+  the spec, and which test pins it — *and that the test was proved to
+  discriminate* (splice it onto the pre-fix code and watch it fail). The
+  population is bounded (~8/phase) and the act is the mechanism: you cannot cite
+  a test you do not have. Writing byzantion/10's P27 citation is what revealed
+  `GATE_REASON_MAX` had no test at all — deleting the `truncate` call left the
+  whole workspace green. But a named test is not proof: `2d7365f` wrote one test
+  per H-item in the same commit as the prose and three of the four pinned the
+  wrong shape.
 - **Show the commit message for review before running `git commit`.**
   Commit bodies are deliberately verbose: what changed, what tests
   cover it, what deps were added, and any noted deviations.
@@ -1134,7 +1210,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the fleet inference data plane; the cross-node model namespace).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
-  (generation Β) phase plan (phase-1 OPEN).
+  (generation Β) phase plan (phases 1–10 closed).
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte
   reproducibility.
 - `docs/future/` — minor issues not blocking any release (consult before assuming an

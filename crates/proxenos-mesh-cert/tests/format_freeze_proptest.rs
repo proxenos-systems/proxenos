@@ -32,9 +32,12 @@ use proxenos_mesh_cert::{
     AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
     CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
     ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, SNAPSHOT_DOMAIN_LABEL,
-    SNAPSHOT_FORMAT_VERSION, SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH,
-    VerifierPolicy, external_cert_signing_bytes, mint_envelope, verify_cert, verify_envelope,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
+    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
+    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
+    external_cert_signing_bytes, mint_envelope, mint_voucher, verify_cert, verify_envelope,
+    verify_voucher,
 };
 
 /// The exact v2 signed message — `label || payload` (the crate's private
@@ -531,5 +534,111 @@ proptest! {
         prop_assert_eq!(verified.grant_payload(), grant.as_slice());
         prop_assert_eq!(verified.issuer_device_uuid(), "env-issuer");
         prop_assert_eq!(verified.on_behalf_of_session(), session.as_str());
+    }
+}
+
+// =============================================================================
+// 6. The relay-entitlement voucher (byzantion/10.1, ADR 0028): arbitrary byte
+//    perturbations of a valid voucher never verify (the §10.1 "flip any byte ⇒
+//    refuse" property — the voucher has no semantically-identical escape hatch
+//    the snapshot has), and arbitrary well-shaped mints inside the window
+//    always verify. Deterministic refusal-by-name and boundary cases live in
+//    the `voucher` module's unit tests; the golden-vector byte pin in the
+//    sibling table file.
+// =============================================================================
+
+struct VoucherFixture {
+    issuer: VoucherIssuerKey,
+    issuer_pub: Vec<u8>,
+    voucher: RelayVoucher,
+}
+
+fn voucher_fixture() -> &'static VoucherFixture {
+    static FIXTURE: std::sync::OnceLock<VoucherFixture> = std::sync::OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let issuer = VoucherIssuerKey::generate();
+        let issuer_pub = issuer.public_sec1();
+        let root_pub_sec1 = SigningKey::from_slice(&[0x5Au8; 32])
+            .unwrap()
+            .verifying_key()
+            .to_sec1_bytes()
+            .to_vec();
+        let voucher = mint_voucher(
+            &issuer,
+            RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1,
+                tier: VOUCHER_TIER_PAID,
+                issued_at_unix: NOW - 3600,
+                expires_at_unix: NOW - 3600 + 7 * 24 * 3600,
+                issuer_key_id: vec![], // stamped by mint
+            },
+        )
+        .unwrap();
+        VoucherFixture {
+            issuer,
+            issuer_pub,
+            voucher,
+        }
+    })
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn voucher_byte_mutation_never_verifies(
+        idx in any::<usize>(),
+        xor in 1u8..=255,
+        target_sig in any::<bool>(),
+    ) {
+        let f = voucher_fixture();
+        // The untampered fixture verifies (the property's precondition).
+        prop_assert!(
+            verify_voucher(&f.voucher, &[f.issuer_pub.as_slice()], NOW).is_ok()
+        );
+        let mut mutated = f.voucher.clone();
+        let buf = if target_sig { &mut mutated.signature } else { &mut mutated.payload };
+        let i = idx % buf.len();
+        buf[i] ^= xor;
+        prop_assert!(
+            verify_voucher(&mutated, &[f.issuer_pub.as_slice()], NOW).is_err(),
+            "a perturbed voucher must never verify (idx {}, xor {:#x}, sig {})",
+            i, xor, target_sig
+        );
+    }
+
+    #[test]
+    fn arbitrary_valid_voucher_mints_verify(
+        // issued ∈ [NOW − 1000, NOW + skew]: never past the forward-skew bound;
+        // window > 1000 keeps expires_at strictly beyond NOW.
+        issued_backdate in 0u64..=1000 + VOUCHER_FORWARD_SKEW_SECS,
+        window in 1001u64..=VOUCHER_MAX_VALIDITY_SECS,
+        root_seed in any::<[u8; 32]>()
+            .prop_filter("valid P-256 scalar", |s| SigningKey::from_slice(s).is_ok()),
+    ) {
+        let f = voucher_fixture();
+        let issued = NOW + VOUCHER_FORWARD_SKEW_SECS - issued_backdate;
+        let root_pub_sec1 = SigningKey::from_slice(&root_seed)
+            .unwrap()
+            .verifying_key()
+            .to_sec1_bytes()
+            .to_vec();
+        let voucher = mint_voucher(
+            &f.issuer,
+            RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1: root_pub_sec1.clone(),
+                tier: VOUCHER_TIER_PAID,
+                issued_at_unix: issued,
+                expires_at_unix: issued + window,
+                issuer_key_id: vec![], // stamped by mint
+            },
+        )
+        .unwrap();
+        let verified = verify_voucher(&voucher, &[f.issuer_pub.as_slice()], NOW)
+            .expect("a well-shaped mint inside the window must verify");
+        prop_assert_eq!(verified.root_pub_sec1(), root_pub_sec1.as_slice());
+        prop_assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
     }
 }

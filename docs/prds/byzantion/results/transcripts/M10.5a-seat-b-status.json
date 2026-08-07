@@ -1,0 +1,29 @@
+{
+  "coordinator": {
+    "connections": [],
+    "served_epoch": 0,
+    "serving": false
+  },
+  "device_uuid": null,
+  "enabled": true,
+  "endpoint_id": "a22e402c41ad2da99a11ef154599d0660ace48b10c9210f5e8ac727b1d0cc5fc",
+  "installed_epoch": 0,
+  "members": [],
+  "peers": [],
+  "relays": {
+    "authorized": [],
+    "bootstrap": [
+      {
+        "gate_reason": "entitlement: missing voucher",
+        "gated": true,
+        "tier": null,
+        "tier_expiry": null,
+        "url": "http://127.0.0.1:3340/"
+      }
+    ],
+    "bootstrap_active": true,
+    "effective": [],
+    "selection": null,
+    "staged_rebind": false
+  }
+}

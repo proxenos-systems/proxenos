@@ -648,6 +648,9 @@ mod tests {
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
             relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
             keepalive: KeepaliveConfig {
                 interval: Duration::from_secs(600),
                 degraded_misses: 2,

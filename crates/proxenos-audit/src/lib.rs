@@ -773,10 +773,10 @@ mod tests {
         let mut proto_kinds: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for line in proto.lines() {
             let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("// AUDITED: kind = \"") {
-                if let Some(end) = rest.find('"') {
-                    proto_kinds.insert(rest[..end].to_string());
-                }
+            if let Some(rest) = trimmed.strip_prefix("// AUDITED: kind = \"")
+                && let Some(end) = rest.find('"')
+            {
+                proto_kinds.insert(rest[..end].to_string());
             }
         }
 

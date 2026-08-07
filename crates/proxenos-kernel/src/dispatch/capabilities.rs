@@ -64,10 +64,10 @@ pub(crate) fn parse_binding_string(
     if s == "user" {
         return Some(CapabilityBinding::User(user));
     }
-    if let Some(rest) = s.strip_prefix("task:") {
-        if let Ok(uuid) = Uuid::parse_str(rest) {
-            return Some(CapabilityBinding::Task(TaskId(uuid)));
-        }
+    if let Some(rest) = s.strip_prefix("task:")
+        && let Ok(uuid) = Uuid::parse_str(rest)
+    {
+        return Some(CapabilityBinding::Task(TaskId(uuid)));
     }
     None
 }

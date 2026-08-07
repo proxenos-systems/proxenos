@@ -1,0 +1,178 @@
+{
+  "coordinator": {
+    "connections": [
+      {
+        "connected": true,
+        "endpoint_id": "9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119",
+        "origin": "static"
+      }
+    ],
+    "served_epoch": 17,
+    "serving": false
+  },
+  "device_uuid": "odin-dev",
+  "enabled": true,
+  "endpoint_id": "718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8",
+  "installed_epoch": 17,
+  "members": [
+    {
+      "capability_pubkey": "05006be0281ab1a8b032799532d37f4ce9e27e9a9cb3eb186c028328691aa364",
+      "device_uuid": "mac",
+      "endpoint_id": "8d2be721ea431cc469dbf31810cb015d2b34f0251188dbe400611e1074b34159",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "fe7cf6001fd1ead7c8e8234fc80102abc2a0e0ed0a8b6df6a9d413e79e6c4b3a",
+      "device_uuid": "odin",
+      "endpoint_id": "876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14eeaa9ff241d",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "69f25035764e71d2651bebaa373150c09e916d7a193c1def918c6112ce1cd43d",
+      "device_uuid": "agora",
+      "endpoint_id": "9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "d8f83264b60e9c8a87f4d1b81b617d1ac15dd781f697785fc4d1f56d1cb68d83",
+      "device_uuid": "pub",
+      "endpoint_id": "89398046409a957ad1acb2042a9118c38157a14882d066eb4116949f3336a899",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "96c45af0bd08eb3b71d82ad30bec4f3f6e4b48a2f6b9775df234eeda07301c09",
+      "device_uuid": "mjolnir",
+      "endpoint_id": "dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "d73949d2fee023c706dc4be4767e53419912d51a9c535a007a488f70bd27a9ac",
+      "device_uuid": "mac-dev",
+      "endpoint_id": "7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "77817fbe99aba803d734ac5ae0cca8ae28b129e6d6c12e0eaf6cb1d5ad8e3954",
+      "device_uuid": "odin-dev",
+      "endpoint_id": "718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "ea1fe9ce5dba8dfd28d9f3200d0d45be5ccbbe307b60ba8e5413d96d5d24f276",
+      "device_uuid": "frigg",
+      "endpoint_id": "ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611",
+      "not_after": "2026-08-25T18:27:08Z",
+      "user_id": "operator"
+    }
+  ],
+  "peers": [
+    {
+      "advertises_inference": false,
+      "device_uuid": "agora",
+      "endpoint_id": "9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119",
+      "gone_reason": null,
+      "last_transition_at": null,
+      "path_kind": null,
+      "presence": "gone",
+      "relay_url": null,
+      "rtt_ms": null
+    },
+    {
+      "advertises_inference": true,
+      "device_uuid": "frigg",
+      "endpoint_id": "ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611",
+      "gone_reason": null,
+      "last_transition_at": "2026-08-05T22:59:04.016947452Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": "https://fsn1.relay.proxenos.systems/",
+      "rtt_ms": 1
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "mac",
+      "endpoint_id": "8d2be721ea431cc469dbf31810cb015d2b34f0251188dbe400611e1074b34159",
+      "gone_reason": null,
+      "last_transition_at": null,
+      "path_kind": null,
+      "presence": "gone",
+      "relay_url": null,
+      "rtt_ms": null
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "mac-dev",
+      "endpoint_id": "7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32",
+      "gone_reason": null,
+      "last_transition_at": "2026-08-05T22:46:18.076609428Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": "https://fsn1.relay.proxenos.systems/",
+      "rtt_ms": 5
+    },
+    {
+      "advertises_inference": true,
+      "device_uuid": "mjolnir",
+      "endpoint_id": "dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10",
+      "gone_reason": "keepalive_timeout",
+      "last_transition_at": "2026-08-05T22:53:21.867146194Z",
+      "path_kind": "relay",
+      "presence": "gone",
+      "relay_url": "https://fsn1.relay.proxenos.systems/",
+      "rtt_ms": null
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "odin",
+      "endpoint_id": "876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14eeaa9ff241d",
+      "gone_reason": null,
+      "last_transition_at": null,
+      "path_kind": null,
+      "presence": "gone",
+      "relay_url": null,
+      "rtt_ms": null
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "pub",
+      "endpoint_id": "89398046409a957ad1acb2042a9118c38157a14882d066eb4116949f3336a899",
+      "gone_reason": null,
+      "last_transition_at": null,
+      "path_kind": null,
+      "presence": "gone",
+      "relay_url": null,
+      "rtt_ms": null
+    }
+  ],
+  "relays": {
+    "authorized": [
+      {
+        "name": "fsn1",
+        "region": "eu-fsn1",
+        "roles": 1,
+        "url": "https://fsn1.relay.proxenos.systems"
+      }
+    ],
+    "bootstrap": [],
+    "bootstrap_active": false,
+    "effective": [
+      {
+        "gate_reason": null,
+        "gated": false,
+        "name": "fsn1",
+        "tier": 1,
+        "tier_expiry": "2026-08-12T22:43:13Z",
+        "url": "https://fsn1.relay.proxenos.systems"
+      }
+    ],
+    "selection": null,
+    "staged_rebind": false
+  }
+}

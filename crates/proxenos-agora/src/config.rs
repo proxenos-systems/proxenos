@@ -39,6 +39,13 @@ pub struct Config {
     /// The operational event stream (JSONL), deployment-configurable — a
     /// strict-ZDR deployment ships it off-box or leaves it unset. Never the
     /// seat's tamper-evident chain.
+    ///
+    /// Unsetting it is only half the mitigation: every event is ALSO traced
+    /// regardless of this sink. Slot-attributed events (the ones carrying a
+    /// tenant `root_pub_hash`) trace at `debug`, so the default `info` filter
+    /// keeps them off a hosted box's journal — but a deployment that widens
+    /// `RUST_LOG` to `debug` puts the paying roster back on disk with this
+    /// unset. See `events.rs`.
     pub events_jsonl: Option<PathBuf>,
     /// The relay role. Absent = relay off.
     pub relay: Option<RelaySection>,
@@ -58,6 +65,14 @@ fn default_sweep_secs() -> u64 {
     2
 }
 
+fn default_warming_secs() -> u64 {
+    120
+}
+
+fn default_sweep_slack_secs() -> u64 {
+    86_400
+}
+
 /// The relay role's listener config (migrated from the spike relay's shape).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +83,12 @@ pub struct RelaySection {
     pub http_bind: SocketAddr,
     /// HTTPS with built-in ACME/Let's Encrypt (TLS-ALPN-01) — the real deploy.
     pub tls: Option<TlsSection>,
+    /// Hosted multi-tenant entitlement mode (byzantion/10.2, ADR 0028). Absent
+    /// ⇒ the single-mesh relay, byte-identical to pre-10.2. Present ⇒ the relay
+    /// admits N phone-rooted meshes, each gated by a paid relay-voucher AND
+    /// membership; requires `[coordinator]` (the slot-fill channel — enforced at
+    /// startup in `run`).
+    pub entitlement: Option<EntitlementSection>,
 }
 
 /// The relay's ACME/TLS config.
@@ -85,6 +106,38 @@ pub struct TlsSection {
     pub prod_acme: bool,
     /// Where ACME account + certs are cached across restarts.
     pub cache_dir: PathBuf,
+}
+
+/// Hosted multi-tenant entitlement config (byzantion/10.2, ADR 0028). Present
+/// on `[relay.entitlement]` turns the relay into a paid N-slot gate: admission
+/// is a valid `tier=paid` relay-voucher for a phone-rooted mesh AND membership
+/// in that mesh's verified snapshot. Absent ⇒ single-mesh, byte-identical.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntitlementSection {
+    /// The pinned issuer public keys — raw 65-byte SEC1 P-256 files, loaded the
+    /// same way as [`Config::root_pub`]. Plural for rotation: a voucher is
+    /// admitted if ANY pinned issuer signed it.
+    ///
+    /// SOVEREIGNTY / FOOTGUN: this pins WHATEVER issuer the operator trusts,
+    /// never a Proxenos-hardcoded one. Pinning your OWN issuer (with your own
+    /// entitlement service) makes this the sovereign twin of the managed tier —
+    /// own issuer, own service, zero Proxenos involvement. But pinning the
+    /// Proxenos issuer key makes your box free infrastructure for every paying
+    /// Proxenos mesh — pin your own.
+    pub issuer_pubs: Vec<PathBuf>,
+    /// Seconds a slot with EMPTY membership provisionally admits any
+    /// voucher-valid connection so a seat can ride a relay connection to
+    /// (re)publish its snapshot — the "warming" window (ADR 0028 decision 7).
+    /// Default 120.
+    #[serde(default = "default_warming_secs")]
+    pub warming_secs: u64,
+    /// Seconds past a slot's ratcheted entitlement horizon before the sweep
+    /// disconnects its connections — the 24 h slack that absorbs one missed
+    /// seat refresh cycle (ADR 0028 decision 7's {7 d / daily / 24 h} triple).
+    /// Default 86400.
+    #[serde(default = "default_sweep_slack_secs")]
+    pub sweep_slack_secs: u64,
 }
 
 /// The coordinator role's endpoint config.
@@ -143,7 +196,54 @@ http_bind = "0.0.0.0:3340"
         assert!(cfg.events_jsonl.is_none());
         let relay = cfg.relay.expect("relay role on");
         assert!(relay.tls.is_none());
+        assert!(
+            relay.entitlement.is_none(),
+            "entitlement absent = single-mesh, byte-identical"
+        );
         assert!(cfg.coordinator.is_none(), "coordinator role off");
+    }
+
+    #[test]
+    fn entitlement_section_parses_with_defaults_and_overrides() {
+        // Defaults: warming 120, slack 86400 (ADR 0028 decision 7).
+        let cfg: Config = toml::from_str(
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:3340"
+[relay.entitlement]
+issuer_pubs = ["/etc/proxenos-agora/issuer.sec1"]
+[coordinator]
+transport_key = "/k"
+"#,
+        )
+        .unwrap();
+        let ent = cfg.relay.unwrap().entitlement.expect("entitlement on");
+        assert_eq!(ent.issuer_pubs.len(), 1);
+        assert_eq!(ent.warming_secs, 120);
+        assert_eq!(ent.sweep_slack_secs, 86_400);
+
+        // Explicit overrides + plural issuers (rotation).
+        let cfg: Config = toml::from_str(
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:3340"
+[relay.entitlement]
+issuer_pubs = ["/a.sec1", "/b.sec1"]
+warming_secs = 60
+sweep_slack_secs = 172800
+[coordinator]
+transport_key = "/k"
+"#,
+        )
+        .unwrap();
+        let ent = cfg.relay.unwrap().entitlement.unwrap();
+        assert_eq!(ent.issuer_pubs.len(), 2);
+        assert_eq!(ent.warming_secs, 60);
+        assert_eq!(ent.sweep_slack_secs, 172_800);
     }
 
     #[test]
@@ -262,6 +362,16 @@ root_pub = "/r.sec1"
 boot_snapshot = "/s.bin"
 [coordinator]
 transport_key = "/k"
+surprise = true
+"#,
+            // entitlement section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:1"
+[relay.entitlement]
+issuer_pubs = ["/i.sec1"]
 surprise = true
 "#,
         ] {

@@ -22,6 +22,7 @@
 // ESM, `node:` builtins only, no npm deps, runs verbatim under node and bun.
 // The schema this enforces is documented in tools/tracker/README.md.
 
+import { execFileSync } from 'node:child_process';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -740,6 +741,307 @@ async function cmdSync({ dryRun, expectClean }) {
   console.log('tracker sync: applied');
 }
 
+// --- citation lint (cite) ----------------------------------------------------
+//
+// A doc citation is a claim about the tree. When a normative doc says a property
+// is "pinned by `foo_bar`", the reader stops looking — so a renamed or deleted
+// test turns the sentence into unpinned prose with no diff and no red anywhere.
+// Three checks, all over the NORMATIVE corpus only (a PRD is a dated record):
+//
+//   resolution   a backticked lower_snake ident in a citation clause must
+//                resolve — the #[test] index first, then any code symbol.
+//   containment  where a bullet cites an in-repo .sh enforcer, every token the
+//                bullet names must appear literally in that script. A grep-based
+//                assertion that never greps for its own token prints PASS
+//                forever (byzantion/10 audit, P23).
+//   constants    a doc-cited `CONST = N` must equal the Rust const or proto
+//                enum of that name.
+//
+// It never REQUIRES a citation, and it cannot tell a real pin from a test that
+// pins the wrong shape. Grammar + scope rationale in tools/tracker/README.md.
+
+const CITE_SCOPE = ['CLAUDE.md', 'docs/architecture', 'docs/decisions'];
+
+// The code index is DERIVED, not curated: every tracked non-markdown text file,
+// per `git ls-files`. That inherits .gitignore (no target/, no node_modules/),
+// needs no root list and no extension allow-list, picks up a new crate the day
+// it lands, and — because untracked files are invisible to it — a citation can
+// never be satisfied by a scratch file lying around the working tree.
+//
+// The ONE curated list left is this deny-list, and it is a policy, not a path
+// inventory: an invariant pinned to a throwaway or a vendored upstream test
+// silently unpins on a spike cleanup or a vendor bump, so citing one must FAIL.
+// Vendored code still contributes SYMBOLS (invariants legitimately name
+// vendored knobs) — it is only excluded from the #[test] index.
+const CITE_TEST_DENY = ['spikes/', 'third_party/'];
+
+// Append-only. Not adversary-proof ("checked by" evades it) — this is a
+// regression bar on the citation shapes the house style already uses.
+const CITE_VERBS = /\b([Pp]inned|[Tt]ripwired|[Aa]sserted|[Gg]uarded|[Ee]nforced|[Pp]roven|[Cc]overed)\s+(?:by|in)\b/g;
+
+const IDENT_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+const TEST_FN_RE =
+  /#\[(?:tokio::)?test(?:\([^)]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+
+async function walkFiles(rel, exts) {
+  const out = [];
+  const abs = path.join(REPO_ROOT, rel);
+  let entries;
+  try {
+    entries = await readdir(abs, { withFileTypes: true });
+  } catch {
+    return out; // a missing root is an empty index, never an error (ee/ may be absent)
+  }
+  for (const e of entries) {
+    if (e.name === 'target' || e.name === 'node_modules' || e.name === '.git') continue;
+    const child = path.join(rel, e.name);
+    if (e.isDirectory()) out.push(...(await walkFiles(child, exts)));
+    else if (exts.some((x) => e.name.endsWith(x))) out.push(child);
+  }
+  return out;
+}
+
+const RUST_CONST_RE =
+  /\b(?:const|static)\s+([A-Z][A-Z0-9_]*)\s*:\s*[^=;]+=\s*(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*)(?:[iu](?:8|16|32|64|128|size))?\s*;/g;
+const PROTO_ENUM_RE = /\b([A-Z][A-Z0-9_]*)\s*=\s*([0-9]+)\s*;/g;
+
+/// One `git ls-files`, one read per file, every index built in that single pass:
+/// #[test] names, whole-word symbols, constant values, and the retained text the
+/// containment arm greps. Constants are indexed rather than looked up per
+/// citation — a per-constant scan is O(citations x files).
+async function buildCodeIndex() {
+  const tests = new Set();
+  const symbols = new Set();
+  const consts = new Map(); // NAME -> { rel, value }
+  const sources = new Map(); // rel -> text, for the containment arm
+  const testable = (rel) => rel.endsWith('.rs') && !CITE_TEST_DENY.some((d) => rel.startsWith(d));
+
+  const tracked = execFileSync('git', ['ls-files', '-z'], {
+    cwd: REPO_ROOT,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .toString()
+    .split('\0')
+    .filter(Boolean);
+
+  for (const rel of tracked) {
+    if (rel.endsWith('.md')) continue;
+    let text;
+    try {
+      text = await readFile(path.join(REPO_ROOT, rel), 'utf8');
+    } catch {
+      continue; // unreadable or gone (a stale index entry)
+    }
+    if (text.includes('\u0000')) continue; // binary
+    sources.set(rel, text);
+    // the file's own basename is a citable symbol (`sandbox_e2e`, `neutrality_table`)
+    symbols.add(path.basename(rel).replace(/\.[^.]+$/, ''));
+    for (const m of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) symbols.add(m[0]);
+    if (testable(rel)) for (const m of text.matchAll(TEST_FN_RE)) tests.add(m[1]);
+    // A computed initializer (`24 * 3600`) does not match RUST_CONST_RE, so the
+    // name never enters the index and its doc citation is skipped, not compared.
+    const re = rel.endsWith('.proto') ? PROTO_ENUM_RE : RUST_CONST_RE;
+    if (rel.endsWith('.rs') || rel.endsWith('.proto')) {
+      for (const m of text.matchAll(re)) {
+        if (!consts.has(m[1])) consts.set(m[1], { rel, value: parseNum(m[2]) });
+      }
+    }
+  }
+  return { tests, symbols, consts, sources };
+}
+
+/// Blank out FENCED code blocks, preserving line count so line numbers survive
+/// (CLAUDE.md's gate fence otherwise yields a phantom "covered by" site). Only
+/// fences — a 4-space indent inside a list is a continuation, not a code block,
+/// and blanking those eats the nested sub-bullets where most tokens live.
+function stripFences(text) {
+  let fenced = false;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) {
+        fenced = !fenced;
+        return '';
+      }
+      return fenced ? '' : line;
+    })
+    .join('\n');
+}
+
+/// The citation clause: from the end of the verb, up to 600 chars, stopping at a
+/// blank line, a new bullet/heading/table row, or an unquoted `;` / sentence end.
+/// Backtick spans never terminate, so `foo.rs` and `v1.0` are safe.
+function citationClause(text, from) {
+  const slice = text.slice(from, from + 600);
+  let out = '';
+  let inTick = false;
+  let i = 0;
+  while (i < slice.length) {
+    const ch = slice[i];
+    if (ch === '`') {
+      inTick = !inTick;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '\n') {
+      const nl = slice.indexOf('\n', i + 1);
+      const next = slice.slice(i + 1, nl === -1 ? slice.length : nl).trimStart();
+      if (next === '') break;
+      if (!inTick && (/^[-*+]\s/.test(next) || /^#{1,6}\s/.test(next) || next.startsWith('|'))) break;
+      out += '\n';
+      i += 1;
+      continue;
+    }
+    if (!inTick) {
+      if (ch === ';') break;
+      if (ch === '.' && /^\s+[A-Z*(]/.test(slice.slice(i + 1))) break;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function backtickSpans(clause) {
+  return [...clause.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
+}
+
+function lineOf(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (text[i] === '\n') line += 1;
+  return line;
+}
+
+/// The whole top-level bullet containing `index` — backward to the nearest
+/// column-0 `- ` lead, forward to the next one. Continuation lines are indented,
+/// so this is the real bullet boundary in both invariants.md (`- **Rule.** …`)
+/// and CLAUDE.md (`- Plain text …`); anchoring on `- **` swallows whole sections.
+function enclosingBullet(text, index) {
+  const before = text.lastIndexOf('\n- ', index);
+  const start = before === -1 ? 0 : before + 1;
+  const after = text.indexOf('\n- ', index);
+  return text.slice(start, after === -1 ? text.length : after);
+}
+
+// CamelCase, an underscore-joined identifier (SCREAMING_SNAKE *and* mixed-case
+// build settings like `INFOPLIST_KEY_NSAppTransportSecurity*` — a strict
+// `_[A-Z0-9]+` tail cannot match the very token this arm exists to catch), or a
+// source-file basename. A trailing `*` is a doc glob and is stripped before the
+// containment test.
+const CONTAINMENT_TOKEN =
+  /^(?:[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*|[A-Z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\*?|[A-Za-z][A-Za-z0-9_]*\.(?:swift|rs))$/;
+
+const DOC_CONST_RE = /`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*=\s*(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*)\s*`/g;
+
+function parseNum(s) {
+  const t = s.replace(/_/g, '');
+  return /^0[xX]/.test(t) ? Number.parseInt(t.slice(2), 16) : Number.parseInt(t, 10);
+}
+
+async function runCite(findings) {
+  const { tests, symbols, consts, sources } = await buildCodeIndex();
+
+  const docs = [];
+  for (const entry of CITE_SCOPE) {
+    if (entry.endsWith('.md')) docs.push(entry);
+    else docs.push(...(await walkFiles(entry, ['.md'])));
+  }
+
+  const stats = { docs: docs.length, cited: 0, viaTest: 0, viaSymbol: 0, consts: 0, skipped: 0, enforcers: 0, tokens: 0 };
+
+  for (const rel of docs) {
+    const raw = await readFile(path.join(REPO_ROOT, rel), 'utf8');
+    const text = stripFences(raw);
+
+    CITE_VERBS.lastIndex = 0;
+    for (const m of text.matchAll(CITE_VERBS)) {
+      const from = m.index + m[0].length;
+      const clause = citationClause(text, from);
+      const line = lineOf(text, m.index);
+      const spans = backtickSpans(clause);
+
+      for (const span of spans) {
+        if (!IDENT_RE.test(span)) continue; // types, paths, commands, consts, single words
+        stats.cited += 1;
+        if (tests.has(span)) {
+          stats.viaTest += 1;
+        } else if (symbols.has(span)) {
+          stats.viaSymbol += 1;
+        } else {
+          findings.push({
+            rel,
+            line,
+            msg:
+              `citation \`${span}\` resolves to nothing.\n` +
+              `    searched ${tests.size} #[test]/#[tokio::test] names, then every whole-word token and\n` +
+              `    source-file basename across ${sources.size} git-tracked non-markdown files.\n` +
+              `    ${CITE_TEST_DENY.join(' and ')} are excluded from the TEST index on purpose — never pin\n` +
+              `    an invariant to a throwaway or a vendored upstream test.\n` +
+              `    A normative doc that names its enforcement makes a reader stop looking. If the test\n` +
+              `    was renamed, update the citation; if it was deleted, the invariant is now unenforced —\n` +
+              `    say so in the text or write the test back. Do NOT delete the citation to make this green.`,
+          });
+        }
+      }
+
+      // containment: a cited in-repo .sh enforcer must contain the tokens its bullet names
+      for (const span of spans) {
+        const cand = span.replace(/^(?:node|bash|sh)\s+/, '').replace(/\s+\S+$/, '');
+        if (!cand.endsWith('.sh') || !sources.has(cand)) continue;
+        stats.enforcers += 1;
+        const script = sources.get(cand);
+        for (const tok of backtickSpans(enclosingBullet(text, m.index))) {
+          if (!CONTAINMENT_TOKEN.test(tok)) continue;
+          stats.tokens += 1;
+          if (!script.includes(tok.replace(/\*$/, ''))) {
+            findings.push({
+              rel,
+              line,
+              msg:
+                `\`${tok}\` is named in this bullet but does not appear in \`${cand}\`, which the same\n` +
+                `    bullet cites as the enforcer.\n` +
+                `    A grep-based check that never greps for the token the rule is about prints PASS\n` +
+                `    forever (byzantion/10 audit, P23). Add the token to the script, or stop citing the\n` +
+                `    script as the enforcer of this rule.`,
+            });
+          }
+        }
+      }
+    }
+
+    for (const m of text.matchAll(DOC_CONST_RE)) {
+      const [, name, doc] = m;
+      const found = consts.get(name);
+      if (!found) {
+        stats.skipped += 1; // env vars, build flags, non-literal initializers
+        continue;
+      }
+      stats.consts += 1;
+      const want = parseNum(doc);
+      if (found.value !== want) {
+        findings.push({
+          rel,
+          line: lineOf(text, m.index),
+          msg:
+            `\`${name} = ${doc}\` in the docs, but ${found.rel} declares ${name} = ${found.value}.\n` +
+            `    Code is the source of truth. Update the doc citation in the same commit as the constant.`,
+        });
+      }
+    }
+  }
+
+  return stats;
+}
+
+function citeSummary(s) {
+  return (
+    `${s.docs} docs — ${s.cited} citations: ${s.viaTest} tests, ${s.viaSymbol} symbols; ` +
+    `${s.consts} constants matched, ${s.skipped} skipped; ${s.enforcers} script enforcer(s), ` +
+    `${s.tokens} tokens contained`
+  );
+}
+
 // --- commands ---------------------------------------------------------------
 
 function report(findings) {
@@ -756,12 +1058,25 @@ async function cmdLint() {
     total += docs.length;
     await checkOrWriteIndex(scope, docs, { write: false }, findings);
   }
+  const cite = await runCite(findings);
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
+  console.log(`tracker cite: OK (${citeSummary(cite)})`);
+}
+
+async function cmdCite() {
+  const findings = [];
+  const stats = await runCite(findings);
+  if (findings.length > 0) {
+    report(findings);
+    console.error(`\ntracker cite: ${findings.length} finding(s)`);
+    process.exit(1);
+  }
+  console.log(`tracker cite: OK (${citeSummary(stats)})`);
 }
 
 async function cmdIndex() {
@@ -781,7 +1096,8 @@ async function cmdIndex() {
 const USAGE = `tracker — docs-as-source-of-truth tracker (see tools/tracker/README.md)
 
 USAGE
-  node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness (CI: docs-tracker)
+  node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness + citations (CI: docs-tracker)
+  node tools/tracker/tracker.mjs cite     citation/containment/constant checks alone (runs inside lint)
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                           reconcile GitHub issues to the docs (CI: tracker.yml;
@@ -791,6 +1107,7 @@ USAGE
 const cmd = process.argv[2];
 const flags = process.argv.slice(3);
 if (cmd === 'lint') await cmdLint();
+else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

@@ -151,8 +151,8 @@ pub(crate) async fn client(
     }
 }
 
-/// One connected session: self-publish, then poll + notify until the
-/// connection dies or shutdown cancels.
+/// One connected session: poll + notify until the connection dies or shutdown
+/// cancels, self-publishing once the first fetch has bound the session.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
@@ -164,36 +164,15 @@ async fn session(
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
 ) {
-    // NodeAddr self-publish on (re)connect — "presence" only; a refusal is
-    // advisory-layer noise, never fatal to the membership channel. The
-    // published relay_url derives LIVE from the ceiling (byzantion/5.3):
-    // the effective set's first entry once installed (LAN-only publishes
-    // none), the bootstrap config relay before.
-    let entry = NodeAddr {
-        published_at_unix: now_unix(),
-        relay_url: ceiling
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .self_relay_url(),
-        ..self_addr.clone()
-    };
-    match request(
-        conn,
-        CoordRequest {
-            body: Some(coord_request::Body::DirPublish(DirectoryPublish {
-                entry: Some(entry),
-            })),
-        },
-    )
-    .await
-    {
-        Ok(resp) => {
-            if let Some(coord_response::Body::DirRefused(r)) = resp.body {
-                tracing::debug!(target: "mesh", reason = %r.reason, "node_addr publish refused");
-            }
-        }
-        Err(()) => return,
-    }
+    // The self-publish follows the FIRST successful fetch, never precedes it:
+    // the hosted router (byzantion/10.2) refuses every directory op until a
+    // fetch binds the session's slot, and this publish is issued once per
+    // session with no retry — so publishing first left every seat permanently
+    // absent from a hosted coordinator's directory, which is where derived
+    // dial targets come from. A directory nobody is in means no seat ever
+    // redials another, so seat-to-seat presence cannot re-form after any
+    // disruption. Single-mesh accepts the publish in either order.
+    let mut published = false;
 
     // The first tick fires immediately (the startup fetch).
     let mut tick = tokio::time::interval(poll);
@@ -205,6 +184,12 @@ async fn session(
             _ = tick.tick() => {
                 if poll_once(conn, authority, installed, tx).await.is_err() {
                     return;
+                }
+                if !published {
+                    if publish_self(conn, self_addr, ceiling).await.is_err() {
+                        return;
+                    }
+                    published = true;
                 }
             }
             res = conn.accept_stream() => {
@@ -225,6 +210,39 @@ async fn session(
             }
         }
     }
+}
+
+/// The NodeAddr self-publish — "presence" only; a refusal is advisory-layer
+/// noise, never fatal to the membership channel. The published relay_url
+/// derives LIVE from the ceiling (byzantion/5.3): the effective set's first
+/// entry once installed (LAN-only publishes none), the bootstrap config relay
+/// before. `Err(())` = the connection is unusable; the caller redials.
+async fn publish_self(
+    conn: &Arc<dyn MeshConn>,
+    self_addr: &NodeAddr,
+    ceiling: &Arc<RwLock<RelayCeiling>>,
+) -> Result<(), ()> {
+    let entry = NodeAddr {
+        published_at_unix: now_unix(),
+        relay_url: ceiling
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .self_relay_url(),
+        ..self_addr.clone()
+    };
+    let resp = request(
+        conn,
+        CoordRequest {
+            body: Some(coord_request::Body::DirPublish(DirectoryPublish {
+                entry: Some(entry),
+            })),
+        },
+    )
+    .await?;
+    if let Some(coord_response::Body::DirRefused(r)) = resp.body {
+        tracing::debug!(target: "mesh", reason = %r.reason, "node_addr publish refused");
+    }
+    Ok(())
 }
 
 /// One poll pass: fetch (+ the reconciliation answer) and the directory

@@ -651,11 +651,11 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
     let host_edit_path = workspace.path().join(EDIT_FILE);
     let mut observed = false;
     for _ in 0..25 {
-        if let Ok(contents) = std::fs::read_to_string(&host_edit_path) {
-            if contents.contains(EDIT_MARKER) {
-                observed = true;
-                break;
-            }
+        if let Ok(contents) = std::fs::read_to_string(&host_edit_path)
+            && contents.contains(EDIT_MARKER)
+        {
+            observed = true;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }

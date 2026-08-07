@@ -690,13 +690,14 @@ fn glob_pattern_is_subset(child: &str, parent: &str) -> bool {
         return true;
     }
     // Suffix-style "/foo/**" parent: any path under /foo/ is a subset.
-    if let Some(prefix) = parent.strip_suffix("/**") {
-        if !prefix.is_empty() && child.starts_with(prefix) {
-            // The next character must be `/` (so child is strictly
-            // under `prefix`) and `child` itself must be longer.
-            let suffix = &child[prefix.len()..];
-            return suffix.starts_with('/') && suffix.len() > 1;
-        }
+    if let Some(prefix) = parent.strip_suffix("/**")
+        && !prefix.is_empty()
+        && child.starts_with(prefix)
+    {
+        // The next character must be `/` (so child is strictly
+        // under `prefix`) and `child` itself must be longer.
+        let suffix = &child[prefix.len()..];
+        return suffix.starts_with('/') && suffix.len() > 1;
     }
     // Otherwise: be conservative, refuse subset.
     false

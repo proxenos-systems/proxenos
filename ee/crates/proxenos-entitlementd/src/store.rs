@@ -1,0 +1,1288 @@
+// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
+// Copyright 2026 Proxenos Systems PBC
+
+//! The rail-agnostic subscription store (byzantion/10.3): SQLite over this
+//! workspace's OWN migration set (append-only from birth; see
+//! `migrations/0001_subscriptions.sql` for the schema commentary, including
+//! the H5(a) birth constraints).
+//!
+//! [`SubscriptionRepo`] is the seam the service core consumes — deliberately
+//! rail-agnostic (a mint decision never sees which rail paid). The 10.4 rail
+//! fold (bind/renew/expire writes) appends methods here; the `comp` CLI's
+//! writes are inherent methods on [`SqliteSubscriptionRepo`] because they are
+//! operator tooling for ONE rail, not part of the rail-agnostic seam.
+
+use std::path::Path;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
+use sqlx::{Row as _, SqlitePool};
+
+use crate::appstore::fold::{NotificationEvent, RowMutation, fold};
+use crate::appstore::model::Environment;
+
+/// Every column [`row_to_subscription`] reads, in one place — four queries
+/// select the same set, and a list that drifts between them fails at runtime
+/// rather than at compile time.
+const SUBSCRIPTION_COLUMNS: &str = "id, root_pub_hash, rail, rail_subscription_id, status, \
+     current_period_end, rebind_count, rebound_at, plan, environment, \
+     last_event_signed_date, superseded_rail_subscription_id, created_at, updated_at";
+
+/// The two billing rails, from birth (ADR 0028). Store discriminants are the
+/// append-only strings `app_store` | `comp` (CHECK-constrained in the schema).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rail {
+    /// The Apple IAP rail (wired at 10.4).
+    AppStore,
+    /// Operator-granted, time-boxed $0 subscriptions (the on-box CLI).
+    Comp,
+}
+
+impl Rail {
+    /// The append-only store discriminant.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AppStore => "app_store",
+            Self::Comp => "comp",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "app_store" => Some(Self::AppStore),
+            "comp" => Some(Self::Comp),
+            _ => None,
+        }
+    }
+}
+
+/// Row status. `Inactive` rows are kept, not deleted, on the app_store rail
+/// (the H5 rebind bookkeeping needs the prior row); comp removal hard-deletes
+/// (the operator is the record there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionStatus {
+    /// The row grants entitlement while `current_period_end` covers `now`.
+    Active,
+    /// Deactivated (lapsed, refunded, or rebound-away at 10.4).
+    Inactive,
+}
+
+impl SubscriptionStatus {
+    /// The append-only store discriminant.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Inactive => "inactive",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(Self::Active),
+            "inactive" => Some(Self::Inactive),
+            _ => None,
+        }
+    }
+}
+
+/// One subscription grant for one mesh root. Timestamps are unix seconds
+/// (INTEGER columns; the divergence from the root store's RFC-3339 TEXT
+/// convention is deliberate — see the migration header).
+#[derive(Debug, Clone)]
+pub struct Subscription {
+    /// Row id.
+    pub id: i64,
+    /// 64 lowercase hex chars — SHA-256 over the root's 65-byte SEC1 key.
+    pub root_pub_hash: String,
+    /// Which rail granted this row.
+    pub rail: Rail,
+    /// The rail's own id (app_store: originalTransactionId); `None` for comp.
+    pub rail_subscription_id: Option<String>,
+    /// Active/inactive (see [`Subscription::active_at`] for the full gate).
+    pub status: SubscriptionStatus,
+    /// Exclusive upper bound, unix seconds; `None` = never expires.
+    pub current_period_end: Option<i64>,
+    /// H5(a) bookkeeping — how many times the rail id was rebound (10.4 logic).
+    pub rebind_count: i64,
+    /// H5(a) bookkeeping — when the last rebind happened.
+    pub rebound_at: Option<i64>,
+    /// The rail's product identity (Apple `productId`); `None` for comp.
+    pub plan: Option<String>,
+    /// Apple's environment for this row; `None` for comp (migration 0002).
+    pub environment: Option<String>,
+    /// `signedDate` of the newest Apple artifact folded here, in Apple's
+    /// MILLISECONDS — the replay/ordering guard (migration 0002).
+    pub last_event_signed_date: Option<i64>,
+    /// The transaction id this row used to hold before being rebound away.
+    pub superseded_rail_subscription_id: Option<String>,
+    /// Row creation, unix seconds.
+    pub created_at: i64,
+    /// Last write, unix seconds.
+    pub updated_at: i64,
+}
+
+/// What a redemption accepts BEYOND status and period.
+///
+/// Deliberately a struct rather than a bare environment argument: the
+/// [`SubscriptionRepo`] seam stays rail-agnostic in SHAPE — a future rail adds
+/// a field here rather than a second parameter — and the mint still never
+/// learns which rail paid (the signer surface takes no rail input).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RedemptionPolicy {
+    /// The Apple environment this deployment admits, or `None` when the App
+    /// Store rail is not configured. Applied to `app_store` rows ONLY.
+    pub app_store_environment: Option<Environment>,
+}
+
+impl RedemptionPolicy {
+    /// Whether this deployment may redeem `row` at all — deployment scope, not
+    /// time.
+    ///
+    /// Comp rows are exempt by construction: they carry no environment
+    /// (migration 0002 leaves the column NULL for them) and are the operator's
+    /// own record, not Apple's.
+    fn admits(&self, row: &Subscription) -> bool {
+        match row.rail {
+            Rail::Comp => true,
+            // H6's "ENFORCE ... not merely record it", carried from admission to
+            // redemption: strict equality on the PARSED value, never a string
+            // compare, so a future Apple environment fails closed rather than
+            // matching by accident. All three degenerate cases — no configured
+            // rail, a row with no recorded environment, a row recording a value
+            // this binary cannot parse — refuse.
+            Rail::AppStore => match (self.app_store_environment, row.environment.as_deref()) {
+                (Some(admitted), Some(recorded)) => Environment::parse(recorded) == Some(admitted),
+                _ => false,
+            },
+        }
+    }
+}
+
+impl Subscription {
+    /// The TEMPORAL half of the gate: active status AND (`current_period_end`
+    /// absent OR strictly in the future — the exclusive bound, matching the
+    /// voucher payload's grain).
+    ///
+    /// NOT the whole redemption predicate — see [`Subscription::redeemable_at`].
+    /// A row can be perfectly live and still not redeemable HERE: a sandbox row
+    /// in a production deployment is exactly that.
+    pub fn active_at(&self, now_unix: i64) -> bool {
+        self.status == SubscriptionStatus::Active
+            && self.current_period_end.is_none_or(|end| now_unix < end)
+    }
+
+    /// The ONE definition of "this row entitles at `now`, in THIS deployment" —
+    /// what `/v1/voucher` asks. [`Subscription::active_at`] AND the deployment
+    /// scope.
+    pub fn redeemable_at(&self, now_unix: i64, policy: RedemptionPolicy) -> bool {
+        self.active_at(now_unix) && policy.admits(self)
+    }
+}
+
+/// What the store knows about a root at `now` — the `/v1/voucher` decision
+/// input. The two refusal arms are deliberately distinct (PRD 10.3): the
+/// caller holds the full root key (the hash preimage — the 0046 §11 Q3 auth
+/// bar), so lapsed-vs-never is not an oracle worth collapsing.
+#[derive(Debug)]
+pub enum RootStatus {
+    /// No row exists for this root — never subscribed (the 404 arm).
+    Unknown,
+    /// Rows exist but none entitles at `now` (the 403 arm).
+    Inactive,
+    /// At least one row entitles at `now`; carries one such row.
+    ///
+    /// Boxed: `Subscription` grew past clippy's large-variant threshold with
+    /// migration 0002's columns, and the two refusal arms carry no data. One
+    /// allocation per voucher request, on a path that then does an ECDSA sign.
+    Active(Box<Subscription>),
+}
+
+/// How many times one Apple transaction may be rebound to a different mesh
+/// root within a billing period before the service refuses (H5(a)'s "≈3").
+///
+/// Rebinding is legitimate — a re-rooted fleet after the ADR-0014 phone
+/// migration, a replaced device — so it cannot be forbidden. But it is also
+/// precisely how a single $0 introductory trial would be farmed across N
+/// meshes, so it is bounded. The counter resets on a period advance, which is
+/// what makes the bound "per period" without a separate window column.
+pub const MAX_REBINDS_PER_PERIOD: i64 = 3;
+
+/// What [`SqliteSubscriptionRepo::bind_app_store_transaction`] did. Returned
+/// rather than inferred so the caller can log the rebind case distinctly —
+/// it is the one worth noticing in operations.
+///
+/// Every variant carries the period the ROW holds when the call returns, which
+/// is not always the one the submitted artifact carried: `Unchanged` keeps the
+/// prior period by definition, and `Updated`/`Rebound` keep it whenever the
+/// artifact does not advance it. The caller has no other way to learn that —
+/// it holds only what it submitted — so echoing the submission would name an
+/// expiry the store does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindOutcome {
+    /// First bind of this transaction.
+    Created {
+        /// The new row.
+        id: i64,
+        /// The period the row now holds.
+        current_period_end: Option<i64>,
+    },
+    /// Same mesh, newer artifact. The period advances only if the artifact
+    /// carries a later one (byzantion/10.4a) — a newer non-advancing event
+    /// still lands here, having refreshed plan/environment and the event
+    /// stamp while leaving the period and the rebind counter alone.
+    Updated {
+        /// The row updated.
+        id: i64,
+        /// The period the row now holds — the PRIOR one unless this artifact
+        /// advanced it.
+        current_period_end: Option<i64>,
+    },
+    /// Same mesh, artifact not newer than what the row already folded — a
+    /// replay or an out-of-order delivery. Deliberately a success: the caller
+    /// asked for a state that already holds.
+    Unchanged {
+        /// The untouched row.
+        id: i64,
+        /// The period the untouched row holds.
+        current_period_end: Option<i64>,
+    },
+    /// The transaction moved to a DIFFERENT mesh root.
+    Rebound {
+        /// The new active row.
+        id: i64,
+        /// The row deactivated in the same transaction.
+        previous_id: i64,
+        /// The new cumulative count for this period.
+        rebind_count: i64,
+        /// The period the new row holds — `max(prior, presented)`, so a rebind
+        /// on a shorter artifact keeps the longer period it moved.
+        current_period_end: Option<i64>,
+    },
+}
+
+/// The result of [`SqliteSubscriptionRepo::apply_notification`]: what the fold
+/// decided, and which row (if any) it concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedFold {
+    /// The decision — see [`crate::appstore::fold::RowMutation`].
+    pub mutation: RowMutation,
+    /// The row the event concerned; `None` when no row holds the transaction.
+    pub row_id: Option<i64>,
+}
+
+/// Why a bind was refused. Distinct from [`StoreError`] because the rate arm
+/// is a POLICY refusal the caller surfaces to the client, not a fault.
+#[derive(Debug, thiserror::Error)]
+pub enum BindError {
+    /// This transaction has already been rebound the maximum number of times
+    /// in the current period ([`MAX_REBINDS_PER_PERIOD`]).
+    #[error("transaction rebound too many times this period ({rebind_count})")]
+    RebindRateExceeded {
+        /// The count already recorded (the attempt would have exceeded it).
+        rebind_count: i64,
+    },
+    /// The presented artifact is not strictly newer than the one the row has
+    /// already folded, AND it names a DIFFERENT mesh root.
+    ///
+    /// A stale artifact may RECONFIRM a binding — that is the same-root
+    /// `Unchanged` arm, deliberately a success — but it may never MOVE one. An
+    /// archived pre-refund JWS carries no `revocationDate`, so nothing upstream
+    /// of the store refuses it; this is where it stops.
+    #[error(
+        "artifact is not newer than the binding it would move \
+         (presented {signed_date_ms}, row {row_signed_date_ms})"
+    )]
+    RebindStaleArtifact {
+        /// The presented artifact's stamp.
+        signed_date_ms: i64,
+        /// The stamp the row has already folded.
+        row_signed_date_ms: i64,
+    },
+    /// The row holding this transaction is INACTIVE — lapsed, refunded, or
+    /// already rebound away — and the presented artifact carries no later
+    /// period, so there is no live subscription to move.
+    ///
+    /// Deliberately not a blanket "never rebind out of inactive": a genuine
+    /// resubscribe keeps the same `originalTransactionId` and DOES carry a
+    /// later period, and a re-rooted mesh must still be able to claim it.
+    /// Carrying a later period is the line between the two.
+    #[error("cannot rebind an inactive subscription without a later period (row {row_id})")]
+    RebindSubscriptionInactive {
+        /// The inactive row the rebind would have moved out of.
+        row_id: i64,
+    },
+    /// This transaction has never been bound, and the caller has not confirmed
+    /// with the rail that it is still live.
+    ///
+    /// **Not a client-facing refusal.** It is the store telling its caller
+    /// "this is a first bind — go ask the rail and call again", which is why
+    /// [`FirstBindLiveness`] exists as a parameter rather than the caller
+    /// deciding for itself whether a row is there. The existence predicate
+    /// lives here, in the transaction that acts on it; a second copy in the
+    /// handler is the drift [`period_advances`] warns about.
+    #[error("a first bind needs the rail's confirmation that the subscription is live")]
+    FirstBindNeedsRailConfirmation,
+    /// An underlying store fault.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Whether the RAIL has confirmed, at this moment, that the subscription is
+/// live — the precondition for CREATING a binding.
+///
+/// The arms that find a row do not consult it and do not need it: they have the
+/// row's own event history, which is what the phase-10 audit's P3 guards
+/// compare against. A first bind has no such history, so every one of those
+/// guards is structurally inapplicable, and the artifact itself cannot help —
+/// a purchase refunded after signing carries no `revocationDate`, and the
+/// `REFUND` notification that would have said so was dropped by the fold's
+/// Rule 1 with a 200 that Apple never retries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstBindLiveness {
+    /// The rail was asked and answered "live".
+    Confirmed,
+    /// The rail was not asked. A create is refused; every other arm is
+    /// unaffected.
+    NotConsulted,
+}
+
+/// Does `presented` advance past `prior`?
+///
+/// The ONE definition, shared by the same-root arm (where it decides whether
+/// the period and the rebind budget move at all) and the rebind arm (where it
+/// decides which of the two periods the new row carries). Two copies of this
+/// rule would drift, and the drift would be a revenue drift.
+///
+/// `None` prior means "never expires": a dated artifact advances past it (the
+/// byzantion/10.4a convention, preserved verbatim). Unreachable on the
+/// app_store rail — `/v1/subscribe` refuses `missing_expires_date` — but stated
+/// rather than assumed. [`crate::appstore::fold::fold`] applies the same rule
+/// and must agree with it.
+fn period_advances(presented: Option<i64>, prior: Option<i64>) -> bool {
+    match (presented, prior) {
+        (Some(new), Some(prior)) => new > prior,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// Store faults. `UnknownDiscriminant` means a row written by a NEWER schema
+/// vocabulary reached this binary — refuse the row loudly, never coerce.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// Query/connection failure.
+    #[error("subscription store: {0}")]
+    Db(#[from] sqlx::Error),
+    /// Migration failure at open.
+    #[error("subscription store migration: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+    /// A row carries a discriminant this binary does not know.
+    #[error("subscription row {id} carries an unknown {column} discriminant")]
+    UnknownDiscriminant {
+        /// The offending row.
+        id: i64,
+        /// Which column refused.
+        column: &'static str,
+    },
+}
+
+/// Open (creating if missing) + migrate the store at `path`. The only door to
+/// a pool — every caller (serve, the comp CLI, tests) gets the same WAL +
+/// migration treatment.
+///
+/// `busy_timeout` is deliberately left at sqlx's 5 s default: the two
+/// read-decide-write paths begin IMMEDIATE, so contention parks at BEGIN where
+/// the busy handler CAN help, and each holds the write lock for three small
+/// statements against a local file. Readers never contend at all — WAL readers
+/// do not block writers, and `/v1/voucher` reads outside any transaction.
+pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
+    let opts = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let pool = SqlitePoolOptions::new().connect_with(opts).await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
+}
+
+/// The rail-agnostic seam the service core consumes. Object-safe (the router
+/// state could hold it as a trait object beside [`crate::signer::VoucherSigner`];
+/// today the state holds the concrete SQLite impl and calls through the trait).
+#[async_trait::async_trait]
+pub trait SubscriptionRepo: Send + Sync {
+    /// Classify a root at `now` under this deployment's `policy` — see
+    /// [`RootStatus`] and [`RedemptionPolicy`].
+    ///
+    /// `policy` is the one dent in this seam's rail-agnosticism, and it is
+    /// deliberate: the alternative is the route re-implementing half the
+    /// predicate, which is exactly the fragmentation `active_at` was written to
+    /// prevent. The mint still learns nothing about which rail paid.
+    async fn root_status(
+        &self,
+        root_pub_hash: &str,
+        now_unix: i64,
+        policy: RedemptionPolicy,
+    ) -> Result<RootStatus, StoreError>;
+}
+
+/// The SQLite implementation (the only one; a second arrives with 10.4's
+/// hermetic rail tests if a fake proves worth it).
+#[derive(Clone)]
+pub struct SqliteSubscriptionRepo {
+    pool: SqlitePool,
+}
+
+impl SqliteSubscriptionRepo {
+    /// Wrap an [`open`]ed pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// The underlying pool — for tests seeding rows the 10.3 surface has no
+    /// writer for (app_store rows arrive with the 10.4 rail).
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Every row for a root, oldest first.
+    pub async fn rows_for_root(
+        &self,
+        root_pub_hash: &str,
+    ) -> Result<Vec<Subscription>, StoreError> {
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+             WHERE root_pub_hash = ? ORDER BY id"
+        ))
+        .bind(root_pub_hash)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_to_subscription).collect()
+    }
+
+    /// Every row in the store, for operator eyes (`comp list`).
+    pub async fn list_all(&self) -> Result<Vec<Subscription>, StoreError> {
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions ORDER BY root_pub_hash, id"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_to_subscription).collect()
+    }
+
+    /// Insert an active comp row (`until` = exclusive end, `None` = never).
+    /// Semantics (duplicate refusal, hash validation) live in [`crate::comp`];
+    /// this is the bare write.
+    pub async fn insert_comp(
+        &self,
+        root_pub_hash: &str,
+        until_unix: Option<i64>,
+        now_unix: i64,
+    ) -> Result<i64, StoreError> {
+        let result = sqlx::query(
+            "INSERT INTO subscriptions \
+             (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+              created_at, updated_at) \
+             VALUES (?, 'comp', NULL, 'active', ?, ?, ?)",
+        )
+        .bind(root_pub_hash)
+        .bind(until_unix)
+        .bind(now_unix)
+        .bind(now_unix)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.last_insert_rowid())
+    }
+
+    /// Bind an Apple transaction to a mesh root — the H5(a) rules, in ONE
+    /// transaction.
+    ///
+    /// Three cases, and the third is the one that matters:
+    ///
+    /// 1. **No row for this transaction** ⇒ insert an active row, but ONLY on
+    ///    `liveness == `[`FirstBindLiveness::Confirmed`]; otherwise
+    ///    [`BindError::FirstBindNeedsRailConfirmation`], which asks the caller
+    ///    to consult the rail and call again. See that type for why the
+    ///    artifact cannot answer this on its own.
+    /// 2. **A row exists for the SAME root** ⇒ a renewal or a re-submission of
+    ///    the same purchase; advance the period. Not a rebind, so the counter
+    ///    does not move — and a period ADVANCE, and only an advance, RESETS it,
+    ///    which is what makes "≈3 per period" mean per period without a fourth
+    ///    bookkeeping column. An event that is newer but does not advance the
+    ///    period leaves both the period and the counter where they are
+    ///    (byzantion/10.4a): otherwise every renewal-status flip refills the
+    ///    rebind budget, and a shorter period walks the expiry backwards.
+    /// 3. **A row exists for a DIFFERENT root** ⇒ a REBIND. One Apple
+    ///    transaction must entitle at most one mesh, so the prior row is
+    ///    deactivated in the same transaction, its `rail_subscription_id` moved
+    ///    to `superseded_rail_subscription_id` (freeing the UNIQUE constraint,
+    ///    which is NULL-distinct), and a fresh active row inserted carrying an
+    ///    incremented `rebind_count`.
+    ///
+    /// Rebinding is legitimate — a re-rooted fleet, a phone replacement — but
+    /// it is also exactly how one $0 trial would be farmed across N meshes, so
+    /// it is capped at [`MAX_REBINDS_PER_PERIOD`].
+    ///
+    /// `signed_date_ms` is Apple's own millisecond stamp and acts as the
+    /// ordering guard: an artifact not strictly newer than the row's last one
+    /// is accepted as a no-op rather than allowed to move the period backwards
+    /// (Apple retries out of order, and an old JWS can be re-presented with a
+    /// fresh proof-of-possession).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn bind_app_store_transaction(
+        &self,
+        root_pub_hash: &str,
+        rail_subscription_id: &str,
+        plan: &str,
+        environment: &str,
+        current_period_end: Option<i64>,
+        signed_date_ms: i64,
+        now_unix: i64,
+        liveness: FirstBindLiveness,
+    ) -> Result<BindOutcome, BindError> {
+        // IMMEDIATE, not sqlx's default DEFERRED. A deferred transaction takes
+        // its read snapshot at the SELECT below and only reaches for the write
+        // lock at the UPDATE/INSERT — and if any other connection committed in
+        // between, SQLite answers SQLITE_BUSY_SNAPSHOT (extended code 517) and
+        // REFUSES to wait, because waiting cannot resolve an already-stale
+        // snapshot. `busy_timeout` is powerless there, and the snapshot is
+        // database-wide, so a write to a DIFFERENT row is enough. IMMEDIATE
+        // takes the write lock at BEGIN, so the snapshot this read-decide-write
+        // decides on is the one it writes against, and contention degrades to a
+        // busy_timeout wait instead of a hard 500 on `/v1/subscribe`.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(StoreError::from)?;
+
+        let existing = sqlx::query(
+            "SELECT id, root_pub_hash, status, rebind_count, last_event_signed_date, \
+             current_period_end \
+             FROM subscriptions WHERE rail = 'app_store' AND rail_subscription_id = ?",
+        )
+        .bind(rail_subscription_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(StoreError::from)?;
+
+        let outcome = match existing {
+            None => {
+                // The first-bind guard, and it lives HERE for the reason the
+                // finding exists: every other guard in this function is in the
+                // `Some(row)` arm, comparing against a row, so a create had
+                // none at all. The caller cannot be trusted to have checked —
+                // it does not know it is a create until this SELECT says so.
+                if liveness != FirstBindLiveness::Confirmed {
+                    return Err(BindError::FirstBindNeedsRailConfirmation);
+                }
+                let id = sqlx::query(
+                    "INSERT INTO subscriptions \
+                     (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+                      plan, environment, last_event_signed_date, rebind_count, \
+                      created_at, updated_at) \
+                     VALUES (?, 'app_store', ?, 'active', ?, ?, ?, ?, 0, ?, ?)",
+                )
+                .bind(root_pub_hash)
+                .bind(rail_subscription_id)
+                .bind(current_period_end)
+                .bind(plan)
+                .bind(environment)
+                .bind(signed_date_ms)
+                .bind(now_unix)
+                .bind(now_unix)
+                .execute(&mut *tx)
+                .await
+                .map_err(StoreError::from)?
+                .last_insert_rowid();
+                BindOutcome::Created {
+                    id,
+                    current_period_end,
+                }
+            }
+            Some(row) => {
+                let prior_id: i64 = row.try_get("id").map_err(StoreError::from)?;
+                let prior_root: String = row.try_get("root_pub_hash").map_err(StoreError::from)?;
+                let prior_status_str: String = row.try_get("status").map_err(StoreError::from)?;
+                let prior_status = SubscriptionStatus::parse(&prior_status_str).ok_or(
+                    StoreError::UnknownDiscriminant {
+                        id: prior_id,
+                        column: "status",
+                    },
+                )?;
+                let prior_rebinds: i64 = row.try_get("rebind_count").map_err(StoreError::from)?;
+                let prior_signed: Option<i64> = row
+                    .try_get("last_event_signed_date")
+                    .map_err(StoreError::from)?;
+                let prior_period: Option<i64> = row
+                    .try_get("current_period_end")
+                    .map_err(StoreError::from)?;
+
+                // Both guards are properties of the ARTIFACT, not of which root
+                // presented it, so they are computed ONCE above the
+                // root-identity branch. The staleness guard used to live inside
+                // the same-root arm alone, and the rebind arm read neither it
+                // nor `status` — which is what let an archived pre-refund JWS
+                // walk one paid subscription across unboundedly many meshes.
+                let stale = prior_signed.is_some_and(|prior| signed_date_ms <= prior);
+                // The ONE period rule, both arms: a bind may raise the period,
+                // never lower it. On the rebind arm this also closes the
+                // exploit's second half — a rebind that wrote the stale
+                // artifact's EARLIER period made the next same-root bind look
+                // like an advance, and an advance resets `rebind_count`.
+                let advances = period_advances(current_period_end, prior_period);
+                let period = if advances {
+                    current_period_end
+                } else {
+                    prior_period
+                };
+
+                if prior_root == root_pub_hash {
+                    // Same mesh: a renewal or a replayed purchase. Stale
+                    // artifacts are a no-op, never a backwards period move.
+                    if stale {
+                        BindOutcome::Unchanged {
+                            id: prior_id,
+                            current_period_end: prior_period,
+                        }
+                    } else {
+                        // byzantion/10.4a: `signed_date_ms` orders EVENTS, but
+                        // only a period ADVANCE may move the period or reset
+                        // the rebind budget. A newer artifact that does not
+                        // advance the period — a renewal-status flip, a
+                        // downgrade, a re-presented purchase — otherwise
+                        // bought three more rebinds and could walk
+                        // `current_period_end` backwards, which is the whole
+                        // thing MAX_REBINDS_PER_PERIOD exists to bound.
+                        let rebind_count = if advances { 0 } else { prior_rebinds };
+                        sqlx::query(
+                            "UPDATE subscriptions SET status = 'active', \
+                             current_period_end = ?, plan = ?, environment = ?, \
+                             last_event_signed_date = ?, rebind_count = ?, updated_at = ? \
+                             WHERE id = ?",
+                        )
+                        .bind(period)
+                        .bind(plan)
+                        .bind(environment)
+                        .bind(signed_date_ms)
+                        .bind(rebind_count)
+                        .bind(now_unix)
+                        .bind(prior_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(StoreError::from)?;
+                        BindOutcome::Updated {
+                            id: prior_id,
+                            current_period_end: period,
+                        }
+                    }
+                } else {
+                    // --- REBIND: this transaction is moving to a DIFFERENT
+                    // mesh. Three refusals, most specific first; every one of
+                    // them writes NOTHING, because the transaction rolls back
+                    // on drop.
+
+                    // (1) A stale artifact may reconfirm a binding but never
+                    //     move one. The refunded-artifact replay dies here:
+                    //     REFUND leaves `rail_subscription_id` in place (see
+                    //     `apply_notification`) and stamps the row with the
+                    //     refund's own, later signedDate, so an archived
+                    //     pre-refund JWS is stale by construction.
+                    if stale {
+                        return Err(BindError::RebindStaleArtifact {
+                            signed_date_ms,
+                            row_signed_date_ms: prior_signed.unwrap_or(i64::MIN),
+                        });
+                    }
+                    // (2) A dead subscription has nothing to move. See the
+                    //     variant's docs for why this is "inactive AND not
+                    //     advancing" rather than a blanket refusal.
+                    if prior_status == SubscriptionStatus::Inactive && !advances {
+                        return Err(BindError::RebindSubscriptionInactive { row_id: prior_id });
+                    }
+                    // (3) The H5(a) rate bound. LAST, so a replay is diagnosed
+                    //     as a replay however much budget happens to be left —
+                    //     the count in this refusal is a number the client acts
+                    //     on, and it must mean what it says.
+                    let rebind_count = prior_rebinds + 1;
+                    if rebind_count > MAX_REBINDS_PER_PERIOD {
+                        return Err(BindError::RebindRateExceeded {
+                            rebind_count: prior_rebinds,
+                        });
+                    }
+                    // Free the UNIQUE(rail, rail_subscription_id) slot by moving
+                    // the id aside — NULL is distinct in SQL, so any number of
+                    // superseded rows may coexist.
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'inactive', \
+                         rail_subscription_id = NULL, \
+                         superseded_rail_subscription_id = ?, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(rail_subscription_id)
+                    .bind(now_unix)
+                    .bind(prior_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(StoreError::from)?;
+
+                    // `period` is max(prior, presented), never the presented
+                    // value alone. `rebind_count` is NOT reset even on an
+                    // advancing rebind: resetting would let one artifact both
+                    // spend and refund a rebind in a single call. The budget
+                    // still refills per period — via `apply_notification`'s
+                    // Renew arm, which fires only on a genuine advance.
+                    let id = sqlx::query(
+                        "INSERT INTO subscriptions \
+                         (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+                          plan, environment, last_event_signed_date, rebind_count, rebound_at, \
+                          created_at, updated_at) \
+                         VALUES (?, 'app_store', ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(root_pub_hash)
+                    .bind(rail_subscription_id)
+                    .bind(period)
+                    .bind(plan)
+                    .bind(environment)
+                    .bind(signed_date_ms)
+                    .bind(rebind_count)
+                    .bind(now_unix)
+                    .bind(now_unix)
+                    .bind(now_unix)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(StoreError::from)?
+                    .last_insert_rowid();
+
+                    BindOutcome::Rebound {
+                        id,
+                        previous_id: prior_id,
+                        rebind_count,
+                        current_period_end: period,
+                    }
+                }
+            }
+        };
+
+        tx.commit().await.map_err(StoreError::from)?;
+        Ok(outcome)
+    }
+
+    /// Apply a verified Server Notification to the row it concerns
+    /// (byzantion/10.4) — the decision itself is the pure
+    /// [`crate::appstore::fold::fold`], this is the atomic read-decide-write
+    /// around it.
+    ///
+    /// Reading the row INSIDE the transaction is what makes the fold's
+    /// staleness guard hold: a row re-read after another delivery advanced it
+    /// carries the newer `last_event_signed_date`, so the loser folds to
+    /// `stale_event` instead of overwriting the winner.
+    ///
+    /// The lookup is scoped `rail = 'app_store'` — the rail can only ever reach
+    /// rows it created, and never a comp grant.
+    pub async fn apply_notification(
+        &self,
+        event: &NotificationEvent<'_>,
+        now_unix: i64,
+    ) -> Result<AppliedFold, StoreError> {
+        // IMMEDIATE, for the reason spelled out on
+        // [`Self::bind_app_store_transaction`] — and this is the path most
+        // likely to interleave with it, since an Apple delivery can land
+        // while a seat is binding the same subscription.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let existing = match event.original_transaction_id() {
+            Some(id) => sqlx::query(&format!(
+                "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+                 WHERE rail = 'app_store' AND rail_subscription_id = ?"
+            ))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .as_ref()
+            .map(row_to_subscription)
+            .transpose()?,
+            None => None,
+        };
+
+        let mutation = fold(event, existing.as_ref());
+        let row_id = existing.as_ref().map(|row| row.id);
+        // Every writing arm stamps the artifact that caused it, which is what
+        // makes the replay guard cover deactivations as well as renewals. Safe
+        // for `Deactivate` and `Touch` because the fold emits those two ONLY for
+        // a strictly-newer artifact, so this stamp already IS the max. `Renew`
+        // is the exception and carries its own — it may legitimately arrive
+        // late, and writing an older stamp there would rewind the guard.
+        let stamp = event.transaction.map(|t| t.signed_date);
+
+        if let (Some(id), Some(stamp)) = (row_id, stamp) {
+            match &mutation {
+                RowMutation::Renew {
+                    current_period_end,
+                    plan,
+                    last_event_signed_date,
+                } => {
+                    // `rebind_count = 0` is correct HERE because `fold` emits
+                    // Renew only on a period ADVANCE — the same condition
+                    // `bind_app_store_transaction` requires before resetting.
+                    // Do not re-derive the advance test in this SQL: two copies
+                    // would drift, and the drift is money. The stamp is the
+                    // fold's `max(stored, incoming)`, not the ambient one, so a
+                    // late-but-advancing renewal cannot rewind the guard.
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'active', current_period_end = ?, \
+                         plan = ?, last_event_signed_date = ?, rebind_count = 0, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(current_period_end)
+                    .bind(plan)
+                    .bind(last_event_signed_date)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::Deactivate => {
+                    // `rail_subscription_id` is deliberately left in place: only
+                    // a REBIND moves it aside, and a lapsed row must keep
+                    // answering `subscription_inactive` rather than reverting to
+                    // `unknown_root`.
+                    sqlx::query(
+                        "UPDATE subscriptions SET status = 'inactive', \
+                         last_event_signed_date = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(stamp)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::Touch => {
+                    sqlx::query(
+                        "UPDATE subscriptions SET last_event_signed_date = ?, updated_at = ? \
+                         WHERE id = ?",
+                    )
+                    .bind(stamp)
+                    .bind(now_unix)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                RowMutation::None { .. } => {}
+            }
+        }
+
+        tx.commit().await?;
+        Ok(AppliedFold { mutation, row_id })
+    }
+
+    /// Hard-delete a root's comp rows (comp rows carry no billing history —
+    /// the operator is the record; app_store rows are never touched here).
+    /// Returns the number removed.
+    pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<u64, StoreError> {
+        let result =
+            sqlx::query("DELETE FROM subscriptions WHERE rail = 'comp' AND root_pub_hash = ?")
+                .bind(root_pub_hash)
+                .execute(&self.pool)
+                .await?;
+        Ok(result.rows_affected())
+    }
+}
+
+#[async_trait::async_trait]
+impl SubscriptionRepo for SqliteSubscriptionRepo {
+    async fn root_status(
+        &self,
+        root_pub_hash: &str,
+        now_unix: i64,
+        policy: RedemptionPolicy,
+    ) -> Result<RootStatus, StoreError> {
+        let rows = self.rows_for_root(root_pub_hash).await?;
+        if rows.is_empty() {
+            return Ok(RootStatus::Unknown);
+        }
+        // A live row this deployment may not redeem is the case worth a line:
+        // it is the sandbox->production flip on an un-wiped volume, and an
+        // operator staring at an active row that mints nothing has no other way
+        // to see why. Bounded by the rate limiter on the one route that calls
+        // this.
+        for row in &rows {
+            if row.active_at(now_unix) && !policy.admits(row) {
+                tracing::warn!(
+                    row = row.id,
+                    recorded = row.environment.as_deref().unwrap_or("<none>"),
+                    admitted = policy
+                        .app_store_environment
+                        .map_or("<rail unconfigured>", Environment::as_str),
+                    "an active row is out of this deployment's redemption scope"
+                );
+            }
+        }
+        match rows
+            .into_iter()
+            .find(|row| row.redeemable_at(now_unix, policy))
+        {
+            Some(row) => Ok(RootStatus::Active(Box::new(row))),
+            None => Ok(RootStatus::Inactive),
+        }
+    }
+}
+
+fn row_to_subscription(row: &SqliteRow) -> Result<Subscription, StoreError> {
+    let id: i64 = row.try_get("id")?;
+    let rail_str: String = row.try_get("rail")?;
+    let rail =
+        Rail::parse(&rail_str).ok_or(StoreError::UnknownDiscriminant { id, column: "rail" })?;
+    let status_str: String = row.try_get("status")?;
+    let status = SubscriptionStatus::parse(&status_str).ok_or(StoreError::UnknownDiscriminant {
+        id,
+        column: "status",
+    })?;
+    Ok(Subscription {
+        id,
+        root_pub_hash: row.try_get("root_pub_hash")?,
+        rail,
+        rail_subscription_id: row.try_get("rail_subscription_id")?,
+        status,
+        current_period_end: row.try_get("current_period_end")?,
+        rebind_count: row.try_get("rebind_count")?,
+        rebound_at: row.try_get("rebound_at")?,
+        plan: row.try_get("plan")?,
+        environment: row.try_get("environment")?,
+        last_event_signed_date: row.try_get("last_event_signed_date")?,
+        superseded_rail_subscription_id: row.try_get("superseded_rail_subscription_id")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn temp_repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let pool = open(&dir.path().join("test.db")).await.expect("open store");
+        (dir, SqliteSubscriptionRepo::new(pool))
+    }
+
+    #[tokio::test]
+    async fn fresh_root_is_unknown() {
+        let (_dir, repo) = temp_repo().await;
+        let status = repo
+            .root_status(&"0".repeat(64), 1_000, RedemptionPolicy::default())
+            .await
+            .expect("status");
+        assert!(matches!(status, RootStatus::Unknown));
+    }
+
+    #[tokio::test]
+    async fn comp_row_activates_and_dates_are_exclusive() {
+        let (_dir, repo) = temp_repo().await;
+        let hash = "a".repeat(64);
+        repo.insert_comp(&hash, Some(2_000), 1_000)
+            .await
+            .expect("insert");
+
+        // Strictly before the end: active.
+        assert!(matches!(
+            repo.root_status(&hash, 1_999, RedemptionPolicy::default())
+                .await
+                .expect("status"),
+            RootStatus::Active(_)
+        ));
+        // AT the end (exclusive bound): inactive, and distinguishable from unknown.
+        assert!(matches!(
+            repo.root_status(&hash, 2_000, RedemptionPolicy::default())
+                .await
+                .expect("status"),
+            RootStatus::Inactive
+        ));
+        // Open-ended comp never lapses.
+        let hash2 = "b".repeat(64);
+        repo.insert_comp(&hash2, None, 1_000).await.expect("insert");
+        assert!(matches!(
+            repo.root_status(&hash2, i64::MAX - 1, RedemptionPolicy::default())
+                .await
+                .expect("status"),
+            RootStatus::Active(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn h5a_unique_rail_subscription_id() {
+        let (_dir, repo) = temp_repo().await;
+        let insert_app_store = |sub_id: &'static str| {
+            let pool = repo.pool().clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO subscriptions \
+                     (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+                      created_at, updated_at) \
+                     VALUES (?, 'app_store', ?, 'active', NULL, 1, 1)",
+                )
+                .bind("c".repeat(64))
+                .bind(sub_id)
+                .execute(&pool)
+                .await
+            }
+        };
+        insert_app_store("txn-1").await.expect("first bind");
+        // H5(a): one Apple transaction binds at most one row.
+        insert_app_store("txn-1")
+            .await
+            .expect_err("duplicate rail id must refuse");
+        // Comp rows (NULL rail id) coexist freely — NULL-distinct semantics.
+        let hash = "d".repeat(64);
+        repo.insert_comp(&hash, None, 1).await.expect("comp one");
+        repo.delete_comp_rows(&hash).await.expect("clear");
+        repo.insert_comp(&hash, None, 1).await.expect("comp again");
+        repo.insert_comp(&"e".repeat(64), None, 1)
+            .await
+            .expect("another comp");
+    }
+
+    #[tokio::test]
+    async fn rebind_bookkeeping_defaults_from_birth() {
+        let (_dir, repo) = temp_repo().await;
+        let hash = "f".repeat(64);
+        repo.insert_comp(&hash, None, 42).await.expect("insert");
+        let rows = repo.rows_for_root(&hash).await.expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rebind_count, 0);
+        assert_eq!(rows[0].rebound_at, None);
+        assert_eq!(rows[0].created_at, 42);
+        assert_eq!(rows[0].rail, Rail::Comp);
+        assert_eq!(rows[0].rail_subscription_id, None);
+    }
+
+    #[tokio::test]
+    async fn unknown_discriminant_refuses_loudly() {
+        let (_dir, repo) = temp_repo().await;
+        // A future-vocabulary row (bypassing the CHECK via a direct PRAGMA-free
+        // path is impossible — so simulate by widening: drop into raw SQL with
+        // the CHECK satisfied but parse refusing is unreachable today. Assert
+        // the CHECK itself instead: an out-of-vocabulary rail refuses at write.
+        let result = sqlx::query(
+            "INSERT INTO subscriptions \
+             (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+              created_at, updated_at) \
+             VALUES (?, 'stripe', NULL, 'active', NULL, 1, 1)",
+        )
+        .bind("9".repeat(64))
+        .execute(repo.pool())
+        .await;
+        result.expect_err("out-of-vocabulary rail must refuse at the CHECK");
+    }
+
+    /// Seed a bare app_store row directly — the two transaction-isolation tests
+    /// below care only that two DISTINCT rows exist to write to.
+    async fn seed_app_store_row(repo: &SqliteSubscriptionRepo, txn: &str, root: char) {
+        sqlx::query(
+            "INSERT INTO subscriptions \
+             (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
+              created_at, updated_at) \
+             VALUES (?, 'app_store', ?, 'active', NULL, 1, 1)",
+        )
+        .bind(root.to_string().repeat(64))
+        .bind(txn)
+        .execute(repo.pool())
+        .await
+        .expect("seed");
+    }
+
+    /// Why the store begins IMMEDIATE (byzantion/10.4b). Deterministic
+    /// interleave: A reads under a DEFERRED snapshot, B commits a write to a
+    /// DIFFERENT row, and A's own write then dies with `SQLITE_BUSY_SNAPSHOT` —
+    /// extended code 517, immediately rather than after a wait, because
+    /// `busy_timeout` cannot rescue a snapshot another connection has already
+    /// invalidated.
+    ///
+    /// This drives raw `pool.begin()` on purpose: it pins the HAZARD, not the
+    /// store. Without it, someone "simplifying" `begin_with` back to `begin`
+    /// would find the whole suite still green — the failure needs an
+    /// interleaving no ordinary test creates.
+    #[tokio::test]
+    async fn a_deferred_read_decide_write_loses_its_snapshot() {
+        let (_dir, repo) = temp_repo().await;
+        seed_app_store_row(&repo, "txn-a", 'a').await;
+        seed_app_store_row(&repo, "txn-b", 'b').await;
+
+        // A: BEGIN DEFERRED, then read — the read snapshot starts here.
+        let mut a = repo.pool().begin().await.expect("begin a");
+        let row = sqlx::query("SELECT id FROM subscriptions WHERE rail_subscription_id = 'txn-a'")
+            .fetch_one(&mut *a)
+            .await
+            .expect("a reads under its snapshot");
+        let a_id: i64 = row.try_get("id").expect("id");
+
+        // B: a whole competing write transaction on another pooled connection,
+        // committed before A ever reaches for the write lock.
+        let mut b = repo.pool().begin().await.expect("begin b");
+        sqlx::query(
+            "UPDATE subscriptions SET rebind_count = 1 WHERE rail_subscription_id = 'txn-b'",
+        )
+        .execute(&mut *b)
+        .await
+        .expect("b writes");
+        b.commit().await.expect("b commits");
+
+        // A's write now upgrades a stale snapshot. Note the row is a DIFFERENT
+        // one from B's: the invalidation is database-wide, not row-level, which
+        // is why row-disjoint callers are no defence.
+        let err = sqlx::query("UPDATE subscriptions SET rebind_count = 1 WHERE id = ?")
+            .bind(a_id)
+            .execute(&mut *a)
+            .await
+            .expect_err("a deferred upgrade after a foreign commit must fail");
+        let sqlx::Error::Database(db) = err else {
+            panic!("expected a database error, got {err:?}");
+        };
+        assert_eq!(
+            db.code().as_deref(),
+            Some("517"),
+            "SQLITE_BUSY_SNAPSHOT — the code busy_timeout cannot rescue"
+        );
+    }
+
+    /// The fix, on the same interleave. An IMMEDIATE transaction takes the write
+    /// lock at BEGIN, so nothing can invalidate the snapshot it decides on and
+    /// its own write always lands; the competing writer waits at ITS begin,
+    /// where the busy handler does work, and commits after.
+    ///
+    /// The ASSERTION is deterministic ("A never fails"); the interleaving is
+    /// best-effort, because a test that had to WIN a race would be flaky.
+    /// `yield_now` makes B's begin likely, never required.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_immediate_read_decide_write_keeps_its_snapshot() {
+        let (_dir, repo) = temp_repo().await;
+        seed_app_store_row(&repo, "txn-a", 'a').await;
+        seed_app_store_row(&repo, "txn-b", 'b').await;
+
+        let mut a = repo
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .expect("begin a");
+        let row = sqlx::query("SELECT id FROM subscriptions WHERE rail_subscription_id = 'txn-a'")
+            .fetch_one(&mut *a)
+            .await
+            .expect("a reads under its snapshot");
+        let a_id: i64 = row.try_get("id").expect("id");
+
+        let pool = repo.pool().clone();
+        let b = tokio::spawn(async move {
+            let mut b = pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .expect("b waits for the write lock rather than failing");
+            sqlx::query(
+                "UPDATE subscriptions SET rebind_count = 1 WHERE rail_subscription_id = 'txn-b'",
+            )
+            .execute(&mut *b)
+            .await
+            .expect("b writes");
+            b.commit().await.expect("b commits");
+        });
+        tokio::task::yield_now().await;
+
+        sqlx::query("UPDATE subscriptions SET rebind_count = 1 WHERE id = ?")
+            .bind(a_id)
+            .execute(&mut *a)
+            .await
+            .expect("an IMMEDIATE transaction never loses its snapshot");
+        a.commit().await.expect("a commits");
+        b.await.expect("join");
+
+        // Both landed: B serialized AFTER A rather than displacing it.
+        let rows = repo
+            .rows_for_root(&"a".repeat(64))
+            .await
+            .expect("rows for a");
+        assert_eq!(rows[0].rebind_count, 1, "a's write committed");
+        let rows = repo
+            .rows_for_root(&"b".repeat(64))
+            .await
+            .expect("rows for b");
+        assert_eq!(rows[0].rebind_count, 1, "b's write committed too");
+    }
+
+    /// The first-bind guard, at its own layer.
+    ///
+    /// The finding this closes was that every liveness guard in
+    /// `bind_app_store_transaction` sat in the `Some(row)` arm, so a CREATE had
+    /// none. The refusal therefore belongs to the store, not to whichever
+    /// caller happens to be in front of it today.
+    #[tokio::test]
+    async fn a_first_bind_without_rail_confirmation_is_refused() {
+        let (_dir, repo) = temp_repo().await;
+        let err = repo
+            .bind_app_store_transaction(
+                &"a".repeat(64),
+                "2000000000000001",
+                "relay.monthly",
+                "Sandbox",
+                Some(2_000_000_000),
+                1_000,
+                1_000,
+                FirstBindLiveness::NotConsulted,
+            )
+            .await
+            .expect_err("a create with no rail confirmation must refuse");
+        assert!(matches!(err, BindError::FirstBindNeedsRailConfirmation));
+        assert!(
+            repo.list_all().await.expect("rows").is_empty(),
+            "the refusal writes nothing — the transaction rolls back on drop"
+        );
+
+        // And the SAME call with confirmation creates, so the guard is the one
+        // thing standing between them.
+        repo.bind_app_store_transaction(
+            &"a".repeat(64),
+            "2000000000000001",
+            "relay.monthly",
+            "Sandbox",
+            Some(2_000_000_000),
+            1_000,
+            1_000,
+            FirstBindLiveness::Confirmed,
+        )
+        .await
+        .expect("a confirmed first bind creates");
+        assert_eq!(repo.list_all().await.expect("rows").len(), 1);
+    }
+
+    /// Smoke: concurrent binds on distinct transactions serialize rather than
+    /// erroring.
+    ///
+    /// Deliberately NOT the P29 regression evidence — an earlier test of exactly
+    /// this shape PASSED under the broken code, because racing tasks on distinct
+    /// rows rarely produce the read-then-foreign-commit interleaving. The
+    /// deterministic pair above carries the proof; this guards the real API.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_binds_serialize_rather_than_failing() {
+        let (_dir, repo) = temp_repo().await;
+        let mut tasks = Vec::new();
+        for worker in 0..4u8 {
+            let repo = repo.clone();
+            tasks.push(tokio::spawn(async move {
+                for round in 0..10u8 {
+                    let root = format!("{worker:02x}{round:02x}{}", "0".repeat(60));
+                    repo.bind_app_store_transaction(
+                        &root,
+                        &format!("txn-{worker}-{round}"),
+                        "relay.monthly",
+                        "Sandbox",
+                        Some(2_000_000_000),
+                        1_000,
+                        1_000,
+                        FirstBindLiveness::Confirmed,
+                    )
+                    .await
+                    .expect("a concurrent bind must serialize, never fail");
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.expect("join");
+        }
+    }
+}

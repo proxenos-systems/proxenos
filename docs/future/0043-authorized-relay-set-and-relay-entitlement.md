@@ -4,9 +4,10 @@
 > **Kind:** design-input
 > **Blocking:** §1–§4 + §6 (coordinator-only) + §7 RESOLVED at
 > byzantion/phase-5 (`0.17.0`); §2 selection UX RESOLVED at byzantion/phase-6
-> (`0.18.0`). Remaining triggers: the byzantion/phase-9 (billing) kickoff (§5
-> entitlement); the second agora region (§3 identity); §6 packaging's first
-> external deployment need.
+> (`0.18.0`); §5 entitlement RESOLVED at the byzantion/phase-10 kickoff
+> (2026-07-22 — promoted to ADR 0028 + the phase-10 PRD; billing landed as
+> phase-10 after the fourth shift). Remaining triggers: the second agora
+> region (§3 identity); §6 packaging's first external deployment need.
 > **Note:** (Original Status:) Recorded design direction — operator-stated,
 > byzantion/2.4 close-adjacent (2026-07-06); feeds byzantion phases 4–6.
 > Nothing here is implemented; nothing here is a defect. (Original Severity:)
@@ -114,6 +115,16 @@ The conceded row for the ADR 0012 inventory when phase-6 opens: the linkage
 > product split this plumbing enforces (free connection establishment / paid
 > sustained fallback), the gate mechanism verified against iroh-relay 1.0.1,
 > hosted multi-tenancy, and the UI signal.
+
+> **Promoted (2026-07-22, the byzantion/phase-10 kickoff):**
+> [ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)
+> + the phase-10 PRD carry this design forward, with two recorded recasts:
+> the voucher carries the FULL 65-byte SEC1 root key (the hash derived, the
+> external identifier unchanged), and the tier model is
+> subscription-or-nothing — 0046's free-establishment split is descoped,
+> so the rail is StoreKit-in-Root under a bounded-egress exception. The
+> phase-9 label in this section's heading is the era's; billing landed as
+> phase-10.
 
 ## 6. The LAN-only posture (a supported product shape)
 

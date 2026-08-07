@@ -1,0 +1,9 @@
+# M10.5b egress assert — at the rehearsal checkout, WITH the three local uncommitted edits in the tree
+PASS  exactly one network-bearing file: EntitlementClient.swift
+  self-test: GENERATE_INFOPLIST_FILE is visible in the pbxproj
+PASS  no App Transport Security exception (pbxproj + 0 committed plist(s))
+PASS  the 8 ceremony/signing files are byte-unchanged vs main (01b3de39c1bb)
+PASS  the entitlement origin is one immutable build constant
+
+entitlement origin: https://entitlement.proxenos.systems
+StoreKit is the second origin — OS-mediated, no app-level socket.

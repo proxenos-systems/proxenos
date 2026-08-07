@@ -1,0 +1,26 @@
+# M10.6 — the scratch subscription's natural lapse, live (2026-08-06)
+# The sandbox tester's intro trial was already consumed at 10.5b, so this
+# purchase was immediately paid-tier and ran its 12 accelerated renewals
+# (monthly = 5 min) to natural expiry — the un-cancelled sibling of
+# sandbox_cancel_stops_minting.
+
+## entitlementd (scratch root 13043389…bdcc; house root 9ed016be…=comp row 1)
+05:17:29  SUBSCRIBED/RESUBSCRIBE  folded renewed   (same originalTransactionId => same-root bind branch)
+06:05:50  DID_RENEW               folded renewed
+06:09:48  DID_RENEW               folded renewed
+06:14:41  DID_RENEW               folded renewed
+06:20:45  EXPIRED/VOLUNTARY       folded deactivated
+  (house root kept minting throughout: 06:08:28 / 06:17:21 / 06:21:02 / 06:21:06 — tenant isolation)
+
+## the seat's response to the lapse (mesh=debug)
+2026-08-06T06:27:39.238033Z  INFO mesh: snapshot_installed epoch=2 members=2 source=file
+2026-08-06T06:27:39.758047Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T06:27:39.805484Z DEBUG mesh: entitlement service declined; no voucher reason="subscription_inactive"
+2026-08-06T06:27:40.309632Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T06:27:40.821725Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+2026-08-06T06:27:41.375932Z  WARN endpoint{id=4b83aa0de5}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+
+# NOTE: the typed refusal CLEARS the seat's cached voucher, so the seat then
+# presents no credential at all — 'entitlement: missing voucher', not 'expired'.
+# The epoch-2 snapshot (scratch-seat + agora) is installed and staged; the
+# paid_voucher_admitted arm needs a fresh sandbox purchase.

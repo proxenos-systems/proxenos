@@ -29,6 +29,11 @@ use proxenos_mesh::coord::{
 use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot, VerifierPolicy};
 use tokio_util::sync::CancellationToken;
 
+/// The byzantion/10.5a local twin — a REAL entitlement-gated relay. Rides this
+/// binary rather than its own (the consolidation direction above) and reuses
+/// the helpers below.
+mod local_twin;
+
 const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -718,6 +723,9 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
         relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: vec![],
+        entitlement_refresh: None,
         keepalive: KeepaliveConfig {
             interval: Duration::from_secs(600),
             degraded_misses: 2,
@@ -897,6 +905,9 @@ async fn install_gate_parity_across_personas() {
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
         relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: vec![],
+        entitlement_refresh: None,
         keepalive: KeepaliveConfig {
             interval: Duration::from_secs(600),
             degraded_misses: 2,
@@ -990,4 +1001,625 @@ async fn install_gate_parity_across_personas() {
 
     token.cancel();
     run.await.unwrap();
+}
+
+/// The hosted multi-tenant coordinator (byzantion/10.2): TWO phone-rooted meshes
+/// over ONE agora, each filling its OWN isolated slot via `serve_hosted`'s
+/// fetch-first routing, and the cross-slot / publish-before-fetch refusals. The
+/// relay-side token→voucher→slot admission is unit-tested in `access.rs`; here a
+/// slot is created by `get_or_create` (the exact call `on_connect` makes on a
+/// verified voucher) and filled over a REAL coord connection.
+mod hosted_multitenant {
+    use super::*;
+    use proxenos_agora::coord::serve_hosted;
+    use proxenos_agora::events::EventLog;
+    use proxenos_agora::slots::SlotRegistry;
+    use proxenos_ipc::MembershipView;
+
+    fn now_unix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// A served HOSTED agora over loopback: the slot registry + a
+    /// `bind_endpoint_view` coordinator endpoint + the `serve_hosted` task.
+    struct HostedAgora {
+        registry: Arc<SlotRegistry>,
+        id: [u8; 32],
+        hints: Vec<std::net::SocketAddr>,
+        token: CancellationToken,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl HostedAgora {
+        async fn start(dir: &Path) -> Self {
+            let key_path = dir.join("transport.key");
+            std::fs::write(&key_path, "aa".repeat(32)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+            #[cfg(windows)]
+            proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
+            let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+            let id = key.endpoint_id();
+            let events = Arc::new(EventLog::new(None));
+            let registry = Arc::new(SlotRegistry::new(
+                VerifierPolicy::AllowDevSoftware,
+                120,
+                86_400,
+                events,
+            ));
+            let view: Arc<dyn MembershipView> = registry.clone();
+            let transport = Arc::new(
+                proxenos_mesh::endpoint::bind_endpoint_view(
+                    &key,
+                    vec![COORD_ALPN.to_vec()],
+                    &[],
+                    view,
+                    true,
+                    false,
+                )
+                .await
+                .unwrap(),
+            );
+            let hints = transport.bound_sockets();
+            let token = CancellationToken::new();
+            let task = tokio::spawn(serve_hosted(
+                registry.clone(),
+                transport,
+                token.child_token(),
+            ));
+            Self {
+                registry,
+                id,
+                hints,
+                token,
+                task,
+            }
+        }
+
+        async fn stop(self) {
+            self.token.cancel();
+            let _ = self.task.await;
+        }
+    }
+
+    /// Dial the hosted coordinator as a member (its own hook admits agora's id).
+    async fn dial(
+        seed: u8,
+        member_set: AuthorizedSet,
+        agora: &HostedAgora,
+    ) -> (Arc<IrohTransport>, Arc<dyn MeshConn>) {
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                secret(seed),
+                vec![COORD_ALPN.to_vec()],
+                AdmissionHook::new(Arc::new(RwLock::new(member_set))),
+            )
+            .await
+            .unwrap(),
+        );
+        let conn: Arc<dyn MeshConn> = Arc::from(
+            transport
+                .dial(agora.id, &agora.hints, COORD_ALPN)
+                .await
+                .unwrap(),
+        );
+        (transport, conn)
+    }
+
+    #[tokio::test]
+    async fn two_meshes_fill_isolated_slots_and_cross_slot_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let member_a = *secret(0xa1).public().as_bytes();
+        let member_b = *secret(0xb1).public().as_bytes();
+        let now = now_unix();
+
+        // The relay voucher path creates + warms each slot (get_or_create is the
+        // exact call MeshAccessControl::on_connect makes on a verified voucher).
+        agora
+            .registry
+            .get_or_create(&root_a.root_public_sec1(), now);
+        agora
+            .registry
+            .get_or_create(&root_b.root_public_sec1(), now);
+
+        // Each mesh's snapshot includes agora (the coordinator is an ordinary
+        // member — symmetric admission means a member's own hook admits it).
+        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
+        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+        let auth_a = root_a.root_public_sec1();
+        let auth_b = root_b.root_public_sec1();
+
+        // Member A dials (slot A is warming ⇒ admitted).
+        let (_ta, conn_a) = dial(0xa1, set_from(&snap_a, &auth_a), &agora).await;
+
+        // On the UNBOUND session (phase 1): publish-before-fetch is refused, and
+        // a fetch for an authority with no slot is refused (the resolver returns
+        // None — never served, never guessed).
+        assert!(
+            matches!(
+                request(&conn_a, publish(&snap_a)).await.body,
+                Some(coord_response::Body::PublishRefused(_))
+            ),
+            "publish before fetch must be refused"
+        );
+        let root_c = MeshRoot::generate();
+        assert!(
+            matches!(
+                request(&conn_a, fetch(&root_c.root_public_sec1(), 0))
+                    .await
+                    .body,
+                Some(coord_response::Body::FetchRefused(_))
+            ),
+            "an unknown authority must be refused, never served"
+        );
+        // Fetch binds slot A. The seat holds its epoch-1 ceremony snapshot and
+        // the fresh slot is at epoch 0, so the server asks to be re-fed
+        // (send-me-yours); the publish then fills it.
+        assert!(matches!(
+            request(&conn_a, fetch(&auth_a, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn_a, publish(&snap_a)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+
+        // Member B fills slot B (slot B still warming when B dials).
+        let (_tb, conn_b) = dial(0xb1, set_from(&snap_b, &auth_b), &agora).await;
+        assert!(matches!(
+            request(&conn_b, fetch(&auth_b, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn_b, publish(&snap_b)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+
+        // Isolation: each slot holds ONLY its own mesh's membership.
+        let slot_a = agora.registry.resolve_by_authority(&auth_a).unwrap();
+        let slot_b = agora.registry.resolve_by_authority(&auth_b).unwrap();
+        assert!(slot_a.is_member(&member_a) && !slot_a.is_member(&member_b));
+        assert!(slot_b.is_member(&member_b) && !slot_b.is_member(&member_a));
+
+        // Cross-slot publish is refused structurally: conn_a is bound to slot A;
+        // publishing B's (root-B-signed) snapshot fails A's verify-on-ingest.
+        assert!(
+            matches!(
+                request(&conn_a, publish(&snap_b)).await.body,
+                Some(coord_response::Body::PublishRefused(_))
+            ),
+            "a root-B snapshot must never install into slot A"
+        );
+        // A fetch for a DIFFERENT authority on a bound session is refused
+        // (a session serves exactly one authority — cross-slot fetch scoping).
+        assert!(matches!(
+            request(&conn_a, fetch(&auth_b, 0)).await.body,
+            Some(coord_response::Body::FetchRefused(_))
+        ));
+
+        agora.stop().await;
+    }
+
+    /// Hardening H1 — no paid-status enumeration oracle, AND its recorded
+    /// limit (byzantion/10 audit P13).
+    ///
+    /// For a FILLED slot the property holds: a member of slot A fetching slot
+    /// B (B exists, the peer ∉ B) on an UNBOUND session gets the SAME answer as
+    /// fetching a nonexistent authority — same refusal frame, no connection
+    /// close — so "root X has a slot" (= is a customer) stays an ADR 0012 §2
+    /// operator-only concession rather than another customer's inference.
+    ///
+    /// While a slot is WARMING it does not hold, and cannot be made to. Warming
+    /// means membership is empty, which is what admits any voucher-holder in
+    /// the first place — the server holds no bit that distinguishes a
+    /// bootstrapping member from a prober, so there is nothing to branch on.
+    /// Withholding the warming fetch instead is not available: `coordinator.rs`
+    /// sends `Publish` ONLY inside the `SendMeYours` response arm, so a seat
+    /// that never receives a fetch answer never publishes — the slot stays
+    /// empty, the window lapses, prune drops it, forever. Routing `Publish` in
+    /// Phase 1 to compensate would itself create an oracle, since Phase 1
+    /// currently refuses every publish identically regardless of slot state.
+    ///
+    /// So the residual is pinned here rather than papered over. It is bounded
+    /// three ways: a filled slot — every working paying mesh — still answers
+    /// the withheld frame; the exposure window is exactly H4's already-accepted
+    /// warming window (now `warming_secs + PHASE2_ADMISSION_RECHECK`, and at
+    /// most `PHASE1_BIND_DEADLINE` for a prober that never binds); and the bar
+    /// is possession of `root_pub_sec1`, the same bar at which the entitlement
+    /// service already splits 404-never-subscribed from 403-lapsed
+    /// (`future/0046` §11 Q3, open and accepted).
+    #[tokio::test]
+    async fn foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming() {
+        use proxenos_mesh::coord_server::{CoordInstallSink, InstallDisposition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let member_a = *secret(0xa2).public().as_bytes();
+        let member_b = *secret(0xb2).public().as_bytes();
+        let now = now_unix();
+        let auth_a = root_a.root_public_sec1();
+        let auth_b = root_b.root_public_sec1();
+        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
+        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+
+        // Both slots exist and are FILLED (a filled B makes member_a a real
+        // non-member of a real slot), via the per-slot install sink.
+        agora.registry.get_or_create(&auth_a, now);
+        agora.registry.get_or_create(&auth_b, now);
+        let slot_a = agora.registry.resolve_by_authority(&auth_a).unwrap();
+        let slot_b = agora.registry.resolve_by_authority(&auth_b).unwrap();
+        assert!(matches!(
+            slot_a.publish(member_a, snap_a.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+        assert!(matches!(
+            slot_b.publish(member_b, snap_b.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Member A dials (transport admission: a member of slot A).
+        let (_ta, conn) = dial(0xa2, set_from(&snap_a, &auth_a), &agora).await;
+
+        // Phase-1 probes on the unbound session: the filled foreign slot vs a
+        // nonexistent authority must answer byte-identically.
+        let refused_reason = |body: Option<coord_response::Body>| match body {
+            Some(coord_response::Body::FetchRefused(r)) => r.reason,
+            other => panic!("expected a fetch refusal, got {other:?}"),
+        };
+        let foreign = refused_reason(request(&conn, fetch(&auth_b, 0)).await.body);
+        let unknown = refused_reason(
+            request(&conn, fetch(&MeshRoot::generate().root_public_sec1(), 0))
+                .await
+                .body,
+        );
+        assert_eq!(
+            foreign, unknown,
+            "slot existence must not be distinguishable to a non-member"
+        );
+
+        // The connection survived BOTH probes (the old CLOSE_REVOKED arm would
+        // have killed it on the first) and still binds to its own slot.
+        assert!(matches!(
+            request(&conn, fetch(&auth_a, 1)).await.body,
+            Some(coord_response::Body::NotNewer(_))
+        ));
+
+        // The recorded limit: a WARMING (empty) slot answers, so its existence
+        // is distinguishable to anyone holding its root key. A fresh
+        // connection, because the one above is now bound to slot A.
+        let root_c = MeshRoot::generate();
+        let auth_c = root_c.root_public_sec1();
+        agora.registry.get_or_create(&auth_c, now_unix());
+        let (_tw, warm_conn) = dial(0xa2, set_from(&snap_a, &auth_a), &agora).await;
+        assert!(
+            matches!(
+                request(&warm_conn, fetch(&auth_c, 0)).await.body,
+                Some(coord_response::Body::NotNewer(_))
+            ),
+            "a warming slot serves any voucher-holder — that IS the warming \
+             relaxation, and its cost is that the slot's existence shows"
+        );
+        assert_eq!(
+            refused_reason(
+                request(
+                    &warm_conn,
+                    fetch(&MeshRoot::generate().root_public_sec1(), 0)
+                )
+                .await
+                .body
+            ),
+            unknown,
+            "while an unknown authority is still withheld — the leak is the \
+             difference between these two answers, bounded by the window"
+        );
+
+        agora.stop().await;
+    }
+
+    /// P12: a coord session is entitlement-gated for its whole life, not only
+    /// at bind. `verify_voucher` runs on the RELAY plane and the registry
+    /// sweep's kill list comes from `slot.live`, which only relay admission
+    /// writes — so a coord session on a direct path was untouched by
+    /// `entitlement_disconnect`, and Phase 2's only teardown trigger was an
+    /// epoch advance, which a lapse does not cause. A lapsed mesh kept
+    /// fetching, publishing and receiving notifies indefinitely, for free.
+    #[tokio::test]
+    async fn a_bound_session_is_torn_down_when_its_entitlement_lapses() {
+        use proxenos_mesh::coord_server::{CoordInstallSink, InstallDisposition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let agora_id = agora.id;
+
+        let root = MeshRoot::generate();
+        let member = *secret(0xc3).public().as_bytes();
+        let now = now_unix();
+        let auth = root.root_public_sec1();
+        let snap = snapshot_bytes(&root, 1, &[(agora_id, "agora"), (member, "dev-c")], &[]);
+
+        agora.registry.get_or_create(&auth, now);
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(matches!(
+            slot.publish(member, snap.clone()).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Bind while entitled. The slot has no horizon yet, which is NOT
+        // lapsed — a slot no voucher has been presented against.
+        let (_t, conn) = dial(0xc3, set_from(&snap, &auth), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 0)).await.body,
+            Some(coord_response::Body::Newer(_))
+        ));
+
+        // Now the entitlement lapses. Ratcheting to a horizon far in the past
+        // is how the test reaches the lapsed state without moving the clock;
+        // the mechanism under test is `entitlement_lapsed`, which the ratchet
+        // makes true (`now > 1 + sweep_slack`).
+        slot.ratchet(1);
+        assert!(!agora.registry.any_admits(&member, now));
+
+        // The session is still open — nothing has swept it, which is exactly
+        // the bug. Its next request tears it down instead of being served.
+        let closed = tokio::time::timeout(PATIENCE, async {
+            let _ = tokio::time::timeout(PATIENCE, async {
+                let mut stream = conn.open_stream().await.ok()?;
+                write_frame(&mut stream, &fetch(&auth, 0)).await.ok()?;
+                read_frame::<_, CoordResponse>(&mut stream).await.ok()
+            })
+            .await;
+            conn.closed().await
+        })
+        .await
+        .expect("the lapsed session must be closed, not served");
+        assert_eq!(
+            closed,
+            CloseCause::Peer {
+                code: u64::from(proxenos_mesh::CLOSE_REVOKED),
+                reason: b"revoked".to_vec(),
+            },
+            "torn down as revoked — a peer learns it is out, never why"
+        );
+
+        agora.stop().await;
+    }
+
+    /// The REAL seat client against the HOSTED router: its NodeAddr must reach
+    /// the directory (byzantion/10.6b).
+    ///
+    /// Every other hosted test drives crafted requests, so none of them could
+    /// observe the ORDER the real client uses. `coordinator::session` issues
+    /// its self-publish once per session with no retry, and the hosted router
+    /// refuses every directory op until a fetch binds the slot — so publishing
+    /// first left the directory permanently empty on a hosted relay. That is
+    /// not cosmetic: derived dial targets come from the directory, so a
+    /// directory nobody is in means no seat ever redials another and
+    /// seat-to-seat presence cannot re-form after any disruption. Observed
+    /// live at the fsn1 flip, where the whole fleet went presence-dark.
+    ///
+    /// Splice the publish back ahead of the fetch and this fails.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_real_client_publishes_its_node_addr_to_a_hosted_directory() {
+        use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
+
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+
+        // The seat's identity is its provisioned transport key.
+        let sup_key_path = dir.path().join("seat/transport.key");
+        let id_seat = proxenos_mesh::load_or_create_transport_key(&sup_key_path)
+            .unwrap()
+            .endpoint_id();
+
+        // The tenant mesh: the seat, an observer, and agora (the coordinator is
+        // an ordinary member — symmetric admission means the seat's own hook
+        // admits it). The observer must be a member too: once the seat's
+        // publish fills the slot, warming ends and a non-member is correctly
+        // refused.
+        let root = MeshRoot::generate();
+        let authority = root.root_public_sec1();
+        let id_obs = *secret(0xc1).public().as_bytes();
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (agora.id, "agora"),
+                (id_seat, "dev-seat"),
+                (id_obs, "dev-obs"),
+            ],
+            &[],
+        );
+
+        // The relay voucher path creates + warms the slot (what
+        // MeshAccessControl::on_connect does on a verified voucher).
+        agora.registry.get_or_create(&authority, now_unix());
+
+        let root_pub_path = dir.path().join("seat/root-pub.sec1");
+        let snapshot_path = dir.path().join("seat/snapshot.bin");
+        std::fs::write(&root_pub_path, &authority).unwrap();
+        std::fs::write(&snapshot_path, &snap1).unwrap();
+        let sup = MeshSupervisor::start(MeshConfig {
+            root_pub_path,
+            snapshot_path,
+            transport_key_path: sup_key_path,
+            capability_key_path: dir.path().join("seat/capability.key"),
+            policy: VerifierPolicy::AllowDevSoftware,
+            relay_urls: vec![],
+            relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
+            keepalive: KeepaliveConfig {
+                interval: Duration::from_secs(600),
+                degraded_misses: 2,
+                gone_misses: 4,
+            },
+            poll_interval: Duration::from_secs(300),
+            static_peers: vec![],
+            coordinators: vec![CoordinatorPeer {
+                id: agora.id,
+                relay_url: None,
+                hints: agora.hints.clone(),
+            }],
+            lan_discovery: false,
+            loopback_only: true,
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            advertise_inference: false,
+            serve_coordinator: false,
+        })
+        .await
+        .unwrap();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // An independent observer: bind its own slot session (claiming epoch 0
+        // so the answer binds whether or not the seat has filled the slot yet),
+        // then read the directory the seat should have published into.
+        let (_tobs, conn_obs) = dial(0xc1, set_from(&snap1, &authority), &agora).await;
+        assert!(
+            !matches!(
+                request(&conn_obs, fetch(&authority, 0)).await.body,
+                Some(coord_response::Body::FetchRefused(_))
+            ),
+            "the observer's fetch must bind its slot session"
+        );
+
+        let dir_query = CoordRequest {
+            body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
+        };
+        let listed = tokio::time::timeout(PATIENCE, async {
+            loop {
+                if let Some(coord_response::Body::Listing(d)) =
+                    request(&conn_obs, dir_query.clone()).await.body
+                    && d.entries.iter().any(|e| e.endpoint_id == id_seat)
+                {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap_or(false);
+        assert!(
+            listed,
+            "the real client's NodeAddr never reached the hosted directory — \
+             derived dialing is blind and presence cannot re-form"
+        );
+
+        token.cancel();
+        let _ = run.await;
+        agora.stop().await;
+    }
+}
+
+/// The single-mesh twin of the hosted directory arm: reordering the
+/// self-publish behind the binding fetch must not cost the persona that always
+/// accepted it (byzantion/10.6b).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
+    use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+
+    let sup_key_path = dir.path().join("seat/transport.key");
+    let id_seat = proxenos_mesh::load_or_create_transport_key(&sup_key_path)
+        .unwrap()
+        .endpoint_id();
+    let id_obs = *secret(4).public().as_bytes();
+    let snap1 = snapshot_bytes(
+        &root,
+        1,
+        &[(id_seat, "dev-seat"), (id_obs, "dev-obs"), agora_member()],
+        &[],
+    );
+    let authority = root.root_public_sec1();
+
+    let agora_dir = dir.path().join("agora");
+    std::fs::create_dir_all(&agora_dir).unwrap();
+    let agora = TestAgora::start(&agora_dir, &root, &snap1).await;
+
+    let root_pub_path = dir.path().join("seat/root-pub.sec1");
+    let snapshot_path = dir.path().join("seat/snapshot.bin");
+    std::fs::write(&root_pub_path, &authority).unwrap();
+    std::fs::write(&snapshot_path, &snap1).unwrap();
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        snapshot_path,
+        transport_key_path: sup_key_path,
+        capability_key_path: dir.path().join("seat/capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![],
+        relay_selection: None,
+        relay_auth_token: None,
+        managed_relay_suffixes: vec![],
+        entitlement_refresh: None,
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_secs(300),
+        static_peers: vec![],
+        coordinators: vec![CoordinatorPeer {
+            id: agora.id,
+            relay_url: None,
+            hints: agora.hints.clone(),
+        }],
+        lan_discovery: false,
+        loopback_only: true,
+        events: None,
+        a2a_handler: None,
+        inference_handler: None,
+        advertise_inference: false,
+        serve_coordinator: false,
+    })
+    .await
+    .unwrap();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    let (_tobs, conn_obs) = member_conn(4, set_from(&snap1, &authority), &agora).await;
+    let dir_query = CoordRequest {
+        body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
+    };
+    let listed = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(coord_response::Body::Listing(d)) =
+                request(&conn_obs, dir_query.clone()).await.body
+                && d.entries.iter().any(|e| e.endpoint_id == id_seat)
+            {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        listed,
+        "the single-mesh directory lost the real client's NodeAddr in the reorder"
+    );
+
+    token.cancel();
+    let _ = run.await;
+    agora.stop().await;
 }

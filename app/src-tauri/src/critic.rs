@@ -78,10 +78,10 @@ fn build_args(req: &StageRequest) -> Vec<String> {
 /// under `repo_root`. `None` if neither is present — the dev-only /
 /// product seam. Pure, so it is tested without touching the environment.
 fn resolve_offload(override_bin: Option<PathBuf>, repo_root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(p) = override_bin {
-        if p.exists() {
-            return Some(p);
-        }
+    if let Some(p) = override_bin
+        && p.exists()
+    {
+        return Some(p);
     }
     if let Some(root) = repo_root {
         let candidate = root.join("tools/offload/offload");

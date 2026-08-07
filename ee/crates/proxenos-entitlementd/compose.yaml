@@ -1,0 +1,150 @@
+# A worked deployment of the entitlement service (byzantion/10.4). Copy it,
+# do not run it as-is: the issuer key and the App Store rail are deployment
+# facts, and both need the operator's own values.
+#
+#   docker compose -f ee/crates/proxenos-entitlementd/compose.yaml up -d
+#
+# THE ISSUER KEY IS THE ONE THING THAT WILL BITE YOU. See the mount below.
+
+services:
+  entitlementd:
+    build:
+      # The repo root — `ee/` depends on the AGPL proxenos-mesh-cert by path,
+      # which inherits its package metadata from the root manifest. See the
+      # Dockerfile's header.
+      context: ../../..
+      dockerfile: ee/crates/proxenos-entitlementd/Dockerfile
+    restart: unless-stopped
+
+    # ---------------------------------------------------------------------
+    # The issuer key: a BIND MOUNT, mode 0600, owned by uid 10001.
+    #
+    # Do NOT use `secrets:` here. Docker and compose materialize secrets mode
+    # 0444, and the loader refuses any key file with `mode & 0o077 != 0`
+    # outright — the sshd posture, deliberately a refusal rather than a
+    # warning. A 0444 secret therefore fails at startup with
+    # "secret key file ... is group/world-accessible (mode 444); refusing",
+    # which is correct behaviour and reads like a bug the first time.
+    #
+    # The loader checks the MODE; the kernel checks the OWNER. Both have to be
+    # right, so on the host:
+    #
+    #   proxenos-entitlementd keygen --out /srv/proxenos/issuer.key
+    #   sudo chown 10001:10001 /srv/proxenos/issuer.key   # the image's uid
+    #   sudo chmod 0600        /srv/proxenos/issuer.key
+    #
+    # `keygen` already creates it 0600 and refuses to overwrite; the chown is
+    # the step people miss.
+    # ---------------------------------------------------------------------
+    # An absolute host path on purpose: never keep an issuer key beside the
+    # compose file, where a stray `git add .` reaches it.
+    volumes:
+      - /srv/proxenos/issuer.key:/etc/proxenos/issuer.key:ro
+      # The App Store Connect .p8, for the `appstore` subcommands. They run
+      # INSIDE this container (`docker compose exec`), so a host path is
+      # invisible to them — it has to be mounted or every call fails with a
+      # missing key file. Same custody rule as the issuer key, through the
+      # same loader: mode 0600, owned by uid 10001. Both are secrets whose
+      # leak compromises billing.
+      #
+      #   sudo chown 10001:10001 /srv/proxenos/asc.p8
+      #   sudo chmod 0600        /srv/proxenos/asc.p8
+      #
+      # `serve` never reads it; drop this line on a comp-only deployment.
+      - /srv/proxenos/asc.p8:/etc/proxenos/asc.p8:ro
+      - entitlement-data:/var/lib/proxenos
+
+    # Loopback-published on purpose: TLS is the front proxy's job (see below),
+    # and this listener speaks plain HTTP. Publishing it on 0.0.0.0 would put
+    # an unencrypted billing endpoint on the internet.
+    ports:
+      - "127.0.0.1:8650:8650"
+
+    environment:
+      PROXENOS_ENTITLEMENT_LISTEN: "0.0.0.0:8650"
+      PROXENOS_ENTITLEMENT_DB: "/var/lib/proxenos/entitlement.db"
+      PROXENOS_ENTITLEMENT_ISSUER_KEY_FILE: "/etc/proxenos/issuer.key"
+
+      # Per-source-IP fixed window on POST /v1/voucher (0 disables). Seats
+      # refresh daily, so 60/hour is already generous for a real fleet.
+      PROXENOS_ENTITLEMENT_RATE_LIMIT: "60"
+      PROXENOS_ENTITLEMENT_RATE_WINDOW_SECS: "3600"
+
+      # SET THIS behind a proxy — which is every supported deployment. Without
+      # it every request is attributed to the proxy's address and the entire
+      # fleet shares one bucket; the service warns at startup when it is off.
+      # The RIGHTMOST X-Forwarded-For entry ACROSS ALL FIELD LINES is read, so
+      # appending — in place, or as a second header line, which is HAProxy's
+      # `option forwardfor` — and overwriting proxies are equally safe (Caddy's
+      # `{remote_host}` and nginx's `$proxy_add_x_forwarded_for` both work,
+      # and so does HAProxy). What matters is that
+      # exactly ONE trusted hop is in front: chain a second proxy without
+      # having the outer one rewrite the header and the rightmost entry stops
+      # being the one your trusted hop wrote.
+      PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR: "true"
+
+      # --- the App Store rail -------------------------------------------
+      # Supplying the bundle id is what MOUNTS /v1/subscribe* and
+      # /v1/appstore/notifications at all; without it a deployment does not
+      # merely refuse those routes, it does not have them. Comment the three
+      # out to run comp-only.
+      #
+      # The environment is strict equality, and Apple's sandbox and production
+      # are separate worlds with separate notification URLs: a sandbox
+      # transaction is refused by a production deployment and vice versa.
+      PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.ProxenosRoot"
+      PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.relay.monthly,systems.proxenos.relay.yearly"
+      PROXENOS_ENTITLEMENT_APPSTORE_ENV: "production"
+
+      # The App Store Connect API key, REQUIRED whenever the rail above is
+      # configured: a FIRST bind asks Apple whether the subscription is live
+      # (a refund that lands before any bind leaves no other trace), and the
+      # service refuses to start without a key to ask with. All three are also
+      # what `docker compose exec ... appstore` reads, so the CLI needs no
+      # flags. Drop all four lines together on a comp-only deployment.
+      PROXENOS_ENTITLEMENT_ASC_KEY_FILE: "/etc/proxenos/asc.p8"
+      PROXENOS_ENTITLEMENT_ASC_KEY_ID: "<the key's kid, from App Store Connect>"
+      PROXENOS_ENTITLEMENT_ASC_ISSUER_ID: "<the account issuer UUID>"
+
+      RUST_LOG: "info"
+
+    # The process runs as uid 10001 from the image; it needs no capabilities
+    # and never writes outside its data volume.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  entitlement-data:
+
+# ---------------------------------------------------------------------------
+# The front proxy is REQUIRED and deliberately not shipped here — it is where
+# your certificates live, and it is the piece most likely to already exist on
+# the host. It must:
+#
+#   * terminate TLS (Apple will not deliver notifications to plain HTTP, and
+#     iOS App Transport Security will not let Proxenos Root call one);
+#   * set X-Forwarded-For, appending or overwriting (see above);
+#   * forward at least POST /v1/voucher, /v1/subscribe, /v1/subscribe/nonce
+#     and /v1/appstore/notifications, and GET /healthz.
+#
+# A Caddyfile that satisfies all three:
+#
+#   entitlement.example.com {
+#           reverse_proxy 127.0.0.1:8650 {
+#                   header_up X-Forwarded-For {remote_host}
+#           }
+#   }
+#
+# There is no admin surface to protect: comp grants and the Apple
+# reconciliation calls are CLI-only (ADR 0028), reached with
+#
+#   docker compose exec entitlementd proxenos-entitlementd comp list
+#
+# (`--db` is a flag on `comp` itself, not on its subcommands — and the image
+# already supplies it through PROXENOS_ENTITLEMENT_DB.)
+# ---------------------------------------------------------------------------

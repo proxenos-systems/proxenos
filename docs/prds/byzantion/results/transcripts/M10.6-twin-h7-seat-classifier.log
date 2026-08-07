@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 2eba01b6-948f-493f-b142-1d1d19e4484a with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   4.301s] (1/1) proxenos-agora::coord local_twin::no_voucher_deny_reaches_the_seat_classifier
+────────────
+     Summary [   4.302s] 1 test run: 1 passed, 78 skipped

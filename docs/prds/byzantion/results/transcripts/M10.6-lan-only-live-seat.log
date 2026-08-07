@@ -1,0 +1,35 @@
+# M10.6 lan_only_unaffected (live half) — a LAN-only seat makes ZERO entitlement
+# calls (2026-08-06, captured at c4d3075; proxd debug build --features mesh)
+#
+# Rig: fresh state dir; the m105a fixture mesh (SOFTWARE root, dev policy — the
+# dormancy predicate is policy-independent); the INSTALLED epoch-1 snapshot
+# carries an EMPTY relay set = the SIGNED LAN-only ceiling (not merely the
+# bootstrap window: the log shows bootstrap=false). Entitlement config: PURE
+# DEFAULTS — no [mesh.entitlement] table at all.
+#
+# The unit half is the committed M10.6-lan-only-dormant.log
+# (a_seat_with_no_managed_relay_stays_dormant — the literal Contract-8 test —
+#  + suffix_matching_respects_the_label_boundary
+#  + the_backoff_splits_typed_refusal_from_transport_failure).
+
+## config.toml (whole file)
+[mesh]
+relay_urls = []
+verifier_policy = "allow-dev-software"
+
+## boot-to-shutdown log — every mesh/entitlement line (ansi stripped)
+2026-08-06T07:25:44.733710Z  INFO mesh: no capability key; outbound a2a (byzantion/3.2) will refuse until one is provisioned path=/private/tmp/claude-501/lanonly/mesh/capability.key
+2026-08-06T07:25:44.733831Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-06T07:25:44.735237Z  INFO mesh: snapshot_installed epoch=1 members=3 source=file
+2026-08-06T07:25:44.751998Z  INFO mesh: mesh_started policy=AllowDevSoftware epoch=1 members=3 endpoint_id=4f73f166e194c2b315f281f3308b487d9b736dd0848b2a66099cab8f4f412ddf
+2026-08-06T07:25:44.753478Z DEBUG mesh: no managed relay in this seat's posture; entitlement dormant bootstrap=false
+2026-08-06T07:26:45.886075Z DEBUG mesh: voucher refresh task stopped
+2026-08-06T07:26:45.886101Z DEBUG mesh: mesh supervisor stopped
+
+## the tag-98 read (proxenos-test-client fleet status): every relay set EMPTY
+enabled: True | installed_epoch: 1
+relays: {"authorized": [], "bootstrap": [], "bootstrap_active": false, "effective": [], "selection": null, "staged_rebind": false}
+
+## zero entitlement HTTP attempts across the run
+lines matching 'relay voucher|voucher refreshed|entitlement.proxenos|fetch': 0
+state_dir mesh/ after the run (NO voucher.b64 cache was ever written): root-pub.sec1 snapshot.bin transport.key 

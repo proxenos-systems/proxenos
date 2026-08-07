@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 40ac5746-a1fa-4322-aee0-f6301c99d78b with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   4.309s] (1/1) proxenos-agora::coord local_twin::bootstrap_gate_reaches_the_wire_live
+────────────
+     Summary [   4.310s] 1 test run: 1 passed, 78 skipped

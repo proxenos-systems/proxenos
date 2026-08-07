@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+────────────
+ Nextest run ID 7da8d090-263c-43af-bcec-a60b448e70bd with nextest profile: default
+    Starting 1 test across 4 binaries (80 tests skipped)
+        PASS [   1.193s] (1/1) proxenos-mesh supervisor::tests::entitlement_deny_forces_refresh_once_then_rate_limits
+────────────
+     Summary [   1.194s] 1 test run: 1 passed, 80 skipped

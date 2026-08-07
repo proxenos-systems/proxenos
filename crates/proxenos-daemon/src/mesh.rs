@@ -50,6 +50,11 @@ const LAN_DISCOVERY_DEFAULT: bool = !cfg!(target_os = "macos");
 /// `<state_dir>/mesh/transport.key` beside the rest of the daemon's state.
 pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Result<MeshConfig> {
     let mesh_dir = state_dir.join("mesh");
+    // Resolved here AND in main (a pure, cheap call over a borrow) rather than
+    // threaded back through this signature: the supervisor needs only the
+    // suffixes, the refresh task needs only the url + cadence, and a tuple
+    // return would churn every caller for no gain.
+    let entitlement = crate::entitlement::Settings::resolve(file.entitlement.as_ref());
     let policy = match file.verifier_policy.as_deref() {
         // Absent = Production: default-strict, explicit opt-DOWN — the
         // fail-closed direction for a product config (the relay-server's
@@ -120,6 +125,16 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         policy,
         relay_urls: file.relay_urls.unwrap_or_default(),
         relay_selection: file.relay_selection,
+        // byzantion/10.5a: the CACHED voucher rides the first bind. Read here
+        // (not in the refresh task) because bind happens inside
+        // `MeshSupervisor::start`, and a seat that restarted with a valid
+        // voucher must not spend a managed-relay deny waiting for the task's
+        // first pass. An unreadable/absent cache is simply no credential.
+        relay_auth_token: crate::entitlement::read_cached_voucher(&mesh_dir),
+        managed_relay_suffixes: entitlement.managed_suffixes,
+        // Wired by main beside the events sender: the channel's other half is
+        // the refresh task, which config resolution never sees.
+        entitlement_refresh: None,
         keepalive: KeepaliveConfig {
             // `.max(1)`: a zero interval would make tokio's interval panic —
             // clamp like the poll below rather than crash on a config typo.
@@ -255,6 +270,7 @@ mod tests {
             serve_coordinator: None,
             use_fleet_inference: None,
             fleet_view_poll_secs: None,
+            entitlement: None,
         }
     }
 

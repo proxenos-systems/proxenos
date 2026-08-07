@@ -3,10 +3,27 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** **Blocks adopting the self-hosted Linux CI runner — root cause
-> UNRESOLVED.** `frigg` livelocked twice (2026-07-27), the second time with the
-> `systemd-nsresourced` mask applied AND at idle, so that mask is not the fix.
-> Not blocking any release; `vars.LINUX_RUNNER` is unset, so CI runs hosted
+> **Blocking:** **Root cause UNRESOLVED; a BIOS-level mitigation is UNDER TEST
+> (2026-08-05).** `frigg` livelocked twice (2026-07-27), the second time with
+> the `systemd-nsresourced` mask applied AND at idle, so that mask is not the
+> fix; the box then went off the network ~1 h into the C-state arm and the
+> investigation was shelved. It is back online as of 2026-08-05 with an
+> operator-applied BIOS change targeting the periodic processor hang — a NEW
+> arm, unvalidated: the prior failures took roughly an hour of uptime to
+> appear, so a single green gate run (~15 min) is a data point, not a
+> discharge. Not blocking any release. **Correction (2026-08-05):**
+> `vars.LINUX_RUNNER` is NOT unset — it has been `frigg-ci` since 2026-07-27,
+> so the `linux` CI job routes to `frigg-1` and cancelled while the box was
+> offline. That job is the only one executing the `--features mesh` lanes.
+> **First BIOS-arm data points (byzantion/10.5.1, 2026-08-05):** the box
+> survived the full CI `linux` gate (run 31051383870, 22:06–22:17Z) at
+> ~1 h 25 m–1 h 37 m uptime — PAST the historical ~1 h horizon, under full
+> gate load — then a complete workspace build + selfhost roll + voucher
+> fetch through 2 h 19 m uptime, with zero watchdog/MCE/hung-task traces in
+> the boot journal. Positive but not a discharge. **Soak criterion (set at
+> 10.5.1): the BIOS arm counts as discharged after 7 consecutive days of
+> uptime under normal load (CI jobs + llama serving + the vouchered seat)
+> with zero hardware-watchdog resets, recorded here with uptime captures.**
 > **Note:** Two mechanisms are documented here and a third thing is going on.
 > (A) concurrent transient-scope creation over the session bus — mitigated by
 > test serialization. (B) `systemd-nsresourced`'s BPF-LSM hooks on systemd >=

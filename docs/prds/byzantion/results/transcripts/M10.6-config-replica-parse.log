@@ -1,0 +1,25 @@
+# M10.6 gap-fold-1 — fsn1 post-edit config replica parse-check (2026-08-06, pre-flip)
+# Replica = fsn1's live agora.toml keys + [relay.entitlement]; values localized;
+# the STAGED issuer.pub (byte-verified 04fe1b2b…a7e1, 65 bytes) as the pin.
+
+2026-08-06T05:15:38.148666Z  INFO proxenos_agora::run_loop: issuer pin loaded issuer_pub=/Users/dustin/proxenos-m106b/issuer.pub issuer_key_id=b5e587ff4a25ec65
+2026-08-06T05:15:38.150296Z  INFO agora: snapshot_installed source=boot epoch=1 members=0
+2026-08-06T05:15:38.150334Z  WARN proxenos_agora::run_loop: boot snapshot yields ZERO authorized endpoints — the operator slot admits nobody boot_snapshot=/Users/dustin/proxenos-m106b/fixtures/snapshot-1.bin
+2026-08-06T05:15:38.150348Z  INFO proxenos_agora::run_loop: boot-seeded slot loaded (hosted) members=0 epoch=1 policy=Production
+2026-08-06T05:15:38.150732Z  INFO proxenos_agora::relay: TLS via built-in ACME (TLS-ALPN-01); staging certs will NOT verify in iroh clients domain=fsn1.relay.proxenos.systems prod_acme=true
+2026-08-06T05:15:38.151332Z  INFO http-service{addr=127.0.0.1:3399}: iroh_relay::server: serving
+2026-08-06T05:15:38.151878Z  INFO iroh_relay::server::http_server: [HTTPS/WSS] relay: serving on 0.0.0.0:443
+2026-08-06T05:15:38.151927Z  INFO proxenos_agora::run_loop: agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept http=Some(127.0.0.1:3399) https=Some(0.0.0.0:443)
+2026-08-06T05:15:38.168592Z  INFO proxenos_agora::run_loop: agora coordinator up (hosted; slot-resolving router) endpoint_id=72b09467dc0df0aaa67090cda2b4057b411e30a466567b9e321ab14f15f8b415 policy=Production
+2026-08-06T05:15:39.294119Z  INFO acme: tokio_rustls_acme::state: trigger challenge for fsn1.relay.proxenos.systems
+2026-08-06T05:15:40.776923Z ERROR acme: iroh_relay::server: error: Order(BadAuth(Auth { status: Invalid, identifier: Dns("fsn1.relay.proxenos.systems"), challenges: [Challenge { typ: TlsAlpn01, url: "https://acme-v02.api.letsencrypt.org/acme/chall/3604481221/753907410331/RHm_-A", token: "MLv9X49m43VeQX6NaUgW0ZS3JF8KA4cdljcZKJJrF60", error: Some(Problem { typ: Some("urn:ietf:params:acme:error:tls"), detail: Some("178.105.149.60: remote error: tls: access denied") }) }] }))
+2026-08-06T05:15:41.172524Z  INFO endpoint{id=72b09467dc}:relay-actor: iroh::socket::transports::relay::actor: home is now relay https://fsn1.relay.proxenos.systems/, was None
+2026-08-06T05:15:41.652180Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:42.213726Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:42.716211Z  INFO acme: tokio_rustls_acme::state: trigger challenge for fsn1.relay.proxenos.systems
+2026-08-06T05:15:42.721526Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:43.257162Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:43.979128Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:44.204087Z ERROR acme: iroh_relay::server: error: Order(BadAuth(Auth { status: Invalid, identifier: Dns("fsn1.relay.proxenos.systems"), challenges: [Challenge { typ: TlsAlpn01, url: "https://acme-v02.api.letsencrypt.org/acme/chall/3604481221/753907444391/iYVmAQ", token: "6fwMWyOe6zxlb6sP7A3hWMdQXGXAT5M6DIaAF0bwuJM", error: Some(Problem { typ: Some("urn:ietf:params:acme:error:tls"), detail: Some("178.105.149.60: remote error: tls: access denied") }) }] }))
+2026-08-06T05:15:44.633022Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)
+2026-08-06T05:15:45.500622Z  WARN endpoint{id=72b09467dc}:relay-actor:active-relay{url=https://fsn1.relay.proxenos.systems/}: iroh::socket::transports::relay::actor: Failed to connect to relay server: unable to connect: The relay denied our authentication (unauthorized: endpoint not in mesh membership)

@@ -33,6 +33,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -44,7 +45,63 @@ use crate::coord::{
     PublishRefused, coord_request, coord_response, read_frame, write_frame,
 };
 use crate::supervisor::hex;
-use crate::{CLOSE_REVOKED, CLOSE_SHUTDOWN};
+use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
+
+/// How long a HOSTED coord connection may stay in Phase 1 before it is closed
+/// unbound ([`serve_conn_routed`]).
+///
+/// [`serve_conn`] closes a non-member before reading a frame; the hosted router
+/// cannot, because the transport relaxation admits any peer while SOME slot is
+/// warming and refusing here by slot state is exactly the enumeration oracle H1
+/// exists to prevent. Without a bound, a connection admitted during one warming
+/// window parks on `accept_stream()` for the process lifetime — no idle timeout,
+/// no epoch watch, no admission recheck — so N connections opened in one 120 s
+/// window leave N QUIC connections and N tasks resident forever.
+///
+/// A timer is the right bound precisely because it is peer- and
+/// registry-state-independent: it fires identically for a member and a stranger,
+/// so it carries no signal. 30 s is enormous headroom against the real client:
+/// `coordinator.rs::session` sends a `DirPublish` self-publish first and then
+/// starts a poll interval whose first tick fires immediately, so the binding
+/// fetch is its SECOND frame, two round-trips after dial.
+const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How long one Phase-2 request/response exchange may take before the session
+/// is dropped.
+///
+/// Not a policy bound — a liveness one. A `select!` arm's body is not polled by
+/// the select, so an unbounded `read_frame`/`write_frame` inside the
+/// `accept_stream` arm parks [`PHASE2_ADMISSION_RECHECK`], the epoch arm and
+/// shutdown for as long as the peer chooses. Without this, a bound session that
+/// stalls mid-frame is never torn down (only never served), and the entitlement
+/// bound `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
+const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How often a BOUND hosted coord session re-evaluates its admission
+/// ([`serve_conn_routed`] Phase 2).
+///
+/// Phase 2's only teardown trigger used to be `epoch_rx.changed()`, and
+/// membership does not change when entitlement lapses — so a lapsed tenant kept
+/// its coord session indefinitely, for free. This tick is what turns a lapse
+/// into a teardown, and it makes the coord plane's entitlement bound
+/// `sweep_slack_secs + PHASE2_ADMISSION_RECHECK` (the relay plane's bound is
+/// `sweep_slack_secs` alone, since the registry sweep can reach a relay
+/// connection directly).
+///
+/// A module const rather than config: a configurable value would cost a field
+/// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
+const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
+
+/// The Phase-2 teardown of a bound session that is no longer admitted —
+/// spelled once for its three triggers (epoch advance, periodic recheck,
+/// pre-dispatch). `CLOSE_REVOKED` and the reason bytes are identical whatever
+/// the cause: a peer learns that it is out, never why, and the operator gets
+/// the distinction from the slot's own event stream. Two kill paths reading
+/// state at two moments is the shape that produced this bug.
+fn close_revoked(conn: &Arc<dyn MeshConn>, peer: &MeshId) {
+    tracing::info!(target: "agora", peer = %hex(peer), "coord_conn_revoked");
+    conn.close(CLOSE_REVOKED, b"revoked");
+}
 
 /// The latest successfully-installed snapshot — the persona's single served
 /// slot AND the coordinator clients' reconciliation source (fetch claims +
@@ -129,7 +186,16 @@ impl InstallDisposition {
 pub trait CoordInstallSink: Send + Sync {
     /// Route one inbound `Publish` through the persona's install gate and
     /// report the disposition the response frame carries.
-    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition;
+    ///
+    /// `peer` is the AUTHENTICATED publisher (the connection's endpoint id),
+    /// threaded since byzantion/10.5.0 so a persona can require the publisher
+    /// to be inside the snapshot it is installing — hardening H3's
+    /// self-inclusion clause, which was unimplementable while this method took
+    /// only bytes. Personas that gate membership before accepting a connection
+    /// at all (the single-mesh [`serve_conn`], which closes a non-member
+    /// outright) may ignore it; the hosted multi-slot router cannot, because an
+    /// EMPTY slot is warming and therefore binds any voucher-holder.
+    async fn publish(&self, peer: MeshId, bytes: Vec<u8>) -> InstallDisposition;
 }
 
 /// The serving state — a projection over the host persona's own trust
@@ -365,7 +431,7 @@ pub async fn serve_conn(
                         break;
                     }
                 };
-                let Some(response) = handle_request(&state, sink.as_ref(), peer, request).await
+                let Some(response) = dispatch(&state, sink.as_ref(), peer, request).await
                 else {
                     tracing::debug!(target: "agora", peer = %hex(&peer), "coord request without body");
                     break;
@@ -379,11 +445,295 @@ pub async fn serve_conn(
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
 }
 
-/// Dispatch one request. Pure with respect to the connection — `peer` is
-/// the AUTHENTICATED identity (admission proved membership; about-self
-/// checks bind to it). `Publish` is the one arm that leaves this module: it
-/// routes through the persona's install gate via the sink.
-async fn handle_request(
+/// A hosted per-slot serving context (byzantion/10.2) — what
+/// [`serve_conn_routed`] needs once it resolves a session's slot.
+pub struct ResolvedSlot {
+    /// The slot's serving state (fetch / directory / notify, pinned to its
+    /// root).
+    pub state: Arc<CoordServerState>,
+    /// The slot's install sink — a `Publish` routes through its OWN pinned gate,
+    /// so a cross-signed snapshot fails verify-on-ingest (isolation).
+    pub sink: Arc<dyn CoordInstallSink>,
+    /// The connection-liveness predicate: keep the coord connection while the
+    /// peer is a member of this slot OR the slot is warming (a warming squatter
+    /// that becomes a non-member is closed on the next epoch advance). The
+    /// resolver captures `now` / `warming_secs` inside. In Phase 1 a refusal
+    /// WITHHOLDS the slot (answered exactly like an unknown authority — H1);
+    /// only the Phase-2 epoch-advance recheck of an already-bound member
+    /// closes with `CLOSE_REVOKED`.
+    pub admits: Arc<dyn Fn(&MeshId) -> bool + Send + Sync>,
+}
+
+/// Resolve a fetch authority claim to its per-slot [`ResolvedSlot`] — the
+/// hosted multi-tenant router (byzantion/10.2). Single-mesh personas use
+/// [`serve_conn`] with a fixed state and NEVER this; agora's slot registry
+/// implements it. `None` ⇒ unknown authority (the fetch is refused). A slot is
+/// NEVER created here — creation is the voucher-verified relay path's
+/// (purchase-gated).
+pub trait CoordSlotResolver: Send + Sync {
+    /// Resolve `authority_claim` (SEC1 root bytes) to its slot, or `None`.
+    fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot>;
+}
+
+/// Serve one accepted coord connection in HOSTED (multi-slot) mode
+/// (byzantion/10.2). Unlike [`serve_conn`] (a fixed authority), this resolves
+/// the session's slot from the FIRST fetch's authority claim and routes every
+/// subsequent request to it; `Publish`/directory before a successful fetch are
+/// refused, and a fetch for an unknown authority is refused (a slot is never
+/// created here). A fetch that resolves a slot the peer is NOT admitted to is
+/// answered byte-identically to the unknown-authority arm and the session
+/// stays in Phase 1 — no paid-status enumeration oracle (H1). Once bound, the
+/// session serves exactly one authority — a fetch for a different authority is
+/// refused by the bound state's byte-check. The per-request semantics reuse
+/// [`dispatch`] verbatim, so a slot's isolation is the resolver's routing plus
+/// each slot's own install gate.
+pub async fn serve_conn_routed(
+    resolver: Arc<dyn CoordSlotResolver>,
+    conn: Arc<dyn MeshConn>,
+    shutdown: CancellationToken,
+) {
+    let peer = conn.peer_id();
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_opened");
+
+    // Phase 1 — accept streams until the FIRST fetch binds a slot. There is no
+    // epoch arm yet (no slot to watch). Publish/directory before a successful
+    // fetch are refused; an unknown-authority fetch — and, indistinguishably,
+    // a fetch for a slot the peer is not admitted to (H1) — is refused and
+    // Phase 1 continues (a later fetch may name an admitting slot).
+    //
+    // The WHOLE phase runs under ONE absolute deadline rather than a select
+    // arm, because a select arm does not bound its own body: once
+    // `accept_stream` wins, `select!` drops the other branch futures and runs
+    // the handler, so an `await` inside it — `read_frame`, a `write_frame`
+    // against a peer that will not read, `dispatch` — parks the deadline and
+    // the shutdown arm along with it. A peer that opens one stream and sends
+    // three bytes of a length prefix would otherwise sit here for the process
+    // lifetime, which is exactly the leak the deadline exists to close.
+    let outcome = tokio::time::timeout(PHASE1_BIND_DEADLINE, async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {
+                    conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+                    return None;
+                }
+                res = conn.accept_stream() => {
+                    let mut stream = match res { Ok(s) => s, Err(_) => return None };
+                    let request: CoordRequest = match read_frame(&mut stream).await {
+                        Ok(r) => r,
+                        Err(e) => {
+                            tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                            return None;
+                        }
+                    };
+                    // Classify, cloning the fetch claim so `request` can move into
+                    // dispatch below without holding a borrow of its body.
+                    let claim = match request.body.as_ref() {
+                        Some(coord_request::Body::Fetch(f)) => f.authority_key_sec1.clone(),
+                        Some(coord_request::Body::Publish(_)) => {
+                            let _ = write_frame(&mut stream, &refused_before_fetch(false)).await;
+                            continue;
+                        }
+                        Some(coord_request::Body::DirPublish(_))
+                        | Some(coord_request::Body::DirQuery(_)) => {
+                            let _ = write_frame(&mut stream, &refused_before_fetch(true)).await;
+                            continue;
+                        }
+                        None => return None,
+                    };
+                    match resolver.resolve(&claim) {
+                        None => {
+                            let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
+                        }
+                        Some(rs) => {
+                            let mut rx = rs.state.subscribe();
+                            // Mark the current epoch seen (notify announces CHANGES),
+                            // then recheck admission — an install racing this bind is
+                            // caught here; a later one fires the watch (Phase 2).
+                            let _ = *rx.borrow_and_update();
+                            if !(rs.admits)(&peer) {
+                                // A resolved slot the peer is not admitted to is
+                                // WITHHELD: the same frame as the None arm, loop
+                                // continued — byte-identical on the wire, so a
+                                // non-member cannot distinguish "root X has a
+                                // slot" (= is a customer) from "no slot" (H1 —
+                                // slot existence is an ADR 0012 §2 operator-only
+                                // concession). CLOSE_REVOKED stays reserved for
+                                // Phase 2's teardown of an already-bound member.
+                                tracing::debug!(target: "agora", peer = %hex(&peer), "coord fetch withheld (peer not admitted to the resolved slot)");
+                                let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
+                                continue;
+                            }
+                            match dispatch(&rs.state, rs.sink.as_ref(), peer, request).await {
+                                Some(r) => {
+                                    if write_frame(&mut stream, &r).await.is_err() {
+                                        return None;
+                                    }
+                                }
+                                None => return None,
+                            }
+                            return Some((rs, rx));
+                        }
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    let (bound, mut epoch_rx) = match outcome {
+        Ok(Some(bound)) => bound,
+        Ok(None) => return, // closed inside Phase 1; it logged its own reason
+        Err(_elapsed) => {
+            // Deliberately state-independent: the same close at the same
+            // elapsed time for every unbound connection, so it is not an oracle.
+            tracing::debug!(target: "agora", peer = %hex(&peer), "coord bind deadline; closing unbound");
+            conn.close(CLOSE_PROTOCOL_ERROR, b"bind-deadline");
+            tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+            return;
+        }
+    };
+
+    // Phase 2 — bound to one slot. The epoch arm mirrors serve_conn (Notify a
+    // survivor, CLOSE_REVOKED a departed peer — the warming→filled squatter);
+    // accepted requests dispatch against the bound slot.
+    //
+    // Admission is re-evaluated on THREE triggers, all calling the same closure
+    // the bind used: an epoch advance, a periodic tick, and immediately before
+    // every dispatch. The epoch arm alone was not enough — membership does not
+    // change when entitlement lapses, so a lapsed tenant's session kept
+    // fetching, publishing and receiving notifies for free until it or the
+    // process ended. The tick is what turns a lapse into a teardown; the
+    // pre-dispatch check is what keeps a lapsed session from being SERVED in
+    // the window before the next tick.
+    let mut recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + PHASE2_ADMISSION_RECHECK,
+        PHASE2_ADMISSION_RECHECK,
+    );
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                break;
+            }
+            _ = recheck.tick() => {
+                if !(bound.admits)(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
+            }
+            res = epoch_rx.changed() => {
+                if res.is_err() {
+                    break; // state dropped — shutting down
+                }
+                let epoch = *epoch_rx.borrow_and_update();
+                if !(bound.admits)(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
+                if let Ok(mut stream) = conn.open_stream().await {
+                    let _ = write_frame(
+                        &mut stream,
+                        &Notify {
+                            authority_key_sec1: bound.state.authority().to_vec(),
+                            epoch,
+                        },
+                    )
+                    .await;
+                }
+            }
+            res = conn.accept_stream() => {
+                let mut stream = match res { Ok(s) => s, Err(_) => break };
+                // Bounded, for the same reason Phase 1 is: this body is not
+                // polled by the select, so an unbounded frame read parks the
+                // recheck tick, the epoch arm and shutdown with it — a bound
+                // session that stalls mid-frame would never be torn down, only
+                // never served. A real client opens the stream and writes the
+                // frame in the same breath.
+                let framed =
+                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_frame(&mut stream)).await;
+                let request: CoordRequest = match framed {
+                    Ok(Ok(r)) => r,
+                    Ok(Err(e)) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
+                        break;
+                    }
+                    Err(_elapsed) => {
+                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord request read timed out");
+                        break;
+                    }
+                };
+                // Re-check before serving, not only on the tick: between two
+                // ticks a session can lapse, and this is the request that
+                // would have been served for free.
+                if !(bound.admits)(&peer) {
+                    close_revoked(&conn, &peer);
+                    break;
+                }
+                match dispatch(&bound.state, bound.sink.as_ref(), peer, request).await {
+                    Some(r) => {
+                        // Bounded too: a peer that stops reading its own
+                        // response is the same stall wearing a different hat.
+                        let written =
+                            tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, write_frame(&mut stream, &r))
+                                .await;
+                        if !matches!(written, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+}
+
+/// A `Publish`/directory request arrived before any successful fetch bound the
+/// session's slot — refused with the matching response type.
+fn refused_before_fetch(directory: bool) -> CoordResponse {
+    if directory {
+        CoordResponse {
+            body: Some(coord_response::Body::DirRefused(DirectoryRefused {
+                reason: "directory before fetch".to_string(),
+            })),
+        }
+    } else {
+        CoordResponse {
+            body: Some(coord_response::Body::PublishRefused(PublishRefused {
+                reason: "publish before fetch".to_string(),
+            })),
+        }
+    }
+}
+
+/// A fetch named an authority with no purchase-gated slot — also the WITHHELD
+/// answer when the named slot exists but the peer is not admitted to it (H1:
+/// the two cases must stay byte-identical, or slot existence becomes a
+/// paid-status oracle).
+fn fetch_unknown_authority() -> CoordResponse {
+    CoordResponse {
+        body: Some(coord_response::Body::FetchRefused(FetchRefused {
+            reason: "unknown authority".to_string(),
+        })),
+    }
+}
+
+/// Dispatch one request against ONE resolved serving state. Pure with respect
+/// to the connection — `peer` is the AUTHENTICATED identity (admission proved
+/// membership; about-self checks bind to it). `Publish` is the one arm that
+/// leaves this module: it routes through the persona's install gate via the
+/// sink.
+///
+/// Public so the hosted multi-slot relay (`proxenos-agora`, byzantion/10.2) can
+/// reuse the exact per-request semantics after it resolves the session's slot
+/// (fetch-first authority routing) — the per-slot `state`/`sink` are the slot's
+/// own, so isolation is the caller's resolution plus this function's
+/// unchanged, single-authority body. [`serve_conn`] (single-mesh seats /
+/// supervisor) calls it identically.
+pub async fn dispatch(
     state: &CoordServerState,
     sink: &dyn CoordInstallSink,
     peer: MeshId,
@@ -402,7 +752,7 @@ async fn handle_request(
                 }
             }
         }
-        coord_request::Body::Publish(p) => match sink.publish(p.snapshot).await {
+        coord_request::Body::Publish(p) => match sink.publish(peer, p.snapshot).await {
             InstallDisposition::Installed { epoch }
             | InstallDisposition::AlreadyCurrent { epoch } => {
                 coord_response::Body::Installed(PublishInstalled { epoch })
@@ -430,4 +780,209 @@ async fn handle_request(
         }),
     };
     Some(CoordResponse { body: Some(body) })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use proxenos_ipc::{CloseCause, MeshError, MeshStream, PathMetrics};
+
+    use super::*;
+
+    /// A connection that accepts nothing, ever — the shape of a peer that
+    /// dialled, was admitted by the coarse transport relaxation, and then went
+    /// quiet. `accept_stream`/`closed` are `pending()`, so under a paused clock
+    /// the runtime is idle and the deadline auto-advances.
+    struct SilentConn {
+        peer: MeshId,
+        closes: Mutex<Vec<(u32, Vec<u8>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for SilentConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("silent".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// A connection that yields exactly ONE stream, which then never delivers
+    /// a frame — the peer that opens a stream and writes nothing (or three
+    /// bytes of a four-byte length prefix). The stall is inside the select
+    /// arm's BODY, which is the case `SilentConn` cannot reach.
+    struct StalledStreamConn {
+        peer: MeshId,
+        closes: Mutex<Vec<(u32, Vec<u8>)>>,
+        handed_out: AtomicBool,
+    }
+
+    /// A stream whose reads never complete and whose writes are discarded.
+    struct StalledStream;
+
+    impl tokio::io::AsyncRead for StalledStream {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+    impl tokio::io::AsyncWrite for StalledStream {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for StalledStreamConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::COORD_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("stalled".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            if self.handed_out.swap(true, Ordering::SeqCst) {
+                std::future::pending().await
+            } else {
+                Ok(Box::new(StalledStream))
+            }
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// A resolver that must never be consulted: an unbound connection never
+    /// names an authority, so Phase 1 has nothing to resolve.
+    struct NeverResolves;
+    impl CoordSlotResolver for NeverResolves {
+        fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
+            panic!("Phase 1 resolves only on a fetch; this connection sent none")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unbound_hosted_session_is_closed_on_the_bind_deadline() {
+        // P14: `serve_conn` closes a non-member before reading a frame; the
+        // hosted router cannot, so an admitted-but-silent peer used to park on
+        // `accept_stream()` for the process lifetime — no idle timeout, no
+        // epoch watch, no recheck. N connections opened inside one warming
+        // window leaked N QUIC connections and N tasks, permanently.
+        let conn = Arc::new(SilentConn {
+            peer: [7u8; 32],
+            closes: Mutex::new(Vec::new()),
+        });
+        let started = tokio::time::Instant::now();
+
+        // Returns rather than hanging — the assertion is that this completes.
+        serve_conn_routed(
+            Arc::new(NeverResolves),
+            conn.clone(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert_eq!(
+            conn.closes.lock().unwrap().as_slice(),
+            [(CLOSE_PROTOCOL_ERROR, b"bind-deadline".to_vec())],
+            "closed once, on the documented code + reason"
+        );
+        assert!(
+            started.elapsed() >= PHASE1_BIND_DEADLINE,
+            "and not before the deadline"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_stalled_mid_frame_is_closed_on_the_bind_deadline() {
+        // The sharp half, and the one an arm-local deadline could not reach:
+        // `select!` stops polling its branches once a branch is chosen, so an
+        // `await` in the handler body parks the deadline too. A peer that
+        // opens ONE stream and then writes nothing would otherwise hold the
+        // connection, its task and (on a 4 MiB length claim) its buffer for
+        // the process lifetime — the exact leak the deadline exists to close.
+        let conn = Arc::new(StalledStreamConn {
+            peer: [9u8; 32],
+            closes: Mutex::new(Vec::new()),
+            handed_out: AtomicBool::new(false),
+        });
+        let started = tokio::time::Instant::now();
+
+        serve_conn_routed(
+            Arc::new(NeverResolves),
+            conn.clone(),
+            CancellationToken::new(),
+        )
+        .await;
+
+        assert_eq!(
+            conn.closes.lock().unwrap().as_slice(),
+            [(CLOSE_PROTOCOL_ERROR, b"bind-deadline".to_vec())],
+            "the deadline must reach a connection stalled INSIDE the arm body"
+        );
+        assert!(started.elapsed() >= PHASE1_BIND_DEADLINE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_beats_the_bind_deadline() {
+        // Precedence: the `biased;` select puts shutdown first, so a drain
+        // closes `shutdown` and never `bind-deadline`.
+        let conn = Arc::new(SilentConn {
+            peer: [8u8; 32],
+            closes: Mutex::new(Vec::new()),
+        });
+        let token = CancellationToken::new();
+        token.cancel();
+        serve_conn_routed(Arc::new(NeverResolves), conn.clone(), token).await;
+        assert_eq!(
+            conn.closes.lock().unwrap().as_slice(),
+            [(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+    }
 }

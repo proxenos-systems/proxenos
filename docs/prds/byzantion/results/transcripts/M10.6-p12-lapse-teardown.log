@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID aa00e339-9c3c-4887-94d0-b8427d27c24b with nextest profile: default
+    Starting 1 test across 3 binaries (78 tests skipped)
+        PASS [   1.095s] (1/1) proxenos-agora::coord hosted_multitenant::a_bound_session_is_torn_down_when_its_entitlement_lapses
+────────────
+     Summary [   1.095s] 1 test run: 1 passed, 78 skipped

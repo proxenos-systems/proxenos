@@ -2033,6 +2033,55 @@ CLAUDE.md "Versioning conventions" carries the short rule).
     to `proxenos-sandbox`) grows those crates. `tokei` + `git log` are authoritative; each
     summary carries a "metrics note" saying so.
 
+- **A doc citation is a claim about the tree, and the tree is checked (the
+  "citations resolve" rule).** When a normative doc says a property is *pinned
+  by* / *tripwired by* / *asserted by* / *guarded by* / *enforced by* / *proven
+  by* / *covered by* a backticked name, that name is load-bearing: the reader
+  stops looking because the sentence told them where the enforcement lives. A
+  renamed or deleted test turns the sentence into unpinned prose with no diff
+  anywhere and no red anywhere — the same end state as an invariant that was
+  never enforced, reached more quietly. Three mechanical checks therefore run
+  over the normative corpus (`CLAUDE.md`, `docs/architecture/**.md` including
+  this file, `docs/decisions/**.md`; fenced code blocks stripped first).
+  **(1)** Every backticked `lower_snake` identifier inside a citation clause
+  must resolve — first against the `#[test]`/`#[tokio::test]` index, else
+  against a whole-word token scan of the tree. **(2)** Where a bullet cites an
+  in-repo `.sh` script as its enforcer, every backticked `CamelCase` /
+  underscore-joined / `*.swift` / `*.rs` token in that bullet must appear
+  literally in that script — a grep-based assertion that never greps for the
+  token the rule is about prints PASS forever (byzantion/10 audit, P23: the
+  bounded-egress script's pattern omitted the very
+  `INFOPLIST_KEY_NSAppTransportSecurity*` token this file names as the vehicle).
+  The arm is restricted to shell scripts on purpose; a program with structured
+  logic is not checkable by substring. **(3)** A doc-cited `` `CONST = N` ``
+  must equal the Rust `const`/`static` or proto enum member of that name;
+  non-literal initializers (`24 * 3600`) never enter the index and are skipped,
+  never evaluated — a lint that evaluates Rust is a Rust evaluator. The code
+  index is DERIVED from `git ls-files`, not curated: it inherits `.gitignore`,
+  needs no root or extension list, picks up a new crate the day it lands, and —
+  because untracked files are invisible to it — a citation can never be
+  satisfied by a scratch file in the working tree. The one curated list is a
+  two-entry deny-list (`spikes/`, `third_party/`) excluded from the *test* index
+  only: an invariant pinned to a throwaway or a vendored upstream test silently
+  unpins on a spike cleanup or a vendor bump, so citing one must fail.
+  **What this rule is not:** it never requires an invariant to cite anything —
+  the citation verb is what makes a name a claim rather than a mention, and
+  dropping it would put 1283 backticked identifiers in scope instead of 21 —
+  and it cannot tell a real pin from a test that pins the wrong shape. The
+  byzantion/10 audit found three tests whose names and citations were flawless
+  and whose assertions could not reach the property they were named for
+  (`2d7365f` wrote all four H1–H4 tests and their citations in one commit).
+  Naming the test at a milestone close is a checklist discipline; this rule only
+  keeps the names that exist honest, and the cheapest way to silence it —
+  deleting the citation — is caught by review, not by code. `docs/prds/**`,
+  `docs/foundation/**` and `docs/future/**` are out of scope: a PRD is a dated
+  record of what was planned and built, not a contract re-read before a change,
+  and `docs/future/` is forward-looking by construction. That exclusion is
+  legitimate **only while a phase close recasts its normative content into this
+  file** (the AS-BUILT rule) — if that stops, the scope widens. Enforced by
+  `node tools/tracker/tracker.mjs cite`, run from `tracker.mjs lint` in the
+  `docs-tracker` CI job; grammar and scope list in `tools/tracker/README.md`.
+
 - **Tracked-doc headers are machine-read; GitHub issues are a generated mirror
   (the docs tracker, ADR 0025).** The `docs/decisions/` header grammar — H1
   `# ADR NNNN — Title` with the number matching the filename; first blockquote
@@ -2102,12 +2151,15 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   workspace build**, and activates only against a valid entitlement JWT. The
   separate-repository + mere-aggregation structure of ADR 0009 decision point 2 is
   RETIRED; the surviving shield is the project's copyright ownership (the HA-CAA),
-  which is what makes the in-repo dual-license sound. (`ee/` exists as of
-  byzantion/2.1 as scaffolding — README + `COMMERCIAL-LICENSE.md`, no crates;
-  the CI license job enforces the boundary both directions; the tier's OWN
-  workspace manifest arrives with the first crate, cargo refusing a
-  member-less workspace; root `deny.toml` learns the `LicenseRef` when that
-  first crate lands.)
+  which is what makes the in-repo dual-license sound. (`ee/` is LIVE as of
+  byzantion/10.3: the first crate is `ee/crates/proxenos-entitlementd` — the
+  entitlement service core — under the tier's OWN workspace manifest +
+  committed lock (`ee/Cargo.toml`, the quarantine idiom) and its own
+  `ee/deny.toml`; the root `deny.toml` carries the mirroring `LicenseRef`
+  allow entry. The activation clause above is the tier POSTURE, not yet
+  machinery: gating entitlementd on itself is circular, so the
+  activation-gate half of `future/0039` stays Open until the second `ee/`
+  crate — the first customer-deployed feature.)
 
 - **The license boundary is a one-way dependency edge.** `ee/` MAY depend on AGPL
   crates; **no AGPL crate (no `crates/*`, no app member) may depend on `ee/`**. The
@@ -2119,12 +2171,20 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   openness the zero-knowledge claim depends on may be placed in the commercial tier
   (ADR 0010, decision point 3). Product-tiering happens only ABOVE that floor.
 
-- **When `ee/` is first created, the gates extend to the boundary (forward item,
-  the coordinator phase).** `deny.toml` must accept the commercial `LicenseRef` for
-  `ee/` paths while the AGPL tree keeps requiring the `AGPL-3.0-only` SPDX header;
-  the dependency-license gate (`cargo deny check licenses`) must stay green for both
-  trees; and the one-way dependency edge above must be enforced. Until `ee/` exists,
-  no `deny.toml`/SPDX change is made — this is captured in prose now.
+- **The gates extend to the boundary (LIVE as of byzantion/10.3).** Both
+  `deny.toml`s accept the commercial `LicenseRef` — `ee/deny.toml` is the gate
+  that evaluates the tier's graph (the `LicenseRef` crates over the AGPL
+  path-dep subtree, both sides allowed), the root file carries the mirroring
+  entry (unmatched there by construction, warn-level) — while the AGPL tree
+  keeps requiring the `AGPL-3.0-only` SPDX header. The CI `license` job
+  enforces the header boundary BOTH directions plus the POSITIVE half (every
+  `ee/**.rs` carries the commercial SPDX header AND the PBC holder line); the
+  hosted `ee` job runs the tier's own gate (fmt / clippy `-D warnings` / test
+  / `cargo deny`, ubuntu-only, via `--manifest-path ee/Cargo.toml`). The
+  one-way edge is a BUILD fact, not a review rule: the root workspace never
+  enumerates `ee/` (not a member), and the root gate is green with `ee/`
+  deleted (proven at 10.3; re-proven at the 10.6 capstone —
+  `ee_absent_builds_green`, `results/M10.6.jsonl`).
 
 - **Dependencies must be AGPL-outbound-compatible.** Every dependency must be
   redistributable under an AGPL-3.0-only outbound (permissive, or GPL/AGPL-
@@ -2279,6 +2339,85 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   and any further trust-affecting change is a v3 + a new ADR
   (`0042`-class riders fold in). The capability envelope is untouched
   (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
+- **The relay-entitlement voucher is the FOURTH `LABEL || payload`
+  root-signed artifact (byzantion/10.1, ADR 0028 decision 3).**
+  `proxenos-mesh-cert/voucher.rs` — P-256/RFC 6979 over
+  `labeled(VOUCHER_DOMAIN_LABEL, payload)`, the same lib.rs root-artifact
+  idiom (its own per-type, per-version, NUL-terminated label
+  `proxenos-relay-voucher-v1\0`; a v2 is a NEW label constant, never an
+  edit; the append-only freeze discipline above covers it), with the
+  external-custody `voucher_signing_bytes`/`assemble_voucher` seam and
+  `VerifiedVoucher`'s no-public-constructor from birth. The one novelty is
+  the **inverted trust direction**: unlike cert/snapshot/revocation (signed
+  by the authority they name), a voucher is signed by a **Proxenos issuer
+  key** and the mesh root it entitles (`root_pub_sec1`, the FULL 65-byte
+  SEC1 — never a hash, verified at exactly 65 bytes so the derived
+  `root_pub_hash` = `SHA-256(SEC1)` slot key is unambiguous) is **payload
+  data**. Verification is offline/stateless/fail-closed against a *plural*
+  pinned issuer-key set (rotation = pin both, rotate mint, unpin old),
+  selecting by the 8-byte `SHA-256`-prefix `issuer_key_id` (a
+  non-authoritative hint — the full pinned SEC1 key does the verifying, so
+  the JWT-`jwk`-header embedded-key failure class is structurally
+  unreachable); max-validity + forward-skew guards enforced at mint AND
+  verify; presented as a base64url-no-pad Bearer token. ADR 0019 decision 2
+  is UPHELD — the voucher is a parallel artifact that never reads or rides
+  the membership snapshot. The `sha2`/`base64` deps are graph-neutral
+  (`sha2` already transitive via `p256`; `base64url` is a distinct engine of
+  the workspace-registered `base64`); neither is on the signature-trust
+  path (byte-exact P-256 over full SEC1 keys). Kinds stay 51; no IPC tag,
+  grant, proto, or migration. Golden-vectored in the DEFAULT gate.
+- **A FIRST bind confirms liveness with the rail, and fails CLOSED
+  (post-byzantion/10, 2026-08-07).** `/v1/subscribe` creating a subscription
+  — no row yet for that `originalTransactionId` — asks the App Store Server
+  API whether the subscription is live, and refuses when it cannot get an
+  answer. Every other arm has a row whose own event history is the guard (the
+  byzantion/10 audit's P3 fix) and MUST NOT touch the network: that scope is
+  what makes fail-closed defensible, since `/v1/voucher` — the daily hot path
+  on every seat — is a pure store read, folds are push-driven, and relay
+  admission never contacts the service at all. The rules:
+  - **The guard lives in the store's create arm**, not the caller:
+    `bind_app_store_transaction` refuses with
+    `BindError::FirstBindNeedsRailConfirmation` unless handed
+    `FirstBindLiveness::Confirmed`. The caller cannot know it is a create
+    until the store's SELECT says so, and a second copy of that predicate in
+    the handler is precisely the drift `period_advances` exists to prevent.
+    The whole finding was a guard placed in the other arm.
+  - **The rail call is OUTSIDE the store transaction.** The bind opens
+    `BEGIN IMMEDIATE` (audit P29), so a lookup threaded into it would hold
+    SQLite's write lock across a call to Apple and serialize every writer
+    behind Apple's latency. Two short transactions, never one long one.
+  - **Only signed fields decide.** `confirm_live` reads the transaction JWS
+    Apple signed — `revocationDate` above all. The unsigned numeric `status`
+    in the response envelope is the trust shortcut `appstore/client`'s module
+    docs refuse, so it is never read; the consequence, recorded, is that
+    Apple's billing GRACE period is not modeled and such a subscription binds
+    only once a renewal advances its expiry. Apple's answer also re-clears
+    `AppStorePolicy::admits` — a genuine reply about another app confirms
+    nothing.
+  - **Two refusals, both closed**: 403 `subscription_not_live` (the rail says
+    refunded/expired/absent/not-ours; the log names which of the six) and 503
+    + `Retry-After` `rail_unavailable`. Neither writes a row, so a retry needs
+    only a fresh nonce, and Proxenos Root leaves the transaction unfinished so
+    Apple re-delivers it.
+  - **The environment cannot diverge by construction.** ONE `Environment`
+    value builds both `AppStorePolicy` and the client, and `admits` has
+    already enforced strict equality at gate 4 before the bind — so the host
+    reached is always the environment enforced. Apple's sandbox and production
+    are different HOSTS; a fixed one would make every sandbox rehearsal bind
+    fail closed against production.
+  - **The bypass is compile-gated, never runtime.** `LivenessCheck`'s
+    `NoRailXcodeOnly` variant is `#[cfg(feature = "storekit-dev")]`, so a
+    production binary cannot express it — the same mutual exclusion
+    `appstore::anchors` uses for the trust chain. A storekit-dev build serves
+    only `--app-store-environment xcode`, and a production-anchored build
+    refuses that environment outright.
+  - **Fail-closed makes the App Store Connect key an AVAILABILITY dependency
+    for new subscriptions**, so it is asserted twice: custody-checked and
+    parsed at startup (a refusal to START, not a refusal to every later
+    customer), and a DETACHED background probe logging
+    `event="asc_key_rejected"` at ERROR. The probe must never block startup —
+    that would hand `/v1/voucher` the Apple dependency this whole scope
+    exists to keep off it.
 - **External-signer minting keeps the ⑥ stamping discipline
   (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
   force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
@@ -2300,6 +2439,47 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   committed vectors under `crates/proxenos-mesh-cert/tests/vectors/` are
   the cross-language conformance contract; platform fixtures are verified
   in the DEFAULT gate.
+- **Proxenos Root's egress is BOUNDED, and the subscription pane is the
+  scoped exception (byzantion/10.4).** The phone app holds the mesh's root
+  of trust; before 10.4 it opened no socket at all — ceremony requests
+  arrive as files and signed artifacts leave as files, and that isolation
+  is load-bearing, not incidental. The relay-subscription pane adds
+  **exactly two origins**: the entitlement service (the app's own egress)
+  and StoreKit (OS-mediated, no app-level socket). The rules:
+  - **ONE network-bearing source file** in the app target
+    (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
+    field, a discovered value, or anything a ceremony request can
+    influence. "One client" is the property; "a small number" is not.
+  - **No App Transport Security exception**, so the one client cannot be
+    pointed at a plaintext or otherwise-weakened origin. (The app generates
+    its `Info.plist` from build settings, so an exception would live as
+    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
+    the check looks.)
+  - **The ceremony and signing paths stay byte-unchanged**, proven by diff
+    rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
+    `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
+    `MembershipDiff`.
+  - **Nothing root-signed leaves except the subscribe-bind proof**, which is
+    scoped to one server nonce and one Apple transaction and is worthless
+    outside that pair.
+  Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
+  hosted-CI-covered** (there is no iOS lane; its output belongs in the
+  commit body of any `ios/` change). The subscribe-bind message is assembled
+  in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
+  bounded exception to the stamping discipline above, admissible because the
+  artifact is a challenge-response — nothing stamped, nothing persisted, no
+  validity window beyond the nonce's — and because routing it through the
+  shim would require rebuilding the signing XCFramework, which is exactly
+  the diff the third rule keeps empty. The committed
+  `subscribe-bind-*` vectors are what keep the two implementations honest;
+  ARTIFACT assembly (certs, snapshots) stays FFI-only, without exception.
+  The entitlement service's `/v1/*` shapes are now a **cross-boundary
+  contract** (an AGPL client implements an `ee/` service's wire — the license
+  edge crossed by protocol, which is allowed, rather than by dependency, which
+  is not): paths and field
+  names are append-only and versioned BY PATH, since the two halves ship on
+  independent cadences and a phone in the field cannot be updated in lockstep
+  with a redeploy.
 - **Authority/issuer identity is a claim, never a key source.** The
   `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
   which pinned trust anchor to verify against: a verifier MUST resolve them
@@ -2501,10 +2681,208 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   infrastructure persona; coordinator-only mode is its formalized LAN
   shape). Coordinators self-advertise the append-only directory service
   string `coord`; seats derive coordinator fetch targets from membership ∩
-  directory (static `[[mesh.coordinators]]` = bootstrap + manual
-  override). Coord serving is membership-admission-gated only —
+  directory (hosted: populated only post-binding-fetch — the 10.6b ordering
+  rule in the hardening bullet below; static `[[mesh.coordinators]]` =
+  bootstrap + manual override). Coord serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
+- **The hosted multi-tenant relay is the standalone agora binary's
+  entitlement-gated fork (byzantion/10.2, ADR 0028 decision 7).** Absent
+  `[relay.entitlement]` the single-mesh `run` is byte-identical to pre-10.2;
+  present, `run_hosted` generalises the one phone-signed gate into an **N-slot
+  registry keyed by `root_pub_hash = SHA-256(root_pub_sec1)`** — the SAME value a
+  verified relay-voucher names (`proxenos_mesh_cert::root_pub_hash`, the 10.1
+  voucher↔coordinator-authority join, single-sourced), so a slot's voucher and
+  its coordinator fill resolve to ONE slot. **Admission is the SINGULAR
+  predicate**: a valid `tier=paid` voucher for root R AND R's endpoint in R's own
+  verified snapshot — there is **no exempt path and no universal key** (the
+  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated). A
+  `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
+  pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
+  is the isolation fence; registry routing is a convenience). Two bounded per-slot
+  relaxations: the **warming window** (a still-empty slot provisionally admits any
+  voucher-valid connection for `warming_secs` so a seat can ride a connection to
+  (re)publish its snapshot; the membership sweep evicts squatters on fill
+  (`revocation_disconnect`), a still-empty lapsed window drops the provisional
+  admits (`warming_expired`); a boot-seeded slot is pre-filled ⇒ never warms) and
+  the **entitlement horizon** (a lock-free `AtomicU64` `fetch_max` ratchet **per
+  SLOT, not per-connection** — a live iroh connection never re-presents its token;
+  the sweep disconnects a slot's connections once `now > horizon +
+  sweep_slack_secs`, `entitlement_disconnect`). `get_or_create` is
+  **purchase-gated** — only the voucher-verified path (or the boot seed) mints a
+  slot, the coordinator only ever fills an existing one. ONE unified sweep, run on
+  every install (via a wake `Notify`) AND the periodic tick, with precedence
+  **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
+  (the boot slot never). The deny grammar is parsing-stable — `entitlement:
+  missing voucher` / `invalid voucher (<why>)` / `voucher expired` (each an
+  `entitlement_deny` event), beside `unauthorized: endpoint not in mesh
+  membership` (a `deny`) for a valid voucher whose endpoint is not a member. The
+  JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
+  four single-mesh kinds (`allow`/`deny`/`disconnect`/`revocation_disconnect`)
+  emit byte-identically and the six hosted kinds (`entitlement_deny`,
+  `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
+  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
+  also traced regardless of the sink, so the emission LEVEL follows the
+  attribution: slot-attributed lines emit at `debug` (below the binary's `info`
+  default) and slot-less lines at `info`. Unsetting `events_jsonl` is therefore
+  half the ZDR mitigation and the filter is the other half — a hosted deployment
+  running at `debug` on a persistent journal retains the paying roster with the
+  sink off. `membership_is_empty`
+  (the warming predicate's input) reports non-empty on a poisoned lock — fail
+  closed. Everything is RAM-only; the ZDR guard stays green (no
+  `proxenos-store`/`proxenos-audit` edge). Config: `[relay.entitlement]` (an
+  Option on `RelaySection`, `deny_unknown_fields`; `warming_secs` default 120,
+  `sweep_slack_secs` default 86400) **requires `[coordinator]`** (startup bail —
+  slots fill ONLY via coordinator publish; an empty `issuer_pubs` also bails).
+  `issuer_pubs` pins WHATEVER issuer the operator trusts (raw 65-byte SEC1 files,
+  plural for rotation) — the property that makes a self-hosted multi-tenant relay
+  (own issuer, own entitlement service, zero Proxenos involvement) the **sovereign
+  twin of the managed tier**; its docstring carries the one footgun — pinning the
+  Proxenos issuer key donates your box to every paying Proxenos mesh (pin your
+  own). No IPC tag, grant, proto, migration, or new dep in the root workspace
+  (the phase closed at 0.22.0 with the wire footprint still zero).
+- **The 10.2 hosted-gate hardening (post-review 2026-07-23; the PRD's H1–H4).**
+  Four residuals folded into the as-built above, each normative:
+  **(H1 — no paid-status enumeration oracle, for a FILLED slot.)** The hosted
+  coord router
+  (`serve_conn_routed` Phase 1) answers a fetch that resolves a real slot the
+  peer is NOT admitted to **byte-identically to the unknown-authority arm**
+  (`fetch_unknown_authority()`, loop continued) — never a close — so a
+  non-member cannot distinguish "root X has a slot" (= is a customer) from "no
+  slot"; slot existence stays an ADR 0012 §2 operator-only concession.
+  `CLOSE_REVOKED` is reserved for Phase 2's teardown of an already-bound member
+  (epoch advance, the periodic admission recheck, or the pre-dispatch check —
+  byzantion/10 audit P12).
+  **AS-BUILT residual (byzantion/10 audit P13), normative: the property does
+  NOT hold while a slot is WARMING, and cannot be made to.** Warming means
+  membership is empty, which is exactly what admits any voucher-holder, so the
+  server holds no bit distinguishing a bootstrapping member from a prober —
+  there is nothing to branch on. Withholding the warming fetch instead is not
+  available: `coordinator.rs` sends `Publish` only inside the `SendMeYours`
+  response arm, so a seat that never receives a fetch answer never publishes,
+  the slot stays empty, the window lapses, and prune drops it — permanently.
+  Routing `Publish` in Phase 1 to compensate would itself create an oracle,
+  since Phase 1 refuses every publish identically today. The residual is
+  bounded three ways and pinned by
+  `foreign_slot_fetch_is_withheld_when_filled_and_leaks_while_warming`: a
+  FILLED slot (every working paying mesh) still answers the withheld frame; the
+  window is exactly H4's already-accepted one, now
+  `warming_secs + PHASE2_ADMISSION_RECHECK` (and at most `PHASE1_BIND_DEADLINE`
+  for a prober that never binds); and the bar is possession of
+  `root_pub_sec1`, the same bar at which the entitlement service already splits
+  404-never-subscribed from 403-lapsed (`future/0046` §11 Q3, open and
+  accepted). Design record + the structural closure that would make H1
+  unconditional:
+  [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md).
+  **(H2 — the relay self-admits its OWN colocated coordinator.)** In hosted
+  mode the coordinator endpoint dials its own relay voucher-less; the gate
+  short-circuits `admit_entitlement` to Allow for EXACTLY the process's own
+  coordinator transport `endpoint_id` (threaded from `run_hosted` into
+  `with_entitlement`), before the voucher check. NOT an operator exempt-root —
+  the id is the relay recognizing ITSELF, never configuration — so ADR 0028
+  decision 7's no-exempt-ROOT rule is intact. H2's arm is AS-BUILT a
+  gate-level unit test — the flip's precondition, asserted by
+  `colocated_coordinator_survives_the_flip` (access.rs) — plus the m105a live
+  stand-up (the rig's coordinator self-dials its own gated relay, the fsn1
+  config shape); both ran at the pin BEFORE the 2026-08-06 flip, and fsn1's
+  coordinator served epoch 17 through its own gated relay after it.
+  **(H3 — a (re)created slot's epoch floor survives prune.)** `SlotRegistry`
+  keeps a process-lifetime `root_pub_hash → max epoch ever installed` map that
+  `prune()` NEVER clears. **AS-BUILT (byzantion/10 audit P1): the floor is a
+  REPLAY bar, and the install-iff-greater rule is a separate comparison** —
+  `AgoraState::install_floored` refuses `candidate < floor` OR
+  `candidate <= installed`, never one `<=` against `max(installed, floor)`. A
+  revoked ex-member's retained stale self-including snapshot + a free voucher
+  cannot re-seed a pruned-then-recreated slot, because such a snapshot
+  necessarily predates the epoch that revoked them; the mesh's OWN current
+  epoch, equal to the floor, still refills the slot, which the folded `<=`
+  refused — a permanent lockout recoverable only by an agora restart or a phone
+  ceremony. Floor 0 (every single-mesh caller) stays behavior-identical to
+  plain `install`. **Honest limit: the floor survives
+  PRUNE, not process RESTART** — a hosted relay's revocation view is
+  best-effort and resets at restart (the ZDR cost); the SEAT's own admission,
+  not the relay's, is the security boundary.
+  **Second honest limit, recorded with the split (byzantion/10 audit P32): the
+  at-floor admit is safe only while the floor TRACKS the mesh's epoch.** `floor`
+  is the max epoch THIS RELAY ever installed, not the mesh's signed epoch. If a
+  revocation ceremony advances the mesh while its seats are offline — which is
+  exactly the idle window `prune` requires — the relay's floor stays at the
+  pre-revocation epoch, and the revoked device, which is inside its own retained
+  snapshot at that epoch, can obtain a voucher (`/v1/voucher` is
+  unauthenticated), be warming-admitted to the recreated slot, and refill it.
+  Filling ENDS warming, so seats added at the revoking epoch or later are then
+  refused on both planes and cannot publish the newer snapshot to correct it,
+  until the floor is cleared. It is a race, not a certainty — an
+  honest seat that reconnects first publishes the newer epoch and the stale
+  snapshot is refused below it — and the same stale view persists anyway on a
+  slot that never pruned. The folded `<=` refused this case, at the price of
+  refusing every honest refill as well; both readings are recorded rather than
+  one being asserted as costless. **Recovery is SIGHUP**
+  (`SlotRegistry::clear_epoch_floors`, wired to the hosted run loop's existing
+  SIGHUP arm) — exactly the clearing a restart already performs, without
+  dropping every other tenant's connections to recover one. So the floor
+  survives PRUNE and is reset by RESTART **or SIGHUP**; triggering either needs
+  shell on the relay host, so the lever confers nothing an operator did not
+  already have. Design record and the structural closure that would remove the
+  residual:
+  [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md).
+  **(H4 — warming is bounded-concurrency, and that is ALL it is.)** A
+  voucher-holder is not a member (`/v1/voucher` is unauthenticated, root keys
+  are semi-public), so warming admits are capped at
+  `WARMING_MAX_CONCURRENT = 2` per slot, counted as DISTINCT ENDPOINTS
+  (`unauthorized: warming window at capacity`, a `deny` event — the
+  `unauthorized:` family; the parsing-stable grammar gains no new prefix). The
+  cap never applies to members. **AS-BUILT residual (byzantion/10 audit P2),
+  normative: the cap protects no one in particular.** It bounds concurrency and
+  nothing else — during warming membership is EMPTY by construction, which is
+  exactly what admits any voucher-holder, so the relay holds no bit by which it
+  could prefer a bootstrapping member over a squatter, and any cap K is filled
+  by K free endpoint keys. Counting endpoints rather than connections raises a
+  squatter's cost from K connections to K keypairs and keeps an honest member's
+  own NAT rebind off its second seat; it is defence in depth, never a guarantee
+  for the member. Because an already-seated endpoint always clears the endpoint
+  count, a SECOND ceiling carries the connection bound the first one drops:
+  `WARMING_MAX_LIVE_CONNS = WARMING_MAX_CONCURRENT * 2` — each seated endpoint
+  may hold one active connection plus one replaced-but-not-yet-unregistered one,
+  which is exactly the honest NAT rebind the endpoint count exists to admit.
+  Both are needed, and the reason is a dependency fact rather than a
+  preference: `iroh-relay` does not CLOSE the connection it replaces (it parks
+  it on an unbounded `inactive` list and reaps it only cooperatively, via the
+  keepalive or the active connection ending), so nothing below us bounds a peer
+  that keeps its replaced connections open. The membership path `record_live`
+  still has no cap — a filled slot's connections belong to signed members,
+  which is a different threat model. TWO residuals
+  stand, both bounded by the window and both only on a MEMBERLESS slot:
+  ~`warming_secs` of free relay transit per prune→recreate cycle, and DENIAL OF
+  BOOTSTRAP — a squatter at the cap keeps the victim's real seat out of the only
+  path by which an empty slot can be filled, and re-takes the seats on its own
+  reconnect timing when the window lapses. Both cost possession of
+  `root_pub_sec1`, the same actor bar as `future/0046` §11 Q3 (a different
+  property class — that one accepts a disclosure, this one a bounded denial);
+  neither is eliminated, because eliminating them needs a member signal warming
+  does not have.
+  **(The hosted-directory ordering rule — byzantion/10.6b, the flip's one
+  defect.)** A hosted coordinator's directory is populated only after a
+  session's binding fetch — the slot-resolving router refuses directory ops
+  until a fetch binds the slot — and derived dialing (membership ∩ directory)
+  depends on that directory, so a seat-side publisher MUST publish after its
+  first successful fetch, never as the session's first frame (`future/0059`,
+  fixed at `74e9c47`; the pre-fix order left a hosted mesh's directory
+  permanently empty and took fleet presence dark for ~45 minutes at the flip —
+  asserted per router persona by
+  `the_real_client_publishes_its_node_addr_to_a_hosted_directory` and
+  `the_real_client_still_publishes_to_a_single_mesh_directory`, and the
+  byzantion/10.2 lesson stands: the hosted fork widened only the server side;
+  seat-side state needs hosted end-to-end coverage too).
+- **A BYO self-hosted relay is private by construction — privacy is the
+  membership gate, not the voucher (byzantion/10.2, as-built).** There is no
+  allow-all path: `MeshAccessControl` admits only endpoints in the phone-signed
+  `AuthorizedSet`, an empty set admits nobody, and startup refuses to bind without
+  a verifying boot snapshot (stock `iroh-relay` defaults to `AllowAll`; ours never
+  has). The voucher gates who PAYS; membership gates who gets IN — so the "wardrive
+  and use it free" worry has no surface. The honest limit, stated: a relay's
+  EXISTENCE stays discoverable (public DNS/TLS + ADR 0015's liveness-to-any-prober
+  concession) — discovery is possible, USE is not.
 - **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
   (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
   split stays the recorded org-tier trigger) surfaces the seat's OWN
@@ -2519,6 +2897,54 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   roster, no fetch counts (the ADR 0020 ZDR posture; the org-era
   durable-evidence trigger recorded there governs any revisit). A
   mesh-off daemon answers `enabled = false`, never an error.
+  **byzantion/10.5a appends per-relay display health**: a four-field tail
+  (`gated`/`gate_reason`/`tier`/`tier_expiry`) on every effective row, plus a
+  separate `bootstrap` list (field 7) for the epoch-0 config relays the
+  ceiling cannot yet describe. Both are proto3 tail-only, so a pre-10.5a
+  writer decodes as "no health known" — never as gated. The two lists stay
+  distinct messages rather than one flagged message so `effective` keeps its
+  signed-provenance invariant by construction: every effective row derives
+  from a ceremony artifact, every bootstrap row from operator config.
+  **With that append the reply is no longer purely seat-observed.**
+  `gate_reason` is the RELAY's own refusal text — the second remote-authored
+  string on tag 98, structurally identical to `gone_reason`'s peer-authored
+  close text and handled the same way. The phase-10 PRD's hardening **H8**
+  governs it (NOT ADR 0015's H8, which is presence/keepalive and is what the
+  `proxenos-mesh` crate's own H8 references mean). It is UNTRUSTED display
+  data, bounded where it ENTERS the seat rather than only where it is drawn:
+  every `classify_deny` arm truncates at `GATE_REASON_MAX = 512` bytes on a
+  char boundary (pinned by
+  `a_relay_authored_reason_is_bounded_at_the_seat`), and the app truncates
+  again far harder (`GATE_DETAIL_MAX = 200` bytes, with an ellipsis) and
+  classifies the deny into a closed enum with project-authored copy, so the
+  raw string reaches the pane as `title=` detail and never as the headline.
+  **Three things branch on it, and that is stated rather than denied**: `gated`
+  is the seat's classification of the relay's OWN prefix, so a ceiling relay
+  does choose its deny class. An `entitlement:` refusal (1) raises the pane's
+  subscribe banner, (2) fires the seat's forced voucher refetch — rate-limited
+  to one per relay per 10 min — and (3) satisfies one of the three clauses of
+  the endpoint-rebind trigger, which when the other two also hold DROPS every
+  live QUIC connection on this seat. The third is the consequential one and is
+  bounded by the other two clauses: the stored credential must differ from the
+  bound one AND `REBIND_MIN_INTERVAL_SECS` must have elapsed, so a relay
+  asserting the prefix on a seat whose credential is settled changes nothing.
+  The residual is inherent and accepted — a relay in the ceiling is already
+  phone-authorized, the banner leads only to project-authored copy and
+  OS-mediated StoreKit, and no admission, routing, or authorization input reads
+  the string. What IS
+  structurally denied is the app promoting a relay into the BILLING class from
+  text: `classify_gate` reads the wire `gated` bit ALONE for that, and consults
+  the string only to split the two non-billing classes (`unauthorized:` from
+  transient), so a relay answering `gated = false` with `entitlement: pay me`
+  classifies as transient — pinned by
+  `the_deny_class_matrix_separates_billing_from_everything_else`. The honest
+  limit: the seat's bound is
+  LENGTH only — no charset or control-character filter — and what stops markup
+  is the pinned CSP plus the framework's auto-escaping, leaving text-level
+  social engineering as the accepted residual. The `tier`/`tier_expiry` half is
+  still the seat's OWN state — its cached voucher, decoded WITHOUT verification
+  because the seat pins no issuer key, reported only while unexpired
+  (byzantion/10 audit P21), display only, never admission.
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry

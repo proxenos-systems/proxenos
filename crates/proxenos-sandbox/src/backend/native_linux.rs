@@ -405,17 +405,17 @@ impl NativeLinuxBackend {
         // writes). Source and link are both under `${state_dir}` (one
         // filesystem, so no EXDEV). Destroy's `remove_dir_all` of the
         // control dir carries the link away. See docs/future/0010.
-        if matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
-            if let Some(egress_src) = self.egress_socket_path.as_deref() {
-                let link = control_socket_dir.join("egress.sock");
-                if let Err(e) = std::fs::hard_link(egress_src, &link) {
-                    let _ = std::fs::remove_dir_all(&bundle_path);
-                    let _ = std::fs::remove_dir_all(&container_root);
-                    let _ = std::fs::remove_dir_all(&control_socket_dir);
-                    return Err(SandboxError::Backend(format!(
-                        "hard-link egress socket into control dir: {e}"
-                    )));
-                }
+        if matches!(spec.networking, NetworkingMode::DnsAllowList(_))
+            && let Some(egress_src) = self.egress_socket_path.as_deref()
+        {
+            let link = control_socket_dir.join("egress.sock");
+            if let Err(e) = std::fs::hard_link(egress_src, &link) {
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                let _ = std::fs::remove_dir_all(&control_socket_dir);
+                return Err(SandboxError::Backend(format!(
+                    "hard-link egress socket into control dir: {e}"
+                )));
             }
         }
 

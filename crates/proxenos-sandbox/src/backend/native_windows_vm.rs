@@ -340,7 +340,8 @@ impl NativeWindowsVmBackend {
     /// effective_millicores)`. Pure arithmetic — unit-tested directly without HCS.
     /// Verbatim from the AVF twin.
     fn cpu_count_and_effective(cpu_millicores: u32) -> (usize, u32) {
-        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as usize;
+        let count = (cpu_millicores / 1000 + u32::from(!cpu_millicores.is_multiple_of(1000))).max(1)
+            as usize;
         (count, count as u32 * 1000)
     }
 

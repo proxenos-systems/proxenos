@@ -1,0 +1,51 @@
+# M10.6a mint/refusal controls — proxenos-entitlement-1 (2026-07-31)
+# Tokens are bearer credentials: prefix + length only, never the full token.
+# ASC key-id/issuer-id values live only in operator memory + the deploy box
+# env (house rule) and are excluded here.
+
+## Loopback (B6 — BEFORE the DNS record existed; the typed-404 race window
+## structurally closed by this ordering)
+
+$ curl -s http://127.0.0.1:8650/healthz
+ok
+
+startup log (compose):
+  entitlementd serving listen=0.0.0.0:8650 issuer_pub=04fe1b2b0736060a95f65f68ec9cdb593a8e1b5db0abb3a84ad4d2298a866b04ef56109658cde7dae95085b36017caf59a74c0f4a3bbc1716c3d6af1eacd9aa7e1 rate_limit=60 rate_window_secs=3600 trust_forwarded_for=true
+  app store rail enabled bundle_id=dustin.douglas.TestingPleaseIgnore products=["dustin.douglas.relay.monthly", "dustin.douglas.relay.yearly"] environment="Sandbox"
+  (no forwarded-for warning; no half-config error)
+
+$ proxenos-entitlementd comp add 9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c --until never
+comp grant added (row 1)
+$ proxenos-entitlementd comp list
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  rail=comp  status=active  until=never  id=1
+
+# positive (house root, full 65-byte SEC1 as 130 hex):
+$ curl -s -X POST http://127.0.0.1:8650/v1/voucher -d '{"root_pub_sec1":"<house 130 hex>"}'
+HTTP 200 {"token":"Cl0IARJBBOUZ…"} (~215-char base64url token, REDACTED)
+
+# negative (the m105a fixture root — a real key the DB has never seen):
+$ curl -s -X POST http://127.0.0.1:8650/v1/voucher -d '{"root_pub_sec1":"<fixture 130 hex>"}'
+HTTP 404 (unknown_root — the typed refusal)
+
+## Public path (B8 — after DNS + Caddy + Let's Encrypt)
+
+$ curl -fsS https://entitlement.proxenos.systems/healthz        # NO -k
+ok
+  TLS 1.3; subject CN=entitlement.proxenos.systems;
+  issuer C=US O=Let's Encrypt CN=YE2; expires 2026-10-29.
+  (The valid public cert is the iOS-ATS / Apple-notification
+  reachability evidence.)
+
+# positive through Caddy (exercises the one-hop rightmost-XFF attribution):
+$ curl -s -X POST https://entitlement.proxenos.systems/v1/voucher -d '{"root_pub_sec1":"<house 130 hex>"}'
+HTTP 200 {"token":"Cl0IARJBBOUZ…"} (REDACTED)
+
+# negative through the public path:
+$ curl -s -X POST https://entitlement.proxenos.systems/v1/voucher -d '{"root_pub_sec1":"<fixture 130 hex>"}'
+HTTP 404 (unknown_root)
+
+## Fleet-side (C — the production pipeline, pure seat defaults, zero config edits)
+
+mac-dev  : relay voucher refreshed 2026-07-31T23:59:43Z  tier=1 expiry 2026-08-07T23:59:43Z
+odin-dev : relay voucher refreshed 2026-07-31T23:55:57Z  tier=1 expiry 2026-08-07T23:55:57Z
+mjolnir  : relay voucher refreshed 2026-08-01T00:12:20Z  tier=1 expiry 2026-08-08T00:12:19Z

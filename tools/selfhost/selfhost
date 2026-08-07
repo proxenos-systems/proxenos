@@ -45,7 +45,10 @@
 # Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
 #   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
 #   Sandbox-capable build: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE point
-#   at REAL prebuilt images (unset = the fast routing-only hatch). Backends:
+#   at REAL prebuilt images (unset = the fast routing-only hatch). NOTE the hatch
+#   is macOS-ONLY: on Linux proxd unpacks the embedded rootfs unconditionally at
+#   boot and hard-errors on an empty archive, so SELFHOST_BASE_IMAGE is REQUIRED
+#   there even for a routing-only daemon (see tools/selfhost/README.md). Backends:
 #   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
 #   backend per line, kind-agnostic (unset = the default local oMLX).
 

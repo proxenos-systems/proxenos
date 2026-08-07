@@ -120,22 +120,18 @@ pub fn run() {
     #[cfg(target_arch = "x86_64")]
     let arm_in_guest_mac = seccomp_allowlist_requested();
     #[cfg(target_arch = "x86_64")]
-    if arm_in_guest_mac {
-        if let Err(e) = crate::seccomp_filter::set_no_new_privs() {
-            eprintln!("proxenos-agent-entrypoint: no_new_privs setup failed: {e}");
-            std::process::exit(64);
-        }
+    if arm_in_guest_mac && let Err(e) = crate::seccomp_filter::set_no_new_privs() {
+        eprintln!("proxenos-agent-entrypoint: no_new_privs setup failed: {e}");
+        std::process::exit(64);
     }
     if let Err(e) = apply_landlock_from_env() {
         eprintln!("proxenos-agent-entrypoint: landlock setup failed: {e}");
         std::process::exit(64);
     }
     #[cfg(target_arch = "x86_64")]
-    if arm_in_guest_mac {
-        if let Err(e) = crate::seccomp_filter::apply_allowlist() {
-            eprintln!("proxenos-agent-entrypoint: seccomp setup failed: {e}");
-            std::process::exit(64);
-        }
+    if arm_in_guest_mac && let Err(e) = crate::seccomp_filter::apply_allowlist() {
+        eprintln!("proxenos-agent-entrypoint: seccomp setup failed: {e}");
+        std::process::exit(64);
     }
     let args: Vec<String> = std::env::args().collect();
     let explicit = args.get(1).map(String::as_str);
@@ -1818,22 +1814,22 @@ fn pty_write(registry: &PtyRegistry, exec_id: i64, chunk: &[u8]) {
         .lock()
         .ok()
         .and_then(|map| map.get(&exec_id).and_then(|e| e.master.try_clone().ok()));
-    if let Some(mut f) = dup {
-        if let Err(e) = f.write_all(chunk) {
-            eprintln!("proxenos-agent-entrypoint: pty input write (exec {exec_id}): {e}");
-        }
+    if let Some(mut f) = dup
+        && let Err(e) = f.write_all(chunk)
+    {
+        eprintln!("proxenos-agent-entrypoint: pty input write (exec {exec_id}): {e}");
     }
 }
 
 /// Service a `PtyResize` frame: `TIOCSWINSZ` on the live master.
 fn pty_resize(registry: &PtyRegistry, exec_id: i64, rows: u32, cols: u32) {
-    if let Ok(map) = registry.lock() {
-        if let Some(entry) = map.get(&exec_id) {
-            let r = rows.min(u16::MAX as u32) as u16;
-            let c = cols.min(u16::MAX as u32) as u16;
-            if let Err(e) = set_winsize(entry.master.as_raw_fd(), r, c) {
-                eprintln!("proxenos-agent-entrypoint: pty resize (exec {exec_id}): {e}");
-            }
+    if let Ok(map) = registry.lock()
+        && let Some(entry) = map.get(&exec_id)
+    {
+        let r = rows.min(u16::MAX as u32) as u16;
+        let c = cols.min(u16::MAX as u32) as u16;
+        if let Err(e) = set_winsize(entry.master.as_raw_fd(), r, c) {
+            eprintln!("proxenos-agent-entrypoint: pty resize (exec {exec_id}): {e}");
         }
     }
 }
@@ -2066,14 +2062,14 @@ fn start_relays(transport: Transport) {
         // threads; the relay threads are spawned below, AFTER the drop. Guard
         // that load-bearing invariant: if we can observe >1 thread, a
         // sibling would retain the cap — refuse to serve rather than leak it.
-        if let Some(n) = own_thread_count() {
-            if n > 1 {
-                eprintln!(
-                    "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
-                     serve relays (CAP_NET_ADMIN could persist on a sibling thread)"
-                );
-                std::process::exit(64);
-            }
+        if let Some(n) = own_thread_count()
+            && n > 1
+        {
+            eprintln!(
+                "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
+                 serve relays (CAP_NET_ADMIN could persist on a sibling thread)"
+            );
+            std::process::exit(64);
         }
         // Security-critical: a failed drop means we would serve while still
         // holding CAP_NET_ADMIN, so abort rather than continue.

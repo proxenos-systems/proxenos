@@ -1,0 +1,14 @@
+# M10.5b — the deployed service's complete notification/bind/mint log (90m window, fetched 2026-08-06T01:2xZ)
+# image re-verified at fetch: proxenos-entitlementd:m1051-728de4a sha256:b2297466e9b3fdbb783ab826a6a4eacd65a5fde68785bc01af82ea20599714bd
+proxenos-entitlementd:m1051-728de4a
+sha256:b2297466e9b3fdbb783ab826a6a4eacd65a5fde68785bc01af82ea20599714bd
+9
+entitlementd-1  | 2026-08-06T00:27:28.981655Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=TEST subtype="-" outcome="ignored" reason="test_notification" row=-1
+entitlementd-1  | 2026-08-06T00:51:09.490365Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=SUBSCRIBED subtype="INITIAL_BUY" outcome="ignored" reason="unknown_transaction" row=-1
+entitlementd-1  | 2026-08-06T00:51:20.404002Z  INFO proxenos_entitlementd::subscribe: subscription bound root=13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc outcome="created"
+entitlementd-1  | 2026-08-06T00:51:23.157443Z  INFO proxenos_entitlementd::subscribe: subscription bound root=13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc outcome="updated"
+entitlementd-1  | 2026-08-06T00:53:12.722087Z  INFO proxenos_entitlementd::routes: voucher minted root=13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc row=2
+entitlementd-1  | 2026-08-06T00:55:46.957202Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=DID_RENEW subtype="-" outcome="renewed" reason="-" row=2
+entitlementd-1  | 2026-08-06T00:57:01.988834Z  INFO proxenos_entitlementd::subscribe: subscription bound root=13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc outcome="updated"
+entitlementd-1  | 2026-08-06T00:58:57.248098Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=DID_CHANGE_RENEWAL_STATUS subtype="AUTO_RENEW_DISABLED" outcome="touched" reason="-" row=2
+entitlementd-1  | 2026-08-06T01:00:37.454156Z  INFO proxenos_entitlementd::notifications: app store notification folded notification_type=EXPIRED subtype="VOLUNTARY" outcome="deactivated" reason="-" row=2

@@ -165,10 +165,10 @@ pub(crate) async fn handle_route_dry_run(
     // byzantion/4.2: merge the fleet view when the operator opted in
     // (`use_fleet_inference`). An empty view merges to a no-op, so the
     // opt-out dry-run is byte-identical to the pre-fleet one.
-    if let Some(handle) = kernel.fleet_view.get() {
-        if handle.route_merge {
-            snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
-        }
+    if let Some(handle) = kernel.fleet_view.get()
+        && handle.route_merge
+    {
+        snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
     }
 
     // Decide over the (read-only, empty in 6.3) RouterState.

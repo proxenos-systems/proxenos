@@ -282,12 +282,12 @@ impl HarnessRecipe {
                 }
             }
         }
-        if let Some(m) = &self.endpoint_config.model_override {
-            if m.trim().is_empty() {
-                return Err(RecipeError::InvalidDescriptor(
-                    "model_override Some(\"\"); use None",
-                ));
-            }
+        if let Some(m) = &self.endpoint_config.model_override
+            && m.trim().is_empty()
+        {
+            return Err(RecipeError::InvalidDescriptor(
+                "model_override Some(\"\"); use None",
+            ));
         }
 
         let mut extra_names = HashSet::new();

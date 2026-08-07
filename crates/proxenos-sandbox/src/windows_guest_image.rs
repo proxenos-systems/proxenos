@@ -127,10 +127,10 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     }
 
     let want = hex(&embedded_hash());
-    if let Some(current) = read_disk_hash(state_dir) {
-        if current == want {
-            return Ok(UnpackOutcome::AlreadyCurrent);
-        }
+    if let Some(current) = read_disk_hash(state_dir)
+        && current == want
+    {
+        return Ok(UnpackOutcome::AlreadyCurrent);
     }
 
     let dir = state_dir.join("windows-guest");

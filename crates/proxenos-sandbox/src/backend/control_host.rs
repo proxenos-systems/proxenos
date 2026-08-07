@@ -243,18 +243,17 @@ impl ControlHost {
             .write()
             .await
             .remove(&hello.sandbox_id);
-        if let Some(pending) = pending {
-            if let Err(e) = self
+        if let Some(pending) = pending
+            && let Err(e) = self
                 .send_credential_env(hello.sandbox_id, pending, &outgoing)
                 .await
-            {
-                tracing::warn!(
-                    backend = self.backend_name,
-                    sandbox_id = %hello.sandbox_id,
-                    error = %e,
-                    "credential delivery failed; agent will see env vars as unset"
-                );
-            }
+        {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %hello.sandbox_id,
+                error = %e,
+                "credential delivery failed; agent will see env vars as unset"
+            );
         }
 
         // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv`

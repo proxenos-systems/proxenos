@@ -1,0 +1,29 @@
+# M10.6 paid_voucher_admitted — a sandbox-purchase-backed tenant admitted at the
+# flipped fsn1, and the publish-ordering fix proven on the tenant path (2026-08-06)
+
+## The mesh
+scratch root 13043389…bdcc (iPhone Secure Enclave, rehearsal app), epoch 2,
+members = scratch-seat 4b83aa0d… + agora 9103e061… (the coordinator is an
+ordinary member — symmetric admission means the seat's own hook must admit it;
+the epoch-1 ceremony omitted it, which is why every coord dial failed until now).
+
+## fsn1 relay events (the warming -> filled transition)
+{"ts_unix_ms":1785998439642,"event":"slot_filled","slot":"13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc"}
+{"ts_unix_ms":1785998546129,"event":"disconnect","endpoint_id":"4b83aa0de5e9a2e0f8e06632202a4b5c879085f1f7ae03f70ac4409569a57292","connection_id":"43","slot":"13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc"}
+{"ts_unix_ms":1785998552188,"event":"allow","endpoint_id":"4b83aa0de5e9a2e0f8e06632202a4b5c879085f1f7ae03f70ac4409569a57292","connection_id":"45","slot":"13043389d47dba2a2038609a20c31ad96d2ee7ef550f6d69f37e43759e53bdcc"}
+
+## seat, PRE-FIX binary (06:40) — publish refused, directory never populated
+2026-08-06T06:40:37.343977Z  INFO mesh: managed relay gated and the fresh credential is unpresentable on the live endpoint; rebinding relays=1 credential=true
+2026-08-06T06:40:39.053658Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+2026-08-06T06:40:39.312920Z DEBUG mesh: node_addr publish refused reason=directory before fetch
+2026-08-06T06:40:39.787860Z DEBUG mesh: coordinator_notify epoch=2
+
+## seat, POST-FIX binary 08f834e (06:42) — no refusal; the publish lands after the fetch
+2026-08-06T06:42:31.667068Z  INFO mesh: snapshot_installed epoch=2 members=2 source=file
+2026-08-06T06:42:32.183935Z  INFO mesh: relay voucher refreshed
+2026-08-06T06:42:32.348094Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+
+## the seat's tag-98
+device scratch-seat installed_epoch 2
+coordinator {'connections': [{'connected': True, 'endpoint_id': '9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119', 'origin': 'static'}], 'served_epoch': 2, 'serving': False}
+effective relay [{'gate_reason': None, 'gated': False, 'name': 'fsn1', 'tier': 1, 'tier_expiry': '2026-08-13T06:42:32Z', 'url': 'https://fsn1.relay.proxenos.systems'}]

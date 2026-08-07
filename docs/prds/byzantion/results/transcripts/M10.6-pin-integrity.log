@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+────────────
+ Nextest run ID 9c5197c8-f390-420f-afab-dfaf004ac5ed with nextest profile: default
+    Starting 2 tests across 3 binaries (77 tests skipped)
+        PASS [   0.007s] (1/2) proxenos-agora access::tests::a_pin_that_does_not_parse_denies_every_seat_as_unknown_issuer
+        PASS [   0.008s] (2/2) proxenos-agora access::tests::a_rings_voucher_verifies_only_where_its_issuer_is_pinned
+────────────
+     Summary [   0.009s] 2 tests run: 2 passed, 77 skipped

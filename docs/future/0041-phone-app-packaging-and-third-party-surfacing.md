@@ -18,7 +18,10 @@
 > beta. Triggers: ~~phase-6 fleet UI~~ (EXAMINED at the phase-6 kickoff
 > 2026-07-10 and re-deferred — the reconciled plan is phone-app product work,
 > not the desktop fleet surface; the phase-6 PRD's non-goals record it) / the
-> Android app / the first mesh-client phone app.
+> Android app / the first mesh-client phone app. The §1 PURCHASE-surface half
+> resolved at the byzantion/phase-10 kickoff (2026-07-22, ADR 0028 decision 5
+> — the bounded StoreKit exception in Root; see the §1 note); §1's
+> one-app-or-two question otherwise stays open, §2/§3 unaffected.
 > **Note:** (Original header text:) Deferred — trigger-bound (three named
 > triggers below). Low — product/architecture decisions with a security
 > argument; nothing broken today.
@@ -52,6 +55,20 @@ item and effectively cannot change without a re-root — display names can.
 **Triggers to decide:** the byzantion/phase-5 fleet UI, the Android app, or
 the coordinator-era phone ceremony UX — whichever first forces a phone-app
 strategy.
+
+> **Partially resolved (2026-07-22, ADR 0028 decision 5 — the billing
+> kickoff):** the PURCHASE-surface half. Proxenos Root gains a bounded
+> StoreKit pane (byzantion/10.4): network egress ONLY to StoreKit + the
+> entitlement-service origin; the signing/ceremony paths untouched and
+> still offline; the pane UI-isolated from the custody surface. The
+> operator's recorded call on the smallness trade: the FFI shim is
+> well-quarantined, a second purchase-companion app is awkward product
+> shape, and the purchase belongs in the app that owns the root (it
+> computes `root_pub_hash` locally and binds in one call — `future/0043`
+> §5's original assumption, restored). "Zero networking" is therefore no
+> longer literally true of Root — the bounded-egress allow-list is the
+> invariant that replaces it. The one-app-or-two question otherwise
+> stays open.
 
 ## 2. Root-pub QR-display (ceremony channel authentication)
 

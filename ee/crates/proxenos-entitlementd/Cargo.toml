@@ -1,0 +1,61 @@
+# The entitlement service core (byzantion/10.3, ADR 0028): the rail-agnostic
+# subscription store + the voucher endpoint + the on-box comp CLI, plus the
+# Apple App Store rail (byzantion/10.4) — /v1/subscribe, the Server
+# Notifications fold, and the App Store Server API client.
+
+[package]
+name = "proxenos-entitlementd"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+proxenos-mesh-cert.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+p256.workspace = true
+p384.workspace = true
+rand_core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+x509-cert.workspace = true
+zeroize.workspace = true
+
+[features]
+# H6's compile gate. ON: the binary pins an operator-supplied LOCAL StoreKit
+# test chain (from the env) and Apple's production anchors are not compiled in
+# at all. OFF (default): the reverse. The exclusion is structural, not a
+# runtime flag — a dev build has no Apple anchor to accept, and a production
+# build has no way to load a foreign one.
+storekit-dev = []
+
+[dev-dependencies]
+prost.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+# The H6 matrix mints its own Apple-shaped certificate chain IN-PROCESS, so no
+# certificates and — the point — no private key are ever committed. These
+# fixtures are not a conformance contract (unlike mesh-cert's golden vectors);
+# they are just "a chain shaped like Apple's", which makes them a natural thing
+# to build at runtime rather than store.
+x509-cert = { workspace = true, features = ["builder"] }
+# `oid` is required only by the builder's signature-algorithm-identifier impl.
+# Declared dev-only so the shipped binary's graph does not carry it.
+sha2 = { workspace = true, features = ["oid"] }
+
+[lints]
+workspace = true

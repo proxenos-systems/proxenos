@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+────────────
+ Nextest run ID 82c01b21-a0e0-4394-ab32-fe4d3764129b with nextest profile: default
+    Starting 3 tests across 1 binary (15 tests skipped)
+        PASS [   0.022s] (1/3) proxenos-audit tests::proto_audited_markers_match_registered_kinds
+        PASS [   0.022s] (2/3) proxenos-audit tests::docs_cite_current_workspace_version
+        PASS [   0.036s] (3/3) proxenos-audit tests::docs_cite_current_audit_kind_count
+────────────
+     Summary [   0.036s] 3 tests run: 3 passed, 15 skipped

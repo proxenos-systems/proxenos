@@ -1,0 +1,1694 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The hosted multi-tenant slot registry (byzantion/10.2, ADR 0028).
+//!
+//! When `[relay.entitlement]` is set, the single-mesh relay generalizes into an
+//! N-slot gate keyed by `root_pub_hash = SHA-256(root_pub_sec1)` — the exact
+//! value a verified relay-voucher names (`proxenos_mesh_cert::root_pub_hash`),
+//! so the relay-side voucher and the coordinator-side authority claim resolve
+//! to the SAME [`MeshSlot`]. A slot IS a per-root [`crate::store::AgoraState`]:
+//! its install gate verifies against ITS OWN pinned root, so a mesh-A snapshot
+//! can never install into slot B (verify-on-ingest is the isolation fence,
+//! routing is a convenience). Everything here is RAM-only (the ZDR guard).
+//!
+//! Admission is the singular predicate — a valid `tier=paid` voucher for root R
+//! AND membership in R's verified snapshot — with two bounded relaxations, both
+//! per-slot:
+//!
+//! - **the warming window**: while a slot's membership set is still empty, it
+//!   provisionally admits any voucher-valid connection for `warming_secs` so a
+//!   seat can ride a relay connection to (re)publish its snapshot; when the
+//!   snapshot installs, the membership sweep evicts the squatters
+//!   (`revocation_disconnect`), and if the window lapses still-empty the
+//!   provisional admits are dropped (`warming_expired`). Warming admits are
+//!   bounded at [`WARMING_MAX_CONCURRENT`] distinct ENDPOINTS (hardening H4 —
+//!   bounded concurrency, not a defence of the member). A boot-seeded slot is
+//!   pre-filled, so it never warms.
+//! - **the entitlement horizon ratchet**: expiry is per-SLOT, not
+//!   per-connection (a live iroh connection never re-presents its token). Every
+//!   admitted connect ratchets the slot's monotonic horizon to the max voucher
+//!   `expires_at`; the sweep disconnects a slot's connections only once
+//!   `now > horizon + sweep_slack_secs` (`entitlement_disconnect`).
+//!
+//! Slot creation is purchase-gated: only the voucher-verified relay path
+//! ([`SlotRegistry::get_or_create`]) or the boot seed creates a slot; the
+//! coordinator only ever fills existing ones. A (re)created slot's install
+//! gate refuses anything BELOW the max epoch EVER installed for its root this
+//! process lifetime (hardening H3 — the floor survives prune, NOT restart; the
+//! recorded ZDR cost) while still admitting that epoch itself, which is how a
+//! returning mesh refills its own recreated slot.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+
+use iroh::EndpointId;
+use iroh_relay::server::ConnectionId;
+use iroh_relay::server::clients::Clients;
+use proxenos_ipc::{MembershipView, MeshId};
+use proxenos_mesh::coord_server::{CoordInstallSink, CoordServerState, InstallDisposition};
+use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
+use tokio::sync::Notify;
+
+use crate::events::EventLog;
+use crate::store::{AgoraState, IngestSource, InstallOutcome};
+
+/// Slack past a slot's entitlement horizon before it is eligible for pruning
+/// while idle — the RAM-reclaim bound, not a security bound. A never-filled
+/// slot is pruned on its warming window lapsing; an idle FILLED slot is kept
+/// until its entitlement horizon plus this slack.
+const PRUNE_SLACK_SECS: u64 = 7 * 24 * 3600;
+
+/// Maximum concurrent warming admits per slot, counted as DISTINCT ENDPOINTS
+/// (byzantion/10.2 hardening H4). `/v1/voucher` is unauthenticated and root
+/// keys are semi-public, so a voucher-holder is not the same as a member — and
+/// prune→recreate renews the warming window.
+///
+/// **Bounded concurrency and nothing more** (byzantion/10 audit P2). This is
+/// NOT protection for a bootstrapping member, and the earlier text saying it
+/// left "a bootstrapping (CGNAT) member a seat beside one squatter" claimed a
+/// property no per-slot cap can hold: the voucher is not endpoint-bound and
+/// endpoint keys are free, so any cap K is fillable by K minted keys, and a
+/// warming slot's membership is empty BY CONSTRUCTION — that emptiness is
+/// exactly what admits a voucher-holder — so the relay holds no bit by which it
+/// could prefer a real member. Counting endpoints rather than connections only
+/// raises the price of filling the window from K connections to K keypairs, and
+/// keeps one endpoint's own reconnect from costing it a second seat.
+///
+/// Two residuals, both recorded in the PRD, both bounded by the window and both
+/// only on a MEMBERLESS slot: an attacker harvests ~`warming_secs` of relay
+/// transit per prune→recreate cycle, and while it holds the window a real
+/// seat's bootstrap is DENIED (`unauthorized: warming window at capacity`)
+/// until those admits lapse.
+pub const WARMING_MAX_CONCURRENT: usize = 2;
+
+/// Connections one warming slot may hold, across all its seated endpoints.
+///
+/// The distinct-ENDPOINT count above admits an endpoint that already holds a
+/// seat, which is the point — a NAT rebind must not cost its own second seat.
+/// But that alone leaves `live` unbounded, and the mechanism is worth stating
+/// exactly, because the first draft of this comment got it wrong.
+///
+/// `iroh_relay::server::clients::Clients::register` does not CLOSE the
+/// connection it replaces: it pushes the old client onto an unbounded
+/// `inactive` `Vec` and sends it a health frame. Reaping is real but
+/// COOPERATIVE — the server keepalive pings an idle client and drops it on a
+/// pong timeout, so a genuinely dead rebind IS reclaimed, and `unregister`
+/// pops one `inactive` entry when the active connection ends. What none of
+/// that bounds is a peer that keeps its replaced connections open on purpose.
+/// Our seat accounting follows those same hooks, so `live` follows it too.
+///
+/// So the ceiling stays, one layer out: `WARMING_MAX_CONCURRENT` endpoints,
+/// each allowed one active connection plus one replaced-but-not-yet-unregistered
+/// one, which is exactly the honest-actor rebind this admits at all. Nothing is
+/// derived from taste — it is the cap times the two states one endpoint can
+/// legitimately occupy at once. It also bounds the distinct-count scan, which
+/// is O(`live.len()`) under the slot lock on every admit, and would otherwise
+/// have gone quadratic in the same connections it failed to bound.
+///
+/// The time bound was never in question and is not what this adds: `sweep`
+/// disconnects EVERY live cid of a lapsed still-empty slot (iroh's `disconnect`
+/// searches `inactive` as well as `active`), and `prune` keeps any slot whose
+/// `live` is non-empty, so the exposure was always at most `warming_secs` plus
+/// a sweep tick. What this bounds is the COUNT inside that window.
+///
+/// The membership path (`record_live`) still has no cap: a FILLED slot's
+/// connections belong to signed members, and bounding those would be a
+/// different decision with a different threat model.
+pub const WARMING_MAX_LIVE_CONNS: usize = WARMING_MAX_CONCURRENT * 2;
+
+/// One tenant's slot: a per-root install gate + serving state, its entitlement
+/// horizon, and its live relay connections. See the module docs.
+pub struct MeshSlot {
+    root_pub_hash: [u8; 32],
+    /// The per-slot install gate + coordinator serving state, pinned to this
+    /// slot's root. THE isolation unit — its install verifies against this root.
+    state: Arc<AgoraState>,
+    /// The monotonic entitlement horizon: `max` presented voucher `expires_at`.
+    horizon: AtomicU64,
+    /// Wall-clock seconds at creation — the warming window origin.
+    created_at: u64,
+    /// The operator's boot-seeded slot is pre-filled at startup and NEVER warms
+    /// (membership bootstrap; SIGHUP-preserved; never pruned).
+    boot_seeded: bool,
+    /// This slot's live relay connections: connection id → endpoint.
+    live: Mutex<HashMap<ConnectionId, [u8; 32]>>,
+    /// Set by [`SlotRegistry::prune`] when this slot leaves the registry map,
+    /// under the SAME `live` lock the admission recorders take. A pruned slot
+    /// survives only as an `Arc` some racing caller already resolved; the
+    /// sweep iterates the registry map and can never reach it again, so
+    /// anything seated or installed here would be invisible forever. Every
+    /// path that would give a detached slot new work refuses it.
+    detached: AtomicBool,
+    events: Arc<EventLog>,
+    /// Fired on every successful install so the run loop sweeps promptly
+    /// (sweep-on-fill for squatters; per-slot revocation).
+    wake: Arc<Notify>,
+    /// The registry's process-lifetime `root_pub_hash → max epoch ever
+    /// installed` map (hardening H3), shared by every slot: read as this
+    /// slot's install floor, advanced on every successful install, NEVER
+    /// cleared by prune.
+    epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
+}
+
+impl MeshSlot {
+    /// A fresh slot wired to its registry's shared pieces (policy, event
+    /// sink, sweep wake, and the process-lifetime epoch-floor map).
+    fn new(
+        registry: &SlotRegistry,
+        root_pub_hash: [u8; 32],
+        root_pub_sec1: Vec<u8>,
+        now: u64,
+        boot_seeded: bool,
+    ) -> Self {
+        let state = Arc::new(AgoraState::new(
+            root_pub_sec1,
+            registry.policy,
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+        ));
+        Self {
+            root_pub_hash,
+            state,
+            horizon: AtomicU64::new(0),
+            created_at: now,
+            boot_seeded,
+            live: Mutex::new(HashMap::new()),
+            detached: AtomicBool::new(false),
+            events: registry.events.clone(),
+            wake: registry.wake.clone(),
+            epoch_floors: registry.epoch_floors.clone(),
+        }
+    }
+
+    /// This slot's key (`SHA-256(root_pub_sec1)`).
+    pub fn root_pub_hash(&self) -> [u8; 32] {
+        self.root_pub_hash
+    }
+
+    /// The composed coordinator serving state (fed to `coord_server::dispatch`).
+    pub fn coord_state(&self) -> Arc<CoordServerState> {
+        self.state.coord_state()
+    }
+
+    /// Ratchet the entitlement horizon forward: `horizon = max(horizon,
+    /// expires_at)`. Lock-free, commutative, idempotent — concurrent admits
+    /// converge to the true max.
+    pub fn ratchet(&self, expires_at: u64) {
+        self.horizon.fetch_max(expires_at, Ordering::AcqRel);
+    }
+
+    /// The current entitlement horizon.
+    pub fn horizon(&self) -> u64 {
+        self.horizon.load(Ordering::Acquire)
+    }
+
+    /// Whether `id` is in this slot's verified membership set.
+    pub fn is_member(&self, id: &[u8; 32]) -> bool {
+        self.state.is_member(id)
+    }
+
+    /// Whether [`SlotRegistry::prune`] has dropped this slot from the registry.
+    /// A detached slot is unreachable by the sweep, so it takes no new
+    /// connections and no new installs; the caller re-resolves.
+    pub fn detached(&self) -> bool {
+        self.detached.load(Ordering::Acquire)
+    }
+
+    /// This slot's live relay connection count. NOT the warming cap's input:
+    /// that counts DISTINCT ENDPOINTS over the same map, so an endpoint's
+    /// second connection raises this and not the cap.
+    pub fn live_conn_count(&self) -> usize {
+        self.live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// The warming predicate: not boot-seeded, membership still empty, and
+    /// inside the window. A boot-seeded slot is pre-filled ⇒ never empty ⇒ never
+    /// warms; a poisoned membership lock reports non-empty (fail closed — a
+    /// corrupt slot never enters the relaxed admission).
+    pub fn is_warming(&self, now: u64, warming_secs: u64) -> bool {
+        !self.boot_seeded
+            && self.state.membership_is_empty()
+            && now < self.created_at.saturating_add(warming_secs)
+    }
+
+    /// Whether this slot's entitlement horizon has lapsed past `slack` — the
+    /// ONE spelling, shared by [`SlotRegistry::sweep`] and by session
+    /// admission, so the plane that tears a connection down and the plane that
+    /// lets one in cannot disagree about what "paid up" means.
+    ///
+    /// `horizon == 0` is deliberately NOT lapsed: that is a slot no voucher
+    /// has been presented against yet — the boot-seeded operator slot before
+    /// its first member connects. Only a horizon that once advanced can expire.
+    pub fn entitlement_lapsed(&self, now: u64, slack_secs: u64) -> bool {
+        let horizon = self.horizon();
+        horizon > 0 && now > horizon.saturating_add(slack_secs)
+    }
+
+    /// May `peer` hold a session on this slot right now? The singular
+    /// admission predicate, and the same closure the coord router binds with
+    /// and re-checks against:
+    ///
+    /// the slot is still registered, AND its entitlement has not lapsed, AND
+    /// (`peer` is a member OR the slot is warming).
+    ///
+    /// The entitlement conjunct is what `is_member || is_warming` was missing.
+    /// `verify_voucher` runs only on the relay plane, and the sweep's kill list
+    /// comes from `slot.live`, which only relay admission writes — so a coord
+    /// session on a direct or holepunched path was never gated on payment at
+    /// all, and Phase 2's only teardown trigger was an epoch advance, which
+    /// entitlement lapse does not cause. A lapsed mesh could fetch, publish and
+    /// receive notifies indefinitely, for free.
+    pub fn admits_session(
+        &self,
+        peer: &[u8; 32],
+        now: u64,
+        warming_secs: u64,
+        slack_secs: u64,
+    ) -> bool {
+        !self.detached()
+            && !self.entitlement_lapsed(now, slack_secs)
+            && (self.is_member(peer) || self.is_warming(now, warming_secs))
+    }
+
+    /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
+    /// root + install-iff-greater), under the max epoch EVER installed for
+    /// this root this process lifetime as a REPLAY floor (hardening H3 — a
+    /// slot recreated after a prune refuses a revoked ex-member's retained
+    /// stale snapshot, which necessarily predates its own revocation, while
+    /// the mesh's live epoch still refills the slot; the floor resets only at
+    /// process restart, recorded as the ZDR cost),
+    /// then the empty→non-empty `slot_filled` telemetry and a sweep wake (a
+    /// fill evicts squatters; a revocation sweeps — both ride the run loop's
+    /// next sweep, bounded by one `sweep_secs`).
+    fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
+        self.install_by(bytes, source, None)
+    }
+
+    /// [`install`](Self::install) attributing the candidate to its publisher.
+    ///
+    /// `publisher` is `Some` only for an inbound coord `Publish`, and carries
+    /// H3's self-inclusion requirement into the gate: while this slot's
+    /// membership is EMPTY, a publisher absent from the snapshot it is
+    /// installing is refused (byzantion/10.5.0). The boot seed and any
+    /// internal path pass `None` — a slot pre-filled by the operator has no
+    /// publisher to include.
+    fn install_by(
+        &self,
+        bytes: &[u8],
+        source: IngestSource,
+        publisher: Option<[u8; 32]>,
+    ) -> InstallOutcome {
+        // A detached slot takes no installs. `epoch_floors` is SHARED across
+        // every slot for a root, so an install here would advance the floor
+        // that the live, registry-resident slot for the same root gates on,
+        // from a membership set nothing will ever sweep. The refusal reuses
+        // `Invalid`, which is `InstallDisposition`'s existing vocabulary for
+        // "the snapshot may be fine, this publish is not" — the phase adds no
+        // wire surface.
+        if self.detached() {
+            return InstallOutcome::Invalid {
+                reason: "slot no longer registered (pruned); reconnect".to_string(),
+            };
+        }
+        let floor = *self
+            .epoch_floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.root_pub_hash)
+            .unwrap_or(&0);
+        let was_empty = self.state.membership_is_empty();
+        let outcome = self.state.install_gated(bytes, source, floor, publisher);
+        if let InstallOutcome::Installed { epoch, .. } = &outcome {
+            {
+                let mut floors = self
+                    .epoch_floors
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let max = floors.entry(self.root_pub_hash).or_insert(0);
+                *max = (*max).max(*epoch);
+            }
+            if was_empty && !self.state.membership_is_empty() {
+                self.events
+                    .emit_slot("slot_filled", None, None, Some(self.root_pub_hash), None);
+            }
+            self.wake.notify_one();
+        }
+        outcome
+    }
+}
+
+/// The install sink so an inbound coordinator `Publish` for this slot routes
+/// through its own pinned gate (byzantion/10.2 — the per-slot third
+/// [`CoordInstallSink`], never crossing slots).
+#[async_trait::async_trait]
+impl CoordInstallSink for MeshSlot {
+    async fn publish(&self, peer: MeshId, bytes: Vec<u8>) -> InstallDisposition {
+        // The publisher is threaded in: an EMPTY slot is warming, so the
+        // router bound this connection on the warming relaxation rather than
+        // on membership, and only the snapshot itself can say whether this
+        // peer belongs (H3, byzantion/10.5.0).
+        match self.install_by(&bytes, IngestSource::Publish, Some(peer)) {
+            InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
+            InstallOutcome::AlreadyCurrent { epoch } => {
+                InstallDisposition::AlreadyCurrent { epoch }
+            }
+            InstallOutcome::RollbackRefused { current, candidate } => {
+                InstallDisposition::RollbackRefused { current, candidate }
+            }
+            InstallOutcome::Invalid { reason } => InstallDisposition::Invalid { reason },
+        }
+    }
+}
+
+/// One connection disconnected by a sweep — the return value the run loop logs
+/// and the tests assert against (mirrors `MeshAccessControl::sweep`'s shape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SweptConn {
+    /// The endpoint disconnected.
+    pub endpoint: [u8; 32],
+    /// The EXACT connection disconnected. `live` is keyed by connection, and
+    /// one endpoint can hold several — on this slot or on another one — so the
+    /// sweep's unit is the connection, never the endpoint.
+    pub conn: ConnectionId,
+    /// The owning slot's key.
+    pub slot: [u8; 32],
+    /// The JSONL kind emitted (`entitlement_disconnect` / `warming_expired` /
+    /// `revocation_disconnect`).
+    pub reason: &'static str,
+    /// Whether a live relay connection was actually found and closed.
+    pub found: bool,
+}
+
+/// The N-slot registry. See the module docs.
+pub struct SlotRegistry {
+    slots: RwLock<HashMap<[u8; 32], Arc<MeshSlot>>>,
+    /// Connection → owning slot key, for O(1) `on_disconnect` attribution.
+    conn_index: Mutex<HashMap<ConnectionId, [u8; 32]>>,
+    policy: VerifierPolicy,
+    warming_secs: u64,
+    sweep_slack_secs: u64,
+    events: Arc<EventLog>,
+    /// Woken on any slot install so the run loop sweeps promptly.
+    wake: Arc<Notify>,
+    /// Process-lifetime `root_pub_hash → max epoch ever installed` (hardening
+    /// H3). NEVER cleared — [`prune`](Self::prune) drops the slot, not the
+    /// memory — so a recreated slot's install gate floors at the epoch the
+    /// pruned one reached (a stale self-including snapshot cannot re-seed
+    /// it). Honest limit: this survives PRUNE, not process RESTART — a hosted
+    /// relay's revocation view is best-effort and resets at restart (the ZDR
+    /// cost); the SEAT's own admission, not the relay's, is the security
+    /// boundary.
+    epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
+}
+
+impl std::fmt::Debug for SlotRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // MembershipView requires Debug; the slots hold non-Debug serving state,
+        // so print shape only, never the membership.
+        let n = self.slots.read().map(|m| m.len()).unwrap_or(0);
+        f.debug_struct("SlotRegistry")
+            .field("slots", &n)
+            .field("warming_secs", &self.warming_secs)
+            .field("sweep_slack_secs", &self.sweep_slack_secs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SlotRegistry {
+    /// A fresh, empty registry (no slots until a voucher or the boot seed
+    /// creates one).
+    pub fn new(
+        policy: VerifierPolicy,
+        warming_secs: u64,
+        sweep_slack_secs: u64,
+        events: Arc<EventLog>,
+    ) -> Self {
+        Self {
+            slots: RwLock::new(HashMap::new()),
+            conn_index: Mutex::new(HashMap::new()),
+            policy,
+            warming_secs,
+            sweep_slack_secs,
+            events,
+            wake: Arc::new(Notify::new()),
+            epoch_floors: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// The sweep wake — the run loop awaits this to sweep promptly on install.
+    pub fn wake_handle(&self) -> Arc<Notify> {
+        self.wake.clone()
+    }
+
+    /// The configured warming window (seconds) — the coord router's session
+    /// admission recheck needs it alongside a slot's `is_warming`.
+    pub fn warming_secs(&self) -> u64 {
+        self.warming_secs
+    }
+
+    /// The configured sweep slack (seconds) — the grace past a slot's
+    /// entitlement horizon. The coord router's admission closure needs it for
+    /// the same reason: it evaluates [`MeshSlot::admits_session`], and both
+    /// planes must read the same lapse bound.
+    pub fn sweep_slack_secs(&self) -> u64 {
+        self.sweep_slack_secs
+    }
+
+    /// PURCHASE-GATED registration: get the slot for `root_pub_sec1`, creating
+    /// it (empty, warming) if absent. Called ONLY from the voucher-verified
+    /// relay path. Idempotent; `slot_created` fires exactly once per key.
+    pub fn get_or_create(&self, root_pub_sec1: &[u8], now: u64) -> Arc<MeshSlot> {
+        let key = root_pub_hash(root_pub_sec1);
+        {
+            let m = self.slots.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(s) = m.get(&key) {
+                return s.clone();
+            }
+        }
+        let (slot, created) = {
+            let mut w = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+            match w.get(&key) {
+                Some(s) => (s.clone(), false),
+                None => {
+                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, false));
+                    w.insert(key, s.clone());
+                    (s, true)
+                }
+            }
+        };
+        if created {
+            self.events
+                .emit_slot("slot_created", None, None, Some(key), None);
+        }
+        slot
+    }
+
+    /// Pre-create + pre-fill the operator's boot-seeded slot (membership
+    /// bootstrap; never warms, SIGHUP-preserved, never pruned). Returns the
+    /// install outcome so the run loop bails on a bad boot file exactly as the
+    /// single-mesh path does. Idempotent on SIGHUP (`slot_created` fires once).
+    pub fn seed_boot_slot(
+        &self,
+        root_pub_sec1: &[u8],
+        boot_bytes: &[u8],
+        now: u64,
+    ) -> InstallOutcome {
+        let key = root_pub_hash(root_pub_sec1);
+        let (slot, created) = {
+            let mut w = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+            match w.get(&key) {
+                Some(s) => (s.clone(), false),
+                None => {
+                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, true));
+                    w.insert(key, s.clone());
+                    (s, true)
+                }
+            }
+        };
+        if created {
+            self.events
+                .emit_slot("slot_created", None, None, Some(key), None);
+        }
+        slot.install(boot_bytes, IngestSource::Boot)
+    }
+
+    /// Resolve a slot by its key (never creates — the coordinator router).
+    pub fn resolve(&self, key: &[u8; 32]) -> Option<Arc<MeshSlot>> {
+        self.slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    /// Resolve a slot by an authority SEC1 claim (hashes to the key — the same
+    /// recipe a voucher uses, so the coordinator fetch and the relay voucher
+    /// land on the same slot). Never creates.
+    pub fn resolve_by_authority(&self, authority_sec1: &[u8]) -> Option<Arc<MeshSlot>> {
+        self.resolve(&root_pub_hash(authority_sec1))
+    }
+
+    /// Record an admitted relay connection against its slot (for sweep
+    /// targeting + `on_disconnect` attribution). Returns `false` iff the slot
+    /// is DETACHED — the caller must re-resolve rather than seat into it.
+    ///
+    /// Lock discipline, shared with [`Self::try_record_warming_live`] and
+    /// [`Self::remove_live`]: the slot's `live` map and the registry's
+    /// `conn_index` are taken SEQUENTIALLY, never held together. `remove_live`
+    /// takes them in the opposite order, so holding both would be an ABBA
+    /// deadlock; a connection cannot disconnect before its admission returns,
+    /// so the momentary gap between the two is not observable.
+    ///
+    /// The detach check is under `live`, not under the registry lock, because
+    /// this path never takes the registry lock at all — `get_or_create`
+    /// released it before returning the `Arc`. `live` is the ONE lock this and
+    /// `prune` share, so taking the decision there makes "observed empty, now
+    /// detached" and "checked detached, now seated" mutually exclusive.
+    #[must_use = "a refused seat means the slot was pruned; re-resolve it"]
+    pub fn record_live(&self, slot: &Arc<MeshSlot>, endpoint: [u8; 32], cid: ConnectionId) -> bool {
+        {
+            let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.detached() {
+                return false;
+            }
+            live.insert(cid, endpoint);
+        }
+        self.conn_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(cid, slot.root_pub_hash);
+        true
+    }
+
+    /// Record a WARMING admit subject to the concurrency cap — DISTINCT
+    /// ENDPOINTS, not connections (see [`WARMING_MAX_CONCURRENT`]) — checking
+    /// and inserting under ONE lock (byzantion/10.4a). Returns `false` when
+    /// seating this endpoint would exceed `cap` OR the slot is detached, in
+    /// which case nothing is recorded; the two are distinguishable by
+    /// [`MeshSlot::detached`] and are mutually exclusive at the moment of the
+    /// check, since `prune` only detaches a slot it observed with NO live
+    /// connections.
+    ///
+    /// The cap was previously a `live_conn_count()` read followed by a
+    /// separate `record_live`, with the lock released in between: N concurrent
+    /// warming admits could each observe `count < cap` and then all insert,
+    /// seating more than the cap. The window is small but the admits it gates
+    /// are exactly the ones a squatter drives in parallel — H4's threat model
+    /// is concurrent ADMITS, so a check that only holds under sequential
+    /// admission is not a cap at all.
+    #[must_use = "a refused seat is either the H4 cap or a pruned slot; both need a decision"]
+    pub fn try_record_warming_live(
+        &self,
+        slot: &Arc<MeshSlot>,
+        endpoint: [u8; 32],
+        cid: ConnectionId,
+        cap: usize,
+    ) -> bool {
+        {
+            let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+            // The predicate is "would seating THIS endpoint exceed `cap`", so an
+            // endpoint already holding a seat is always re-admitted: a reconnect
+            // iroh has not yet unregistered (it deactivates the replaced
+            // connection rather than dropping it) spends the seat it already
+            // owns instead of a second one.
+            let distinct_after = {
+                let mut endpoints: HashSet<&[u8; 32]> = live.values().collect();
+                endpoints.insert(&endpoint);
+                endpoints.len()
+            };
+            // Two ceilings, and both are needed. The endpoint count is what H4
+            // bounds; the connection count is what keeps `live` finite, because
+            // an already-seated endpoint always clears the first one and
+            // iroh-relay does not retire the connection it replaces (see
+            // [`WARMING_MAX_LIVE_CONNS`]).
+            if slot.detached() || distinct_after > cap || live.len() >= WARMING_MAX_LIVE_CONNS {
+                return false;
+            }
+            live.insert(cid, endpoint);
+        }
+        self.conn_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(cid, slot.root_pub_hash);
+        true
+    }
+
+    /// Drop a closed connection from its slot + the index. Returns the slot key
+    /// it belonged to, if known.
+    pub fn remove_live(&self, cid: ConnectionId) -> Option<[u8; 32]> {
+        let key = self
+            .conn_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&cid)?;
+        if let Some(slot) = self.resolve(&key) {
+            slot.live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&cid);
+        }
+        Some(key)
+    }
+
+    /// The coarse transport-admission predicate (the ADR 0028 decision 7
+    /// recast): SOME slot admits `id` a session — the same
+    /// [`MeshSlot::admits_session`] the coord router binds and re-checks with,
+    /// so the transport gate and the session gate are one rule read at two
+    /// moments rather than two rules that can disagree. Fail closed on a
+    /// poisoned registry lock.
+    pub fn any_admits(&self, id: &[u8; 32], now: u64) -> bool {
+        let Ok(m) = self.slots.read() else {
+            return false;
+        };
+        m.values()
+            .any(|s| s.admits_session(id, now, self.warming_secs, self.sweep_slack_secs))
+    }
+
+    /// The unified disconnect sweep — sibling of the single-mesh revocation
+    /// sweep, run on every install (via the wake) AND on the periodic tick.
+    /// Per slot, in precedence order:
+    ///
+    /// 1. entitlement expiry (`now > horizon + slack`) → disconnect ALL live
+    ///    (`entitlement_disconnect`);
+    /// 2. else warming → keep (the provisional admits ride the window);
+    /// 3. else empty (window lapsed still-empty) → disconnect all
+    ///    (`warming_expired`);
+    /// 4. else filled → disconnect live connections whose endpoint is ∉ the set
+    ///    (`revocation_disconnect`; this is the fill-time squatter eviction and
+    ///    ordinary revocation, one pass).
+    ///
+    /// The unit is the CONNECTION, not the endpoint: each `(cid, endpoint)`
+    /// pair in this slot's `live` map is disconnected by its exact
+    /// `ConnectionId`, so a sweep on one slot cannot reach the same endpoint's
+    /// connection to another, and `found` reports whether THAT connection was
+    /// registered rather than whether the endpoint was. Membership (rule 4) is
+    /// still decided by endpoint — that is what the snapshot names.
+    ///
+    /// Registry read lock is dropped before any `clients.disconnect`; the sweep
+    /// is idempotent (a still-registered conn is re-targeted next tick until
+    /// `on_disconnect` clears it — the byzantion/1.1 race-close, per slot).
+    pub fn sweep(&self, clients: &Clients, now: u64) -> Vec<SweptConn> {
+        let slots: Vec<Arc<MeshSlot>> = self
+            .slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        let mut swept = Vec::new();
+        for slot in &slots {
+            // (connection, endpoint) pairs — NOT deduped endpoints. `live` is
+            // keyed by `ConnectionId` and `Clients::disconnect(_, None)` tears
+            // down EVERY registered connection for the endpoint, active and
+            // inactive alike. An endpoint holding a member connection on slot B
+            // and a warming connection on slot A therefore lost both when A's
+            // window lapsed, and `found` reported true merely because the
+            // endpoint was registered somewhere. The decision below is
+            // per-connection, so the action is too.
+            let mut conns: Vec<(ConnectionId, [u8; 32])> = slot
+                .live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .map(|(cid, ep)| (*cid, *ep))
+                .collect();
+            // Deterministic order for the tests and the event stream.
+            // `ConnectionId` is an opaque process-unique handle and is not
+            // `Ord`, so its `Display` form breaks ties within an endpoint.
+            conns.sort_unstable_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| a.0.to_string().cmp(&b.0.to_string()))
+            });
+            if conns.is_empty() {
+                continue;
+            }
+
+            let entitlement_expired = slot.entitlement_lapsed(now, self.sweep_slack_secs);
+            if !entitlement_expired && slot.is_warming(now, self.warming_secs) {
+                continue; // keep the provisional warming admits
+            }
+            let empty = slot.state.membership_is_empty();
+
+            for (cid, endpoint) in conns {
+                let reason = if entitlement_expired {
+                    "entitlement_disconnect"
+                } else if empty {
+                    "warming_expired"
+                } else if slot.is_member(&endpoint) {
+                    continue; // a current member of a filled slot stays
+                } else {
+                    "revocation_disconnect"
+                };
+                let found = EndpointId::from_bytes(&endpoint)
+                    .map(|e| clients.disconnect(e, Some(cid)))
+                    .unwrap_or(false);
+                self.events.emit_slot(
+                    reason,
+                    Some(endpoint),
+                    Some(cid),
+                    Some(slot.root_pub_hash),
+                    Some(format!("found_live_conn={found}")),
+                );
+                swept.push(SweptConn {
+                    endpoint,
+                    conn: cid,
+                    slot: slot.root_pub_hash,
+                    reason,
+                    found,
+                });
+            }
+        }
+        swept
+    }
+
+    /// Drop dead slots (RAM reclaim), tick-only. A slot is pruned iff it has NO
+    /// live connections AND (its warming window has lapsed while still empty, OR
+    /// its entitlement horizon plus `PRUNE_SLACK_SECS` has elapsed). The
+    /// boot-seeded slot is never pruned. Returns the pruned keys.
+    /// `epoch_floors` deliberately survives every prune (hardening H3) — a
+    /// recreated slot must not restart at epoch 0's install gate.
+    pub fn prune(&self, now: u64) -> Vec<[u8; 32]> {
+        let mut pruned = Vec::new();
+        {
+            let mut w = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+            w.retain(|key, slot| {
+                if slot.boot_seeded {
+                    return true;
+                }
+                // Observe emptiness and mark the slot detached under ONE hold
+                // of `live`. The registry write lock is not enough: an
+                // admission that already resolved this slot holds an `Arc` and
+                // never takes the registry lock again, so without this it could
+                // seat a connection into a slot we are removing — one the sweep
+                // iterates the registry map and can never reach, so it would be
+                // neither warming-expired, entitlement-disconnected, nor
+                // revocation-swept. Unbounded free transit where the design
+                // bounds it at `warming_secs`.
+                let live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
+                if !live.is_empty() {
+                    return true;
+                }
+                let empty_past_window = slot.state.membership_is_empty()
+                    && now >= slot.created_at.saturating_add(self.warming_secs);
+                let horizon = slot.horizon();
+                let entitlement_lapsed =
+                    horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
+                let prune = empty_past_window || entitlement_lapsed;
+                if prune {
+                    slot.detached.store(true, Ordering::Release);
+                    pruned.push(*key);
+                }
+                !prune
+            });
+        }
+        for key in &pruned {
+            self.events
+                .emit_slot("slot_pruned", None, None, Some(*key), None);
+        }
+        pruned
+    }
+
+    /// Drop every remembered epoch floor (hardening H3), returning how many
+    /// roots were forgotten. The operator's in-band recovery lever, wired to
+    /// SIGHUP.
+    ///
+    /// The floor is a process-lifetime replay bar with exactly one documented
+    /// escape: a process restart. That is a blunt instrument — it drops every
+    /// tenant's live connections to recover one — and it is needed for a real
+    /// state (byzantion/10 audit P32): a relay whose floor lags a revocation it
+    /// never received can be refilled at that floor by the revoked device,
+    /// which ends warming and strands seats added at the newer epoch.
+    ///
+    /// This confers nothing new. Clearing the floors is precisely what the
+    /// restart already does, and triggering either requires shell on the relay
+    /// host, so the capability is identical and only the blast radius changes.
+    /// What it costs is honesty in the invariant: the floor now survives PRUNE
+    /// and is reset by RESTART **or SIGHUP**.
+    pub fn clear_epoch_floors(&self) -> usize {
+        let mut floors = self
+            .epoch_floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let count = floors.len();
+        floors.clear();
+        count
+    }
+
+    #[cfg(test)]
+    fn slot_count(&self) -> usize {
+        self.slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+impl MembershipView for SlotRegistry {
+    fn admits(&self, id: &MeshId) -> bool {
+        self.any_admits(id, crate::boot::now_unix())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::Message;
+    use proxenos_mesh_cert::{CertPayload, MeshRoot};
+
+    const NOW: u64 = 1_800_000_000;
+    const WARMING: u64 = 120;
+    const SLACK: u64 = 86_400;
+
+    fn events() -> Arc<EventLog> {
+        Arc::new(EventLog::new(None))
+    }
+
+    fn registry() -> SlotRegistry {
+        SlotRegistry::new(VerifierPolicy::AllowDevSoftware, WARMING, SLACK, events())
+    }
+
+    /// Valid Ed25519 public keys (arbitrary bytes are not curve points; derive
+    /// from real secrets so `EndpointId::from_bytes` / `ClientRequest::new`
+    /// succeed).
+    fn ids(n: usize) -> Vec<[u8; 32]> {
+        (0..n)
+            .map(|i| {
+                let seed = [i as u8 + 1; 32];
+                *iroh::SecretKey::from_bytes(&seed).public().as_bytes()
+            })
+            .collect()
+    }
+
+    fn payload(id: [u8; 32], device: &str) -> CertPayload {
+        CertPayload {
+            endpoint_id: id.to_vec(),
+            device_uuid: device.to_string(),
+            user_id: "u".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: u64::MAX,
+            format_version: 0,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: 0,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        }
+    }
+
+    fn snapshot_bytes(
+        root: &MeshRoot,
+        epoch: u64,
+        members: &[([u8; 32], &str)],
+        revoked: &[&str],
+    ) -> Vec<u8> {
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
+            .collect();
+        root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+    }
+
+    /// Mint a fresh process-unique `ConnectionId` (the only public path).
+    fn conn(endpoint: [u8; 32]) -> ConnectionId {
+        let ep = EndpointId::from_bytes(&endpoint).expect("valid key");
+        let (parts, _) = http::Request::builder()
+            .uri("/relay")
+            .body(())
+            .expect("static request")
+            .into_parts();
+        iroh_relay::server::ClientRequest::new(
+            ep,
+            iroh_relay::http::ProtocolVersion::default(),
+            parts,
+        )
+        .connection_id()
+    }
+
+    #[test]
+    fn horizon_ratchet_is_monotonic_max() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let sequence = [100u64, 50, 300, 200];
+        let expected = [100u64, 100, 300, 300];
+        for (present, want) in sequence.into_iter().zip(expected) {
+            slot.ratchet(present);
+            assert_eq!(slot.horizon(), want, "ratchet is max, never lower");
+        }
+    }
+
+    #[test]
+    fn get_or_create_is_purchase_gated_and_idempotent() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        assert_eq!(
+            reg.slot_count(),
+            0,
+            "no slot exists until a voucher creates one"
+        );
+        let a = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let b = reg.get_or_create(&root.root_public_sec1(), NOW);
+        assert!(Arc::ptr_eq(&a, &b), "same root ⇒ same slot");
+        assert_eq!(reg.slot_count(), 1);
+    }
+
+    #[test]
+    fn slot_key_is_the_full_65_byte_sec1_hash() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let sec1 = root.root_public_sec1();
+        assert_eq!(sec1.len(), 65, "uncompressed SEC1");
+        let slot = reg.get_or_create(&sec1, NOW);
+        // The slot key is exactly the voucher's root_pub_hash recipe.
+        assert_eq!(slot.root_pub_hash(), root_pub_hash(&sec1));
+        assert!(reg.resolve_by_authority(&sec1).is_some());
+        assert!(reg.resolve_by_authority(b"someone else").is_none());
+    }
+
+    #[test]
+    fn warming_predicate_empty_in_window_only_and_boot_never() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        // Empty + inside the window ⇒ warming.
+        assert!(slot.is_warming(NOW, WARMING));
+        assert!(slot.is_warming(NOW + WARMING - 1, WARMING));
+        // Window lapsed ⇒ not warming.
+        assert!(!slot.is_warming(NOW + WARMING, WARMING));
+        // Filled ⇒ not warming.
+        let member = ids(1)[0];
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-a")], &[]),
+            IngestSource::Publish,
+        );
+        assert!(!slot.is_warming(NOW, WARMING), "a filled slot never warms");
+
+        // A boot-seeded slot is pre-filled ⇒ never warms.
+        let boot = registry();
+        boot.seed_boot_slot(
+            &root.root_public_sec1(),
+            &snapshot_bytes(&root, 1, &[(member, "dev-a")], &[]),
+            NOW,
+        );
+        let boot_slot = boot.resolve_by_authority(&root.root_public_sec1()).unwrap();
+        assert!(!boot_slot.is_warming(NOW, WARMING));
+    }
+
+    #[test]
+    fn cross_slot_snapshot_is_refused_structurally() {
+        // Mesh-A's snapshot can NEVER install into slot B — B's gate pins B's
+        // root, so A's outer signature fails (verify-on-ingest is the fence).
+        let reg = registry();
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let (a_id, b_id) = (ids(2)[0], ids(2)[1]);
+
+        let slot_a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
+        let slot_b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+
+        let a_snap = snapshot_bytes(&root_a, 1, &[(a_id, "dev-a")], &[]);
+        assert!(matches!(
+            slot_a.install(&a_snap, IngestSource::Publish),
+            InstallOutcome::Installed { epoch: 1, .. }
+        ));
+        // The SAME A-signed bytes into slot B ⇒ Invalid, B untouched.
+        assert!(matches!(
+            slot_b.install(&a_snap, IngestSource::Publish),
+            InstallOutcome::Invalid { .. }
+        ));
+        assert!(slot_a.is_member(&a_id));
+        assert!(!slot_b.is_member(&a_id), "A's member never enters slot B");
+        assert!(!slot_b.is_member(&b_id));
+        assert_eq!(reg.slot_count(), 2, "two isolated slots");
+    }
+
+    #[test]
+    fn ratchet_and_slack_sweep_boundary_is_strict() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        // Fill it so membership admits the member, and register a live conn.
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        slot.ratchet(NOW + 1000); // horizon = NOW+1000
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
+
+        // now == horizon + slack: NOT swept (strict `>`).
+        assert!(
+            reg.sweep(&Clients::default(), NOW + 1000 + SLACK)
+                .is_empty()
+        );
+        // now == horizon + slack + 1: entitlement_disconnect (kills the member).
+        let swept = reg.sweep(&Clients::default(), NOW + 1000 + SLACK + 1);
+        assert_eq!(swept.len(), 1);
+        assert_eq!(swept[0].endpoint, member);
+        assert_eq!(swept[0].reason, "entitlement_disconnect");
+    }
+
+    #[test]
+    fn sweep_on_fill_evicts_the_squatter_keeps_the_member() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, squatter) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 10 * SLACK); // not entitlement-expired
+        // Both admitted during warming (empty slot).
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
+        assert!(reg.record_live(&slot, squatter, conn(squatter)), "seated");
+        // While warming, the sweep keeps both.
+        assert!(reg.sweep(&Clients::default(), NOW).is_empty());
+
+        // The snapshot installs `member` only → fill.
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        let swept = reg.sweep(&Clients::default(), NOW);
+        assert_eq!(swept.len(), 1, "only the squatter is evicted");
+        assert_eq!(swept[0].endpoint, squatter);
+        assert_eq!(swept[0].reason, "revocation_disconnect");
+    }
+
+    #[test]
+    fn a_sweep_targets_connections_not_endpoints() {
+        // One endpoint, two connections, two slots: a MEMBER connection on
+        // slot B and a warming connection on slot A. When A's window lapses,
+        // A's sweep must reach exactly the connection seated on A.
+        //
+        // `live` is keyed by `ConnectionId`, but the sweep used to dedup to
+        // endpoints and pass `None` to `Clients::disconnect`, which tears down
+        // every registered connection for that endpoint — including B's, which
+        // no rule on A had any opinion about.
+        let reg = registry();
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let both = ids(1)[0];
+
+        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
+        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        a.ratchet(NOW + 10 * SLACK);
+        b.ratchet(NOW + 10 * SLACK);
+        // B is filled and `both` is a member there; A stays empty (warming).
+        b.install(
+            &snapshot_bytes(&root_b, 1, &[(both, "dev-x")], &[]),
+            IngestSource::Publish,
+        );
+        let cid_a = conn(both);
+        let cid_b = conn(both);
+        assert!(reg.record_live(&a, both, cid_a), "seated");
+        assert!(reg.record_live(&b, both, cid_b), "seated");
+
+        // A's window lapses while still empty ⇒ warming_expired on A ONLY.
+        let swept = reg.sweep(&Clients::default(), NOW + WARMING + 1);
+        assert_eq!(swept.len(), 1, "one connection, not one endpoint");
+        assert_eq!(swept[0].slot, a.root_pub_hash());
+        assert_eq!(swept[0].conn, cid_a, "A's connection, by id");
+        assert_ne!(swept[0].conn, cid_b, "never B's");
+        assert_eq!(swept[0].reason, "warming_expired");
+        // B still tracks its own connection; nothing on B was decided.
+        assert_eq!(b.live_conn_count(), 1);
+    }
+
+    #[test]
+    fn a_sweep_reports_every_connection_of_a_revoked_endpoint() {
+        // The other half: within ONE slot, an endpoint holding two connections
+        // loses both — but as two decisions naming two ids, not one action
+        // that happens to catch both.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, squatter) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 10 * SLACK);
+        assert!(reg.record_live(&slot, member, conn(member)), "seated");
+        let s1 = conn(squatter);
+        let s2 = conn(squatter);
+        assert!(reg.record_live(&slot, squatter, s1), "seated");
+        assert!(reg.record_live(&slot, squatter, s2), "seated");
+
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        let swept = reg.sweep(&Clients::default(), NOW);
+        assert_eq!(swept.len(), 2, "both of the squatter's connections");
+        assert!(swept.iter().all(|s| s.endpoint == squatter));
+        assert!(swept.iter().all(|s| s.reason == "revocation_disconnect"));
+        let ids: Vec<_> = swept.iter().map(|s| s.conn).collect();
+        assert!(ids.contains(&s1) && ids.contains(&s2));
+    }
+
+    /// H3's self-inclusion clause (byzantion/10.5.0): while a slot is EMPTY it
+    /// is warming, so the coord router bound the connection on the warming
+    /// relaxation rather than on membership — anyone holding a voucher can
+    /// reach the install gate. Only the snapshot can say whether they belong.
+    ///
+    /// Without this, a stranger fills the slot with any validly-root-signed
+    /// snapshot they retained; filling it ENDS warming, so every member that
+    /// snapshot omits then loses both membership and the relaxation and cannot
+    /// connect to correct it. The epoch floor bounds this within one process
+    /// lifetime; after a relay restart the floors reset, which is exactly when
+    /// slots are empty.
+    #[tokio::test]
+    async fn an_empty_slot_refuses_a_publisher_the_snapshot_omits() {
+        use proxenos_mesh::coord_server::CoordInstallSink as _;
+
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let snap = snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]);
+
+        // The stranger is not in the snapshot they are pushing.
+        let refused = slot.publish(stranger, snap.clone()).await;
+        assert!(
+            matches!(&refused, InstallDisposition::Invalid { reason }
+                     if reason.contains("publisher not included")),
+            "expected a publisher refusal, got {refused:?}"
+        );
+        assert!(
+            slot.is_warming(NOW, WARMING),
+            "a refused fill must leave the slot empty and still warming"
+        );
+
+        // The member in that same snapshot installs it.
+        assert!(matches!(
+            slot.publish(member, snap).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+        assert!(slot.is_member(&member));
+    }
+
+    /// The clause is scoped to the EMPTY case on purpose. Once membership is
+    /// non-empty the slot no longer warms, so the router's own `is_member`
+    /// bind check has already established the publisher is a member — and a
+    /// member publishing a snapshot that removes THEMSELVES is legitimate (a
+    /// seat retiring). Re-checking there would break that.
+    #[tokio::test]
+    async fn a_filled_slot_lets_a_member_publish_their_own_removal() {
+        use proxenos_mesh::coord_server::CoordInstallSink as _;
+
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (leaving, staying) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+
+        let epoch1 = snapshot_bytes(&root, 1, &[(leaving, "dev-l"), (staying, "dev-s")], &[]);
+        assert!(matches!(
+            slot.publish(leaving, epoch1).await,
+            InstallDisposition::Installed { epoch: 1 }
+        ));
+
+        // Epoch 2 drops the publisher. The slot is filled, so no self-inclusion
+        // requirement applies and the retirement installs.
+        let epoch2 = snapshot_bytes(&root, 2, &[(staying, "dev-s")], &["dev-l"]);
+        assert!(matches!(
+            slot.publish(leaving, epoch2).await,
+            InstallDisposition::Installed { epoch: 2 }
+        ));
+        assert!(!slot.is_member(&leaving));
+        assert!(slot.is_member(&staying));
+    }
+
+    /// byzantion/10.4a: the H4 cap holds under CONCURRENT admits, which is the
+    /// only shape that matters — a squatter opens connections in parallel, not
+    /// one at a time. The previous count-then-insert released the lock between
+    /// the two, so every racer could observe room and then seat itself.
+    ///
+    /// Repeated: one round catches the old code only about one run in five on
+    /// a fast machine, which is too weak to defend the invariant. Rounds make
+    /// the guard near-certain while staying deterministic against correct code
+    /// — the assertion holds on EVERY round when check-and-seat is atomic.
+    /// Reviewing P2's own fix turned this up: counting DISTINCT endpoints means
+    /// an already-seated endpoint always clears that count, so the endpoint cap
+    /// alone leaves `live` unbounded. iroh-relay does not close the gap for us —
+    /// `Clients::register` pushes the connection it replaces onto an unbounded
+    /// `inactive` `Vec` and pops one only when the ACTIVE connection
+    /// unregisters — so a peer that reconnects and never closes accumulates
+    /// entries here. [`WARMING_MAX_LIVE_CONNS`] is the second ceiling, and it
+    /// must not cost the honest NAT rebind its seat.
+    #[test]
+    fn a_warming_slot_bounds_connections_as_well_as_endpoints() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(3);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+
+        // Two endpoints take the two seats.
+        for id in &idv[..2] {
+            assert!(reg.try_record_warming_live(&slot, *id, conn(*id), WARMING_MAX_CONCURRENT));
+        }
+        // A third ENDPOINT is refused by the endpoint cap.
+        assert!(!reg.try_record_warming_live(&slot, idv[2], conn(idv[2]), WARMING_MAX_CONCURRENT));
+
+        // Each seated endpoint may rebind ONCE while its replaced connection is
+        // still registered — that is the case the endpoint count exists for.
+        for id in &idv[..2] {
+            assert!(
+                reg.try_record_warming_live(&slot, *id, conn(*id), WARMING_MAX_CONCURRENT),
+                "an honest NAT rebind must not cost a seat"
+            );
+        }
+        assert_eq!(slot.live_conn_count(), WARMING_MAX_LIVE_CONNS);
+
+        // Past that the CONNECTION ceiling refuses, even though the distinct
+        // count is unchanged and the slot is not detached.
+        assert!(!reg.try_record_warming_live(&slot, idv[0], conn(idv[0]), WARMING_MAX_CONCURRENT));
+        assert!(!slot.detached(), "refused by the ceiling, not by a prune");
+        assert_eq!(slot.live_conn_count(), WARMING_MAX_LIVE_CONNS);
+    }
+
+    #[test]
+    fn the_warming_cap_holds_under_concurrent_admits() {
+        use std::sync::Barrier;
+
+        const RACERS: usize = 16;
+        const ROUNDS: usize = 64;
+        let idv = ids(RACERS);
+
+        for round in 0..ROUNDS {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+            let barrier = Arc::new(Barrier::new(RACERS));
+
+            let seated: usize = std::thread::scope(|scope| {
+                let handles: Vec<_> = idv
+                    .iter()
+                    .map(|id| {
+                        let (reg, slot, barrier, id) = (
+                            Arc::clone(&reg),
+                            Arc::clone(&slot),
+                            Arc::clone(&barrier),
+                            *id,
+                        );
+                        scope.spawn(move || {
+                            // Release every racer into the cap at once.
+                            barrier.wait();
+                            usize::from(reg.try_record_warming_live(
+                                &slot,
+                                id,
+                                conn(id),
+                                WARMING_MAX_CONCURRENT,
+                            ))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().expect("racer")).sum()
+            });
+
+            assert_eq!(
+                seated, WARMING_MAX_CONCURRENT,
+                "round {round}: exactly the cap may seat, whatever the interleaving"
+            );
+            assert_eq!(
+                slot.live_conn_count(),
+                WARMING_MAX_CONCURRENT,
+                "round {round}: the slot must agree with what it told its callers"
+            );
+        }
+    }
+
+    #[test]
+    fn warming_lapse_sweeps_the_provisional_admits() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let stranger = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 10 * SLACK);
+        assert!(reg.record_live(&slot, stranger, conn(stranger)), "seated");
+        // Inside the window: kept.
+        assert!(reg.sweep(&Clients::default(), NOW + WARMING - 1).is_empty());
+        // Window lapsed, still empty: the provisional admit is dropped.
+        let swept = reg.sweep(&Clients::default(), NOW + WARMING);
+        assert_eq!(swept.len(), 1);
+        assert_eq!(swept[0].endpoint, stranger);
+        assert_eq!(swept[0].reason, "warming_expired");
+    }
+
+    #[test]
+    fn prune_drops_lapsed_empty_slots_keeps_active_and_boot() {
+        let reg = registry();
+        let root_a = MeshRoot::generate();
+        let root_b = MeshRoot::generate();
+        let root_c = MeshRoot::generate();
+        let member = ids(1)[0];
+
+        // A: never-filled, warming window lapsed → pruned.
+        let a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
+        a.ratchet(NOW + 10 * SLACK);
+        // B: filled + valid entitlement, no live conns → kept (idle-but-active).
+        let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
+        b.ratchet(NOW + 10 * SLACK);
+        b.install(
+            &snapshot_bytes(&root_b, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        // C: boot-seeded → never pruned even when idle.
+        reg.seed_boot_slot(
+            &root_c.root_public_sec1(),
+            &snapshot_bytes(&root_c, 1, &[(member, "dev-m")], &[]),
+            NOW,
+        );
+
+        let pruned = reg.prune(NOW + WARMING);
+        assert_eq!(
+            pruned,
+            vec![a.root_pub_hash()],
+            "only the lapsed-empty slot"
+        );
+        assert_eq!(reg.slot_count(), 2);
+        assert!(reg.resolve(&b.root_pub_hash()).is_some());
+    }
+
+    #[test]
+    fn stale_snapshot_replay_refused_by_epoch_floor() {
+        // Hardening H3: a revoked ex-member holding a retained stale
+        // (self-including) snapshot + a free voucher must not re-seed a slot
+        // that was pruned and recreated — the registry's process-lifetime
+        // floor refuses any epoch BELOW the max ever installed for that root.
+        // Strictly below: the floor is a replay bar, not a second
+        // install-iff-greater. See `a_pruned_slot_is_refilled_at_its_own_epoch`
+        // for the honest half the two-rule split exists to keep working.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (legit, ex_member) = (idv[0], idv[1]);
+        let both = [(legit, "dev-l"), (ex_member, "dev-x")];
+        let legit_only = [(legit, "dev-l")];
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1); // a short entitlement → prunable soon
+        assert!(matches!(
+            slot.install(&snapshot_bytes(&root, 1, &both, &[]), IngestSource::Publish),
+            InstallOutcome::Installed { epoch: 1, .. }
+        ));
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 2, &legit_only, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 2, .. }
+        ));
+
+        // Idle past horizon + slack ⇒ pruned (no live conns).
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+
+        // Recreated: fresh, empty, warming — but the floor survived the prune.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(recreated.state.membership_is_empty());
+        assert!(recreated.is_warming(later, WARMING));
+
+        // The ex-member's retained epoch-1 snapshot (self-including) refuses
+        // against the remembered floor, not the fresh slot's epoch 0 …
+        assert!(matches!(
+            recreated.install(&snapshot_bytes(&root, 1, &both, &[]), IngestSource::Publish),
+            InstallOutcome::RollbackRefused {
+                current: 2,
+                candidate: 1
+            }
+        ));
+        assert!(
+            recreated.state.membership_is_empty(),
+            "the replay never seeded"
+        );
+        assert!(!recreated.is_member(&ex_member));
+        // A genuinely fresher epoch installs normally.
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 3, &legit_only, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn a_pruned_slot_is_refilled_at_its_own_epoch() {
+        // The honest half of H3's floor, and the reason the two comparisons
+        // are separate. A paying mesh idles past its horizon + slack, the slot
+        // is pruned, and a seat returns with a valid voucher: it is warming-
+        // admitted and publishes THE SNAPSHOT IT HAS, which is the mesh's
+        // current epoch — exactly the floor. Under one `<=` against
+        // `max(installed, floor)` that refuses itself, the slot never fills,
+        // warming lapses, prune drops it, and the cycle repeats until the
+        // relay process restarts. The floor is a replay bar (`< floor`); the
+        // install-iff-greater rule is against the INSTALLED epoch, which a
+        // fresh slot leaves at 0.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+        let members = [(a, "dev-a"), (b, "dev-b")];
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1);
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 7, &members, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 7, .. }
+        ));
+
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+
+        // The returning seat republishes epoch 7 — its own current snapshot,
+        // equal to the remembered floor.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 7, &members, &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 7, .. }
+        ));
+        assert!(recreated.is_member(&a) && recreated.is_member(&b));
+        // And the ordinary install-iff-greater rule still holds against what
+        // is now installed: a second epoch-7 publish is not newer.
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 7, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 7,
+                candidate: 7
+            }
+        ));
+    }
+
+    #[test]
+    fn any_admits_is_member_or_warming() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        // While warming, admits anyone (the coarse coord gate).
+        assert!(reg.any_admits(&stranger, NOW));
+        // After fill + window lapse, admits only the member.
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        assert!(reg.any_admits(&member, NOW + WARMING));
+        assert!(!reg.any_admits(&stranger, NOW + WARMING));
+    }
+
+    #[test]
+    fn sighup_clears_the_epoch_floors_and_unstrands_the_slot() {
+        // The P32 recovery lever. A relay whose floor lags a revocation it
+        // never received can be refilled AT that floor by a stale publisher,
+        // which ends warming and strands seats added at the newer epoch. The
+        // documented escape was a process restart — which drops every other
+        // tenant's connections to recover one. SIGHUP does the same clearing.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.ratchet(NOW + 1);
+        assert!(matches!(
+            slot.install(
+                &snapshot_bytes(&root, 9, &[(a, "dev-a"), (b, "dev-b")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 9, .. }
+        ));
+        let later = NOW + 1 + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+
+        // The floor survives the prune, so anything below 9 is still refused.
+        let recreated = reg.get_or_create(&root.root_public_sec1(), later);
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::RollbackRefused {
+                current: 9,
+                candidate: 8
+            }
+        ));
+
+        // SIGHUP forgets it — for every root, exactly as a restart would.
+        assert_eq!(reg.clear_epoch_floors(), 1, "one root was remembered");
+        assert!(matches!(
+            recreated.install(
+                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 8, .. }
+        ));
+        // Idempotent: a second SIGHUP has nothing left to forget.
+        assert_eq!(
+            reg.clear_epoch_floors(),
+            1,
+            "the epoch-8 install re-armed it"
+        );
+        assert_eq!(reg.clear_epoch_floors(), 0);
+    }
+
+    #[test]
+    fn a_lapsed_slot_admits_no_session_on_either_plane() {
+        // P12: the session predicate was `is_member || is_warming`, with no
+        // reference to the entitlement horizon. `verify_voucher` runs only on
+        // the relay plane, and the sweep's kill list comes from `slot.live`,
+        // which only relay admission writes — so a coord session on a direct
+        // or holepunched path was never gated on payment, and Phase 2's only
+        // teardown trigger is an epoch advance, which a lapse does not cause.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+
+        // No horizon yet ⇒ NOT lapsed. That is the boot-seeded operator slot
+        // before its first voucher-bearing connect; only a horizon that once
+        // advanced can expire.
+        assert!(!slot.entitlement_lapsed(NOW, SLACK));
+        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
+        assert!(reg.any_admits(&member, NOW));
+
+        slot.ratchet(NOW + 1000);
+        // Strictly `>`, the same boundary the sweep uses.
+        let boundary = NOW + 1000 + SLACK;
+        assert!(!slot.entitlement_lapsed(boundary, SLACK));
+        assert!(slot.admits_session(&member, boundary, WARMING, SLACK));
+
+        let lapsed = boundary + 1;
+        assert!(slot.entitlement_lapsed(lapsed, SLACK));
+        assert!(
+            !slot.admits_session(&member, lapsed, WARMING, SLACK),
+            "membership does not outlive payment"
+        );
+        assert!(
+            !reg.any_admits(&member, lapsed),
+            "and the transport gate reads the same rule"
+        );
+        // Membership itself is untouched — the slot is unpaid, not revoked.
+        assert!(slot.is_member(&member));
+    }
+
+    #[test]
+    fn a_detached_slot_admits_no_session() {
+        // The P18 flag is a conjunct of the same predicate, so a coord session
+        // bound to an orphan loses its admission on the next recheck — the
+        // half of finding P18(b) that does NOT require counting coord sessions
+        // toward `has_live` (which would keep a memberless slot alive past
+        // every prune and unbound H4's recorded residual).
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        slot.install(
+            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            IngestSource::Publish,
+        );
+        slot.ratchet(NOW + 10 * SLACK);
+        assert!(slot.admits_session(&member, NOW, WARMING, SLACK));
+
+        // Idle past the horizon + prune slack with no live connections.
+        let later = NOW + 10 * SLACK + PRUNE_SLACK_SECS + 1;
+        assert_eq!(reg.prune(later), vec![slot.root_pub_hash()]);
+        assert!(slot.detached());
+        assert!(
+            !slot.admits_session(&member, NOW, WARMING, SLACK),
+            "an orphan admits nobody, paid or not"
+        );
+    }
+
+    #[test]
+    fn remove_live_clears_both_indexes() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let member = ids(1)[0];
+        let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+        let cid = conn(member);
+        assert!(reg.record_live(&slot, member, cid), "seated");
+        assert_eq!(
+            slot.live.lock().unwrap().len(),
+            1,
+            "the slot tracks the live conn"
+        );
+        let key = reg.remove_live(cid);
+        assert_eq!(key, Some(slot.root_pub_hash()));
+        assert!(slot.live.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pruned_slot_refuses_new_seats_and_new_installs() {
+        // `get_or_create` releases the registry lock before the caller records
+        // the connection, so a tick landing in between drops the slot and
+        // leaves the admission holding an `Arc` the registry no longer knows
+        // about. `sweep` iterates the registry map, so a connection seated
+        // there is never warming-expired, never entitlement-disconnected and
+        // never revocation-swept: unbounded free transit where the design
+        // bounds it at `warming_secs`.
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let idv = ids(2);
+        let (a, b) = (idv[0], idv[1]);
+        let orphan = reg.get_or_create(&root.root_public_sec1(), NOW);
+        assert!(!orphan.detached());
+
+        // The window lapses while empty ⇒ pruned, and the Arc we still hold is
+        // exactly what a racing admission would have.
+        assert_eq!(reg.prune(NOW + WARMING), vec![orphan.root_pub_hash()]);
+        assert_eq!(reg.slot_count(), 0);
+        assert!(orphan.detached());
+
+        // Neither recorder will seat into it, and nothing lands in `live` or
+        // the registry's connection index.
+        assert!(!reg.record_live(&orphan, a, conn(a)));
+        assert!(!reg.try_record_warming_live(&orphan, b, conn(b), WARMING_MAX_CONCURRENT));
+        assert_eq!(orphan.live_conn_count(), 0);
+        assert_eq!(reg.remove_live(conn(a)), None, "nothing was indexed");
+
+        // Nor will it take an install. `epoch_floors` is SHARED per root, so an
+        // install here would advance the floor that the live slot for the same
+        // root gates on, out of a membership set nothing sweeps.
+        assert!(matches!(
+            orphan.install(
+                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Invalid { .. }
+        ));
+        assert!(orphan.state.membership_is_empty());
+
+        // And the re-mint is clean: a fresh slot for the same root seats
+        // normally and is NOT locked out by a floor the orphan advanced.
+        let fresh = reg.get_or_create(&root.root_public_sec1(), NOW + WARMING);
+        assert!(!fresh.detached());
+        assert!(reg.record_live(&fresh, a, conn(a)));
+        assert!(matches!(
+            fresh.install(
+                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                IngestSource::Publish
+            ),
+            InstallOutcome::Installed { epoch: 5, .. }
+        ));
+    }
+}
