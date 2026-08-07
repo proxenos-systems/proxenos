@@ -161,54 +161,26 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
-      - name: test (proxenos-ipc, mesh)
-        # ADR 0015: the mesh transport seam + iroh live behind proxenos-ipc's
-        # OFF-by-default `mesh` feature (the `--workspace` steps above never
-        # compile it). Run — not just build — so the H1 admission loopback
-        # test (the one-way-door security property) is exercised in CI; a
-        # plain `cargo build` would skip #[cfg(test)] code entirely.
-        run: cargo nextest run -p proxenos-ipc --features mesh
-      - name: doctests (proxenos-ipc, mesh)
-        # byzantion/1.2 (freeze item ④): the hookless-unrepresentable guard is
-        # a compile_fail doctest inside the mesh-gated transport module —
-        # nextest never executes doctests, and the default doctest step above
-        # compiles with `mesh` off, so without this step the guard would never
-        # run in CI.
-        run: cargo test --doc -p proxenos-ipc --features mesh
-      - name: test (proxenos-mesh, mesh)
-        # byzantion/1.3: the supervisor library is EMPTY under the default
-        # gate — run its hermetic matrix (endpoint pairs, the deterministic
-        # sweep-race, the presence proptest+table pair; the tests/ binaries
-        # are required-features = ["mesh"]) with the feature on.
-        run: cargo nextest run -p proxenos-mesh --features mesh
-      - name: test (proxenos-daemon, mesh)
-        # byzantion/1.3: the daemon's mesh wiring (MeshFileConfig conversion +
-        # the supervisor spawn) plus its full suite with the feature enabled —
-        # a green default-gate daemon is not a green mesh-built daemon.
-        run: cargo nextest run -p proxenos-daemon --features mesh --profile ci
-      - name: test (proxenos-agora, mesh)
-        # byzantion/2.1: the base coordinator is EMPTY under the default gate
-        # (like proxenos-mesh); run its hermetic matrix (the migrated relay
-        # gate, boot verify, config table) with the feature on.
-        run: cargo nextest run -p proxenos-agora --features mesh
-      - name: clippy (mesh, per-crate)
-        # byzantion/1.3 deliberately widens the M1.2-era "clippy is a
-        # mesh-phase concern" deferral now that mesh is a real subsystem.
-        # Per-crate invocations: cargo refuses `--features` across multiple
-        # `-p` selections.
+      - name: no-mesh opt-out check
+        # 2026-08-07 (the ADR 0015 addendum): mesh is ON by default, so the
+        # `--workspace` steps above ARE the mesh lane — workspace feature
+        # unification reaches proxenos-ipc/-mesh (incl. the freeze-item-④
+        # compile_fail doctest in the transport module, now covered by the
+        # default doctests step), and proxenos-agora carries its own default.
+        # This step keeps the `--no-default-features` opt-out honest instead:
+        # (1) clippy compiles the ONLY build in which the daemon's
+        #     cfg(not(feature = "mesh")) refusal arm exists;
+        # (2) the refusal test runs (--no-tests=fail so a rename can't turn
+        #     this into a silent no-op);
+        # (3) the graph is asserted iroh-free — compile success alone cannot
+        #     detect the opt-out silently regaining iroh via a new dep edge.
         run: |
-          cargo clippy -p proxenos-ipc --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-mesh --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-daemon --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
-      - name: doc (proxenos-mesh + proxenos-agora, mesh)
-        # The default doc step documents the EMPTY crates; build the real docs
-        # (intra-doc links under the feature) with warnings denied.
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          cargo doc --no-deps -p proxenos-mesh --features mesh
-          cargo doc --no-deps -p proxenos-agora --features mesh
+          cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
+          cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
+          if cargo tree -p proxenos-daemon --no-default-features -e normal | grep -q ' iroh'; then
+            echo "::error::the no-mesh proxd graph contains iroh — the opt-out silently regained the mesh stack"; exit 1
+          fi
+          echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
       - name: test (firecracker live tier, self-hosted only)
         # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
         # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
@@ -368,20 +340,12 @@ jobs:
         # Linux image returns on target_os != "linux" BEFORE its podman
         # preflight; the Windows guest image is produced out-of-band by
         # design — env unset => empty placeholder).
+        # Mesh coverage rides this same invocation since the 2026-08-07
+        # default flip (the ADR 0015 addendum): workspace feature unification
+        # reaches proxenos-ipc/-mesh via the daemon's default, and
+        # proxenos-agora carries its own — the former per-crate mesh clippy
+        # block (byzantion/7.3, the first Windows mesh coverage) is subsumed.
         run: cargo clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
-      - name: clippy (mesh, per-crate)
-        # The Windows twin of the linux job's mesh clippy block — the first
-        # hosted coverage of the mesh lane on Windows (per-crate invocations:
-        # cargo refuses `--features` across multiple `-p` selections).
-        # shell: bash, deliberately — the default pwsh wrapper only checks
-        # the LAST command's exit code in a multi-line run block, so an early
-        # clippy failure would false-pass; bash runs with -e.
-        shell: bash
-        run: |
-          cargo clippy -p proxenos-ipc --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-mesh --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-daemon --features mesh --all-targets -- -D warnings
-          cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
 
   app:
     needs: preflight
