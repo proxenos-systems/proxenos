@@ -213,7 +213,8 @@ links here rather than carrying the detail inline.
   pre-push hook can then relax from block to warn.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
-  outside `cargo build/clippy/test --workspace` and the `--features mesh` mesh lane) so
+  outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
+  mesh-default flip is itself the mesh lane) so
   iroh's large transitive tree + the `unstable-custom-transports` feature stay out of the
   root `Cargo.lock`. The cost of that quarantine: the recorded-run harnesses (`m11`…`m44`)
   have **no compile gate**, so they silently rot when the graduated product wire evolves.

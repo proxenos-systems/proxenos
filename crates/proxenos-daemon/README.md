@@ -14,6 +14,13 @@ library it composes.
 cargo run -p proxenos-daemon -- [--state-dir <PATH>] [--log-level <FILTER>] [--fast-start]
 ```
 
+The `mesh` feature is ON by default (since 2026-08-07 — the ADR 0015
+addendum), so a plain build is fleet-capable; runtime enablement is the
+`[mesh]` table in `<state_dir>/config.toml` (table presence = mesh on).
+`cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
+proxd, which refuses a config carrying a `[mesh]` table rather than silently
+ignoring it (the ci.yml no-mesh check keeps that build compiling and tested).
+
 | Flag           | Default                              | Effect                                                                 |
 | -------------- | ------------------------------------ | ---------------------------------------------------------------------- |
 | `--state-dir`  | `proxenos_store::default_state_dir()` | Where the SQLite database, lockfile, and discovery file live.          |

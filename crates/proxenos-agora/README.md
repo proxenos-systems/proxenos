@@ -34,14 +34,16 @@ ones naming a tenant `root_pub_hash`) trace at `debug` and so stay off a
 journal under the default `info` filter, but a deployment that raises
 `RUST_LOG` to `debug` puts the paying roster on disk with the sink unset.
 
-Empty under default features — everything is behind the `mesh` feature, so
-the default `--workspace` gate grows no iroh/iroh-relay dependency. Built and
-tested via the CI mesh lane:
+Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
+ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because
+nothing depends on it, so the daemon's default can't reach it via feature
+unification). The default `--workspace` gate builds and tests it; plain
+per-crate invocations work too:
 
 ```
-cargo nextest run -p proxenos-agora --features mesh
-cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
-cargo run -p proxenos-agora --features mesh -- --config agora.toml
+cargo nextest run -p proxenos-agora
+cargo clippy -p proxenos-agora --all-targets -- -D warnings
+cargo run -p proxenos-agora -- --config agora.toml
 ```
 
 Minimal relay-role config (`verifier_policy` absent = `Production`):

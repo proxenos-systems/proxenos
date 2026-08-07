@@ -329,9 +329,10 @@ to the GPU box in the other room with the same identity, capability, and audit s
 intact. That generation is now built and recorded live — a sandboxed harness on one seat
 served by another seat's local engine, in both directions, Windows included.
 
-Everything sits behind an **OFF-by-default `mesh` cargo feature**: the default build
-takes no iroh dependency, and a mesh-enabled daemon starts its mesh half only when a
-`[mesh]` table is present in its config file. Standing a fleet up today has two
+The `mesh` cargo feature is **ON by default** (since 2026-08-07 — the ADR 0015
+addendum; `cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
+proxd for those who want the opt-out), and a mesh-capable daemon starts its mesh half
+only when a `[mesh]` table is present in its config file. Standing a fleet up today has two
 operational prerequisites: an iOS device with a Secure Enclave running the **Proxenos
 Root** app (built from [`ios/`](ios/) with Xcode — it isn't distributed yet), and, for
 fleets that cross networks, a self-hosted `iroh-relay`.
@@ -596,8 +597,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   Virtualization Framework via the vendored `arcbox-vz` crate on macOS; the Host
   Compute Service via `proxenos-hcs` + the narrow `proxenos-hcs-helper` LocalSystem
   service on Windows.
-- **Mesh transport:** iroh — QUIC/TLS 1.3, dial-by-`EndpointId` — behind an
-  OFF-by-default `mesh` cargo feature; the default build takes no iroh dependency. The
+- **Mesh transport:** iroh — QUIC/TLS 1.3, dial-by-`EndpointId` — behind a `mesh`
+  cargo feature, ON by default since 2026-08-07 (opt out with
+  `--no-default-features` for an iroh-free build). The
   trust plane itself (P-256 + Ed25519 — off-the-shelf primitives only, no home-rolled
   crypto; see
   [`docs/architecture/mesh-cert-crypto-review.md`](docs/architecture/mesh-cert-crypto-review.md))

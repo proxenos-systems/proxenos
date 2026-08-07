@@ -129,6 +129,25 @@ criteria):
   `crates/proxenos-ipc/src/transport.rs` behind the OFF-by-default `mesh` feature;
   `deny.toml` gained `[graph].targets` (shipped triples) so iroh's wasm-only
   `Unlicense` websocket stack is excluded rather than the license policy widened.
+
+> ⚠ **Addendum (2026-08-07): the `mesh` feature is now ON by default.** The
+> OFF-by-default graduation posture served its purpose (a reversible, quarantined
+> adoption while byzantion phases 1–10 proved the subsystem), but the split had
+> become a liability: release sidecar proxd binaries shipped mesh-less (the
+> build scripts run a plain `cargo build -p proxenos-daemon`), the scheduled
+> advisories lane never scanned the mesh transitive tree (a real RUSTSEC hid
+> there), and the mesh is now the product's main adoption driver — the
+> sandboxing synergizes with it, not the reverse. As flipped: `default =
+> ["mesh"]` on `proxenos-daemon` and `proxenos-agora` (workspace feature
+> unification reaches `proxenos-ipc`/`proxenos-mesh` from the daemon's default,
+> so the default `--workspace` gate IS the mesh gate and the former per-crate
+> CI mesh lanes are subsumed). The compile opt-out is `--no-default-features`
+> — iroh-free by construction, since `proxenos-mesh` is an optional dep — kept
+> honest by a ci.yml no-mesh check (clippy over the daemon's
+> `cfg(not(feature = "mesh"))` refusal arm, its refusal test, and an
+> iroh-absence graph assertion). Runtime enablement is unchanged: `[mesh]`
+> table presence = mesh on. The seam itself (this ADR's reversibility story)
+> is untouched — only the default flips.
 - **Honest costs of WireGuard→QUIC, stated:** (a) **stealth** — a WireGuard responder is
   silent to any prober that cannot produce a valid `mac1`; a QUIC endpoint completes a TLS
   handshake with any prober *before* `after_handshake` rejects, so unauthorized parties

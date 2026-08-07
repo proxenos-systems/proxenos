@@ -2503,7 +2503,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   dev_software refusal)).
 - **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
   dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
-  OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1
+  `mesh` feature) keeps the choice reversible. The feature is ON by default since
+  2026-08-07 (the ADR 0015 addendum: `default = ["mesh"]` on proxenos-daemon +
+  proxenos-agora; workspace feature unification reaches the rest, so the default
+  `--workspace` gate IS the mesh gate). The compile opt-out is
+  `--no-default-features` — iroh-free by construction — kept building and its
+  `[mesh]`-config refusal arm tested by the ci.yml no-mesh check; runtime
+  enablement stays config-gated (`[mesh]` table presence = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
   rejected at `after_handshake` before any application byte — and enforcement is
   **symmetric** (every production endpoint installs the hook, dial-side included).
