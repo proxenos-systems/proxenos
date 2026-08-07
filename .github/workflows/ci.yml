@@ -386,8 +386,9 @@ jobs:
   app:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    # Control-plane app frontend (v1.0/8.3): dependency audit, the ts-rs
-    # codegen drift check, type-check, and a production build. Runs on
+    # Control-plane app frontend (v1.0/8.3): the ts-rs codegen drift
+    # check, type-check, and a production build. (The dependency audit —
+    # `bun audit` — runs in the scheduled advisories lane.) Runs on
     # ubuntu because proxenos-app's cross-platform half (the ts-rs DTOs)
     # deliberately needs none of the workspace's system deps (no protoc,
     # no z3, no webkit2gtk) — the macOS-gated Tauri half is covered by
