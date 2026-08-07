@@ -300,11 +300,37 @@ links here rather than carrying the detail inline.
   there are no external customers — which is why it is a go-live gate rather
   than a phase-10 close blocker. Two candidate fixes, each a hypothesis until
   executed: (1) a live App Store Server `subscription_status` lookup on the
-  first-bind path (authoritative; the client exists but is CLI-only — the real
-  decision is the failure posture, since fail-open leaves a fraud window on
-  outage and fail-closed makes Apple's availability ours on the one path where
-  money moves), or (2) an artifact-age bound on `signedDate` (cheap and
-  network-free, but the window must be MEASURED against real purchase→bind
-  latency, not guessed, or legitimate first binds are refused). Whichever
-  ships needs a discriminating repro that FAILS on today's code, in the
-  pattern the phase-10 audit's refuters established.
+  first-bind path (authoritative; the client exists but is CLI-only), or (2) an
+  artifact-age bound on `signedDate` (cheap and network-free, but the window
+  must be MEASURED against real purchase→bind latency, not guessed, or
+  legitimate first binds are refused). Whichever ships needs a discriminating
+  repro that FAILS on today's code, in the pattern the phase-10 audit's
+  refuters established.
+
+  **Operator lean, recorded 2026-08-07: fix (1), FAILING CLOSED** — with the
+  blast radius traced against the code rather than assumed. The Apple call
+  would sit on `/v1/subscribe`'s first-bind arm, which is the rarest call in
+  the system (once per mesh per subscription); **no path a paying customer
+  touches goes near Apple.** `POST /v1/voucher` — the daily hot path on every
+  seat — resolves through `root_status`, a pure SQLite read; notification folds
+  are push-driven and make no outbound call; relay admission never contacts
+  entitlementd at all (agora verifies a signature against the pinned issuer).
+  So an Apple outage degrades exactly one thing: NEW first binds. That
+  customer gets a typed refusal, retries when Apple returns, and loses nothing
+  — Apple holds the transaction, the JWS is durable client-side, no row was
+  created, and a retry needs only a fresh nonce. The asymmetry is the
+  argument: fail-closed is loud, attended, and self-correcting, while
+  fail-open is silent and permanently uncorrected (Apple never resends the
+  dropped REFUND, so nothing downstream ever notices the bad row).
+
+  Three traps for whoever implements it. **Do not stack (1) and (2) naively** —
+  a long outage could push a legitimate JWS past an age window and make a real
+  purchase permanently unbindable; pick one, or clock the age from first
+  presentation rather than `signedDate`. **Fail-closed promotes the ASC API key
+  to an availability dependency**, not merely an integrity one: an expired or
+  badly-rotated key silently becomes "no new customer can subscribe", which
+  couples this to the key-rotation item above and argues for a startup
+  assertion plus alerting on that call's error rate. And **the lookup must
+  follow the artifact's own `environment`** — the App Store Server API has
+  separate sandbox and production hosts, so a fixed host makes every sandbox
+  rehearsal bind fail closed against production.
