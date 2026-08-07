@@ -1,0 +1,35 @@
+# M10.6 — the fsn1 flip window, captured from the box (journal + events.jsonl)
+# Read 2026-08-06T07:4xZ over ssh; the flip itself ran 2026-08-06T05:25:34Z.
+# Feeds: no_exempt_admission_path + no_voucher_denied_at_connect (frigg is a
+# BOOT-SEEDED MEMBER of the epoch-17 house snapshot and was denied typed),
+# H7 + recovery (deny -> allow in ~8 s unattended), production_policy_and_
+# se_root_named (the boot line), relay_learns_only_root_tier_expiry (the
+# closed event-row key set), house_mesh_unaffected_by_flip (continuity).
+
+## fsn1 journal — the flip (systemctl restart, 2026-08-06T05:25:34Z)
+  Aug 06 05:25:34 proxenos-relay-1 systemd[1]: Stopping proxenos-agora.service - Proxenos agora — base coordinator: relay + membership distribution (byzantion/2.2)...
+  Aug 06 05:25:34 proxenos-relay-1 systemd[1]: Stopped proxenos-agora.service - Proxenos agora — base coordinator: relay + membership distribution (byzantion/2.2).
+  Aug 06 05:25:34 proxenos-relay-1 systemd[1]: Started proxenos-agora.service - Proxenos agora — base coordinator: relay + membership distribution (byzantion/2.2).
+  Aug 06 05:25:34 proxenos-relay-1 proxenos-agora[652833]: 2026-08-06T05:25:34.214936Z  INFO proxenos_agora::run_loop: boot-seeded slot loaded (hosted) members=8 epoch=17 policy=Production
+  Aug 06 05:25:34 proxenos-relay-1 proxenos-agora[652833]: 2026-08-06T05:25:34.218017Z  INFO proxenos_agora::run_loop: agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept http=Some(0.0.0.0:80) https=Some(0.0.0.0:443)
+  Aug 06 05:25:34 proxenos-relay-1 proxenos-agora[652833]: 2026-08-06T05:25:34.238421Z  INFO proxenos_agora::run_loop: agora coordinator up (hosted; slot-resolving router) endpoint_id=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119 policy=Production
+
+## events.jsonl — denies since the flip, split BY ENDPOINT (the split rule:
+## a bare grep -c conflates a tenant bring-up with a fleet fault)
+  ac34b590f9a2742a... = frigg (house fleet, BOOT-SEEDED MEMBER): 9 denies, 2026-08-06T05:25:34.593Z -> 2026-08-06T05:25:41.685Z
+  4b83aa0de5e9a2e0... = scratch tenant bring-up (own restarts, expected): 21 denies, 2026-08-06T06:27:39.744Z -> 2026-08-06T06:40:40.366Z
+
+## frigg deny -> recovery: frigg rows after its last deny (8 s unattended:
+## deny -> H7 forced refresh -> A1a rebind -> allow)
+  2026-08-06T05:25:41.685Z entitlement_deny conn=11 slot=-
+  2026-08-06T05:25:42.428Z allow conn=12 slot=9ed016bec53df028
+  2026-08-06T06:21:06.376Z disconnect conn=12 slot=9ed016bec53df028
+  2026-08-06T06:21:06.891Z allow conn=22 slot=9ed016bec53df028
+
+## the COMPLETE key set of every event row since the flip
+## (relay_learns_only_root_tier_expiry: no name/email/payment/device field
+##  exists anywhere in the event stream)
+  ['connection_id', 'detail', 'endpoint_id', 'event', 'slot', 'ts_unix_ms']
+
+## event-type counts since the flip
+  {'slot_created': 6, 'slot_filled': 2, 'entitlement_deny': 30, 'allow': 16, 'disconnect': 12, 'warming_expired': 2, 'slot_pruned': 4}

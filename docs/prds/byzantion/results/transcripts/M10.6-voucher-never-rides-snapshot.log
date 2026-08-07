@@ -1,0 +1,58 @@
+# M10.6 voucher_never_rides_snapshot — the published scratch snapshot bytes carry
+# no voucher credential (2026-08-06, captured at c4d3075; artifacts from the
+# 2026-08-06 live tenant run, fleet pin 08f834e)
+#
+# Artifacts: the scratch tenant's installed boot snapshot
+#   ~/proxenos-m106b/seat/mesh/snapshot.bin (epoch 2, the published artifact —
+#   byte-identical to scratch-snapshot-2.bin) + the epoch-1 genesis export,
+#   against the seat's cached credential ~/proxenos-m106b/seat/mesh/voucher.b64.
+# Method: parse the voucher (RelayVoucher/RelayVoucherPayload, voucher.rs),
+#   then byte-grep BOTH forms (b64 token text, raw encoding) plus every 16-byte
+#   window of the credential fields. The ONE shared value is the 65-byte PUBLIC
+#   root key — present in both BY DESIGN (the voucher names the mesh it entitles,
+#   root_pub tag 2 'payload data, NOT the signer'; the snapshot's
+#   authority_key_sec1 tag 3 IS that key). The credential half (64-byte issuer
+#   signature, tier, validity bounds, issuer-id) must have ZERO presence.
+
+## The byte-level absence proof
+voucher.b64: 215 chars urlsafe-b64 -> 161 B raw
+voucher sha256: 781c660c701c8ecb6a6f9e2cf8233d3f161eb822b27902877f5744e7084d1bf9
+parsed: version=1 tier=1 issued_at=1785998552 expires_at=1786603352 issuer_key_id=b5e587ff4a25ec65 root_pub=65B signature=64B
+payload.root_pub == root-pub.sec1: True
+
+/Users/dustin/proxenos-m106b/seat/mesh/snapshot.bin
+  695 B  sha256 3e61bceceb8ccc1634597e9d7e6090a233feeeb9833321e41e1c00e0287bbf54
+  token text present: False | raw voucher present: False | signature 16-B windows: 0/49
+  credential region [issuer signature (64 B)] present: False
+  credential region [payload tail after root_pub (tier|issued|expires|issuer-id)] present: False
+  voucher windows outside the shared public-key run: 0 -> CLEAN (only the public root key is shared)
+/Users/dustin/proxenos-m106b/scratch-snapshot-1.bin
+  449 B  sha256 f64030001722eefecad32c12a4d4aa5f337c025bf816c00dea791a2313740741
+  token text present: False | raw voucher present: False | signature 16-B windows: 0/49
+  credential region [issuer signature (64 B)] present: False
+  credential region [payload tail after root_pub (tier|issued|expires|issuer-id)] present: False
+  voucher windows outside the shared public-key run: 0 -> CLEAN (only the public root key is shared)
+/Users/dustin/proxenos-m106b/scratch-snapshot-2.bin
+  695 B  sha256 3e61bceceb8ccc1634597e9d7e6090a233feeeb9833321e41e1c00e0287bbf54
+  token text present: False | raw voucher present: False | signature 16-B windows: 0/49
+  credential region [issuer signature (64 B)] present: False
+  credential region [payload tail after root_pub (tier|issued|expires|issuer-id)] present: False
+  voucher windows outside the shared public-key run: 0 -> CLEAN (only the public root key is shared)
+
+installed seat snapshot.bin == scratch-snapshot-2.bin (the published epoch-2 artifact): True
+exit=0
+
+## The format tests that pin SnapshotPayload's closed six-field set
+# (lib.rs:348-381: format_version, epoch, authority_key_sec1, certs,
+#  revocation?, relays — NO credential field; any addition changes the
+#  golden-vector bytes and fails the freeze)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+────────────
+ Nextest run ID fc9c0fd5-a8aa-49bb-b333-661896598791 with nextest profile: default
+    Starting 4 tests across 3 binaries (96 tests skipped)
+        PASS [   0.005s] (1/4) proxenos-mesh-cert::format_freeze_table v2_domain_labels_and_version_constants_are_pinned
+        PASS [   0.007s] (2/4) proxenos-mesh-cert tests::relay_ceiling_roundtrips_and_roles_are_force_stamped
+        PASS [   0.009s] (3/4) proxenos-mesh-cert::format_freeze_table golden_vectors_pin_the_v2_encoding
+        PASS [   0.009s] (4/4) proxenos-mesh-cert tests::snapshot_roundtrip_provisions_and_revokes_by_device
+────────────
+     Summary [   0.010s] 4 tests run: 4 passed, 96 skipped

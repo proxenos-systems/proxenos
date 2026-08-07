@@ -1,0 +1,34 @@
+# M10.6 canary_cycle_rides_the_flipped_relay — the first unattended daily
+# refresh after the flip (2026-08-07T06:2xZ; ruled at planning: the 08f834e
+# roll's restart-immediate refreshes of 08-06T06:17-06:21Z were NOT counted;
+# the close held ~24 h for the real timer tick).
+
+## tag-98 tier_expiry, baseline (post-roll 08-06) -> tonight (read 06:29-06:35Z)
+  mac-dev  2026-08-13T06:21:02Z -> 2026-08-14T06:21:03Z  gated=false tier=1
+  odin-dev 2026-08-13T06:17:21Z -> 2026-08-14T06:17:21Z  gated=false tier=1
+  frigg    2026-08-13T06:21:06Z -> 2026-08-14T06:21:07Z  gated=false tier=1
+  (ALL THREE advanced via the unattended daily timer — the arm needed >=1.)
+
+## the seat-side cadence proof (mac-dev selfhost proxd log): tonight's fetch is
+## 86,401 s after yesterday's — the 86,400 s loop plus drift, zero operator action
+2026-08-06T06:21:02.074387Z  INFO mesh: relay voucher refreshed
+2026-08-07T06:21:03.478994Z  INFO mesh: relay voucher refreshed
+
+## fsn1 continuity across the refresh (events.jsonl, read 06:33Z)
+denies since the flip (05:25:34Z 08-06), by endpoint:
+  ac34b590f9a2742a... : 9, last at 2026-08-06T05:25:41.685Z
+  4b83aa0de5e9a2e0... : 21, last at 2026-08-06T06:40:40.366Z
+
+tonight's refresh window (all events since 2026-08-07T06:10:00Z):
+  (empty window = ZERO denies AND zero disconnects tonight: the live QUIC
+   connections rode through the refresh untouched — entitlement.rs's documented
+   posture: insert/remove never restart a live relay actor; the refreshed
+   credential presents at the NEXT bind. tag-98 tier_expiry is signed-derived
+   from the seat's held voucher (10.5a as-built); relay-side acceptance of a
+   FRESHLY-MINTED voucher at bind was live-proven at the 08-06T06:17-06:21Z
+   roll rebinds — the allow events in M10.6-flip-fsn1-window.log — and the
+   horizon ratchet-on-rebind is voucher_refresh_ratchet_takes_effect_on_rebind.)
+
+## verdict: PASS — the production pipeline (seat timer -> entitlementd mint ->
+## fresh signed voucher held for the flipped relay) ran its first unattended
+## daily cycle with admission continuity and zero new house denies.
