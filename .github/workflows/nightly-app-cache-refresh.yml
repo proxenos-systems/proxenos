@@ -1,0 +1,83 @@
+name: nightly-app-cache-refresh
+
+# Wipe the self-hosted containerized app-build cache and rebuild it from cold
+# (docs/build/self-hosted-ci-runner.md "Phase 2"). Three purposes:
+#   1. Disk: steady-state becomes ONE day's growth instead of an unbounded
+#      plateau, so the runner's quota headroom stays flat by construction.
+#   2. Cold-path proof: the image rebuild-if-stale, the rustup install into
+#      the /root mount, and the network fetches stay continuously exercised
+#      instead of being discovered broken during an incident revert.
+#   3. Measurement: the step names mirror ci.yml's linux-app-build, so this
+#      doubles as a standing cold-build time series beside the PR lane's warm
+#      one.
+
+on:
+  schedule:
+    # 11:17 UTC = 4:17am PDT / 3:17am PST — the operator's quiet hours. An
+    # off-:00 minute dodges GitHub's contended top-of-hour cron slot, which
+    # routinely fires 10-30 min late. Deliberately NO added jitter: the
+    # collision domain is the runner's single job slot, and serialization is
+    # structural — one job per instance, so this refresh queues behind
+    # anything running and vice versa.
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A manual dispatch overlapping the schedule queues instead of stacking, and a
+# running refresh is never cancelled mid-build.
+concurrency:
+  group: nightly-app-cache-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # Gated on the same lever as the lane itself: with LINUX_APP_RUNNER unset
+    # there is no self-hosted cache to refresh, and a hard-pinned label would
+    # queue forever against a halted runner. Unsetting the variable therefore
+    # disables the nightly wholesale, matching the incident-revert posture.
+    if: vars.LINUX_APP_RUNNER != ''
+    runs-on: ${{ vars.LINUX_APP_RUNNER }}
+    # Cold by design: a full dependency recompile (debug + release) plus the
+    # bundle. Roughly 2x headroom over the expected worst case — the point is
+    # bounding a wedged box, not racing the build.
+    timeout-minutes: 90
+    steps:
+      # Same trap as ci.yml's checkouts: the runner's _work checkout is shared
+      # with the linux job, whose warm in-tree target/ a default clean's -x
+      # would delete.
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Wipe this instance's app-build cache
+        # Own instance ONLY: this instance's job slot is held by this very
+        # job, so its target dir is idle by construction; a sibling instance
+        # may be mid-job and is never touched (with N instances the scheduler
+        # spreads nightly wipes across them over successive nights). The
+        # persistent /root mount (rustup, cargo registry, bun and tauri
+        # caches) is deliberately kept — it is small and bounded; target-* is
+        # where the growth lives.
+        run: |
+          : "${RUNNER_NAME:?}"
+          rm -rf "$HOME/ci-app-cache/target-${RUNNER_NAME}"
+      - name: clippy (proxenos-app, desktop)
+        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: test (proxenos-app, desktop)
+        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+      - name: Build the AppImage
+        # No artifact upload: the build proving itself (and refilling the
+        # cache warm for the morning) is the product; the PR lane uploads.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
+      - name: Report build-cache disk usage
+        if: always()
+        run: scripts/ci-cache-report.sh
