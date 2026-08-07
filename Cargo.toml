@@ -110,6 +110,20 @@ base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
 url = "2"
+# Dep-surface trim (2026-08-07): pin `url`'s IDNA backend to unicode-rs.
+# `url` (required by sqlx-core/reqwest as well as our own crates) pulls
+# idna 1.x, whose default idna_adapter 1.2 backend is ICU4X — ~23 crates of
+# icu_* runtime + const data in every graph and the lock. idna_adapter is the
+# idna maintainer's backend seam: `=1.1.0` selects the unicode-rs backend
+# (~2 small crates) instead — the pre-ICU4X UTS-46 behavior, sufficient for
+# our use (operator endpoint URLs + egress CONNECT hostnames; the allow-list
+# check and the dial path share this same library, so no split-brain risk).
+# The pin needs a manifest edge to be durable (wired in proxenos-pools, the
+# original direct `url` user) — a lock-only `--precise` pin would silently
+# float back on the next `cargo update`. REVISIT: if a future idna requires
+# idna_adapter ^1.2, resolution fails loudly (never silent drift) — decide
+# then between dropping this pin (re-accepting ICU4X) or holding idna back.
+idna_adapter = "=1.1.0"
 # v1.0/phase-2: the oMLX backend adapter's async JSON HTTP client — the FIRST
 # HTTP client in the tree (the phase-3 egress proxy is a CONNECT TCP-splicer,
 # not a usable client). `default-features = false` drops reqwest's default
@@ -161,6 +175,13 @@ zstd = { version = "0.13", default-features = false }
 # (added in 4.4b) pulls libseccomp.so at link time and runtime —
 # `libseccomp-devel` headers required at build, `libseccomp.so.2`
 # required on hosts running the daemon.
+# Circle-back note (2026-08-07 dep audit): rust-criu (checkpoint/restore —
+# proxenos never calls it) is NON-optional at 0.6.0 and still at upstream
+# HEAD, dragging ~6–8 crates incl. a second protobuf stack
+# (protobuf-codegen/-parse, beside our prost). If that surface ever matters,
+# the path is an upstream feature-gate PR, harvested at the next reviewed
+# version bump. The youki pair's total unique footprint measured 35 crates
+# (~9% of the Linux proxd graph) at the 2026-08-07 audit.
 libcontainer = { version = "=0.6.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
 libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
 # byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
