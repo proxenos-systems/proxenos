@@ -310,9 +310,39 @@ pub enum BindError {
         /// The inactive row the rebind would have moved out of.
         row_id: i64,
     },
+    /// This transaction has never been bound, and the caller has not confirmed
+    /// with the rail that it is still live.
+    ///
+    /// **Not a client-facing refusal.** It is the store telling its caller
+    /// "this is a first bind — go ask the rail and call again", which is why
+    /// [`FirstBindLiveness`] exists as a parameter rather than the caller
+    /// deciding for itself whether a row is there. The existence predicate
+    /// lives here, in the transaction that acts on it; a second copy in the
+    /// handler is the drift [`period_advances`] warns about.
+    #[error("a first bind needs the rail's confirmation that the subscription is live")]
+    FirstBindNeedsRailConfirmation,
     /// An underlying store fault.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// Whether the RAIL has confirmed, at this moment, that the subscription is
+/// live — the precondition for CREATING a binding.
+///
+/// The arms that find a row do not consult it and do not need it: they have the
+/// row's own event history, which is what the phase-10 audit's P3 guards
+/// compare against. A first bind has no such history, so every one of those
+/// guards is structurally inapplicable, and the artifact itself cannot help —
+/// a purchase refunded after signing carries no `revocationDate`, and the
+/// `REFUND` notification that would have said so was dropped by the fold's
+/// Rule 1 with a 200 that Apple never retries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstBindLiveness {
+    /// The rail was asked and answered "live".
+    Confirmed,
+    /// The rail was not asked. A create is refused; every other arm is
+    /// unaffected.
+    NotConsulted,
 }
 
 /// Does `presented` advance past `prior`?
@@ -467,7 +497,11 @@ impl SqliteSubscriptionRepo {
     ///
     /// Three cases, and the third is the one that matters:
     ///
-    /// 1. **No row for this transaction** ⇒ insert an active row.
+    /// 1. **No row for this transaction** ⇒ insert an active row, but ONLY on
+    ///    `liveness == `[`FirstBindLiveness::Confirmed`]; otherwise
+    ///    [`BindError::FirstBindNeedsRailConfirmation`], which asks the caller
+    ///    to consult the rail and call again. See that type for why the
+    ///    artifact cannot answer this on its own.
     /// 2. **A row exists for the SAME root** ⇒ a renewal or a re-submission of
     ///    the same purchase; advance the period. Not a rebind, so the counter
     ///    does not move — and a period ADVANCE, and only an advance, RESETS it,
@@ -502,6 +536,7 @@ impl SqliteSubscriptionRepo {
         current_period_end: Option<i64>,
         signed_date_ms: i64,
         now_unix: i64,
+        liveness: FirstBindLiveness,
     ) -> Result<BindOutcome, BindError> {
         // IMMEDIATE, not sqlx's default DEFERRED. A deferred transaction takes
         // its read snapshot at the SELECT below and only reaches for the write
@@ -531,6 +566,14 @@ impl SqliteSubscriptionRepo {
 
         let outcome = match existing {
             None => {
+                // The first-bind guard, and it lives HERE for the reason the
+                // finding exists: every other guard in this function is in the
+                // `Some(row)` arm, comparing against a row, so a create had
+                // none at all. The caller cannot be trusted to have checked —
+                // it does not know it is a create until this SELECT says so.
+                if liveness != FirstBindLiveness::Confirmed {
+                    return Err(BindError::FirstBindNeedsRailConfirmation);
+                }
                 let id = sqlx::query(
                     "INSERT INTO subscriptions \
                      (root_pub_hash, rail, rail_subscription_id, status, current_period_end, \
@@ -1162,6 +1205,51 @@ mod tests {
         assert_eq!(rows[0].rebind_count, 1, "b's write committed too");
     }
 
+    /// The first-bind guard, at its own layer.
+    ///
+    /// The finding this closes was that every liveness guard in
+    /// `bind_app_store_transaction` sat in the `Some(row)` arm, so a CREATE had
+    /// none. The refusal therefore belongs to the store, not to whichever
+    /// caller happens to be in front of it today.
+    #[tokio::test]
+    async fn a_first_bind_without_rail_confirmation_is_refused() {
+        let (_dir, repo) = temp_repo().await;
+        let err = repo
+            .bind_app_store_transaction(
+                &"a".repeat(64),
+                "2000000000000001",
+                "relay.monthly",
+                "Sandbox",
+                Some(2_000_000_000),
+                1_000,
+                1_000,
+                FirstBindLiveness::NotConsulted,
+            )
+            .await
+            .expect_err("a create with no rail confirmation must refuse");
+        assert!(matches!(err, BindError::FirstBindNeedsRailConfirmation));
+        assert!(
+            repo.list_all().await.expect("rows").is_empty(),
+            "the refusal writes nothing — the transaction rolls back on drop"
+        );
+
+        // And the SAME call with confirmation creates, so the guard is the one
+        // thing standing between them.
+        repo.bind_app_store_transaction(
+            &"a".repeat(64),
+            "2000000000000001",
+            "relay.monthly",
+            "Sandbox",
+            Some(2_000_000_000),
+            1_000,
+            1_000,
+            FirstBindLiveness::Confirmed,
+        )
+        .await
+        .expect("a confirmed first bind creates");
+        assert_eq!(repo.list_all().await.expect("rows").len(), 1);
+    }
+
     /// Smoke: concurrent binds on distinct transactions serialize rather than
     /// erroring.
     ///
@@ -1186,6 +1274,7 @@ mod tests {
                         Some(2_000_000_000),
                         1_000,
                         1_000,
+                        FirstBindLiveness::Confirmed,
                     )
                     .await
                     .expect("a concurrent bind must serialize, never fail");

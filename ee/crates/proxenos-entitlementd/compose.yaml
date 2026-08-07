@@ -96,9 +96,15 @@ services:
       PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.relay.monthly,systems.proxenos.relay.yearly"
       PROXENOS_ENTITLEMENT_APPSTORE_ENV: "production"
 
-      # Where the mounted .p8 lands, so `docker compose exec ... appstore`
-      # needs only --key-id and --issuer-id (or set those here too).
+      # The App Store Connect API key, REQUIRED whenever the rail above is
+      # configured: a FIRST bind asks Apple whether the subscription is live
+      # (a refund that lands before any bind leaves no other trace), and the
+      # service refuses to start without a key to ask with. All three are also
+      # what `docker compose exec ... appstore` reads, so the CLI needs no
+      # flags. Drop all four lines together on a comp-only deployment.
       PROXENOS_ENTITLEMENT_ASC_KEY_FILE: "/etc/proxenos/asc.p8"
+      PROXENOS_ENTITLEMENT_ASC_KEY_ID: "<the key's kid, from App Store Connect>"
+      PROXENOS_ENTITLEMENT_ASC_ISSUER_ID: "<the account issuer UUID>"
 
       RUST_LOG: "info"
 

@@ -12,7 +12,10 @@
 //! - [`fold`] — the pure decision turning a verified notification into a row
 //!   mutation (the rail's whole event vocabulary, as a table);
 //! - [`client`] — the outbound App Store Server API client, whose responses go
-//!   back through [`jws`] like everything else Apple signs.
+//!   back through [`jws`] like everything else Apple signs;
+//! - [`liveness`] — the one question the artifact cannot answer ("is this
+//!   subscription live RIGHT NOW?"), asked of the rail on a FIRST bind and
+//!   decided by a pure predicate over what the rail signed.
 //!
 //! Above them sits [`AppStorePolicy`]: the deployment's own claims about what a
 //! verified artifact must SAY — its bundle id, its products, its environment.
@@ -24,6 +27,7 @@ pub mod anchors;
 pub mod client;
 pub mod fold;
 pub mod jws;
+pub mod liveness;
 pub mod model;
 
 use model::{Environment, TransactionPayload};

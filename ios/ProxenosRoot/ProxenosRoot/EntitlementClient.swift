@@ -61,11 +61,43 @@ struct EntitlementClient {
             case .malformedResponse:
                 return "The entitlement service returned an unexpected response."
             case .refused(let status, let reason):
-                // The service's refusal vocabulary is append-only and stable,
-                // so showing it verbatim is useful rather than noisy — these
-                // are the strings the runbooks name.
+                // A refusal the customer can act on gets copy that says what to
+                // do; everything else keeps the verbatim rendering, because the
+                // service's refusal vocabulary is append-only and stable and
+                // those are the strings the runbooks name. Named copy is the
+                // exception, not the replacement.
+                if let reason, let copy = Failure.copy(forReason: reason) {
+                    return copy
+                }
                 return "The entitlement service refused (HTTP \(status)"
                     + (reason.map { ": \($0)" } ?? "") + ")."
+            }
+        }
+
+        /// Plain-language copy for the refusals a customer meets on the
+        /// purchase path, each naming the recovery — because both of these are
+        /// "not yet" rather than "lost", and a customer who reads them
+        /// otherwise goes looking for a refund or buys the subscription twice.
+        ///
+        /// `nil` for anything else, which keeps the verbatim rendering above as
+        /// the default for the rest of an append-only vocabulary.
+        static func copy(forReason reason: String) -> String? {
+            switch reason {
+            case "rail_unavailable":
+                // The service could not reach the App Store to confirm the
+                // purchase, and refuses rather than guessing. Nothing was
+                // written, and the transaction is deliberately left unfinished
+                // — see `SubscriptionStore.handle`.
+                return "The App Store could not be reached to confirm this subscription, so "
+                    + "nothing was changed. The purchase is not lost — try again in a few "
+                    + "minutes, and the App Store re-delivers it on the next launch."
+            case "subscription_not_live":
+                return "The App Store does not report an active subscription for this "
+                    + "purchase — it may have been refunded, expired, or belong to a "
+                    + "different Apple ID. Check Subscriptions in Settings; nothing was "
+                    + "charged again."
+            default:
+                return nil
             }
         }
     }

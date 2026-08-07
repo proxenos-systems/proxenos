@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
+use crate::appstore::liveness::LivenessCheck;
 use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
 use crate::subscribe::NonceStore;
@@ -210,6 +211,14 @@ pub struct AppStoreConfig {
     /// Which certificate chain to trust — from
     /// [`crate::appstore::anchors::configured`] in a real deployment.
     pub anchors: TrustAnchors,
+    /// How a FIRST binding confirms the subscription is live right now.
+    ///
+    /// Built from the SAME [`crate::appstore::model::Environment`] as
+    /// [`AppStoreConfig::policy`], which is what keeps the host it reaches and
+    /// the environment admission enforces from ever diverging — Apple's sandbox
+    /// and production are different hosts, and a fixed one would make every
+    /// sandbox rehearsal bind fail closed against production.
+    pub liveness: LivenessCheck,
 }
 
 /// Everything a request handler needs. Constructed once at serve (or per

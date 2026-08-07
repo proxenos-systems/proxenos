@@ -33,7 +33,12 @@
 //! **Surfaced as CLI subcommands, never HTTP routes** — the same CLI-only-admin
 //! posture as the comp rail (ADR 0028): this service exposes no administrative
 //! endpoint, so the operator reaches these through `docker exec` and the shell
-//! rather than through a door on the internet.
+//! rather than through a door on the internet. `subscription_status` is the one
+//! exception, and it is not an administrative door: since the
+//! refund-before-first-bind fix it also serves `/v1/subscribe`'s FIRST-bind arm
+//! through [`super::liveness::RailStatusSource`], inbound-triggered but never
+//! inbound-addressable. That is what puts this client on a request path, and
+//! why its HTTP client carries explicit timeouts.
 //!
 //! Authentication is an ES256 JWT signed with an App Store Connect API key
 //! (`.p8`). The key file is custody-checked exactly like the issuer key — it is
@@ -71,6 +76,16 @@ const JWT_AUDIENCE: &str = "appstoreconnect-v1";
 /// 20 keeps a comfortable margin for clock skew in both directions on a token
 /// that is minted fresh per call anyway.
 const JWT_LIFETIME_SECS: u64 = 1200;
+
+/// Whole-request ceiling. This client is on `/v1/subscribe`'s first-bind arm,
+/// and axum mounts no request-timeout layer, so without a bound here a hung
+/// Apple connection holds a request task until the client gives up. Generous
+/// enough that a slow-but-working call still succeeds — the refusal it would
+/// otherwise produce costs the customer a retry.
+const REQUEST_TIMEOUT_SECS: u64 = 10;
+/// Connect ceiling, inside [`REQUEST_TIMEOUT_SECS`]. A black-holed SYN is the
+/// failure mode that otherwise waits on the OS.
+const CONNECT_TIMEOUT_SECS: u64 = 5;
 
 /// Why an App Store Server API call failed.
 #[derive(Debug, thiserror::Error)]
@@ -282,12 +297,22 @@ impl AppStoreServerApi {
             Environment::Sandbox => SANDBOX_BASE_URL,
             Environment::Xcode => return Err(ClientError::NoXcodeEnvironment),
         };
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
+            .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+            .build()?;
         Ok(Self {
             credentials,
             base_url,
             anchors,
-            http: reqwest::Client::new(),
+            http,
         })
+    }
+
+    /// The one host this client may reach — read by the wiring test that pins
+    /// the deployment's environment to it.
+    pub fn base_url(&self) -> &str {
+        self.base_url
     }
 
     /// Every transaction Apple currently reports for a subscription, verified.
@@ -534,6 +559,83 @@ impl AppStoreServerApi {
     }
 }
 
+/// The first-bind liveness question, over [`AppStoreServerApi::subscription_status`].
+///
+/// Only the verified transaction crosses the seam. The renewal artifact and the
+/// raw JWS bytes stay here: a decision type carrying material nothing reads
+/// would be an invented contract, and the raws exist for fixture capture.
+#[async_trait::async_trait]
+impl super::liveness::RailStatusSource for AppStoreServerApi {
+    async fn current_transactions(
+        &self,
+        original_transaction_id: &str,
+        now_unix: u64,
+    ) -> Result<Vec<TransactionPayload>, super::liveness::RailUnavailable> {
+        self.subscription_status(original_transaction_id, now_unix)
+            .await
+            .map(|entries| entries.into_iter().map(|e| e.transaction).collect())
+            .map_err(super::liveness::RailUnavailable::new)
+    }
+}
+
+/// A sentinel that is never a real Apple transaction id, so the startup probe
+/// reads nobody's billing state — it asks only whether Apple accepts the key.
+///
+/// MEASURED against Apple's sandbox rather than assumed: `"0"` is refused at
+/// VALIDATION, `HTTP 400 {"errorCode":4000006,"errorMessage":"Invalid
+/// transaction id."}`, so Apple never performs a lookup at all. That is the
+/// property wanted — the probe cannot touch a subscriber's record even by
+/// accident — and it still proves the credential was accepted, because a
+/// rejected one never reaches validation (a bad `kid` answers `401
+/// Unauthenticated`).
+pub const KEY_PROBE_SENTINEL_ID: &str = "0";
+
+/// What a startup probe of the App Store Connect key concluded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyProbeVerdict {
+    /// Apple answered on the merits — the credential is accepted.
+    Accepted,
+    /// Apple refused the credential itself. Until it is fixed, NO new customer
+    /// can subscribe, because the first-bind path fails closed. This is the
+    /// verdict the whole probe exists to surface.
+    Rejected,
+    /// Apple could not be reached. Says nothing about the key.
+    Unreachable,
+}
+
+/// Classify a sentinel [`AppStoreServerApi::subscription_status`] outcome.
+///
+/// Pure, so the one part of the probe worth asserting is asserted offline; the
+/// call itself cannot be hermetic. `None` means Apple answered successfully.
+///
+/// The load-bearing split is auth-shaped-vs-anything-else, and it was measured
+/// against Apple's sandbox before it was trusted: a bad `kid` answers `401
+/// Unauthenticated`, while the sentinel under a GOOD key answers `400`
+/// `4000006 Invalid transaction id.` — a semantic complaint, which only a
+/// request that cleared authentication can earn. So any non-auth status is a
+/// SUCCESSFUL probe. `MalformedResponse` and `Jws` likewise mean the credential
+/// got us a body — they are integrity problems, not key problems, and the call
+/// site logs them either way.
+pub fn classify_key_probe(error: Option<&ClientError>) -> KeyProbeVerdict {
+    match error {
+        None => KeyProbeVerdict::Accepted,
+        Some(ClientError::Status {
+            status: 401 | 403, ..
+        }) => KeyProbeVerdict::Rejected,
+        Some(ClientError::Status { .. } | ClientError::MalformedResponse | ClientError::Jws(_)) => {
+            KeyProbeVerdict::Accepted
+        }
+        Some(ClientError::Transport(_)) => KeyProbeVerdict::Unreachable,
+        // Custody and parse faults cannot occur after construction; if one ever
+        // does, it is still "no new customer can subscribe".
+        Some(
+            ClientError::Custody(_)
+            | ClientError::MalformedKey { .. }
+            | ClientError::NoXcodeEnvironment,
+        ) => KeyProbeVerdict::Rejected,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,6 +754,64 @@ mod tests {
         let rendered = format!("{:?}", credentials().0);
         assert!(rendered.contains("<redacted>"));
         assert!(!rendered.contains("BEGIN PRIVATE KEY"));
+    }
+
+    /// The probe's whole job is to separate "Apple refused the key" from
+    /// everything else, because only the first means no new customer can
+    /// subscribe.
+    ///
+    /// The two arms marked OBSERVED are the ones this table was checked
+    /// against, live, on Apple's sandbox before the classification shipped —
+    /// the rest are the same rule extended.
+    #[test]
+    fn the_key_probe_separates_a_refused_credential_from_everything_else() {
+        let status = |status: u16| ClientError::Status {
+            status,
+            body: String::new(),
+        };
+        assert_eq!(classify_key_probe(None), KeyProbeVerdict::Accepted);
+        assert_eq!(
+            classify_key_probe(Some(&status(401))),
+            KeyProbeVerdict::Rejected,
+            "OBSERVED: a bad kid answers 401 Unauthenticated"
+        );
+        assert_eq!(
+            classify_key_probe(Some(&status(403))),
+            KeyProbeVerdict::Rejected
+        );
+        assert_eq!(
+            classify_key_probe(Some(&status(400))),
+            KeyProbeVerdict::Accepted,
+            "OBSERVED: the sentinel earns 400/4000006 'Invalid transaction id.', and \
+             only an authenticated request gets as far as being told that"
+        );
+        assert_eq!(
+            classify_key_probe(Some(&status(404))),
+            KeyProbeVerdict::Accepted,
+            "and a lookup that simply found nothing would say the same about the key"
+        );
+        assert_eq!(
+            classify_key_probe(Some(&status(500))),
+            KeyProbeVerdict::Accepted,
+            "Apple having a bad day is not a key problem"
+        );
+        assert_eq!(
+            classify_key_probe(Some(&ClientError::MalformedResponse)),
+            KeyProbeVerdict::Accepted
+        );
+        assert_eq!(
+            classify_key_probe(Some(&ClientError::NoXcodeEnvironment)),
+            KeyProbeVerdict::Rejected
+        );
+    }
+
+    /// The sentinel must be inert: a probe that read a real subscriber's
+    /// billing state on every restart would be a different thing entirely.
+    #[test]
+    fn the_key_probe_sentinel_is_not_a_transaction_id() {
+        // Apple's ids are 16-digit and never start at zero.
+        assert_eq!(KEY_PROBE_SENTINEL_ID, "0");
+        assert!(KEY_PROBE_SENTINEL_ID.len() < 16);
     }
 
     /// Apple's history filter fields are load-bearing names, asserted by name

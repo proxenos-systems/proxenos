@@ -17,7 +17,8 @@ use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use proxenos_entitlementd::appstore::AppStorePolicy;
 use proxenos_entitlementd::appstore::anchors;
-use proxenos_entitlementd::appstore::client::{AppStoreServerApi, AscCredentials};
+use proxenos_entitlementd::appstore::client::{self, AppStoreServerApi, AscCredentials};
+use proxenos_entitlementd::appstore::liveness::LivenessCheck;
 use proxenos_entitlementd::appstore::model::{Environment, NotificationPayload};
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{
@@ -94,6 +95,19 @@ enum Cmd {
             default_value = "production"
         )]
         app_store_environment: String,
+        /// The App Store Connect API key id (its `kid`). REQUIRED alongside
+        /// `--app-store-bundle-id` on a production or sandbox deployment: a
+        /// FIRST bind asks Apple whether the subscription is live, and refuses
+        /// when it cannot. Same three identifiers the `appstore` subcommand
+        /// takes, same env vars.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_KEY_ID")]
+        asc_key_id: Option<String>,
+        /// The App Store Connect issuer id (a UUID, from Users and Access).
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_ISSUER_ID")]
+        asc_issuer_id: Option<String>,
+        /// The `.p8` private key file — mode 0600, like the issuer key.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_ASC_KEY_FILE")]
+        asc_key_file: Option<PathBuf>,
     },
     /// Operator-granted comp subscriptions — direct store writes, no admin
     /// HTTP endpoint (ADR 0028).
@@ -226,6 +240,9 @@ async fn main() -> anyhow::Result<()> {
             app_store_bundle_id,
             app_store_product_ids,
             app_store_environment,
+            asc_key_id,
+            asc_issuer_id,
+            asc_key_file,
         } => {
             serve(ServeArgs {
                 listen,
@@ -237,6 +254,9 @@ async fn main() -> anyhow::Result<()> {
                 app_store_bundle_id,
                 app_store_product_ids,
                 app_store_environment,
+                asc_key_id,
+                asc_issuer_id,
+                asc_key_file,
             })
             .await
         }
@@ -292,6 +312,9 @@ struct ServeArgs {
     app_store_bundle_id: Option<String>,
     app_store_product_ids: Vec<String>,
     app_store_environment: String,
+    asc_key_id: Option<String>,
+    asc_issuer_id: Option<String>,
+    asc_key_file: Option<PathBuf>,
 }
 
 async fn serve(args: ServeArgs) -> anyhow::Result<()> {
@@ -305,6 +328,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         app_store_bundle_id,
         app_store_product_ids,
         app_store_environment,
+        asc_key_id,
+        asc_issuer_id,
+        asc_key_file,
     } = args;
 
     tracing_subscriber::fmt()
@@ -360,12 +386,28 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
             );
             let environment = parse_environment(&app_store_environment)?;
             let anchors = anchors::configured()?;
+            // ONE environment value builds both the policy that admits a
+            // transaction and the client that asks Apple about it, so the host
+            // reached and the environment enforced cannot diverge. Apple's
+            // sandbox and production are different HOSTS; a fixed one would
+            // make every sandbox rehearsal bind fail closed against production.
+            let (liveness, probe) = liveness_for(
+                environment,
+                &bundle_id,
+                asc_key_id,
+                asc_issuer_id,
+                asc_key_file,
+                anchors.clone(),
+            )?;
             tracing::info!(
                 bundle_id = %bundle_id,
                 products = ?app_store_product_ids,
                 environment = environment.as_str(),
                 "app store rail enabled"
             );
+            if let Some(probe) = probe {
+                spawn_asc_key_probe(probe);
+            }
             state = state.with_app_store(AppStoreConfig {
                 policy: AppStorePolicy {
                     bundle_id,
@@ -373,6 +415,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
                     environment,
                 },
                 anchors,
+                liveness,
             });
         }
         None => tracing::info!("app store rail not configured; /v1/subscribe is not mounted"),
@@ -387,6 +430,116 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+/// Build the FIRST-bind liveness source for this deployment, and the client the
+/// startup key probe should use (`None` when there is nothing to probe).
+///
+/// `environment` is the SAME value [`AppStorePolicy`] gets, which is the whole
+/// mechanism keeping the host this client reaches and the environment admission
+/// enforces from diverging.
+fn liveness_for(
+    environment: Environment,
+    bundle_id: &str,
+    asc_key_id: Option<String>,
+    asc_issuer_id: Option<String>,
+    asc_key_file: Option<PathBuf>,
+    anchors: anchors::TrustAnchors,
+) -> anyhow::Result<(LivenessCheck, Option<Arc<AppStoreServerApi>>)> {
+    // A storekit-dev build pins a LOCAL StoreKit test chain and Apple's
+    // production anchors are not compiled in at all, so Apple's real responses
+    // could never pass the H6 predicate here. The mutual exclusion the anchors
+    // enforce at compile time is enforced for the deployment at startup.
+    #[cfg(feature = "storekit-dev")]
+    anyhow::ensure!(
+        environment == Environment::Xcode,
+        "a storekit-dev build can only serve --app-store-environment xcode: it pins a \
+         local StoreKit test chain, so Apple's real responses would fail verification"
+    );
+
+    if environment == Environment::Xcode {
+        // Local StoreKit testing is entirely on-device; there is no server API
+        // to ask. Only a storekit-dev build can express that, and in a
+        // production-anchored build an xcode deployment was always incoherent
+        // — now it is also unservable, so it is refused rather than started
+        // into a rail that can never bind.
+        #[cfg(feature = "storekit-dev")]
+        {
+            tracing::warn!(
+                "storekit-dev + xcode: first binds are created WITHOUT asking Apple. \
+                 Never a production posture."
+            );
+            return Ok((LivenessCheck::NoRailXcodeOnly, None));
+        }
+        #[cfg(not(feature = "storekit-dev"))]
+        anyhow::bail!(
+            "--app-store-environment xcode needs a storekit-dev build: this binary pins \
+             Apple's production anchors, and the App Store Server API has no Xcode host"
+        );
+    }
+
+    let (Some(key_id), Some(issuer_id), Some(key_file)) = (asc_key_id, asc_issuer_id, asc_key_file)
+    else {
+        anyhow::bail!(
+            "the App Store rail needs --asc-key-id, --asc-issuer-id and --asc-key-file \
+             (PROXENOS_ENTITLEMENT_ASC_*): a first bind asks Apple whether the \
+             subscription is live and refuses when it cannot ask"
+        );
+    };
+    // Custody-checked and parsed HERE, at startup, so a missing or
+    // group-readable key is a refusal to START rather than a refusal to every
+    // new customer later.
+    let credentials = AscCredentials::load(&key_file, key_id, issuer_id, bundle_id.to_string())?;
+    let api = Arc::new(AppStoreServerApi::new(credentials, environment, anchors)?);
+    tracing::info!(
+        host = api.base_url(),
+        "first-bind liveness: App Store Server API"
+    );
+    Ok((LivenessCheck::Rail(api.clone()), Some(api)))
+}
+
+/// Ask Apple once, in the background, whether it accepts this key.
+///
+/// Failing closed on the first-bind path makes the App Store Connect key an
+/// AVAILABILITY dependency, not merely an integrity one: an expired or
+/// badly-rotated key silently becomes "no new customer can subscribe", and
+/// nothing else in the service would notice. This is the loud line at startup.
+///
+/// **Detached on purpose.** The point of scoping the Apple dependency to first
+/// binds is that `/v1/voucher` — the daily hot path on every seat — never waits
+/// on Apple; a blocking startup probe would hand that dependency straight back
+/// by making the whole service unstartable during an Apple outage. So the
+/// listener comes up regardless and this only reports.
+fn spawn_asc_key_probe(api: Arc<AppStoreServerApi>) {
+    tokio::spawn(async move {
+        let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+            return;
+        };
+        let error = api
+            .subscription_status(client::KEY_PROBE_SENTINEL_ID, now.as_secs())
+            .await
+            .err();
+        let detail = error.as_ref().map(|e| e.to_string()).unwrap_or_default();
+        match client::classify_key_probe(error.as_ref()) {
+            client::KeyProbeVerdict::Accepted => {
+                tracing::info!(
+                    event = "asc_key_accepted",
+                    "Apple accepts the App Store Connect key"
+                )
+            }
+            client::KeyProbeVerdict::Rejected => tracing::error!(
+                event = "asc_key_rejected",
+                detail,
+                "Apple REFUSED the App Store Connect key — no new subscription can bind \
+                 until it is fixed (existing subscribers are unaffected)"
+            ),
+            client::KeyProbeVerdict::Unreachable => tracing::warn!(
+                event = "asc_probe_unreachable",
+                detail,
+                "could not reach Apple to check the App Store Connect key"
+            ),
+        }
+    });
 }
 
 async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {

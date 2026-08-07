@@ -278,9 +278,13 @@ links here rather than carrying the detail inline.
   fresh key, update the box env, revoke the old one — not history rewrite. The
   DSA trader declaration (recorded outstanding at 10.5b) rides the same gate.
 
-- **A refund BEFORE the first bind still creates an `active` subscription
-  (blocks App Store go-live).** Found by the automated review on PR #168
-  (2026-08-07, `54bd3fc`), confirmed link-by-link against the tree.
+- **A refund BEFORE the first bind still creates an `active` subscription —
+  FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by
+  the automated review on PR #168 (`54bd3fc`), confirmed link-by-link against
+  the tree. Fixed as decided below (option 1, failing closed); the as-built,
+  and what has NOT been proven live, are at the end of this entry. Left in
+  place rather than deleted because the ASC-key coupling it introduces is a
+  live go-public concern, and because the chain is worth not re-deriving.
   `Repo::bind_app_store_transaction`'s first-bind (`None`) arm inserts
   `status = 'active'` unconditionally from the presented artifact; every
   liveness guard — the `stale` ordering check and the prior-status check —
@@ -334,3 +338,86 @@ links here rather than carrying the detail inline.
   follow the artifact's own `environment`** — the App Store Server API has
   separate sandbox and production hosts, so a fixed host makes every sandbox
   rehearsal bind fail closed against production.
+
+  **As built (2026-08-07).** The guard lands in
+  `bind_app_store_transaction`'s `None` arm itself, not in the caller: the
+  store answers a create attempt with `BindError::FirstBindNeedsRailConfirmation`
+  unless handed `FirstBindLiveness::Confirmed`, and `/v1/subscribe` responds by
+  consulting the rail and calling again. That placement IS the finding's
+  lesson — the caller cannot know it is a create until the store's SELECT says
+  so, and a second copy of the existence predicate in the handler is the drift
+  the P3 commit warned about. The rail call sits deliberately OUTSIDE the store
+  transaction: `bind_app_store_transaction` opens `BEGIN IMMEDIATE` (the
+  audit's P29 fix), so threading a lookup into it would hold SQLite's write
+  lock across a call to Apple. `appstore/liveness.rs` splits transport
+  (`RailStatusSource`, whose second implementer is the tests' scripted rail)
+  from the decision (`confirm_live`, pure and table-driven), and the decision
+  reads only fields inside the JWS Apple signed — the unsigned numeric `status`
+  in the response envelope is exactly the trust shortcut the client's module
+  docs refuse, so `revocationDate` is what decides. Two refusals, both closed:
+  403 `subscription_not_live` and 503 + `Retry-After` `rail_unavailable`.
+
+  The three traps, as resolved. **(1) No age bound was added** — the live
+  lookup replaces it, so nothing can make a legitimate purchase permanently
+  unbindable. **(2) The ASC key** became `serve` configuration
+  (`PROXENOS_ENTITLEMENT_ASC_{KEY_ID,ISSUER_ID,KEY_FILE}`), custody-checked and
+  parsed at startup — a missing or group-readable key refuses to START rather
+  than refusing every new customer later — plus a DETACHED probe that asks
+  Apple once and logs `event="asc_key_rejected"` at ERROR, which is the line to
+  alert on. Detached on purpose: a blocking probe would hand the whole service
+  the Apple dependency this design exists to keep off `/v1/voucher`.
+  **(3) The environment trap dissolved structurally**: `AppStorePolicy::admits`
+  already enforces strict environment equality at gate 4, BEFORE the bind, so
+  by lookup time the artifact's environment IS the deployment's, and one
+  `Environment` value builds both the policy and the client — the host reached
+  and the environment enforced cannot diverge.
+
+  **Deploy ordering, load-bearing:** `compose.yaml` set only
+  `PROXENOS_ENTITLEMENT_ASC_KEY_FILE`. With the App Store rail configured,
+  `serve` now refuses to start without the key id and issuer id too, so the two
+  new variables must land WITH the binary rather than after it.
+
+  Pinned by `a_refund_before_the_first_bind_cannot_create_a_subscription` (the
+  repro, written first and observed failing `left: 200, right: 403` against the
+  pre-fix tree),
+  `an_unreachable_rail_refuses_a_first_bind_and_leaves_the_fleet_minting` (the
+  blast-radius claim as a test: an already-bound seat still mints 200 through
+  the same outage), `only_a_first_bind_consults_the_rail`,
+  `the_rail_answer_is_re_checked_against_this_deployments_claims`,
+  `a_live_subscription_still_binds_on_its_first_presentation`, and
+  `a_first_bind_without_rail_confirmation_is_refused` at the store layer — all
+  six re-run with the guard spliced back out, all six observed failing.
+
+  **What is NOT proven, named rather than implied.** Everything above is
+  hermetic plus one live sentinel probe. The refund-before-first-bind sequence
+  has never been driven against real Apple: buy in sandbox, refund BEFORE any
+  `/v1/subscribe`, then present the archived artifact and watch the service
+  answer 403 `subscription_not_live`. **That rehearsal is the gate on the first
+  real purchase, and it is deliberately deferred to the developer-account swap**
+  (throwaway `dustin.douglas.TestingPleaseIgnore` → the Proxenos Systems
+  account and the real identifiers). Running it now against the throwaway
+  account would prove a ring that is about to be discarded — `future/0057`'s
+  point exactly, since a ring is `{issuer keypair, entitlementd, relay set, app
+  build}` and the swap replaces three of the four — so it would have to be run
+  again anyway. Deferring costs nothing while there are no external customers
+  and the code is already in.
+
+  Two things that must NOT wait for that swap:
+  1. **Set `PROXENOS_ENTITLEMENT_ASC_KEY_ID` and `_ASC_ISSUER_ID` on the
+     entitlementd box now**, ahead of the binary. They are inert to the old
+     binary's `serve` and they remove a boot trap: any routine roll that picks
+     up the new binary without them exits at startup.
+  2. **Nothing else** — the fix is safe to sit unmerged-to-prod. The exploit
+     needs a real non-sandbox purchase, which needs the App Store release,
+     which is behind this same gate.
+
+  When the swap happens it also discharges neighbours cheaply: the real bundle
+  id is already what the tree commits (`systems.proxenos.ProxenosRoot`), so the
+  local uncommitted `defaultBaseURL` / bundle-id edits stop existing; and the
+  new App Store Connect key retires `GGX4Z26KZB`, which is most of the "rotate
+  the ASC API key at go-public" item above. One convenience the fix creates for
+  the rehearsal, worth recording: an unreachable service now leaves the
+  transaction unfinished by design, which IS the "purchased but never bound"
+  precondition — buy with the box stopped, refund, start the box, relaunch.
+  (Whether Apple's sandbox can be made to issue the refund at all is the one
+  step nobody here has executed; find that out before scheduling the arm.)

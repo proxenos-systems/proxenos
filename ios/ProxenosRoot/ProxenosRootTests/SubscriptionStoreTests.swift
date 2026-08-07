@@ -151,4 +151,44 @@ struct SubscriptionStoreTests {
         #expect(text.contains("mesh root"))
         #expect(text.contains("next try"))
     }
+
+}
+
+/// The copy a customer reads when the SERVICE refuses a bind, as opposed to the
+/// guard above refusing one locally. Its own suite because these are pure
+/// string assertions: they are not about the bind guard, and they have no
+/// reason to inherit its `.serialized` constraint, which exists only because
+/// the two network-stubbed tests share one recorder.
+@Suite("subscription refusal copy")
+struct SubscriptionRefusalCopyTests {
+    /// The two first-bind refusals a customer can actually meet on the purchase
+    /// path. Both are "not yet", not "lost" — the transaction is deliberately
+    /// left unfinished so the App Store re-delivers it — so both have to say so
+    /// rather than showing a bare `HTTP 503: rail_unavailable`.
+    @Test
+    func theFirstBindRefusalsReadAsRecoverable() {
+        let unavailable = presentableDescription(
+            EntitlementClient.Failure.refused(status: 503, reason: "rail_unavailable"))
+        #expect(unavailable.contains("App Store could not be reached"))
+        #expect(unavailable.contains("not lost"))
+        #expect(!unavailable.contains("rail_unavailable"), "the raw reason is not the message")
+
+        let notLive = presentableDescription(
+            EntitlementClient.Failure.refused(status: 403, reason: "subscription_not_live"))
+        #expect(notLive.contains("refunded"))
+        #expect(notLive.contains("Settings"))
+        #expect(!notLive.contains("subscription_not_live"))
+    }
+
+    /// And the fallback survives. Named copy is an EXCEPTION for two reasons;
+    /// the rest of an append-only vocabulary must keep rendering verbatim, or a
+    /// refusal added later shows a customer nothing at all.
+    @Test
+    func anUnnamedReasonStillRendersVerbatim() {
+        let text = presentableDescription(
+            EntitlementClient.Failure.refused(status: 409, reason: "rebind_rate_exceeded"))
+        #expect(text.contains("rebind_rate_exceeded"))
+        #expect(text.contains("409"))
+        #expect(EntitlementClient.Failure.copy(forReason: "rebind_rate_exceeded") == nil)
+    }
 }

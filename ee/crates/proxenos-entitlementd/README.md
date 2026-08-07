@@ -26,7 +26,8 @@ allowed edge direction (ADR 0010).
   direct store writes, deliberately no admin HTTP endpoint.
 - **`appstore`** — the Apple rail (10.4): the pinned-chain JWS predicate
   (`jws`, H6), the decision table folding Server Notifications into rows
-  (`fold`), and the outbound App Store Server API client (`client`).
+  (`fold`), the outbound App Store Server API client (`client`), and the
+  first-bind liveness gate (`liveness`).
 - **`subscribe` / `notifications`** — `POST /v1/subscribe(/nonce)`, which
   binds an Apple transaction to a mesh root behind a root-signed
   proof-of-possession (H5(b)), and `POST /v1/appstore/notifications`, which
@@ -46,6 +47,13 @@ The App Store rail is absent until it is configured: supplying
 `--app-store-bundle-id` (with at least one `--app-store-product-id`) is what
 MOUNTS `/v1/subscribe*` and `/v1/appstore/notifications`. Without it a
 deployment does not merely refuse those routes — it does not have them.
+
+**Configuring it also requires the App Store Connect API key**, because a FIRST
+bind asks Apple whether the subscription is live before creating a row — see
+"First binds ask Apple" below. `serve` therefore needs `--asc-key-id`,
+`--asc-issuer-id` and `--asc-key-file` (the `PROXENOS_ENTITLEMENT_ASC_*` vars)
+alongside the bundle id, and refuses to start without them. A comp-only
+deployment needs none of it.
 
 ---
 
@@ -99,9 +107,40 @@ sudo chmod 0600        /srv/proxenos/asc.p8
 ```
 
 `compose.yaml` mounts it at `/etc/proxenos/asc.p8` and points
-`PROXENOS_ENTITLEMENT_ASC_KEY_FILE` there, so the exec'd CLI needs only
-`--key-id` and `--issuer-id`. `serve` never reads it; drop the mount on a
-comp-only deployment.
+`PROXENOS_ENTITLEMENT_ASC_KEY_FILE` there. Set
+`PROXENOS_ENTITLEMENT_ASC_KEY_ID` and `PROXENOS_ENTITLEMENT_ASC_ISSUER_ID`
+beside it: `serve` reads all three whenever the App Store rail is configured,
+and the exec'd `appstore` CLI then needs no flags at all. Drop the mount and the
+three variables together on a comp-only deployment.
+
+## First binds ask Apple
+
+A `/v1/subscribe` that would CREATE a subscription — no row yet for that
+`originalTransactionId` — asks the App Store Server API whether the
+subscription is live, and refuses when it cannot get an answer. Every other
+bind (a renewal, a re-present, a rebind) has a row whose own event history is
+the guard, and never touches the network.
+
+The gap it closes: refund a purchase *before* ever calling `/v1/subscribe` and
+the `REFUND` notification arrives with no row to fold onto, so the fold drops it
+(`unknown_transaction`, 200 — and V2 only retries on non-2xx, so Apple never
+resends). The archived pre-refund artifact carries no `revocationDate`, the JWS
+predicate is network-free, and nothing left on the path could know.
+
+Two refusals come out of it, and both fail CLOSED:
+
+| `error` | HTTP | Means |
+|---|---|---|
+| `subscription_not_live` | 403 | Apple reports the subscription refunded, expired, absent, or not this app's. The log names which. |
+| `rail_unavailable` | 503 + `Retry-After` | Apple could not be reached, so the answer is unknown. |
+
+Failing closed makes the ASC key an **availability** dependency for NEW
+subscriptions specifically — no existing subscriber is affected, because
+`/v1/voucher` is a pure store read and never waits on Apple. `serve` probes the
+key once at startup in the background and logs `event="asc_key_rejected"` at
+ERROR if Apple refuses it; that is the line to alert on. The probe never blocks
+startup — the whole point of scoping the dependency to first binds is that the
+service comes up and keeps minting regardless.
 
 **TLS is the front proxy's job.** This listener speaks plain HTTP and is
 published on loopback only. A front proxy is not optional: Apple will not

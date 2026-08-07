@@ -943,7 +943,10 @@ fn refusal_reasons_are_stable_and_distinct() {
 // read first.
 // =============================================================================
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use proxenos_entitlementd::appstore::AppStorePolicy;
+use proxenos_entitlementd::appstore::liveness::{LivenessCheck, RailStatusSource, RailUnavailable};
 use proxenos_entitlementd::appstore::model::Environment;
 use proxenos_entitlementd::routes::AppStoreConfig;
 use proxenos_entitlementd::store::MAX_REBINDS_PER_PERIOD;
@@ -954,8 +957,81 @@ const PRODUCT_ID: &str = "relay.monthly";
 /// renewals can be ordered against the first bind.
 const EXPIRES_MS: i64 = 1_900_000_000_000;
 
-/// A harness whose router has the App Store rail mounted.
+/// A scripted stand-in for the App Store Server API — the second implementer
+/// [`RailStatusSource`] exists for.
+///
+/// It counts calls as well as answering them, because "which binds consult the
+/// rail" is itself an invariant: the fail-closed posture is only defensible
+/// while first binds are the ONLY path that waits on Apple.
+struct FakeRail {
+    answer: RailAnswer,
+    calls: Arc<AtomicUsize>,
+}
+
+/// What the fake reports.
+#[derive(Clone)]
+enum RailAnswer {
+    /// A live subscription for the id asked about.
+    Live,
+    /// The same subscription, refunded — the artifact could not have said so.
+    Revoked,
+    /// Apple knows nothing about it.
+    Unknown,
+    /// A genuine answer, for somebody else's app.
+    ForeignApp,
+    /// Apple could not be reached.
+    Unavailable,
+}
+
+impl FakeRail {
+    fn new(answer: RailAnswer) -> (Arc<Self>, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        (
+            Arc::new(Self {
+                answer,
+                calls: calls.clone(),
+            }),
+            calls,
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl RailStatusSource for FakeRail {
+    async fn current_transactions(
+        &self,
+        original_transaction_id: &str,
+        _now_unix: u64,
+    ) -> Result<Vec<TransactionPayload>, RailUnavailable> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let reported = |bundle_id: &str, revocation_date: Option<i64>| TransactionPayload {
+            bundle_id: bundle_id.to_string(),
+            product_id: PRODUCT_ID.to_string(),
+            original_transaction_id: original_transaction_id.to_string(),
+            transaction_id: format!("{original_transaction_id}-1"),
+            environment: "Sandbox".to_string(),
+            signed_date: SIGNED_DATE_MS,
+            expires_date: Some(EXPIRES_MS),
+            revocation_date,
+        };
+        match self.answer {
+            RailAnswer::Live => Ok(vec![reported(BUNDLE_ID, None)]),
+            RailAnswer::Revoked => Ok(vec![reported(BUNDLE_ID, Some(SIGNED_DATE_MS + 1))]),
+            RailAnswer::Unknown => Ok(Vec::new()),
+            RailAnswer::ForeignApp => Ok(vec![reported("systems.proxenos.Other", None)]),
+            RailAnswer::Unavailable => Err(RailUnavailable::new("the fake rail is down")),
+        }
+    }
+}
+
+/// A harness whose router has the App Store rail mounted, with a rail that
+/// reports every subscription live — the shape every pre-existing arm assumes.
 async fn rail_harness() -> Harness {
+    rail_harness_with(RailAnswer::Live).await.0
+}
+
+/// The same, with the rail's answer scripted; also hands back the call counter.
+async fn rail_harness_with(answer: RailAnswer) -> (Harness, Arc<AtomicUsize>) {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let pool = open(&dir.path().join("test.db")).await.expect("open store");
     let repo = SqliteSubscriptionRepo::new(pool);
@@ -964,6 +1040,7 @@ async fn rail_harness() -> Harness {
         use proxenos_entitlementd::signer::VoucherSigner as _;
         signer.issuer_pub_sec1()
     };
+    let (rail, calls) = FakeRail::new(answer);
     let state =
         AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
             policy: AppStorePolicy {
@@ -972,13 +1049,17 @@ async fn rail_harness() -> Harness {
                 environment: Environment::Sandbox,
             },
             anchors: common::chain().anchors(),
+            liveness: LivenessCheck::Rail(rail),
         });
-    Harness {
-        _dir: dir,
-        router: router(state),
-        repo,
-        issuer_pub,
-    }
+    (
+        Harness {
+            _dir: dir,
+            router: router(state),
+            repo,
+            issuer_pub,
+        },
+        calls,
+    )
 }
 
 /// A transaction JWS for the given identity, signed by the fixture leaf.
@@ -2068,6 +2149,205 @@ async fn a_refunded_transaction_cannot_be_rebound_to_a_fresh_root() {
     assert_eq!(body["error"], "unknown_root");
 }
 
+/// The SAME refund, in the other order — and the order is the whole finding.
+///
+/// `a_refunded_transaction_cannot_be_rebound_to_a_fresh_root` above works
+/// because a row existed when the REFUND landed, so the refund could stamp it.
+/// Refund BEFORE any `/v1/subscribe` leaves nothing to stamp: Rule 1 drops the
+/// notification as `unknown_transaction`, Apple never resends it (V2 retries
+/// only on non-2xx), and the archived pre-refund JWS then meets a first-bind
+/// arm that has no row to compare against. Every P3 guard is structurally
+/// inapplicable there.
+///
+/// Notification-before-bind is not hypothetical: at the 10.5b rehearsal the
+/// SUBSCRIBED/INITIAL_BUY notification beat the bind and folded
+/// `unknown_transaction` (see `tests/fixtures/appstore/README.md`).
+#[tokio::test]
+async fn a_refund_before_the_first_bind_cannot_create_a_subscription() {
+    // The rail reports what the archived artifact cannot: this purchase was
+    // refunded. That is the ONLY thing standing between the replay and an
+    // active row here — no prior row exists for any other guard to consult.
+    let (h, rail_calls) = rail_harness_with(RailAnswer::Revoked).await;
+    let txn = "2000000000000310";
+
+    // The refund lands with NOTHING bound. Both assertions are the test's own
+    // discrimination: without them this silently degenerates into
+    // `a_refund_deactivates_immediately`, which passes for the wrong reason.
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS);
+    let (status, body) = post_notification(
+        &h.router,
+        &notification_jws("REFUND", None, EVENT_SIGNED_MS, Some(&inner)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "Apple must not be asked to resend");
+    assert_eq!(body["outcome"], "ignored");
+    assert_eq!(
+        body["reason"], "unknown_transaction",
+        "the precondition IS that no row existed to fold onto"
+    );
+    assert!(
+        h.repo.list_all().await.expect("rows").is_empty(),
+        "the rail never creates, so nothing recorded the revocation"
+    );
+
+    // The archived pre-refund artifact — no `revocationDate`, so it passes
+    // every gate upstream of the store — presented for the first time.
+    let buyer = mesh_root(0x88);
+    let archived = transaction_jws(txn, SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&h.router, &buyer, &archived).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a refunded purchase must not create a subscription on its first \
+         presentation either; got {body}"
+    );
+    assert_eq!(body["error"], "subscription_not_live");
+
+    let buyer_hash = encode_hex(&root_pub_hash(&buyer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&buyer_hash)
+            .await
+            .expect("rows")
+            .is_empty(),
+        "no row, so nothing to mint against"
+    );
+    let (status, body) = post_voucher(
+        &h.router,
+        &encode_hex(&buyer.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "unknown_root");
+    assert_eq!(
+        rail_calls.load(Ordering::SeqCst),
+        1,
+        "the refusal came from asking the rail, not from anything upstream"
+    );
+}
+
+/// The guard must not be a wall: a genuinely live purchase still binds on its
+/// first presentation, and mints.
+#[tokio::test]
+async fn a_live_subscription_still_binds_on_its_first_presentation() {
+    let (h, rail_calls) = rail_harness_with(RailAnswer::Live).await;
+    let root = mesh_root(0x89);
+    let jws = transaction_jws("2000000000000311", SIGNED_DATE_MS, EXPIRES_MS);
+
+    let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["outcome"], "created");
+    assert_eq!(rail_calls.load(Ordering::SeqCst), 1);
+
+    let (status, _) = post_voucher(
+        &h.router,
+        &encode_hex(&root.verifying_key().to_sec1_bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the bound row mints");
+}
+
+/// The fail-closed posture, and the blast radius it is scoped to.
+///
+/// An unreachable rail refuses NEW first binds — loud, attended,
+/// self-correcting, and costing that customer nothing (Apple holds the
+/// transaction and re-delivers it). It must not touch anybody already bound:
+/// `/v1/voucher` resolves through a pure store read and never waits on Apple,
+/// which is the entire argument for choosing fail-closed here.
+#[tokio::test]
+async fn an_unreachable_rail_refuses_a_first_bind_and_leaves_the_fleet_minting() {
+    let (h, _) = rail_harness_with(RailAnswer::Live).await;
+    let (_bound, bound_hex) = subscribed(&h, 0x8a, "2000000000000312").await;
+
+    // The same store, now served with the rail down.
+    let signer = SoftwareVoucherSigner::new(VoucherIssuerKey::generate());
+    let down = router(
+        AppState::new(h.repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
+            policy: AppStorePolicy {
+                bundle_id: BUNDLE_ID.to_string(),
+                product_ids: vec![PRODUCT_ID.to_string()],
+                environment: Environment::Sandbox,
+            },
+            anchors: common::chain().anchors(),
+            liveness: LivenessCheck::Rail(FakeRail::new(RailAnswer::Unavailable).0),
+        }),
+    );
+
+    let newcomer = mesh_root(0x8b);
+    let jws = transaction_jws("2000000000000313", SIGNED_DATE_MS, EXPIRES_MS);
+    let (status, body) = post_subscribe(&down, &newcomer, &jws).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "rail_unavailable");
+    let newcomer_hash = encode_hex(&root_pub_hash(&newcomer.verifying_key().to_sec1_bytes()));
+    assert!(
+        h.repo
+            .rows_for_root(&newcomer_hash)
+            .await
+            .expect("rows")
+            .is_empty(),
+        "a refused first bind writes nothing, so a retry needs only a fresh nonce"
+    );
+
+    // And the seat that already paid is untouched by Apple being down.
+    let (status, _) = post_voucher(&down, &bound_hex).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an existing subscriber keeps minting through a rail outage"
+    );
+}
+
+/// Only a FIRST bind consults the rail — the scope the fail-closed argument
+/// depends on. A renewal and a rebind both have a row whose own event history
+/// is the guard (the audit's P3 fix), so neither may wait on Apple.
+#[tokio::test]
+async fn only_a_first_bind_consults_the_rail() {
+    let (h, rail_calls) = rail_harness_with(RailAnswer::Live).await;
+    let txn = "2000000000000314";
+    let (root, _root_hex) = subscribed(&h, 0x8c, txn).await;
+    assert_eq!(rail_calls.load(Ordering::SeqCst), 1, "the first bind asked");
+
+    // A same-root renewal: a fresher artifact carrying a later period.
+    let renewal = transaction_jws(txn, SIGNED_DATE_MS + 1_000, EXPIRES_MS + 1_000);
+    let (status, body) = post_subscribe(&h.router, &root, &renewal).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "updated");
+
+    // A cross-root rebind: a legitimate re-rooted mesh.
+    let replacement = mesh_root(0x8d);
+    let moved = transaction_jws(txn, SIGNED_DATE_MS + 2_000, EXPIRES_MS + 1_000);
+    let (status, body) = post_subscribe(&h.router, &replacement, &moved).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "rebound");
+
+    assert_eq!(
+        rail_calls.load(Ordering::SeqCst),
+        1,
+        "neither a renewal nor a rebind may put Apple on the path"
+    );
+}
+
+/// Apple's own API is not a trust shortcut, and neither is Apple's own answer:
+/// a genuine reply about a DIFFERENT app does not confirm anything here.
+#[tokio::test]
+async fn the_rail_answer_is_re_checked_against_this_deployments_claims() {
+    let (h, _) = rail_harness_with(RailAnswer::ForeignApp).await;
+    let root = mesh_root(0x8e);
+    let jws = transaction_jws("2000000000000315", SIGNED_DATE_MS, EXPIRES_MS);
+
+    let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "subscription_not_live");
+    assert!(h.repo.list_all().await.expect("rows").is_empty());
+
+    // And an answer about nothing at all is refused the same way — the rail
+    // having no record of a purchase is not a reason to believe the artifact.
+    let (h, _) = rail_harness_with(RailAnswer::Unknown).await;
+    let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "subscription_not_live");
+}
+
 /// The second guard, reached only when the artifact IS newer than the
 /// deactivating event: a dead subscription has nothing to move.
 #[tokio::test]
@@ -2335,6 +2615,7 @@ fn reconfigured_rail_router(repo: &SqliteSubscriptionRepo, environment: Environm
                 environment,
             },
             anchors: common::chain().anchors(),
+            liveness: LivenessCheck::Rail(FakeRail::new(RailAnswer::Live).0),
         }),
     )
 }
