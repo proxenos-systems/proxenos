@@ -1,0 +1,27 @@
+# Dependabot: SECURITY updates only, grouped into one standing PR.
+#
+# Version-update (freshness) PRs are deliberately OFF
+# (open-pull-requests-limit: 0) — this entry exists so security updates for
+# the app's bun graph are GROUPED: every advisory-driven fix folds into one
+# standing PR/branch that Dependabot keeps current, so a few missed days are
+# caught up by reviewing a single branch, not clicking through many PRs.
+#
+# The Rust workspaces are deliberately ABSENT: Dependabot's cargo support
+# wants to edit a manifest and punts on the transitive lockfile-only bumps
+# our advisories actually need — the scheduled advisories lane
+# (.github/workflows/advisories.yml) is the detector there, and its
+# remediation probe names the fix. Alerts + security updates were enabled at
+# the repo settings level 2026-08-08; posture in
+# docs/release-engineering-followups.md.
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directory: "/app"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"

@@ -266,10 +266,14 @@ links here rather than carrying the detail inline.
   AND `ee/` workspaces plus `bun audit` (moved wholly out of the `app` job),
   and on failure a zero-authority **remediation probe** runs a conservative
   `cargo update` in the runner's throwaway checkout and answers "is the fix a
-  plain lockfile update?" in the run summary — no auto-PR, no write token
-  (Dependabot security updates remain a possible follow-up for the npm/bun
-  side; its Cargo support is weak exactly where this repo's backlog lived —
-  transitive, lockfile-only bumps). House rule: every `deny.toml`
+  plain lockfile update?" in the run summary — no auto-PR, no write token.
+  Dependabot alerts + grouped security updates are ON for the app's bun
+  graph (2026-08-08): security-only — freshness PRs disabled via
+  `open-pull-requests-limit: 0` in `.github/dependabot.yml` — with all
+  advisory fixes grouped into ONE standing PR/branch Dependabot keeps
+  current; Cargo stays lane-only because Dependabot punts on the transitive
+  lockfile-only bumps this repo's backlog actually needs (auto-MERGE stays
+  off by posture — a lockfile diff gets human eyes). House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
   unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
   updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
