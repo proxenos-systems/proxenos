@@ -104,7 +104,8 @@ jobs:
             {
               echo "### bun audit"
               echo '```'
-              cat "$RUNNER_TEMP/bun-audit.txt"
+              # bun colors this output despite NO_COLOR — strip ANSI escapes.
+              sed -e $'s/\x1b\\[[0-9;]*m//g' "$RUNNER_TEMP/bun-audit.txt"
               echo '```'
             } >>"$GITHUB_STEP_SUMMARY"
             headline=$(grep -E '^[0-9]+ vulnerabilit' "$RUNNER_TEMP/bun-audit.txt" | head -1)
@@ -224,13 +225,15 @@ jobs:
             echo
             echo "**Advisories this fixes:**"
             echo '```'
-            cat "$RUNNER_TEMP/audit-before.txt"
+            # bun colors its output here despite NO_COLOR (observed on the
+            # 2026-08-08 drill, PR #192) — strip ANSI escapes for the body.
+            sed -e $'s/\x1b\\[[0-9;]*m//g' "$RUNNER_TEMP/audit-before.txt"
             echo '```'
             echo
             echo "Generating run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } >"$RUNNER_TEMP/pr-body.md"
           gh pr create \
-            --title "deps(app): automated bun advisory fixes (mechanical)" \
+            --title "deps(app): bun advisory fixes" \
             --head advisories/bun-autofix \
             --body-file "$RUNNER_TEMP/pr-body.md" \
           || gh pr edit advisories/bun-autofix --body-file "$RUNNER_TEMP/pr-body.md"
