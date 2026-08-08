@@ -253,6 +253,28 @@ links here rather than carrying the detail inline.
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs
   cross-thread side channels.
+- **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
+  public.** The tree and pushed history freely describe the operator's home
+  network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
+  patterns, and references to the private `homelab-iac` repo — across
+  `docs/future/`, `docs/build/`, `ci.yml` and commit messages. Accepted while
+  private, and history cannot be rewritten anyway, so the plan is
+  invalidation, not concealment (the same principle as credential rotation):
+  re-number the home network onto a fresh `10.x` topology and move SSH access
+  onto the mesh, so every published address and access-path detail describes
+  a network that no longer exists. Then ONE scrub commit, landing AFTER the
+  re-numbering and immediately before the public flip: sweep the working tree
+  of RFC1918 literals and private-infra references, state precisely what the
+  commit invalidates (addressing, access paths) versus what remains true and
+  is accepted as public (hostnames, hardware), and set the go-forward rules —
+  no IP literals, hosts by name only, no private-repo references — enforced
+  by a CI lint that greps the tree for RFC1918 patterns, not by prose alone.
+  Ordering is load-bearing: topology change → scrub commit → public flip,
+  with minimal daylight — a scrub that lands while the old network is live
+  makes a false claim, and new-topology details committed before the scrub
+  line leak the replacement. (`homelab-iac` itself stays private as-is; if
+  pieces of it ever graduate into a public platform-style repo, that happens
+  well after this gate and under these same rules.)
 - **Dependency-advisory posture: a scheduled loud non-blocking lane; masks are
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
