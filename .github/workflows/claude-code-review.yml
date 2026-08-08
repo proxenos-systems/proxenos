@@ -26,6 +26,12 @@ permissions:
 
 jobs:
   review:
+    # Skip the advisories lane's autofix PRs: the diff is a mechanical,
+    # template-generated lockfile re-resolve a human reviews before merging
+    # anyway, and the action's automated-PR handling fails red on
+    # bot-authored PRs (observed on the 2026-08-08 drill, PR #192) — a
+    # recurring noise check on every autofix firing otherwise.
+    if: github.event.pull_request.user.login != 'proxenos-autofix[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
