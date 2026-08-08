@@ -226,7 +226,10 @@ See also `docs/architecture/capabilities.md`,
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61);
   **`v1.0/phase-1` pool-registry RPCs occupy 70–79**; **`v1.0/phase-4` recipe RPCs
   occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
-  `GetRecipe`=83, `LaunchRecipe`=84); **`v1.0/phase-8` PTY attach occupies 91**
+  `GetRecipe`=83, `LaunchRecipe`=84); **`v1.0/phase-6` routing RPCs occupy
+  85–90** (`RouteDryRun`=85, `CalibratePool`=86, alias CRUD `SetRouteAlias`=87 /
+  `RemoveRouteAlias`=88 / `ListRouteAliases`=89 / `GetRouteAlias`=90 — all
+  `PoolManage`-gated, no new grant; see the routing section); **`v1.0/phase-8` PTY attach occupies 91**
   (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
   sandboxing section); **`v1.0/phase-8` async jobs occupy 92–95**
   (`SubmitLaunchRecipe`=92, `SubmitCalibratePool`=93, `JobStatus`=94,
@@ -236,7 +239,9 @@ See also `docs/architecture/capabilities.md`,
   daemon-internal, never a wire surface); **the `byzantion/4.2` fleet-view
   read occupies 97** (`QueryFleetView`=97 — the LOCAL read of the RAM-only
   fleet view, `PoolManage`-gated like the local pool read; a local read, not
-  a peer dial — the peer pull is daemon-internal, never a wire surface). The
+  a peer dial — the peer pull is daemon-internal, never a wire surface); **the
+  `byzantion/6.1` mesh-status read occupies 98** (`QueryMeshStatus`=98 — the
+  tag-97 twin, `PoolManage`-gated; full text in the mesh section). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
@@ -245,7 +250,8 @@ See also `docs/architecture/capabilities.md`,
   inference data plane's envelope wrap; `SandboxExec`-shaped pattern-subset
   attenuation; never template-seeded — the owner set stays 8). The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
-  likewise append-only.
+  likewise append-only. Message-field tags are append-only as well (e.g.
+  `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
   forms (tags 92–93) wrap the sync request messages verbatim and run the
   IDENTICAL connection-free internals — `launch_recipe_operation` /
@@ -1491,6 +1497,8 @@ Capabilities above; this section covers the app + the distribution build.)
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` is in the gate; `bun audit` runs in the scheduled
   non-blocking advisories lane (`docs/release-engineering-followups.md`).
+  Never upgrade Bun across its Zig→Rust rewrite boundary until the Rust core
+  is the soaked stable channel (a v1.0/phase-8 design decision).
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that
   appears, disappears, or resizes MUST NOT move already-placed elements. Give
   transient/conditional content a *reserved* slot that fills in place — an
