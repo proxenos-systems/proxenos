@@ -73,5 +73,13 @@ if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 fi
 
+# Advisory only (never affects exit status): CLAUDE.md is loaded into every
+# agent session, so its size is a per-session context cost. The ~40k target and
+# the condensation rules live in its own preamble.
+claude_md_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
+if [ "$claude_md_bytes" -gt 40000 ]; then
+  echo "WARN  CLAUDE.md is ${claude_md_bytes} bytes (target <= 40000) — see its preamble maintenance rules"
+fi
+
 if [ "$failed" -ne 0 ]; then echo "GATE: FAILED ($tier)"; exit 1; fi
 echo "GATE: PASSED ($tier)"
