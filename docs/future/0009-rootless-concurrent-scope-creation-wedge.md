@@ -3,8 +3,9 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** **Root cause UNRESOLVED; the BIOS C-state arm is UNDER SOAK,
-> two days clean (2026-08-07).** `frigg` livelocked THREE times (2026-07-26/27
+> **Blocking:** **Root cause UNRESOLVED; the BIOS C-state arm is ACCEPTED as
+> the operative fix (operator call 2026-08-08 — the 10.5.1 soak criterion is
+> retired, reopen on recurrence; see "Status 2026-08-08").** `frigg` livelocked THREE times (2026-07-26/27
 > — the third reached main only with the trial-log salvage below), the later
 > two with the `systemd-nsresourced` mask applied AND at idle; wedges came at
 > ~40 m (under load), 4 h 26 m and 6 h 55 m (idle) of uptime. The box is back
@@ -554,6 +555,31 @@ a deep-idle stall stops interrupt service and the repaint's vblank wait is
 simply the first thing that visibly starves — on both captured wedges the GPU
 sat in `gt-c6` at `freq=0`, idle. That is an interpretation, not a measurement,
 and it is recorded as such, pending the soak.
+
+## Status 2026-08-08 — arm accepted, criterion retired; first planned reboots
+
+Operator call: the BIOS C-state arm is accepted as the operative fix and the
+10.5.1 soak criterion is retired as arbitrary — three days clean, past every
+prior clean interval (~6× the previous best of 12 h 19 m), zero contrary
+signals. The note stays Open as the reopen hook only: a recurrence under
+SMT-on / C-states-off-in-BIOS reopens the investigation; nothing else does.
+Planned reboots are explicitly fine from here; unplanned resets remain the
+signal.
+
+Same day, frigg took its first planned reboots since the arm began
+(homelab-iac side): rebase onto `ucore-hci:lts`, SMT persisted as
+`mitigations=auto` (the runtime-only write is gone), `processor.max_cstate=1`
+dropped as redundant with the BIOS setting — the 10.4 arm table's "none" in
+the karg column was wrong; the karg had survived on the booted deployment —
+`efi_pstore.pstore_disable=0` retained until this note closes, and
+`rpm-ostreed-automatic.timer` re-enabled, staging only (the stale-digest
+hazard recorded at 10.4 is now codified against in homelab-iac). Detour worth
+keeping: the first lts boot died in GRUB at `bad shim signature` —
+`kernel-longterm` is ublue-signed, not Fedora-signed, and the box runs Secure
+Boot — recovered from the pinned deployment, fixed by enrolling the ublue MOK
+(`akmods-ublue.der`). Back up on 6.18.42-200 with 16 threads and every tenant
+green: CI runner, the llama → proxd chain end-to-end, the vouchered seat
+(8 members), and a full homelab-iac converge replay at zero changed.
 
 ## Follow-up (optional, pre-release)
 
