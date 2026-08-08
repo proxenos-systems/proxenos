@@ -125,20 +125,30 @@ jobs:
     # each firing) so missed days are caught up in a single review. This
     # job never merges — a human does.
     #
-    # GITHUB_TOKEN-created PRs get no automatic CI runs (Actions'
-    # anti-recursion rule); hence the in-run validation, and the PR body
-    # carries the recipe to trigger PR CI (Update branch / close-reopen).
+    # The push + PR ride a short-lived installation token minted from the
+    # proxenos-autofix GitHub App (contents + pull-requests on this repo
+    # only) rather than GITHUB_TOKEN: app-created PRs DO trigger pull_request
+    # CI (the anti-recursion rule is GITHUB_TOKEN-specific), so the autofix
+    # PR gets the full three-platform matrix before a human merges. The
+    # GITHUB_TOKEN itself stays read-only here.
     needs: frontend
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     defaults:
       run:
         working-directory: app
     steps:
+      - name: Mint the app installation token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.AUTOFIX_APP_PRIVATE_KEY }}
       - uses: actions/checkout@v5
+        with:
+          token: ${{ steps.app-token.outputs.token }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -172,10 +182,10 @@ jobs:
       - name: Push the standing branch and open/update the PR
         if: steps.fix.outputs.state == 'fixed'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "proxenos-autofix[bot]"
+          git config user.email "314780790+proxenos-autofix[bot]@users.noreply.github.com"
           git checkout -B advisories/bun-autofix
           git add bun.lock
           git commit \
@@ -189,8 +199,6 @@ jobs:
             echo '```'
             cat "$RUNNER_TEMP/audit-before.txt"
             echo '```'
-            echo
-            echo "**CI note:** Actions-created PRs get no automatic runs — click \"Update branch\" or close/reopen this PR to trigger CI before merging."
             echo
             echo "Generating run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } >"$RUNNER_TEMP/pr-body.md"

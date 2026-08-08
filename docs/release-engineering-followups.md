@@ -294,7 +294,12 @@ links here rather than carrying the detail inline.
   by design, fixed templates, no LLM — runs the `bun update` a failing audit
   recommends, aborts on any package.json diff, validates in-run
   (re-audit + svelte-check + build), and force-pushes ONE standing
-  branch/PR (`advisories/bun-autofix`) for human merge. Dependabot
+  branch/PR (`advisories/bun-autofix`) for human merge — via a short-lived
+  installation token from the org's `proxenos-autofix` GitHub App
+  (contents + pull-requests, this repo only; key custody = the Actions
+  secret alone, rotatable from the App page), which also means the autofix
+  PR triggers full PR CI (the Actions anti-recursion rule is
+  GITHUB_TOKEN-specific). Dependabot
   (2026-08-08): alerts + security updates are toggled ON repo-wide and work
   END-TO-END for Cargo (full transitive graph; the five 2026-08-08 alerts
   fired and auto-resolved on the fix merge), but the bun entry in
