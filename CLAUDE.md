@@ -100,6 +100,11 @@ in the PRD milestone sections, capstone evidence in
   agora gate, `ee/` goes live (`proxenos-entitlementd`), the StoreKit rail;
   fsn1 flipped 2026-08-06.
 
+**Open: gortyn phases 1–3** (generation Γ — the factor-grant plane + fleet
+SSH; track opened 2026-08-08, deliberately open-ended — later phases append).
+PRDs in `docs/prds/gortyn/`; ADR 0029 (factor-signed grant records) is
+Proposed, Accepted at spike close. Nothing shipped yet.
+
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
 a tagged public release is the soft-public-availability gate — checklists in
@@ -148,14 +153,15 @@ historical, not rewritten). The rules an agent must apply:
 
 ## Phase & milestone references
 
-Two phase tracks share the numbers 1–4, so **never write a bare "Phase N"** —
-always qualify the track:
+Multiple phase tracks share the low phase numbers, so **never write a bare
+"Phase N"** — always qualify the track:
 
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
 | `byzantion/phase-N` | mesh product — generation Β (`docs/prds/byzantion/`) | 1 mesh-transport · 2 coordination · 3 identity · 4 routing · 5 discovery · 6 UI · 7 windows-seat · 8 firecracker · 9 writable-workspace · 10 billing (all closed) |
+| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering (all open; later phases append) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own
   phase doc: `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used

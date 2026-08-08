@@ -13,9 +13,12 @@ prds/
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)
 ├── v1.1/                v1.1 Lemonade backend addition (forthcoming; rides within Argos)
 ├── v1.2/                v1.2 vLLM backend addition (forthcoming; rides within Argos)
-└── byzantion/           generation Β — mesh + paid tiers (formerly labeled v2.0)
-    ├── README.md        Byzantion phase plan (phase-1 mesh transport OPEN; 2–6 sketches)
-    └── phase-N-*.md     per-phase PRDs (lands as each is written)
+├── byzantion/           generation Β — mesh + paid tiers (formerly labeled v2.0)
+│   ├── README.md        Byzantion phase plan (phases 1–10 closed)
+│   └── phase-N-*.md     per-phase PRDs (lands as each is written)
+└── gortyn/              generation Γ — the factor-grant plane + fleet SSH (open-ended)
+    ├── README.md        Gortyn phase plan (phases 1–3 open; later phases append)
+    └── phase-N-*.md     per-phase PRDs
 ```
 
 Major product generations are code-named after Greek poleis in Greek-alphabet order

@@ -54,7 +54,8 @@ Rules:
   that track.
 - Minor roadmap tracks (v1.1 Lemonade, v1.2 vLLM) ride *within* a generation;
   whether they take sub-names is decided if/when one opens.
-- Roadmap↔SemVer: Argos ships as `1.0.0`; Byzantion (mesh) as `2.0.0`. (Dev-time
+- Roadmap↔SemVer: Argos ships as `1.0.0`; Byzantion (mesh) as `2.0.0`; Gortyn
+  (the factor-grant plane + fleet SSH) as `3.0.0`. (Dev-time
   `0.x` numbering is a separate, decoupled convention — [`versioning.md`](versioning.md).)
 
 Assigned:
@@ -62,15 +63,15 @@ Assigned:
 | Letter | Generation | Polis | Status |
 |---|---|---|---|
 | Α (alpha) | 1st — single-machine platform | **Argos** (Ἄργος) | retro-mapped; `v1.0/` labels stand |
-| Β (beta) | 2nd — mesh | **Byzantion** (Βυζάντιον) | ACTIVE — `byzantion/phase-1` open |
+| Β (beta) | 2nd — mesh | **Byzantion** (Βυζάντιον) | phases 1–10 closed (`0.22.0`) |
+| Γ (gamma) | 3rd — the factor-grant plane + fleet SSH | **Gortyn** (Γόρτυς — the Gortyn Law Code) | ACTIVE — track opened 2026-08-08, `gortyn/phase-1` open |
 
-Sketch — the remaining 22 letters (non-binding). Ordering is by the **Greek**
+Sketch — the remaining 21 letters (non-binding). Ordering is by the **Greek**
 initial; note that Η/Υ/Ῥ names transliterate into Latin script with a leading
 H/Hy/Rh, so the English initial does not always match the ordinal letter:
 
 | Letter | Polis | Greek | Note |
 |---|---|---|---|
-| Γ (gamma) | Gortyn | Γόρτυς | Crete; the Gortyn Law Code |
 | Δ (delta) | Delos | Δῆλος | the Delian League treasury |
 | Ε (epsilon) | Ephesos | Ἔφεσος | Ionia |
 | Ζ (zeta) | Zakynthos | Ζάκυνθος | Ionian island polis |

@@ -1,0 +1,168 @@
+# ADR 0029 — Factor-signed grant records (the third authorization plane)
+
+> **Status:** Proposed
+> **Date:** 2026-08-08
+
+Proposed at the gortyn track opening; flips to Accepted when the
+gortyn/phase-1 increment-0 spike passes its gates (G1–G5) — the model is
+ratified by execution, not by landing. PRD:
+[`docs/prds/gortyn/phase-1-capability-grant-model.md`](../prds/gortyn/phase-1-capability-grant-model.md).
+
+## Context
+
+Three launch consumers need human-rooted, offline-verifiable authorization
+that neither existing plane provides: SSH stream admission at ALPN accept
+(gortyn/phase-2), per-signature ssh-agent verdicts (gortyn/phase-3), and
+hosted inference-egress budgets. The in-daemon capability engine
+(foundation/phase-2) mediates *sessions* on one seat; the capability
+envelope (byzantion/phase-3) lets a *seat* present an engine grant across
+the mesh, signed by its own capability key. Neither can say "a human
+authorized this class of operation on this seat" — the daemon can mint
+engine grants at will (by design, ADR 0007), and the envelope's authority
+roots in the seat, not the phone.
+
+The trust substrate this builds on is already frozen: the v2
+`LABEL || payload` root-signed artifact discipline with per-type domain
+labels (ADR 0019); the relay voucher as the proof that a **parallel**
+root-signed artifact family can be added with no format break (ADR 0028
+decision 3); device-scoped revocation as the only revocation namespace, with
+presentation-based verification recorded as the revisit trigger
+(byzantion/1.2 freeze, item ②); certs at `chain_depth` 1 with no
+intermediate authority type; and Proxenos Root's bounded egress with
+file-based ceremony I/O as a load-bearing isolation property.
+
+## Decision
+
+1. **A grant record is a root-signed authorization tuple**: {grant id,
+   subject user (`UserId`), seat scope (`device_uuid`), capability class,
+   class-specific binding, not-before, TTL, optional use-count}. It is the
+   next parallel `LABEL || payload` artifact family in the ADR 0019
+   discipline, with **per-class, per-version domain labels** (append-only
+   constants, never edits; the voucher precedent). Seat scope is
+   `device_uuid` — the cert-bound fleet-unique identity, resolved to the
+   live `EndpointId` through the installed snapshot at verify time —
+   never a hostname (naming is advisory) and never a bare transport key
+   (not fleet-unique, rotates).
+2. **Courier-never-authority extends to the grant plane.** No daemon,
+   relay, or seat component can mint, widen, or extend a grant; possession
+   of every proxd private key yields denial of service, never
+   authorization. Outside a factor ceremony, only verification code paths
+   touch grants.
+3. **Verification is offline at the enforcement point.** Inputs: the pinned
+   root anchor, the installed snapshot (subject-seat resolution and — once
+   non-root factors exist — factor-cert currency), the installed grant-set,
+   and the seat-local ledger. No network round trip on any verify path; the
+   phone round trip exists only at mint time. Grant-format and signature
+   verification live in `proxenos-mesh-cert` (pure, vectored,
+   freeze-table-covered); class registry, binding partial orders, verdict
+   logic, and the ledger trait live in a new `proxenos-grants` crate — one
+   shared verify path for every class, no per-consumer forks.
+4. **Grants distribute as root-signed grant-sets; revocation is omission.**
+   A grant-set carries the current grant records under one root signature
+   with a monotonic sequence, installed under the caller-owned
+   install-iff-greater rule and distributed like snapshots (file, and
+   coordinator publish with the immediate sweep). Revoking a grant is
+   omitting it from the next set — the cert-retirement discipline reused —
+   beside device-scoped revocation and TTL expiry. This adds **no new
+   revocation namespace** (answering the freeze-② revisit trigger without
+   reopening it) and **no snapshot field** (ADR 0019's rule that an
+   authorization-semantic snapshot change is a version bump stands
+   untouched; the grant-set is a parallel artifact, exactly as the voucher
+   never rode the snapshot). Live-connection teardown is an
+   enforcement-point duty triggered by grant-set install, backstopped by
+   the sweep tick.
+5. **The launch factor set is the root, alone.** Certs are frozen at
+   `chain_depth` 1, the cert `role` string is reserved-unenforced, and no
+   intermediate authority type exists — so the only qualifying enrolled
+   factor today is the mesh root (the phone's Secure-Enclave key, pinned as
+   `root-pub.sec1`). Non-root factors (second device, hardware token, org
+   authority) arrive only with a future cert `format_version` defining
+   depth ≥ 2 (the `future/0038` line), at which point factor-cert currency
+   joins the verify inputs. Minting rides the existing ceremony rail — a
+   v4 ceremony-request schema (grant block folded into the replay digest,
+   the v3 relay-block discipline) and a grant-set assembler on the
+   signing-bytes FFI surface.
+6. **Verdicts are a grant-existence front-end; prompt is deferred.**
+   Allow = a standing grant covers the operation; deny = out of scope.
+   The prompt state (mint-on-demand) is registered in the model from birth
+   but ships only with a future **live factor channel** phase: today the
+   phone's egress is bounded to exactly two origins and ceremony I/O is
+   files by design — a load-bearing invariant this ADR deliberately does
+   not revise. Until then, prompt-marked policy answers
+   deny-with-named-reason plus an audit line, and standing grants are
+   pre-minted via the file ceremony.
+7. **Attenuation is narrow-only and happens at mint, at launch.** Each
+   class binding defines its own partial order; the mint comparison
+   enforces child ≤ parent scope. A single factor signature expresses no
+   holder-to-holder delegation, so there is no chain and no depth parameter
+   at launch; holder delegation is deferred with the `future/0006` /
+   `future/0033` triggers. proxenos-prover obligation per class before it
+   ships: model the binding order (a predicate beside `host_leq`) with a
+   differential proptest against the Rust order (the
+   `host_leq_matches_is_subset_of` pattern) and prove narrow-only closure.
+8. **The class registry is an open, domain-separated enum**; launch classes
+   are `ssh-admission` and `ssh-signing` (two classes — the stream/agent
+   three-layer non-collapse held structural) plus `inference-egress`;
+   `privileged-command` is designed-not-implemented. Grant records
+   **compose with, never replace, the other planes**: every IPC door still
+   names an engine-plane `CapabilityGrant` (Principle 16), mesh enforcement
+   points still sit behind membership admission, and the envelope keeps its
+   role for seat-presented engine grants. Enforcement sites at launch:
+   `proxenos/ssh/1` ALPN accept (target seat), the ssh-agent sign-verdict
+   path, and the endpoint's hosted-dispatch arm (`serve_resolved` under the
+   `endpoint_dispatch` consumer — source-agnostic, so the host listener's
+   no-caller-auth invariant is untouched; `mesh_dispatch` never serves
+   hosted pools, `backend_probe` is non-generative, and `pool_calibrate`
+   cannot reach hosted adapters).
+9. **Grants carry no secrets, and budget ledgers are seat-local and
+   durable.** No key material, tokens, or credentials in grant records — a
+   leaked grant-set is authorization metadata, never a credential leak.
+   Use-counts decrement against a seat-local ledger that survives daemon
+   restart (a restart-reset would re-arm spent budgets — a named defect
+   class); the ledger's honest floor is that of every host-resident
+   control: the local root can reset it, auditable but not preventable.
+
+## Consequences
+
+- A sixth signed family (and fifth root-signed one) enters
+  `proxenos-mesh-cert`, with test vectors, freeze-table rows, and
+  signing-bytes assemblers — the cross-language conformance contract grows
+  accordingly, and the phone app gains a grant-approval surface (v4
+  ceremony requests, diff rendering, per-epoch export).
+- The daemon gains: grant-set install beside snapshot install (one
+  install-gate idiom), a sweep clause for grant-driven teardown, a ledger
+  migration in `proxenos-store`, `grant.*` audit kinds (append-only
+  registration), and per-consumer enforcement call sites wired through
+  `proxenos-grants`.
+- Real-fleet dogfood is gated on the phone-side increment — the fleet runs
+  `Production` permanently, so `dev_software` rigs prove the mechanism but
+  never authorize on the fleet.
+- The prompt/mint-on-demand experience is explicitly out of scope until a
+  live factor channel phase revises the bounded-egress invariant on its own
+  ADR; consumer phases must not design around its early arrival.
+
+## Alternatives considered
+
+- **Snapshot v3 carrying grants/policy** — rejected: forces a format bump
+  and re-verification churn for an orthogonal artifact; ADR 0019's
+  parallel-artifact rule exists for exactly this case.
+- **Per-grant revocation records (a new revocation namespace)** — rejected:
+  the freeze declined non-device revocation namespaces; set-omission plus
+  monotonic install gets the same effect inside the existing discipline.
+- **Seat-signed grants (reusing the envelope key)** — rejected: the
+  authority must root in the human factor; a seat key is exactly what a
+  compromised daemon holds (decision 2 would be unstatable).
+- **One composed `ssh` class** — rejected: distinct enforcement points get
+  distinct objects; collapsing them re-blurs the three layers the stream
+  PRD keeps separate.
+- **An interim desktop-approval prompt channel** — rejected: one verdict
+  semantics; deny-until-the-channel beats a second, weaker approval plane.
+
+## Acceptance criterion
+
+This ADR flips to Accepted when the gortyn/phase-1 spike demonstrates G1–G5
+(shared verify path across all three enforcement stubs; offline
+verification with networking disabled; revocation-by-omission tearing down
+a live stream inside the phase-2 budget; ledger correctness under
+concurrency and restart; narrow-only mint refusal) — with the gate evidence
+recorded under `docs/prds/gortyn/results/`.

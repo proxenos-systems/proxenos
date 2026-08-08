@@ -1,0 +1,102 @@
+# gortyn — generation Γ phase plan (the factor-grant plane + fleet SSH)
+
+> **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
+> against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
+> drafts); none closed. `gortyn/phase-1` is the producer both SSH phases
+> consume; phases 2 and 3 are parallel-capable once the phase-1 spike holds.
+> **The track is open-ended**: later phases append as they earn a number (the
+> byzantion precedent — its README opened with one phase and sketches and grew
+> to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
+> materially smaller than byzantion.
+>
+> **Related:**
+> [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) (Proposed —
+> the grant plane's architecture decisions; flips to Accepted at spike close) ·
+> [ADR 0019](../../decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)
+> (the v2 `LABEL||payload` + domain-label discipline the grant family extends) ·
+> [ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)
+> (the relay voucher — the parallel root-signed-artifact precedent) ·
+> [`docs/architecture/invariants.md`](../../architecture/invariants.md)
+> §Capabilities + §Mesh (the frozen rules the plane composes with) ·
+> [ADR 0014](../../decisions/0014-trust-posture-and-recovery-reservation.md)
+> (hardware-rooted trust; phone loss is re-pair).
+
+## What gortyn is
+
+Gortyn (Γόρτυς — the polis of the Gortyn Law Code, the oldest Greek legal
+inscription) introduces the **factor-signed grant plane**: root-signed,
+offline-verifiable authorization records — signed law — checked locally at
+every enforcement point, with no online decision service anywhere on a verify
+path. It is the third authorization plane beside the in-daemon capability
+engine (foundation/phase-2) and the seat-signed capability envelope
+(byzantion/phase-3): where the engine mediates *sessions* and the envelope
+mediates *seats*, the grant plane carries **human-rooted** authorization from
+the phone's hardware root to the exact operation.
+
+The launch consumers are **fleet SSH** — the stream bridge (transport half)
+and ssh-agent brokering (credential half), whose composition replaces the
+operator's rsync+ssh fleet flow while dogfooding proxd — plus
+**inference-egress** budgets (specified as a consumer row in the phase-1 PRD;
+it spawns its own PRD only if it outgrows a page). SSH is the differentiator
+bet against Tailscale SSH / Tailscale Lock: proxd becomes only the wire
+(stock ssh ↔ stock sshd, both native trust anchors intact) rather than
+becoming the SSH server.
+
+## Sequencing
+
+```
+phase-1  capability grant model  (producer: record family, verifier, ledger, registry)
+   │
+   ├──────────────► phase-2  SSH stream bridge   (consumer: ssh-admission class)
+   └──────────────► phase-3  ssh-agent brokering (consumer: ssh-signing class)
+                        │
+                        └── joint demo = the shared phase-2/3 capstone artifact
+```
+
+Phase-1's increment-0 spike (gates G1–G6) proves one shared verify path across
+all three launch enforcement points before either consumer builds on it.
+Phases 2 and 3 are independent of each other and may proceed in either order
+or in parallel.
+
+## Phase plan
+
+### gortyn/phase-1 — Capability grant model — **OPEN** ([PRD](phase-1-capability-grant-model.md))
+
+The one grant grammar every enforcement point checks: factor-signed grant
+records as the next parallel `LABEL||payload` artifact family, distributed as
+root-signed grant-sets (revocation = omission), verified offline, spent
+against a seat-local ledger. Launch classes: `ssh-admission`, `ssh-signing`,
+`inference-egress`; `privileged-command` designed-only.
+[ADR 0029](../../decisions/0029-factor-signed-grant-records.md) carries the
+architecture decisions.
+
+### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
+
+`ProxyCommand` dial-and-splice over a fresh bidi stream on `proxenos/ssh/1`
+to a loopback-only stock sshd on the target seat. proxd never terminates SSH;
+admission is dark-by-default via the `ssh-admission` grant class; host-key
+pinning rides `KnownHostsCommand`; audit is metadata-only by construction.
+
+### gortyn/phase-3 — ssh-agent credential brokering — **OPEN** ([PRD](phase-3-ssh-agent-brokering.md))
+
+The universal ssh-agent socket as the credential door: a filtered, audited,
+per-sandbox `SSH_AUTH_SOCK` whose per-signature verdicts are `ssh-signing`
+grant decisions. Increment 1 holds no keys (passthrough to the operator's
+upstream agent); mesh agent forwarding and phone-resident SE keys follow.
+
+## Candidate later phases (unnumbered — candidates, not commitments)
+
+- **Live factor channel** — the prompt-class / mint-on-demand round trip to
+  the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
+  and file-based ceremony I/O are load-bearing invariants, so a live channel
+  is its own designed phase with its own ADR. Entry gate: the standing-grant
+  workflow demonstrably failing the operator (prompt-class demand recorded in
+  audit denials), or phase-3 increment 3 (phone-resident keys) scheduling.
+- **`privileged-command` class** — sudo approval-phase enforcement; designed
+  first-class in the phase-1 registry, demand-triggered.
+
+## Capstone evidence
+
+Recorded milestone evidence lands under `results/` as
+`M<phase>.<milestone>.jsonl` with raw transcripts beside it — the byzantion
+`results/` convention.
