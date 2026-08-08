@@ -843,4 +843,58 @@ mod tests {
              {version}). Bump it in lockstep with [workspace.package].version in Cargo.toml."
         );
     }
+
+    /// Cargo.lock is meta-stable around the two coexisting `windows`-crate
+    /// generations (the Tauri stack pins the 0.61 family, iroh's netwatch the
+    /// 0.62 one): `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
+    /// re-resolution — plain `cargo update` and Dependabot's resolver alike
+    /// (both observed, 2026-08-08) — rebind its `windows-core` edge to a
+    /// different family than its `windows` edge. That mismatch only fails to
+    /// compile on the Windows lane, and only on a cold cache (the lockfile
+    /// hash rotates the rust-cache key), so without this tripwire it surfaces
+    /// as a baffling red on an unrelated PR. Assert every lock stanza naming
+    /// both a `windows` and a `windows-core` dependency keeps them in one
+    /// 0.MINOR family, so a re-rolled edge fails every lane immediately.
+    /// To unstick a failure: hand-rebind the flipped edge in the stanza's
+    /// dependency list (both versions remain in the graph; the req admits
+    /// both) — or drop this test if the graph unifies on one family for good.
+    #[test]
+    fn cargo_lock_windows_family_edges_are_consistent() {
+        let lock = read_workspace_doc("Cargo.lock");
+        let dep_ver = |stanza: &str, dep: &str| {
+            stanza.lines().find_map(|l| {
+                l.trim()
+                    .trim_end_matches(',')
+                    .trim_matches('"')
+                    .strip_prefix(&format!("{dep} "))
+                    .map(str::to_string)
+            })
+        };
+        let minor = |v: &str| v.split('.').nth(1).map(str::to_string);
+        let mut bad = Vec::new();
+        for stanza in lock.split("[[package]]").skip(1) {
+            let name = stanza
+                .lines()
+                .find_map(|l| l.strip_prefix("name = "))
+                .unwrap_or("?")
+                .trim_matches('"');
+            // Dependency-list entries carry a version only while the graph
+            // holds several versions of that crate — exactly the ambiguous
+            // case this test exists for. Unversioned entries mean one family
+            // remains, and the test is then vacuous by design.
+            if let (Some(w), Some(wc)) =
+                (dep_ver(stanza, "windows"), dep_ver(stanza, "windows-core"))
+                && minor(&w) != minor(&wc)
+            {
+                bad.push(format!("{name}: windows {w} vs windows-core {wc}"));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "Cargo.lock binds these packages' `windows` and `windows-core` edges to \
+             different 0.MINOR families — a resolver re-roll of a wide-range dep \
+             (see this test's doc comment for the mechanism and the unstick recipe): \
+             {bad:?}"
+        );
+    }
 }
