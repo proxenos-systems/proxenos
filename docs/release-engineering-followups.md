@@ -288,12 +288,26 @@ links here rather than carrying the detail inline.
   AND `ee/` workspaces plus `bun audit` (moved wholly out of the `app` job),
   and on failure a zero-authority **remediation probe** runs a conservative
   `cargo update` in the runner's throwaway checkout and answers "is the fix a
-  plain lockfile update?" in the run summary — no auto-PR, no write token.
-  Dependabot alerts + grouped security updates are ON for the app's bun
-  graph (2026-08-08): security-only — freshness PRs disabled via
-  `open-pull-requests-limit: 0` in `.github/dependabot.yml` — with all
-  advisory fixes grouped into ONE standing PR/branch Dependabot keeps
-  current; Cargo is EXCLUDED from security-update PRs (`dependabot.yml`
+  plain lockfile update?" in the run summary — the Rust side gets no auto-PR
+  and no write token. The bun side DOES self-remediate (2026-08-09, after
+  verifying upstream can't): the lane's `frontend-autofix` job — mechanical
+  by design, fixed templates, no LLM — runs the `bun update` a failing audit
+  recommends, aborts on any package.json diff, validates in-run
+  (re-audit + svelte-check + build), and force-pushes ONE standing
+  branch/PR (`advisories/bun-autofix`) for human merge — via a short-lived
+  installation token from the org's `proxenos-autofix` GitHub App
+  (contents + pull-requests, this repo only; key custody = the Actions
+  secret alone, rotatable from the App page), which also means the autofix
+  PR triggers full PR CI (the Actions anti-recursion rule is
+  GITHUB_TOKEN-specific). Dependabot
+  (2026-08-08): alerts + security updates are toggled ON repo-wide and work
+  END-TO-END for Cargo (full transitive graph; the five 2026-08-08 alerts
+  fired and auto-resolved on the fix merge), but the bun entry in
+  `.github/dependabot.yml` is a FORWARD SCAFFOLD — GitHub has not shipped
+  bun security updates (the 2025-02 GA is version-updates only) and
+  bun.lock is not a dependency-graph source, so the bun graph gets no
+  alerts and no PRs from Dependabot today; the grouping config lights up
+  when upstream ships. Cargo is EXCLUDED from security-update PRs (`dependabot.yml`
   ignore-all, 2026-08-08): the two coexisting windows-crate generations
   (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges meta-stable —
   Dependabot and plain `cargo update` alike re-roll wmi's `windows-core`
