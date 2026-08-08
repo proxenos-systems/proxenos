@@ -87,5 +87,23 @@ jobs:
         run: bun install --frozen-lockfile
       - name: bun audit
         # No probe step needed here: bun audit's own output names the fixed
-        # versions (as it did for DOMPurify 3.4.13).
-        run: bun audit
+        # versions (as it did for DOMPurify 3.4.13). On failure the report is
+        # copied into the run summary and raised as an ::error:: headline —
+        # the failure email / run page otherwise says only "exit code 1"
+        # (the first cron firing, run 31242904474, proved that unhelpful).
+        env:
+          NO_COLOR: "1"
+          FORCE_COLOR: "0"
+        run: |
+          set -o pipefail
+          if ! bun audit 2>&1 | tee "$RUNNER_TEMP/bun-audit.txt"; then
+            {
+              echo "### bun audit"
+              echo '```'
+              cat "$RUNNER_TEMP/bun-audit.txt"
+              echo '```'
+            } >>"$GITHUB_STEP_SUMMARY"
+            headline=$(grep -E '^[0-9]+ vulnerabilit' "$RUNNER_TEMP/bun-audit.txt" | head -1)
+            echo "::error::bun audit: ${headline:-audit failed} — report in the job summary"
+            exit 1
+          fi
