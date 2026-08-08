@@ -6,6 +6,16 @@
 # standing PR/branch that Dependabot keeps current, so a few missed days are
 # caught up by reviewing a single branch, not clicking through many PRs.
 #
+# UPSTREAM STATUS (verified 2026-08-08): the bun entry is a FORWARD SCAFFOLD
+# — GitHub has NOT shipped bun security updates (the 2025-02 GA is version
+# updates only, security updates "in the future") and bun.lock is not a
+# dependency-graph source (the graph reads only package.json's direct
+# deps), so today this entry produces nothing: no alerts, no PRs, for the
+# bun graph. It is kept so the grouping policy lights up the moment
+# upstream ships. Until then the advisories lane's `bun audit` is the sole
+# npm-side detector and its frontend-autofix job is the mechanical
+# remediation (advisories.yml).
+#
 # The Rust workspaces are deliberately ABSENT: Dependabot's cargo support
 # wants to edit a manifest and punts on the transitive lockfile-only bumps
 # our advisories actually need — the scheduled advisories lane

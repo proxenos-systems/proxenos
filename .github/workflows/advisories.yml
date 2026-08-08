@@ -6,7 +6,9 @@ name: Advisories
 # forcing case). Deterministic dependency gates (licenses, bans) stay
 # PR-blocking in ci.yml; this scheduled lane owns the non-deterministic
 # advisory feeds: loud — a failing run emails the owner via default Actions
-# notifications — but never PR-blocking. Posture + backlog disposition:
+# notifications — but never PR-blocking. The bun half also self-remediates
+# when the fix is mechanical (the frontend-autofix job below; upstream has
+# no bun security updates). Posture + backlog disposition:
 # docs/release-engineering-followups.md.
 #
 # Cron caveats (tracker.yml's, same trade): schedule events can be delayed at
@@ -75,6 +77,8 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: app
@@ -107,3 +111,91 @@ jobs:
             echo "::error::bun audit: ${headline:-audit failed} — report in the job summary"
             exit 1
           fi
+
+  frontend-autofix:
+    # Bun has NO upstream security-update support (Dependabot's bun GA
+    # 2025-02 is version-updates only, and bun.lock is not a dependency-graph
+    # source), so the remediation PR Dependabot would provide for npm is
+    # grown here instead. Deliberately mechanical — fixed templates, no LLM
+    # in the loop; the fix command is the `bun update` that bun audit itself
+    # recommends. Guarantees:
+    # lockfile-only (any package.json diff aborts, no PR); validated in-run
+    # (re-audit clean + svelte-check + production build) BEFORE the PR
+    # opens; ONE standing branch/PR (advisories/bun-autofix, force-pushed
+    # each firing) so missed days are caught up in a single review. This
+    # job never merges — a human does.
+    #
+    # GITHUB_TOKEN-created PRs get no automatic CI runs (Actions'
+    # anti-recursion rule); hence the in-run validation, and the PR body
+    # carries the recipe to trigger PR CI (Update branch / close-reopen).
+    needs: frontend
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Attempt the mechanical fix (bun update, lockfile-only)
+        id: fix
+        env:
+          NO_COLOR: "1"
+          FORCE_COLOR: "0"
+        run: |
+          set -o pipefail
+          bun install --frozen-lockfile
+          if bun audit 2>&1 | tee "$RUNNER_TEMP/audit-before.txt"; then
+            echo "audit clean on re-check — nothing to fix (already fixed or a flake)"
+            echo "state=clean" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bun update
+          if ! git diff --quiet package.json; then
+            echo "::warning::bun update modified package.json — refusing to auto-PR a manifest change; human required"
+            echo "state=manifest" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! bun audit 2>&1 | tee "$RUNNER_TEMP/audit-after.txt"; then
+            echo "::warning::advisories survive a conservative bun update — no mechanical fix exists; human required"
+            echo "state=unfixable" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bun run check
+          bun run build
+          echo "state=fixed" >>"$GITHUB_OUTPUT"
+      - name: Push the standing branch and open/update the PR
+        if: steps.fix.outputs.state == 'fixed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B advisories/bun-autofix
+          git add bun.lock
+          git commit \
+            -m "deps(app): bun advisory re-resolve (lockfile-only)" \
+            -m "From the advisories lane's frontend-autofix job: a failing bun audit, then the \`bun update\` it recommends. Re-audited clean, package.json untouched, svelte-check + production build green in the generating run."
+          git push --force origin advisories/bun-autofix
+          {
+            echo "\`bun update\` after a failing audit — lockfile-only (package.json verified untouched), re-audited clean, \`bun run check\` + \`bun run build\` green in the generating run."
+            echo
+            echo "**Advisories this fixes:**"
+            echo '```'
+            cat "$RUNNER_TEMP/audit-before.txt"
+            echo '```'
+            echo
+            echo "**CI note:** Actions-created PRs get no automatic runs — click \"Update branch\" or close/reopen this PR to trigger CI before merging."
+            echo
+            echo "Generating run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } >"$RUNNER_TEMP/pr-body.md"
+          gh pr create \
+            --title "deps(app): automated bun advisory fixes (mechanical)" \
+            --head advisories/bun-autofix \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+          || gh pr edit advisories/bun-autofix --body-file "$RUNNER_TEMP/pr-body.md"
