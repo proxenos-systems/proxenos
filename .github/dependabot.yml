@@ -25,3 +25,21 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
+
+  # Cargo: security-update PRs are DISABLED (ignore-all; the repo-level
+  # toggle is all-ecosystem, so suppression must live here). Cargo lock
+  # re-resolution is not safe to automate in this repo: the two coexisting
+  # windows-crate generations (Tauri's 0.61 vs netwatch's 0.62) make
+  # wide-range lock edges meta-stable — Dependabot's resolver re-rolled
+  # wmi's windows-core edge into a Windows-lane compile break (PR #187),
+  # and plain `cargo update` does the same. Rust remediation stays a
+  # reviewed `cargo update` guarded by proxenos-audit's
+  # cargo_lock_windows_family_edges_are_consistent tripwire; ALERTS remain
+  # on for Cargo — only the auto-PRs are suppressed.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
