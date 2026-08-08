@@ -271,9 +271,15 @@ links here rather than carrying the detail inline.
   graph (2026-08-08): security-only — freshness PRs disabled via
   `open-pull-requests-limit: 0` in `.github/dependabot.yml` — with all
   advisory fixes grouped into ONE standing PR/branch Dependabot keeps
-  current; Cargo stays lane-only because Dependabot punts on the transitive
-  lockfile-only bumps this repo's backlog actually needs (auto-MERGE stays
-  off by posture — a lockfile diff gets human eyes). House rule: every `deny.toml`
+  current; Cargo is EXCLUDED from security-update PRs (`dependabot.yml`
+  ignore-all, 2026-08-08): the two coexisting windows-crate generations
+  (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges meta-stable —
+  Dependabot and plain `cargo update` alike re-roll wmi's `windows-core`
+  edge into a Windows-lane-only cold-cache compile break (PR #187 was the
+  exhibit) — so Rust remediation stays a reviewed `cargo update` with the
+  flipped edge hand-rebound when needed, guarded by proxenos-audit's
+  `cargo_lock_windows_family_edges_are_consistent` tripwire (auto-MERGE
+  stays off by posture — a lockfile diff gets human eyes). House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
   unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
   updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
