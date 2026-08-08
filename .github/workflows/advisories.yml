@@ -117,8 +117,9 @@ jobs:
     # 2025-02 is version-updates only, and bun.lock is not a dependency-graph
     # source), so the remediation PR Dependabot would provide for npm is
     # grown here instead. Deliberately mechanical — fixed templates, no LLM
-    # in the loop; the fix command is the `bun update` that bun audit itself
-    # recommends. Guarantees:
+    # in the loop; the fix is a surgical lockfile re-resolve of just the
+    # vulnerable packages (see the fix step — bun has no usable
+    # transitive-only update command). Guarantees:
     # lockfile-only (any package.json diff aborts, no PR); validated in-run
     # (re-audit clean + svelte-check + production build) BEFORE the PR
     # opens; ONE standing branch/PR (advisories/bun-autofix, force-pushed
@@ -165,9 +166,35 @@ jobs:
             echo "state=clean" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          bun update
+          # bun has no transitive-only update: plain `bun update` rewrites
+          # package.json ranges (drill-proven, run 31279280787 — the manifest
+          # guard below caught it), and `bun update <pkg>` ADDS a transitive
+          # dep to the manifest. So the fix is surgical: drop the vulnerable
+          # packages' lock entries (top-level and scoped) and let
+          # `bun install` re-resolve just those inside the EXISTING manifest
+          # ranges — lockfile-only by construction. If no in-range fixed
+          # release exists, the re-audit below stays red and no PR opens.
+          bun audit --json 2>/dev/null \
+            | python3 -c "import json,sys; print('\n'.join(json.load(sys.stdin).keys()))" \
+            >"$RUNNER_TEMP/vuln-pkgs.txt" || true
+          if ! [ -s "$RUNNER_TEMP/vuln-pkgs.txt" ]; then
+            echo "::warning::audit is red but no vulnerable packages parsed from --json; human required"
+            echo "state=unparsed" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 - "$RUNNER_TEMP/vuln-pkgs.txt" <<'PYEOF'
+          import re, sys
+          pkgs = [l.strip() for l in open(sys.argv[1]) if l.strip()]
+          lock = open('bun.lock').read()
+          for p in pkgs:
+              pat = re.compile(r'^\s*"(?:[^"]*/)?' + re.escape(p) + r'": \[.*\],?\n', re.M)
+              lock, n = pat.subn('', lock)
+              print(f"dropped {n} lock entr{'y' if n == 1 else 'ies'} for {p}")
+          open('bun.lock', 'w').write(lock)
+          PYEOF
+          bun install
           if ! git diff --quiet package.json; then
-            echo "::warning::bun update modified package.json — refusing to auto-PR a manifest change; human required"
+            echo "::warning::the re-resolve modified package.json — refusing to auto-PR a manifest change; human required"
             echo "state=manifest" >>"$GITHUB_OUTPUT"
             exit 0
           fi
@@ -190,10 +217,10 @@ jobs:
           git add bun.lock
           git commit \
             -m "deps(app): bun advisory re-resolve (lockfile-only)" \
-            -m "From the advisories lane's frontend-autofix job: a failing bun audit, then the \`bun update\` it recommends. Re-audited clean, package.json untouched, svelte-check + production build green in the generating run."
+            -m "From the advisories lane's frontend-autofix job: a failing bun audit, then a re-resolve of just the vulnerable packages inside the existing manifest ranges. Re-audited clean, package.json untouched, svelte-check + production build green in the generating run."
           git push --force origin advisories/bun-autofix
           {
-            echo "\`bun update\` after a failing audit — lockfile-only (package.json verified untouched), re-audited clean, \`bun run check\` + \`bun run build\` green in the generating run."
+            echo "A re-resolve of just the vulnerable packages after a failing audit — lockfile-only (package.json verified untouched), re-audited clean, \`bun run check\` + \`bun run build\` green in the generating run."
             echo
             echo "**Advisories this fixes:**"
             echo '```'

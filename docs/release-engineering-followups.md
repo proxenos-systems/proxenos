@@ -291,8 +291,10 @@ links here rather than carrying the detail inline.
   plain lockfile update?" in the run summary — the Rust side gets no auto-PR
   and no write token. The bun side DOES self-remediate (2026-08-09, after
   verifying upstream can't): the lane's `frontend-autofix` job — mechanical
-  by design, fixed templates, no LLM — runs the `bun update` a failing audit
-  recommends, aborts on any package.json diff, validates in-run
+  by design, fixed templates, no LLM — re-resolves just the vulnerable
+  packages inside the existing manifest ranges (bun has no usable
+  transitive-only update; the 2026-08-08 drill proved `bun update` rewrites
+  package.json), aborts on any package.json diff, validates in-run
   (re-audit + svelte-check + build), and force-pushes ONE standing
   branch/PR (`advisories/bun-autofix`) for human merge — via a short-lived
   installation token from the org's `proxenos-autofix` GitHub App
