@@ -1,0 +1,43 @@
+[package]
+name = "proxenos-grants"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The ledger trait is `dyn`-consumed (`&dyn GrantLedger`) so the verify path
+# stays one function across every enforcement point; native `async fn` in
+# traits is not dyn-compatible, hence the workspace's standard async_trait.
+async-trait.workspace = true
+# Binding codecs are prost messages via the derive macro (no build.rs, no
+# protoc) — the proxenos-mesh-cert pattern for a signed payload type.
+prost.workspace = true
+# The record/set format, the verified types, and the class discriminants. This
+# crate owns everything the binding bytes mean; mesh-cert owns the bytes.
+proxenos-mesh-cert.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Test-only: the verify path is async because the ledger is, so its tests need
+# a runtime. Production code here has no tokio edge — the crate's dependency
+# set is deliberately I/O-free.
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[features]
+# An in-memory GrantLedger for hermetic tests. Deliberately NOT available to
+# production: a memory ledger silently re-arms spent budgets on every daemon
+# restart, which ADR 0029 decision 9 names as a defect class rather than an
+# accepted limitation. The self-dep below turns it on for this crate's own
+# tests without a `--features` flag (the proxenos-credentials idiom).
+test-memory-ledger = []
+
+[dev-dependencies.proxenos-grants]
+path = "."
+features = ["test-memory-ledger"]
+
+[lints]
+workspace = true

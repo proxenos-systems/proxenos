@@ -5608,6 +5608,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-grants"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "prost",
+ "proxenos-grants",
+ "proxenos-mesh-cert",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "proxenos-hcs"
 version = "0.22.0"
 dependencies = [

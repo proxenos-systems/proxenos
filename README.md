@@ -556,6 +556,8 @@ proxenos/
 │   ├── proxenos-hcs/               # Windows HCS/HvSocket FFI binding  (v1.0, Windows)
 │   ├── proxenos-hcs-helper/        # binary: LocalSystem HCS helper    (v1.0, Windows)
 │   │
+│   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
+│   │
 │   ├── proxenos-mesh-cert/         # DeviceCert, AuthorizedSet, capability envelopes (byzantion)
 │   ├── proxenos-mesh/              # supervisor, fleet inference, embedded coordinator (byzantion)
 │   ├── proxenos-agora/             # base coordinator + relay persona  (byzantion)

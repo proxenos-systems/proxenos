@@ -826,6 +826,19 @@ impl CurrentGrantRecord<'_> {
     pub fn human_in_loop(&self) -> bool {
         self.record.payload.human_in_loop
     }
+
+    /// Validity lower bound (unix seconds, inclusive).
+    pub fn not_before_unix(&self) -> u64 {
+        self.record.payload.not_before_unix
+    }
+
+    /// Validity upper bound (unix seconds, exclusive). Exposed here as well as
+    /// on [`VerifiedGrantRecord`] because the enforcement layer compares the
+    /// window against its own per-class ceiling — a policy bound well below
+    /// this crate's FORMAT ceiling — and it holds only this type at that point.
+    pub fn expires_at_unix(&self) -> u64 {
+        self.record.payload.expires_at_unix
+    }
 }
 
 /// The result of a successful [`verify_grant_set`]: the sequence and the

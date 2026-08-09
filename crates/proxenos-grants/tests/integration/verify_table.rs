@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The shared verify path: candidate gates, deny-reason precedence, spend
+//! ordering, `covered()`'s deliberate exclusions, and the mint gate.
+
+use proxenos_grants::ledger::MemoryLedger;
+use proxenos_grants::{
+    ClassOperation, DenyReason, GrantClass, MintCompareError, Requester, SignKind, Verdict,
+    VerifyCtx, covered, mint_compare, verify,
+};
+use proxenos_mesh_cert::MeshRoot;
+
+use crate::fixtures::*;
+
+fn ctx<'a>(
+    snapshot: &'a proxenos_mesh_cert::AuthorizedSet,
+    set: Option<&'a proxenos_mesh_cert::VerifiedGrantSet>,
+    now: u64,
+) -> VerifyCtx<'a> {
+    VerifyCtx {
+        snapshot,
+        set,
+        subject_user: USER,
+        seat_device_uuid: SEAT,
+        now_unix: now,
+        max_set_staleness_secs: proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+    }
+}
+
+fn admission_op<'a>(dialer: &'a str) -> ClassOperation<'a> {
+    ClassOperation::SshAdmission {
+        dialer,
+        target_service: "ssh",
+    }
+}
+
+#[tokio::test]
+async fn a_covering_grant_allows_and_names_itself() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Allow {
+            grant_id: "g-1".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn no_installed_set_denies_everything() {
+    // Fail-closed: "never received a grant set" must not be indistinguishable
+    // from "was granted everything".
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, None, NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoGrantSet)
+    );
+}
+
+#[tokio::test]
+async fn a_stale_set_denies_before_any_grant_is_considered() {
+    // G6: `seq` orders sets but cannot date them, so a seat behind a frozen
+    // courier cannot tell "newest" from "a revocation never reached me".
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let stale = NOW + proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS + 1;
+    let mut c = ctx(&snap, Some(&set), stale);
+    c.now_unix = stale;
+    assert_eq!(
+        verify(&admission_op(PEER), &c, &ledger).await,
+        Verdict::Deny(DenyReason::GrantSetStale)
+    );
+}
+
+#[tokio::test]
+async fn a_non_member_dialer_is_refused_by_name() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]); // PEER is not a member
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::PeerNotMember)
+    );
+}
+
+#[tokio::test]
+async fn a_grant_for_another_seat_or_subject_never_matches() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+
+    let mut other_seat = record_payload(
+        "g-seat",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    other_seat.seat_device_uuid = OTHER.into();
+    let mut other_user = record_payload(
+        "g-user",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    other_user.subject_user = "someone-else".into();
+
+    let set = signed_set(&root, vec![other_seat, other_user]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant)
+    );
+}
+
+#[tokio::test]
+async fn an_expired_grant_denies_with_its_own_reason() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&set), NOW + 7200),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::GrantExpired)
+    );
+}
+
+#[tokio::test]
+async fn a_human_in_loop_grant_denies_prompt_unavailable() {
+    // The mark has no live factor channel to satisfy it at launch, so it
+    // denies BY NAME rather than silently behaving like an ordinary grant.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut marked = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    marked.human_in_loop = true;
+    let set = signed_set(&root, vec![marked]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::PromptUnavailable)
+    );
+}
+
+#[tokio::test]
+async fn a_window_over_the_class_ceiling_is_refused() {
+    // Legal to MINT (the format ceiling is 365 days) but not honoured: the
+    // policy ceiling is deliberately tighter than the format one.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut wide = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    wide.expires_at_unix = wide.not_before_unix
+        + proxenos_grants::class_max_validity_secs(GrantClass::SshAdmission)
+        + 1;
+    let set = signed_set(&root, vec![wide]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::ClassWindowExceeded)
+    );
+}
+
+#[tokio::test]
+async fn a_counted_grant_spends_exactly_its_budget() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut counted = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    counted.use_count = Some(2);
+    let set = signed_set(&root, vec![counted]);
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            verify(&admission_op(PEER), &c, &ledger).await,
+            Verdict::Allow { .. }
+        ));
+    }
+    assert_eq!(
+        verify(&admission_op(PEER), &c, &ledger).await,
+        Verdict::Deny(DenyReason::BudgetExhausted)
+    );
+    assert_eq!(ledger.spent_count("g-1"), 2);
+}
+
+#[tokio::test]
+async fn an_uncounted_grant_never_burns_a_counted_sibling() {
+    // Candidate ordering is specified precisely so this cannot depend on
+    // iteration order: a free authorization must not silently consume a budget.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut counted = record_payload(
+        "g-counted",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    counted.use_count = Some(1);
+    let uncounted = record_payload(
+        "g-standing",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    let set = signed_set(&root, vec![counted, uncounted]);
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    for _ in 0..3 {
+        assert_eq!(
+            verify(&admission_op(PEER), &c, &ledger).await,
+            Verdict::Allow {
+                grant_id: "g-standing".into()
+            }
+        );
+    }
+    assert_eq!(
+        ledger.spent_count("g-counted"),
+        0,
+        "the counted budget must be untouched"
+    );
+}
+
+#[tokio::test]
+async fn covered_skips_the_ledger_so_a_spent_budget_never_tears_down_a_live_stream() {
+    // The ratified semantic: budgets gate NEW operations. A count-of-1
+    // admission grant would otherwise kill the very stream it just admitted.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut counted = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    counted.use_count = Some(1);
+    let set = signed_set(&root, vec![counted]);
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    assert!(matches!(
+        verify(&admission_op(PEER), &c, &ledger).await,
+        Verdict::Allow { .. }
+    ));
+    assert_eq!(
+        verify(&admission_op(PEER), &c, &ledger).await,
+        Verdict::Deny(DenyReason::BudgetExhausted),
+        "a NEW operation is refused"
+    );
+    assert!(
+        covered(&admission_op(PEER), &c),
+        "but the live stream stays up"
+    );
+}
+
+#[tokio::test]
+async fn covered_follows_revocation_by_omission_and_ttl() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    assert!(covered(&admission_op(PEER), &ctx(&snap, Some(&set), NOW)));
+    // TTL expiry.
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&set), NOW + 7200)
+    ));
+    // Revocation by omission: the next set simply does not carry it.
+    let empty = signed_set(&root, vec![]);
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&empty), NOW)
+    ));
+}
+
+#[tokio::test]
+async fn an_unproved_destination_needs_the_unbound_bit_not_any_destination() {
+    // The survey's finding, enforced: a modern client against a server that
+    // does not negotiate the hostbound method sends session-bind to the agent
+    // and classic publickey on the wire, so the enforcement point may have no
+    // proof at all. "Any host" must not silently cover "a host I cannot name".
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]);
+    let mut any_dest = signing_binding_userauth(&[], &[HOST_FP]);
+    if let proxenos_grants::Binding::SshSigning(ref mut b) = any_dest {
+        b.any_destination = true;
+        b.dest_hostkey_fingerprints = vec![];
+    }
+    let set = signed_set(
+        &root,
+        vec![record_payload("g-1", GrantClass::SshSigning, &any_dest)],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    let proved = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(HOST_FP),
+        },
+    };
+    let unproved = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: None,
+        },
+    };
+    assert!(matches!(
+        verify(&proved, &c, &ledger).await,
+        Verdict::Allow { .. }
+    ));
+    assert_eq!(
+        verify(&unproved, &c, &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant)
+    );
+}
+
+#[tokio::test]
+async fn an_unclassified_model_cannot_satisfy_a_class_constrained_grant() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::InferenceEgress,
+            &egress_binding("anthropic", &["claude-x"], &["large"]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    let classified = ClassOperation::InferenceEgress {
+        provider: "anthropic",
+        endpoint_host: "api.anthropic.com",
+        model: "claude-x",
+        request_class: Some("large"),
+    };
+    let unclassified = ClassOperation::InferenceEgress {
+        provider: "anthropic",
+        endpoint_host: "api.anthropic.com",
+        model: "claude-x",
+        request_class: None,
+    };
+    assert!(matches!(
+        verify(&classified, &c, &ledger).await,
+        Verdict::Allow { .. }
+    ));
+    assert_eq!(
+        verify(&unclassified, &c, &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "unknown class must fail closed"
+    );
+}
+
+#[test]
+fn deny_reason_strings_are_the_frozen_vocabulary() {
+    for (reason, s) in [
+        (DenyReason::NoGrantSet, "no_grant_set"),
+        (DenyReason::GrantSetStale, "grant_set_stale"),
+        (DenyReason::NoMatchingGrant, "no_matching_grant"),
+        (DenyReason::GrantExpired, "grant_expired"),
+        (DenyReason::PeerNotMember, "peer_not_member"),
+        (DenyReason::ClassWindowExceeded, "class_window_exceeded"),
+        (DenyReason::BudgetExhausted, "budget_exhausted"),
+        (DenyReason::PromptUnavailable, "prompt_unavailable"),
+    ] {
+        assert_eq!(reason.as_str(), s);
+    }
+}
+
+#[test]
+fn mint_compare_refuses_every_widening_axis() {
+    let parent = record_payload("p", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+
+    // A legal narrowing first, so the refusals below mean something.
+    let mut narrower = parent.clone();
+    narrower.expires_at_unix = parent.expires_at_unix - 60;
+    narrower.use_count = Some(3);
+    mint_compare(&narrower, &parent).expect("a narrowing must pass");
+
+    let mut wider_binding = parent.clone();
+    wider_binding.binding = proxenos_grants::encode_binding(&admission_binding(&[PEER, OTHER]));
+    assert_eq!(
+        mint_compare(&wider_binding, &parent),
+        Err(MintCompareError::BindingWiden)
+    );
+
+    // The cross-seat move the binding order alone cannot see.
+    let mut other_seat = parent.clone();
+    other_seat.seat_device_uuid = OTHER.into();
+    assert_eq!(
+        mint_compare(&other_seat, &parent),
+        Err(MintCompareError::IdentityMismatch)
+    );
+
+    let mut other_subject = parent.clone();
+    other_subject.subject_user = "someone-else".into();
+    assert_eq!(
+        mint_compare(&other_subject, &parent),
+        Err(MintCompareError::IdentityMismatch)
+    );
+
+    let mut longer = parent.clone();
+    longer.expires_at_unix = parent.expires_at_unix + 1;
+    assert_eq!(
+        mint_compare(&longer, &parent),
+        Err(MintCompareError::WindowWiden)
+    );
+
+    let mut counted_parent = parent.clone();
+    counted_parent.use_count = Some(2);
+    let mut unbounded_child = parent.clone();
+    unbounded_child.use_count = None;
+    assert_eq!(
+        mint_compare(&unbounded_child, &counted_parent),
+        Err(MintCompareError::BudgetWiden)
+    );
+    let mut bigger = parent.clone();
+    bigger.use_count = Some(3);
+    assert_eq!(
+        mint_compare(&bigger, &counted_parent),
+        Err(MintCompareError::BudgetWiden)
+    );
+
+    let mut marked_parent = parent.clone();
+    marked_parent.human_in_loop = true;
+    assert_eq!(
+        mint_compare(&parent, &marked_parent),
+        Err(MintCompareError::PromptWiden),
+        "dropping a review requirement is a widening"
+    );
+}

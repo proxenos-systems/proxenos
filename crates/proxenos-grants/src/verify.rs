@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The one shared verify path (ADR 0029 decision 3, spike gate G1).
+//!
+//! Every enforcement point — the SSH ALPN accept, the ssh-agent sign verdict,
+//! the endpoint's hosted-dispatch arm — calls [`verify`]. There are no
+//! per-class verifiers and no per-consumer forks, because three
+//! independently-written verifiers would be three chances to disagree about
+//! what a grant means, and the disagreement would surface as authorization.
+//!
+//! Everything here is **offline**: the pinned root already verified the set, the
+//! snapshot resolves seats, the ledger is seat-local. No network round trip sits
+//! on this path; the phone round trip exists only at mint time.
+
+use proxenos_mesh_cert::{AuthorizedSet, CurrentGrantRecord, VerifiedGrantSet};
+
+use crate::binding::{Binding, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, decode_binding};
+use crate::ledger::GrantLedger;
+use crate::{GrantClass, class_max_validity_secs};
+
+/// Who asked for a signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requester<'a> {
+    /// The enforcing seat itself.
+    SelfSeat,
+    /// A peer seat, by `device_uuid`, resolved from the mutually-authenticated
+    /// mesh connection — never from anything the requester asserts.
+    Peer(&'a str),
+}
+
+/// What kind of signature, and the context the enforcement point could prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignKind<'a> {
+    /// An SSH userauth signature.
+    Userauth {
+        /// The remote username from the to-be-signed blob.
+        user: &'a str,
+        /// The destination host-key fingerprint, **only if cryptographically
+        /// established**: either the `publickey-hostbound-v00@openssh.com`
+        /// to-be-signed blob's host key, or a `session-bind@openssh.com` whose
+        /// host-key signature over the session id verified. `None` when the
+        /// client proved no destination (pre-8.9 clients, and any server that
+        /// does not negotiate the hostbound method — which includes git hosting
+        /// front ends, so this is the common case, not the exotic one).
+        ///
+        /// An unverified assertion must never be passed here: the binding
+        /// treats this as proof.
+        dest_hostkey_fp: Option<&'a str>,
+    },
+    /// An SSHSIG (detached) signature. It opens no session, so it has no
+    /// destination on any client version; the namespace is the whole context.
+    Sshsig {
+        /// The SSHSIG namespace, e.g. `git`.
+        namespace: &'a str,
+    },
+}
+
+/// The operation an enforcement point is asking about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassOperation<'a> {
+    /// An inbound SSH stream on the `proxenos/ssh/1` ALPN.
+    SshAdmission {
+        /// The dialing seat's `device_uuid`, resolved from the authenticated
+        /// connection through the installed snapshot.
+        dialer: &'a str,
+        /// The service being reached on this seat.
+        target_service: &'a str,
+    },
+    /// One ssh-agent SIGN_REQUEST.
+    SshSigning {
+        /// The signing key's OpenSSH `SHA256:…` fingerprint.
+        key_fp: &'a str,
+        /// Who asked.
+        requester: Requester<'a>,
+        /// What was asked for.
+        kind: SignKind<'a>,
+    },
+    /// One dispatched hosted-inference request.
+    InferenceEgress {
+        /// The backend-kind discriminant of the selected pool's backend.
+        provider: &'a str,
+        /// The backend's endpoint host (aggregator kinds are distinguished only
+        /// by this).
+        endpoint_host: &'a str,
+        /// The resolved model identifier.
+        model: &'a str,
+        /// The resolved pool's derived capability class, or `None` when the
+        /// model is unclassified. Derived seat-locally from the selected pool
+        /// rather than threaded from the request, because the request may name
+        /// a concrete model that never passed through a class alias at all.
+        request_class: Option<&'a str>,
+    },
+}
+
+impl ClassOperation<'_> {
+    /// The class whose grants can cover this operation.
+    pub fn class(&self) -> GrantClass {
+        match self {
+            ClassOperation::SshAdmission { .. } => GrantClass::SshAdmission,
+            ClassOperation::SshSigning { .. } => GrantClass::SshSigning,
+            ClassOperation::InferenceEgress { .. } => GrantClass::InferenceEgress,
+        }
+    }
+}
+
+/// The inputs a seat brings to a verdict, all of them local.
+pub struct VerifyCtx<'a> {
+    /// The installed membership snapshot — resolves seat `device_uuid`s and
+    /// answers whether a peer is still a member.
+    pub snapshot: &'a AuthorizedSet,
+    /// The installed grant set. `None` means **deny everything**: a seat with
+    /// no installed set has no human authorization, and defaulting to permissive
+    /// would make "never received a grant set" indistinguishable from "was
+    /// granted everything".
+    pub set: Option<&'a VerifiedGrantSet>,
+    /// The seat user this verdict is for.
+    pub subject_user: &'a str,
+    /// This seat's own `device_uuid` — the seat scope a grant must name.
+    pub seat_device_uuid: &'a str,
+    /// Now, in unix seconds.
+    pub now_unix: u64,
+    /// How stale an installed set may be before every new operation denies.
+    /// Install-iff-greater blocks rollback but not *freeze*: a seat holding
+    /// seq 7 cannot otherwise distinguish "7 is newest" from "8 revoked me an
+    /// hour ago and my courier never delivered it".
+    pub max_set_staleness_secs: u64,
+}
+
+/// Why an operation was denied. **Append-only from birth** — these strings
+/// enter the `grant.denied` audit vocabulary, so a new failure mode adds a
+/// variant, never a rename.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenyReason {
+    /// No grant set is installed on this seat.
+    NoGrantSet,
+    /// The installed set is older than the seat's staleness ceiling.
+    GrantSetStale,
+    /// No installed grant covers the operation.
+    NoMatchingGrant,
+    /// A grant matched in every other respect but is outside its validity
+    /// window. Distinguished from [`Self::NoMatchingGrant`] because "your grant
+    /// expired" and "you never had one" call for different operator actions.
+    GrantExpired,
+    /// The dialing or requesting peer is not a current member.
+    PeerNotMember,
+    /// A covering grant's validity window exceeds its class ceiling.
+    ClassWindowExceeded,
+    /// A covering grant's counted budget is exhausted.
+    BudgetExhausted,
+    /// A covering grant is marked human-in-loop, and no live factor channel
+    /// exists to ask (ADR 0029 decision 6). Registered from birth; it becomes
+    /// reachable behavior, not a format event, when that channel ships.
+    PromptUnavailable,
+}
+
+impl DenyReason {
+    /// The append-only audit reason string.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NoGrantSet => "no_grant_set",
+            Self::GrantSetStale => "grant_set_stale",
+            Self::NoMatchingGrant => "no_matching_grant",
+            Self::GrantExpired => "grant_expired",
+            Self::PeerNotMember => "peer_not_member",
+            Self::ClassWindowExceeded => "class_window_exceeded",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::PromptUnavailable => "prompt_unavailable",
+        }
+    }
+}
+
+/// The outcome of a verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Authorized by the named grant. When that grant was counted, one use has
+    /// already been spent — the spend happens inside [`verify`] so that
+    /// exactly-once rides the ledger's atomic step rather than a
+    /// check-then-act the caller could interleave.
+    Allow {
+        /// The grant that authorized it — the audit and revocation reference.
+        grant_id: String,
+    },
+    /// Refused, with the reason nearest to authorization that was reached.
+    Deny(DenyReason),
+}
+
+/// Rank a denial by how close it came, so the reported reason is the most
+/// specific one any candidate reached. An operator debugging a refusal needs
+/// "your budget is spent", not "nothing matched".
+fn specificity(reason: DenyReason) -> u8 {
+    match reason {
+        DenyReason::NoMatchingGrant => 0,
+        DenyReason::PeerNotMember => 1,
+        DenyReason::GrantExpired => 2,
+        DenyReason::ClassWindowExceeded => 3,
+        DenyReason::PromptUnavailable => 4,
+        DenyReason::BudgetExhausted => 5,
+        DenyReason::NoGrantSet | DenyReason::GrantSetStale => 6,
+    }
+}
+
+/// Does `binding` cover `op`? Pure set membership — no clock, no ledger, no
+/// snapshot.
+fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+    match (binding, op) {
+        (
+            Binding::SshAdmission(b),
+            ClassOperation::SshAdmission {
+                dialer,
+                target_service,
+            },
+        ) => {
+            b.dialer_device_uuids.iter().any(|d| d == dialer)
+                && b.target_services.iter().any(|s| s == target_service)
+        }
+        (
+            Binding::SshSigning(b),
+            ClassOperation::SshSigning {
+                key_fp,
+                requester,
+                kind,
+            },
+        ) => {
+            let requester_ok = match requester {
+                Requester::SelfSeat => b.allow_self_requester,
+                Requester::Peer(uuid) => {
+                    // A peer naming this seat's own device_uuid is the self
+                    // case arriving over the wire; it must not borrow the peer
+                    // list's authority.
+                    if *uuid == ctx.seat_device_uuid {
+                        b.allow_self_requester
+                    } else {
+                        b.requester_device_uuids.iter().any(|r| r == uuid)
+                    }
+                }
+            };
+            if !requester_ok || !b.key_fingerprints.iter().any(|k| k == key_fp) {
+                return false;
+            }
+            match kind {
+                SignKind::Userauth {
+                    user,
+                    dest_hostkey_fp,
+                } => {
+                    if !b.kinds.iter().any(|k| k == SIGN_KIND_USERAUTH) {
+                        return false;
+                    }
+                    let user_ok = b.any_user || b.users.iter().any(|u| u == user);
+                    let dest_ok = match dest_hostkey_fp {
+                        Some(fp) => {
+                            b.any_destination || b.dest_hostkey_fingerprints.iter().any(|d| d == fp)
+                        }
+                        // No destination was proved. `any_destination` does NOT
+                        // cover this: "any host" and "a host I cannot identify"
+                        // are different authorizations, and conflating them
+                        // would silently admit every pre-8.9 client under a
+                        // grant that meant "anywhere, but I want to know where".
+                        None => b.allow_unbound_destination,
+                    };
+                    user_ok && dest_ok
+                }
+                SignKind::Sshsig { namespace } => {
+                    b.kinds.iter().any(|k| k == SIGN_KIND_SSHSIG)
+                        && b.sshsig_namespaces.iter().any(|n| n == namespace)
+                }
+            }
+        }
+        (
+            Binding::InferenceEgress(b),
+            ClassOperation::InferenceEgress {
+                provider,
+                endpoint_host,
+                model,
+                request_class,
+            },
+        ) => {
+            let scope_ok = b.provider_scopes.iter().any(|s| {
+                s.provider == *provider
+                    && (s.endpoint_host.is_empty() || s.endpoint_host == *endpoint_host)
+                    && (s.any_model || s.models.iter().any(|m| m == model))
+            });
+            let class_ok = if b.any_request_class {
+                true
+            } else {
+                // An unclassified model cannot satisfy a class-constrained
+                // grant: fail closed rather than treating "unknown" as "fine".
+                match request_class {
+                    Some(c) => b.request_classes.iter().any(|rc| rc == c),
+                    None => false,
+                }
+            };
+            scope_ok && class_ok
+        }
+        _ => false,
+    }
+}
+
+/// Is the peer this operation names still a current member?
+fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+    let peer = match op {
+        ClassOperation::SshAdmission { dialer, .. } => Some(*dialer),
+        ClassOperation::SshSigning {
+            requester: Requester::Peer(uuid),
+            ..
+        } if *uuid != ctx.seat_device_uuid => Some(*uuid),
+        _ => None,
+    };
+    match peer {
+        Some(uuid) => ctx.snapshot.endpoint_of(uuid).is_some(),
+        None => true,
+    }
+}
+
+/// The candidates that match this operation on identity and class, paired with
+/// their decoded bindings. Shared by [`verify`] and [`covered`] so the two can
+/// never disagree about which grants are even eligible.
+fn candidates<'s>(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'s>,
+) -> Result<Vec<(CurrentGrantRecord<'s>, Binding)>, DenyReason> {
+    let Some(set) = ctx.set else {
+        return Err(DenyReason::NoGrantSet);
+    };
+    let class = op.class();
+    let mut expired = false;
+    let mut out = Vec::new();
+    for record in set.records() {
+        if record.class() != class.discriminant()
+            || record.seat_device_uuid() != ctx.seat_device_uuid
+            || record.subject_user() != ctx.subject_user
+        {
+            continue;
+        }
+        // valid_at is the ONLY door to the binding, by construction in
+        // mesh-cert: an expired grant's authorizing field is unreachable, so
+        // "forgot to check expiry" is a compile error rather than a review
+        // catch.
+        let Some(current) = record.valid_at(ctx.now_unix) else {
+            expired = true;
+            continue;
+        };
+        let Ok(binding) = decode_binding(class, current.binding()) else {
+            continue;
+        };
+        out.push((current, binding));
+    }
+    if out.is_empty() && expired {
+        return Err(DenyReason::GrantExpired);
+    }
+    Ok(out)
+}
+
+/// Decide whether `op` is authorized, spending a counted budget if one applies.
+///
+/// Order, and why it is this order:
+/// 1. **Staleness first**, over the whole set — a seat that may be missing a
+///    revocation should not be reasoning about individual grants at all.
+/// 2. Class, seat scope, and subject — cheap identity filters.
+/// 3. The validity window, which is what unlocks the binding.
+/// 4. The class ceiling, then the human-in-loop mark, then whether the binding
+///    covers the operation.
+/// 5. **The ledger last**, because a spend is irreversible: nothing may consume
+///    a use until every other condition has already passed.
+///
+/// Candidates are consulted **uncounted first, then counted in `grant_id`
+/// order**. Without a fixed order, which budget burned would depend on
+/// iteration, and a standing uncounted grant could be shadowed by a counted
+/// sibling that silently spent a use to authorize what was already free.
+pub async fn verify(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+) -> Verdict {
+    if let Some(set) = ctx.set
+        && ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
+    {
+        return Verdict::Deny(DenyReason::GrantSetStale);
+    }
+    if !peer_is_member(op, ctx) {
+        return Verdict::Deny(DenyReason::PeerNotMember);
+    }
+    let mut matched = match candidates(op, ctx) {
+        Ok(c) => c,
+        Err(reason) => return Verdict::Deny(reason),
+    };
+    let mut worst = DenyReason::NoMatchingGrant;
+
+    matched.sort_by(|a, b| {
+        a.0.use_count()
+            .is_some()
+            .cmp(&b.0.use_count().is_some())
+            .then_with(|| a.0.grant_id().cmp(b.0.grant_id()))
+    });
+
+    for (record, binding) in &matched {
+        if !binding_covers(binding, op, ctx) {
+            continue;
+        }
+        let window = record
+            .expires_at_unix()
+            .saturating_sub(record.not_before_unix());
+        if window > class_max_validity_secs(op.class()) {
+            worst = worst.max_by(DenyReason::ClassWindowExceeded);
+            continue;
+        }
+        if record.human_in_loop() {
+            worst = worst.max_by(DenyReason::PromptUnavailable);
+            continue;
+        }
+        match record.use_count() {
+            None => {
+                return Verdict::Allow {
+                    grant_id: record.grant_id().to_owned(),
+                };
+            }
+            Some(limit) => match ledger
+                .try_spend(record.grant_id(), limit, ctx.now_unix)
+                .await
+            {
+                Ok(true) => {
+                    return Verdict::Allow {
+                        grant_id: record.grant_id().to_owned(),
+                    };
+                }
+                Ok(false) => worst = worst.max_by(DenyReason::BudgetExhausted),
+                // A ledger that cannot be read cannot be known to have uses
+                // left, so a storage fault denies.
+                Err(_) => worst = worst.max_by(DenyReason::BudgetExhausted),
+            },
+        }
+    }
+    Verdict::Deny(worst)
+}
+
+impl DenyReason {
+    fn max_by(self, other: DenyReason) -> DenyReason {
+        if specificity(other) > specificity(self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// Is `op` still authorized *right now*, ignoring budgets — the predicate the
+/// mesh sweep uses to decide whether a live connection may stay up.
+///
+/// **The ledger is deliberately skipped.** Budgets gate NEW operations; an
+/// exhausted count is not a withdrawal of authorization, and consulting it here
+/// would tear down the very stream a count-of-1 admission grant just admitted.
+/// Teardown triggers are revocation-by-omission and TTL expiry.
+///
+/// Membership is skipped for the same reason it is skipped elsewhere in the
+/// sweep: snapshot install already owns tearing down de-membered peers, so
+/// checking it here would duplicate a control rather than add one. This is
+/// therefore **not** a complete liveness predicate on its own — it is the
+/// grant-plane half of one.
+///
+/// Whether whole-set staleness participates is the caller's to decide via
+/// `ctx.max_set_staleness_secs`; see the sweep's own documentation.
+pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+    match candidates(op, ctx) {
+        Ok(matched) => matched.iter().any(|(record, binding)| {
+            !record.human_in_loop()
+                && record
+                    .expires_at_unix()
+                    .saturating_sub(record.not_before_unix())
+                    <= class_max_validity_secs(op.class())
+                && binding_covers(binding, op, ctx)
+        }),
+        Err(_) => false,
+    }
+}
+
+/// The ssh-agent sign-verdict front door. A thin alias so the enforcement point
+/// reads as what it is, while sharing one implementation with every other class.
+pub async fn sign_verdict(
+    key_fp: &str,
+    requester: Requester<'_>,
+    kind: SignKind<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+) -> Verdict {
+    verify(
+        &ClassOperation::SshSigning {
+            key_fp,
+            requester,
+            kind,
+        },
+        ctx,
+        ledger,
+    )
+    .await
+}

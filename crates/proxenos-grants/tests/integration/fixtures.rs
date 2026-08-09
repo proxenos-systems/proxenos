@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Shared fixtures: canonical bindings, a software-root grant set, and a
+//! matching membership snapshot.
+
+use proxenos_grants::binding::{
+    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding, SshSigningBinding,
+};
+use proxenos_grants::{Binding, GrantClass, InferenceEgressBinding, ProviderScope, encode_binding};
+use proxenos_mesh_cert::{
+    AuthorizedSet, CertPayload, GrantRecord, GrantRecordPayload, MeshRoot, VerifiedGrantSet,
+    VerifierPolicy, verify_grant_set,
+};
+
+pub const NOW: u64 = 1_800_000_000;
+pub const SEAT: &str = "odin-dev";
+pub const PEER: &str = "mac-dev";
+pub const OTHER: &str = "frigg-dev";
+pub const USER: &str = "user-a";
+
+/// A well-formed OpenSSH SHA-256 fingerprint (43 unpadded base64 chars).
+pub const KEY_FP: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+pub const HOST_FP: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+pub fn admission_binding(dialers: &[&str]) -> Binding {
+    Binding::SshAdmission(SshAdmissionBinding {
+        dialer_device_uuids: sorted(dialers),
+        target_services: vec!["ssh".into()],
+    })
+}
+
+/// A userauth-only signing binding pinned to one destination host key.
+pub fn signing_binding_userauth(users: &[&str], hosts: &[&str]) -> Binding {
+    Binding::SshSigning(SshSigningBinding {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: users.is_empty(),
+        users: sorted(users),
+        any_destination: false,
+        dest_hostkey_fingerprints: sorted(hosts),
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    })
+}
+
+pub fn signing_binding_sshsig(namespaces: &[&str]) -> Binding {
+    Binding::SshSigning(SshSigningBinding {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_SSHSIG.into()],
+        any_user: false,
+        users: vec![],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: sorted(namespaces),
+    })
+}
+
+pub fn egress_binding(provider: &str, models: &[&str], classes: &[&str]) -> Binding {
+    Binding::InferenceEgress(InferenceEgressBinding {
+        provider_scopes: vec![ProviderScope {
+            provider: provider.into(),
+            endpoint_host: String::new(),
+            any_model: models.is_empty(),
+            models: sorted(models),
+        }],
+        any_request_class: classes.is_empty(),
+        request_classes: sorted(classes),
+    })
+}
+
+pub fn sorted(v: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = v.iter().map(|s| (*s).to_owned()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A grant record payload with the fixture defaults; callers mutate one field.
+pub fn record_payload(id: &str, class: GrantClass, binding: &Binding) -> GrantRecordPayload {
+    GrantRecordPayload {
+        format_version: 0, // the mint stamps it
+        grant_id: id.into(),
+        subject_user: USER.into(),
+        seat_device_uuid: SEAT.into(),
+        class: class.discriminant(),
+        binding: encode_binding(binding),
+        not_before_unix: NOW - 60,
+        expires_at_unix: NOW + 3600,
+        use_count: None,
+        human_in_loop: false,
+    }
+}
+
+/// A software-root rig: mint the records, sign a set, verify it back.
+pub fn signed_set(root: &MeshRoot, payloads: Vec<GrantRecordPayload>) -> VerifiedGrantSet {
+    let records: Vec<GrantRecord> = payloads
+        .into_iter()
+        .map(|p| root.mint_grant_record(p).expect("mint"))
+        .collect();
+    let set = root
+        .sign_grant_set(1, NOW, None, records)
+        .expect("sign set");
+    verify_grant_set(&set, &root.root_public_sec1(), SEAT).expect("verify set")
+}
+
+/// A snapshot in which `members` are current — the seat resolution source.
+pub fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
+    let certs: Vec<_> = members
+        .iter()
+        .enumerate()
+        .map(|(i, dev)| {
+            let mut id = [0u8; 32];
+            id[0] = (i + 1) as u8;
+            root.mint(CertPayload {
+                format_version: 0,
+                endpoint_id: id.to_vec(),
+                device_uuid: (*dev).to_owned(),
+                role: String::new(),
+                allowed_routes: vec![],
+                chain_depth: 1,
+                not_after_unix: NOW + 86_400,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: NOW - 86_400,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+                user_id: String::new(),
+            })
+            .expect("mint cert")
+        })
+        .collect();
+    AuthorizedSet::from_snapshot(
+        &root.sign_snapshot(1, &certs, &[]),
+        &root.root_public_sec1(),
+        NOW,
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("snapshot")
+}
