@@ -339,32 +339,58 @@ class Framer {
   }
 }
 
-/** Forwards verbatim, queueing whatever the socket could not take yet. */
+/**
+ * Forwards verbatim: every byte, in order, exactly once.
+ *
+ * Both properties need the queue to be authoritative once it is non-empty. A
+ * partial `write` leaves a remainder pending until the socket's `drain` event,
+ * and the two hops read from independent sockets — so a fresh chunk can arrive
+ * while the destination is still backpressured. Writing that chunk directly
+ * would put it *ahead* of the queued remainder and reorder the stream; and
+ * closing the sink while the queue is non-empty would drop those bytes on
+ * teardown. Neither is likely over local unix sockets carrying request/response
+ * agent traffic, but an instrument whose whole value is byte-exact forwarding
+ * should not have the exception.
+ */
 class Forwarder {
   private queue: Uint8Array[] = [];
   private sink: import("bun").Socket | null = null;
+  private ending = false;
+
   attach(sock: import("bun").Socket): void {
     this.sink = sock;
-    const pending = this.queue;
-    this.queue = [];
-    for (const chunk of pending) this.write(chunk);
+    this.flush();
   }
+
   write(chunk: Uint8Array): void {
-    if (this.sink === null) {
+    // Queue behind anything already pending — never past it.
+    if (this.sink === null || this.queue.length > 0) {
       this.queue.push(chunk);
       return;
     }
     const wrote = this.sink.write(chunk);
     if (wrote < chunk.length) this.queue.push(chunk.subarray(wrote));
   }
-  drain(): void {
+
+  /** Resume after backpressure; also the deferred half-close. */
+  flush(): void {
     if (this.sink === null) return;
-    const pending = this.queue;
-    this.queue = [];
-    for (const chunk of pending) this.write(chunk);
+    while (this.queue.length > 0) {
+      const chunk = this.queue[0]!;
+      const wrote = this.sink.write(chunk);
+      if (wrote < chunk.length) {
+        this.queue[0] = chunk.subarray(wrote);
+        return; // still backpressured; the next drain resumes here
+      }
+      this.queue.shift();
+    }
+    if (this.ending) this.sink.end();
   }
+
+  /** Half-close only once the queue has drained, so teardown drops nothing. */
   end(): void {
-    this.sink?.end();
+    this.ending = true;
+    this.flush();
   }
 }
 
@@ -401,7 +427,7 @@ const handlers = {
             side.toClient.write(chunk);
           },
           drain() {
-            side.toClient.drain();
+            side.toClient.flush();
           },
           close() {
             side.toClient.end();
@@ -423,7 +449,7 @@ const handlers = {
     side.toUpstream.write(chunk);
   },
   drain(client: ClientSocket) {
-    client.data.toUpstream.drain();
+    client.data.toUpstream.flush();
   },
   close(client: ClientSocket) {
     const st = client.data.state;
