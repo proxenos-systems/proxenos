@@ -2,7 +2,7 @@
 
 Skeleton for the plan that precedes any new milestone or non-trivial change
 (CLAUDE.md "Workflow conventions": propose a plan first, wait for explicit
-greenlight). Copy the four sections below and keep their order. The three
+greenlight). Copy the four sections below and keep their order. The four
 sub-blocks marked **required** are hard requirements, not prompts — a plan
 that skips one that applies is incomplete and goes back for revision.
 

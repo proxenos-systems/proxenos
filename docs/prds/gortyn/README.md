@@ -94,6 +94,29 @@ upstream agent); mesh agent forwarding and phone-resident SE keys follow.
   audit denials), or phase-3 increment 3 (phone-resident keys) scheduling.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
+- **Ceremony transport** — the rail is file-based today and AirDrop is only the
+  convenient Mac delivery, so emailing an attachment already works from a Linux
+  or Windows seat; this phase would be about *ergonomics*, not capability. The
+  design constraint that decides it: integrity is already handled (the phone
+  verifies and the operator approves a diff, so the transport is untrusted by
+  construction), but **confidentiality is not** — a ceremony request carries
+  fleet topology and proposed authorization changes. So no third party may hold
+  the payload, the same reasoning that made coordinator carriage default-off in
+  the [threat-model review](threat-model-review.md)'s G7. That rules out a
+  server-hosted blob behind a short URL — the typeable-length option — and
+  leaves two: a **URL that carries the payload itself** (custom scheme, or a
+  universal link whose fragment never leaves the client), which needs no hosting
+  and no new egress origin; and **animated multi-frame QR**, the air-gapped
+  standard from the hardware-wallet world (BC-UR, as used by Foundation Passport
+  and Keystone) for payloads past a single code's capacity. Entry gate: the file
+  rail measurably annoying the operator on a non-Mac seat.
+- **Live factor channel + browser P2P transport** — recorded together
+  deliberately. An iroh-over-WASM browser transfer and the mint-on-demand
+  prompt-class round trip both require revising the **bounded-egress invariant**
+  (Proxenos Root reaches exactly two origins, asserted by
+  `ios/tools/assert-bounded-egress.sh`), so whichever lands first pays that
+  cost — and the live channel is by far the larger prize. Scope them as one
+  decision rather than two phases.
 
 ## Capstone evidence
 
