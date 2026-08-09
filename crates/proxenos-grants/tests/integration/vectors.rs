@@ -32,9 +32,20 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
             signing_binding_userauth(&["git"], &[HOST_FP]),
         ),
         (
+            // Deliberately MULTI-SCOPE with one endpoint-pinned aggregator: this
+            // is the shape that pins the canonical scope ordering AND the
+            // affirmative any_endpoint_host bit. A single any-endpoint scope —
+            // what this vector used to be — pinned neither.
             "binding-inference-egress.bin",
             GrantClass::InferenceEgress,
-            egress_binding("anthropic", &["claude-x"], &["large"]),
+            Binding::InferenceEgress(proxenos_grants::InferenceEgressBinding {
+                provider_scopes: vec![
+                    provider_scope("anthropic", None, &["claude-x"]),
+                    provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
+                ],
+                any_request_class: false,
+                request_classes: vec!["large".into()],
+            }),
         ),
     ]
 }
@@ -48,7 +59,7 @@ fn golden_vectors_pin_the_binding_encoding() {
 
         // 1. The encoder still produces exactly these bytes.
         assert_eq!(
-            encode_binding(&binding),
+            encode_binding(&binding).expect("vector binding must be legal"),
             committed,
             "{name}: the encoding changed — this breaks every signed grant"
         );
@@ -64,7 +75,7 @@ fn golden_vectors_pin_the_binding_encoding() {
 
         // 3. They are canonical, which is what the verifier requires of any
         //    binding it will honour.
-        assert_eq!(encode_binding(&decoded), committed);
+        assert_eq!(encode_binding(&decoded).expect("round trip"), committed);
     }
 }
 
@@ -74,6 +85,6 @@ fn regenerate_binding_vectors() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
     for (name, _, binding) in vector_bindings() {
-        std::fs::write(dir.join(name), encode_binding(&binding)).unwrap();
+        std::fs::write(dir.join(name), encode_binding(&binding).expect("legal")).unwrap();
     }
 }

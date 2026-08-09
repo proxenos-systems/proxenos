@@ -419,7 +419,8 @@ fn mint_compare_refuses_every_widening_axis() {
     mint_compare(&narrower, &parent).expect("a narrowing must pass");
 
     let mut wider_binding = parent.clone();
-    wider_binding.binding = proxenos_grants::encode_binding(&admission_binding(&[PEER, OTHER]));
+    wider_binding.binding =
+        proxenos_grants::encode_binding(&admission_binding(&[PEER, OTHER])).expect("legal");
     assert_eq!(
         mint_compare(&wider_binding, &parent),
         Err(MintCompareError::BindingWiden)
@@ -468,5 +469,114 @@ fn mint_compare_refuses_every_widening_axis() {
         mint_compare(&parent, &marked_parent),
         Err(MintCompareError::PromptWiden),
         "dropping a review requirement is a widening"
+    );
+}
+
+#[tokio::test]
+async fn an_endpoint_pinned_scope_denies_a_different_endpoint() {
+    // The coverage half of the endpoint dimension. The review found that
+    // deleting BOTH this clause and its order-side twin left the whole suite
+    // green, which meant a grant scoped to one aggregator authorized every
+    // aggregator the seat could reach.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::InferenceEgress,
+            &egress_binding_scoped("openai_compatible", Some("api.groq.com"), &["gpt-oss"], &[]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+
+    let op = |host| ClassOperation::InferenceEgress {
+        provider: "openai_compatible",
+        endpoint_host: host,
+        model: "gpt-oss",
+        request_class: Some("large"),
+    };
+    assert!(matches!(
+        verify(&op("api.groq.com"), &c, &ledger).await,
+        Verdict::Allow { .. }
+    ));
+    assert_eq!(
+        verify(&op("api.together.xyz"), &c, &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "a scope pinned to one aggregator must not authorize another"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_requester_must_be_a_current_member() {
+    // The review found NOTHING anywhere constructed Requester::Peer, leaving
+    // both the peer-membership gate and the self-borrow guard unobserved:
+    // deleting the SshSigning arm of peer_is_member survived the whole suite.
+    let root = MeshRoot::generate();
+    let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
+    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+        b.allow_self_requester = false;
+        b.requester_device_uuids = vec![PEER.into()];
+    }
+    let set = signed_set(
+        &root,
+        vec![record_payload("g-1", GrantClass::SshSigning, &binding)],
+    );
+    let ledger = MemoryLedger::new();
+    let op = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::Peer(PEER),
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(HOST_FP),
+        },
+    };
+
+    // Member: allowed.
+    let member = snapshot_with(&root, &[SEAT, PEER]);
+    assert!(matches!(
+        verify(&op, &ctx(&member, Some(&set), NOW), &ledger).await,
+        Verdict::Allow { .. }
+    ));
+
+    // Revoked from membership — the grant still names it, but the snapshot no
+    // longer does, and membership is the outer gate.
+    let revoked = snapshot_with(&root, &[SEAT]);
+    assert_eq!(
+        verify(&op, &ctx(&revoked, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::PeerNotMember)
+    );
+}
+
+#[tokio::test]
+async fn a_peer_naming_this_seat_does_not_borrow_the_peer_lists_authority() {
+    // The self-borrow guard: a peer arriving over the wire and naming the
+    // enforcing seat's own device_uuid must be judged by allow_self_requester,
+    // never by membership in requester_device_uuids.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
+    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+        b.allow_self_requester = false;
+        b.requester_device_uuids = sorted(&[SEAT, PEER]);
+    }
+    let set = signed_set(
+        &root,
+        vec![record_payload("g-1", GrantClass::SshSigning, &binding)],
+    );
+    let ledger = MemoryLedger::new();
+    let op = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::Peer(SEAT),
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(HOST_FP),
+        },
+    };
+    assert_eq!(
+        verify(&op, &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "self-scope is allow_self_requester's to grant, not the peer list's"
     );
 }

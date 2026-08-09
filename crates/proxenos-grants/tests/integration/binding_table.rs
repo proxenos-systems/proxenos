@@ -7,7 +7,7 @@
 use prost::Message;
 use proxenos_grants::binding::{SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding};
 use proxenos_grants::{
-    GrantClass, GrantsError, InferenceEgressBinding, ProviderScope, SshSigningBinding,
+    Binding, GrantClass, GrantsError, InferenceEgressBinding, ProviderScope, SshSigningBinding,
     decode_binding, encode_binding,
 };
 
@@ -21,11 +21,11 @@ fn every_launch_class_round_trips_canonically() {
         signing_binding_sshsig(&["git"]),
         egress_binding("anthropic", &["claude-x"], &["large"]),
     ] {
-        let bytes = encode_binding(&binding);
+        let bytes = encode_binding(&binding).expect("legal binding");
         let decoded = decode_binding(binding.class(), &bytes).expect("decode");
         assert_eq!(decoded, binding);
         // Encoding is a function of the value, not of how it was built.
-        assert_eq!(encode_binding(&decoded), bytes);
+        assert_eq!(encode_binding(&decoded).expect("round trip"), bytes);
     }
 }
 
@@ -36,7 +36,7 @@ fn an_appended_unknown_tag_is_refused() {
     // device never renders and the operator never sees — riding inside a human
     // signature, inert today and live the moment any appended-tag evolution
     // ships.
-    let mut bytes = encode_binding(&admission_binding(&[PEER]));
+    let mut bytes = encode_binding(&admission_binding(&[PEER])).expect("legal");
     // Field 99, wire type 2 (length-delimited), 3 bytes of payload.
     bytes.extend_from_slice(&[(99 << 3) | 2, 3, b'x', b'y', b'z']);
 
@@ -250,6 +250,7 @@ fn closed_vocabularies_refuse_unknown_values() {
     let bad_class = InferenceEgressBinding {
         provider_scopes: vec![ProviderScope {
             provider: "anthropic".into(),
+            any_endpoint_host: true,
             endpoint_host: String::new(),
             any_model: true,
             models: vec![],
@@ -270,6 +271,7 @@ fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
     let novel = InferenceEgressBinding {
         provider_scopes: vec![ProviderScope {
             provider: "some-future-backend".into(),
+            any_endpoint_host: true,
             endpoint_host: String::new(),
             any_model: true,
             models: vec![],
@@ -283,12 +285,14 @@ fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
         provider_scopes: vec![
             ProviderScope {
                 provider: "zeta".into(),
+                any_endpoint_host: true,
                 endpoint_host: String::new(),
                 any_model: true,
                 models: vec![],
             },
             ProviderScope {
                 provider: "alpha".into(),
+                any_endpoint_host: true,
                 endpoint_host: String::new(),
                 any_model: true,
                 models: vec![],
@@ -329,6 +333,136 @@ fn oversize_sets_and_strings_are_refused() {
 fn a_binding_never_decodes_under_the_wrong_class() {
     // Cross-class confusion is already impossible at the signature layer (the
     // class picks the domain label); this is the codec-layer echo of it.
-    let bytes = encode_binding(&admission_binding(&[PEER]));
+    let bytes = encode_binding(&admission_binding(&[PEER])).expect("legal");
     assert!(decode_binding(GrantClass::InferenceEgress, &bytes).is_err());
+}
+
+#[test]
+fn the_endpoint_host_bit_and_the_host_are_mutually_exclusive() {
+    // Same rule the set-valued dimensions get, applied to the one scalar
+    // wildcard in the family.
+    let both = InferenceEgressBinding {
+        provider_scopes: vec![ProviderScope {
+            provider: "openai_compatible".into(),
+            any_endpoint_host: true,
+            endpoint_host: "api.groq.com".into(),
+            any_model: true,
+            models: vec![],
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &both.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding
+    );
+
+    let neither = InferenceEgressBinding {
+        provider_scopes: vec![ProviderScope {
+            provider: "openai_compatible".into(),
+            any_endpoint_host: false,
+            endpoint_host: String::new(),
+            any_model: true,
+            models: vec![],
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &neither.encode_to_vec()).unwrap_err(),
+        GrantsError::EmptyRequiredDimension,
+        "an absent host must not silently mean ANY host"
+    );
+}
+
+#[test]
+fn a_multi_scope_binding_round_trips_and_pins_its_canonical_order() {
+    // The review found the scope comparator unpinned at the moment it freezes:
+    // no test accepted a multi-scope binding at all, so mutating the sort key
+    // — or refusing every multi-scope binding outright — was invisible.
+    let sorted_scopes = InferenceEgressBinding {
+        provider_scopes: vec![
+            provider_scope("anthropic", None, &["claude-x"]),
+            provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
+            provider_scope("openai_compatible", Some("api.together.xyz"), &["llama"]),
+        ],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    let bytes = sorted_scopes.encode_to_vec();
+    let decoded =
+        decode_binding(GrantClass::InferenceEgress, &bytes).expect("multi-scope is legal");
+    assert_eq!(encode_binding(&decoded).expect("round trip"), bytes);
+
+    // Same provider, hosts out of order.
+    let swapped = InferenceEgressBinding {
+        provider_scopes: vec![
+            provider_scope("openai_compatible", Some("api.together.xyz"), &["llama"]),
+            provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
+        ],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &swapped.encode_to_vec()).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+
+    // A duplicated scope is ambiguous about which model set governs.
+    let dup = InferenceEgressBinding {
+        provider_scopes: vec![
+            provider_scope("anthropic", None, &["a"]),
+            provider_scope("anthropic", None, &["b"]),
+        ],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &dup.encode_to_vec()).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+}
+
+#[test]
+fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
+    // This footgun was not hypothetical: it produced a FALSE-PASSING test
+    // during this very change. A binding was built with `vec![SEAT, PEER]` —
+    // unsorted, since "odin-dev" > "mac-dev" — signed happily (the mint checks
+    // only the 4096-byte ceiling), and was then dropped at verify as
+    // non-canonical. The test it backed asserted a denial and got one, for
+    // entirely the wrong reason, and a splice of the guard it named stayed
+    // green.
+    let unsorted = SshAdmissionBinding {
+        dialer_device_uuids: vec!["zzz-seat".into(), "aaa-seat".into(), "aaa-seat".into()],
+        target_services: vec!["ssh".into()],
+    };
+    // Encoding the struct DIRECTLY produces bytes the verifier refuses…
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &unsorted.encode_to_vec()).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+    // …while encode_binding canonicalizes, so its output always round-trips.
+    let bytes = encode_binding(&Binding::SshAdmission(unsorted)).expect("legal once canonical");
+    let decoded = decode_binding(GrantClass::SshAdmission, &bytes).expect("must decode");
+    match &decoded {
+        Binding::SshAdmission(b) => {
+            assert_eq!(
+                b.dialer_device_uuids,
+                vec!["aaa-seat", "zzz-seat"],
+                "sorted + deduped"
+            );
+        }
+        _ => unreachable!(),
+    }
+
+    // An ILLEGAL binding must return an error rather than unusable bytes: the
+    // signer should learn at compose time, not the fleet at enforcement time.
+    let illegal = Binding::SshAdmission(SshAdmissionBinding {
+        dialer_device_uuids: vec![],
+        target_services: vec!["ssh".into()],
+    });
+    assert_eq!(
+        encode_binding(&illegal).unwrap_err(),
+        GrantsError::EmptyRequiredDimension
+    );
 }

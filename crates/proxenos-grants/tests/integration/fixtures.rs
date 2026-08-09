@@ -61,17 +61,34 @@ pub fn signing_binding_sshsig(namespaces: &[&str]) -> Binding {
     })
 }
 
+/// An egress binding whose single scope covers ANY endpoint of `provider`.
 pub fn egress_binding(provider: &str, models: &[&str], classes: &[&str]) -> Binding {
+    egress_binding_scoped(provider, None, models, classes)
+}
+
+/// An egress binding pinned to one endpoint host (`Some`) or covering any
+/// (`None`) — the distinction the affirmative `any_endpoint_host` bit encodes.
+pub fn egress_binding_scoped(
+    provider: &str,
+    host: Option<&str>,
+    models: &[&str],
+    classes: &[&str],
+) -> Binding {
     Binding::InferenceEgress(InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
-            provider: provider.into(),
-            endpoint_host: String::new(),
-            any_model: models.is_empty(),
-            models: sorted(models),
-        }],
+        provider_scopes: vec![provider_scope(provider, host, models)],
         any_request_class: classes.is_empty(),
         request_classes: sorted(classes),
     })
+}
+
+pub fn provider_scope(provider: &str, host: Option<&str>, models: &[&str]) -> ProviderScope {
+    ProviderScope {
+        provider: provider.into(),
+        any_endpoint_host: host.is_none(),
+        endpoint_host: host.unwrap_or("").to_owned(),
+        any_model: models.is_empty(),
+        models: sorted(models),
+    }
 }
 
 pub fn sorted(v: &[&str]) -> Vec<String> {
@@ -89,7 +106,7 @@ pub fn record_payload(id: &str, class: GrantClass, binding: &Binding) -> GrantRe
         subject_user: USER.into(),
         seat_device_uuid: SEAT.into(),
         class: class.discriminant(),
-        binding: encode_binding(binding),
+        binding: encode_binding(binding).expect("fixture binding must be legal"),
         not_before_unix: NOW - 60,
         expires_at_unix: NOW + 3600,
         use_count: None,

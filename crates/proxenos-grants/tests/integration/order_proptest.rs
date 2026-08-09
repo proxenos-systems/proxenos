@@ -266,10 +266,65 @@ fn unbound_destination_is_not_implied_by_any_destination() {
 
 #[test]
 fn an_endpoint_scoped_provider_is_under_an_endpoint_agnostic_one() {
-    // Empty parent endpoint_host means "any endpoint of this kind", so naming
-    // one is a narrowing; the reverse widens.
-    let narrow = egress_binding("openai_compatible", &["m"], &["mid"]);
-    let broad = egress_binding("openai_compatible", &[], &[]);
+    // This test previously never SET an endpoint host on either side, so it
+    // could not observe the property it names: deleting the endpoint clause
+    // from both the order and the coverage predicate left it green. It now
+    // pins a concrete host on the child, which is the only shape that crosses
+    // the boundary.
+    let narrow = egress_binding_scoped("openai_compatible", Some("api.groq.com"), &["m"], &["mid"]);
+    let broad = egress_binding_scoped("openai_compatible", None, &[], &[]);
     assert!(narrow.is_at_most_as_permissive_as(&broad));
     assert!(!broad.is_at_most_as_permissive_as(&narrow));
+
+    // A DIFFERENT host is not a narrowing — it is a sideways move, and the
+    // order must refuse it in both directions.
+    let other = egress_binding_scoped(
+        "openai_compatible",
+        Some("api.together.xyz"),
+        &["m"],
+        &["mid"],
+    );
+    assert!(!narrow.is_at_most_as_permissive_as(&other));
+    assert!(!other.is_at_most_as_permissive_as(&narrow));
+}
+
+#[test]
+fn clearing_an_endpoint_host_is_inexpressible_not_a_silent_widening() {
+    // The defect a multi-model review caught, pinned where it actually lives.
+    //
+    // Under the old encoding an empty endpoint_host MEANT "any endpoint", so an
+    // untrusted composer could widen a grant from one aggregator to every
+    // aggregator by DELETING a field — which renders on an approval diff as a
+    // removal, i.e. as narrowing, while the signature covers the widened form.
+    //
+    // The property is enforced by VALIDATION, not by the partial order: the
+    // cleared form no longer decodes at all. An earlier version of this test
+    // asserted against the order instead and was inert — reverting the order to
+    // the emptiness rule left it green, because with the bit present an empty
+    // host still correlates with any_endpoint_host.
+    let pinned = egress_binding_scoped("openai_compatible", Some("api.groq.com"), &[], &[]);
+    let anyhost = egress_binding_scoped("openai_compatible", None, &[], &[]);
+    assert!(
+        pinned.is_at_most_as_permissive_as(&anyhost),
+        "pinning narrows"
+    );
+    assert!(
+        !anyhost.is_at_most_as_permissive_as(&pinned),
+        "widening to any endpoint must never pass the mint gate"
+    );
+
+    // The composer's deletion attack, byte-for-byte: take the pinned scope and
+    // clear only the host, exactly as clearing a field on the wire would.
+    let mut cleared = match pinned.clone() {
+        Binding::InferenceEgress(b) => b,
+        _ => unreachable!(),
+    };
+    cleared.provider_scopes[0].endpoint_host = String::new();
+    let bytes = prost::Message::encode_to_vec(&cleared);
+    assert_eq!(
+        proxenos_grants::decode_binding(proxenos_grants::GrantClass::InferenceEgress, &bytes)
+            .unwrap_err(),
+        proxenos_grants::GrantsError::EmptyRequiredDimension,
+        "a cleared host must REFUSE, never decode as \"any endpoint\""
+    );
 }

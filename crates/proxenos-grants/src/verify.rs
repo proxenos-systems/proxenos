@@ -277,7 +277,7 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, ctx: &VerifyCtx<'_
         ) => {
             let scope_ok = b.provider_scopes.iter().any(|s| {
                 s.provider == *provider
-                    && (s.endpoint_host.is_empty() || s.endpoint_host == *endpoint_host)
+                    && (s.any_endpoint_host || s.endpoint_host == *endpoint_host)
                     && (s.any_model || s.models.iter().any(|m| m == model))
             });
             let class_ok = if b.any_request_class {

@@ -1,3 +1,5 @@
 
-
-	anthropic"claude-xlarge
+
+	anthropic*claude-x
+*
+openai_compatibleapi.groq.com*gpt-osslarge

@@ -161,18 +161,31 @@ pub struct ProviderScope {
     /// matches nothing.
     #[prost(string, tag = "1")]
     pub provider: String,
-    /// For aggregator kinds (`openai_compatible` covers Cerebras, Groq,
-    /// Together, OpenRouter, … distinguished only by endpoint URL), the
-    /// endpoint host this scope is limited to. Empty = any endpoint of that
-    /// kind. Present in v1 because adding a *constraint* later would be dropped
-    /// by v1 verifiers and fail open.
-    #[prost(string, tag = "2")]
+    /// Any endpoint of this provider kind.
+    ///
+    /// An affirmative bit, like every other wildcard in this family, and for
+    /// the reason the module docs give: an emptiness-wildcard widens by
+    /// DELETION. A scope pinned to `api.groq.com` whose host field is merely
+    /// cleared renders on an approval diff as a field being emptied — which
+    /// reads as narrowing — while the signed authorization becomes "every
+    /// openai-compatible endpoint", including one the attacker runs. As a bit,
+    /// the same widening is a visible `false → true` flip.
+    #[prost(bool, tag = "2")]
+    pub any_endpoint_host: bool,
+    /// The single endpoint host this scope is limited to.
+    ///
+    /// Aggregator kinds need this: `openai_compatible` covers Cerebras, Groq,
+    /// Together and OpenRouter, distinguished ONLY by endpoint URL, so without
+    /// it one string authorizes every such account the seat holds. Two hosts of
+    /// the same provider are two scopes, each with its own model set — which is
+    /// also what keeps the approval screen one row per thing authorized.
+    #[prost(string, tag = "3")]
     pub endpoint_host: String,
     /// Any model from this provider.
-    #[prost(bool, tag = "3")]
+    #[prost(bool, tag = "4")]
     pub any_model: bool,
     /// The model identifiers covered for this provider.
-    #[prost(string, repeated, tag = "4")]
+    #[prost(string, repeated, tag = "5")]
     pub models: Vec<String>,
 }
 
@@ -350,20 +363,36 @@ impl InferenceEgressBinding {
             return Err(GrantsError::SetTooLarge);
         }
         for (i, scope) in self.provider_scopes.iter().enumerate() {
-            if scope.provider.is_empty()
-                || scope.provider.len() > BINDING_MAX_STRING_BYTES
-                || scope.endpoint_host.len() > BINDING_MAX_STRING_BYTES
-            {
+            if scope.provider.is_empty() || scope.provider.len() > BINDING_MAX_STRING_BYTES {
                 return Err(GrantsError::MalformedBinding);
+            }
+            // The scalar twin of check_wildcard: the bit and the host are
+            // mutually exclusive and jointly exhaustive, so "any endpoint" is
+            // never expressible as an absent field.
+            match (scope.any_endpoint_host, scope.endpoint_host.is_empty()) {
+                (true, true) => {}
+                (false, false) => {
+                    if scope.endpoint_host.len() > BINDING_MAX_STRING_BYTES {
+                        return Err(GrantsError::MalformedBinding);
+                    }
+                }
+                (true, false) => return Err(GrantsError::MalformedBinding),
+                (false, true) => return Err(GrantsError::EmptyRequiredDimension),
             }
             // Canonical ordering across scopes, and one scope per (provider,
             // endpoint_host) so a model set is never split across two entries
             // the approval screen would show as unrelated rows.
             if i > 0 {
                 let prev = &self.provider_scopes[i - 1];
-                if (prev.provider.as_str(), prev.endpoint_host.as_str())
-                    >= (scope.provider.as_str(), scope.endpoint_host.as_str())
-                {
+                if (
+                    prev.provider.as_str(),
+                    prev.any_endpoint_host,
+                    prev.endpoint_host.as_str(),
+                ) >= (
+                    scope.provider.as_str(),
+                    scope.any_endpoint_host,
+                    scope.endpoint_host.as_str(),
+                ) {
                     return Err(GrantsError::NonCanonicalBinding);
                 }
             }
@@ -416,12 +445,35 @@ pub fn decode_binding(class: GrantClass, bytes: &[u8]) -> Result<Binding, Grants
 
 /// Encode a binding to its canonical bytes — the form a signing device produces
 /// from the fields it rendered, and the only form [`decode_binding`] accepts.
-pub fn encode_binding(binding: &Binding) -> Vec<u8> {
-    match binding {
+///
+/// **Canonicalizes and validates before encoding**, and returns an error rather
+/// than bytes when the binding is not a legal one. Emitting bytes that
+/// [`decode_binding`] would refuse is a genuinely dangerous shape: a composer
+/// building a set in the operator's UI order gets bytes that the mint signs
+/// happily (mint checks only the length ceiling), that a grant set carries, and
+/// that then fail to decode at every enforcement point — surfacing much later as
+/// `no_matching_grant`, a reason that points at the operator's policy rather
+/// than at the encoder. The round trip is a contract, so this end enforces it.
+pub fn encode_binding(binding: &Binding) -> Result<Vec<u8>, GrantsError> {
+    let canonical = binding.canonicalized();
+    canonical.validate()?;
+    let bytes = match &canonical {
         Binding::SshAdmission(b) => b.encode_to_vec(),
         Binding::SshSigning(b) => b.encode_to_vec(),
         Binding::InferenceEgress(b) => b.encode_to_vec(),
-    }
+    };
+    debug_assert!(
+        decode_binding(canonical.class(), &bytes).is_ok(),
+        "encode_binding must never emit bytes decode_binding refuses"
+    );
+    Ok(bytes)
+}
+
+fn sorted_dedup(v: &[String]) -> Vec<String> {
+    let mut out = v.to_vec();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// `child ⊆ parent` for a wildcard-flagged dimension.
@@ -443,6 +495,58 @@ fn set_leq(child: &[String], parent: &[String]) -> bool {
 }
 
 impl Binding {
+    /// The same value with every set sorted and deduplicated — the canonical
+    /// form. Callers assemble sets in whatever order suits them (a UI list, a
+    /// config file); the canonical form is what gets signed.
+    pub fn canonicalized(&self) -> Binding {
+        match self {
+            Binding::SshAdmission(b) => Binding::SshAdmission(SshAdmissionBinding {
+                dialer_device_uuids: sorted_dedup(&b.dialer_device_uuids),
+                target_services: sorted_dedup(&b.target_services),
+            }),
+            Binding::SshSigning(b) => Binding::SshSigning(SshSigningBinding {
+                requester_device_uuids: sorted_dedup(&b.requester_device_uuids),
+                key_fingerprints: sorted_dedup(&b.key_fingerprints),
+                kinds: sorted_dedup(&b.kinds),
+                users: sorted_dedup(&b.users),
+                dest_hostkey_fingerprints: sorted_dedup(&b.dest_hostkey_fingerprints),
+                sshsig_namespaces: sorted_dedup(&b.sshsig_namespaces),
+                ..b.clone()
+            }),
+            Binding::InferenceEgress(b) => {
+                let mut scopes: Vec<ProviderScope> = b
+                    .provider_scopes
+                    .iter()
+                    .map(|s| ProviderScope {
+                        models: sorted_dedup(&s.models),
+                        ..s.clone()
+                    })
+                    .collect();
+                scopes.sort_by(|x, y| {
+                    (&x.provider, x.any_endpoint_host, &x.endpoint_host).cmp(&(
+                        &y.provider,
+                        y.any_endpoint_host,
+                        &y.endpoint_host,
+                    ))
+                });
+                Binding::InferenceEgress(InferenceEgressBinding {
+                    provider_scopes: scopes,
+                    request_classes: sorted_dedup(&b.request_classes),
+                    ..b.clone()
+                })
+            }
+        }
+    }
+
+    /// The same shape rules [`decode_binding`] enforces, callable before signing.
+    pub fn validate(&self) -> Result<(), GrantsError> {
+        match self {
+            Binding::SshAdmission(b) => b.validate(),
+            Binding::SshSigning(b) => b.validate(),
+            Binding::InferenceEgress(b) => b.validate(),
+        }
+    }
+
     /// The class this binding belongs to.
     pub fn class(&self) -> GrantClass {
         match self {
@@ -510,11 +614,11 @@ impl Binding {
                 let scopes_leq = c.provider_scopes.iter().all(|cs| {
                     p.provider_scopes.iter().any(|ps| {
                         ps.provider == cs.provider
-                            // An empty parent endpoint_host means "any endpoint
-                            // of this kind" and so covers a child that named
-                            // one; the reverse is a widening.
-                            && (ps.endpoint_host.is_empty()
-                                || ps.endpoint_host == cs.endpoint_host)
+                            // A parent scoped to "any endpoint of this kind"
+                            // covers a child that named one; the reverse widens.
+                            && (ps.any_endpoint_host
+                                || (!cs.any_endpoint_host
+                                    && ps.endpoint_host == cs.endpoint_host))
                             && dim_leq(cs.any_model, &cs.models, ps.any_model, &ps.models)
                     })
                 });
