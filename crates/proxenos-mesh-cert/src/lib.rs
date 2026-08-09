@@ -117,11 +117,11 @@ pub use grant::{
     GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING, GRANT_FORMAT_VERSION,
     GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_MAX_BINDING_BYTES, GRANT_MAX_ID_BYTES,
     GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL, GRANT_SET_DOMAIN_LABEL,
-    GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SSH_ADMISSION_DOMAIN_LABEL,
-    GRANT_SSH_SIGNING_DOMAIN_LABEL, GrantError, GrantRecord, GrantRecordPayload, GrantSet,
-    GrantSetPayload, VerifiedGrantRecord, VerifiedGrantSet, assemble_grant_record,
-    assemble_grant_set, grant_class_label, grant_record_signing_bytes, grant_set_signing_bytes,
-    verify_grant_record, verify_grant_set,
+    GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, GrantError, GrantRecord,
+    GrantRecordPayload, GrantSet, GrantSetPayload, VerifiedGrantRecord, VerifiedGrantSet,
+    assemble_grant_record, assemble_grant_set, grant_class_label, grant_record_signing_bytes,
+    grant_set_signing_bytes, verify_grant_record, verify_grant_set,
 };
 pub use subscribe_bind::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
@@ -155,6 +155,34 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 // NOTE: domain labels are per-type, per-version, NUL-terminated, and
 // APPEND-ONLY-VERSIONED (the ENVELOPE_DOMAIN_LABEL precedent): a v3 appends
 // NEW constants beside these — an existing label value is never edited.
+
+/// Every domain label this crate signs under, across every family — the
+/// registry the cross-family distinctness guard iterates.
+///
+/// It exists because that guard used to be a hand-maintained array *beside* the
+/// labels, which meant a new signed family could be added without appearing in
+/// it — and one was: the whole grant family sat outside the guard, checked only
+/// against itself. Exporting the registry from the crate that owns the labels
+/// makes membership the default rather than a step someone has to remember, so
+/// a family that forgets to enlist here is a family whose separation from every
+/// other family was never checked.
+///
+/// **Append a label here in the same commit that introduces it.** The guard
+/// pins this slice's length, so a new constant that skips this list fails the
+/// freeze table rather than passing quietly.
+pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
+    CERT_DOMAIN_LABEL,
+    SNAPSHOT_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL,
+    ENVELOPE_DOMAIN_LABEL,
+    VOUCHER_DOMAIN_LABEL,
+    SUBSCRIBE_BIND_DOMAIN_LABEL,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL,
+    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
+    GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+    GRANT_SET_DOMAIN_LABEL,
+];
 
 /// The domain-separation label for [`CertPayload`] signatures (byzantion/5.1,
 /// ADR 0019): the signed message is `CERT_DOMAIN_LABEL || payload_bytes`,
@@ -1064,7 +1092,12 @@ impl AuthorizedSet {
     /// close; an honest authority can never produce that state).
     ///
     /// Individually-invalid certs inside a validly-signed snapshot still drop
-    /// silently (their `EndpointId` never enters the set).
+    /// silently (their `EndpointId` never enters the set). Certs repeating a
+    /// `device_uuid` already admitted drop **keep-first with a WARN**, the same
+    /// rule [`RelayEntry`] names get: the `device_uuid` is both the member name
+    /// and the seat scope a factor-signed grant names, so admitting a second
+    /// cert under an existing name would silently retarget every grant scoped
+    /// to it.
     ///
     /// Rollback resistance is the **caller's** cross-snapshot check on
     /// [`epoch`](Self::epoch): install iff `candidate.epoch() >
@@ -1105,6 +1138,23 @@ impl AuthorizedSet {
                     continue;
                 }
                 if let Some(id) = to_id32(&cert_payload.endpoint_id) {
+                    // Keep-first on device_uuid, mirroring the relay-entry rule
+                    // above. A `device_uuid` is the fleet-unique member name AND
+                    // the seat scope a factor-signed grant names, so
+                    // last-writer-wins would let a second cert bearing an
+                    // existing name silently retarget every grant scoped to it —
+                    // a grant transfer that renders to an approver as a routine
+                    // key change. Neither the duplicate's endpoint nor its
+                    // capability key is admitted: honouring the name for one and
+                    // the endpoint for the other is the mix-and-match state the
+                    // signed snapshot exists to prevent.
+                    if members.contains_key(&cert_payload.device_uuid) {
+                        tracing::warn!(
+                            device_uuid = %cert_payload.device_uuid,
+                            "cert dropped: duplicate device_uuid (keep-first)"
+                        );
+                        continue;
+                    }
                     ids.insert(id);
                     members.insert(
                         cert_payload.device_uuid,
@@ -1253,6 +1303,35 @@ mod tests {
             .map(|(id, dev)| mint_for(root, *id, dev))
             .collect();
         root.sign_snapshot(epoch, &certs, revoked)
+    }
+
+    #[test]
+    fn a_duplicate_device_uuid_is_kept_first_and_its_endpoint_never_admitted() {
+        // A device_uuid is the fleet-unique member name AND the seat scope a
+        // factor-signed grant names. Under last-writer-wins, a second cert
+        // bearing an existing name silently retargets every grant scoped to it
+        // — a grant transfer that renders to an approver as a routine key
+        // change. Keep-first makes the name permanently bound to its first
+        // enrollment; the loser's endpoint must not enter `ids` either, or the
+        // set would answer "member" for an endpoint no name resolves to.
+        let root = MeshRoot::generate();
+        let (first, second) = ([7u8; 32], [8u8; 32]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot_for(&root, 1, &[(first, "dev-dup"), (second, "dev-dup")], &[]),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        assert_eq!(set.len(), 1, "one name, one member");
+        assert_eq!(set.endpoint_of("dev-dup"), Some(first), "first wins");
+        assert!(set.contains(&first));
+        assert!(
+            !set.contains(&second),
+            "the loser's endpoint must not be admitted"
+        );
+        assert_eq!(set.device_uuid_of(&second), None);
     }
 
     #[test]

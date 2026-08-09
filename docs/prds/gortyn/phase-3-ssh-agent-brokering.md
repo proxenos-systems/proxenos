@@ -210,9 +210,17 @@ sandboxes see messages and signatures only. Unauthorized destination:
 bounded by the hostbound userauth method and session-bind hostkey binding for
 OpenSSH ≥ 8.9 clients — both measured on 100% of transport signatures from a
 current client (evidence note above); for older clients granularity degrades to
-user + service, measured at 0% bound on 8.4p1 — compensate with per-grant rate
-limits and prompt-class defaults, and record client capability in audit (a
-two-valued fact: both channels or neither). Signature oracle: locked decision 3. Cross-sandbox confused deputy:
+user + service, measured at 0% bound on 8.4p1 — compensate with the binding's
+`allow_unbound_destination` bit (an operator can refuse unbound requests
+outright without enumerating every host), seat-side rate limiting, and
+prompt-class defaults, and record client capability in audit (a two-valued
+fact: both channels or neither). *Amended gortyn/1.1:* rate limiting is
+**seat-side operational policy, not a grant field**. It is a local
+denial-of-service control rather than a statement of authorization scope, so
+it does not belong in a human-approved, phone-signed, fleet-distributed
+artifact — and putting it there would be irreversible, since a limit appended
+to the binding after the format freezes is dropped by every v1 verifier and
+fails open. Signature oracle: locked decision 3. Cross-sandbox confused deputy:
 locked decision 6. Prompt-fatigue DoS: G8 (with increment 3). Replay:
 userauth signatures bind session-id and SSHSIG binds message hash —
 server-side concern; noted, not mitigated here. Related prior record: the

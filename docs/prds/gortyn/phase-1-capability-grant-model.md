@@ -182,18 +182,41 @@ qualify today. Consequences, stated rather than implied:
 ## Consumers and enforcement points (requirements matrix)
 
 - **`ssh-admission`** ([phase-2](phase-2-ssh-stream-bridge.md)): binding =
-  dialer seat → target seat (both `device_uuid`; service/port dimension
-  deferred — the bridge fronts exactly one loopback sshd at launch); enforced
-  at `proxenos/ssh/1` ALPN accept on the target seat, behind membership
-  admission; teardown duty on grant-set install (phase-2 G4).
+  dialer-seat **set** × target-service **set**; the record's own seat scope is
+  the target, so the binding never restates it. Enforced at `proxenos/ssh/1`
+  ALPN accept on the target seat, behind membership admission; teardown duty
+  on grant-set install (phase-2 G4). *Amended gortyn/1.1:* the service
+  dimension is **present in v1 and pinned to `["ssh"]`** rather than deferred
+  — phase-2's deferral was of the second service, not of the field. A checked
+  field admitting an unknown value denies (fail-closed); a field appended once
+  a second service exists would be dropped by every v1 verifier and fail
+  **open**, so the dimension is v1 or an admission-v2 reissue.
 - **`ssh-signing`** ([phase-3](phase-3-ssh-agent-brokering.md)): binding =
-  key fingerprint × parsed context (user, service, hostname-when-session-bind,
-  SSHSIG namespace); enforced per SIGN_REQUEST at the seat holding the
-  upstream agent; the prompt class is the deferred live-factor-channel work
-  (phase-3 increment 3 inherits the gate).
+  requester × key-fingerprint set × message kind × parsed context. Enforced
+  per SIGN_REQUEST at the seat holding the upstream agent; the prompt class is
+  the deferred live-factor-channel work (phase-3 increment 3 inherits the
+  gate). *Amended gortyn/1.1, from the threat-model review:*
+  - a **requester dimension is required** (G3) — a self-scope bit plus a
+    requesting-`device_uuid` set, at least one set, so "any requester" is
+    inexpressible;
+  - the destination dimension binds a **host-key fingerprint set, never a
+    hostname** (G4) — the wire protocol carries no hostname. The enforcement
+    point supplies a destination only when it is cryptographically
+    established: the `publickey-hostbound-v00@openssh.com` to-be-signed blob's
+    host key, **or** a `session-bind@openssh.com` whose host-key signature
+    over the session id verified. Keying on the hostbound blob alone would
+    deny every sandboxed `git push`, since git front ends and any sshd < 8.9
+    never negotiate that method — a modern client then sends session-bind to
+    the agent and classic `publickey` on the wire;
+  - "any destination" and "unbound destinations permitted" are **separate
+    affirmative bits**, so the operator can refuse pre-8.9-shaped unbound
+    requests without also having to enumerate every host.
 - **`inference-egress`** (no standalone PRD — this row *is* its consumer
   spec; spawn a full PRD only if this row outgrows a page): binding =
-  provider/model identifier subset × request class; **use-count doubles as
+  a **per-provider** model subset (a list of provider scopes, each carrying
+  its own model set — never a flat provider × model cross-product, which reads
+  to an approver as a pairing while authorizing every model through every
+  provider, aggregators included) × request class; **use-count doubles as
   request budget** at **one use per dispatched request** (a streamed response
   is one request — the dispatch unit, where `RouterState` counters already
   balance). Enforced in the endpoint's serve path (`serve_resolved`) when
@@ -319,8 +342,16 @@ Grant record + grant-set schema (parallel v2-discipline family) with test
 vectors and freeze-table rows; the `proxenos-grants` crate (registry, binding
 codecs, partial orders, verdict logic, ledger trait); the seat-local ledger
 migration; grant-set install + sweep wiring; prover model additions per
-class; the ceremony-v4 + phone assembler increment; spike JSONL evidence for
-G1–G6 under `results/`.
+class; **a read surface for installed grants** (an IPC read plus an app pane —
+added gortyn/1.1); the ceremony-v4 + phone assembler increment; spike JSONL
+evidence for G1–G6 under `results/`.
+
+The read surface is listed as a terminal artifact rather than left to the
+consumer phases because without it an operator cannot enumerate what is
+authorized on a seat — which is precisely what makes a mis-owned sequence
+(G2), a reused member name (G5), and a frozen grant-set (G6) undetectable in
+practice. It is an ordinary read in the Fleet-pane mould: no new authority,
+nothing retained, and it is where set freshness surfaces to a human.
 
 ## References
 

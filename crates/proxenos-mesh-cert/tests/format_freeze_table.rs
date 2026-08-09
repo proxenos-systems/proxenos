@@ -16,10 +16,13 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
-    CertError, CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
-    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
-    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, INFERENCE_ENVELOPE_TTL_SECS,
+    ALL_DOMAIN_LABELS, AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope,
+    CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, DeviceCert,
+    ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION,
+    ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, ExternalKeyCustody,
+    FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
+    GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL, GRANT_SET_DOMAIN_LABEL,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, INFERENCE_ENVELOPE_TTL_SECS,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
     RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, RelayEntry, RelayVoucher, RelayVoucherPayload,
     SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL,
@@ -1115,19 +1118,26 @@ fn subscribe_bind_domain_label_and_constants_are_pinned() {
     assert_eq!(SUBSCRIBE_BIND_NONCE_LEN, 32);
 }
 
-/// Every root-signed family's label must be distinct AND non-prefixing: a
-/// label that prefixed another would reopen the cross-type confusion the v2
-/// domain separation closed. Checked as a set, so a sixth family inherits it.
+/// Every signed family's label must be distinct AND non-prefixing: a label that
+/// prefixed another would reopen the cross-type confusion the v2 domain
+/// separation closed.
+///
+/// Iterates the crate's exported [`ALL_DOMAIN_LABELS`] registry rather than a
+/// list maintained here. This test used to carry its own array and claimed a
+/// new family would inherit the guard — which was false, and had already gone
+/// wrong: the five grant labels existed for a whole commit without ever being
+/// compared against the other families. Reading the registry means a label can
+/// only escape this guard by escaping the crate's own export, and the length
+/// pin below turns "someone added a family" into a failure here rather than
+/// silence.
 #[test]
 fn every_domain_label_is_distinct_and_non_prefixing() {
-    let labels = [
-        CERT_DOMAIN_LABEL,
-        SNAPSHOT_DOMAIN_LABEL,
-        REVOCATION_DOMAIN_LABEL,
-        ENVELOPE_DOMAIN_LABEL,
-        VOUCHER_DOMAIN_LABEL,
-        SUBSCRIBE_BIND_DOMAIN_LABEL,
-    ];
+    let labels = ALL_DOMAIN_LABELS;
+    assert_eq!(
+        labels.len(),
+        11,
+        "a family was added or removed: enlist it in ALL_DOMAIN_LABELS and update this pin"
+    );
     for (i, a) in labels.iter().enumerate() {
         assert!(a.ends_with(b"\0"), "label {i} must be NUL-terminated");
         for (j, b) in labels.iter().enumerate() {
@@ -1135,6 +1145,26 @@ fn every_domain_label_is_distinct_and_non_prefixing() {
                 assert!(!a.starts_with(b), "label {i} must not be prefixed by {j}");
             }
         }
+    }
+}
+
+/// The grant family's five labels are members of the crate-wide registry — the
+/// membership half of the guard above, which otherwise only proves that
+/// whatever *is* in the registry is mutually distinct.
+#[test]
+fn the_grant_family_labels_are_in_the_registry() {
+    for label in [
+        GRANT_SSH_ADMISSION_DOMAIN_LABEL,
+        GRANT_SSH_SIGNING_DOMAIN_LABEL,
+        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
+        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+        GRANT_SET_DOMAIN_LABEL,
+    ] {
+        assert!(
+            ALL_DOMAIN_LABELS.contains(&label),
+            "{} is not enlisted in ALL_DOMAIN_LABELS",
+            String::from_utf8_lossy(label)
+        );
     }
 }
 

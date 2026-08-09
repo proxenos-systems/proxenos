@@ -131,6 +131,20 @@ pub const GRANT_MAX_BINDING_BYTES: usize = 4096;
 /// refuse the larger set, which is the fail-closed direction.
 pub const GRANT_SET_MAX_RECORDS: usize = 1024;
 
+/// The hard maximum for [`GrantSetPayload::seq`], enforced at mint AND at
+/// verify. Without a ceiling, one signed set near `u64::MAX` **permanently
+/// bricks the grant plane**: install-iff-greater means nothing installs on top
+/// of it ever again, so revocation-by-omission becomes impossible while every
+/// grant already in that set stands to its TTL. Refusing the artifact at verify
+/// (not merely at mint) is what makes the brick unreachable — a set that cannot
+/// occupy the top of the ordering cannot freeze it.
+///
+/// The value is `2^53 - 1`, the largest integer a IEEE-754 double represents
+/// exactly: the ceremony rail marshals `seq` through JSON, so a larger value
+/// could not survive the round trip intact. Sequences advance by one per
+/// ceremony, which makes the ceiling unreachable in practice.
+pub const GRANT_SET_MAX_SEQ: u64 = (1 << 53) - 1;
+
 /// Maximum bytes in the identifier and scope strings ([`GrantRecordPayload::grant_id`],
 /// `subject_user`, `seat_device_uuid`). Bounds what a verifier stores and what
 /// an audit line can be made to carry.
@@ -140,6 +154,16 @@ pub const GRANT_MAX_ID_BYTES: usize = 128;
 /// tuple. Canonical bytes = `encode_to_vec()` (the [`crate::CertPayload`]
 /// discipline). Field tags are **append-only from birth**; the format is
 /// golden-vectored in `tests/vectors/`.
+///
+/// **What append-only does and does not license.** prost drops a tag it does not
+/// know, silently. So appending a tag is safe only for something a v1 verifier
+/// may correctly *ignore* — an additive fact, never a constraint. Anything a
+/// verifier must not ignore fails **open** if appended: old verifiers would drop
+/// the new restriction and allow exactly what it was added to forbid. Such a
+/// change is a new [`GRANT_FORMAT_VERSION`] with new per-class labels, which
+/// refuses by name on every verifier that predates it (the fail-closed
+/// direction). `human_in_loop` is the worked example — it is here in v1 rather
+/// than appended later for precisely this reason.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantRecordPayload {
     /// See [`GRANT_FORMAT_VERSION`]. Stamped by the mint, never the caller.
@@ -172,8 +196,13 @@ pub struct GrantRecordPayload {
     pub class: u32,
     /// The class-specific binding, **opaque here** — `proxenos-grants` owns the
     /// per-class codec and partial order. Bounded by
-    /// [`GRANT_MAX_BINDING_BYTES`]. Empty is legal and means "the class's
-    /// broadest binding", which each class defines for itself.
+    /// [`GRANT_MAX_BINDING_BYTES`].
+    ///
+    /// Empty is legal *at this layer* (which cannot interpret a binding) and
+    /// each class defines what it means for itself. **Every launch class refuses
+    /// it**: a wildcard is an affirmative bit inside the binding, never the
+    /// absence of bytes, so that widening an authorization is always a field a
+    /// human can see change rather than a deletion that reads as narrowing.
     #[prost(bytes = "vec", tag = "6")]
     pub binding: Vec<u8>,
     /// Validity lower bound (unix seconds, **inclusive**).
@@ -190,6 +219,25 @@ pub struct GrantRecordPayload {
     /// shipped as a puzzle.
     #[prost(uint32, optional, tag = "9")]
     pub use_count: Option<u32>,
+    /// Whether using this grant requires a live human decision (ADR 0029
+    /// decision 6's **prompt** state; the phase-3 PRD's "explicitly marked
+    /// human-in-loop" grants). False = the verdict is decided by the record
+    /// alone.
+    ///
+    /// **Checked from birth, and it must be**, even though nothing can satisfy
+    /// it at launch: there is no live factor channel, so a marked grant denies
+    /// with the named `prompt_unavailable` reason until one exists. Carrying it
+    /// now costs a bool and makes the channel's eventual arrival pure behavior;
+    /// appending it later would fail **open**, because the entire purpose of the
+    /// mark is to make a grant *weaker* and a verifier that dropped an unknown
+    /// field would read a marked grant as an ordinary auto-allow.
+    ///
+    /// It lives on the record rather than inside a binding because it is
+    /// class-agnostic policy about the grant, not a dimension of what the grant
+    /// reaches — one field, and one row in the approval surface's generic
+    /// header, instead of the same bool three times.
+    #[prost(bool, tag = "10")]
+    pub human_in_loop: bool,
 }
 
 /// A grant record = canonical [`GrantRecordPayload`] bytes + the P-256 root
@@ -345,6 +393,12 @@ pub enum GrantError {
     /// expected label (a stale or cross-typed signer output).
     #[error("grant signing bytes carry the wrong label")]
     SigningBytesLabelMismatch,
+    /// [`GrantSetPayload::seq`] exceeds [`GRANT_SET_MAX_SEQ`]. A hard error at
+    /// verify as well as at mint: a set that cannot install is the whole point,
+    /// since one near-`u64::MAX` set at the top of install-iff-greater would
+    /// freeze the grant plane permanently.
+    #[error("grant set seq exceeds the maximum")]
+    SeqExceedsMax,
 }
 
 impl GrantError {
@@ -365,6 +419,7 @@ impl GrantError {
             Self::TooManyRecords => "too_many_records",
             Self::DuplicateGrantId => "duplicate_grant_id",
             Self::SigningBytesLabelMismatch => "signing_bytes_label_mismatch",
+            Self::SeqExceedsMax => "seq_exceeds_max",
         }
     }
 }
@@ -480,8 +535,17 @@ impl MeshRoot {
 
     /// Sign a grant set over `records` at `seq`: stamp
     /// [`GRANT_SET_FORMAT_VERSION`] and the authority claim (this root's own
-    /// SEC1 key), enforce the record ceiling and grant-id uniqueness, and sign
-    /// [`GRANT_SET_DOMAIN_LABEL`]` || payload`.
+    /// SEC1 key), enforce the sequence and record ceilings and grant-id
+    /// uniqueness, and sign [`GRANT_SET_DOMAIN_LABEL`]` || payload`.
+    ///
+    /// **Sequence discipline is the signer's: publish monotonically from 1** —
+    /// the [`MeshRoot::sign_snapshot`] epoch rule, applied to the grant plane
+    /// (ADR 0029 decision 4). The signing device owns the counter and signs
+    /// `last_signed_seq + 1` against its own baseline, exactly as it owns
+    /// `epoch` today; a caller-supplied `seq` is the software-root rig's
+    /// affordance, not a licence to pick one. [`GRANT_SET_MAX_SEQ`] backs the
+    /// rule at the format level so no signer, however buggy, can put the plane
+    /// beyond reach.
     ///
     /// `scope` is [`GrantSetPayload::scope_device_uuid`]: `None` for a
     /// fleet-wide set, `Some(device_uuid)` for a set complete for one seat only.
@@ -515,8 +579,8 @@ impl MeshRoot {
     }
 }
 
-/// Shape-check a set payload **at mint**: the record ceiling, the scope string,
-/// and grant-id uniqueness.
+/// Shape-check a set payload **at mint**: the sequence ceiling, the record
+/// ceiling, the scope string, and grant-id uniqueness.
 ///
 /// The uniqueness rule is deliberately asymmetric with verify. A duplicate id
 /// can only come from a signer bug — the set is root-signed, so nobody else can
@@ -526,6 +590,9 @@ impl MeshRoot {
 /// revocations, so one assembler bug would freeze the fleet's authorization
 /// state. Verify therefore drops the ambiguous records and installs the rest.
 fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
+    if payload.seq > GRANT_SET_MAX_SEQ {
+        return Err(GrantError::SeqExceedsMax);
+    }
     if payload.records.len() > GRANT_SET_MAX_RECORDS {
         return Err(GrantError::TooManyRecords);
     }
@@ -586,6 +653,11 @@ pub fn assemble_grant_record(
 /// authority claim from `root_pub_sec1` (the external signer's own public key:
 /// the self-attestation contract — the signature MUST be by the key whose SEC1
 /// bytes these are, or the set will not verify).
+///
+/// This is the surface the signing device drives, so it is where the sequence
+/// rule bites: the device supplies `last_signed_seq + 1` from its own baseline
+/// (see [`MeshRoot::sign_grant_set`]), and [`GRANT_SET_MAX_SEQ`] is enforced
+/// here as well as at verify.
 pub fn grant_set_signing_bytes(
     seq: u64,
     issued_at_unix: u64,
@@ -690,6 +762,14 @@ impl VerifiedGrantRecord {
     pub fn use_count(&self) -> Option<u32> {
         self.payload.use_count
     }
+
+    /// Whether use requires a live human decision — see
+    /// [`GrantRecordPayload::human_in_loop`]. Readable without the clock gate
+    /// because a read surface must be able to show an operator *why* a grant
+    /// never allows anything, even after it has expired.
+    pub fn human_in_loop(&self) -> bool {
+        self.payload.human_in_loop
+    }
 }
 
 /// A [`VerifiedGrantRecord`] that was inside its validity window at a stated
@@ -737,6 +817,14 @@ impl CurrentGrantRecord<'_> {
     /// The use budget: `None` = unbounded within the window.
     pub fn use_count(&self) -> Option<u32> {
         self.record.payload.use_count
+    }
+
+    /// Whether use requires a live human decision — see
+    /// [`GrantRecordPayload::human_in_loop`]. The verdict layer checks this
+    /// before consulting the binding: a marked grant denies with the named
+    /// `prompt_unavailable` reason until a live factor channel exists.
+    pub fn human_in_loop(&self) -> bool {
+        self.record.payload.human_in_loop
     }
 }
 
@@ -847,8 +935,8 @@ pub fn verify_grant_record(
 /// installing empty on tamper would hand a tamperer a fleet-wide
 /// authorization-DoS lever — on: an undecodable payload, an unknown
 /// `format_version`, an authority claim that does not match the pinned key
-/// byte-equal, a scope naming another seat, a bad outer signature, or a record
-/// count over the ceiling.
+/// byte-equal, a scope naming another seat, a bad outer signature, a `seq` over
+/// [`GRANT_SET_MAX_SEQ`], or a record count over the ceiling.
 ///
 /// **Records drop rather than failing the set**, in two cases, because a set
 /// that cannot install is a set that cannot deliver revocations:
@@ -894,6 +982,9 @@ pub fn verify_grant_set(
     {
         return Err(GrantError::ScopeMismatch);
     }
+    if payload.seq > GRANT_SET_MAX_SEQ {
+        return Err(GrantError::SeqExceedsMax);
+    }
     if payload.records.len() > GRANT_SET_MAX_RECORDS {
         return Err(GrantError::TooManyRecords);
     }
@@ -936,6 +1027,7 @@ mod tests {
             not_before_unix: NOW,
             expires_at_unix: NOW + 3600,
             use_count: None,
+            human_in_loop: false,
         }
     }
 
@@ -993,6 +1085,7 @@ mod tests {
                 GrantError::SigningBytesLabelMismatch,
                 "signing_bytes_label_mismatch",
             ),
+            (GrantError::SeqExceedsMax, "seq_exceeds_max"),
         ] {
             assert_eq!(err.reason(), reason);
         }
@@ -1555,6 +1648,94 @@ mod tests {
         assert_eq!(verified.records().len(), 1);
         assert_eq!(verified.dropped_unverifiable(), 1);
         assert!(verified.dropped_duplicate_ids().is_empty());
+    }
+
+    #[test]
+    fn a_set_beyond_the_seq_ceiling_is_refused_at_mint_and_at_verify() {
+        // The verify half is the load-bearing one. Refusing only at mint would
+        // still let a buggy or hostile signer's near-u64::MAX set install and
+        // sit permanently at the top of install-iff-greater, after which no
+        // later set — and therefore no revocation — can ever be delivered.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        assert_eq!(
+            root.sign_grant_set(GRANT_SET_MAX_SEQ + 1, NOW, None, vec![]),
+            Err(GrantError::SeqExceedsMax)
+        );
+        assert_eq!(
+            grant_set_signing_bytes(u64::MAX, NOW, None, vec![], &pk),
+            Err(GrantError::SeqExceedsMax)
+        );
+        // The ceiling itself is admissible — an off-by-one here would retire a
+        // legal sequence.
+        root.sign_grant_set(GRANT_SET_MAX_SEQ, NOW, None, vec![])
+            .expect("the ceiling value is legal");
+
+        // Assembled past the mint guard, the way a signer that skipped it would.
+        let payload_bytes = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: u64::MAX,
+            authority_key_sec1: pk.clone(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+        }
+        .encode_to_vec();
+        let poisoned = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            payload: payload_bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&poisoned, &pk, "device-a").unwrap_err(),
+            GrantError::SeqExceedsMax
+        );
+    }
+
+    #[test]
+    fn the_human_in_loop_mark_survives_the_round_trip() {
+        // The mark must be readable both before and behind the clock gate: the
+        // verdict layer reads it through CurrentGrantRecord, and a read surface
+        // must be able to explain an expired marked grant too.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let unmarked = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let verified = verify_grant_record(&unmarked, &pk).expect("verify");
+        assert!(!verified.human_in_loop(), "absent on the wire ⇒ false");
+        assert!(!verified.valid_at(NOW).expect("live").human_in_loop());
+
+        let mut marked_payload = payload(GRANT_CLASS_SSH_SIGNING);
+        marked_payload.human_in_loop = true;
+        let marked = root.mint_grant_record(marked_payload).expect("mint");
+        let verified = verify_grant_record(&marked, &pk).expect("verify");
+        assert!(verified.human_in_loop());
+        assert!(verified.valid_at(NOW).expect("live").human_in_loop());
+    }
+
+    #[test]
+    fn the_human_in_loop_mark_is_covered_by_the_signature() {
+        // The mark only weakens a grant, so an attacker's edit is always a
+        // clear-the-bit. That edit must invalidate the signature — otherwise a
+        // courier could strip every human-in-loop mark in the fleet and turn
+        // prompt-gated grants into auto-allows.
+        let root = MeshRoot::generate();
+        let mut marked_payload = payload(GRANT_CLASS_SSH_SIGNING);
+        marked_payload.human_in_loop = true;
+        let record = root.mint_grant_record(marked_payload).expect("mint");
+
+        let mut decoded = GrantRecordPayload::decode(record.payload.as_slice()).expect("decode");
+        decoded.human_in_loop = false;
+        let stripped = GrantRecord {
+            payload: decoded.encode_to_vec(),
+            root_sig: record.root_sig,
+        };
+        assert_eq!(
+            verify_grant_record(&stripped, &root.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignature
+        );
     }
 
     #[test]

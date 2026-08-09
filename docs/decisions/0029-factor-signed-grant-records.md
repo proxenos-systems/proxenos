@@ -71,6 +71,27 @@ file-based ceremony I/O as a load-bearing isolation property.
    never rode the snapshot). Live-connection teardown is an
    enforcement-point duty triggered by grant-set install, backstopped by
    the sweep tick.
+   - *The **signer** owns the sequence* (added gortyn/1.1, from the
+     threat-model review): the signing device holds a grant counter in its
+     own baseline and signs `last_signed_seq + 1`, exactly as it owns
+     `epoch` for membership. A caller-supplied `seq` is the software-root
+     rig's affordance, not a licence to choose one. This is the one path by
+     which a non-factor component could falsify decision 2: a single set
+     signed near `u64::MAX` **permanently bricks the grant plane**, because
+     install-iff-greater then admits nothing ever again — revocation
+     becomes impossible while every grant already installed stands to its
+     TTL. `GRANT_SET_MAX_SEQ` (2^53 − 1, the JSON-safe integer bound the
+     ceremony rail marshals through) backs the rule at the format level,
+     enforced at mint **and at verify**, since only refusing the artifact
+     makes the top of the ordering unreachable.
+   - *Freshness is carried, and its policy is not frozen.*
+     `GrantSetPayload.issued_at_unix` lets a seat distinguish "this is the
+     newest set" from "the operator signed a revocation an hour ago and my
+     courier never delivered it" — the case `seq` cannot express. How a
+     seat acts on it (window length; deny versus a bounded, audited
+     acknowledgement; whether a live-connection recheck consults it) is
+     seat-side policy over an already-carried field, revisable after the
+     format freezes.
 5. **The launch factor set is the root, alone.** Certs are frozen at
    `chain_depth` 1, the cert `role` string is reserved-unenforced, and no
    intermediate authority type exists — so the only qualifying enrolled

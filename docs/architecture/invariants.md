@@ -2983,6 +2983,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
+- **A `device_uuid` is permanently bound to its first enrollment
+  (gortyn/1.1).** It is simultaneously the operator-typed member name and the
+  seat scope a factor-signed grant names, so reusing a retired name for new
+  hardware is a **silent grant transfer** — every grant scoped to that name
+  follows the name, while the phone renders the change as a routine key
+  change. Retiring a seat therefore retires its name: re-enrolling means a NEW
+  name, never the old one. `AuthorizedSet::from_snapshot` enforces the seat
+  half **keep-first with a WARN** (the relay-entry idiom in the same file):
+  the second cert bearing an admitted `device_uuid` drops entirely — neither
+  its endpoint nor its capability key is admitted, since honouring the name
+  for one and the endpoint for the other is exactly the mix-and-match state
+  the signed snapshot exists to prevent. The composer-side cross-epoch check
+  is phone work (recorded, not yet built).
 - The ceremony request schema is **version 3 (byzantion/5.2)**:
   `capability_pubkey` stays required per member (the v2 rules), and
   **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never
