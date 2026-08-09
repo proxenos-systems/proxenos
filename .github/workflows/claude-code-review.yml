@@ -9,7 +9,14 @@ name: Claude Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize]
+    # `ready_for_review` is load-bearing, not decoration: the review's own
+    # eligibility gate treats a DRAFT PR as a stop condition and exits without
+    # posting (observed on #197, 2026-08-09 — a 2-turn run that reported a
+    # green check having reviewed nothing). Without this event a PR opened as a
+    # draft is never reviewed at all, because `opened` fired while it was still
+    # a draft and `synchronize` only fires on a push — so undrafting a finished
+    # branch produced silence that looked exactly like a clean review.
+    types: [opened, synchronize, ready_for_review]
 
 # Cancel an in-flight review when the PR is pushed again — only the latest diff
 # is worth reviewing. Keyed per-PR so parallel PRs review independently (and so
