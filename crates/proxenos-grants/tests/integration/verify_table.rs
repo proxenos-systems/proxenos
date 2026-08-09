@@ -463,6 +463,21 @@ fn mint_compare_refuses_every_widening_axis() {
         Err(MintCompareError::BudgetWiden)
     );
 
+    let mut earlier = parent.clone();
+    earlier.not_before_unix = parent.not_before_unix - 1;
+    assert_eq!(
+        mint_compare(&earlier, &parent),
+        Err(MintCompareError::WindowWiden),
+        "starting earlier widens the window too"
+    );
+
+    let mut cross_class = parent.clone();
+    cross_class.class = GrantClass::SshSigning.discriminant();
+    assert_eq!(
+        mint_compare(&cross_class, &parent),
+        Err(MintCompareError::IdentityMismatch)
+    );
+
     let mut marked_parent = parent.clone();
     marked_parent.human_in_loop = true;
     assert_eq!(
@@ -619,4 +634,127 @@ async fn a_peer_outside_the_grants_requester_set_is_refused() {
         Verdict::Deny(DenyReason::NoMatchingGrant),
         "a member the grant never named must not be authorized by membership alone"
     );
+}
+
+/// A ledger that always faults — the storage-fault arm had no double at all.
+struct FaultyLedger;
+#[async_trait::async_trait]
+impl proxenos_grants::GrantLedger for FaultyLedger {
+    async fn try_spend(
+        &self,
+        _grant_id: &str,
+        _limit: u32,
+        _now_unix: u64,
+    ) -> Result<bool, proxenos_grants::LedgerError> {
+        Err(proxenos_grants::LedgerError::Backend("disk on fire".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_ledger_fault_is_not_reported_as_an_exhausted_budget() {
+    // "You are out of budget" and "I could not read the budget" call for
+    // different operator responses; collapsing them reports a database fault as
+    // a policy outcome, and it outranked every other reason while doing so.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut counted = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    counted.use_count = Some(5);
+    let set = signed_set(&root, vec![counted]);
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&set), NOW),
+            &FaultyLedger
+        )
+        .await,
+        Verdict::Deny(DenyReason::LedgerUnavailable)
+    );
+}
+
+#[tokio::test]
+async fn a_future_dated_set_is_refused_rather_than_read_as_eternally_fresh() {
+    // saturating_sub made a forward-dated set look zero seconds old, which
+    // switched the staleness gate off permanently — reachable from an ordinary
+    // composer bug (JS milliseconds through the JSON ceremony rail).
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let records = vec![record_payload(
+        "g-1",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    )];
+    let set = signed_set_at(&root, records, NOW + 86_400);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::GrantSetStale)
+    );
+}
+
+#[tokio::test]
+async fn grant_expired_means_a_grant_that_would_have_covered_this() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER, OTHER]);
+
+    // An expired grant that DOES cover the operation, alongside a live grant
+    // that does not. The old logic suppressed expiry whenever any candidate was
+    // live, so this reported "no matching grant" and hid the real cause.
+    let mut expired = record_payload(
+        "g-old",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    expired.not_before_unix = NOW - 7200;
+    expired.expires_at_unix = NOW - 3600;
+    let live_elsewhere = record_payload(
+        "g-other",
+        GrantClass::SshAdmission,
+        &admission_binding(&[OTHER]),
+    );
+    let set = signed_set(&root, vec![expired, live_elsewhere]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::GrantExpired)
+    );
+
+    // An expired grant that never covered this operation must NOT claim expiry —
+    // the old logic flagged any out-of-window record of the same class.
+    let mut expired_elsewhere = record_payload(
+        "g-x",
+        GrantClass::SshAdmission,
+        &admission_binding(&[OTHER]),
+    );
+    expired_elsewhere.not_before_unix = NOW - 7200;
+    expired_elsewhere.expires_at_unix = NOW - 3600;
+    let set2 = signed_set(&root, vec![expired_elsewhere]);
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set2), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant)
+    );
+}
+
+#[tokio::test]
+async fn covered_also_answers_no_for_prompt_marked_and_over_ceiling_grants() {
+    // covered() has four conjuncts; the existing test observed only two.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+
+    let mut marked = record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    marked.human_in_loop = true;
+    let marked_set = signed_set(&root, vec![marked]);
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&marked_set), NOW)
+    ));
+
+    let mut wide = record_payload("g-2", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    wide.expires_at_unix = wide.not_before_unix
+        + proxenos_grants::class_max_validity_secs(GrantClass::SshAdmission)
+        + 1;
+    let wide_set = signed_set(&root, vec![wide]);
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&wide_set), NOW)
+    ));
 }

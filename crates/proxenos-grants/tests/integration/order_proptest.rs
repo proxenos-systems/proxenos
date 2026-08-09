@@ -328,3 +328,20 @@ fn clearing_an_endpoint_host_is_inexpressible_not_a_silent_widening() {
         "a cleared host must REFUSE, never decode as \"any endpoint\""
     );
 }
+
+#[test]
+fn the_target_service_dimension_orders_independently_of_dialers() {
+    // The admission proptest pins target_services to ["ssh"] on both sides, so
+    // half the admission order was unobservable: deleting the services subset
+    // clause survived it.
+    let ssh = Binding::SshAdmission(SshAdmissionBinding {
+        dialer_device_uuids: vec![PEER.into()],
+        target_services: vec!["ssh".into()],
+    });
+    let sftp = Binding::SshAdmission(SshAdmissionBinding {
+        dialer_device_uuids: vec![PEER.into()],
+        target_services: vec!["sftp".into()],
+    });
+    assert!(!ssh.is_at_most_as_permissive_as(&sftp));
+    assert!(!sftp.is_at_most_as_permissive_as(&ssh));
+}

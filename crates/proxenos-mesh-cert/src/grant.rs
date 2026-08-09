@@ -164,6 +164,14 @@ pub const GRANT_MAX_ID_BYTES: usize = 128;
 /// refuses by name on every verifier that predates it (the fail-closed
 /// direction). `human_in_loop` is the worked example — it is here in v1 rather
 /// than appended later for precisely this reason.
+///
+/// Note the deliberate asymmetry with the BINDING inside: `proxenos-grants`
+/// decodes a binding canonically (decode, re-encode, byte-compare) and refuses
+/// any non-default appended tag there, whereas this record is decoded
+/// permissively and stays append-able. That is intentional — the record's
+/// fields are this crate's to evolve, while a binding's bytes are rendered to a
+/// human before signing — but a reader must not assume the binding's stricter
+/// rule extends out here.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantRecordPayload {
     /// See [`GRANT_FORMAT_VERSION`]. Stamped by the mint, never the caller.
@@ -1085,6 +1093,7 @@ mod tests {
             (GrantError::UnknownClass, "unknown_class"),
             (GrantError::BadAuthorityKey, "bad_authority_key"),
             (GrantError::AuthorityMismatch, "authority_mismatch"),
+            (GrantError::ScopeMismatch, "scope_mismatch"),
             (GrantError::BadSignatureEncoding, "bad_signature_encoding"),
             (GrantError::BadSignature, "bad_signature"),
             (GrantError::ZeroUseCount, "zero_use_count"),

@@ -165,6 +165,12 @@ pub fn class_max_validity_secs(class: GrantClass) -> u64 {
     }
 }
 
+/// How far ahead of a seat's own clock an installed set's `issued_at_unix` may
+/// sit before it is refused. Small, because the only legitimate cause is clock
+/// skew between the signing device and the seat; a larger gap means a composer
+/// bug or a deliberate attempt to disable the staleness gate.
+pub const GRANT_SET_FORWARD_SKEW_SECS: u64 = 300;
+
 /// The default staleness ceiling for an installed grant set.
 ///
 /// `seq` orders sets but cannot date them, so without this a seat cannot tell

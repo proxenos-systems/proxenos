@@ -17,7 +17,7 @@ use proxenos_mesh_cert::{AuthorizedSet, CurrentGrantRecord, VerifiedGrantSet};
 
 use crate::binding::{Binding, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, decode_binding};
 use crate::ledger::GrantLedger;
-use crate::{GrantClass, class_max_validity_secs};
+use crate::{GRANT_SET_FORWARD_SKEW_SECS, GrantClass, class_max_validity_secs};
 
 /// Who asked for a signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +148,11 @@ pub enum DenyReason {
     ClassWindowExceeded,
     /// A covering grant's counted budget is exhausted.
     BudgetExhausted,
+    /// The ledger could not be read, so remaining budget is UNKNOWN. Distinct
+    /// from [`Self::BudgetExhausted`]: "you are out" and "I cannot tell" call
+    /// for different operator responses, and collapsing them would report a
+    /// database fault as a policy outcome.
+    LedgerUnavailable,
     /// A covering grant is marked human-in-loop, and no live factor channel
     /// exists to ask (ADR 0029 decision 6). Registered from birth; it becomes
     /// reachable behavior, not a format event, when that channel ships.
@@ -165,6 +170,7 @@ impl DenyReason {
             Self::PeerNotMember => "peer_not_member",
             Self::ClassWindowExceeded => "class_window_exceeded",
             Self::BudgetExhausted => "budget_exhausted",
+            Self::LedgerUnavailable => "ledger_unavailable",
             Self::PromptUnavailable => "prompt_unavailable",
         }
     }
@@ -196,7 +202,10 @@ fn specificity(reason: DenyReason) -> u8 {
         DenyReason::ClassWindowExceeded => 3,
         DenyReason::PromptUnavailable => 4,
         DenyReason::BudgetExhausted => 5,
-        DenyReason::NoGrantSet | DenyReason::GrantSetStale => 6,
+        // Ranked above an exhausted budget: a fault is strictly nearer the
+        // truth than a policy answer we did not actually compute.
+        DenyReason::LedgerUnavailable => 6,
+        DenyReason::NoGrantSet | DenyReason::GrantSetStale => 7,
     }
 }
 
@@ -318,12 +327,12 @@ fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
 fn candidates<'s>(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'s>,
-) -> Result<Vec<(CurrentGrantRecord<'s>, Binding)>, DenyReason> {
+) -> Result<(Vec<(CurrentGrantRecord<'s>, Binding)>, bool), DenyReason> {
     let Some(set) = ctx.set else {
         return Err(DenyReason::NoGrantSet);
     };
     let class = op.class();
-    let mut expired = false;
+    let mut expired_covering = false;
     let mut out = Vec::new();
     for record in set.records() {
         if record.class() != class.discriminant()
@@ -337,7 +346,19 @@ fn candidates<'s>(
         // "forgot to check expiry" is a compile error rather than a review
         // catch.
         let Some(current) = record.valid_at(ctx.now_unix) else {
-            expired = true;
+            // Re-open the clock gate at `not_before` (inclusive) purely to read
+            // the binding: "your grant expired" is only the right answer when
+            // the expired grant would actually have covered this operation.
+            // Flagging every out-of-window record of the same class would
+            // report expiry for operations no grant ever authorized, and — far
+            // worse — the old `out.is_empty()` guard SUPPRESSED it whenever any
+            // unrelated grant was live.
+            if let Some(at_start) = record.valid_at(record.not_before_unix())
+                && let Ok(b) = decode_binding(class, at_start.binding())
+                && binding_covers(&b, op, ctx)
+            {
+                expired_covering = true;
+            }
             continue;
         };
         let Ok(binding) = decode_binding(class, current.binding()) else {
@@ -345,10 +366,7 @@ fn candidates<'s>(
         };
         out.push((current, binding));
     }
-    if out.is_empty() && expired {
-        return Err(DenyReason::GrantExpired);
-    }
-    Ok(out)
+    Ok((out, expired_covering))
 }
 
 /// Decide whether `op` is authorized, spending a counted budget if one applies.
@@ -358,10 +376,19 @@ fn candidates<'s>(
 ///    revocation should not be reasoning about individual grants at all.
 /// 2. Class, seat scope, and subject — cheap identity filters.
 /// 3. The validity window, which is what unlocks the binding.
-/// 4. The class ceiling, then the human-in-loop mark, then whether the binding
-///    covers the operation.
+/// 4. Whether the binding covers the operation, then the class ceiling, then
+///    the human-in-loop mark. Coverage comes first deliberately: a reason like
+///    `class_window_exceeded` is only meaningful for a candidate that actually
+///    covers the operation, so testing it on non-covering candidates would
+///    attribute a refusal to the wrong grant.
 /// 5. **The ledger last**, because a spend is irreversible: nothing may consume
 ///    a use until every other condition has already passed.
+///
+/// **Not cancellation-safe past the ledger await.** A spend commits inside
+/// `try_spend`, so a dropped future can consume a use that no caller ever
+/// observes as an `Allow`. Enforcement points must not wrap this in a
+/// `timeout`/`select!` that abandons it; bound the ledger inside its own
+/// implementation instead.
 ///
 /// Candidates are consulted **uncounted first, then counted in `grant_id`
 /// order**. Without a fixed order, which budget burned would depend on
@@ -372,19 +399,30 @@ pub async fn verify(
     ctx: &VerifyCtx<'_>,
     ledger: &dyn GrantLedger,
 ) -> Verdict {
-    if let Some(set) = ctx.set
-        && ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
-    {
-        return Verdict::Deny(DenyReason::GrantSetStale);
+    if let Some(set) = ctx.set {
+        // A set dated in the future would make `now - issued_at` saturate to
+        // zero and read as eternally fresh — so a composer bug (JS milliseconds
+        // through the JSON ceremony rail) or a hostile one could switch the
+        // staleness gate off permanently. Refuse forward-dating outright, the
+        // envelope/voucher skew idiom.
+        if set.issued_at_unix() > ctx.now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS)
+            || ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
+        {
+            return Verdict::Deny(DenyReason::GrantSetStale);
+        }
     }
     if !peer_is_member(op, ctx) {
         return Verdict::Deny(DenyReason::PeerNotMember);
     }
-    let mut matched = match candidates(op, ctx) {
+    let (mut matched, expired_covering) = match candidates(op, ctx) {
         Ok(c) => c,
         Err(reason) => return Verdict::Deny(reason),
     };
-    let mut worst = DenyReason::NoMatchingGrant;
+    let mut worst = if expired_covering {
+        DenyReason::GrantExpired
+    } else {
+        DenyReason::NoMatchingGrant
+    };
 
     matched.sort_by(|a, b| {
         a.0.use_count()
@@ -425,8 +463,8 @@ pub async fn verify(
                 }
                 Ok(false) => worst = worst.max_by(DenyReason::BudgetExhausted),
                 // A ledger that cannot be read cannot be known to have uses
-                // left, so a storage fault denies.
-                Err(_) => worst = worst.max_by(DenyReason::BudgetExhausted),
+                // left, so a storage fault denies — but says so by its own name.
+                Err(_) => worst = worst.max_by(DenyReason::LedgerUnavailable),
             },
         }
     }
@@ -457,11 +495,15 @@ impl DenyReason {
 /// therefore **not** a complete liveness predicate on its own — it is the
 /// grant-plane half of one.
 ///
-/// Whether whole-set staleness participates is the caller's to decide via
-/// `ctx.max_set_staleness_secs`; see the sweep's own documentation.
+/// **Staleness is a third skip**, alongside the ledger and membership: this
+/// function does not read `ctx.max_set_staleness_secs` at all. A sweep that
+/// wants a frozen-courier seat to tear down live connections must compare
+/// `set.issued_at_unix()` against its own ceiling BEFORE calling. (Whether it
+/// should is an open operator decision; the point here is that no value in that
+/// field changes this function in either direction.)
 pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
     match candidates(op, ctx) {
-        Ok(matched) => matched.iter().any(|(record, binding)| {
+        Ok((matched, _)) => matched.iter().any(|(record, binding)| {
             !record.human_in_loop()
                 && record
                     .expires_at_unix()

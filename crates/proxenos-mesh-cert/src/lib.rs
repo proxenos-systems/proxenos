@@ -167,9 +167,12 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 /// a family that forgets to enlist here is a family whose separation from every
 /// other family was never checked.
 ///
-/// **Append a label here in the same commit that introduces it.** The guard
-/// pins this slice's length, so a new constant that skips this list fails the
-/// freeze table rather than passing quietly.
+/// **Append a label here in the same commit that introduces it.** Be precise
+/// about what the length pin buys: it catches a new *family* whose author never
+/// touched this list, because the asserted count then disagrees — but nothing
+/// mechanically proves that every `*_DOMAIN_LABEL` constant in the crate
+/// appears here. Enlisting is a convention this doc records, not one the
+/// compiler enforces.
 pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     CERT_DOMAIN_LABEL,
     SNAPSHOT_DOMAIN_LABEL,
@@ -1062,8 +1065,12 @@ pub struct AuthorizedSet {
     /// (byzantion/3.1): device UUID → the cert-bound `EndpointId` + the tag-9
     /// capability key. Retained from the same decode pass that builds `ids`
     /// — a member appears in both or neither. Public material only. On a
-    /// (pathological) snapshot carrying two certs for one device UUID, the
-    /// later cert wins here, mirroring plain map insertion.
+    /// (pathological) snapshot carrying two certs for one device UUID the
+    /// FIRST wins and the second drops entirely (its endpoint never enters
+    /// `ids` either) — see [`AuthorizedSet::from_snapshot`]: a `device_uuid` is
+    /// both the member name and the seat scope a factor-signed grant names, so
+    /// admitting a later cert under an existing name would silently retarget
+    /// every grant scoped to it.
     members: HashMap<String, MemberRecord>,
     epoch: u64,
     /// The verified relay ceiling (byzantion/5.1) — see [`Self::relays`].

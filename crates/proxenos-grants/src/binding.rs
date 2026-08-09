@@ -51,6 +51,12 @@ use crate::{GrantClass, GrantsError};
 /// Maximum bytes in any single string inside a binding.
 pub const BINDING_MAX_STRING_BYTES: usize = 128;
 
+/// Maximum rows one binding may put on an approval screen, summed across every
+/// set it contains. [`BINDING_MAX_SET_LEN`] bounds each dimension separately,
+/// which for a multi-scope inference binding still allows the product — and a
+/// grant nobody can finish reading is a grant nobody approved.
+pub const BINDING_MAX_TOTAL_ROWS: usize = 256;
+
 /// Maximum members in any one set inside a binding. Bounds what a verifier
 /// iterates and what an approval screen must render — a set nobody can read is
 /// a set nobody approved.
@@ -232,8 +238,27 @@ pub enum Binding {
     InferenceEgress(InferenceEgressBinding),
 }
 
+/// Reject codepoints that make a rendered approval line lie about itself:
+/// controls (which can truncate or restart a line), line/paragraph separators,
+/// and the bidi/zero-width formatting characters that let one member visually
+/// impersonate another or hide inside it. The approval screen is a security
+/// surface, so what can appear on it is part of the format.
+fn check_renderable(s: &str) -> Result<(), GrantsError> {
+    if s.chars().any(|c| {
+        c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}')
+            || ('\u{200b}'..='\u{200f}').contains(&c)
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c)
+            || c == '\u{feff}'
+    }) {
+        return Err(GrantsError::MalformedBinding);
+    }
+    Ok(())
+}
+
 /// A set that is sorted, deduplicated, bounded, non-empty-if-required, and whose
-/// members are non-empty and within the string ceiling.
+/// members are non-empty, renderable, and within the string ceiling.
 fn check_set(set: &[String], required: bool) -> Result<(), GrantsError> {
     if required && set.is_empty() {
         return Err(GrantsError::EmptyRequiredDimension);
@@ -245,6 +270,7 @@ fn check_set(set: &[String], required: bool) -> Result<(), GrantsError> {
         if s.is_empty() || s.len() > BINDING_MAX_STRING_BYTES {
             return Err(GrantsError::MalformedBinding);
         }
+        check_renderable(s)?;
         // Sorted and strictly increasing: the canonical form. Encoding a set in
         // any other order would produce different signed bytes for the same
         // authorization, which would make the committed vectors meaningless and
@@ -373,6 +399,7 @@ impl InferenceEgressBinding {
             if scope.provider.is_empty() || scope.provider.len() > BINDING_MAX_STRING_BYTES {
                 return Err(GrantsError::MalformedBinding);
             }
+            check_renderable(&scope.provider)?;
             // The scalar twin of check_wildcard: the bit and the host are
             // mutually exclusive and jointly exhaustive, so "any endpoint" is
             // never expressible as an absent field.
@@ -382,6 +409,7 @@ impl InferenceEgressBinding {
                     if scope.endpoint_host.len() > BINDING_MAX_STRING_BYTES {
                         return Err(GrantsError::MalformedBinding);
                     }
+                    check_renderable(&scope.endpoint_host)?;
                 }
                 (true, false) => return Err(GrantsError::MalformedBinding),
                 (false, true) => return Err(GrantsError::EmptyRequiredDimension),
@@ -408,6 +436,16 @@ impl InferenceEgressBinding {
         check_wildcard(self.any_request_class, &self.request_classes)?;
         if !self.any_request_class {
             check_vocabulary(&self.request_classes, REQUEST_CLASSES)?;
+        }
+        let rows: usize = self.provider_scopes.len()
+            + self
+                .provider_scopes
+                .iter()
+                .map(|s| s.models.len())
+                .sum::<usize>()
+            + self.request_classes.len();
+        if rows > BINDING_MAX_TOTAL_ROWS {
+            return Err(GrantsError::SetTooLarge);
         }
         Ok(())
     }

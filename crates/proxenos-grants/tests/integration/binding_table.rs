@@ -123,6 +123,20 @@ fn a_wildcard_bit_and_a_set_cannot_both_be_present() {
         decode_binding(GrantClass::SshSigning, &both.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
+
+    // The DESTINATION dimension has its own hand-rolled exclusion, which the
+    // users case above does not reach.
+    let both_dest = SshSigningBinding {
+        any_user: true,
+        users: vec![],
+        any_destination: true,
+        dest_hostkey_fingerprints: vec![HOST_FP.into()],
+        ..both
+    };
+    assert_eq!(
+        decode_binding(GrantClass::SshSigning, &both_dest.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding
+    );
 }
 
 #[test]
@@ -534,5 +548,75 @@ fn a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so() {
     assert_eq!(
         decode_binding(GrantClass::SshAdmission, &with_value).unwrap_err(),
         GrantsError::NonCanonicalBinding
+    );
+}
+
+#[test]
+fn the_destination_fingerprint_grammar_is_enforced_too() {
+    // The existing grammar test only reached `key_fingerprints`; the
+    // destination set has its own check and a very tempting wrong value.
+    for bad in ["github.com", "SHA256:short", "MD5:aa:bb"] {
+        let b = SshSigningBinding {
+            allow_self_requester: true,
+            requester_device_uuids: vec![],
+            key_fingerprints: vec![KEY_FP.into()],
+            kinds: vec![SIGN_KIND_USERAUTH.into()],
+            any_user: true,
+            users: vec![],
+            any_destination: false,
+            dest_hostkey_fingerprints: vec![bad.into()],
+            allow_unbound_destination: false,
+            sshsig_namespaces: vec![],
+        };
+        assert_eq!(
+            decode_binding(GrantClass::SshSigning, &b.encode_to_vec()).unwrap_err(),
+            GrantsError::MalformedFingerprint,
+            "{bad} is not a host-key fingerprint"
+        );
+    }
+}
+
+#[test]
+fn unrenderable_codepoints_are_refused() {
+    // The approval screen is a security surface, so what can appear on it is
+    // part of the format: a right-to-left override or a zero-width joiner lets
+    // one member visually impersonate another on the line a human approves.
+    for bad in [
+        "mac\u{202e}dev",
+        "mac\u{200b}dev",
+        "mac\ndev",
+        "mac\u{2028}dev",
+    ] {
+        let b = SshAdmissionBinding {
+            dialer_device_uuids: vec![bad.into()],
+            target_services: vec!["ssh".into()],
+        };
+        assert_eq!(
+            decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()).unwrap_err(),
+            GrantsError::MalformedBinding,
+            "{bad:?} must not reach an approval line"
+        );
+    }
+}
+
+#[test]
+fn a_binding_that_would_flood_the_approval_screen_is_refused() {
+    // Per-set caps still allow the product across scopes; a grant nobody can
+    // finish reading is a grant nobody approved.
+    let scopes: Vec<_> = (0..60)
+        .map(|i| {
+            let models: Vec<String> = (0..8).map(|m| format!("model-{i:02}-{m}")).collect();
+            let refs: Vec<&str> = models.iter().map(String::as_str).collect();
+            provider_scope(&format!("prov-{i:02}"), None, &refs)
+        })
+        .collect();
+    let fat = InferenceEgressBinding {
+        provider_scopes: scopes,
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &fat.encode_to_vec()).unwrap_err(),
+        GrantsError::SetTooLarge
     );
 }

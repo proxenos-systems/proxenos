@@ -116,12 +116,21 @@ pub fn record_payload(id: &str, class: GrantClass, binding: &Binding) -> GrantRe
 
 /// A software-root rig: mint the records, sign a set, verify it back.
 pub fn signed_set(root: &MeshRoot, payloads: Vec<GrantRecordPayload>) -> VerifiedGrantSet {
+    signed_set_at(root, payloads, NOW)
+}
+
+/// The same, with an explicit `issued_at` — for the freshness cases.
+pub fn signed_set_at(
+    root: &MeshRoot,
+    payloads: Vec<GrantRecordPayload>,
+    issued_at: u64,
+) -> VerifiedGrantSet {
     let records: Vec<GrantRecord> = payloads
         .into_iter()
         .map(|p| root.mint_grant_record(p).expect("mint"))
         .collect();
     let set = root
-        .sign_grant_set(1, NOW, None, records)
+        .sign_grant_set(1, issued_at, None, records)
         .expect("sign set");
     verify_grant_set(&set, &root.root_public_sec1(), SEAT).expect("verify set")
 }
