@@ -37,6 +37,23 @@ established system:
 | `key_provenance` as a signer-asserted custody-class tag (`se` / `strongbox` / `dev_software`), reject-unknown, policy-gated | **FIDO2 / WebAuthn** *self attestation* — a self-asserted claim about key protection with no attestation chain (the stronger, vendor-rooted variant is Android Key Attestation / Apple App Attest, which we deliberately omit — see below) |
 | Build the canonical payload bytes in-process, sign in the secure element **outside** the process, reattach the raw `r‖s` | textbook **HSM / PKCS#11 detached signing** (`external_cert_payload_bytes` → sign on device → `assemble_cert`) |
 
+The grant plane (gortyn/1.1, ADR 0029) adds a sixth signed family and reuses
+the same discipline; its constructs map just as directly:
+
+| Mechanism in `proxenos-mesh-cert::grant` | Established prior art |
+|---|---|
+| Root-signed authorization records distributed as a monotonic signed **set**, where revocation is **omission** from the next set and rollback is blocked by install-iff-greater | **TUF** again (its *targets*/*snapshot* pair and version rule — the same construct already credited above for membership snapshots), plus **Chrome CRLSets** / **Firefox CRLite**, which both concluded that pushing a signed offline-verifiable revocation snapshot beats online status checking (OCSP) |
+| Per-operation authorization decided entirely offline at the enforcement point, with no decision service anywhere on a verify path | **Macaroons** (Google) and **Biscuit** — offline-verifiable capability tokens. One deliberate difference, worth stating: those attenuate *holder-side* by chaining, whereas a single factor signature expresses no chain, so the grant plane narrows only at **mint** (ADR 0029 decision 7) |
+| A counted use budget spent against a **seat-local** ledger — no distributed counter, no consensus — with an explicit "local root can reset it" honesty statement | **EMV offline counters**: the same accept-local-accounting-to-avoid-an-online-authority trade every offline-capable payment card makes, including the same acknowledged floor |
+| Per-class, per-version domain labels, so a signature can never be reinterpreted under another class's parser | **BIP-340 tagged hashes**, **TLS 1.3 `HkdfLabel`**, **COSE `Sig_structure`** context strings, and SSH's own `SSHSIG` magic preamble |
+| Committed golden vectors + a freeze table as the conformance contract between the Rust verifier and the Swift signer | **NIST CAVP** known-answer tests; **RFC 8448** (byte-exact TLS 1.3 traces) and **RFC 7520** (worked JOSE examples) as whole-document precedents; **Project Wycheproof** for adversarial vectors; **Noise** and **Google Tink** for cross-implementation suites |
+
+One property here is stronger than the JOSE/JWT comparison suggests: because
+signing is P-256 with **RFC 6979** deterministic nonces, a committed signature
+is a pure function of key and message, so the vectors pin the signature bytes
+themselves. JOSE's ECDSA uses a random nonce, so its published examples can
+only pin the signing *input* and then verify — a strictly weaker check.
+
 ## What is actually ours
 
 The contribution is the **integration**, not any new primitive — and it is an

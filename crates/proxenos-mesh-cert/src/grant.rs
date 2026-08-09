@@ -1,0 +1,1574 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Factor-signed grant records and grant sets (gortyn/1.1, ADR 0029): the
+//! third authorization plane's wire format. A grant record is a signature by
+//! the mesh root — the human factor, held in the phone's Secure Enclave — over
+//! a bounded authorization tuple, verified **offline** at the enforcement
+//! point. Where the capability engine answers "may this *session*?" and the
+//! capability envelope answers "may this *seat*?", a grant record answers "did
+//! a *human* authorize this?"
+//!
+//! This module owns FORMAT and SIGNATURE only. The class registry, the
+//! per-class binding codecs and their partial orders, the verdict logic, and
+//! the use-count ledger live in `proxenos-grants`; the [`GrantRecordPayload::binding`]
+//! field is deliberately opaque bytes here. That split is what keeps one shared
+//! verify path across every enforcement point (ADR 0029 decision 3) while this
+//! crate stays pure, offline, and vectored.
+//!
+//! **Two labels deep, and why.** A grant record is signed under a **per-class**
+//! label ([`grant_class_label`]) and a grant set under [`GRANT_SET_DOMAIN_LABEL`]
+//! — the ADR 0019 `LABEL || payload` discipline, with the voucher (ADR 0028
+//! decision 3) as the precedent for adding a parallel family without a format
+//! break. The class is inside the signed payload, so cross-class confusion is
+//! already impossible; the per-class label buys something else, and it is the
+//! reason ADR 0029 decision 1 mandates it: it lets a future **non-root factor
+//! be restricted to a class**. An org authority permitted to sign only
+//! `ssh-admission` grants is a signer constrained to one label — expressible
+//! the moment depth ≥ 2 chains exist (`future/0038`), and unexpressible if
+//! every class shared one label. Per-class *and* per-version, so a class may
+//! also evolve its own encoding alone.
+//!
+//! **Records are individually signed; the set binds which are current.** The
+//! cert/snapshot shape exactly: a [`GrantRecord`] is standalone-verifiable
+//! authorization, and a [`GrantSet`] is the root's signed statement of the
+//! current collection plus a monotonic [`GrantSetPayload::seq`]. **Revocation
+//! is omission** from the next set (ADR 0029 decision 4) — no new revocation
+//! namespace, no snapshot field.
+//!
+//! **No clock here.** Verification checks structure and signatures; it does not
+//! compare `not_before` / `expires_at` against a wall clock. A set installed at
+//! T legitimately outlives grants inside it, so the time window is a *use-time*
+//! question the enforcement point asks through `proxenos-grants`. What this
+//! module does enforce is the FORMAT ceiling on the window
+//! ([`GRANT_MAX_VALIDITY_SECS`]), at mint and re-checked at verify. Staying
+//! clock-free is also what makes the golden vectors byte-stable.
+//!
+//! **Grants carry no secrets** (ADR 0029 decision 9). A leaked grant set is
+//! authorization metadata, never a credential leak — structural incapacity
+//! extends into the grant plane.
+
+use std::collections::BTreeSet;
+
+use p256::ecdsa::signature::{Signer, Verifier};
+use p256::ecdsa::{Signature, VerifyingKey};
+use prost::Message;
+
+use crate::MeshRoot;
+use crate::voucher::valid_pub_sec1;
+
+/// The grant-record format version this crate mints and validates. Trust-
+/// affecting evolution is a new version WITH new per-class labels — unknown
+/// versions are refused BY NAME, never silently ignored (the
+/// [`crate::FORMAT_VERSION`] discipline).
+pub const GRANT_FORMAT_VERSION: u32 = 1;
+
+/// The grant-set format version. Versioned independently of the records it
+/// carries: the container may evolve without reissuing every record, and a
+/// record may evolve without a new container.
+pub const GRANT_SET_FORMAT_VERSION: u32 = 1;
+
+// NOTE: grant domain labels are per-CLASS, per-version, NUL-terminated, and
+// APPEND-ONLY-VERSIONED (the CERT_DOMAIN_LABEL precedent): a v2 of any class
+// appends a NEW `…-v2\0` constant beside these — an existing label value is
+// never edited, and a new class appends a new constant plus its discriminant.
+
+/// Domain label for [`GRANT_CLASS_SSH_ADMISSION`] records (gortyn/phase-2):
+/// may this dialer seat reach the SSH ALPN on this target seat.
+pub const GRANT_SSH_ADMISSION_DOMAIN_LABEL: &[u8] = b"proxenos-grant-ssh-admission-v1\0";
+
+/// Domain label for [`GRANT_CLASS_SSH_SIGNING`] records (gortyn/phase-3): may
+/// this key sign for this destination.
+pub const GRANT_SSH_SIGNING_DOMAIN_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v1\0";
+
+/// Domain label for [`GRANT_CLASS_INFERENCE_EGRESS`] records: may this seat
+/// spend hosted inference, and how much.
+pub const GRANT_INFERENCE_EGRESS_DOMAIN_LABEL: &[u8] = b"proxenos-grant-inference-egress-v1\0";
+
+/// Domain label for [`GRANT_CLASS_PRIVILEGED_COMMAND`] records — the
+/// designed-not-implemented class (ADR 0029 decision 8). The label and
+/// discriminant exist so the class is a citizen of the model from birth and its
+/// eventual arrival is not a format change; **no enforcement point consumes
+/// it**, so a minted one authorizes nothing today.
+pub const GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL: &[u8] = b"proxenos-grant-privileged-command-v1\0";
+
+/// Domain label for [`GrantSetPayload`] signatures — the container, separate
+/// from every record label it carries.
+pub const GRANT_SET_DOMAIN_LABEL: &[u8] = b"proxenos-grant-set-v1\0";
+
+/// [`GrantRecordPayload::class`] discriminant: SSH stream admission
+/// (gortyn/phase-2), binding = dialer seat → target seat.
+pub const GRANT_CLASS_SSH_ADMISSION: u32 = 1;
+
+/// [`GrantRecordPayload::class`] discriminant: ssh-agent signing
+/// (gortyn/phase-3), binding = key fingerprint × parsed destination context.
+pub const GRANT_CLASS_SSH_SIGNING: u32 = 2;
+
+/// [`GrantRecordPayload::class`] discriminant: hosted inference egress, binding
+/// = provider/model subset × request class, with the use-count doubling as the
+/// request budget.
+pub const GRANT_CLASS_INFERENCE_EGRESS: u32 = 3;
+
+/// [`GrantRecordPayload::class`] discriminant: privileged-command approval —
+/// designed only; see [`GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL`].
+pub const GRANT_CLASS_PRIVILEGED_COMMAND: u32 = 4;
+
+/// The hard maximum validity window (365 days) — a FORMAT ceiling enforced at
+/// mint and re-enforced at verify, not an operational policy. Standing
+/// authorizations are the launch shape (the file-ceremony round trip is a human
+/// gesture measured in minutes, so short TTLs would be hostile), which is why
+/// this ceiling is generous where the voucher's 30 days is tight.
+pub const GRANT_MAX_VALIDITY_SECS: u64 = 365 * 24 * 3600;
+
+/// Maximum bytes in the opaque [`GrantRecordPayload::binding`]. This module
+/// cannot interpret a binding, so it bounds one: a ceiling keeps a hostile or
+/// buggy signer from making every verifier decode an unbounded blob.
+pub const GRANT_MAX_BINDING_BYTES: usize = 4096;
+
+/// Maximum records in one [`GrantSet`]. A format ceiling that bounds the verify
+/// loop and the installed footprint; generous for a fleet whose grants are
+/// per-seat, per-class. Raising it is a version bump — old verifiers then
+/// refuse the larger set, which is the fail-closed direction.
+pub const GRANT_SET_MAX_RECORDS: usize = 1024;
+
+/// Maximum bytes in the identifier and scope strings ([`GrantRecordPayload::grant_id`],
+/// `subject_user`, `seat_device_uuid`). Bounds what a verifier stores and what
+/// an audit line can be made to carry.
+pub const GRANT_MAX_ID_BYTES: usize = 128;
+
+/// The signed body of one grant record — ADR 0029 decision 1's authorization
+/// tuple. Canonical bytes = `encode_to_vec()` (the [`crate::CertPayload`]
+/// discipline). Field tags are **append-only from birth**; the format is
+/// golden-vectored in `tests/vectors/`.
+#[derive(Clone, PartialEq, Message)]
+pub struct GrantRecordPayload {
+    /// See [`GRANT_FORMAT_VERSION`]. Stamped by the mint, never the caller.
+    #[prost(uint32, tag = "1")]
+    pub format_version: u32,
+    /// The grant's identity — the ledger key and the revocation reference. An
+    /// **identity, not a replay nonce** (ADR 0029 decision 1): the capability
+    /// envelope is deliberately nonce-less because it counts nothing, and
+    /// budgets do count, so a grant gets an id and, where counted, a ledger row.
+    /// Must be unique within a [`GrantSet`] — a duplicate is a hard error, never
+    /// a silent pick.
+    #[prost(string, tag = "2")]
+    pub grant_id: String,
+    /// The subject `UserId` — which seat *user* this authorizes. `UserId` is
+    /// the seat abstraction; multi-seat is additive by invariant, so the
+    /// subject is carried explicitly rather than assumed to be "the operator".
+    #[prost(string, tag = "3")]
+    pub subject_user: String,
+    /// The seat scope: the cert-bound, fleet-unique `device_uuid` this grant is
+    /// valid on. Resolved to a live `EndpointId` through the installed snapshot
+    /// at verify time, so a grant survives transport-key rotation. **Never a
+    /// hostname** (naming is advisory by invariant) and never a bare transport
+    /// key (not fleet-unique, and it rotates).
+    #[prost(string, tag = "4")]
+    pub seat_device_uuid: String,
+    /// The capability class — a closed enum ([`GRANT_CLASS_SSH_ADMISSION`] and
+    /// friends). Selects the domain label the signature is made under, so an
+    /// unknown class refuses BY NAME before any signature check.
+    #[prost(uint32, tag = "5")]
+    pub class: u32,
+    /// The class-specific binding, **opaque here** — `proxenos-grants` owns the
+    /// per-class codec and partial order. Bounded by
+    /// [`GRANT_MAX_BINDING_BYTES`]. Empty is legal and means "the class's
+    /// broadest binding", which each class defines for itself.
+    #[prost(bytes = "vec", tag = "6")]
+    pub binding: Vec<u8>,
+    /// Validity lower bound (unix seconds, **inclusive**).
+    #[prost(uint64, tag = "7")]
+    pub not_before_unix: u64,
+    /// Validity upper bound (unix seconds, **exclusive**: valid while
+    /// `now < expires_at_unix` — the [`crate::CapabilityEnvelopePayload`] grain).
+    #[prost(uint64, tag = "8")]
+    pub expires_at_unix: u64,
+    /// The optional use budget. **Absent = unbounded uses within the window**
+    /// (the standing-authorization shape); present = a counted budget, spent
+    /// against the seat-local ledger. When present it must be `≥ 1` — a
+    /// zero-use grant authorizes nothing and is refused at mint rather than
+    /// shipped as a puzzle.
+    #[prost(uint32, optional, tag = "9")]
+    pub use_count: Option<u32>,
+}
+
+/// A grant record = canonical [`GrantRecordPayload`] bytes + the P-256 root
+/// signature over `class_label || payload` (the [`crate::DeviceCert`]
+/// container idiom).
+///
+/// No authority claim rides here, unlike [`GrantSetPayload::authority_key_sec1`]:
+/// a record is verified against the pinned root directly, so a record signed by
+/// one root simply fails under another. The set carries the claim because its
+/// `seq` is authority-scoped.
+#[derive(Clone, PartialEq, Message)]
+pub struct GrantRecord {
+    /// Canonical [`GrantRecordPayload`] bytes (the payload half of the signed
+    /// message; the signature covers the class domain label too).
+    #[prost(bytes = "vec", tag = "1")]
+    pub payload: Vec<u8>,
+    /// The 64-byte `r||s` P-256/ECDSA signature by the mesh root.
+    #[prost(bytes = "vec", tag = "2")]
+    pub root_sig: Vec<u8>,
+}
+
+/// The signed body of a grant set: the root's statement of which grants are
+/// current, at a monotonic sequence. Distributed like a snapshot (file, and
+/// coordinator publish) and installed under the caller-owned
+/// install-iff-greater rule.
+#[derive(Clone, PartialEq, Message)]
+pub struct GrantSetPayload {
+    /// See [`GRANT_SET_FORMAT_VERSION`]. Stamped by the mint, never the caller.
+    #[prost(uint32, tag = "1")]
+    pub format_version: u32,
+    /// The authority-scoped monotonic sequence. The consumer's
+    /// install-iff-greater check keys on this; authorities publish from 1 (a
+    /// fresh consumer starts at 0). Monotonicity is what makes
+    /// revocation-by-omission irreversible: a replayed older set never installs.
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    /// The issuing authority's SEC1 public key — a **claim, never a key
+    /// source**, matched byte-equal against the pinned root anchor exactly as
+    /// [`SnapshotPayload::authority_key_sec1`](crate::SnapshotPayload::authority_key_sec1)
+    /// is. Living inside the signed payload, it cannot be replayed across
+    /// authorities.
+    #[prost(bytes = "vec", tag = "3")]
+    pub authority_key_sec1: Vec<u8>,
+    /// The current grant records. Individually-invalid records inside a validly
+    /// signed set **drop silently** at verify (the snapshot's cert discipline)
+    /// — one bad record must not deny every other grant in the fleet.
+    #[prost(message, repeated, tag = "4")]
+    pub records: Vec<GrantRecord>,
+    /// Who this set is complete FOR. **Absent = fleet-wide**: the set carries
+    /// every current grant for every seat, which is the launch shape. **Present
+    /// = complete for that `device_uuid` alone**, and any other seat refuses it.
+    ///
+    /// This field exists because omission means revocation, so a seat must be
+    /// able to tell "this set is complete for me" from "this set was composed
+    /// for somebody else". Without it, per-seat distribution is unsound: a grant
+    /// set is root-signed but not secret, so handing seat B the set composed for
+    /// seat C — a valid artifact with a higher `seq` — would install cleanly on
+    /// B and read as "every one of B's grants was omitted", stripping B of all
+    /// authorization. Absent costs no bytes on the wire, so fleet-wide
+    /// distribution pays nothing for keeping the per-seat option open.
+    #[prost(string, optional, tag = "5")]
+    pub scope_device_uuid: Option<String>,
+    /// When the authority composed this set (unix seconds). Present so a seat
+    /// can reason about **staleness**, which `seq` cannot express.
+    ///
+    /// Install-iff-greater blocks rollback but not *freeze*: a seat holding
+    /// `seq=7` cannot otherwise distinguish "7 is the newest set" from "the
+    /// operator signed 8 revoking me an hour ago, and my courier never
+    /// delivered it". The dangerous case is not a compromised seat — in all
+    /// three launch classes the enforcing seat already holds the resource — but
+    /// an honest seat behind a hostile or merely broken courier, which is the
+    /// ordinary deployment shape. The enforcement layer compares this against a
+    /// seat-configured maximum staleness and fails closed; this module stays
+    /// clock-free and only carries the field.
+    #[prost(uint64, tag = "6")]
+    pub issued_at_unix: u64,
+}
+
+/// A grant set = canonical [`GrantSetPayload`] bytes + the P-256 root signature
+/// over [`GRANT_SET_DOMAIN_LABEL`]` || payload`. **The signature IS the
+/// atomicity**: which grants are current is one signed statement, never a
+/// merge of independently-signed pieces.
+#[derive(Clone, PartialEq, Message)]
+pub struct GrantSet {
+    /// Canonical [`GrantSetPayload`] bytes (the exact signed message body).
+    #[prost(bytes = "vec", tag = "1")]
+    pub payload: Vec<u8>,
+    /// The 64-byte `r||s` P-256/ECDSA signature by the mesh root.
+    #[prost(bytes = "vec", tag = "2")]
+    pub root_sig: Vec<u8>,
+}
+
+/// Why a grant record or set failed mint-time validation or verification.
+/// Variants map **1:1 onto the append-only reason strings**
+/// ([`GrantError::reason`]) that `proxenos-grants` folds into its deny
+/// vocabulary and the `grant.denied` audit kind; frozen from birth (the
+/// [`crate::EnvelopeError`] discipline).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GrantError {
+    /// The payload's `format_version` is not one this validator implements —
+    /// refused BY NAME (the version gate runs before the signature check, so a
+    /// wrong version never surfaces as a bad signature).
+    #[error("unsupported grant format_version")]
+    UnsupportedVersion,
+    /// The payload bytes do not decode, or a required field is empty, or an
+    /// identifier/binding exceeds its ceiling, or the validity window is empty
+    /// or inverted. A well-behaved signer never emits any of these.
+    #[error("malformed grant")]
+    Malformed,
+    /// The `class` is not a known class — fail closed, and refused BY NAME
+    /// before the signature, because the class *selects* the domain label the
+    /// signature would be checked under.
+    #[error("unknown grant class")]
+    UnknownClass,
+    /// A caller-supplied root public key does not parse as a full 65-byte SEC1
+    /// P-256 point.
+    #[error("bad grant authority key")]
+    BadAuthorityKey,
+    /// The set's `authority_key_sec1` claim is not byte-equal to the pinned
+    /// root anchor — a set from another mesh.
+    #[error("grant set authority does not match the pinned root")]
+    AuthorityMismatch,
+    /// The set carries a [`GrantSetPayload::scope_device_uuid`] naming a
+    /// different seat. Refused rather than installed, because installing a set
+    /// composed for someone else would read as "all my grants were revoked".
+    #[error("grant set is scoped to a different seat")]
+    ScopeMismatch,
+    /// The signature bytes are not a well-formed 64-byte `r||s` — distinct from
+    /// [`Self::BadSignature`] (well-formed but non-verifying).
+    #[error("bad grant signature encoding")]
+    BadSignatureEncoding,
+    /// The signature did not verify under the pinned root — a wrong signer or a
+    /// tampered artifact.
+    #[error("bad grant signature")]
+    BadSignature,
+    /// `use_count` is present and zero. A zero-use grant authorizes nothing;
+    /// refused at the source rather than shipped as a puzzle.
+    #[error("grant use_count is zero")]
+    ZeroUseCount,
+    /// The validity window is empty/inverted, or exceeds
+    /// [`GRANT_MAX_VALIDITY_SECS`] — refused at mint and re-enforced at verify.
+    #[error("grant validity window exceeds the hard maximum")]
+    ValidityWindowExceedsMax,
+    /// The set carries more than [`GRANT_SET_MAX_RECORDS`] records.
+    #[error("grant set exceeds the record ceiling")]
+    TooManyRecords,
+    /// Two records in one set share a `grant_id`. The id is the ledger key, so
+    /// an ambiguous one is a hard error — silently picking a winner would make
+    /// a budget mean whichever record the decoder happened to see first.
+    #[error("duplicate grant id in set")]
+    DuplicateGrantId,
+    /// An assemble function was handed signing bytes that do not carry the
+    /// expected label (a stale or cross-typed signer output).
+    #[error("grant signing bytes carry the wrong label")]
+    SigningBytesLabelMismatch,
+}
+
+impl GrantError {
+    /// The append-only reason string. Frozen from birth; a new failure mode is
+    /// a NEW variant + string, never a rename.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::Malformed => "malformed",
+            Self::UnknownClass => "unknown_class",
+            Self::BadAuthorityKey => "bad_authority_key",
+            Self::AuthorityMismatch => "authority_mismatch",
+            Self::ScopeMismatch => "scope_mismatch",
+            Self::BadSignatureEncoding => "bad_signature_encoding",
+            Self::BadSignature => "bad_signature",
+            Self::ZeroUseCount => "zero_use_count",
+            Self::ValidityWindowExceedsMax => "validity_window_exceeds_max",
+            Self::TooManyRecords => "too_many_records",
+            Self::DuplicateGrantId => "duplicate_grant_id",
+            Self::SigningBytesLabelMismatch => "signing_bytes_label_mismatch",
+        }
+    }
+}
+
+/// The domain label a record of `class` at `format_version` is signed under, or
+/// `None` if either is unknown to this validator.
+///
+/// The mapping is keyed on **both** because the labels are per-class *and*
+/// per-version: a class that needs to change its binding encoding gets a
+/// `…-v2\0` label of its own while every other class stays put. Keying on class
+/// alone would have made that first per-class bump an API break on top of a
+/// format event.
+///
+/// The map is **append-only**: a new class or version appends a pairing, and an
+/// existing one is never changed — doing so would invalidate every grant already
+/// signed under it. Callers should gate on the version first so an unknown
+/// version reports as [`GrantError::UnsupportedVersion`] rather than collapsing
+/// into [`GrantError::UnknownClass`].
+pub fn grant_class_label(class: u32, format_version: u32) -> Option<&'static [u8]> {
+    if format_version != GRANT_FORMAT_VERSION {
+        return None;
+    }
+    match class {
+        GRANT_CLASS_SSH_ADMISSION => Some(GRANT_SSH_ADMISSION_DOMAIN_LABEL),
+        GRANT_CLASS_SSH_SIGNING => Some(GRANT_SSH_SIGNING_DOMAIN_LABEL),
+        GRANT_CLASS_INFERENCE_EGRESS => Some(GRANT_INFERENCE_EGRESS_DOMAIN_LABEL),
+        GRANT_CLASS_PRIVILEGED_COMMAND => Some(GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL),
+        _ => None,
+    }
+}
+
+/// The grant ids that appear more than once among `records`. Every copy of a
+/// duplicated id is dropped at verify: the id is the ledger key, so honouring
+/// either copy would make a budget mean whichever record the decoder happened to
+/// see first.
+fn duplicated_ids(records: &[GrantRecord]) -> BTreeSet<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut duplicated: BTreeSet<String> = BTreeSet::new();
+    for record in records {
+        if let Ok(decoded) = GrantRecordPayload::decode(record.payload.as_slice())
+            && !seen.insert(decoded.grant_id.clone())
+        {
+            duplicated.insert(decoded.grant_id);
+        }
+    }
+    duplicated
+}
+
+/// Shape-check a record payload — everything that is a property of the FORMAT
+/// rather than of the clock or of policy. Shared by mint and verify (the
+/// [`crate::verify_cert`] discipline), so a verifier can never admit what a mint
+/// would have refused.
+fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
+    if payload.grant_id.is_empty()
+        || payload.grant_id.len() > GRANT_MAX_ID_BYTES
+        || payload.subject_user.is_empty()
+        || payload.subject_user.len() > GRANT_MAX_ID_BYTES
+        || payload.seat_device_uuid.is_empty()
+        || payload.seat_device_uuid.len() > GRANT_MAX_ID_BYTES
+        || payload.binding.len() > GRANT_MAX_BINDING_BYTES
+    {
+        return Err(GrantError::Malformed);
+    }
+    if payload.use_count == Some(0) {
+        return Err(GrantError::ZeroUseCount);
+    }
+    let window = payload
+        .expires_at_unix
+        .checked_sub(payload.not_before_unix)
+        .ok_or(GrantError::Malformed)?;
+    if window == 0 {
+        return Err(GrantError::Malformed);
+    }
+    if window > GRANT_MAX_VALIDITY_SECS {
+        return Err(GrantError::ValidityWindowExceedsMax);
+    }
+    Ok(())
+}
+
+/// Stamp and validate a record payload, returning the label its signature must
+/// be made under. The one place mint and the external seam agree on what gets
+/// signed.
+fn prepare_record(payload: &mut GrantRecordPayload) -> Result<&'static [u8], GrantError> {
+    payload.format_version = GRANT_FORMAT_VERSION;
+    let label =
+        grant_class_label(payload.class, payload.format_version).ok_or(GrantError::UnknownClass)?;
+    check_record_shape(payload)?;
+    Ok(label)
+}
+
+impl MeshRoot {
+    /// Mint a grant record: stamp [`GRANT_FORMAT_VERSION`], validate what a
+    /// well-behaved signer never emits, and sign `class_label || payload`.
+    ///
+    /// Timestamps are the caller's — this crate stays clock-free, which is what
+    /// makes the golden vectors byte-stable.
+    ///
+    /// The software root is the spike and test path; the real fleet's root
+    /// lives in the phone's Secure Enclave and signs through
+    /// [`grant_record_signing_bytes`] / [`assemble_grant_record`].
+    pub fn mint_grant_record(
+        &self,
+        mut payload: GrantRecordPayload,
+    ) -> Result<GrantRecord, GrantError> {
+        let label = prepare_record(&mut payload)?;
+        let bytes = payload.encode_to_vec();
+        let sig: Signature = self.signing.sign(&crate::labeled(label, &bytes));
+        Ok(GrantRecord {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        })
+    }
+
+    /// Sign a grant set over `records` at `seq`: stamp
+    /// [`GRANT_SET_FORMAT_VERSION`] and the authority claim (this root's own
+    /// SEC1 key), enforce the record ceiling and grant-id uniqueness, and sign
+    /// [`GRANT_SET_DOMAIN_LABEL`]` || payload`.
+    ///
+    /// `scope` is [`GrantSetPayload::scope_device_uuid`]: `None` for a
+    /// fleet-wide set, `Some(device_uuid)` for a set complete for one seat only.
+    ///
+    /// Records are carried as given: each already bears its own root signature,
+    /// and this signature binds *which* records are current at this `seq`.
+    pub fn sign_grant_set(
+        &self,
+        seq: u64,
+        issued_at_unix: u64,
+        scope: Option<&str>,
+        records: Vec<GrantRecord>,
+    ) -> Result<GrantSet, GrantError> {
+        let payload = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq,
+            authority_key_sec1: self.root_public_sec1(),
+            records,
+            scope_device_uuid: scope.map(str::to_owned),
+            issued_at_unix,
+        };
+        check_set_shape(&payload)?;
+        let bytes = payload.encode_to_vec();
+        let sig: Signature = self
+            .signing
+            .sign(&crate::labeled(GRANT_SET_DOMAIN_LABEL, &bytes));
+        Ok(GrantSet {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        })
+    }
+}
+
+/// Shape-check a set payload **at mint**: the record ceiling, the scope string,
+/// and grant-id uniqueness.
+///
+/// The uniqueness rule is deliberately asymmetric with verify. A duplicate id
+/// can only come from a signer bug — the set is root-signed, so nobody else can
+/// inject one — and catching it here stops the bug at the composer, for free,
+/// before a ceremony. Refusing it at *verify* would be a different and much
+/// worse trade: a seat that cannot install any new set can no longer receive
+/// revocations, so one assembler bug would freeze the fleet's authorization
+/// state. Verify therefore drops the ambiguous records and installs the rest.
+fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
+    if payload.records.len() > GRANT_SET_MAX_RECORDS {
+        return Err(GrantError::TooManyRecords);
+    }
+    if let Some(scope) = &payload.scope_device_uuid
+        && (scope.is_empty() || scope.len() > GRANT_MAX_ID_BYTES)
+    {
+        return Err(GrantError::Malformed);
+    }
+    if !duplicated_ids(&payload.records).is_empty() {
+        return Err(GrantError::DuplicateGrantId);
+    }
+    Ok(())
+}
+
+/// Build the canonical, ready-to-sign SIGNING BYTES for an EXTERNAL grant-record
+/// signer — the phone's Secure Enclave, through the ceremony rail. The mint's
+/// stamping and validation with the signature factored out, so the trust logic
+/// stays here and only the signature happens on the device (the
+/// [`crate::external_cert_signing_bytes`] idiom).
+///
+/// Returns `class_label || payload_bytes` — the exact message to sign
+/// (P-256/ECDSA, 64-byte `r||s`); reattach with [`assemble_grant_record`]. Over
+/// the same payload this and [`MeshRoot::mint_grant_record`] produce
+/// **byte-identical** signing bytes — the load-bearing cross-language contract
+/// the committed vectors pin.
+pub fn grant_record_signing_bytes(mut payload: GrantRecordPayload) -> Result<Vec<u8>, GrantError> {
+    let label = prepare_record(&mut payload)?;
+    Ok(crate::labeled(label, &payload.encode_to_vec()))
+}
+
+/// Assemble a [`GrantRecord`] from externally-produced parts: the exact bytes
+/// [`grant_record_signing_bytes`] returned and the device's 64-byte `r||s`
+/// signature over them.
+///
+/// Marshaling, not trust: the label is validated and stripped (a mismatch means
+/// a stale or cross-typed signer output) and the bare payload stored. Because
+/// the label is per-class, the class must be supplied — passing the wrong one
+/// is caught here rather than surfacing later as an unexplained bad signature.
+/// Every trust decision stays in [`verify_grant_record`].
+pub fn assemble_grant_record(
+    class: u32,
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+) -> Result<GrantRecord, GrantError> {
+    let label = grant_class_label(class, GRANT_FORMAT_VERSION).ok_or(GrantError::UnknownClass)?;
+    let payload = signing_bytes
+        .strip_prefix(label)
+        .ok_or(GrantError::SigningBytesLabelMismatch)?
+        .to_vec();
+    Ok(GrantRecord {
+        payload,
+        root_sig: sig64,
+    })
+}
+
+/// Build the canonical, ready-to-sign SIGNING BYTES for an EXTERNAL grant-set
+/// signer — the ceremony's grant-set assembler. Stamps the version and the
+/// authority claim from `root_pub_sec1` (the external signer's own public key:
+/// the self-attestation contract — the signature MUST be by the key whose SEC1
+/// bytes these are, or the set will not verify).
+pub fn grant_set_signing_bytes(
+    seq: u64,
+    issued_at_unix: u64,
+    scope: Option<&str>,
+    records: Vec<GrantRecord>,
+    root_pub_sec1: &[u8],
+) -> Result<Vec<u8>, GrantError> {
+    if !valid_pub_sec1(root_pub_sec1) {
+        return Err(GrantError::BadAuthorityKey);
+    }
+    let payload = GrantSetPayload {
+        format_version: GRANT_SET_FORMAT_VERSION,
+        seq,
+        authority_key_sec1: root_pub_sec1.to_vec(),
+        records,
+        scope_device_uuid: scope.map(str::to_owned),
+        issued_at_unix,
+    };
+    check_set_shape(&payload)?;
+    Ok(crate::labeled(
+        GRANT_SET_DOMAIN_LABEL,
+        &payload.encode_to_vec(),
+    ))
+}
+
+/// Assemble a [`GrantSet`] from externally-produced parts — the
+/// [`assemble_grant_record`] contract, for the container.
+pub fn assemble_grant_set(signing_bytes: Vec<u8>, sig64: Vec<u8>) -> Result<GrantSet, GrantError> {
+    let payload = signing_bytes
+        .strip_prefix(GRANT_SET_DOMAIN_LABEL)
+        .ok_or(GrantError::SigningBytesLabelMismatch)?
+        .to_vec();
+    Ok(GrantSet {
+        payload,
+        root_sig: sig64,
+    })
+}
+
+/// The result of a successful [`verify_grant_record`]: the verified payload,
+/// exposed read-only. **No public constructor** — only verification builds one
+/// (the [`crate::VerifiedEnvelope`] discipline), so holding a
+/// `VerifiedGrantRecord` IS the evidence that the record's signature checked out
+/// against the pinned root.
+///
+/// It is NOT evidence that the grant is currently valid: the time window and
+/// the class binding are `proxenos-grants`' questions, asked at use time.
+#[derive(Debug, Clone)]
+pub struct VerifiedGrantRecord {
+    payload: GrantRecordPayload,
+}
+
+impl VerifiedGrantRecord {
+    /// The ledger key and revocation reference.
+    pub fn grant_id(&self) -> &str {
+        &self.payload.grant_id
+    }
+
+    /// The subject `UserId`.
+    pub fn subject_user(&self) -> &str {
+        &self.payload.subject_user
+    }
+
+    /// The seat scope — the `device_uuid` this grant is valid on.
+    pub fn seat_device_uuid(&self) -> &str {
+        &self.payload.seat_device_uuid
+    }
+
+    /// The capability class ([`GRANT_CLASS_SSH_ADMISSION`] and friends), always
+    /// a known one: an unknown class never verifies.
+    pub fn class(&self) -> u32 {
+        self.payload.class
+    }
+
+    /// Narrow to a [`CurrentGrantRecord`] iff `now_unix` sits inside the
+    /// validity window (`not_before ≤ now < expires_at`, the exclusive upper
+    /// bound this crate uses everywhere).
+    ///
+    /// **This is the only way to reach the binding**, and that is deliberate.
+    /// "Verified" means the signature is authentic, which is a permanent fact
+    /// about the bytes; it does NOT mean the grant is live, which is a fact
+    /// about the clock. Keeping the authorizing field behind this gate turns
+    /// "forgot to check expiry" from a review catch into a compile error — the
+    /// `CapabilityCheckPass`-has-no-public-constructor discipline
+    /// (`proxenos-capabilities`) applied to the grant plane.
+    pub fn valid_at(&self, now_unix: u64) -> Option<CurrentGrantRecord<'_>> {
+        (now_unix >= self.payload.not_before_unix && now_unix < self.payload.expires_at_unix)
+            .then_some(CurrentGrantRecord { record: self })
+    }
+
+    /// Validity lower bound (unix seconds, inclusive).
+    pub fn not_before_unix(&self) -> u64 {
+        self.payload.not_before_unix
+    }
+
+    /// Validity upper bound (unix seconds, exclusive).
+    pub fn expires_at_unix(&self) -> u64 {
+        self.payload.expires_at_unix
+    }
+
+    /// The use budget: `None` = unbounded within the window, `Some(n)` = a
+    /// counted budget of `n ≥ 1` spent against the seat-local ledger.
+    pub fn use_count(&self) -> Option<u32> {
+        self.payload.use_count
+    }
+}
+
+/// A [`VerifiedGrantRecord`] that was inside its validity window at a stated
+/// instant — the only type that exposes the authorizing binding. Obtained from
+/// [`VerifiedGrantRecord::valid_at`] and borrowed from it, so it cannot outlive
+/// the verification it rests on.
+///
+/// Holding one means both halves are established: the signature is authentic
+/// AND the grant was live at the instant the caller supplied. What it still does
+/// NOT mean is that the binding covers the operation, that the seat scope
+/// matches, or that a counted budget remains — those are `proxenos-grants`'
+/// questions, and they compose on top of this.
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentGrantRecord<'a> {
+    record: &'a VerifiedGrantRecord,
+}
+
+impl CurrentGrantRecord<'_> {
+    /// The class-specific binding bytes, for `proxenos-grants` to decode
+    /// against its per-class codec.
+    pub fn binding(&self) -> &[u8] {
+        &self.record.payload.binding
+    }
+
+    /// The ledger key and revocation reference.
+    pub fn grant_id(&self) -> &str {
+        &self.record.payload.grant_id
+    }
+
+    /// The subject `UserId`.
+    pub fn subject_user(&self) -> &str {
+        &self.record.payload.subject_user
+    }
+
+    /// The seat scope this grant is valid on.
+    pub fn seat_device_uuid(&self) -> &str {
+        &self.record.payload.seat_device_uuid
+    }
+
+    /// The capability class.
+    pub fn class(&self) -> u32 {
+        self.record.payload.class
+    }
+
+    /// The use budget: `None` = unbounded within the window.
+    pub fn use_count(&self) -> Option<u32> {
+        self.record.payload.use_count
+    }
+}
+
+/// The result of a successful [`verify_grant_set`]: the sequence and the
+/// records that individually verified. **No public constructor.**
+#[derive(Debug, Clone)]
+pub struct VerifiedGrantSet {
+    seq: u64,
+    issued_at_unix: u64,
+    scope_device_uuid: Option<String>,
+    records: Vec<VerifiedGrantRecord>,
+    dropped_unverifiable: usize,
+    dropped_duplicate_ids: Vec<String>,
+}
+
+impl VerifiedGrantSet {
+    /// The authority-scoped monotonic sequence — what the consumer's
+    /// install-iff-greater check keys on.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// When the authority composed this set (unix seconds) — the input to a
+    /// seat-configured maximum-staleness check. `seq` orders sets; this dates
+    /// them, and only this can distinguish "newest" from "frozen".
+    pub fn issued_at_unix(&self) -> u64 {
+        self.issued_at_unix
+    }
+
+    /// The seat this set is complete for, or `None` for a fleet-wide set.
+    pub fn scope_device_uuid(&self) -> Option<&str> {
+        self.scope_device_uuid.as_deref()
+    }
+
+    /// The records that verified. Records that failed their own signature or
+    /// shape are absent: they dropped, exactly as an invalid cert inside a
+    /// valid snapshot does.
+    pub fn records(&self) -> &[VerifiedGrantRecord] {
+        &self.records
+    }
+
+    /// How many records failed their own signature or shape and were dropped.
+    /// Dropping keeps one bad record from denying the whole fleet, but silence
+    /// would leave an operator with a grant that never works and no signal —
+    /// so the installer audits this rather than ignoring it.
+    pub fn dropped_unverifiable(&self) -> usize {
+        self.dropped_unverifiable
+    }
+
+    /// Grant ids that appeared more than once. **Every** copy was dropped: the
+    /// id is the ledger key, so honouring either would make a budget mean
+    /// whichever record decoded first. Non-empty here is a signer bug, and the
+    /// installer surfaces it — but the set still installs, because refusing it
+    /// outright would mean a composer bug could freeze revocation fleet-wide.
+    pub fn dropped_duplicate_ids(&self) -> &[String] {
+        &self.dropped_duplicate_ids
+    }
+}
+
+/// Verify one grant record against the pinned `root_pub_sec1`, offline and
+/// clock-free, in order:
+///
+/// 1. the payload decodes ([`GrantError::Malformed`]) and its `format_version`
+///    is known ([`GrantError::UnsupportedVersion`]);
+/// 2. its `class` is known ([`GrantError::UnknownClass`]) — this must precede
+///    the signature check, because the class *selects* the label the signature
+///    is verified under; an unknown class would otherwise surface as a bad
+///    signature;
+/// 3. the signature is well-formed and verifies under the pinned root over
+///    `class_label || payload`;
+/// 4. the shape guards pass on the now-authenticated payload.
+///
+/// The time window is deliberately NOT checked here — see the module docs.
+pub fn verify_grant_record(
+    record: &GrantRecord,
+    root_pub_sec1: &[u8],
+) -> Result<VerifiedGrantRecord, GrantError> {
+    let root = VerifyingKey::from_sec1_bytes(root_pub_sec1)
+        .ok()
+        .filter(|_| valid_pub_sec1(root_pub_sec1))
+        .ok_or(GrantError::BadAuthorityKey)?;
+
+    let payload =
+        GrantRecordPayload::decode(record.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+    if payload.format_version != GRANT_FORMAT_VERSION {
+        return Err(GrantError::UnsupportedVersion);
+    }
+    let label =
+        grant_class_label(payload.class, payload.format_version).ok_or(GrantError::UnknownClass)?;
+
+    let sig =
+        Signature::from_slice(&record.root_sig).map_err(|_| GrantError::BadSignatureEncoding)?;
+    root.verify(&crate::labeled(label, &record.payload), &sig)
+        .map_err(|_| GrantError::BadSignature)?;
+
+    check_record_shape(&payload)?;
+    Ok(VerifiedGrantRecord { payload })
+}
+
+/// Verify a grant set against the pinned `root_pub_sec1`, offline and
+/// clock-free.
+///
+/// `seat_device_uuid` is the LOCAL seat's identity, checked against the set's
+/// [`GrantSetPayload::scope_device_uuid`]. A fleet-wide set (no scope) is
+/// accepted by every seat; a scoped set is accepted only by the seat it names.
+///
+/// Hard `Err` — the consumer MUST keep its currently-installed set, since
+/// installing empty on tamper would hand a tamperer a fleet-wide
+/// authorization-DoS lever — on: an undecodable payload, an unknown
+/// `format_version`, an authority claim that does not match the pinned key
+/// byte-equal, a scope naming another seat, a bad outer signature, or a record
+/// count over the ceiling.
+///
+/// **Records drop rather than failing the set**, in two cases, because a set
+/// that cannot install is a set that cannot deliver revocations:
+/// - individually-invalid records drop (the
+///   [`crate::AuthorizedSet::from_snapshot`] cert discipline) — one
+///   unverifiable record must not deny every other grant in the fleet;
+/// - **every copy** of a duplicated `grant_id` drops, since the id is the
+///   ledger key and honouring either copy would make a budget ambiguous. Mint
+///   refuses duplicates outright, so reaching this state means a signer bug;
+///   the counts are reported for the installer to audit rather than swallowed.
+///
+/// Rollback resistance is the **caller's** cross-set check on [`VerifiedGrantSet::seq`]:
+/// install iff `candidate.seq() > installed.seq()`. That check is what makes
+/// revocation-by-omission irreversible.
+pub fn verify_grant_set(
+    set: &GrantSet,
+    root_pub_sec1: &[u8],
+    seat_device_uuid: &str,
+) -> Result<VerifiedGrantSet, GrantError> {
+    let root = VerifyingKey::from_sec1_bytes(root_pub_sec1)
+        .ok()
+        .filter(|_| valid_pub_sec1(root_pub_sec1))
+        .ok_or(GrantError::BadAuthorityKey)?;
+
+    let payload =
+        GrantSetPayload::decode(set.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+    if payload.format_version != GRANT_SET_FORMAT_VERSION {
+        return Err(GrantError::UnsupportedVersion);
+    }
+    if payload.authority_key_sec1.as_slice() != root_pub_sec1 {
+        return Err(GrantError::AuthorityMismatch);
+    }
+
+    let sig = Signature::from_slice(&set.root_sig).map_err(|_| GrantError::BadSignatureEncoding)?;
+    root.verify(&crate::labeled(GRANT_SET_DOMAIN_LABEL, &set.payload), &sig)
+        .map_err(|_| GrantError::BadSignature)?;
+
+    // The scope gate sits AFTER the signature: an unsigned artifact should not
+    // be able to steer which error a seat reports, and the scope is only
+    // meaningful once it is known to be the root's own statement.
+    if let Some(scope) = &payload.scope_device_uuid
+        && scope != seat_device_uuid
+    {
+        return Err(GrantError::ScopeMismatch);
+    }
+    if payload.records.len() > GRANT_SET_MAX_RECORDS {
+        return Err(GrantError::TooManyRecords);
+    }
+
+    let duplicated = duplicated_ids(&payload.records);
+    let mut dropped_unverifiable = 0usize;
+    let mut records = Vec::with_capacity(payload.records.len());
+    for record in &payload.records {
+        match verify_grant_record(record, root_pub_sec1) {
+            Ok(verified) if duplicated.contains(verified.grant_id()) => {}
+            Ok(verified) => records.push(verified),
+            Err(_) => dropped_unverifiable += 1,
+        }
+    }
+
+    Ok(VerifiedGrantSet {
+        seq: payload.seq,
+        issued_at_unix: payload.issued_at_unix,
+        scope_device_uuid: payload.scope_device_uuid,
+        records,
+        dropped_unverifiable,
+        dropped_duplicate_ids: duplicated.into_iter().collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_800_000_000;
+
+    fn payload(class: u32) -> GrantRecordPayload {
+        GrantRecordPayload {
+            format_version: 0, // the mint stamps it
+            grant_id: "grant-0001".into(),
+            subject_user: "user-a".into(),
+            seat_device_uuid: "device-a".into(),
+            class,
+            binding: b"binding-bytes".to_vec(),
+            not_before_unix: NOW,
+            expires_at_unix: NOW + 3600,
+            use_count: None,
+        }
+    }
+
+    /// Sign arbitrary payload bytes under an arbitrary label, bypassing the
+    /// mint's stamping — the only way to build the malformed artifacts the
+    /// refusal matrix needs.
+    fn sign_raw(root: &MeshRoot, label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
+        let sig: Signature = root.signing.sign(&crate::labeled(label, payload_bytes));
+        sig.to_bytes().to_vec()
+    }
+
+    #[test]
+    fn mint_and_verify_round_trips_every_class() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        for class in [
+            GRANT_CLASS_SSH_ADMISSION,
+            GRANT_CLASS_SSH_SIGNING,
+            GRANT_CLASS_INFERENCE_EGRESS,
+            GRANT_CLASS_PRIVILEGED_COMMAND,
+        ] {
+            let record = root.mint_grant_record(payload(class)).expect("mint");
+            let verified = verify_grant_record(&record, &pk).expect("verify");
+            assert_eq!(verified.class(), class);
+            assert_eq!(verified.grant_id(), "grant-0001");
+            assert_eq!(verified.subject_user(), "user-a");
+            assert_eq!(verified.seat_device_uuid(), "device-a");
+            assert_eq!(verified.use_count(), None);
+            // The binding is only reachable through the clock gate.
+            let current = verified.valid_at(NOW).expect("inside the window");
+            assert_eq!(current.binding(), b"binding-bytes");
+        }
+    }
+
+    #[test]
+    fn reason_strings_are_the_frozen_vocabulary() {
+        // Append-only: a new failure mode adds a variant + string; an existing
+        // pairing is never renamed (the audit/deny vocabulary depends on it).
+        for (err, reason) in [
+            (GrantError::UnsupportedVersion, "unsupported_version"),
+            (GrantError::Malformed, "malformed"),
+            (GrantError::UnknownClass, "unknown_class"),
+            (GrantError::BadAuthorityKey, "bad_authority_key"),
+            (GrantError::AuthorityMismatch, "authority_mismatch"),
+            (GrantError::BadSignatureEncoding, "bad_signature_encoding"),
+            (GrantError::BadSignature, "bad_signature"),
+            (GrantError::ZeroUseCount, "zero_use_count"),
+            (
+                GrantError::ValidityWindowExceedsMax,
+                "validity_window_exceeds_max",
+            ),
+            (GrantError::TooManyRecords, "too_many_records"),
+            (GrantError::DuplicateGrantId, "duplicate_grant_id"),
+            (
+                GrantError::SigningBytesLabelMismatch,
+                "signing_bytes_label_mismatch",
+            ),
+        ] {
+            assert_eq!(err.reason(), reason);
+        }
+    }
+
+    #[test]
+    fn unknown_class_refuses_by_name_before_the_signature() {
+        // The class SELECTS the label a signature is checked under, so the
+        // class gate must precede the signature check or an unknown class
+        // surfaces as an unexplained bad signature. The signature here is
+        // well-formed (borrowed from a real mint), so a signature-first
+        // implementation would answer BadSignature and fail this test.
+        let root = MeshRoot::generate();
+        let real = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut unknown = payload(GRANT_CLASS_SSH_ADMISSION);
+        unknown.format_version = GRANT_FORMAT_VERSION;
+        unknown.class = 99;
+        let record = GrantRecord {
+            payload: unknown.encode_to_vec(),
+            root_sig: real.root_sig,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+            GrantError::UnknownClass
+        );
+    }
+
+    #[test]
+    fn version_gate_precedes_the_signature() {
+        // A correctly-signed record of an unknown version must refuse BY NAME.
+        let root = MeshRoot::generate();
+        let mut future = payload(GRANT_CLASS_SSH_ADMISSION);
+        future.format_version = GRANT_FORMAT_VERSION + 1;
+        let bytes = future.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+            GrantError::UnsupportedVersion
+        );
+    }
+
+    #[test]
+    fn class_cannot_be_swapped_after_signing() {
+        // The class lives inside the signed payload, so re-labelling a record
+        // as another class invalidates the signature. Cross-class replay is
+        // impossible even before the per-class labels are considered.
+        let root = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut decoded = GrantRecordPayload::decode(record.payload.as_slice()).expect("decode");
+        decoded.class = GRANT_CLASS_SSH_SIGNING;
+        let swapped = GrantRecord {
+            payload: decoded.encode_to_vec(),
+            root_sig: record.root_sig,
+        };
+        assert_eq!(
+            verify_grant_record(&swapped, &root.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignature
+        );
+    }
+
+    #[test]
+    fn a_record_signed_under_the_wrong_class_label_never_verifies() {
+        // The per-class label is load-bearing on its own: sign a well-formed
+        // ssh-signing payload under the ssh-admission label and it must fail.
+        let root = MeshRoot::generate();
+        let mut p = payload(GRANT_CLASS_SSH_SIGNING);
+        p.format_version = GRANT_FORMAT_VERSION;
+        let bytes = p.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignature
+        );
+    }
+
+    #[test]
+    fn tampering_and_wrong_root_are_refused() {
+        let root = MeshRoot::generate();
+        let other = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        assert_eq!(
+            verify_grant_record(&record, &other.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignature
+        );
+
+        let mut tampered = record.clone();
+        let mut decoded = GrantRecordPayload::decode(tampered.payload.as_slice()).expect("decode");
+        decoded.seat_device_uuid = "device-b".into();
+        tampered.payload = decoded.encode_to_vec();
+        assert_eq!(
+            verify_grant_record(&tampered, &root.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignature
+        );
+
+        let mut short_sig = record.clone();
+        short_sig.root_sig.truncate(10);
+        assert_eq!(
+            verify_grant_record(&short_sig, &root.root_public_sec1()).unwrap_err(),
+            GrantError::BadSignatureEncoding
+        );
+    }
+
+    #[test]
+    fn mint_refuses_what_a_well_behaved_signer_never_emits() {
+        let root = MeshRoot::generate();
+
+        let mut unknown_class = payload(GRANT_CLASS_SSH_ADMISSION);
+        unknown_class.class = 77;
+        assert_eq!(
+            root.mint_grant_record(unknown_class),
+            Err(GrantError::UnknownClass)
+        );
+
+        let mut zero_uses = payload(GRANT_CLASS_SSH_ADMISSION);
+        zero_uses.use_count = Some(0);
+        assert_eq!(
+            root.mint_grant_record(zero_uses),
+            Err(GrantError::ZeroUseCount)
+        );
+
+        let mut inverted = payload(GRANT_CLASS_SSH_ADMISSION);
+        inverted.expires_at_unix = inverted.not_before_unix - 1;
+        assert_eq!(root.mint_grant_record(inverted), Err(GrantError::Malformed));
+
+        let mut empty_window = payload(GRANT_CLASS_SSH_ADMISSION);
+        empty_window.expires_at_unix = empty_window.not_before_unix;
+        assert_eq!(
+            root.mint_grant_record(empty_window),
+            Err(GrantError::Malformed)
+        );
+
+        let mut too_long = payload(GRANT_CLASS_SSH_ADMISSION);
+        too_long.expires_at_unix = too_long.not_before_unix + GRANT_MAX_VALIDITY_SECS + 1;
+        assert_eq!(
+            root.mint_grant_record(too_long),
+            Err(GrantError::ValidityWindowExceedsMax)
+        );
+
+        let mut fat_binding = payload(GRANT_CLASS_SSH_ADMISSION);
+        fat_binding.binding = vec![0u8; GRANT_MAX_BINDING_BYTES + 1];
+        assert_eq!(
+            root.mint_grant_record(fat_binding),
+            Err(GrantError::Malformed)
+        );
+
+        for mutate in [
+            (|p: &mut GrantRecordPayload| p.grant_id = String::new())
+                as fn(&mut GrantRecordPayload),
+            |p: &mut GrantRecordPayload| p.subject_user = String::new(),
+            |p: &mut GrantRecordPayload| p.seat_device_uuid = String::new(),
+            |p: &mut GrantRecordPayload| p.grant_id = "x".repeat(GRANT_MAX_ID_BYTES + 1),
+        ] {
+            let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
+            mutate(&mut bad);
+            assert_eq!(root.mint_grant_record(bad), Err(GrantError::Malformed));
+        }
+    }
+
+    #[test]
+    fn verify_re_enforces_the_shape_guards_a_mint_would_have_refused() {
+        // A signer that skipped the mint (external seam misuse, or a future
+        // buggy signer) must not get a shape past the verifier.
+        let root = MeshRoot::generate();
+        let mut zero_uses = payload(GRANT_CLASS_SSH_ADMISSION);
+        zero_uses.format_version = GRANT_FORMAT_VERSION;
+        zero_uses.use_count = Some(0);
+        let bytes = zero_uses.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+            GrantError::ZeroUseCount
+        );
+    }
+
+    #[test]
+    fn verification_is_clock_free_by_design() {
+        // A long-expired record still VERIFIES: the signature is a fact, the
+        // time window is a use-time question proxenos-grants asks. A set
+        // installed at T legitimately outlives grants inside it, so folding the
+        // clock in here would make installation order decide authorization.
+        let root = MeshRoot::generate();
+        let mut ancient = payload(GRANT_CLASS_SSH_ADMISSION);
+        ancient.not_before_unix = 1;
+        ancient.expires_at_unix = 2;
+        let record = root.mint_grant_record(ancient).expect("mint");
+        let verified = verify_grant_record(&record, &root.root_public_sec1()).expect("verify");
+        assert_eq!(verified.not_before_unix(), 1);
+        assert_eq!(verified.expires_at_unix(), 2);
+    }
+
+    #[test]
+    fn a_bad_authority_key_is_refused_before_anything_else() {
+        let root = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        assert_eq!(
+            verify_grant_record(&record, b"not-a-key").unwrap_err(),
+            GrantError::BadAuthorityKey
+        );
+    }
+
+    #[test]
+    fn set_round_trips_and_carries_its_sequence() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let a = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut second = payload(GRANT_CLASS_INFERENCE_EGRESS);
+        second.grant_id = "grant-0002".into();
+        second.use_count = Some(5);
+        let b = root.mint_grant_record(second).expect("mint");
+
+        let set = root
+            .sign_grant_set(7, NOW, None, vec![a, b])
+            .expect("sign set");
+        let verified = verify_grant_set(&set, &pk, "device-a").expect("verify set");
+        assert_eq!(verified.seq(), 7);
+        assert_eq!(verified.records().len(), 2);
+        assert_eq!(verified.records()[1].use_count(), Some(5));
+    }
+
+    #[test]
+    fn set_refuses_a_foreign_authority_and_a_tampered_signature() {
+        let root = MeshRoot::generate();
+        let other = MeshRoot::generate();
+        let set = root.sign_grant_set(1, NOW, None, vec![]).expect("sign set");
+        // Signed by `root`, verified against `other`: the authority claim is
+        // checked byte-equal first, so this refuses by name rather than as a
+        // bad signature.
+        assert_eq!(
+            verify_grant_set(&set, &other.root_public_sec1(), "device-a").unwrap_err(),
+            GrantError::AuthorityMismatch
+        );
+
+        let mut tampered = set.clone();
+        let mut decoded = GrantSetPayload::decode(tampered.payload.as_slice()).expect("decode");
+        decoded.seq = 99;
+        tampered.payload = decoded.encode_to_vec();
+        assert_eq!(
+            verify_grant_set(&tampered, &root.root_public_sec1(), "device-a").unwrap_err(),
+            GrantError::BadSignature
+        );
+    }
+
+    #[test]
+    fn set_drops_individually_invalid_records_but_keeps_the_rest() {
+        // The snapshot's cert discipline: one unverifiable record must not deny
+        // every other grant in the fleet.
+        let root = MeshRoot::generate();
+        let other = MeshRoot::generate();
+        let good = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut foreign_payload = payload(GRANT_CLASS_SSH_ADMISSION);
+        foreign_payload.grant_id = "grant-foreign".into();
+        let foreign = other.mint_grant_record(foreign_payload).expect("mint");
+
+        let set = root
+            .sign_grant_set(1, NOW, None, vec![good, foreign])
+            .expect("sign set");
+        let verified =
+            verify_grant_set(&set, &root.root_public_sec1(), "device-a").expect("verify set");
+        assert_eq!(verified.records().len(), 1);
+        assert_eq!(verified.records()[0].grant_id(), "grant-0001");
+    }
+
+    #[test]
+    fn set_refuses_a_duplicate_grant_id() {
+        // The id is the ledger key; silently picking a winner would make a
+        // budget mean whichever record the decoder happened to see first.
+        let root = MeshRoot::generate();
+        let a = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let b = root
+            .mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
+            .expect("mint");
+        assert_eq!(
+            root.sign_grant_set(1, NOW, None, vec![a, b]),
+            Err(GrantError::DuplicateGrantId)
+        );
+    }
+
+    #[test]
+    fn set_refuses_more_records_than_the_ceiling() {
+        let root = MeshRoot::generate();
+        let records = (0..=GRANT_SET_MAX_RECORDS)
+            .map(|i| {
+                let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+                p.grant_id = format!("grant-{i:05}");
+                root.mint_grant_record(p).expect("mint")
+            })
+            .collect();
+        assert_eq!(
+            root.sign_grant_set(1, NOW, None, records),
+            Err(GrantError::TooManyRecords)
+        );
+    }
+
+    #[test]
+    fn the_external_seam_is_byte_identical_to_the_software_mint() {
+        // The cross-language contract the phone's signer depends on: the bytes
+        // the device signs are exactly the bytes the software mint signs.
+        let root = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let signing_bytes =
+            grant_record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("signing bytes");
+        assert_eq!(
+            signing_bytes,
+            crate::labeled(GRANT_SSH_ADMISSION_DOMAIN_LABEL, &record.payload)
+        );
+
+        let reassembled = assemble_grant_record(
+            GRANT_CLASS_SSH_ADMISSION,
+            signing_bytes,
+            record.root_sig.clone(),
+        )
+        .expect("assemble");
+        assert_eq!(reassembled, record);
+        verify_grant_record(&reassembled, &root.root_public_sec1()).expect("verify");
+    }
+
+    #[test]
+    fn the_external_set_seam_round_trips() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let signing_bytes = grant_set_signing_bytes(3, NOW, None, vec![record.clone()], &pk)
+            .expect("signing bytes");
+        let native = root
+            .sign_grant_set(3, NOW, None, vec![record])
+            .expect("sign set");
+        assert_eq!(
+            signing_bytes,
+            crate::labeled(GRANT_SET_DOMAIN_LABEL, &native.payload)
+        );
+
+        let assembled =
+            assemble_grant_set(signing_bytes, native.root_sig.clone()).expect("assemble");
+        assert_eq!(assembled, native);
+        assert_eq!(
+            verify_grant_set(&assembled, &pk, "device-a")
+                .expect("verify")
+                .seq(),
+            3
+        );
+    }
+
+    #[test]
+    fn assemble_rejects_a_stale_or_cross_typed_signer_output() {
+        let root = MeshRoot::generate();
+        let bytes = grant_record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("bytes");
+
+        // Right bytes, wrong class: caught here rather than surfacing later as
+        // an unexplained bad signature.
+        assert_eq!(
+            assemble_grant_record(GRANT_CLASS_SSH_SIGNING, bytes.clone(), vec![0; 64]),
+            Err(GrantError::SigningBytesLabelMismatch)
+        );
+        assert_eq!(
+            assemble_grant_record(404, bytes.clone(), vec![0; 64]),
+            Err(GrantError::UnknownClass)
+        );
+        assert_eq!(
+            assemble_grant_set(bytes, vec![0; 64]),
+            Err(GrantError::SigningBytesLabelMismatch)
+        );
+
+        let set_bytes =
+            grant_set_signing_bytes(1, NOW, None, vec![], &root.root_public_sec1()).expect("bytes");
+        assert_eq!(
+            assemble_grant_record(GRANT_CLASS_SSH_ADMISSION, set_bytes, vec![0; 64]),
+            Err(GrantError::SigningBytesLabelMismatch)
+        );
+    }
+
+    #[test]
+    fn the_external_set_seam_requires_a_full_sec1_authority_key() {
+        assert_eq!(
+            grant_set_signing_bytes(1, NOW, None, vec![], b"short"),
+            Err(GrantError::BadAuthorityKey)
+        );
+    }
+
+    #[test]
+    fn every_class_has_a_distinct_non_prefixing_label() {
+        // The same guard the crate-wide freeze table applies, kept local so a
+        // new class cannot be added without tripping it here first.
+        let labels: Vec<&[u8]> = [
+            GRANT_CLASS_SSH_ADMISSION,
+            GRANT_CLASS_SSH_SIGNING,
+            GRANT_CLASS_INFERENCE_EGRESS,
+            GRANT_CLASS_PRIVILEGED_COMMAND,
+        ]
+        .iter()
+        .map(|c| grant_class_label(*c, GRANT_FORMAT_VERSION).expect("known class"))
+        .chain(std::iter::once(GRANT_SET_DOMAIN_LABEL))
+        .collect();
+        for (i, a) in labels.iter().enumerate() {
+            assert_eq!(a.last(), Some(&0u8), "labels are NUL-terminated");
+            for (j, b) in labels.iter().enumerate() {
+                if i != j {
+                    assert!(!a.starts_with(b), "labels must not prefix one another");
+                }
+            }
+        }
+        assert_eq!(grant_class_label(0, GRANT_FORMAT_VERSION), None);
+        assert_eq!(grant_class_label(u32::MAX, GRANT_FORMAT_VERSION), None);
+    }
+
+    #[test]
+    fn the_clock_gate_brackets_the_window_exactly() {
+        // Lower bound inclusive, upper bound exclusive — the grain the whole
+        // crate uses. The binding is unreachable outside it.
+        let root = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let verified = verify_grant_record(&record, &root.root_public_sec1()).expect("verify");
+        assert!(verified.valid_at(NOW - 1).is_none(), "before not_before");
+        assert!(verified.valid_at(NOW).is_some(), "not_before is inclusive");
+        assert!(verified.valid_at(NOW + 3599).is_some(), "inside");
+        assert!(
+            verified.valid_at(NOW + 3600).is_none(),
+            "expires_at is exclusive"
+        );
+        assert!(verified.valid_at(u64::MAX).is_none(), "long expired");
+    }
+
+    #[test]
+    fn a_fleet_wide_set_is_accepted_by_any_seat() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let set = root.sign_grant_set(1, NOW, None, vec![]).expect("sign set");
+        for seat in ["device-a", "device-b", "device-zzz"] {
+            let verified = verify_grant_set(&set, &pk, seat).expect("fleet-wide set verifies");
+            assert_eq!(verified.scope_device_uuid(), None);
+        }
+    }
+
+    #[test]
+    fn a_scoped_set_is_refused_by_every_other_seat() {
+        // Without this gate, per-seat distribution is unsound: a grant set is
+        // root-signed but not secret, so handing seat B the set composed for
+        // seat C would install cleanly and read as "all of B's grants were
+        // omitted" — stripping B of authorization with a public artifact.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let set = root
+            .sign_grant_set(1, NOW, Some("device-a"), vec![record])
+            .expect("sign set");
+
+        let mine = verify_grant_set(&set, &pk, "device-a").expect("the named seat accepts");
+        assert_eq!(mine.scope_device_uuid(), Some("device-a"));
+        assert_eq!(mine.records().len(), 1);
+
+        assert_eq!(
+            verify_grant_set(&set, &pk, "device-b").unwrap_err(),
+            GrantError::ScopeMismatch
+        );
+    }
+
+    #[test]
+    fn verify_drops_every_copy_of_a_duplicated_id_but_still_installs() {
+        // Mint refuses duplicates outright, so this state means a signer bug.
+        // Verify must not refuse the set: a seat that cannot install a set can
+        // no longer receive revocations, so one composer bug would freeze the
+        // fleet's authorization state.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let dup_a = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let dup_b = root
+            .mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
+            .expect("mint");
+        let mut unique_payload = payload(GRANT_CLASS_SSH_SIGNING);
+        unique_payload.grant_id = "grant-unique".into();
+        let unique = root.mint_grant_record(unique_payload).expect("mint");
+
+        // Assemble past the mint guard, the way a buggy external signer would.
+        let signing_bytes = grant_set_signing_bytes(9, NOW, None, vec![dup_a, dup_b, unique], &pk);
+        assert_eq!(
+            signing_bytes.as_ref().unwrap_err(),
+            &GrantError::DuplicateGrantId,
+            "the mint-side guard still refuses at the source"
+        );
+
+        let payload_bytes = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 9,
+            authority_key_sec1: pk.clone(),
+            records: vec![
+                root.mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+                    .expect("mint"),
+                root.mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
+                    .expect("mint"),
+                {
+                    let mut p = payload(GRANT_CLASS_SSH_SIGNING);
+                    p.grant_id = "grant-unique".into();
+                    root.mint_grant_record(p).expect("mint")
+                },
+            ],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+        }
+        .encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            payload: payload_bytes,
+        };
+
+        let verified = verify_grant_set(&set, &pk, "device-a").expect("the set still installs");
+        assert_eq!(verified.seq(), 9);
+        assert_eq!(verified.records().len(), 1, "both duplicates dropped");
+        assert_eq!(verified.records()[0].grant_id(), "grant-unique");
+        assert_eq!(verified.dropped_duplicate_ids(), ["grant-0001"]);
+        assert_eq!(verified.dropped_unverifiable(), 0);
+    }
+
+    #[test]
+    fn the_set_reports_how_many_records_it_dropped() {
+        let root = MeshRoot::generate();
+        let other = MeshRoot::generate();
+        let good = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut foreign_payload = payload(GRANT_CLASS_SSH_ADMISSION);
+        foreign_payload.grant_id = "grant-foreign".into();
+        let foreign = other.mint_grant_record(foreign_payload).expect("mint");
+        let set = root
+            .sign_grant_set(1, NOW, None, vec![good, foreign])
+            .expect("sign set");
+        let verified =
+            verify_grant_set(&set, &root.root_public_sec1(), "device-a").expect("verify set");
+        assert_eq!(verified.records().len(), 1);
+        assert_eq!(verified.dropped_unverifiable(), 1);
+        assert!(verified.dropped_duplicate_ids().is_empty());
+    }
+
+    #[test]
+    fn the_class_label_map_is_keyed_on_class_and_version() {
+        // A future per-class v2 gets its own label without disturbing the
+        // others; an unknown version has no label at all.
+        assert_eq!(
+            grant_class_label(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION),
+            Some(GRANT_SSH_ADMISSION_DOMAIN_LABEL)
+        );
+        assert_eq!(
+            grant_class_label(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION + 1),
+            None
+        );
+        assert_eq!(grant_class_label(GRANT_CLASS_SSH_ADMISSION, 0), None);
+    }
+}

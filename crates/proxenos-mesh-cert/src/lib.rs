@@ -102,6 +102,7 @@ use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
 
 mod envelope;
+mod grant;
 mod subscribe_bind;
 mod voucher;
 
@@ -110,6 +111,17 @@ pub use envelope::{
     ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
     ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, FLEET_VIEW_ENVELOPE_TTL_SECS,
     INFERENCE_ENVELOPE_TTL_SECS, VerifiedEnvelope, mint_envelope, verify_envelope,
+};
+pub use grant::{
+    CurrentGrantRecord, GRANT_CLASS_INFERENCE_EGRESS, GRANT_CLASS_PRIVILEGED_COMMAND,
+    GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING, GRANT_FORMAT_VERSION,
+    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_MAX_BINDING_BYTES, GRANT_MAX_ID_BYTES,
+    GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL, GRANT_SET_DOMAIN_LABEL,
+    GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SSH_ADMISSION_DOMAIN_LABEL,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL, GrantError, GrantRecord, GrantRecordPayload, GrantSet,
+    GrantSetPayload, VerifiedGrantRecord, VerifiedGrantSet, assemble_grant_record,
+    assemble_grant_set, grant_class_label, grant_record_signing_bytes, grant_set_signing_bytes,
+    verify_grant_record, verify_grant_set,
 };
 pub use subscribe_bind::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
