@@ -580,3 +580,43 @@ async fn a_peer_naming_this_seat_does_not_borrow_the_peer_lists_authority() {
         "self-scope is allow_self_requester's to grant, not the peer list's"
     );
 }
+
+#[tokio::test]
+async fn a_peer_outside_the_grants_requester_set_is_refused() {
+    // The membership test above proves the OUTER gate; this proves the grant's
+    // own requester scope. The fix review found that replacing the non-self
+    // branch of the Requester::Peer arm with `true` — so any current fleet
+    // member could drive this seat's agent to sign, regardless of what the
+    // human approved — survived the whole suite.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER, OTHER]);
+    let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
+    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+        b.allow_self_requester = false;
+        b.requester_device_uuids = vec![PEER.into()];
+    }
+    let set = signed_set(
+        &root,
+        vec![record_payload("g-1", GrantClass::SshSigning, &binding)],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+    let op = |who| ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::Peer(who),
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(HOST_FP),
+        },
+    };
+
+    assert!(matches!(
+        verify(&op(PEER), &c, &ledger).await,
+        Verdict::Allow { .. }
+    ));
+    assert_eq!(
+        verify(&op(OTHER), &c, &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "a member the grant never named must not be authorized by membership alone"
+    );
+}

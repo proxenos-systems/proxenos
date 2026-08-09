@@ -39,9 +39,14 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
             "binding-inference-egress.bin",
             GrantClass::InferenceEgress,
             Binding::InferenceEgress(proxenos_grants::InferenceEgressBinding {
+                // Two scopes SHARING a provider and differing only in the
+                // any_endpoint_host bit — the one shape in which that bit is
+                // the ordering key's tie-breaker. Without it the bit's role in
+                // the canonical order is pinned by nothing and freezes unpinned.
                 provider_scopes: vec![
                     provider_scope("anthropic", None, &["claude-x"]),
                     provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
+                    provider_scope("openai_compatible", None, &["llama"]),
                 ],
                 any_request_class: false,
                 request_classes: vec!["large".into()],

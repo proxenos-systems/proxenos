@@ -2,4 +2,6 @@
 
 	anthropic*claude-x
 *
-openai_compatibleapi.groq.com*gpt-osslarge
+openai_compatibleapi.groq.com*gpt-oss
+
+openai_compatible*llamalarge

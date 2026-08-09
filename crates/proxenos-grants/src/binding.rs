@@ -24,8 +24,15 @@
 //! the human never sees, riding inside the signature forever — the same defect
 //! one level down. The check also pins set ordering and varint minimality, so
 //! the bytes a phone produces from rendered fields are the bytes a verifier
-//! decodes. The cost is deliberate: **no appended tag is ever v1-compatible**,
-//! and binding evolution is a new per-class label.
+//! decodes.
+//!
+//! Note precisely what that check does NOT buy, because the obvious reading is
+//! wrong: prost omits any field sitting at its proto3 default, so a v2 message
+//! whose appended fields are all default-valued encodes **byte-identically to
+//! v1** and passes the v1 canonical check unchanged. Only a *non-default*
+//! append refuses. The canonical check is therefore not a backstop against
+//! forgetting to bump the label — **binding evolution is a new per-class label,
+//! unconditionally**, and that discipline is the only thing enforcing it.
 //!
 //! **3. Wildcards are affirmative bits, never emptiness.** Every dimension that
 //! can mean "any" carries its own `any_*` flag, and a set is either non-empty or

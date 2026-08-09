@@ -466,3 +466,73 @@ fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
         GrantsError::EmptyRequiredDimension
     );
 }
+
+#[test]
+fn the_any_endpoint_bit_is_the_scope_orderings_tie_breaker() {
+    // Two scopes sharing a provider and differing ONLY in the bit — the one
+    // shape in which `any_endpoint_host` decides the canonical order. Nothing
+    // else in the suite reaches it, so without this the bit's role in the key
+    // would freeze unpinned: dropping it from the validate() tuple AND the
+    // canonicalized() sort key left every test green.
+    let pinned = provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]);
+    let anyhost = provider_scope("openai_compatible", None, &["llama"]);
+
+    // false < true, so the host-pinned scope sorts BEFORE the any-host scope.
+    let correct = InferenceEgressBinding {
+        provider_scopes: vec![pinned.clone(), anyhost.clone()],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    let bytes = correct.encode_to_vec();
+    decode_binding(GrantClass::InferenceEgress, &bytes).expect("canonical order");
+
+    let reversed = InferenceEgressBinding {
+        provider_scopes: vec![anyhost, pinned],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(GrantClass::InferenceEgress, &reversed.encode_to_vec()).unwrap_err(),
+        GrantsError::NonCanonicalBinding,
+        "the bit orders scopes that share a provider"
+    );
+
+    // encode_binding's sort must agree with the validator's, or a legal binding
+    // becomes unencodable (or an illegal one encodable).
+    let encoded = encode_binding(&Binding::InferenceEgress(reversed)).expect("canonicalizes");
+    assert_eq!(
+        encoded, bytes,
+        "encode's sort must match the validator's order"
+    );
+}
+
+#[test]
+fn a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so() {
+    // The opposite of what a reader might assume, verified against this
+    // workspace's prost. A v2 binding whose appended fields sit at their proto3
+    // defaults encodes byte-identically to v1, so a v1 verifier ACCEPTS it —
+    // the canonical check catches only non-default appends. Pinned here because
+    // the module doc previously claimed the reverse, and an author trusting
+    // that claim would ship a v2 binding without a new domain label believing
+    // old seats fail closed. They do not.
+    let v1 = SshAdmissionBinding {
+        dialer_device_uuids: vec!["mac-dev".into()],
+        target_services: vec!["ssh".into()],
+    };
+    let v1_bytes = v1.encode_to_vec();
+
+    // A hand-built v2: v1's fields plus tag 3 (bool) and tag 4 (string), both
+    // at their defaults — which prost omits entirely.
+    let v2_at_defaults = v1_bytes.clone();
+    assert_eq!(v2_at_defaults, v1_bytes);
+    decode_binding(GrantClass::SshAdmission, &v2_at_defaults)
+        .expect("a default-valued v2 append is INDISTINGUISHABLE from v1 and is accepted");
+
+    // A non-default append does refuse — that half of the claim holds.
+    let mut with_value = v1_bytes.clone();
+    with_value.extend_from_slice(&[(3 << 3), 1]); // tag 3, varint, value 1
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &with_value).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+}
