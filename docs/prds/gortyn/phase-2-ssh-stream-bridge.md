@@ -51,6 +51,14 @@
      recorded: `.mesh` is not an IANA-reserved TLD (a future public `.mesh`
      domain the operator also ssh'es to would be glob-shadowed by this
      stanza), and the glob claims the whole suffix on that client.
+   - *Precedence note (measured 2026-08-09, session-bind survey):* a global
+     `IdentityAgent` in `~/.ssh/config` — a 1Password/Bitwarden/Secretive setup
+     is exactly this — **silently overrides `$SSH_AUTH_SOCK`**, with no error.
+     The survey's first run recorded zero agent traffic for that reason. The
+     enable flow must therefore write `IdentityAgent` explicitly in its stanza
+     when phase-3's brokered socket is in play, and must not assume the
+     environment variable reaches the client; `Include` ordering against a
+     pre-existing `Host *` block needs checking at implementation.
 4. **Host-key pinning via KnownHostsCommand.** proxd maintains a host-key pin
    store keyed by the target's **`device_uuid`** (the cert-bound identity —
    stable across transport-key rotation), populated by first-connect pin over

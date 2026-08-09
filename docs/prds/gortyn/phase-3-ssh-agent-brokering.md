@@ -48,6 +48,15 @@ agents. That gap is the differentiator and also the immediate internal need
    SSHSIG blob (`SSHSIG` magic) with an allow-listed namespace (initially
    `git`; additions per-grant). Malformed or unrecognized structures are
    refused. proxd never signs opaque bytes.
+   - *Amendment (2026-08-09, from the session-bind survey — see the evidence
+     note below):* clause (a) as written admits only the classic `publickey`
+     method, which **no current OpenSSH client uses**. The validator MUST also
+     admit `publickey-hostbound-v00@openssh.com` (OpenSSH 8.9+), whose blob
+     appends the **server host key** after the offered public key. That field
+     is the strongest destination signal available — it is inside the bytes
+     being signed, so it needs no per-connection extension state — and it is
+     what the binding's hostname dimension should key on, with session-bind as
+     the corroborating second channel.
 4. **Verdict model:** the phase-1 tri-state — allow (auto, within an
    attenuated `ssh-signing` grant), prompt (human-in-loop per grant policy),
    deny. Out-of-scope is deny, not prompt; prompt is reserved for grants
@@ -92,6 +101,39 @@ socket. The existing `git_ssh_auth` credential-operation discriminant
 (currently consumer-less in the capability vocabulary) is the natural hook;
 the exact grant shape lands at the build session (grant-variant tags 27+,
 append-only).
+
+## Evidence note — the session-bind survey (2026-08-09)
+
+Measured before the `ssh-signing` binding encoding locks, because the binding's
+hostname dimension is only worth what real clients actually supply. Rig,
+method, and honest limits: [`spikes/ssh-session-bind-survey/`](../../../spikes/ssh-session-bind-survey/README.md);
+raw evidence in that spike's `results/`. Nine signatures across eight legs, on
+a throwaway agent/key/sshd — the four findings that bear on this PRD:
+
+1. **Two binding channels, not one.** Every transport signature from OpenSSH
+   10.3p1 (`ssh`, `scp`, `sftp`, `rsync`, `git push`, `git clone`) carried
+   *both* `session-bind@openssh.com` *and* the
+   `publickey-hostbound-v00@openssh.com` method, naming the same host key with
+   zero disagreements.
+2. **The hostbound method is the stronger channel** — it is the reason for the
+   amendment to locked decision 3. The host key rides inside the signed blob,
+   so the parser this PRD already mandates yields the destination directly, with
+   no per-connection extension state to track or trust.
+3. **Pre-8.9 degrades cleanly, and no worse than assumed.** OpenSSH 8.4p1 sent
+   plain `publickey`: no extension, no host key, user + service only. The
+   degradation is binary — a client has both channels or neither — which makes
+   "record client capability in audit" a two-valued fact rather than a spectrum.
+4. **SSHSIG has no destination to bind, on any version.** Git commit signing
+   opens no session, so `git`-namespace signatures carry no host context at
+   all. Host-shaped binding is structurally inapplicable there; the namespace
+   allow-list is the whole control, as this PRD already assumes.
+
+One operational finding, for the phase-2 `proxenos-ssh enable` flow rather than
+this phase: a global `IdentityAgent` in `~/.ssh/config` **silently overrides
+`$SSH_AUTH_SOCK`** — the survey's first run recorded zero traffic for exactly
+that reason. Any host-side brokering flow that assumes the environment variable
+suffices is bypassed with no error. (Inside a sandbox the injected socket is
+unambiguous; this bites the host-side flow only.)
 
 ## Increments and gates
 
@@ -165,10 +207,12 @@ demonstrated under a deliberately noisy sandbox (no prompt-fatigue DoS).
 Key exfiltration: structurally impossible at every increment — private keys
 exist only in the upstream agent (1–2) or Secure Enclave (3); proxd and
 sandboxes see messages and signatures only. Unauthorized destination:
-bounded by session-bind hostkey binding for OpenSSH ≥ 8.9 clients; for older
-clients granularity degrades to user + service — compensate with per-grant
-rate limits and prompt-class defaults, and record client capability in
-audit. Signature oracle: locked decision 3. Cross-sandbox confused deputy:
+bounded by the hostbound userauth method and session-bind hostkey binding for
+OpenSSH ≥ 8.9 clients — both measured on 100% of transport signatures from a
+current client (evidence note above); for older clients granularity degrades to
+user + service, measured at 0% bound on 8.4p1 — compensate with per-grant rate
+limits and prompt-class defaults, and record client capability in audit (a
+two-valued fact: both channels or neither). Signature oracle: locked decision 3. Cross-sandbox confused deputy:
 locked decision 6. Prompt-fatigue DoS: G8 (with increment 3). Replay:
 userauth signatures bind session-id and SSHSIG binds message hash —
 server-side concern; noted, not mitigated here. Related prior record: the
