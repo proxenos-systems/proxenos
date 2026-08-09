@@ -1,0 +1,308 @@
+# PRD: gortyn/phase-2 — SSH stream bridge over mesh
+
+> **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
+> landed 2026-08-08. Owner: DD. Peer deliverable to
+> [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
+> consumes the `ssh-admission` grant class from
+> [gortyn/phase-1](phase-1-capability-grant-model.md).
+> **Framing:** SSH needs a byte stream to the target and a key to
+> authenticate with. The agent phase is the credential half; this is the
+> transport half; fleet SSH is the composition, and the joint demo is the
+> shared capstone artifact. Client-capture principle: a `ProxyCommand` bridge
+> captures every SSH client — ssh, scp, sftp, rsync-over-ssh, Ansible, VS
+> Code Remote-SSH — unmodified. Dial-and-splice is dumbpipe's whole job and
+> people already use dumbpipe as an SSH transport; this phase is that pattern
+> with admission, policy, pinning, and audit.
+
+## Locked decisions
+
+1. **proxd never terminates SSH.** The SSH session's own end-to-end crypto is
+   preserved inside the QUIC tunnel; the double-encryption cost is accepted
+   knowingly (AES-NI/ChaCha make it cheap). Structural incapacity extends to
+   the SSH plane: no component of Proxenos can see session plaintext, at any
+   tier, for any customer. This is the load-bearing differentiator against
+   Tailscale SSH (which terminates) and the reason the audit story is
+   metadata-only by construction.
+2. **ProxyCommand architecture.** The ProxyCommand invokes a thin client
+   binary that speaks to the local daemon over its control socket; the daemon
+   resolves mesh name → seat, opens a fresh bidi stream on the
+   **`proxenos/ssh/1`** ALPN over the warm iroh connection, and splices
+   stdio. Target-side proxd splices the stream to a stock sshd bound
+   `ListenAddress 127.0.0.1` (default port 22 on loopback; a dedicated
+   loopback instance is an operator option). Stock sshd, stock ssh, both
+   ends.
+   - *Naming note (deviation from the draft recorded):* `proxd` names the
+     daemon binary specifically and carries no subcommands; per the naming
+     conventions the client is a **`proxenos-*` binary** (working spelling
+     `proxenos-ssh dial %h` / `proxenos-ssh enable`; final name at the build
+     session). The draft's daemon-subcommand spelling is rejected unless
+     `docs/naming.md` is amended first.
+   - *The dial door* is a new IPC RPC (tags 99+, append-only) that follows
+     the PTY-attach mode-switch pattern (tag 91): every refusal answers in
+     RPC mode BEFORE the connection switches to raw splice framing. It names
+     an engine-plane capability grant (Principle 16; shape at the build
+     session, grant-variant tags 27+).
+3. **One-command client setup.** `proxenos-ssh enable` writes an OpenSSH
+   `Include` file (`~/.ssh/config.d/proxenos`) containing a
+   `Match host *.mesh` stanza with `ProxyCommand` and `KnownHostsCommand`.
+   Zero per-host configuration thereafter.
+   - *Suffix note:* `.mesh` is an OpenSSH `Match host` glob — ProxyCommand
+     bypasses DNS entirely, so no resolver is involved. Two honesty caveats,
+     recorded: `.mesh` is not an IANA-reserved TLD (a future public `.mesh`
+     domain the operator also ssh'es to would be glob-shadowed by this
+     stanza), and the glob claims the whole suffix on that client.
+4. **Host-key pinning via KnownHostsCommand.** proxd maintains a host-key pin
+   store keyed by the target's **`device_uuid`** (the cert-bound identity —
+   stable across transport-key rotation), populated by first-connect pin over
+   the already-mutually-authenticated channel or provisioned at enrollment,
+   and serves entries through OpenSSH's `KnownHostsCommand`. TOFU collapses
+   to a one-time pin made under channel auth; a changed host key is a hard
+   error surfaced with seat context, and the "REMOTE HOST IDENTIFICATION HAS
+   CHANGED" ritual retires.
+   - *The resolution chain, stated:* `<name>.mesh` → `device_uuid` →
+     `EndpointId` resolves through the verified snapshot plus the advisory
+     directory. Naming is advisory by invariant — a misresolved name is
+     contained by the admission grant (which names the target `device_uuid`)
+     and by the pin (which a wrong host cannot satisfy).
+5. **Admission dark by default; revocation is immediate.** Which seats may
+   dial the ssh ALPN on a node is an **`ssh-admission` factor grant**
+   (phase-1 grammar: dialer `device_uuid` → target `device_uuid`), checked at
+   ALPN accept on the target, behind membership admission. Grant removal
+   (omission from the next grant-set) closes the underlying QUIC connection:
+   live sessions drop within the revocation gate below, not at next dial.
+   (Deliberate: a revoked operator keeping a warm shell defeats the point.
+   Flagged for conscious acceptance — the alternative, drain-with-deadline,
+   is recorded and rejected here.) Mechanism, not magic: ssh connections
+   register in the supervisor registry both directions (a `ConnKind` for
+   ssh), grant-set install triggers the immediate sweep, and the poll tick
+   (default 5 s, floor 1 s) is the backstop.
+6. **Authorization stays three-layer.** ALPN admission (may this seat reach
+   sshd at all — `ssh-admission`) → agent signing policy (may this key sign
+   for this host — `ssh-signing`, phase-3) → target `authorized_keys` (may
+   this key log in as this user — native sshd). No collapsing. Materializing
+   `authorized_keys` from mesh grants is the Tailscale-shaped feature — it
+   drags in config management and reimplements sshd authorization;
+   demand-triggered future/ item, entry gate: a design partner asks for
+   centrally managed login mapping.
+7. **Audit is metadata-only, structurally.** Dialer seat, target seat,
+   timestamps, byte counts, duration, direct-vs-relay path — as registered
+   append-only audit kinds with requestor attribution. Content is invisible
+   by decision 1. Enterprise honesty line, verbatim for sales use: if session
+   *content* recording is a hard requirement, Proxenos is structurally the
+   wrong product and Teleport is the right one; what we offer instead is
+   content-blind flow audit plus per-signature auth audit with hostname
+   context from the agent plane.
+8. **No plain-TCP fallback.** This path is mesh or nothing; there is no
+   downgrade to expose. (Non-collision note: `Protocol::Ssh` in the
+   NetworkPolicy type lattice stays type-modeled and unwired — the CONNECT
+   egress proxy is not on this path and is never modified; the bridge is mesh
+   plumbing.)
+
+## Increments and gates
+
+**Increment 1 — Linux + macOS, client and target.** Gates: **G1** stock
+ssh/scp/sftp/rsync/VS Code Remote-SSH work unmodified from a remote seat to a
+CGNAT-bound seat (concrete seats picked at the build session). **G2**
+fleet-wide external scan shows no listening 22 on any **Linux/macOS** seat;
+loopback-only sshd verified per node. (Windows-target carve-out: the Windows
+seat keeps its existing SSH flow until the deferred Windows target lands —
+see below.) **G3** mid-session network flip survives with stall ≤ [target 5]
+s via QUIC migration. **G4** revocation terminates a live session ≤ [target
+2] s via the install-triggered sweep. **G5** warm stream-open overhead ≤
+[target 10] ms p95; cold dial ≤ [target 300] ms p95 direct, [measure] relay.
+**G6** relay-path interactive RTT overhead measured and recorded (JSONL)
+against direct — this gate exists to feed the relay cost model (its
+measurements publish into the relay cost model directly), because the CGNAT
+users who most need this feature are exactly the ones whose keystrokes
+transit paid relay egress. Latency targets finalize after first baselines
+(house rule).
+
+**Increment 2 — joint demo with the agent phase.** From a remote seat:
+`ssh <target>.mesh`, the signature approved per phase-3 policy, session
+survives a network flip. Shared capstone artifact for both phases; also the
+shipped feature the public write-up stands next to. (The FaceID-tap variant
+of this demo belongs to phase-3 increment 3 and gates on the live factor
+channel.)
+
+**Rollout staging (operational):** each seat keeps its existing LAN sshd
+reachable until the bridge is proven on that seat; the loopback-only flip is
+per-seat and reversible, and the out-of-band recovery path (KVM where it
+exists) is confirmed before flipping a remote seat. Windows: target deferred
+with the source-only posture (no service packaging until OV); the Windows
+*client* works today anywhere OpenSSH + ProxyCommand does — note the
+asymmetry in docs.
+
+## Threat model
+
+Pre-auth sshd surface (the regreSSHion class, CVE-2024-6387) is reachable
+only after membership admission AND an `ssh-admission` grant — an sshd
+zero-day requires mesh membership and a standing grant before it requires
+anything else. A compromised *granted* peer still faces userauth: agent
+signing policy plus `authorized_keys`. A compromised target-side proxd is
+equivalent to a local attacker at loopback — no worse than baseline. MITM is
+foreclosed by mutual transport auth; host-key substitution by the pin store;
+downgrade paths don't exist (decision 8).
+
+## Honest limits
+
+Not mosh: QUIC migration buys roaming, not local echo — high-latency links
+still type like high-latency links. The relay tail is real interactive
+traffic on the paid egress line (G6 measures it). Not an L3 VPN: this is a
+single-protocol bridge, and a user who wants "all my devices on one flat
+network, any TCP/UDP app" is better served by Tailscale today — say so
+plainly when asked.
+
+## Competitive analysis — Tailscale
+
+**The mesh.** WireGuard data plane; a coordination server (closed-source;
+Headscale is the community reimplementation) distributes keys, IPs, and ACL
+policy; DERP relays for the NAT tail; MagicDNS for naming; a generous free
+tier as the adoption wedge; tsnet for embedding; venture backing in the
+$160M range per launch coverage. The positioning inversion to state
+everywhere: Tailscale extends the *network* — connectivity is default-on
+inside the tailnet and ACLs subtract from it. Proxenos extends
+*capabilities* — everything is dark by default and grants add. Same word
+"mesh," inverted default. They put machines on a network; we attach
+capabilities to sandboxes. Coexistence is technically fine (proxd runs
+happily over a tailnet); the competition is for the trust root, not the
+packets — their root is the coordination server plus your IdP; ours is a
+Secure Enclave in your pocket. Ecosystem gravity note: LM Link is
+Tailscale-based; expect more AI-tool meshing to default to their substrate.
+
+**Tailscale SSH.** tailscaled embeds its own SSH server and handles
+connections to port 22 on the tailscale interface, replacing sshd
+authentication with tailnet identity; policy is `ssh` rules in the tailnet
+ACL file, pushed centrally with immediate effect; check mode forces browser
+re-auth for sensitive hosts; enterprise session recording streams casts to
+recorder nodes. Terminology discipline for sales use: this is **not MITM** —
+no intermediate party sees anything, and the wire is encrypted end to end
+*to the terminating agent*. The precise name is **endpoint substitution**.
+Given their chosen constraints — identity-based auth from control plane +
+IdP, zero host configuration (no authorized_keys, no CA trust anchors on
+hosts), central policy, recording — owning the server end of the protocol
+follows necessarily; the cert-issuance alternative (Teleport, smallstep)
+requires host-side trust configuration and was excluded by the zero-config
+goal. The substitution consumes both of SSH's native trust anchors: user-key
+possession is replaced by tailnet identity adjudicated at the control plane,
+and host-key verification becomes vestigial — the client checks tailscaled's
+generated key, which verifies nothing the WireGuard layer hasn't already
+asserted. Content accounting: vanilla SSH plaintext is visible to exactly
+{client, sshd}; theirs to {client, tailscaled}, plus recorder nodes wherever
+policy — which arrives from the control plane — enables it. Recording is a
+knob that exists because termination exists. Our inversion is **transport
+substitution strictly below SSH**: stock ssh and stock sshd at both ends,
+plaintext visible to exactly the vanilla set, both trust anchors intact —
+real publickey auth against real authorized_keys with signatures mediated,
+not replaced, by the agent broker; host keys meaningful and pinned under
+channel auth. The pinning carries a non-obvious dividend: it survives
+compromise of our own component. A compromised target-side proxd can splice
+the stream to an impostor sshd, but the pinned host-key check fails at the
+client — SSH's own verification chain stands guard even when the adversary
+is us. In their model that sentence is unwritable, because compromising the
+node agent *is* owning the endpoint. Structural incapacity includes
+incapacity-when-compromised, and there is no recording knob because there is
+nowhere to attach one. Concede honestly: their ACL UX — one policy file,
+central push, instant everywhere — is genuinely better for org-scale
+management until `future/0038` (org key authority) exists; their session
+recording is a real enterprise feature we structurally refuse — different
+buyer, and the sales script should sort buyers early with the decision-7
+honesty line. Blast-radius corollary for the one-pager: compromise of their
+control plane or IdP approximates fleet-wide SSH access (tailnet lock
+narrows rogue-node injection, but ACL policy and user identity still
+originate there); compromise of our coordinator approximates nothing — the
+structural-incapacity invariant doing its job.
+
+**Aperture.** Their AI gateway, and the sharpest collision course: a
+centralized gateway on the tailnet that authenticates by Tailscale identity
+so API keys never get distributed — credentials stay inside the gateway,
+which forwards requests to OpenAI/Anthropic/Google and self-hosted models,
+with per-request telemetry (identity, model, provider, timestamp, token
+count), agent support via base-URL replacement (Claude Code, Codex, Gemini
+CLI), MCP server proxying with automatically injected auth, and self-serve
+alpha open since March 2026. Read structurally, Aperture is the inverted
+thesis wearing our use case: key custody centralized at a gateway that
+necessarily sees every prompt and response in plaintext; revocation means
+removing a user from the tailnet. Proxenos: keys brokered locally under
+phone-rooted attenuation, coordinator blind, revocation is device detach —
+no party exists that can read the traffic. Aperture is simultaneously the
+strongest demand validation we could ask for (key sprawl, agent credentials,
+MCP auth injection — an entire funded alpha proving the pain) and the
+architecture our PBC charter exists to oppose. Expect enterprise collisions
+where both objection scripts run: theirs against us is "who manages policy
+centrally?" (answer today: per-node grants; answer tomorrow: `future/0038`,
+whose demand trigger may arrive via exactly this collision); ours against
+them is "name the box where your prompts transit in plaintext, and who holds
+its keys."
+
+**Distilled contrast (lead the one-pager with this).** Tailscale SSH works
+by becoming the SSH server: tailscaled answers the connection, the control
+plane decides who may connect, and session recording exists as a feature
+because a terminating agent can see everything. Proxenos works by becoming
+only the wire: stock ssh authenticates to stock sshd, both of SSH's trust
+anchors intact, through a stream we relay but cannot read. Theirs is a
+guarantee of policy — nothing is seen unless configured. Ours is a guarantee
+of architecture — there is nothing that can be configured to see. Tagline
+form: "Their policy says won't. Our architecture says can't." Wedge question
+for prospects to ask any vendor: "Who in your architecture *could* read a
+session if policy allowed it?" Our answer is no one — including our own
+compromised component (the pinning dividend). Discipline: never claim
+Tailscale reads sessions (recording goes to customer recorder nodes); the
+claim is capability-existence, which is stronger and unrebuttable. Note the
+fractal property: this is the SSH-plane instance of structural incapacity —
+same message at every altitude.
+
+## Data inventory
+
+| Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
+|---|---|---|---|---|
+| Host-key pin store | Target `device_uuid` → sshd host-key fingerprint (public material) | Written at first-connect/enrollment; served locally to `KnownHostsCommand` | Seat-local state dir | Until the operator re-pins or removes the seat |
+| Flow audit rows | Dialer seat, target seat, timestamps, byte counts, duration, path kind — never content | Local hash-chained audit log on each end | `audit_entries` | Indefinite (append-only chain) |
+| Latency/relay measurements (G5/G6) | RTT/overhead samples, path attribution | Recorded to results JSONL; feeds the relay cost model | `results/` | Committed capstone evidence |
+
+## Custody table
+
+No key material changes custody in this phase: sshd host keys stay where
+sshd keeps them; user keys stay in the operator's agent (phase-3's
+subject); the bridge carries ciphertext it cannot read (decision 1). The pin
+store holds public fingerprints only.
+
+**Disclosure:** no runtime change at landing (docs only). At ship: the
+`proxenos-ssh enable` flow discloses exactly what it writes
+(`~/.ssh/config.d/proxenos`) and the phase close text + release notes carry
+the loopback-sshd migration guidance.
+
+## Non-goals
+
+Session content recording (structural refusal, decisions 1/7);
+`authorized_keys` materialization (future/, decision 6); subnet routing,
+exit nodes, or any L3 ambition; Windows target until OV signing;
+port-forwarding UI (`-L/-R/-D` already work because this is real ssh —
+document, don't build).
+
+## Open decisions (owned)
+
+Client binary name + the dial-door engine-plane grant shape — build session.
+Final latency targets — after first baselines. ControlMaster guidance —
+resolved: recommend in docs (it amortizes dial overhead); write with the
+enable-flow docs. Service/port dimension on the `ssh-admission` binding —
+deferred until a second target service exists (one loopback sshd at launch).
+
+## Terminal artifacts
+
+The `proxenos-ssh` client (dial + enable + KnownHostsCommand serving); the
+ssh config include template; the `device_uuid`-keyed pin store; the
+`ssh-admission` enforcement at ALPN accept + sweep registration; audit kinds
+(metadata-only); latency/relay measurement JSONL and report feeding the
+relay cost model; joint demo script (shared with phase-3); the competitive
+section above extracted as a standalone one-pager for design-partner
+conversations.
+
+## References
+
+OpenSSH ProxyCommand / KnownHostsCommand / Include; CVE-2024-6387
+(regreSSHion); dumbpipe (n0); Tailscale SSH documentation; Tailscale
+Aperture documentation and launch/self-serve posts (2026); Headscale;
+Teleport (recording contrast);
+[gortyn/phase-1](phase-1-capability-grant-model.md);
+[gortyn/phase-3](phase-3-ssh-agent-brokering.md); `future/0038` (org key
+authority); conversation 2026-07-29.

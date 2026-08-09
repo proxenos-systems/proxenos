@@ -145,7 +145,14 @@ links here rather than carrying the detail inline.
   domains + variants. (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
-  (except ADR 0009's Context). See `docs/architecture/licensing-and-contribution.md`.
+  (except ADR 0009's Context). (8) **Patent-filing precedence (added 2026-08-08)** —
+  the provisional patent application must be **on file before the repository goes
+  public**: the gortyn/phase-1 grant-model PRD and ADR 0029 embody the invention
+  disclosure's subject matter (landed while the repo is private; the private
+  drafts remain the filing mirror), and publishing them ahead of the filing would
+  be a self-disclosure against absolute-novelty jurisdictions. Owner: counsel +
+  DD; verify filed-status as a hard checklist line at the public flip.
+  See `docs/architecture/licensing-and-contribution.md`.
 - **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
   validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is
   armed (the `CLAUDE_CODE_OAUTH_TOKEN` secret is set) and the review runs, but the
