@@ -102,21 +102,53 @@ upstream agent); mesh agent forwarding and phone-resident SE keys follow.
   construction), but **confidentiality is not** — a ceremony request carries
   fleet topology and proposed authorization changes. So no third party may hold
   the payload, the same reasoning that made coordinator carriage default-off in
-  the [threat-model review](threat-model-review.md)'s G7. That rules out a
-  server-hosted blob behind a short URL — the typeable-length option — and
-  leaves two: a **URL that carries the payload itself** (custom scheme, or a
-  universal link whose fragment never leaves the client), which needs no hosting
-  and no new egress origin; and **animated multi-frame QR**, the air-gapped
-  standard from the hardware-wallet world (BC-UR, as used by Foundation Passport
-  and Keystone) for payloads past a single code's capacity. Entry gate: the file
-  rail measurably annoying the operator on a non-Mac seat.
+  the [threat-model review](threat-model-review.md)'s G7. Stated precisely, the
+  rule is that **no third party may hold the payload in a form it can read** —
+  holding ciphertext it cannot decrypt is fine, and that distinction is what
+  opens the design space. Three tiers, by how much egress they cost:
+
+  1. *No new egress.* A **URL that carries the payload itself** (custom scheme,
+     or a universal link whose fragment never leaves the client), or **animated
+     multi-frame QR** — the air-gapped standard from the hardware-wallet world
+     (BC-UR, as used by Foundation Passport and Keystone) for payloads past one
+     code's capacity. Proxenos Root is architecturally a hardware wallet, so
+     that prior art transfers directly. Shareable, not conversationally short.
+  2. *Narrow, one-shot egress.* A **rendezvous service** at a separate host
+     (`get.proxenos.systems`) brokering an encrypted one-shot transfer. This is
+     the only tier that buys a genuinely SHORT code, and the mechanism matters:
+     a short code is safe iff it is a **PAKE password** (the magic-wormhole /
+     croc model — SPAKE2 over the code, one guess, a wrong guess burns it),
+     never a lookup key into a stored blob. A simpler variant that needs no new
+     primitive and no simultaneity: a ~128-bit key in the URL **fragment** plus
+     a one-shot ciphertext mailbox, giving ~22 shareable characters and
+     compose-now-sign-later, which matches how a ceremony actually happens.
+     Two constraints, both non-negotiable: it must **not** be the entitlement-
+     gated relay, whose admission rule is the singular predicate with NO exempt
+     path (ADR 0028) and whose parties are by definition already members —
+     ceremony parties are not-yet-members, so a free lane there would carve the
+     exempt path the invariant forbids; and **"only ceremony files" cannot be
+     enforced**, because a server that cannot read the payload cannot check its
+     format, so the real controls are a hard size cap (KB-scale payloads, so a
+     low-hundreds-of-KB ceiling is ample for the use and useless for a general
+     file service), rate limiting, and a short TTL. Concede the metadata: the
+     rendezvous learns that a pairing happened, both IPs, timing, and size.
+  3. *Standing egress.* The live factor channel — see the next candidate.
+
+  Tiers 2 and 3 both revise the bounded-egress invariant, but by very different
+  magnitudes: tier 2 is one-shot, operator-initiated, to a known origin,
+  carrying an opaque blob, and may deserve a narrower ADR of its own rather than
+  waiting on the live channel. Entry gate: the file rail measurably annoying the
+  operator on a non-Mac seat.
 - **Live factor channel + browser P2P transport** — recorded together
   deliberately. An iroh-over-WASM browser transfer and the mint-on-demand
-  prompt-class round trip both require revising the **bounded-egress invariant**
-  (Proxenos Root reaches exactly two origins, asserted by
-  `ios/tools/assert-bounded-egress.sh`), so whichever lands first pays that
-  cost — and the live channel is by far the larger prize. Scope them as one
-  decision rather than two phases.
+  prompt-class round trip both want a **standing** channel from the phone, which
+  revises the **bounded-egress invariant** (Proxenos Root reaches exactly two
+  origins, asserted by `ios/tools/assert-bounded-egress.sh`), so whichever lands
+  first pays that cost — and the live channel is by far the larger prize. Scope
+  them as one decision rather than two phases. Note this is a *standing* channel
+  and therefore a strictly wider change than the ceremony-transport candidate's
+  tier 2, which is one-shot and operator-initiated; do not let the two be
+  conflated into "we already broke bounded egress."
 
 ## Capstone evidence
 
