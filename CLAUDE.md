@@ -568,7 +568,10 @@ back into this file.
 - For any new milestone or non-trivial change, **propose a plan first** and
   wait for explicit greenlight before writing code. Call out: scope, normative
   specs touched, dep additions, decisions worth vetoing, and the acceptance
-  criteria you'll verify against.
+  criteria you'll verify against. The skeleton and its **hard-requirement**
+  blocks — data inventory · custody table · approval surface (any signed format
+  or human authorization) · disclosure — are
+  [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
 - After implementation, run the acceptance gate locally before claiming ready.
 - **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
   close without a per-item close-text line:** what shipped, how it differs from

@@ -64,7 +64,7 @@ exist; a per-class `-v2` label plus reissue afterwards.
 
 | ID | Finding | Residual | Status |
 |---|---|---|---|
-| **G1** | **The phone cannot render what it signs.** Every artifact the Secure Enclave signs today is *structured* — the FFI takes typed fields and the approval screen renders typed categories. A grant record breaks that: the binding is opaque bytes in mesh-cert and its codec lives in `proxenos-grants`, which has no FFI surface. At ceremony v4 the phone can only hex-dump a blob for a FaceID tap. **Blind signing defeats the model's only authority control.** | high | **Accepted.** Fix: the iOS FFI shim depends on both crates and exposes *structured per-class fields*, so the codec the phone renders and the codec the verifier decodes are one vectored artifact. Constrains how the binding codecs are designed. |
+| **G1** | **The phone cannot render the part that matters.** It *can* render the grant id, subject, seat scope, class name, window and use count — but not the **binding**, the field naming what is actually authorized. The approval screen reads "an ssh-admission grant, seat odin-dev, 90 days, binding `a1b2c3…`": the operator approves a **category, not a decision**. The serious version is that the composer is untrusted *by design* (Principle 17), so a compromised composer swaps `mac-dev → odin-dev` for `mac-dev → every-seat` and the phone renders an **identical screen** — and the factor signature is the only authority with no second line of defense. | high | **Accepted, with a larger fix than first proposed.** Structured per-class fields across the FFI are necessary but not sufficient; what makes approval trustworthy is the membership plane's existing mechanism — **the phone holds a baseline and approves a DIFF, not an inventory**. Since revocation *is* omission, a grant-set ceremony is inherently a delta operation. **This also discharges G2**: a phone holding grant state owns `seq` naturally, exactly as it owns `epoch`. Sequence it first; it constrains commit 2's codecs (every binding must be expressible as structured fields the phone can render *and diff*). |
 | **G2** | **Nobody owns grant-set `seq`.** The membership plane makes the *signer* own epoch monotonicity (the phone signs `lastSignedEpoch + 1` against its own baseline); the grant plane takes `seq` from the caller and the phone's `Baseline` has no grant counter. One signed set near `u64::MAX` **permanently bricks the grant plane** — nothing installs on top ever again, so revocation-by-omission becomes impossible while every grant stands to its TTL. Also the one path that genuinely falsifies decision 2 from a non-factor component. | high | **Accepted.** Fix: grant counter in the phone `Baseline`; signer owns `seq`; state the rule in ADR 0029 decision 4. |
 | **G3** | `ssh-signing` has **no requester dimension** — the record names only a subject user and the *enforcing* seat. Its sibling `ssh-admission` carries a dialer dimension, proving the model can express it. Phase-3 increment 2 makes the agent an ALPN tenant reachable by any fleet seat, with requester scoping = membership alone. | low today, codec freezes | **Accepted.** Required requester dimension, set-valued, narrow-only, reserved self-scope so "any requester" is never the default. |
 | **G4** | `ssh-signing` **binds a hostname the wire protocol does not carry.** `session-bind` carries a host *key*; the userauth blob carries no hostname either. The binding would name a field the enforcement point synthesizes. | medium (spec defect) | **Accepted.** Bind a **hostkey fingerprint set**. Independently confirmed by the [session-bind survey](../../../spikes/ssh-session-bind-survey/README.md), which found the hostbound method carries the server host key inside the signed blob. |
@@ -118,6 +118,19 @@ work** — they need filing into `docs/future/` or
 | **N11** | **The direct-path lever is all-or-nothing** — forbidding relay transit means *unreachable* for the CGNAT seat phase-2 exists to serve. Free improvement: retain `last_path` for non-presence connections and surface path kind per live SSH session, so an operator can see when their shell rides a relay. | low |
 | **N12** | **Phase-2 never threat-models the sandbox.** `proxenos-ssh enable` writes two host-side executable hooks (`ProxyCommand`, `KnownHostsCommand`) into a well-known path, invoked as the operator on every subsequent `ssh`, in a product that ships writable host binds. Separately, `inference-egress` has **no per-sandbox dimension**, so one hostile sandbox burns the seat's whole budget. | medium |
 | **N13** | **CI cache persistence on the self-hosted lane** — a persistent `${CACHE}/root:/root` mount with `label=disable` lets a PR run plant `ghrunner`-owned state that outlives the PR's rejection. Cannot reach a shipped artifact (releases pin `ubuntu-22.04`). | low |
+
+## Process outcome
+
+The verifier was reviewed end to end — labels, ordering, fail-closed direction —
+and the **approval surface was not**. G1 surfaced only because this review ran
+before the format froze and a completeness pass went looking for what the
+adversary passes had missed. That gap is now closed as a standing convention:
+`docs/plan-template.md` gains an **approval surface** hard-requirement block
+(named from CLAUDE.md's workflow conventions) requiring any plan that adds or
+alters a signed format — or changes what a human authorizes — to state what the
+approver sees, whether it is a diff or an inventory, where human-readable naming
+comes from, and above all **whether a compromised composer could change what is
+signed without changing what the approver sees**.
 
 ## Not covered by this review
 
