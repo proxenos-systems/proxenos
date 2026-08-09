@@ -119,6 +119,35 @@ work** — they need filing into `docs/future/` or
 | **N12** | **Phase-2 never threat-models the sandbox.** `proxenos-ssh enable` writes two host-side executable hooks (`ProxyCommand`, `KnownHostsCommand`) into a well-known path, invoked as the operator on every subsequent `ssh`, in a product that ships writable host binds. Separately, `inference-egress` has **no per-sandbox dimension**, so one hostile sandbox burns the seat's whole budget. | medium |
 | **N13** | **CI cache persistence on the self-hosted lane** — a persistent `${CACHE}/root:/root` mount with `label=disable` lets a PR run plant `ghrunner`-owned state that outlives the PR's rejection. Cannot reach a shipped artifact (releases pin `ubuntu-22.04`). | low |
 
+## Ratified from this review (2026-08-09)
+
+Recorded here so no load-bearing decision lives only in a working note. The
+mechanism decisions sit in the gap table above; these are the ones that came out
+of the discussion around it.
+
+- **The phone's `Baseline` holds grant state and approves a diff.** G1's fix and
+  G2's fix are the same change — see the G1 row. Sequence it before the binding
+  codecs, which it constrains.
+- **Petnames live on the signing device, never as a label field on the wire.**
+  An `ssh-signing` binding names a key fingerprint no human reads, and the
+  tempting fix — a label field in the record — puts free text into a distributed
+  signed artifact, which is a display-trust problem we would own forever (the
+  `gate_reason` precedent). The phone keeps its own local fingerprint→nickname
+  map, established when a key is first approved: trustworthy because it is the
+  operator's own device, and it costs the format nothing.
+- **Narrow grants must be cheap to express.** Minting is a human ceremony
+  measured in minutes, so the marginal cost of a *narrow* grant is human time —
+  which quietly pressures toward few, broad, long-lived grants, the opposite of
+  what the model wants. Countermeasures, all cheap: set-valued bindings (G8),
+  composer-side templates, and one ceremony carrying many changes, so the
+  operator taps once per session of work rather than once per grant.
+- **The ceremony must not be the only moment of truth.** N9's read surface makes
+  an approval mistake recoverable and auditable rather than invisible; and the
+  desktop composer should render the same diff the phone will show *before* the
+  hand-off, because catching an error on the big screen is cheaper and a
+  disagreement between the two views is itself a signal. The phone's view stays
+  authoritative.
+
 ## Process outcome
 
 The verifier was reviewed end to end — labels, ordering, fail-closed direction —
