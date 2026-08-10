@@ -198,13 +198,11 @@ Full text + the phase↔version history table:
 
 ## Prerequisites
 
-- Rust toolchain pinned in `rust-toolchain.toml` (currently `stable`);
-  workspace MSRV is **1.91**.
+- Rust toolchain pinned in `rust-toolchain.toml`; workspace MSRV **1.91**.
 - Two system packages beyond the toolchain: `protoc` (prost codegen) and system
   `libz3` (`proxenos-prover` links the system solver; the `z3` crate's
   `bundled` feature is deliberately off). Per-distro install matrix:
-  **README.md → "Building from source"**. With those two present,
-  `cargo build --workspace` needs no further setup.
+  **README.md → "Building from source"**.
 
 ## Acceptance gate
 
@@ -526,8 +524,10 @@ back into this file.
 - Proxenos Root's egress is BOUNDED (exactly two origins) and the eight
   ceremony/signing files stay byte-unchanged — asserted by
   `ios/tools/assert-bounded-egress.sh` (runbook-invoked; no iOS CI lane).
-- The ceremony request schema is v3: `capability_pubkey` REQUIRED per member,
-  `relays` REQUIRED-may-be-empty; Proxenos Root accepts v3 ONLY.
+- The ceremony request schema is v4 (ADR 0030): the structural
+  `existing`/`new` split — a `new` member never carries a uuid; the phone
+  allocates — REQUIRED `installed_epoch` (refuse-never-skip-ahead floor);
+  Proxenos Root accepts v4 ONLY.
 - The relay ceiling is enforced seat-side: effective = authorized ∩
   `relay_selection` (never widens); config `relay_urls` is bootstrap-only
   (epoch 0); out-of-ceiling dial hints STRIP, never refuse; de-authorized

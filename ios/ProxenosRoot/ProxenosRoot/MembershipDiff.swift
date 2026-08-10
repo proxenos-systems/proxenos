@@ -3,25 +3,36 @@
 
 import Foundation
 
-/// The membership diff the operator approves (byzantion/2.3): requested
-/// membership vs the phone's OWN baseline — never request-supplied context.
-/// Pure and UI-independent; keyed by member name (a member re-appearing
-/// under a new EndpointId is a key change, shown as such rather than hidden
-/// inside an add/remove pair).
+/// The membership diff the operator approves (byzantion/2.3; v4 as of
+/// gortyn/1.1 — ADR 0030): requested membership vs the phone's OWN
+/// baseline — never request-supplied context. Pure and UI-independent;
+/// keyed by device UUID (a member re-appearing under new keys is a key
+/// change, shown as such rather than hidden inside an add/remove pair).
+///
+/// v4 rows split with the request: `existing` entries diff against the
+/// baseline by uuid (unchanged / key change / capability change);
+/// baseline members absent from `existing` are REMOVALS; `new` entries
+/// are additions carrying two gortyn/1.1 renderings —
+///
+/// - **key-continuity** (session-B decision 12b): a `new` member whose
+///   (endpoint, capability-key) pair equals a REMOVED baseline member's
+///   renders as a re-enrollment beside that removal (seats keep their
+///   keys across the transition ceremony, so all its rows read as
+///   re-enrollments and an interloper's foreign keys are structurally
+///   visible as a loud genuine addition);
+/// - **the petname-collision flag** (decision 17): a proposed petname
+///   already borne by a live member or a tombstone is FLAGGED naming the
+///   prior bearer — never a uniqueness refusal (`odin-old` beside `odin`
+///   is legitimate; the proposal stays editable).
 ///
 /// Since byzantion/3.3, members carry a second key slot: capability-key
-/// additions/changes are their OWN category, distinct from membership
-/// change AND from endpoint-key change — the epoch-4 re-key diff must read
-/// unmistakably as "keys added", never as churn in the member list.
-///
-/// Since byzantion/5.2, relay-ceiling changes are their OWN categories too
-/// (added/removed/changed, keyed by relay name — the KeyChange idiom): the
-/// first relay ceremony must read as "relay authorized: fsn1", never as
-/// member churn. A `nil` baseline relay set (pre-phase-5 baseline, relays
-/// never recorded) diffs as all-additions.
+/// changes are their OWN category, distinct from membership change AND
+/// from endpoint-key change. Since byzantion/5.2, relay-ceiling changes
+/// are their own categories too (added/removed/changed, keyed by relay
+/// name); a `nil` baseline relay set diffs as all-additions.
 struct MembershipDiff: Equatable {
     struct KeyChange: Equatable {
-        let name: String
+        let uuid: String
         let oldEndpointIDHex: String
         let newEndpointIDHex: String
     }
@@ -36,7 +47,7 @@ struct MembershipDiff: Equatable {
     }
 
     struct CapabilityKeyChange: Equatable {
-        let name: String
+        let uuid: String
         /// nil = the baseline recorded no capability key for this member
         /// (every pre-3.3 baseline): the entry is a key ADDITION, not a
         /// change — presented as such.
@@ -46,7 +57,35 @@ struct MembershipDiff: Equatable {
         var isAddition: Bool { oldCapabilityPubkeyHex == nil }
     }
 
-    let added: [CeremonyRequest.Member]
+    /// The prior bearer a colliding petname proposal is flagged with
+    /// (decision 17): named by petname + uuid so the row can render the
+    /// fragment and confirmation words.
+    struct PriorBearer: Equatable {
+        let petname: String
+        let uuid: String
+        let isTombstone: Bool
+    }
+
+    /// One `new` member's row. The allocated uuid is NOT here — the diff
+    /// is pure over the request + baseline; the model allocates at import
+    /// and the view renders the allocation beside this row.
+    struct NewRow: Equatable, Identifiable {
+        let index: Int
+        let proposedPetname: String?
+        let endpointIDHex: String
+        let capabilityPubkeyHex: String?
+        /// The removed baseline member whose key pair this entry carries —
+        /// the re-enrollment continuity marker. `nil` = foreign keys: a
+        /// loud genuine addition.
+        let continuityOfUUID: String?
+        /// The live member or tombstone already bearing the proposed
+        /// petname — a flag, never a refusal.
+        let petnameCollision: PriorBearer?
+
+        var id: Int { index }
+    }
+
+    let newMembers: [NewRow]
     let removed: [CeremonyRequest.Member]
     let unchanged: [CeremonyRequest.Member]
     let keyChanged: [KeyChange]
@@ -58,44 +97,41 @@ struct MembershipDiff: Equatable {
     /// A re-mint with identical membership and ceiling (validity refresh)
     /// has no changes; it is still a legitimate ceremony.
     var hasChanges: Bool {
-        !(added.isEmpty && removed.isEmpty && keyChanged.isEmpty
+        !(newMembers.isEmpty && removed.isEmpty && keyChanged.isEmpty
             && capabilityKeyChanged.isEmpty && relaysAdded.isEmpty
             && relaysRemoved.isEmpty && relayChanged.isEmpty)
     }
 
     static func compute(
         baseline: [CeremonyRequest.Member],
+        baselinePetnames: [String: String]?,
+        baselineTombstones: [Baseline.Tombstone]?,
         baselineRelays: [CeremonyRequest.Relay]?,
-        requested: [CeremonyRequest.Member],
+        existing: [CeremonyRequest.Existing],
+        new: [CeremonyRequest.New],
         requestedRelays: [CeremonyRequest.Relay]
     ) -> MembershipDiff {
-        let baseByName = Dictionary(
+        let baseByUUID = Dictionary(
             baseline.map { ($0.name, $0) },
             uniquingKeysWith: { _, last in last })
 
-        var added: [CeremonyRequest.Member] = []
         var unchanged: [CeremonyRequest.Member] = []
         var keyChanged: [KeyChange] = []
         var capabilityKeyChanged: [CapabilityKeyChange] = []
-        for member in requested {
-            guard let prior = baseByName[member.name] else {
-                // A NEW member's capability key arrives as part of the
-                // membership addition — never double-counted as a key event.
-                added.append(member)
-                continue
-            }
+        for member in existing {
+            // An existing entry not in the baseline is an engine REFUSAL
+            // (surfaced by preflight, sign disabled) — never a diff row it
+            // could hide inside.
+            guard let prior = baseByUUID[member.uuid] else { continue }
             let endpointChanged =
                 prior.endpointIDHex.lowercased() != member.endpointIDHex.lowercased()
             if endpointChanged {
                 keyChanged.append(
                     KeyChange(
-                        name: member.name,
+                        uuid: member.uuid,
                         oldEndpointIDHex: prior.endpointIDHex,
                         newEndpointIDHex: member.endpointIDHex))
             }
-            // A capability event needs a NEW key that differs from the
-            // recorded one; a request member without one (unrepresentable
-            // via the v2 decode) never fabricates a change.
             let capabilityChanged =
                 member.capabilityPubkeyHex != nil
                 && prior.capabilityPubkeyHex?.lowercased()
@@ -103,16 +139,56 @@ struct MembershipDiff: Equatable {
             if capabilityChanged, let newKey = member.capabilityPubkeyHex {
                 capabilityKeyChanged.append(
                     CapabilityKeyChange(
-                        name: member.name,
+                        uuid: member.uuid,
                         oldCapabilityPubkeyHex: prior.capabilityPubkeyHex,
                         newCapabilityPubkeyHex: newKey))
             }
             if !endpointChanged && !capabilityChanged {
-                unchanged.append(member)
+                unchanged.append(prior)
             }
         }
-        let requestedNames = Set(requested.map(\.name))
-        let removed = baseline.filter { !requestedNames.contains($0.name) }
+        let carriedUUIDs = Set(existing.map(\.uuid))
+        let removed = baseline.filter { !carriedUUIDs.contains($0.name) }
+
+        // The v4 addition rows: continuity vs the REMOVED members' key
+        // pairs (12b), and the petname-collision flag vs live petnames
+        // then tombstones (d17; live wins the naming when both would
+        // match).
+        let removedByKeys = Dictionary(
+            removed.map { member in
+                (
+                    "\(member.endpointIDHex.lowercased())|"
+                        + "\(member.capabilityPubkeyHex?.lowercased() ?? "")",
+                    member.name
+                )
+            },
+            uniquingKeysWith: { first, _ in first })
+        let petnames = baselinePetnames ?? [:]
+        let tombstones = baselineTombstones ?? []
+        let newMembers = new.enumerated().map { index, member -> NewRow in
+            let keyPair =
+                "\(member.endpointIDHex.lowercased())|"
+                + "\(member.capabilityPubkeyHex?.lowercased() ?? "")"
+            var collision: PriorBearer?
+            if let proposed = member.proposedPetname {
+                if let live = petnames.first(where: { $0.value == proposed }) {
+                    collision = PriorBearer(
+                        petname: live.value, uuid: live.key, isTombstone: false)
+                } else if let tombstone = tombstones.first(where: {
+                    $0.lastPetname == proposed
+                }) {
+                    collision = PriorBearer(
+                        petname: proposed, uuid: tombstone.uuid, isTombstone: true)
+                }
+            }
+            return NewRow(
+                index: index,
+                proposedPetname: member.proposedPetname,
+                endpointIDHex: member.endpointIDHex,
+                capabilityPubkeyHex: member.capabilityPubkeyHex,
+                continuityOfUUID: removedByKeys[keyPair],
+                petnameCollision: collision)
+        }
 
         // The relay diff (byzantion/5.2), keyed by the stable name. A nil
         // baseline set = never-recorded (pre-phase-5): every requested
@@ -137,11 +213,11 @@ struct MembershipDiff: Equatable {
         let relaysRemoved = priorRelays.filter { !requestedRelayNames.contains($0.name) }
 
         return MembershipDiff(
-            added: added.sorted { $0.name < $1.name },
+            newMembers: newMembers,
             removed: removed.sorted { $0.name < $1.name },
             unchanged: unchanged.sorted { $0.name < $1.name },
-            keyChanged: keyChanged.sorted { $0.name < $1.name },
-            capabilityKeyChanged: capabilityKeyChanged.sorted { $0.name < $1.name },
+            keyChanged: keyChanged.sorted { $0.uuid < $1.uuid },
+            capabilityKeyChanged: capabilityKeyChanged.sorted { $0.uuid < $1.uuid },
             relaysAdded: relaysAdded.sorted { $0.name < $1.name },
             relaysRemoved: relaysRemoved.sorted { $0.name < $1.name },
             relayChanged: relayChanged.sorted { $0.name < $1.name })

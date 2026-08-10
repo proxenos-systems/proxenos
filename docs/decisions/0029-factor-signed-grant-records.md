@@ -78,6 +78,13 @@ file-based ceremony I/O as a load-bearing isolation property.
      normalization or case folding (checking Unicode scalars one by one, per
      the committed fixture), and disambiguate visually colliding members. The
      rendering half of that contract needs cross-language vectors, not prose.
+     *Discharged at gortyn/1.1 session B (the ceremony this clause was
+     scoped to): seat identifiers left the wire (ADR 0030), the Swift side
+     conforms to the committed scalar/UUID/words fixtures with
+     cross-language vectors, and the disambiguation duty landed as the
+     petname-collision flag — a colliding proposal is flagged naming the
+     prior bearer by petname + uuid fragment + confirmation words, never
+     silently rendered alike.*
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never

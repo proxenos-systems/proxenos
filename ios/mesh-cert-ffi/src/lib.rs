@@ -55,6 +55,12 @@ pub const PXM_ERR_INVALID_RELAY_ENTRY: i32 = 6;
 /// Signing bytes handed to an assembler do not start with the expected
 /// domain label — a stale or cross-typed signer output. byzantion/5.2.
 pub const PXM_ERR_SIGNING_BYTES_LABEL: i32 = 7;
+/// `device_uuid` is not the canonical device-UUID form (36 bytes, lowercase
+/// hex, 8-4-4-4-12) — the format-v3 grammar, refused at the mint site
+/// exactly as `mint` refuses it (ADR 0030). gortyn/1.1. Unreachable from an
+/// imported request (the app's decode pre-validates), like
+/// [`PXM_ERR_UNIFIED_KEY_SLOTS`].
+pub const PXM_ERR_NON_CANONICAL_DEVICE_UUID: i32 = 8;
 
 fn code_for(err: CertError) -> i32 {
     match err {
@@ -62,6 +68,7 @@ fn code_for(err: CertError) -> i32 {
         CertError::UnifiedKeySlots => PXM_ERR_UNIFIED_KEY_SLOTS,
         CertError::InvalidRelayEntry(_) => PXM_ERR_INVALID_RELAY_ENTRY,
         CertError::SigningBytesLabelMismatch => PXM_ERR_SIGNING_BYTES_LABEL,
+        CertError::NonCanonicalDeviceUuid => PXM_ERR_NON_CANONICAL_DEVICE_UUID,
         // The builders/assemblers can only return the variants above today;
         // anything else means the crate grew a failure mode the shim does
         // not map yet — surface loudly as a shim bug, not a caller error.

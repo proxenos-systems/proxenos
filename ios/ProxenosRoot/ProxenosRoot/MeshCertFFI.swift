@@ -26,6 +26,10 @@ enum MeshCertFFIError: Error, Equatable {
     /// byzantion/5.2. The on-phone request decode pre-validates the same
     /// rules, so reaching this from an imported request is a shim/app bug.
     case invalidRelayEntry
+    /// `device_uuid` failed the canonical-UUID grammar at the mint site
+    /// (format v3, ADR 0030) — unreachable from an imported request (the
+    /// v4 decode pre-validates), like `unifiedKeySlots`.
+    case nonCanonicalDeviceUUID
     /// Signing bytes handed to an assembler carry the wrong domain label —
     /// byzantion/5.2; unreachable from this app's own flow (the bytes go
     /// straight from builder to signer to assembler).
@@ -41,6 +45,7 @@ enum MeshCertFFIError: Error, Equatable {
         case PXM_ERR_INTERNAL: self = .shimInternal
         case PXM_ERR_INVALID_RELAY_ENTRY: self = .invalidRelayEntry
         case PXM_ERR_SIGNING_BYTES_LABEL: self = .signingBytesLabel
+        case PXM_ERR_NON_CANONICAL_DEVICE_UUID: self = .nonCanonicalDeviceUUID
         default: self = .unknown(code)
         }
     }

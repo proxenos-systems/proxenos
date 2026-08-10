@@ -173,11 +173,13 @@ struct ContentView: View {
                         ? """
                         The stored baseline exists but cannot be read. This phone \
                         cannot verify what it last signed — the diff below cannot \
-                        show removals or changes.
+                        show removals or changes. Only an all-new request (an \
+                        identity reset) can sign on this path.
                         """
                         : """
                         This phone has no record of what it last signed. The diff \
-                        below cannot show removals or changes.
+                        below cannot show removals or changes. Only an all-new \
+                        request (an identity reset) can sign on this path.
                         """
                 )
             } icon: {
@@ -202,8 +204,33 @@ struct ContentView: View {
         }
     }
 
+    /// The operator's local display name for an identity: the petname
+    /// map's entry, else the trailing uuid fragment. Naming comes from
+    /// THIS side, never the wire.
+    private func displayName(_ uuid: String) -> String {
+        model.baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    }
+
+    /// The identity detail line: uuid fragment + confirmation words (the
+    /// human cross-surface check; absent for a transition-era name-shaped
+    /// identifier, which has no canonical words).
+    private func identityDetail(_ uuid: String) -> String {
+        let words = DeviceIdentity.confirmationWords(uuid).map { " · \($0)" } ?? ""
+        return "…\(uuid.suffix(12))\(words)"
+    }
+
     @ViewBuilder
     private var diffRows: some View {
+        // The refusals the engine will enforce, shown at import — a loud
+        // banner naming the rollback or the refused identity, never a
+        // quietly-adjusted ceremony. Signing stays disabled.
+        ForEach(model.preflightRefusals, id: \.self) { refusal in
+            Label {
+                Text(refusal).font(.callout.bold())
+            } icon: {
+                Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+            }
+        }
         if let diff = model.diff {
             if !diff.hasChanges {
                 Text(
@@ -212,19 +239,20 @@ struct ContentView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            ForEach(diff.added) { member in
-                memberRow("+", member.name, member.endpointIDHex, .green)
+            ForEach(diff.newMembers) { row in
+                newMemberRow(row)
             }
             ForEach(diff.removed) { member in
-                memberRow("−", member.name, member.endpointIDHex, .red)
-            }
-            ForEach(diff.keyChanged, id: \.name) { change in
                 memberRow(
-                    "~", change.name,
+                    "−", displayName(member.name), identityDetail(member.name), .red)
+            }
+            ForEach(diff.keyChanged, id: \.uuid) { change in
+                memberRow(
+                    "~", displayName(change.uuid),
                     "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
                     .orange)
             }
-            ForEach(diff.capabilityKeyChanged, id: \.name) { change in
+            ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
                 capabilityRow(change)
             }
             if !diff.unchanged.isEmpty {
@@ -266,6 +294,70 @@ struct ContentView: View {
         }
     }
 
+    /// One enrolling member (gortyn/1.1): the identity THIS phone
+    /// allocated (uuid + confirmation words — what approval binds), the
+    /// key-continuity marker (a re-enrollment reads as one; foreign keys
+    /// read as a LOUD genuine addition), the editable petname proposal
+    /// (the composer's untrusted suggestion), and the collision flag
+    /// naming a prior bearer when the proposal is already taken.
+    private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("+")
+                    .font(.body.monospaced().bold())
+                    .foregroundStyle(
+                        row.continuityOfUUID == nil ? Color.green : Color.blue)
+                VStack(alignment: .leading) {
+                    if let prior = row.continuityOfUUID {
+                        Label(
+                            "Re-enrollment of \(displayName(prior)) — same keys, "
+                                + "fresh identity",
+                            systemImage: "arrow.triangle.2.circlepath")
+                        .font(.callout)
+                    } else {
+                        Label(
+                            "New machine — keys match no current member",
+                            systemImage: "plus.circle.fill")
+                        .font(.callout.bold())
+                    }
+                    if row.index < model.allocatedNewUUIDs.count {
+                        let uuid = model.allocatedNewUUIDs[row.index]
+                        Text("Will enroll as \(identityDetail(uuid))")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("endpoint \(row.endpointIDHex.prefix(8))…")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if row.index < model.editedPetnames.count {
+                TextField(
+                    "Petname (your local name — optional)",
+                    text: $model.editedPetnames[row.index]
+                )
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            }
+            if let collision = row.petnameCollision {
+                Label {
+                    Text(
+                        "Proposed name “\(collision.petname)” is already borne by "
+                            + (collision.isTombstone
+                                ? "RETIRED member " : "current member ")
+                            + identityDetail(collision.uuid)
+                            + " — legitimate if intended (e.g. odin-old beside odin); "
+                            + "edit above otherwise.")
+                    .font(.footnote)
+                } icon: {
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
     /// A relay-ceiling event — its own visual vocabulary (antenna, worded
     /// title), deliberately unlike the member rows.
     private func relayRow(_ title: String, _ detail: String, _ color: Color) -> some View {
@@ -294,8 +386,8 @@ struct ContentView: View {
             VStack(alignment: .leading) {
                 Text(
                     change.isAddition
-                        ? "\(change.name) — capability key added"
-                        : "\(change.name) — capability key changed")
+                        ? "\(displayName(change.uuid)) — capability key added"
+                        : "\(displayName(change.uuid)) — capability key changed")
                 Text(
                     change.isAddition
                         ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
@@ -334,7 +426,9 @@ struct ContentView: View {
                     "Approve & sign epoch \(epoch)",
                     systemImage: "signature")
             }
-            .disabled(model.busy || !model.rootExists || !model.lossPathSatisfied)
+            .disabled(
+                model.busy || !model.rootExists || !model.lossPathSatisfied
+                    || !model.preflightRefusals.isEmpty)
         }
     }
 }
@@ -402,6 +496,17 @@ final class CeremonyModel {
     var baseline: Baseline?
     var baselineCorrupt = false
     var diff: MembershipDiff?
+    /// The identities allocated at IMPORT (aligned with `request.new`) so
+    /// the approver SEES what they approve; sign binds exactly these.
+    var allocatedNewUUIDs: [String] = []
+    /// The editable petname proposals (aligned with `request.new`) — the
+    /// composer's untrusted suggestions until the operator confirms or
+    /// edits them.
+    var editedPetnames: [String] = []
+    /// Refusals the engine will enforce, surfaced at import — floor
+    /// violations, unknown or tombstoned existing members. Non-empty
+    /// disables signing.
+    var preflightRefusals: [String] = []
     var confirmedEpochText = ""
     var lossConfirmed = false
     var signedExports: [SignedExport] = SignedExport.loadAll()
@@ -465,12 +570,35 @@ final class CeremonyModel {
                 baseline = nil
                 baselineCorrupt = true
             }
+            // A REGRESSED baseline propagates out of the do/catch below —
+            // it is present-but-backwards, an identity event that blocks
+            // the import entirely, never a loss path.
             request = loaded
             diff = MembershipDiff.compute(
                 baseline: baseline?.members ?? [],
+                baselinePetnames: baseline?.petnames,
+                baselineTombstones: baseline?.tombstones,
                 baselineRelays: baseline?.relays,
-                requested: loaded.members,
+                existing: loaded.existing,
+                new: loaded.new,
                 requestedRelays: loaded.relays)
+            // Allocate every new member's identity NOW so the diff shows
+            // the exact uuids approval will bind (ADR 0030: the phone
+            // allocates; a re-import re-allocates — nothing persists
+            // until sign).
+            let taken = Set((baseline?.members ?? []).map(\.name))
+                .union((baseline?.tombstones ?? []).map(\.uuid))
+                .union(loaded.existing.map(\.uuid))
+            var allocated: [String] = []
+            for _ in loaded.new {
+                allocated.append(
+                    try DeviceIdentity.allocateDeviceUUID(
+                        excluding: taken.union(allocated)))
+            }
+            allocatedNewUUIDs = allocated
+            editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
+            preflightRefusals = CeremonyEngine.preflight(
+                request: loaded, baseline: baseline)
             confirmedEpochText = ""
             lossConfirmed = false
             // Deliberately NOT touching signedExports (future/0044): an
@@ -478,6 +606,9 @@ final class CeremonyModel {
             // already-signed snapshot's export away.
             status = nil
         } catch {
+            request = nil
+            diff = nil
+            preflightRefusals = []
             lastError = presentableDescription(error)
         }
     }
@@ -495,11 +626,19 @@ final class CeremonyModel {
             let signer = try SecureEnclaveSigner.loadOrCreate(context: context)
             let confirmed: UInt64? =
                 baseline == nil ? UInt64(confirmedEpochText) : nil
+            // Bind EXACTLY the identities and petnames the diff showed:
+            // the import-time allocations and the operator's (possibly
+            // edited) proposals — an emptied field means "no petname".
             let artifacts = try CeremonyEngine.sign(
                 request: request,
                 signer: signer,
                 store: store,
-                confirmedLastSignedEpoch: confirmed)
+                confirmedLastSignedEpoch: confirmed,
+                allocatedNewUUIDs: allocatedNewUUIDs,
+                newMemberPetnames: editedPetnames.map { name in
+                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : name
+                })
 
             // Persist under Documents (future/0044): a durable export per
             // epoch, never the purgeable tmp dir, never import-clobbered.

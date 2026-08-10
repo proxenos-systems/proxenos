@@ -34,6 +34,10 @@ mnemonics (`…ec0a` / `…ec0b`).
 | `envelope-payload.bin` | byzantion/3.1 — the canonical `CapabilityEnvelopePayload` bytes. The envelope FORMAT stays v1 (`ENVELOPE_FORMAT_VERSION` = 1), but its vector world is built over member certs, so the gortyn/1.1 cert bump regenerated these bytes (UUID-shaped issuer/audience) — values change shape, format does not |
 | `envelope-sig.bin` | byzantion/3.1 — the 64-byte Ed25519 (RFC 8032, deterministic) signature over the domain-separated message |
 | `envelope.bin` | byzantion/3.1 — the full encoded `CapabilityEnvelope`; `envelope_golden_vectors_pin_the_frozen_encoding` also verifies it end-to-end against a deterministic in-memory member set |
+| `swift-v3-root-pub.sec1` | gortyn/1.1 session B, layer 2 — the SWIFT-produced v3 fixture's software P-256 public key |
+| `swift-v3-cert-signing-bytes.bin` / `swift-v3-cert-sig.bin` | gortyn/1.1 session B, layer 2 — v3 SIGNING BYTES (`CERT_DOMAIN_LABEL_V3 \|\| payload`) + the CryptoKit signature, built on-simulator; the device is the canonical uuid whose tail spells "swift" |
+| `swift-v3-cert-cap-signing-bytes.bin` / `swift-v3-cert-cap-sig.bin` | gortyn/1.1 session B, layer 2 — the capability-slot-bearing v3 fixture (tail "swiftc") |
+| `swift-v3-snapshot-2.bin` | gortyn/1.1 session B, layer 2 — the epoch-2 relay-bearing v3 snapshot (`swift_v3_*_is_byte_identical_and_production_valid` byte-compares + Production-verifies these) |
 
 ## The confirmation-words fixture (gortyn/1.1, ADR 0030 decision 4 as amended)
 
@@ -96,11 +100,10 @@ below naming the version (`v2_vectors_are_executable_refusal_fixtures`).
 | `swift-cert-cap-payload.bin` / `swift-cert-cap-sig.bin` | Layer 2 (byzantion/3.3) — the capability-slot-bearing v1 fixture |
 | `swift-snapshot-2.bin` | Layer 2 (byzantion/2.3) — the v1 epoch-2 snapshot built through the old shim |
 
-Live Swift byte-compare arms are DELIBERATELY ABSENT between the gortyn/1.1
-v3 cut and the phone increment: the `swift-v3-*` fixtures are produced by the
-operator-run Swift suite (`produceSwiftFixture`, `PROXENOS_FIXTURE_OUT_DIR`
-pointed at this directory), never faked from Rust; the v3 byte-compare arms
-land beside them.
+The `swift-v3-*` fixtures (the live byte-compare arms, RESTORED at the phone
+increment) are produced by the operator-run Swift suite
+(`produceSwiftFixture`, `PROXENOS_FIXTURE_OUT_DIR` pointed at this
+directory), never faked from Rust.
 
 `golden_vectors_pin_the_v3_encoding` (default gate) byte-compares a fresh
 rebuild against the v3 files and verifies/admits the committed artifacts under

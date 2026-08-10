@@ -3024,14 +3024,27 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   unchanged by the transition (a retired UUID is never reused either, and the
   phone's baseline gains tombstones to make reuse detectable rather than
   merely forbidden).
-- The ceremony request schema is **version 3 (byzantion/5.2)**:
-  `capability_pubkey` stays required per member (the v2 rules), and
-  **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never
-  an omission accident; a stale v2 composer fails loudly instead of
-  silently minting an empty ceiling — and the Mac-side composer mirrors
-  the discipline: `--relay …` XOR `--lan-only`, an unstated ceiling
-  refuses at compose; the phone's diff screen stays the second gate).
-  Proxenos Root accepts v3 ONLY (v1/v2 → `unsupportedVersion`, loudly,
+- The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
+  decision 5)**: membership splits STRUCTURALLY into `existing` (a
+  canonical device UUID + keys — accepted only against the phone's own
+  baseline, tombstones refused by name) and `new` (keys + an optional
+  `proposed_petname`, bounded by the frozen scalar rule + 64 UTF-8
+  bytes + non-empty-after-trim; NO caller uuid — a smuggled `uuid` key
+  REFUSES rather than being decoder-ignored, and the phone allocates
+  the identity at approval via `SecRandomCopyBytes` + RFC 9562 v4
+  bits, collision-refusing against baseline ∪ tombstones). Both member
+  arrays and `relays` are **REQUIRED — may be empty** (absence is a
+  stale composer, refused loudly; LAN-only stays the explicit empty
+  ceiling; the Mac-side composers keep the `--relay …` XOR `--lan-only`
+  discipline; the phone's diff screen stays the second gate).
+  `installed_epoch` is REQUIRED — the anti-rollback floor: the phone
+  signs at `lastSignedEpoch + 1` and REFUSES, never skips ahead, when
+  that is ≤ the fleet's installed epoch (a restored or rolled-back
+  baseline must SURFACE; the field is untrusted only in the safe
+  direction). On the loss path, a request carrying `existing` members
+  refuses — only the all-new identity-reset shape signs from a
+  confirmed epoch (no trust-the-composer recovery, decision 9).
+  Proxenos Root accepts v4 ONLY (v1–v3 → `unsupportedVersion`, loudly,
   naming the version). Relay entries pre-validate on-phone as a MIRROR
   of the mint rules — canonical https URL (non-empty host, no trailing
   dot, no userinfo/query/fragment), non-empty unique names, unique
@@ -3039,21 +3052,36 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parsed-equality approximation); the crate re-validates
   authoritatively at mint through the shim, which force-stamps the
   relay roles (the phone check is UX-loud pre-validation, never the
-  enforcement). The replay digest folds a sorted length-prefixed relay
-  block (name, url, region) AFTER the member block, under the
-  version-interpolated domain prefix — v3 digests can never collide
-  with v1/v2 ledger entries, a relays-only delta is a DIFFERENT
-  ceremony, and the empty set contributes no block (its explicitness is
-  the REQUIRED key + the version prefix). Relay diffs render as their
+  enforcement). The v4 replay digest folds — after the ceremony id —
+  the REQUIRED `installed_epoch` (8-byte BE; the floor is part of what
+  the ledger remembers) and three COUNT-prefixed sorted blocks:
+  `existing` (uuid + both keys), `new` (proposed petname + both keys —
+  the imported artifact's bytes are the ceremony; on-phone petname
+  edits land in the petname map, never rewrite the ledger), then the
+  relay entries — all under the version-interpolated domain prefix, so
+  v4 digests can never collide with v1–v3 ledger entries, a delta in
+  ANY of epoch/petname/relays/which-array is a DIFFERENT ceremony, and
+  count prefixes make the block boundaries unambiguous. Relay diffs render as their
   OWN rows, never member churn (adds/removes/changes keyed by the
   stable name — URL rotation under a name is a change, not
   remove+re-add; an empty requested ceiling shows the explicit
   "LAN-only" banner). The baseline's relay set is Codable-OPTIONAL: a
   pre-phase-5 stored baseline decodes with it `nil` (= never-recorded ⇒
   the first v3 diff shows every relay as an ADDITION), and the recorded
-  EMPTY set stays distinguishable from `nil`. The request stays
-  epoch-free; the ledger mechanism and baseline monotonicity are
-  unchanged (no second ledger). **Signed artifacts persist**
+  EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
+  petname map + tombstone set follow the same Codable-OPTIONAL
+  precedent. The signer still owns epoch monotonicity against its own
+  baseline (`installed_epoch` only FLOORS it); the replay-ledger
+  mechanism is unchanged, and the store gains the decision-16 monotonic
+  guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
+  the high-water epoch + the FULL ledger-key and tombstone-uuid sets
+  (full sets, not counts — a substituted ledger re-arms specific
+  replays), and a decode that regresses any of the three throws a
+  distinct `regressed` error routed LOUD — an identity event, never
+  mapped to the loss path, never silently accepted. A full same-device
+  restore moves both items together by design; that case belongs to the
+  `installed_epoch` floor (the fleet is the one anchor a phone-side
+  restore does not restore). **Signed artifacts persist**
   (`future/0044` resolved at byzantion/5.2): every signed epoch's
   root-pub + snapshot land under the app's
   `Documents/SignedArtifacts/epoch-<N>/` (public material only — no
@@ -3065,8 +3093,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
   tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
-  the unchanged membership): it emits the same v3 schema under the same
-  mint-mirror validation and the same explicit-LAN-only discipline;
+  the unchanged membership): it emits the same v4 schema — `existing[]`
+  verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always
+  present-and-empty, never a petname — under the same mint-mirror
+  validation and the same explicit-LAN-only discipline;
   `spikes/iroh-mesh` remains the reference implementation and composer
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key

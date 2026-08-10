@@ -55,6 +55,10 @@ extern "C" {
 /* Signing bytes handed to an assembler do not start with the expected
  * domain label — a stale or cross-typed signer output. byzantion/5.2. */
 #define PXM_ERR_SIGNING_BYTES_LABEL 7
+/* device_uuid is not the canonical device-UUID form (36 bytes, lowercase
+ * hex, 8-4-4-4-12) — the format-v3 grammar, refused at the mint site
+ * exactly as mint refuses it (ADR 0030). gortyn/1.1. */
+#define PXM_ERR_NON_CANONICAL_DEVICE_UUID 8
 
 /* Build the canonical, ready-to-sign DeviceCert SIGNING BYTES with
  * SECURE-ENCLAVE custody. The Rust crate — not the caller — stamps

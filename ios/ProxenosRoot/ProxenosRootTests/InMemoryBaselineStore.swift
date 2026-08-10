@@ -15,6 +15,9 @@ final class InMemoryBaselineStore: BaselineStore {
     /// Simulates a present-but-undecodable keychain blob; a successful save
     /// heals it, like the real store's overwrite.
     var corrupt = false
+    /// Simulates the decision-16 anchor guard firing (a regressed blob) —
+    /// the engine must PROPAGATE this, never map it to the loss path.
+    var regressedReason: String?
 
     init(baseline: Baseline? = nil) {
         self.baseline = baseline
@@ -22,6 +25,7 @@ final class InMemoryBaselineStore: BaselineStore {
 
     func load() throws -> Baseline? {
         if corrupt { throw BaselineStoreError.corrupt }
+        if let regressedReason { throw BaselineStoreError.regressed(regressedReason) }
         return baseline
     }
 

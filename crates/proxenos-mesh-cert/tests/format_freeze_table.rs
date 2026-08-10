@@ -1000,10 +1000,130 @@ fn epoch4_rekey_shape_stays_functional_under_v3() {
 //
 // At gortyn/1.1 the swift-v2 byte-identical/production-valid arms retired
 // with their format: those fixtures are refusal rows now
-// (v2_vectors_are_executable_refusal_fixtures above). Live Swift parity is
-// DELIBERATELY ABSENT until the phone increment cuts swift-v3-* via
-// produceSwiftFixture (PROXENOS_FIXTURE_OUT_DIR) — the v3 byte-compare arms
-// land beside them then; they are never faked from Rust.
+// (v2_vectors_are_executable_refusal_fixtures above). The phone increment
+// (B3) cut swift-v3-* via produceSwiftFixture — live parity RESTORED below,
+// on-simulator-produced bytes, never faked from Rust; the device values are
+// canonical UUIDs (tails spell "swift"/"swiftc" in ASCII hex).
+// =============================================================================
+
+#[test]
+fn swift_v3_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v3-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v3-cert-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v3-cert-sig.bin")[..];
+
+    // The Swift fixture inputs, mirrored byte-for-byte — the rebuild IS the
+    // labeled signing bytes.
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE7u8; 32].to_vec(),
+            device_uuid: "00000000-0000-4000-8000-007377696674".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    // The Swift-signed cert assembles (label validated + stripped) and
+    // verifies with the production verifier under Production policy — the
+    // consuming-side check that matters.
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the v3 cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-007377696674");
+    assert_eq!(payload.format_version, FORMAT_VERSION);
+
+    // The epoch-2 RELAY-BEARING snapshot fixture — the relay columns crossed
+    // the real shim slice on-simulator. The signing bytes are rebuilt from
+    // the COMMITTED cert bytes + the fixture relay entry (a pure function of
+    // committed files — the randomized cert signature lives inside them),
+    // byte-compared via the label strip; the outer signature is checked by
+    // verify; the whole artifact admits under Production at epoch 2 with the
+    // ceiling intact.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/swift-v3-snapshot-2.bin")[..]).unwrap();
+    let rebuilt_signing = external_snapshot_signing_bytes(
+        2,
+        std::slice::from_ref(&cert),
+        None,
+        &[RelayEntry {
+            name: "fsn1".to_string(),
+            url: "https://fsn1.relay.proxenos.systems".to_string(),
+            roles: 0, // force-stamped by the builder
+            region: "eu-fsn1".to_string(),
+        }],
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(
+        rebuilt_signing
+            .strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3)
+            .unwrap(),
+        committed_snapshot2.payload.as_slice()
+    );
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        swift_pub,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (1, 2));
+    assert!(set.contains(&[0xE7u8; 32]));
+    let [relay] = set.relays() else {
+        panic!("expected one relay entry, got {:?}", set.relays());
+    };
+    assert_eq!(relay.name, "fsn1");
+    assert_eq!(relay.roles, RELAY_ROLE_RELAY);
+}
+
+#[test]
+fn swift_v3_capability_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v3-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v3-cert-cap-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v3-cert-cap-sig.bin")[..];
+
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE8u8; 32].to_vec(),
+            device_uuid: "00000000-0000-4000-8000-737769667463".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: [0xD3u8; 32].to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the v3 cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-737769667463");
+    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+}
 // =============================================================================
 
 // =============================================================================

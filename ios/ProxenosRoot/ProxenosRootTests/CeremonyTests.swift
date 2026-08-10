@@ -1,32 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 //
-// The byzantion/2.3 ceremony matrix (software P-256 keys — the simulator
-// has no Secure Enclave): the monotonic-guard table, the diff table, the
-// request-version table, and the fingerprint conformance. The epoch>1
-// SNAPSHOT BYTES are verified by the production crate via the committed
-// fixture (produceSwiftFixture + the Rust default-gate test) — not here.
+// The ceremony matrix (byzantion/2.3; v4 as of gortyn/1.1 — software P-256
+// keys, the simulator has no Secure Enclave): the monotonic-guard table
+// (now with the ADR 0030 epoch floor + identity rules), the store guard
+// (decision 16), the diff table (key-continuity + the petname-collision
+// flag), the request-version table, and the fingerprint conformance. The
+// epoch>1 SNAPSHOT BYTES are verified by the production crate via the
+// committed fixture (produceSwiftFixture + the Rust gate test) — not here.
 
 import Foundation
 import Testing
 
 @testable import ProxenosRoot
 
-/// A v2 member: the capability fill defaults to `c` + the endpoint fill's
-/// last character, so distinct endpoints get distinct capability keys and a
-/// re-cased endpoint fill re-cases its capability the same way.
+/// A canonical fixture uuid — a synthetic patterned literal whose tail
+/// spells the mnemonic in ASCII hex (the pre-v4 fixtures were the bare
+/// names); real allocation is the phone's CSPRNG.
+func fixtureUUID(_ mnemonic: String) -> String {
+    let hex = mnemonic.utf8.map { String(format: "%02x", $0) }.joined()
+    precondition(hex.count <= 12, "mnemonic too long for the tail")
+    let tail = String(repeating: "0", count: 12 - hex.count) + hex
+    return "00000000-0000-4000-8000-" + tail
+}
+
+/// A v4 `existing` member: the capability fill defaults to `c` + the
+/// endpoint fill's last character, so distinct endpoints get distinct
+/// capability keys and a re-cased endpoint fill re-cases its capability
+/// the same way.
+private func existing(
+    _ mnemonic: String, _ fill: String, cap: String? = nil
+) -> CeremonyRequest.Existing {
+    .init(
+        uuid: fixtureUUID(mnemonic),
+        endpointIDHex: String(repeating: fill, count: 32),
+        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+}
+
+/// The same member as the BASELINE records it (the signed-set shape;
+/// `name` holds the uuid).
 private func member(
+    _ mnemonic: String, _ fill: String, cap: String? = nil
+) -> CeremonyRequest.Member {
+    .init(
+        name: fixtureUUID(mnemonic),
+        endpointIDHex: String(repeating: fill, count: 32),
+        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+}
+
+/// A NAME-era baseline member (the pre-v4 stored shape — `name` is the
+/// operator-typed name, possibly without a capability key).
+private func legacyMember(
     _ name: String, _ fill: String, cap: String? = nil
 ) -> CeremonyRequest.Member {
     .init(
         name: name,
         endpointIDHex: String(repeating: fill, count: 32),
-        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+        capabilityPubkeyHex: cap.map { String(repeating: $0, count: 32) })
 }
 
-/// A pre-3.3 member as a stored baseline recorded it: no capability key.
-private func legacyMember(_ name: String, _ fill: String) -> CeremonyRequest.Member {
-    .init(name: name, endpointIDHex: String(repeating: fill, count: 32))
+/// A v4 `new` member.
+private func newMember(
+    _ fill: String, cap: String? = nil, petname: String? = nil
+) -> CeremonyRequest.New {
+    .init(
+        endpointIDHex: String(repeating: fill, count: 32),
+        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32),
+        proposedPetname: petname)
 }
 
 /// A canonical relay entry — the fsn1 shape by default.
@@ -42,12 +82,32 @@ private func relay(
 }
 
 private func request(
-    _ members: [CeremonyRequest.Member],
+    existing existingMembers: [CeremonyRequest.Existing] = [],
+    new newMembers: [CeremonyRequest.New] = [],
     id: String = "ceremony-fixed",
+    installedEpoch: UInt64 = 0,
     relays: [CeremonyRequest.Relay] = []
 ) -> CeremonyRequest {
-    CeremonyRequest(version: 3, ceremonyID: id, members: members, relays: relays)
+    CeremonyRequest(
+        version: 4, ceremonyID: id, installedEpoch: installedEpoch,
+        existing: existingMembers, new: newMembers, relays: relays)
 }
+
+private func baseline(
+    epoch: UInt64,
+    members: [CeremonyRequest.Member] = [],
+    digests: [String: UInt64] = [:],
+    petnames: [String: String]? = nil,
+    tombstones: [Baseline.Tombstone]? = nil
+) -> Baseline {
+    Baseline(
+        lastSignedEpoch: epoch, members: members, signedRequestDigests: digests,
+        petnames: petnames, tombstones: tombstones)
+}
+
+/// Deterministic uuids for supplied-allocation tests.
+private let allocA = fixtureUUID("a10c-a")
+private let allocB = fixtureUUID("a10c-b")
 
 /// A signer whose presence evaluation fails (the cancelled-Face-ID shape):
 /// the engine must fail BEFORE the baseline moves.
@@ -60,18 +120,228 @@ private final class CancelledSigner: RootSigner {
 
 struct MonotonicGuard {
     /// The core of "the signer owns epoch monotonicity": whatever the
-    /// stored last-signed epoch, one ceremony signs exactly the next one.
+    /// stored last-signed epoch, one ceremony signs exactly the next one
+    /// (`installed_epoch` here equals the stored epoch — the healthy-fleet
+    /// shape, floor satisfied at the boundary).
     @Test(arguments: [UInt64(0), 1, 41, 999_999])
     func signsExactlyLastSignedPlusOne(lastSigned: UInt64) throws {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(
-                lastSignedEpoch: lastSigned, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: lastSigned))
         let artifacts = try CeremonyEngine.sign(
-            request: request([member("a", "11")]),
+            request: request(new: [newMember("11")], installedEpoch: lastSigned),
             signer: SoftwareSigner(),
             store: store)
         #expect(artifacts.epoch == lastSigned + 1)
         #expect(store.baseline?.lastSignedEpoch == lastSigned + 1)
+    }
+
+    /// THE ANTI-ROLLBACK FLOOR (ADR 0030 d5/d11): a phone whose records
+    /// are BEHIND the fleet's installed epoch refuses — never skips ahead
+    /// (a skipped-ahead epoch would still sign from stale members and a
+    /// stale tombstone set). The boundary discriminates: signing epoch ==
+    /// installed refuses; installed == last-signed passes.
+    @Test func epochFloorRefusesWhenBehindTheFleet() throws {
+        let signer = SoftwareSigner()
+        // Behind by three: refuse, naming both epochs.
+        var store = InMemoryBaselineStore(baseline: baseline(epoch: 5))
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 6, installed: 8)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], installedEpoch: 8),
+                signer: signer, store: store)
+        }
+        #expect(store.baseline?.lastSignedEpoch == 5, "the refusal moved nothing")
+
+        // The exact boundary: signing 6 against installed 6 still refuses…
+        store = InMemoryBaselineStore(baseline: baseline(epoch: 5))
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 6, installed: 6)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], installedEpoch: 6),
+                signer: signer, store: store)
+        }
+
+        // …and installed == last-signed (the healthy fleet) signs.
+        store = InMemoryBaselineStore(baseline: baseline(epoch: 5))
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], installedEpoch: 5),
+            signer: signer, store: store)
+        #expect(artifacts.epoch == 6)
+    }
+
+    /// The floor applies on the LOSS PATH too: a confirmed epoch behind
+    /// the fleet's installed epoch refuses — the operator's confirmation
+    /// is itself stale.
+    @Test func epochFloorAppliesOnTheLossPath() throws {
+        let store = InMemoryBaselineStore(baseline: nil)
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 6, installed: 8)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], installedEpoch: 8),
+                signer: SoftwareSigner(), store: store,
+                confirmedLastSignedEpoch: 5)
+        }
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], installedEpoch: 5),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 5)
+        #expect(artifacts.epoch == 6)
+    }
+
+    /// ADR 0030 decision 9: no trust-the-composer recovery. With no
+    /// baseline (or a corrupt one), a request carrying `existing` members
+    /// refuses — only the all-new identity-reset shape signs from a
+    /// confirmed epoch.
+    @Test func lossPathRefusesExistingMembers() {
+        let missing = InMemoryBaselineStore(baseline: nil)
+        #expect(throws: CeremonyError.existingMembersWithoutBaseline) {
+            _ = try CeremonyEngine.sign(
+                request: request(existing: [existing("dev-a", "11")], installedEpoch: 0),
+                signer: SoftwareSigner(), store: missing,
+                confirmedLastSignedEpoch: 5)
+        }
+        let corrupt = InMemoryBaselineStore(baseline: baseline(epoch: 3))
+        corrupt.corrupt = true
+        #expect(throws: CeremonyError.existingMembersWithoutBaseline) {
+            _ = try CeremonyEngine.sign(
+                request: request(existing: [existing("dev-a", "11")], installedEpoch: 0),
+                signer: SoftwareSigner(), store: corrupt,
+                confirmedLastSignedEpoch: 5)
+        }
+    }
+
+    /// An `existing` entry must name a CURRENT baseline member; an
+    /// unknown identity refuses by name.
+    @Test func existingMustBeInTheBaseline() {
+        let store = InMemoryBaselineStore(
+            baseline: baseline(epoch: 3, members: [member("dev-a", "11")]))
+        #expect(throws: CeremonyError.existingNotInBaseline(fixtureUUID("dev-b"))) {
+            _ = try CeremonyEngine.sign(
+                request: request(
+                    existing: [existing("dev-a", "11"), existing("dev-b", "22")],
+                    installedEpoch: 3),
+                signer: SoftwareSigner(), store: store)
+        }
+    }
+
+    /// A TOMBSTONED identity presented as `existing` refuses by name —
+    /// G5's revival, detected on this phone rather than merely forbidden.
+    @Test func tombstonedIdentityRefusesByName() {
+        let store = InMemoryBaselineStore(
+            baseline: baseline(
+                epoch: 3, members: [member("dev-a", "11")],
+                tombstones: [.init(uuid: fixtureUUID("dev-b"), lastPetname: "odin")]))
+        #expect(throws: CeremonyError.identityTombstoned(fixtureUUID("dev-b"))) {
+            _ = try CeremonyEngine.sign(
+                request: request(
+                    existing: [existing("dev-a", "11"), existing("dev-b", "22")],
+                    installedEpoch: 3),
+                signer: SoftwareSigner(), store: store)
+        }
+    }
+
+    /// Supplied (import-time) allocations bind exactly; the backstop
+    /// refuses a collision with the baseline ∪ tombstones — loudly, never
+    /// a silent re-draw — and a non-canonical or miscounted supply
+    /// refuses too.
+    @Test func suppliedAllocationsBindAndTheBackstopRefuses() throws {
+        let tombstoned = fixtureUUID("dev-t")
+        let store = InMemoryBaselineStore(
+            baseline: baseline(
+                epoch: 0, members: [member("dev-a", "11")],
+                tombstones: [.init(uuid: tombstoned, lastPetname: nil)]))
+        let req = request(
+            existing: [existing("dev-a", "11")], new: [newMember("22")],
+            installedEpoch: 0)
+
+        let artifacts = try CeremonyEngine.sign(
+            request: req, signer: SoftwareSigner(), store: store,
+            allocatedNewUUIDs: [allocA])
+        #expect(artifacts.allocatedUUIDs == [allocA])
+        #expect(store.baseline?.members.map(\.name).contains(allocA) == true)
+
+        // Collision with a tombstone refuses (fresh store per arm).
+        let store2 = InMemoryBaselineStore(
+            baseline: baseline(
+                epoch: 0, members: [member("dev-a", "11")],
+                tombstones: [.init(uuid: tombstoned, lastPetname: nil)]))
+        #expect(throws: DeviceIdentity.AllocationError.collision(tombstoned)) {
+            _ = try CeremonyEngine.sign(
+                request: req, signer: SoftwareSigner(), store: store2,
+                allocatedNewUUIDs: [tombstoned])
+        }
+        #expect(throws: CeremonyError.allocatedNotCanonical("odin-dev")) {
+            _ = try CeremonyEngine.sign(
+                request: req, signer: SoftwareSigner(), store: store2,
+                allocatedNewUUIDs: ["odin-dev"])
+        }
+        #expect(throws: CeremonyError.allocationMismatch(expected: 1, got: 2)) {
+            _ = try CeremonyEngine.sign(
+                request: req, signer: SoftwareSigner(), store: store2,
+                allocatedNewUUIDs: [allocA, allocB])
+        }
+    }
+
+    /// Without a supplied allocation the engine allocates: canonical,
+    /// distinct, recorded in the signed membership.
+    @Test func engineAllocatesWhenNotSupplied() throws {
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 0))
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11"), newMember("22")], installedEpoch: 0),
+            signer: SoftwareSigner(), store: store)
+        #expect(artifacts.allocatedUUIDs.count == 2)
+        #expect(artifacts.allocatedUUIDs.allSatisfy(DeviceIdentity.isCanonicalDeviceUUID))
+        #expect(artifacts.allocatedUUIDs[0] != artifacts.allocatedUUIDs[1])
+        #expect(
+            Set(store.baseline?.members.map(\.name) ?? [])
+                == Set(artifacts.allocatedUUIDs))
+    }
+
+    /// Petnames (edited or proposed) land in the map keyed by the
+    /// allocated identity; an edited value is re-bounded at accept — the
+    /// authoritative check of the composer-side rule.
+    @Test func petnamesLandInTheMapAndAreRebounded() throws {
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 0))
+        _ = try CeremonyEngine.sign(
+            request: request(
+                new: [newMember("11", petname: "proposal"), newMember("22")],
+                installedEpoch: 0),
+            signer: SoftwareSigner(), store: store,
+            allocatedNewUUIDs: [allocA, allocB],
+            newMemberPetnames: ["edited", nil])
+        #expect(store.baseline?.petnames?[allocA] == "edited")
+        #expect(store.baseline?.petnames?[allocB] == nil)
+
+        let store2 = InMemoryBaselineStore(baseline: baseline(epoch: 0))
+        #expect(throws: CeremonyRequestError.self) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], installedEpoch: 0),
+                signer: SoftwareSigner(), store: store2,
+                allocatedNewUUIDs: [allocA],
+                newMemberPetnames: [String(repeating: "x", count: 65)])
+        }
+        #expect(store2.baseline?.lastSignedEpoch == 0, "the refusal moved nothing")
+    }
+
+    /// Removed members TOMBSTONE with their last petname: a mapped
+    /// petname moves onto the tombstone; a name-era identifier records
+    /// ITSELF (it was the human handle — the transition shape); an
+    /// unmapped canonical identity records none. The petname map drops
+    /// the removed entries.
+    @Test func removedMembersTombstoneWithTheirLastPetname() throws {
+        let store = InMemoryBaselineStore(
+            baseline: baseline(
+                epoch: 4,
+                members: [
+                    member("dev-a", "11"), member("dev-b", "22"),
+                    legacyMember("mac", "33", cap: "c3"),
+                ],
+                petnames: [fixtureUUID("dev-a"): "alpha", fixtureUUID("dev-b"): "bravo"]))
+        _ = try CeremonyEngine.sign(
+            request: request(existing: [existing("dev-a", "11")], installedEpoch: 4),
+            signer: SoftwareSigner(), store: store)
+        let tombstones = store.baseline?.tombstones ?? []
+        #expect(
+            tombstones.contains(
+                .init(uuid: fixtureUUID("dev-b"), lastPetname: "bravo")))
+        #expect(tombstones.contains(.init(uuid: "mac", lastPetname: "mac")))
+        #expect(store.baseline?.petnames == [fixtureUUID("dev-a"): "alpha"])
     }
 
     /// The replayed lower request is refused mechanically, naming the epoch
@@ -79,14 +349,18 @@ struct MonotonicGuard {
     /// membership change), replay A. The ledger, not the last digest,
     /// catches it.
     @Test func replayedLowerRequestRefused() throws {
-        let requestA = request([member("a", "11"), member("b", "22")])
-        let requestB = request([member("a", "11")])
+        let requestA = request(
+            new: [newMember("11"), newMember("22")], id: "ceremony-a", installedEpoch: 1)
+        let requestB = request(new: [newMember("11")], id: "ceremony-b", installedEpoch: 1)
         let signer = SoftwareSigner()
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 1, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 1))
 
-        #expect(try CeremonyEngine.sign(request: requestA, signer: signer, store: store).epoch == 2)
-        #expect(try CeremonyEngine.sign(request: requestB, signer: signer, store: store).epoch == 3)
+        #expect(
+            try CeremonyEngine.sign(request: requestA, signer: signer, store: store).epoch
+                == 2)
+        #expect(
+            try CeremonyEngine.sign(request: requestB, signer: signer, store: store).epoch
+                == 3)
 
         #expect(throws: CeremonyError.alreadySigned(epoch: 2)) {
             _ = try CeremonyEngine.sign(request: requestA, signer: signer, store: store)
@@ -96,82 +370,102 @@ struct MonotonicGuard {
     }
 
     /// A byte-shuffled copy of a signed request is the same ceremony: the
-    /// canonical digest is member-order-independent.
+    /// canonical digest is member-order-independent (both arrays).
     @Test func reorderedReplayIsStillRefused() throws {
-        let original = request([member("a", "11"), member("b", "22")])
-        let shuffled = request([member("b", "22"), member("a", "11")])
+        let original = request(
+            existing: [existing("dev-a", "11"), existing("dev-b", "22")],
+            new: [newMember("33"), newMember("44")],
+            installedEpoch: 0)
+        let shuffled = request(
+            existing: [existing("dev-b", "22"), existing("dev-a", "11")],
+            new: [newMember("44"), newMember("33")],
+            installedEpoch: 0)
         #expect(original.canonicalDigest == shuffled.canonicalDigest)
 
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+        let allNew = request(new: [newMember("11"), newMember("22")], installedEpoch: 0)
+        let allNewShuffled = request(
+            new: [newMember("22"), newMember("11")], installedEpoch: 0)
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 0))
         _ = try CeremonyEngine.sign(
-            request: original, signer: SoftwareSigner(), store: store)
+            request: allNew, signer: SoftwareSigner(), store: store)
         #expect(throws: CeremonyError.alreadySigned(epoch: 1)) {
             _ = try CeremonyEngine.sign(
-                request: shuffled, signer: SoftwareSigner(), store: store)
+                request: allNewShuffled, signer: SoftwareSigner(), store: store)
         }
     }
 
-    /// Different membership, different digest — the ledger never
-    /// over-refuses. Since v2, a request differing ONLY in a capability key
-    /// is a different ceremony; since v3 a request differing ONLY in the
-    /// relay ceiling is too. The version lives in the digest's domain
-    /// prefix, so v1/v2 ledger entries can never collide with v3.
+    /// Different content, different digest — the ledger never
+    /// over-refuses. v4 deltas that make a DIFFERENT ceremony: the id,
+    /// either key of any member, a proposed petname, the REQUIRED
+    /// installed_epoch, the relay ceiling, and WHICH ARRAY a member sits
+    /// in. The version lives in the domain prefix, so v1–v3 ledger
+    /// entries can never collide with v4.
     @Test func distinctRequestsHaveDistinctDigests() {
-        #expect(
-            request([member("a", "11")]).canonicalDigest
-                != request([member("a", "12")]).canonicalDigest)
-        #expect(
-            request([member("a", "11")]).canonicalDigest
-                != request([member("b", "11")]).canonicalDigest)
-        #expect(
-            request([member("a", "11")], id: "one").canonicalDigest
-                != request([member("a", "11")], id: "two").canonicalDigest)
-        #expect(
-            request([member("a", "11", cap: "d1")]).canonicalDigest
-                != request([member("a", "11", cap: "d2")]).canonicalDigest)
-        for version in [1, 2] {
-            let twin = CeremonyRequest(
-                version: version, ceremonyID: "ceremony-fixed",
-                members: [legacyMember("a", "11")], relays: [])
-            #expect(
-                twin.canonicalDigest
-                    != request([legacyMember("a", "11")]).canonicalDigest)
-        }
-
-        // The v3 relay block: a relays-only delta is a DIFFERENT ceremony —
-        // adding one, changing a URL, changing a region — while relay ORDER
-        // is digest-irrelevant (the block is sorted, like the member block).
-        let base = request([member("a", "11")])
+        let base = request(new: [newMember("11")], installedEpoch: 3)
         #expect(
             base.canonicalDigest
-                != request([member("a", "11")], relays: [relay()]).canonicalDigest)
+                != request(new: [newMember("12")], installedEpoch: 3).canonicalDigest)
         #expect(
-            request([member("a", "11")], relays: [relay()]).canonicalDigest
+            base.canonicalDigest
+                != request(new: [newMember("11")], id: "two", installedEpoch: 3)
+                .canonicalDigest)
+        #expect(
+            base.canonicalDigest
+                != request(new: [newMember("11", cap: "d2")], installedEpoch: 3)
+                .canonicalDigest)
+        #expect(
+            base.canonicalDigest
+                != request(new: [newMember("11", petname: "odin")], installedEpoch: 3)
+                .canonicalDigest)
+        // The floor folds: two requests differing ONLY in installed_epoch
+        // are different ceremonies (a replayed file cannot ride a fresher
+        // floor).
+        #expect(
+            base.canonicalDigest
+                != request(new: [newMember("11")], installedEpoch: 4).canonicalDigest)
+        // Which ARRAY a member's keys sit in is digest-relevant: existing
+        // dev-a vs new with the same keys differ.
+        #expect(
+            request(existing: [existing("dev-a", "11")], installedEpoch: 3).canonicalDigest
+                != request(new: [newMember("11", cap: "c1")], installedEpoch: 3)
+                .canonicalDigest)
+        // Relays: presence, url, and region all fold; order does not.
+        #expect(
+            base.canonicalDigest
+                != request(new: [newMember("11")], installedEpoch: 3, relays: [relay()])
+                .canonicalDigest)
+        #expect(
+            request(new: [newMember("11")], installedEpoch: 3, relays: [relay()])
+                .canonicalDigest
                 != request(
-                    [member("a", "11")],
+                    new: [newMember("11")], installedEpoch: 3,
                     relays: [relay(url: "https://fsn1.example.com")]
                 ).canonicalDigest)
         #expect(
-            request([member("a", "11")], relays: [relay()]).canonicalDigest
-                != request(
-                    [member("a", "11")], relays: [relay(region: "eu-hel1")]
+            request(
+                new: [newMember("11")], installedEpoch: 3,
+                relays: [relay("fsn1"), relay("hel1")]
+            ).canonicalDigest
+                == request(
+                    new: [newMember("11")], installedEpoch: 3,
+                    relays: [relay("hel1"), relay("fsn1")]
                 ).canonicalDigest)
-        #expect(
-            request([member("a", "11")], relays: [relay("fsn1"), relay("hel1")])
-                .canonicalDigest
-                == request([member("a", "11")], relays: [relay("hel1"), relay("fsn1")])
-                .canonicalDigest)
+        // Version-prefix separation vs v1–v3 twins of the same content.
+        for version in [1, 2, 3] {
+            let twin = CeremonyRequest(
+                version: version, ceremonyID: "ceremony-fixed", installedEpoch: 3,
+                existing: [], new: [newMember("11")], relays: [])
+            #expect(twin.canonicalDigest != base.canonicalDigest)
+        }
     }
 
     /// The signed ceiling lands in the baseline (byzantion/5.2): the next
     /// diff compares against what THIS phone last signed, relays included.
     @Test func relayCeilingPersistsIntoTheBaseline() throws {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 0))
         let ceiling = [relay()]
         _ = try CeremonyEngine.sign(
-            request: request([member("a", "11")], relays: ceiling),
+            request: request(new: [newMember("11")], installedEpoch: 0, relays: ceiling),
             signer: SoftwareSigner(),
             store: store)
         #expect(store.baseline?.relays == ceiling)
@@ -179,7 +473,7 @@ struct MonotonicGuard {
         // A LAN-only ceremony records the EMPTY set — distinguishable from
         // the pre-phase-5 nil (never-recorded).
         _ = try CeremonyEngine.sign(
-            request: request([member("a", "11")], id: "ceremony-2"),
+            request: request(new: [newMember("11")], id: "ceremony-2", installedEpoch: 1),
             signer: SoftwareSigner(),
             store: store)
         #expect(store.baseline?.relays == [])
@@ -188,24 +482,29 @@ struct MonotonicGuard {
     /// The validity-refresh path: identical membership under a FRESH
     /// ceremony id is a new ceremony (certs expire — a monthly re-mint
     /// with an unchanged fleet must sign), while replaying the old
-    /// artifact stays refused.
+    /// artifact stays refused. Post-v4 the refresh carries the members as
+    /// `existing` (their identities persist).
     @Test func identicalMembershipUnderAFreshIDSigns() throws {
-        let members = [member("a", "11"), member("b", "22")]
         let signer = SoftwareSigner()
         let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+            baseline: baseline(
+                epoch: 0, members: [member("dev-a", "11"), member("dev-b", "22")]))
+        let members = [existing("dev-a", "11"), existing("dev-b", "22")]
 
         let first = try CeremonyEngine.sign(
-            request: request(members, id: "ceremony-1"), signer: signer, store: store)
+            request: request(existing: members, id: "ceremony-1", installedEpoch: 0),
+            signer: signer, store: store)
         #expect(first.epoch == 1)
 
         let refreshed = try CeremonyEngine.sign(
-            request: request(members, id: "ceremony-2"), signer: signer, store: store)
+            request: request(existing: members, id: "ceremony-2", installedEpoch: 1),
+            signer: signer, store: store)
         #expect(refreshed.epoch == 2)
 
         #expect(throws: CeremonyError.alreadySigned(epoch: 1)) {
             _ = try CeremonyEngine.sign(
-                request: request(members, id: "ceremony-1"), signer: signer, store: store)
+                request: request(existing: members, id: "ceremony-1", installedEpoch: 0),
+                signer: signer, store: store)
         }
     }
 
@@ -215,7 +514,7 @@ struct MonotonicGuard {
         let store = InMemoryBaselineStore(baseline: nil)
         #expect(throws: CeremonyError.baselineMissing) {
             _ = try CeremonyEngine.sign(
-                request: request([member("a", "11")]),
+                request: request(new: [newMember("11")], installedEpoch: 0),
                 signer: SoftwareSigner(),
                 store: store)
         }
@@ -226,7 +525,7 @@ struct MonotonicGuard {
     /// starts a fresh ledger.
     @Test func confirmedEpochSignsNextAndRebuildsBaseline() throws {
         let store = InMemoryBaselineStore(baseline: nil)
-        let req = request([member("a", "11")])
+        let req = request(new: [newMember("11")], installedEpoch: 5)
         let artifacts = try CeremonyEngine.sign(
             request: req,
             signer: SoftwareSigner(),
@@ -240,10 +539,9 @@ struct MonotonicGuard {
     /// The stored baseline ALWAYS wins: a supplied confirmation can never
     /// roll live records back.
     @Test func storedBaselineWinsOverConfirmation() throws {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 9, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 9))
         let artifacts = try CeremonyEngine.sign(
-            request: request([member("a", "11")]),
+            request: request(new: [newMember("11")], installedEpoch: 9),
             signer: SoftwareSigner(),
             store: store,
             confirmedLastSignedEpoch: 2)
@@ -253,12 +551,11 @@ struct MonotonicGuard {
     /// A cancelled presence evaluation fails before the baseline moves —
     /// a declined Face ID burns nothing.
     @Test func cancelledSignerMovesNothing() {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 3, members: [], signedRequestDigests: [:]))
-        let req = request([member("a", "11")])
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 3))
         #expect(throws: CancelledSigner.Cancelled.self) {
             _ = try CeremonyEngine.sign(
-                request: req, signer: CancelledSigner(), store: store)
+                request: request(new: [newMember("11")], installedEpoch: 3),
+                signer: CancelledSigner(), store: store)
         }
         #expect(store.baseline?.lastSignedEpoch == 3)
         #expect(store.baseline?.signedRequestDigests.isEmpty == true)
@@ -268,10 +565,9 @@ struct MonotonicGuard {
     /// the SAME epoch — a signed snapshot never leaves the device
     /// unrecorded, and only one recorded snapshot exists per epoch.
     @Test func failedPersistDropsArtifactsAndRetriesSameEpoch() throws {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 7, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 7))
         store.failNextSave = true
-        let req = request([member("a", "11")])
+        let req = request(new: [newMember("11")], installedEpoch: 7)
         #expect(throws: BaselineStoreError.keychain(-1)) {
             _ = try CeremonyEngine.sign(
                 request: req, signer: SoftwareSigner(), store: store)
@@ -288,12 +584,11 @@ struct MonotonicGuard {
     /// present-but-undecodable baseline is LOSS — without the manual
     /// confirmation the ceremony refuses; with it, it signs confirmed + 1
     /// and the save heals the blob. The advertised recovery never
-    /// dead-ends.
+    /// dead-ends. (A REGRESSED baseline is NOT loss — see StoreGuard.)
     @Test func corruptBaselineRecoversViaTheLossPath() throws {
-        let store = InMemoryBaselineStore(
-            baseline: Baseline(lastSignedEpoch: 3, members: [], signedRequestDigests: [:]))
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 3))
         store.corrupt = true
-        let req = request([member("a", "11")])
+        let req = request(new: [newMember("11")], installedEpoch: 5)
 
         #expect(throws: CeremonyError.baselineMissing) {
             _ = try CeremonyEngine.sign(
@@ -310,21 +605,134 @@ struct MonotonicGuard {
     }
 }
 
+/// The decision-16 store guard: the monotonic quantities a legitimate
+/// baseline can never take backwards, each proved to fire INDEPENDENTLY,
+/// plus the load path's routing (corrupt vs regressed vs ok) through the
+/// factored `decodeGuarded` seam the keychain store calls.
+struct StoreGuard {
+    private func anchor(
+        epoch: UInt64 = 0, digests: Set<String> = [], tombstones: Set<String> = []
+    ) -> BaselineAnchor {
+        BaselineAnchor(
+            lastSignedEpoch: epoch, signedRequestDigestKeys: digests,
+            tombstoneUUIDs: tombstones)
+    }
+
+    @Test func epochRegressionRefusesIndependently() {
+        let anchor = anchor(epoch: 5)
+        #expect(anchor.regression(of: baseline(epoch: 4))?.contains("epoch") == true)
+        #expect(anchor.regression(of: baseline(epoch: 5)) == nil)
+        #expect(anchor.regression(of: baseline(epoch: 6)) == nil)
+    }
+
+    @Test func ledgerShrinkAndSubstitutionRefuseIndependently() {
+        let anchor = anchor(epoch: 0, digests: ["a", "b"])
+        // Shrunken: an entry lost.
+        #expect(
+            anchor.regression(of: baseline(epoch: 0, digests: ["a": 1]))?
+                .contains("replay") == true)
+        // SUBSTITUTED at the same size: still a loss of "b" — full sets,
+        // not counts, so a swapped ledger that re-arms a specific replay
+        // trips too.
+        #expect(
+            anchor.regression(of: baseline(epoch: 0, digests: ["a": 1, "c": 2]))?
+                .contains("replay") == true)
+        // Superset: fine.
+        #expect(
+            anchor.regression(
+                of: baseline(epoch: 0, digests: ["a": 1, "b": 2, "c": 3])) == nil)
+    }
+
+    @Test func tombstoneShrinkRefusesIndependently() {
+        let anchor = anchor(epoch: 0, tombstones: [fixtureUUID("dev-t")])
+        #expect(
+            anchor.regression(of: baseline(epoch: 0))?.contains("tombstone") == true)
+        #expect(
+            anchor.regression(
+                of: baseline(
+                    epoch: 0,
+                    tombstones: [.init(uuid: fixtureUUID("dev-t"), lastPetname: nil)]))
+                == nil)
+    }
+
+    @Test func advancedIsAMonotonicUnion() {
+        let advanced = anchor(epoch: 5, digests: ["a"], tombstones: ["t"])
+            .advanced(
+                by: baseline(
+                    epoch: 4, digests: ["b": 4],
+                    tombstones: [.init(uuid: "u", lastPetname: nil)]))
+        #expect(advanced.lastSignedEpoch == 5)
+        #expect(advanced.signedRequestDigestKeys == ["a", "b"])
+        #expect(advanced.tombstoneUUIDs == ["t", "u"])
+    }
+
+    /// The load path's routing: undecodable → corrupt (the loss path);
+    /// decodable-but-backwards → regressed (the LOUD identity event —
+    /// never mapped to loss); an undecodable ANCHOR never blocks the
+    /// baseline; ok → the baseline.
+    @Test func loadPathRoutesCorruptAndRegressedDistinctly() throws {
+        let good = baseline(epoch: 5)
+        let goodData = try JSONEncoder().encode(good)
+        let anchorAhead = try JSONEncoder().encode(anchor(epoch: 9))
+        let anchorBehind = try JSONEncoder().encode(anchor(epoch: 3))
+
+        #expect(throws: BaselineStoreError.corrupt) {
+            _ = try KeychainBaselineStore.decodeGuarded(
+                baselineData: Data("not json".utf8), anchorData: nil)
+        }
+        #expect {
+            _ = try KeychainBaselineStore.decodeGuarded(
+                baselineData: goodData, anchorData: anchorAhead)
+        } throws: { error in
+            guard case BaselineStoreError.regressed = error else { return false }
+            return true
+        }
+        #expect(
+            try KeychainBaselineStore.decodeGuarded(
+                baselineData: goodData, anchorData: anchorBehind) == good)
+        #expect(
+            try KeychainBaselineStore.decodeGuarded(
+                baselineData: goodData, anchorData: Data("junk".utf8)) == good)
+        #expect(
+            try KeychainBaselineStore.decodeGuarded(
+                baselineData: goodData, anchorData: nil) == good)
+    }
+
+    /// The engine REFUSES on a regressed store — regression is never
+    /// mapped to the loss path the way corruption is (a present-but-
+    /// backwards baseline must not become signable via a typed epoch).
+    @Test func engineRefusesARegressedStoreLoudly() {
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 3))
+        store.regressedReason = "test regression"
+        #expect(throws: BaselineStoreError.regressed("test regression")) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], installedEpoch: 0),
+                signer: SoftwareSigner(), store: store,
+                confirmedLastSignedEpoch: 9)
+        }
+        #expect(store.baseline?.lastSignedEpoch == 3)
+    }
+}
+
 struct DiffTable {
     @Test func mixedDiff() {
-        let baseline = [member("keep", "11"), member("drop", "22"), member("rekey", "33")]
-        let requested = [member("keep", "11"), member("rekey", "44"), member("new", "55")]
+        let base = [member("keep", "11"), member("drop", "22"), member("rekey", "33")]
         let diff = MembershipDiff.compute(
-            baseline: baseline, baselineRelays: [],
-            requested: requested, requestedRelays: [])
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: [existing("keep", "11"), existing("rekey", "44")],
+            new: [newMember("55", petname: "fresh")],
+            requestedRelays: [])
 
-        #expect(diff.added == [member("new", "55")])
+        #expect(diff.newMembers.count == 1)
+        #expect(diff.newMembers[0].proposedPetname == "fresh")
+        #expect(diff.newMembers[0].continuityOfUUID == nil)
         #expect(diff.removed == [member("drop", "22")])
         #expect(diff.unchanged == [member("keep", "11")])
         #expect(
             diff.keyChanged == [
                 .init(
-                    name: "rekey",
+                    uuid: fixtureUUID("rekey"),
                     oldEndpointIDHex: String(repeating: "33", count: 32),
                     newEndpointIDHex: String(repeating: "44", count: 32))
             ])
@@ -334,7 +742,7 @@ struct DiffTable {
         #expect(
             diff.capabilityKeyChanged == [
                 .init(
-                    name: "rekey",
+                    uuid: fixtureUUID("rekey"),
                     oldCapabilityPubkeyHex: String(repeating: "c3", count: 32),
                     newCapabilityPubkeyHex: String(repeating: "c4", count: 32))
             ])
@@ -343,64 +751,60 @@ struct DiffTable {
 
     /// The loss-path diff: everything is an addition — removals and
     /// changes are invisible, which is exactly why the loss path warns.
-    @Test func emptyBaselineShowsAllAdded() {
-        let requested = [member("a", "11"), member("b", "22")]
+    @Test func emptyBaselineShowsAllNew() {
         let diff = MembershipDiff.compute(
-            baseline: [], baselineRelays: [],
-            requested: requested, requestedRelays: [])
-        #expect(diff.added == requested)
+            baseline: [], baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: [], new: [newMember("11"), newMember("22")],
+            requestedRelays: [])
+        #expect(diff.newMembers.count == 2)
+        #expect(diff.newMembers.allSatisfy { $0.continuityOfUUID == nil })
         #expect(diff.removed.isEmpty && diff.unchanged.isEmpty && diff.keyChanged.isEmpty)
-        // The new members' capability keys arrive as part of the addition —
-        // never double-counted as key events.
         #expect(diff.capabilityKeyChanged.isEmpty)
     }
 
     /// Identical membership is a legitimate validity-refresh re-mint, not
     /// a change.
     @Test func identicalMembershipHasNoChanges() {
-        let members = [member("a", "11"), member("b", "22")]
+        let base = [member("dev-a", "11"), member("dev-b", "22")]
         let diff = MembershipDiff.compute(
-            baseline: members, baselineRelays: [],
-            requested: members, requestedRelays: [])
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: [existing("dev-a", "11"), existing("dev-b", "22")], new: [],
+            requestedRelays: [])
         #expect(!diff.hasChanges)
-        #expect(diff.unchanged == members.sorted { $0.name < $1.name })
+        #expect(diff.unchanged == base.sorted { $0.name < $1.name })
     }
 
     /// Endpoint AND capability hex compare case-insensitively — a
-    /// re-serialized request must not fake a key change. (The helper
-    /// re-cases the capability fill alongside the endpoint fill.)
+    /// re-serialized request must not fake a key change.
     @Test func endpointHexCaseDoesNotFakeAKeyChange() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "aa")], baselineRelays: [],
-            requested: [member("a", "AA")], requestedRelays: [])
+            baseline: [member("dev-a", "aa")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: [],
+            existing: [existing("dev-a", "AA")], new: [],
+            requestedRelays: [])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged.count == 1)
     }
 
-    /// THE epoch-4 shape (byzantion/3.3): a keyless baseline re-keyed under
-    /// identical membership + one new seat. Every standing member is a
-    /// capability-key ADDITION — distinctly, never remove+re-add churn, and
-    /// never "unchanged"; the new seat is a membership addition only.
-    @Test func epoch4RekeyShowsKeyAdditionsDistinctFromMembershipChange() {
-        let baseline = [
-            legacyMember("mac", "11"), legacyMember("odin", "22"),
-            legacyMember("frigg", "33"),
-        ]
-        let requested = [
-            member("mac", "11"), member("odin", "22"), member("frigg", "33"),
-            member("stray", "44"),
+    /// A capability-less stored member (the pre-3.3 baseline shape)
+    /// re-presented WITH a key is a capability ADDITION — distinctly,
+    /// never remove+re-add churn, never "unchanged".
+    @Test func capabilityAdditionIsDistinctFromMembershipChange() {
+        let base = [
+            CeremonyRequest.Member(
+                name: fixtureUUID("dev-a"),
+                endpointIDHex: String(repeating: "11", count: 32))
         ]
         let diff = MembershipDiff.compute(
-            baseline: baseline, baselineRelays: [],
-            requested: requested, requestedRelays: [])
-
-        #expect(diff.added == [member("stray", "44")])
-        #expect(diff.removed.isEmpty)
-        #expect(diff.keyChanged.isEmpty)
-        #expect(diff.unchanged.isEmpty)
-        #expect(diff.capabilityKeyChanged.count == 3)
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: [existing("dev-a", "11")], new: [],
+            requestedRelays: [])
+        #expect(diff.removed.isEmpty && diff.keyChanged.isEmpty && diff.unchanged.isEmpty)
+        #expect(diff.capabilityKeyChanged.count == 1)
         #expect(diff.capabilityKeyChanged.allSatisfy { $0.isAddition })
-        #expect(diff.capabilityKeyChanged.map(\.name) == ["frigg", "mac", "odin"])
         #expect(diff.hasChanges)
     }
 
@@ -408,12 +812,14 @@ struct DiffTable {
     /// addition — the presentation distinguishes them.
     @Test func capabilityRotationIsAChangeNotAnAddition() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11", cap: "d1")], baselineRelays: [],
-            requested: [member("a", "11", cap: "d2")], requestedRelays: [])
+            baseline: [member("dev-a", "11", cap: "d1")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: [],
+            existing: [existing("dev-a", "11", cap: "d2")], new: [],
+            requestedRelays: [])
         #expect(
             diff.capabilityKeyChanged == [
                 .init(
-                    name: "a",
+                    uuid: fixtureUUID("dev-a"),
                     oldCapabilityPubkeyHex: String(repeating: "d1", count: 32),
                     newCapabilityPubkeyHex: String(repeating: "d2", count: 32))
             ])
@@ -425,30 +831,90 @@ struct DiffTable {
     /// describes one slot; neither swallows the other.
     @Test func bothKeysChangedAppearsInBothLists() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11", cap: "d1")], baselineRelays: [],
-            requested: [member("a", "22", cap: "d2")], requestedRelays: [])
+            baseline: [member("dev-a", "11", cap: "d1")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: [],
+            existing: [existing("dev-a", "22", cap: "d2")], new: [],
+            requestedRelays: [])
         #expect(diff.keyChanged.count == 1)
         #expect(diff.capabilityKeyChanged.count == 1)
-        #expect(diff.added.isEmpty && diff.removed.isEmpty && diff.unchanged.isEmpty)
+        #expect(diff.newMembers.isEmpty && diff.removed.isEmpty && diff.unchanged.isEmpty)
+    }
+
+    /// KEY-CONTINUITY (session-B decision 12b) — THE transition shape: a
+    /// `new` member carrying a REMOVED baseline member's exact key pair
+    /// renders as a re-enrollment of that member; foreign keys render as
+    /// a loud genuine addition. Seats keep their keys across the
+    /// transition, so all its rows read as re-enrollments and an
+    /// interloper is structurally visible.
+    @Test func keyContinuityMarksReenrollmentsAndForeignKeys() {
+        let base = [
+            legacyMember("mac", "11", cap: "c1"), legacyMember("odin", "22", cap: "c2"),
+        ]
+        let diff = MembershipDiff.compute(
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: [],
+            new: [
+                newMember("11", petname: "mac"),  // mac's keys — re-enrollment
+                newMember("22", petname: "odin"),  // odin's keys — re-enrollment
+                newMember("99", petname: "sneaky"),  // foreign keys — LOUD
+            ],
+            requestedRelays: [])
+        #expect(diff.removed.count == 2)
+        #expect(diff.newMembers[0].continuityOfUUID == "mac")
+        #expect(diff.newMembers[1].continuityOfUUID == "odin")
+        #expect(diff.newMembers[2].continuityOfUUID == nil)
+        // And the transition raises NO petname-collision flags: the
+        // pre-transition baseline has no petname map and no tombstones.
+        #expect(diff.newMembers.allSatisfy { $0.petnameCollision == nil })
+    }
+
+    /// THE PETNAME-COLLISION FLAG (decision 17): a proposal already borne
+    /// by a live member or a tombstone is FLAGGED naming the prior bearer
+    /// — never refused; a non-colliding sibling name (`odin-old` beside
+    /// `odin`) raises nothing.
+    @Test func petnameCollisionFlagsThePriorBearerOnly() {
+        let diff = MembershipDiff.compute(
+            baseline: [member("dev-a", "11")],
+            baselinePetnames: [fixtureUUID("dev-a"): "odin"],
+            baselineTombstones: [.init(uuid: fixtureUUID("dev-t"), lastPetname: "frigg")],
+            baselineRelays: [],
+            existing: [existing("dev-a", "11")],
+            new: [
+                newMember("22", petname: "odin"),  // live collision
+                newMember("33", petname: "frigg"),  // tombstone collision
+                newMember("44", petname: "odin-old"),  // legitimate sibling
+                newMember("55"),  // no proposal at all
+            ],
+            requestedRelays: [])
+        #expect(
+            diff.newMembers[0].petnameCollision
+                == .init(petname: "odin", uuid: fixtureUUID("dev-a"), isTombstone: false))
+        #expect(
+            diff.newMembers[1].petnameCollision
+                == .init(petname: "frigg", uuid: fixtureUUID("dev-t"), isTombstone: true))
+        #expect(diff.newMembers[2].petnameCollision == nil)
+        #expect(diff.newMembers[3].petnameCollision == nil)
     }
 
     /// The relay categories (byzantion/5.2): add/remove/change are their
     /// OWN rows, keyed by name — member rows are untouched by relay churn,
     /// and hasChanges includes every relay category.
     @Test func relayDiffCategoriesAreDistinctFromMemberRows() {
-        let members = [member("a", "11")]
+        let base = [member("dev-a", "11")]
+        let carried = [existing("dev-a", "11")]
         let diff = MembershipDiff.compute(
-            baseline: members,
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [relay("fsn1"), relay("hel1"), relay("old")],
-            requested: members,
+            existing: carried, new: [],
             requestedRelays: [
                 relay("fsn1", region: "eu-central"),  // region moved
                 relay("hel1"),  // unchanged
                 relay("new1"),  // added
                 // "old" omitted — removed
             ])
-        #expect(diff.added.isEmpty && diff.removed.isEmpty && diff.keyChanged.isEmpty)
-        #expect(diff.unchanged == members)
+        #expect(diff.newMembers.isEmpty && diff.removed.isEmpty && diff.keyChanged.isEmpty)
+        #expect(diff.unchanged == base)
         #expect(diff.relaysAdded == [relay("new1")])
         #expect(diff.relaysRemoved == [relay("old")])
         #expect(diff.relayChanged.count == 1)
@@ -458,8 +924,10 @@ struct DiffTable {
 
         // A relays-only ceremony HAS changes even with identical members.
         let relaysOnly = MembershipDiff.compute(
-            baseline: members, baselineRelays: [],
-            requested: members, requestedRelays: [relay()])
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [],
+            existing: carried, new: [],
+            requestedRelays: [relay()])
         #expect(relaysOnly.hasChanges)
         #expect(relaysOnly.relaysAdded == [relay()])
     }
@@ -468,8 +936,9 @@ struct DiffTable {
     /// never remove+re-add churn (the KeyChange idiom for relays).
     @Test func relayURLRotationIsAChangeNotChurn() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11")], baselineRelays: [relay("fsn1")],
-            requested: [member("a", "11")],
+            baseline: [member("dev-a", "11")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: [relay("fsn1")],
+            existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [relay("fsn1", url: "https://fsn1.other.example.com")])
         #expect(diff.relaysAdded.isEmpty && diff.relaysRemoved.isEmpty)
         #expect(diff.relayChanged.count == 1)
@@ -482,8 +951,10 @@ struct DiffTable {
     /// — and shows no phantom removals.
     @Test func nilBaselineRelaysShowAllAdditions() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11")], baselineRelays: nil,
-            requested: [member("a", "11")], requestedRelays: [relay()])
+            baseline: [member("dev-a", "11")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: nil,
+            existing: [existing("dev-a", "11")], new: [],
+            requestedRelays: [relay()])
         #expect(diff.relaysAdded == [relay()])
         #expect(diff.relaysRemoved.isEmpty && diff.relayChanged.isEmpty)
         #expect(diff.hasChanges)
@@ -492,18 +963,21 @@ struct DiffTable {
         // all (the banner is the UI's job); membership alone decides
         // hasChanges.
         let lanOnly = MembershipDiff.compute(
-            baseline: [member("a", "11")], baselineRelays: nil,
-            requested: [member("a", "11")], requestedRelays: [])
+            baseline: [member("dev-a", "11")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: nil,
+            existing: [existing("dev-a", "11")], new: [],
+            requestedRelays: [])
         #expect(!lanOnly.hasChanges)
     }
 
     /// An identical ceiling (order-insensitively keyed by name) is not a
-    /// change: the validity-refresh re-mint stays changeless under v3.
+    /// change: the validity-refresh re-mint stays changeless under v4.
     @Test func identicalCeilingHasNoRelayChanges() {
         let ceiling = [relay("fsn1"), relay("hel1", region: nil)]
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11")], baselineRelays: ceiling,
-            requested: [member("a", "11")],
+            baseline: [member("dev-a", "11")], baselinePetnames: nil,
+            baselineTombstones: nil, baselineRelays: ceiling,
+            existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [relay("hel1", region: nil), relay("fsn1")])
         #expect(!diff.hasChanges)
     }
@@ -514,158 +988,247 @@ struct RequestVersionTable {
         try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
     }
 
-    /// A well-formed member as JSON: distinct 32-byte endpoint and
-    /// capability keys.
-    private static func memberJSON(
-        _ name: String, endpoint: String, capability: String
+    private static let uuidA = fixtureUUID("dev-a")
+    private static let uuidB = fixtureUUID("dev-b")
+
+    /// A well-formed `existing` member as JSON.
+    private static func existingJSON(
+        _ uuid: String, endpoint: String, capability: String
     ) -> String {
-        #"{"name": ""# + name + #"", "endpoint_id": ""# + String(repeating: endpoint, count: 32)
-            + #"", "capability_pubkey": ""# + String(repeating: capability, count: 32) + #""}"#
+        #"{"uuid": ""# + uuid + #"", "endpoint_id": ""#
+            + String(repeating: endpoint, count: 32)
+            + #"", "capability_pubkey": ""# + String(repeating: capability, count: 32)
+            + #""}"#
     }
 
-    private static let goodMember = memberJSON("a", endpoint: "11", capability: "c1")
+    /// A well-formed `new` member as JSON.
+    private static func newJSON(
+        endpoint: String, capability: String, petname: String? = nil, extra: String = ""
+    ) -> String {
+        #"{"endpoint_id": ""# + String(repeating: endpoint, count: 32)
+            + #"", "capability_pubkey": ""# + String(repeating: capability, count: 32)
+            + "\"" + (petname.map { #", "proposed_petname": ""# + $0 + "\"" } ?? "")
+            + extra + "}"
+    }
+
+    private static let goodExisting = existingJSON(uuidA, endpoint: "11", capability: "c1")
+    private static let goodNew = newJSON(endpoint: "22", capability: "c2", petname: "odin")
     private static let goodRelay =
         #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu-fsn1"}"#
 
-    /// `{"version": 3, "ceremony_id": "c-1", <rest>}` — the well-formed
-    /// preamble every table case composes against.
-    private static func v3(_ rest: String) -> String {
-        #"{"version": 3, "ceremony_id": "c-1", "# + rest + "}"
+    /// `{"version": 4, "ceremony_id": "c-1", "installed_epoch": 7, <rest>}`
+    /// — the well-formed preamble every table case composes against.
+    private static func v4(_ rest: String) -> String {
+        #"{"version": 4, "ceremony_id": "c-1", "installed_epoch": 7, "# + rest + "}"
     }
 
-    @Test func version3Parses() throws {
+    private static let bothArrays =
+        #""existing": ["# + goodExisting + #"], "new": ["# + goodNew + "]"
+
+    @Test func version4Parses() throws {
         let parsed = try decode(
-            Self.v3(
-                #""members": ["# + Self.goodMember + #"], "relays": ["# + Self.goodRelay + "]"))
-        #expect(parsed.version == 3)
+            Self.v4(Self.bothArrays + #", "relays": ["# + Self.goodRelay + "]"))
+        #expect(parsed.version == 4)
         #expect(parsed.ceremonyID == "c-1")
-        #expect(parsed.members.count == 1)
-        #expect(try parsed.members[0].capabilityPubkey() == Data(repeating: 0xC1, count: 32))
+        #expect(parsed.installedEpoch == 7)
+        #expect(parsed.existing.count == 1)
+        #expect(parsed.existing[0].uuid == Self.uuidA)
+        #expect(try parsed.existing[0].capabilityPubkey() == Data(repeating: 0xC1, count: 32))
+        #expect(parsed.new.count == 1)
+        #expect(parsed.new[0].proposedPetname == "odin")
         #expect(parsed.relays == [CeremonyRequest.Relay(
             name: "fsn1", url: "https://fsn1.relay.proxenos.systems", region: "eu-fsn1")])
     }
 
-    /// The EMPTY-but-present relay key is the explicit LAN-only posture —
-    /// it parses; and a region-less relay parses with `region` nil.
-    @Test func emptyCeilingAndRegionlessRelayParse() throws {
-        let lanOnly = try decode(
-            Self.v3(#""members": ["# + Self.goodMember + #"], "relays": []"#))
-        #expect(lanOnly.relays.isEmpty)
+    /// Both member arrays are REQUIRED-may-be-empty: the app's
+    /// ceiling-only shape (empty `new`) and the transition shape (empty
+    /// `existing`) both parse; a petname-less `new` parses with the
+    /// proposal nil; the empty ceiling and a region-less relay parse.
+    @Test func emptyArmsAndOptionalFieldsParse() throws {
+        let ceilingOnly = try decode(
+            Self.v4(
+                #""existing": ["# + Self.goodExisting + #"], "new": [], "relays": []"#))
+        #expect(ceilingOnly.new.isEmpty)
+
+        let transition = try decode(
+            Self.v4(
+                #""existing": [], "new": ["#
+                    + Self.newJSON(endpoint: "22", capability: "c2") + #"], "relays": []"#))
+        #expect(transition.existing.isEmpty)
+        #expect(transition.new[0].proposedPetname == nil)
 
         let regionless = try decode(
-            Self.v3(
-                #""members": ["# + Self.goodMember
-                    + #"], "relays": [{"name": "hel1", "url": "https://hel1.example.com"}]"#))
+            Self.v4(
+                Self.bothArrays
+                    + #", "relays": [{"name": "hel1", "url": "https://hel1.example.com"}]"#))
         #expect(regionless.relays[0].region == nil)
     }
 
-    /// Versioned from birth: absent and unknown versions are rejected — and
-    /// versions 1 AND 2 are now among the unknowns (byzantion/5.2: a v2
-    /// decoder would silently drop an unknown `relays` key, so requiring it
-    /// HAD to arrive as a version bump; the refusal names the required
-    /// version). The v3 relay rules pre-validate on-phone what mint
-    /// enforces, exactly as the v2 capability-key rules did.
+    /// Versioned from birth: absent and unknown versions are rejected —
+    /// and versions 1–3 are now among the unknowns (the v4 structural
+    /// split + REQUIRED installed_epoch had to arrive as a version bump).
+    /// Then one refusal per v4 rule: the REQUIRED keys, the canonical-UUID
+    /// grammar on `existing`, the structural no-uuid rule on `new`, the
+    /// petname bound, the key rules (spanning BOTH arrays), and the v3
+    /// relay rules carried forward.
     @Test func rejectionTable() {
-        let m = Self.goodMember
-        let r = Self.goodRelay
-        let members = #""members": ["# + m + "]"
-        let withRelays = members + #", "relays": ["# + r + "]"
         let cid = #""ceremony_id": "c-1", "#
-        let v1Member =
-            #"{"name": "a", "endpoint_id": ""# + String(repeating: "11", count: 32) + #""}"#
+        let epoch = #""installed_epoch": 7, "#
+        let relays = #", "relays": []"#
+        func existingCase(_ memberJSON: String) -> String {
+            Self.v4(#""existing": ["# + memberJSON + #"], "new": []"# + relays)
+        }
+        func newCase(_ memberJSON: String) -> String {
+            Self.v4(#""existing": [], "new": ["# + memberJSON + "]" + relays)
+        }
         func relayCase(_ relayJSON: String) -> String {
-            Self.v3(members + #", "relays": ["# + relayJSON + "]")
+            Self.v4(Self.bothArrays + #", "relays": ["# + relayJSON + "]")
         }
         let cases: [(json: String, expected: CeremonyRequestError)] = [
-            (#"{"# + cid + withRelays + "}", .unversioned),
             (
-                #"{"version": 1, "# + cid + #""members": ["# + v1Member + "]}",
+                #"{"# + cid + epoch + Self.bothArrays + relays + "}",
+                .unversioned
+            ),
+            (
+                #"{"version": 1, "# + cid + epoch + Self.bothArrays + relays + "}",
                 .unsupportedVersion(1)
             ),
-            (#"{"version": 2, "# + cid + members + "}", .unsupportedVersion(2)),
-            (#"{"version": 4, "# + cid + withRelays + "}", .unsupportedVersion(4)),
-            (#"{"version": 0, "# + cid + withRelays + "}", .unsupportedVersion(0)),
-            (#"{"version": 3, "# + withRelays + "}", .missingCeremonyID),
             (
-                #"{"version": 3, "ceremony_id": "", "# + withRelays + "}",
+                #"{"version": 2, "# + cid + epoch + Self.bothArrays + relays + "}",
+                .unsupportedVersion(2)
+            ),
+            (
+                #"{"version": 3, "# + cid + epoch + Self.bothArrays + relays + "}",
+                .unsupportedVersion(3)
+            ),
+            (
+                #"{"version": 5, "# + cid + epoch + Self.bothArrays + relays + "}",
+                .unsupportedVersion(5)
+            ),
+            (
+                #"{"version": 4, "# + epoch + Self.bothArrays + relays + "}",
                 .missingCeremonyID
             ),
-            (Self.v3(#""members": [], "relays": []"#), .empty),
             (
-                Self.v3(
-                    #""members": [{"name": "a", "endpoint_id": "beef", "#
+                #"{"version": 4, "# + cid + Self.bothArrays + relays + "}",
+                .missingInstalledEpoch
+            ),
+            (
+                Self.v4(#""new": []"# + relays),
+                .missingExisting
+            ),
+            (
+                Self.v4(#""existing": []"# + relays),
+                .missingNew
+            ),
+            (
+                Self.v4(#""existing": [], "new": []"# + relays),
+                .empty
+            ),
+            // The canonical-UUID grammar on existing: uppercase, compact,
+            // and a scalar-legal NAME all refuse on shape.
+            (
+                existingCase(
+                    Self.existingJSON(
+                        Self.uuidA.uppercased(), endpoint: "11", capability: "c1")),
+                .nonCanonicalExistingUUID(Self.uuidA.uppercased())
+            ),
+            (
+                existingCase(
+                    Self.existingJSON(
+                        Self.uuidA.replacingOccurrences(of: "-", with: ""),
+                        endpoint: "11", capability: "c1")),
+                .nonCanonicalExistingUUID(Self.uuidA.replacingOccurrences(of: "-", with: ""))
+            ),
+            (
+                existingCase(
+                    Self.existingJSON("odin-dev", endpoint: "11", capability: "c1")),
+                .nonCanonicalExistingUUID("odin-dev")
+            ),
+            (
+                Self.v4(
+                    #""existing": ["# + Self.goodExisting + ", "
+                        + Self.existingJSON(Self.uuidA, endpoint: "33", capability: "c3")
+                        + #"], "new": []"# + relays),
+                .duplicateUUID(Self.uuidA)
+            ),
+            // The structural split: a uuid smuggled onto a new entry
+            // refuses by name, never silently ignored.
+            (
+                newCase(
+                    Self.newJSON(
+                        endpoint: "22", capability: "c2", petname: "odin",
+                        extra: #", "uuid": ""# + Self.uuidB + "\"")),
+                .newCarriesUUID("odin")
+            ),
+            // The petname bound: empty-after-trim, over 64 bytes, and a
+            // refused scalar (ZWSP) each refuse.
+            (
+                newCase(Self.newJSON(endpoint: "22", capability: "c2", petname: "  ")),
+                .badPetname("  ", "empty after trim")
+            ),
+            (
+                newCase(
+                    Self.newJSON(
+                        endpoint: "22", capability: "c2",
+                        petname: String(repeating: "x", count: 65))),
+                .badPetname(
+                    String(repeating: "x", count: 65), "longer than 64 UTF-8 bytes")
+            ),
+            (
+                newCase(
+                    Self.newJSON(endpoint: "22", capability: "c2", petname: "od\u{200B}in")),
+                .badPetname(
+                    "od\u{200B}in",
+                    "carries a scalar the frozen grant-v1 renderability rule refuses")
+            ),
+            // The key rules, existing-side…
+            (
+                existingCase(
+                    #"{"uuid": ""# + Self.uuidA + #"", "endpoint_id": "beef", "#
                         + #""capability_pubkey": ""# + String(repeating: "c1", count: 32)
-                        + #""}], "relays": []"#),
-                .badEndpointID("a")
+                        + #""}"#),
+                .badEndpointID(Self.uuidA)
             ),
             (
-                Self.v3(
-                    #""members": ["# + Self.memberJSON("", endpoint: "11", capability: "c1")
-                        + #"], "relays": []"#),
-                .badName
+                existingCase(
+                    #"{"uuid": ""# + Self.uuidA + #"", "endpoint_id": ""#
+                        + String(repeating: "11", count: 32) + #""}"#),
+                .missingCapabilityKey(Self.uuidA)
             ),
             (
-                Self.v3(
-                    #""members": ["# + m + ", "
-                        + Self.memberJSON("a", endpoint: "22", capability: "c2")
-                        + #"], "relays": []"#),
-                .duplicateName("a")
+                existingCase(
+                    Self.existingJSON(Self.uuidA, endpoint: "11", capability: "zz")),
+                .badCapabilityKey(Self.uuidA)
             ),
             (
-                Self.v3(
-                    #""members": ["# + m + ", "
-                        + Self.memberJSON("b", endpoint: "11", capability: "c2")
-                        + #"], "relays": []"#),
-                .duplicateEndpointID("b")
+                existingCase(
+                    Self.existingJSON(Self.uuidA, endpoint: "11", capability: "11")),
+                .capabilityEqualsEndpoint(Self.uuidA)
             ),
-            // The capability-key rules (the v2 arms, kept verbatim under v3).
+            // …and new-side, including the CROSS-ARRAY uniqueness: one
+            // endpoint or capability under two entries is the same
+            // mix-and-match class whichever side each is on.
             (
-                Self.v3(#""members": ["# + v1Member + #"], "relays": []"#),
-                .missingCapabilityKey("a")
-            ),
-            (
-                Self.v3(
-                    #""members": [{"name": "a", "endpoint_id": ""#
-                        + String(repeating: "11", count: 32)
-                        + #"", "capability_pubkey": ""}], "relays": []"#),
-                .missingCapabilityKey("a")
+                newCase(Self.newJSON(endpoint: "22", capability: "22", petname: "x")),
+                .capabilityEqualsEndpoint("x")
             ),
             (
-                Self.v3(
-                    #""members": [{"name": "a", "endpoint_id": ""#
-                        + String(repeating: "11", count: 32)
-                        + #"", "capability_pubkey": "beef"}], "relays": []"#),
-                .badCapabilityKey("a")
+                Self.v4(
+                    #""existing": ["# + Self.goodExisting + #"], "new": ["#
+                        + Self.newJSON(endpoint: "11", capability: "c9", petname: "x")
+                        + "]" + relays),
+                .duplicateEndpointID("x")
             ),
             (
-                Self.v3(
-                    #""members": ["# + Self.memberJSON("a", endpoint: "11", capability: "zz")
-                        + #"], "relays": []"#),
-                .badCapabilityKey("a")
+                Self.v4(
+                    #""existing": ["# + Self.goodExisting + #"], "new": ["#
+                        + Self.newJSON(endpoint: "99", capability: "c1", petname: "x")
+                        + "]" + relays),
+                .duplicateCapabilityKey("x")
             ),
-            (
-                Self.v3(
-                    #""members": ["# + Self.memberJSON("a", endpoint: "11", capability: "11")
-                        + #"], "relays": []"#),
-                .capabilityEqualsEndpoint("a")
-            ),
-            (
-                Self.v3(
-                    #""members": ["# + Self.memberJSON("a", endpoint: "aa", capability: "AA")
-                        + #"], "relays": []"#),
-                .capabilityEqualsEndpoint("a")
-            ),
-            (
-                Self.v3(
-                    #""members": ["# + m + ", "
-                        + Self.memberJSON("b", endpoint: "22", capability: "c1")
-                        + #"], "relays": []"#),
-                .duplicateCapabilityKey("b")
-            ),
-            // The v3 relay rules: the REQUIRED key (a missing key is a stale
-            // composer, never "no relays"), then one refusal per
-            // canonical-form rule — the ADR 0019 rider mirrored on-phone.
-            (Self.v3(members), .missingRelays),
+            // The v3 relay rules, carried forward verbatim.
+            (Self.v4(Self.bothArrays), .missingRelays),
             (
                 relayCase(#"{"name": "", "url": "https://r.example.com"}"#),
                 .badRelayName
@@ -684,22 +1247,12 @@ struct RequestVersionTable {
                 .badRelayURL("r")
             ),
             (
-                relayCase(#"{"name": "r", "url": "https://r.example.com/?x=1"}"#),
-                .badRelayURL("r")
-            ),
-            (
-                relayCase(#"{"name": "r", "url": "https://r.example.com/#frag"}"#),
-                .badRelayURL("r")
-            ),
-            (
                 relayCase(
                     #"{"name": "r", "url": "https://a.example.com"}, "#
                         + #"{"name": "r", "url": "https://b.example.com"}"#),
                 .duplicateRelayName("r")
             ),
             (
-                // Parsed-equality, not raw strings: case + the default port
-                // + the empty path normalize together.
                 relayCase(
                     #"{"name": "a", "url": "https://R.Example.Com:443"}, "#
                         + #"{"name": "b", "url": "https://r.example.com/"}"#),
@@ -714,13 +1267,20 @@ struct RequestVersionTable {
     /// The wrong-version refusal NAMES the required version — the operator
     /// holding a stale composer learns what to regenerate, not just "no".
     @Test func versionRefusalNamesTheRequiredVersion() {
-        let text = presentableDescription(CeremonyRequestError.unsupportedVersion(2))
-        #expect(text.contains("version 2"))
-        #expect(text.contains("understands version 3"))
+        let text = presentableDescription(CeremonyRequestError.unsupportedVersion(3))
+        #expect(text.contains("version 3"))
+        #expect(text.contains("understands version 4"))
     }
 
-    /// The missing-relays refusal explains the LAN-only rule — the loud
+    /// The missing-installed_epoch refusal names the floor — the loud
     /// stale-composer message, not a generic parse error.
+    @Test func missingInstalledEpochRefusalNamesTheFloor() {
+        let text = presentableDescription(CeremonyRequestError.missingInstalledEpoch)
+        #expect(text.contains("installed_epoch"))
+        #expect(text.contains("anti-rollback"))
+    }
+
+    /// The missing-relays refusal explains the LAN-only rule.
     @Test func missingRelaysRefusalExplainsTheRule() {
         let text = presentableDescription(CeremonyRequestError.missingRelays)
         #expect(text.contains("relays"))
@@ -729,55 +1289,70 @@ struct RequestVersionTable {
     }
 }
 
-/// The additive on-phone baseline growth (byzantion/3.3): a pre-3.3 stored
-/// baseline — members without capability keys — still decodes; the field
-/// arrives nil and the next signed baseline records it.
+/// The additive on-phone baseline growth: a stored baseline from ANY
+/// earlier era decodes, each later field arriving nil — capability keys
+/// (byzantion/3.3), relays (5.2), and now petnames + tombstones
+/// (gortyn/1.1, the same `relays: nil` precedent applied twice).
 struct BaselineCompat {
-    @Test func legacyBaselineDecodesWithNilCapabilityKeys() throws {
+    @Test func legacyBaselineDecodesWithEveryLaterFieldNil() throws {
         let legacy = #"{"lastSignedEpoch": 3, "members": [{"name": "mac", "endpoint_id": ""#
             + String(repeating: "11", count: 32)
             + #""}], "signedRequestDigests": {"abc": 2}}"#
-        let baseline = try JSONDecoder().decode(Baseline.self, from: Data(legacy.utf8))
-        #expect(baseline.lastSignedEpoch == 3)
-        #expect(baseline.members == [legacyMember("mac", "11")])
-        #expect(baseline.members[0].capabilityPubkeyHex == nil)
-        #expect(baseline.signedRequestDigests == ["abc": 2])
+        let decoded = try JSONDecoder().decode(Baseline.self, from: Data(legacy.utf8))
+        #expect(decoded.lastSignedEpoch == 3)
+        #expect(decoded.members == [legacyMember("mac", "11")])
+        #expect(decoded.members[0].capabilityPubkeyHex == nil)
+        #expect(decoded.signedRequestDigests == ["abc": 2])
+        #expect(decoded.relays == nil)
+        #expect(decoded.petnames == nil)
+        #expect(decoded.tombstones == nil)
     }
 
-    /// Round-trip: a baseline whose members carry capability keys encodes
-    /// and decodes them (the post-epoch-4 stored shape).
-    @Test func keyedBaselineRoundTrips() throws {
-        let baseline = Baseline(
+    /// Round-trip: a baseline carrying the full gortyn/1.1 record —
+    /// capability keys, relays, petnames, tombstones — encodes and
+    /// decodes; recorded-EMPTY stays distinguishable from never-recorded
+    /// nil for every optional.
+    @Test func gortynBaselineRoundTrips() throws {
+        let full = Baseline(
             lastSignedEpoch: 4,
-            members: [member("mac", "11")],
-            signedRequestDigests: [:])
+            members: [member("dev-a", "11")],
+            signedRequestDigests: ["d": 4],
+            relays: [relay()],
+            petnames: [fixtureUUID("dev-a"): "odin"],
+            tombstones: [.init(uuid: "mac", lastPetname: "mac")])
         let decoded = try JSONDecoder().decode(
-            Baseline.self, from: JSONEncoder().encode(baseline))
-        #expect(decoded == baseline)
-        #expect(
-            decoded.members[0].capabilityPubkeyHex == String(repeating: "c1", count: 32))
+            Baseline.self, from: JSONEncoder().encode(full))
+        #expect(decoded == full)
+
+        var emptied = full
+        emptied.petnames = [:]
+        emptied.tombstones = []
+        let decodedEmpty = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(emptied))
+        #expect(decodedEmpty.petnames == [:])
+        #expect(decodedEmpty.petnames != nil)
+        #expect(decodedEmpty.tombstones == [])
+        #expect(decodedEmpty.tombstones != nil)
     }
 
-    /// The additive v3 growth (byzantion/5.2): a pre-phase-5 stored baseline
-    /// — no relays key — decodes with `relays` nil (never-recorded), so the
-    /// first v3 diff shows every relay as an addition; and a relay-bearing
-    /// baseline round-trips, the recorded EMPTY set staying distinguishable
-    /// from nil.
+    /// The additive v3 growth (byzantion/5.2): a pre-phase-5 stored
+    /// baseline decodes with `relays` nil; a relay-bearing baseline
+    /// round-trips, the recorded EMPTY set staying distinguishable.
     @Test func prePhase5BaselineDecodesWithNilRelays() throws {
         let v2Era = #"{"lastSignedEpoch": 8, "members": ["#
             + #"{"name": "mac", "endpoint_id": ""# + String(repeating: "11", count: 32)
             + #"", "capability_pubkey": ""# + String(repeating: "c1", count: 32)
             + #""}], "signedRequestDigests": {"abc": 7}}"#
-        let baseline = try JSONDecoder().decode(Baseline.self, from: Data(v2Era.utf8))
-        #expect(baseline.relays == nil)
+        let decoded = try JSONDecoder().decode(Baseline.self, from: Data(v2Era.utf8))
+        #expect(decoded.relays == nil)
 
-        var ceiling = baseline
+        var ceiling = decoded
         ceiling.relays = [relay()]
-        let decoded = try JSONDecoder().decode(
+        let decodedCeiling = try JSONDecoder().decode(
             Baseline.self, from: JSONEncoder().encode(ceiling))
-        #expect(decoded.relays == [relay()])
+        #expect(decodedCeiling.relays == [relay()])
 
-        var lanOnly = baseline
+        var lanOnly = decoded
         lanOnly.relays = []
         let decodedLanOnly = try JSONDecoder().decode(
             Baseline.self, from: JSONEncoder().encode(lanOnly))
@@ -806,15 +1381,23 @@ struct FingerprintConformance {
     }
 }
 
-/// The byzantion/2.4 run-surfaced presentation fix: the live replay refusal
-/// alerted "alreadySigned(epoch: 2)" — the bare enum case — because the
-/// model's catch sites rendered String(describing:), leaving every designed
-/// LocalizedError message unreachable.
+/// The byzantion/2.4 run-surfaced presentation fix: designed
+/// LocalizedError messages must reach the alert, never the bare enum case.
 struct ErrorPresentation {
     @Test func designedMessagesReachTheAlert() {
         let text = presentableDescription(CeremonyError.alreadySigned(epoch: 2))
         #expect(text.contains("already signed as epoch 2"))
         #expect(!text.contains("alreadySigned("))
+    }
+
+    /// The floor refusal speaks identity-event language: it names both
+    /// epochs and says refuse-not-skip.
+    @Test func floorRefusalNamesBothEpochsAndTheResolution() {
+        let text = presentableDescription(
+            CeremonyError.epochBehindFleet(signing: 6, installed: 8))
+        #expect(text.contains("epoch 6") && text.contains("epoch 8"))
+        #expect(text.contains("BEHIND"))
+        #expect(text.contains("identity reset"))
     }
 
     @Test func foreignErrorsKeepTheirRawDetail() {

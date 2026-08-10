@@ -190,6 +190,24 @@ grant signed. This is the last cheap moment.
    request presenting a tombstoned UUID as `existing`, and any collision of
    an allocated or presented UUID with a tombstone, refuses by name. This is
    what makes G5's revival *detectable* on the phone, not merely forbidden.
+   *Amended at implementation (gortyn/1.1 session B): the store gained the
+   monotonic high-water guard the session plan's decision 16 specifies — a
+   second keychain item (`ceremony-baseline-anchor`, same service and
+   accessibility class) records the last-signed epoch plus the FULL
+   replay-ledger key set and tombstone-uuid set (full sets, not counts: a
+   substituted ledger of unchanged size re-arms specific replays and must
+   trip too), and a baseline decode that regresses any of the three throws
+   a distinct `regressed` error — an identity event surfaced loudly, never
+   mapped to the loss path, never silently accepted. It catches
+   partial/selective restores and blob swaps of the baseline item alone; a
+   full same-device restore moves both items together by design — that
+   case is decision 5's `installed_epoch` floor, the one anchor a
+   phone-side restore does not restore. Anchor writes follow baseline
+   writes (the reverse order would false-positive a regression on a failed
+   baseline write); an anchor-write failure after a successful baseline
+   write throws, the artifacts drop, and the retry is refused as
+   already-signed — recovery is a fresh ceremony id at the next epoch:
+   annoying, never unsafe.*
 
 10. **Grant-v1 adopts the UUID shape on all four device_uuid positions,
     before A3.** `seat_device_uuid`, `scope_device_uuid`, and the binding
