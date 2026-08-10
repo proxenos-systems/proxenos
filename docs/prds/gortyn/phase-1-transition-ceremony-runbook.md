@@ -58,8 +58,10 @@ admitted set with confirmation words). The loopback dress rehearsal rig is
 - [ ] All boxes reachable: mac (this workstation), odin `192.168.1.107`,
       frigg `192.168.1.21` (user `core`), mjolnir `192.168.1.230`
       (Windows; SSH → PowerShell, `-EncodedCommand` for anything
-      non-trivial), fsn1 `ssh -i ~/.ssh/proxenos-hetzner
-      root@178.105.149.60`.
+      non-trivial), fsn1 `ssh root@178.105.149.60`. Fleet SSH —
+      fsn1 included — is served by the Bitwarden agent (the on-disk
+      `proxenos-hetzner` private key is retired; only the `.pub`
+      remains), so the unlocked vault gates EVERY remote step.
 - [ ] **Config freeze:** NO `config.toml` edit on any seat for the whole
       window. Daemon config refuses unknown keys at startup
       (binary-before-config), so a v3-era key would make the retained v2
@@ -137,7 +139,9 @@ discovered NOW, not rationalized mid-ceremony.
 
       Per proxd seat, record: the REAL state dir (from the service/unit/
       start-script), `config.toml` presence + `snapshot_path` override +
-      which of `use_fleet_inference`/`serve_inference` it carries, and
+      which of `use_fleet_inference`/`serve_inference` it carries,
+      whether it sets `serve_coordinator` (pre-verified 2026-08-10: NO
+      seat does — agora on fsn1 is the fleet's only coordinator), and
       pre-state (running/stopped — restore it after §8 verification).
 - [ ] **LISTEN map on the dual-daemon boxes** (mac: mac + mac-dev; odin:
       odin + odin-dev): `{http port, IPC socket path, pid}` per daemon —
@@ -188,11 +192,13 @@ All binaries at `$PIN`. Long pole first.
       proxenos-agora --features mesh`), scp'd to fsn1 as
       `/root/proxenos-agora-b4` (§9's install source), NOT installed.
 - [ ] **Selfhost lane (mac-dev, odin-dev, frigg):** check out `$PIN` in
-      each box's selfhost clone; `selfhost update` builds+stages+smokes
-      it; verify the recorded `git_stamp == $PIN`. Do NOT promote to
-      `lkg` yet — promote is a §10 post-validation step, so selfhost
-      auto-rollback keeps pointing at the v2-era build until the fleet
-      is proven.
+      each box's selfhost clone and PRE-WARM the build (`cargo build
+      --release -p proxenos-daemon`). `selfhost update` itself runs at
+      the seat's §8 slot, NOT here — it builds → smokes → swaps →
+      RESTARTS (there is no stage-only verb; run early it would boot a
+      v3 binary against the v2 snapshot). Do NOT promote to `lkg`
+      before §10 — selfhost auto-rollback keeps pointing at the v2-era
+      build until the fleet is proven.
 - [ ] **GO/NO-GO with the operator:** preflight evidence reviewed, kits
       staged, phone gate passed. Only a GO proceeds to §5.
 
@@ -273,7 +279,10 @@ EXPECT 8 lines (`export MAC=…` … `export ODIN_DEV=…`). `source` it;
 ## 8. Per-seat cutover ×6 — order: mac-dev, mac, odin-dev, odin, frigg, mjolnir
 
 While mac-dev (the primary vantage) is down, watch via odin-dev. mjolnir
-goes last (weakest log tooling; its evidence = the staged start-script's
+goes last (weakest log tooling — and mind the PowerShell-over-SSH trap:
+native tools' output lands on powershell.exe's STDERR, so never
+`2>/dev/null` the ssh, and verify builds by artifact `LastWriteTime`
+when output looks empty; its evidence = the staged start-script's
 log redirect + on-box `fleet status`). Per seat:
 
 1. **stop** with the service manager's verb (selfhost seats:
@@ -287,7 +296,9 @@ log redirect + on-box `fleet status`). Per seat:
    - journal/log: `mesh_started … epoch=$NEW_EPOCH members=8` (the
      failure signature is `epoch=0 members=0` after a single
      `snapshot_rejected` WARN — that means the snapshot step was missed;
-     fix the file, it self-heals within one 5 s poll, no restart);
+     fix the file, it self-heals within one `snapshot_poll_secs`
+     interval (default 5 s; the mac seat's config sets 60), no
+     restart);
    - `fleet status` (THIS seat's socket, per the §3 LISTEN map):
      `installed_epoch: $NEW_EPOCH`, `members[]` = 8 UUIDs, and its
      `peers[]` re-populating — live peers under mixed epochs is the
@@ -312,8 +323,8 @@ window, not a regression.
 ## 9. fsn1 cutover (LAST — the fail-hard component)
 
 ```sh
-scp -i ~/.ssh/proxenos-hetzner ~/b4-evidence/snapshot-$NEW_EPOCH.bin root@178.105.149.60:/root/
-ssh -i ~/.ssh/proxenos-hetzner root@178.105.149.60 \
+scp ~/b4-evidence/snapshot-$NEW_EPOCH.bin root@178.105.149.60:/root/
+ssh root@178.105.149.60 \
   'sha256sum /root/snapshot-'$NEW_EPOCH'.bin && \
    install -o proxenos -g proxenos -m 0600 /root/snapshot-'$NEW_EPOCH'.bin /etc/proxenos-agora/snapshot.bin && \
    install -o proxenos -g proxenos -m 0755 /root/proxenos-agora-b4 /home/proxenos/bin/proxenos-agora && \
