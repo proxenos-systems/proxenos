@@ -66,7 +66,11 @@ file-based ceremony I/O as a load-bearing isolation property.
      every visible script remain legal, so a Cyrillic homoglyph is still
      indistinguishable from its Latin twin on an approval line. Closing that
      needs a positive charset grammar at **enrollment** — a strictness change
-     to a frozen format and therefore its own decision, not this one. Until it
+     to a frozen format and therefore its own decision, not this one. That
+     decision is now [ADR 0030](0030-device-identity-returns-to-uuid.md)
+     (2026-08-09): device identity returns to ADR 0011's phone-minted UUID at
+     cert/snapshot v3, closing the confusable class for seat identifiers by
+     removing free-form names from the wire entirely. Until that ceremony
      lands, the signing device MUST render identifiers defensively: resolve
      seat and scope only from its own membership baseline rather than
      composer-supplied text, refuse unknown identifiers, escape controls,
@@ -145,9 +149,10 @@ file-based ceremony I/O as a load-bearing isolation property.
    authority) arrive only with a future cert `format_version` defining
    depth ≥ 2 (the `future/0038` line), at which point factor-cert currency
    joins the verify inputs. Minting rides the existing ceremony rail — a
-   v4 ceremony-request schema (grant block folded into the replay digest,
-   the v3 relay-block discipline) and a grant-set assembler on the
-   signing-bytes FFI surface.
+   v5 ceremony-request schema (grant block folded into the replay digest,
+   the v3 relay-block discipline; renumbered from v4 by ADR 0030, whose
+   device-identity `existing`/`new` split lands first and takes the v4
+   slot) and a grant-set assembler on the signing-bytes FFI surface.
 6. **Verdicts are a grant-existence front-end; prompt is deferred.**
    Allow = a standing grant covers the operation; deny = out of scope.
    The prompt state (mint-on-demand) is registered in the model from birth
@@ -193,7 +198,7 @@ file-based ceremony I/O as a load-bearing isolation property.
 - A sixth signed family (and fifth root-signed one) enters
   `proxenos-mesh-cert`, with test vectors, freeze-table rows, and
   signing-bytes assemblers — the cross-language conformance contract grows
-  accordingly, and the phone app gains a grant-approval surface (v4
+  accordingly, and the phone app gains a grant-approval surface (v5
   ceremony requests, diff rendering, per-epoch export).
 - The daemon gains: grant-set install beside snapshot install (one
   install-gate idiom), a sweep clause for grant-driven teardown, a ledger

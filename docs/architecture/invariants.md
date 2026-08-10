@@ -2221,7 +2221,7 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 
 ---
 
-## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, 0016, forthcoming v2)
+## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, 0016, 0030 proposed, forthcoming v2)
 
 See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
 `docs/decisions/0012-zero-knowledge-boundary.md`,
@@ -2995,7 +2995,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   its endpoint nor its capability key is admitted, since honouring the name
   for one and the endpoint for the other is exactly the mix-and-match state
   the signed snapshot exists to prevent. The composer-side cross-epoch check
-  is phone work (recorded, not yet built).
+  is phone work (recorded, not yet built). **ADR 0030 (Proposed, 2026-08-09)
+  ratifies returning the name's SHAPE to ADR 0011's phone-minted UUID at
+  cert/snapshot v3** — the operator-typed shape described above is the
+  as-built state until that ceremony lands; the permanence rule itself is
+  unchanged by the transition (a retired UUID is never reused either, and the
+  phone's baseline gains tombstones to make reuse detectable rather than
+  merely forbidden).
 - The ceremony request schema is **version 3 (byzantion/5.2)**:
   `capability_pubkey` stays required per member (the v2 rules), and
   **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never

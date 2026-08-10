@@ -559,6 +559,10 @@ back into this file.
   through the encrypted mesh; a non-loopback `endpoint_url` on a local backend
   refuses `bad_request` (dev hatch `PROXENOS_ALLOW_NONLOCAL_BACKENDS`, never a
   shipped posture).
+- A `device_uuid` is permanently bound to its first enrollment — re-enrolling
+  means a NEW name, never a retired one (a reused name silently revives every
+  grant scoped to it); ADR 0030 (Proposed) returns the shape to ADR 0011's
+  phone-minted UUID at cert/snapshot v3.
 - Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
   per cert `format_version` (the sole migration hook); three keys kept
   distinct (root · transport · capability). v1.0.0 ships NO device cert.

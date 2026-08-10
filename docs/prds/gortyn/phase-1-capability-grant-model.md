@@ -351,18 +351,21 @@ phase of its own); any snapshot format change.
 - Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
   inventory) — owner: the spike/build session, with the consumer PRDs.
 - Final latency/size targets — set after first spike baselines (house rule).
-- Ceremony-request v4 exact schema + digest block — owner: the phone-side
-  increment; mirrors the v3 relay-block discipline.
+- Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030
+  renumbered it: the device-identity `existing`/`new` split takes v4 and lands
+  first) — owner: the phone-side increment; mirrors the v3 relay-block
+  discipline.
 - `inference-egress` request-class time semantics — owner: the operator before
   A3 freezes the binding. Today a grant for class `small` follows later edits to
   the seat's operator-owned model-class overrides. Either ratify that dynamic
   delegation and make the phone render “models this seat now or later labels
   Small,” or bind stable classification provenance / explicit model membership
   so relabeling cannot widen an already-signed grant.
-- A `device_uuid` enrollment grammar — owner: its own ADR, not A3. It is the
-  only thing that closes confusable-glyph impersonation, it is a strictness
-  change to the frozen cert plane, and its blast radius grows with every seat
-  enrolled.
+- ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
+  (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
+  UUID at cert/snapshot v3, dissolving the grammar question into the identity
+  model; the fresh ceremony and grant-v1 UUID adoption are sequenced BEFORE A3
+  (the ADR's decision 12 is the hard gate).
 - Grant-set scoping granularity (one set per fleet vs per seat scope) —
   decide at spike close from the install/sweep ergonomics; either fits the
   format.
