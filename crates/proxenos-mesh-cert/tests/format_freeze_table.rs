@@ -2,42 +2,47 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Deterministic table-driven cases for the format-freeze guards
-//! (byzantion/1.2, continued at v2 by byzantion/5.1 — ADR 0019) — the sibling
-//! of `format_freeze_proptest.rs` (the repo's proptest+table convention): the
-//! provenance × policy matrix (freeze item ⑥) and a snapshot-tamper table
-//! (freeze item ⑤). Since byzantion/1.5 also the external-signer mint API's
-//! format-identity/admission cases and the committed golden vectors
-//! (`tests/vectors/` — the cross-language conformance contract, byte-checked
-//! in the default gate). Since byzantion/5.1 the committed **v1** vectors are
-//! RETAINED as executable REFUSAL fixtures (strict v2-only verifiers), with
-//! new v2 vectors — including the relay-ceiling shapes — beside them.
+//! (byzantion/1.2, continued at v2 by byzantion/5.1 — ADR 0019, and at v3 by
+//! gortyn/1.1 — ADR 0030) — the sibling of `format_freeze_proptest.rs` (the
+//! repo's proptest+table convention): the provenance × policy matrix (freeze
+//! item ⑥) and a snapshot-tamper table (freeze item ⑤). Since byzantion/1.5
+//! also the external-signer mint API's format-identity/admission cases and
+//! the committed golden vectors (`tests/vectors/` — the cross-language
+//! conformance contract, byte-checked in the default gate). Since
+//! byzantion/5.1 the committed **v1** vectors are RETAINED as executable
+//! REFUSAL fixtures; since gortyn/1.1 the **v2** vectors join them (strict
+//! v3-only verifiers), with new v3 vectors — canonical-UUID member names,
+//! the relay-ceiling shapes — beside them, plus the confirmation-words
+//! fixture (ADR 0030 decision 4).
 
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::grant_v1_string_has_allowed_scalars;
 use proxenos_mesh_cert::{
-    ALL_DOMAIN_LABELS, AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope,
-    CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, DeviceCert,
-    ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION,
-    ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, ExternalKeyCustody,
-    FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
-    GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL, GRANT_SET_DOMAIN_LABEL,
-    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, INFERENCE_ENVELOPE_TTL_SECS,
-    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, RelayEntry, RelayVoucher, RelayVoucherPayload,
-    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL,
-    SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
-    VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
-    assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
-    external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope, mint_voucher,
-    subscribe_bind_signing_bytes, verify_cert, verify_envelope, verify_voucher,
+    ALL_DOMAIN_LABELS, AuthorizedSet, CERT_DOMAIN_LABEL, CERT_DOMAIN_LABEL_V3, CONFIRMATION_WORDS,
+    CONFIRMATION_WORDS_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
+    CertError, CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
+    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
+    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION,
+    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+    GRANT_SET_DOMAIN_LABEL, GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL,
+    INFERENCE_ENVELOPE_TTL_SECS, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
+    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError,
+    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy,
+    VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+    confirmation_words, external_cert_signing_bytes, external_snapshot_signing_bytes,
+    mint_envelope, mint_voucher, subscribe_bind_signing_bytes, verify_cert, verify_envelope,
+    verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
 
-/// The exact v2 signed message — `label || payload` (the crate's private
+/// The exact signed message — `label || payload` (the crate's private
 /// helper, mirrored for the raw signers external tests must build).
 fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
     let mut msg = label.to_vec();
@@ -83,7 +88,7 @@ impl RawRoot {
 
     fn sign_cert(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &bytes));
         DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -91,16 +96,34 @@ impl RawRoot {
     }
 }
 
-/// Pin the v2 label bytes and version constants — the normative values from
-/// ADR 0019 (the trailing NUL is part of each label). Moving any of these is
-/// a format event; a v3 appends NEW constants, never edits these.
+/// Pin the RETAINED v2 label bytes — superseded at gortyn/1.1 (ADR 0030) but
+/// never edited (the append-only label rule; the retained v2 refusal
+/// fixtures were signed under them). The trailing NUL is part of each label.
 #[test]
-fn v2_domain_labels_and_version_constants_are_pinned() {
+fn v2_domain_labels_are_pinned() {
     assert_eq!(CERT_DOMAIN_LABEL, b"proxenos-device-cert-v2\0");
     assert_eq!(SNAPSHOT_DOMAIN_LABEL, b"proxenos-membership-snapshot-v2\0");
     assert_eq!(REVOCATION_DOMAIN_LABEL, b"proxenos-revocation-list-v2\0");
-    assert_eq!(FORMAT_VERSION, 2);
-    assert_eq!(SNAPSHOT_FORMAT_VERSION, 2);
+}
+
+/// Pin the v3 label bytes and version constants — the normative values from
+/// ADR 0030 (the trailing NUL is part of each label; the confirmation-words
+/// label is a hash-domain label, same append-only rule). Moving any of these
+/// is a format event; a v4 appends NEW constants, never edits these.
+#[test]
+fn v3_domain_labels_and_version_constants_are_pinned() {
+    assert_eq!(CERT_DOMAIN_LABEL_V3, b"proxenos-device-cert-v3\0");
+    assert_eq!(
+        SNAPSHOT_DOMAIN_LABEL_V3,
+        b"proxenos-membership-snapshot-v3\0"
+    );
+    assert_eq!(REVOCATION_DOMAIN_LABEL_V3, b"proxenos-revocation-list-v3\0");
+    assert_eq!(
+        CONFIRMATION_WORDS_DOMAIN_LABEL,
+        b"proxenos-confirmation-words-uuid-v1\0"
+    );
+    assert_eq!(FORMAT_VERSION, 3);
+    assert_eq!(SNAPSHOT_FORMAT_VERSION, 3);
     assert_eq!(RELAY_ROLE_RELAY, 1);
 }
 
@@ -148,7 +171,7 @@ fn provenance_policy_matrix() {
             transport_key_kind: TRANSPORT_KEY_ED25519_IROH,
             key_provenance: *provenance,
             issuer_key_sec1: root.public_sec1(),
-            ..member_payload([42u8; 32], "device-p")
+            ..member_payload([42u8; 32], "00000000-0000-4000-8000-0000000000f0")
         };
         let cert = root.sign_cert(&payload);
         let got = verify_cert(&cert, &root.public_sec1(), NOW, *policy).map(|_| ());
@@ -170,10 +193,14 @@ fn snapshot_tamper_table_is_hard_err() {
     let a = [10u8; 32];
     let b = [11u8; 32];
     let certs = vec![
-        root.mint(member_payload(a, "device-a")).unwrap(),
-        root.mint(member_payload(b, "device-b")).unwrap(),
+        root.mint(member_payload(a, "00000000-0000-4000-8000-0000000000aa"))
+            .unwrap(),
+        root.mint(member_payload(b, "00000000-0000-4000-8000-0000000000ab"))
+            .unwrap(),
     ];
-    let snapshot = root.sign_snapshot(3, &certs, &["device-b"]);
+    let snapshot = root
+        .sign_snapshot(3, &certs, &["00000000-0000-4000-8000-0000000000ab"])
+        .expect("sign snapshot");
     let pk = root.root_public_sec1();
 
     // Baseline sanity: the untampered snapshot admits exactly A at epoch 3.
@@ -260,7 +287,7 @@ fn snapshot_tamper_table_is_hard_err() {
 fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
     let root = MeshRoot::generate();
     let issuer = root.root_public_sec1();
-    let mut fields = member_payload([42u8; 32], "device-p");
+    let mut fields = member_payload([42u8; 32], "00000000-0000-4000-8000-0000000000f0");
     fields.capability_pubkey = [43u8; 32].to_vec();
     let minted = root.mint(fields.clone()).unwrap();
 
@@ -269,7 +296,7 @@ fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
         (ExternalKeyCustody::StrongBox, KEY_PROVENANCE_STRONGBOX),
     ] {
         let signing_bytes = external_cert_signing_bytes(fields.clone(), custody, &issuer).unwrap();
-        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
+        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL_V3).unwrap();
         assert_eq!(external.len(), minted.payload.len());
         let diffs: Vec<usize> = minted
             .payload
@@ -307,7 +334,10 @@ fn externally_assembled_se_chain_admits_under_production() {
     let a = [1u8; 32];
     let b = [2u8; 32];
     let mut certs = Vec::new();
-    for (id, dev) in [(a, "device-a"), (b, "device-b")] {
+    for (id, dev) in [
+        (a, "00000000-0000-4000-8000-0000000000aa"),
+        (b, "00000000-0000-4000-8000-0000000000ab"),
+    ] {
         let bytes = external_cert_signing_bytes(
             member_payload(id, dev),
             ExternalKeyCustody::SecureEnclave,
@@ -337,18 +367,21 @@ fn externally_assembled_se_chain_admits_under_production() {
 }
 
 // =============================================================================
-// Golden vectors (byzantion/1.5; v2 family byzantion/5.1) — the repo's first
-// committed cross-language conformance contract: fixed-key, se-stamped,
-// externally assembled, RFC 6979 deterministic. The byte-compares pin the v2
-// encoding (including against future prost upgrades); the admission check
-// proves the committed artifacts stay Production-valid. The RETAINED v1
-// files are executable refusal fixtures (strict v2-only verifiers — see
-// v1_vectors_are_executable_refusal_fixtures). The Swift suite consumes the
-// v2 files (payload bytes verified via CryptoKit against root-pub.sec1).
+// Golden vectors (byzantion/1.5; v2 family byzantion/5.1; v3 family
+// gortyn/1.1 — ADR 0030) — the repo's first committed cross-language
+// conformance contract: fixed-key, se-stamped, externally assembled, RFC 6979
+// deterministic. The byte-compares pin the v3 encoding (including against
+// future prost upgrades); the admission check proves the committed artifacts
+// stay Production-valid. The RETAINED v1 AND v2 files are executable refusal
+// fixtures (strict v3-only verifiers — see
+// v1_vectors_are_executable_refusal_fixtures /
+// v2_vectors_are_executable_refusal_fixtures). The Swift suite consumes the
+// v3 files (payload bytes verified via CryptoKit against root-pub.sec1);
+// v3 member names are canonical UUIDs, per the format.
 //
 // The committed bytes are the CONTRACT — regenerate only on a deliberate
-// vector change (writes ONLY the v2 + envelope families; the v1 files are
-// frozen history and never rewritten):
+// vector change (writes ONLY the v3 + envelope families; the v1 and v2 files
+// are frozen history and never rewritten):
 //   cargo test -p proxenos-mesh-cert --test format_freeze_table \
 //     regenerate_golden_vectors -- --ignored
 // =============================================================================
@@ -399,12 +432,13 @@ fn vector_relay_entry() -> RelayEntry {
     }
 }
 
-/// Deterministically rebuild every v2 vector artifact from the in-code
-/// inputs. Three snapshot shapes pin the v2 encoding: epoch 1 with the
-/// fsn1-shaped relay entry (the first-v2-ceremony shape), epoch 2 as the
+/// Deterministically rebuild every v3 vector artifact from the in-code
+/// inputs. Three snapshot shapes pin the v3 encoding: epoch 1 with the
+/// fsn1-shaped relay entry (the first-ceremony shape), epoch 2 as the
 /// ceremony re-mint — cert A retained, cert B omitted, ceiling carried —
 /// pinning both the epoch varint and the membership-change encoding, and
-/// the empty-relays LAN-only shape.
+/// the empty-relays LAN-only shape. Member names are canonical UUIDs (the
+/// v3 grammar; the trailing bytes echo the old `vector-device-a/b`).
 fn build_vector_artifacts() -> (
     Vec<u8>,
     DeviceCert,
@@ -415,8 +449,12 @@ fn build_vector_artifacts() -> (
     let signer = vector_signer();
     let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
     let members = [
-        ([0xA1u8; 32], "vector-device-a", [0xC1u8; 32].to_vec()),
-        ([0xB2u8; 32], "vector-device-b", vec![]),
+        (
+            [0xA1u8; 32],
+            "00000000-0000-4000-8000-00000000ec0a",
+            [0xC1u8; 32].to_vec(),
+        ),
+        ([0xB2u8; 32], "00000000-0000-4000-8000-00000000ec0b", vec![]),
     ];
     let certs: Vec<DeviceCert> = members
         .iter()
@@ -451,7 +489,7 @@ fn build_vector_artifacts() -> (
 }
 
 #[test]
-fn golden_vectors_pin_the_v2_encoding() {
+fn golden_vectors_pin_the_v3_encoding() {
     let (issuer, cert_a, snapshot, snapshot2, snapshot_empty) = build_vector_artifacts();
 
     // Byte-identity against the committed contract.
@@ -461,37 +499,37 @@ fn golden_vectors_pin_the_v2_encoding() {
     );
     assert_eq!(
         cert_a.payload.as_slice(),
-        &include_bytes!("vectors/cert-v2-payload.bin")[..]
+        &include_bytes!("vectors/cert-v3-payload.bin")[..]
     );
     assert_eq!(
         cert_a.root_sig.as_slice(),
-        &include_bytes!("vectors/cert-v2-sig.bin")[..]
+        &include_bytes!("vectors/cert-v3-sig.bin")[..]
     );
     assert_eq!(
         cert_a.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/cert-v2.bin")[..]
+        &include_bytes!("vectors/cert-v3.bin")[..]
     );
     assert_eq!(
         snapshot.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-v2-1.bin")[..]
+        &include_bytes!("vectors/snapshot-v3-1.bin")[..]
     );
     assert_eq!(
         snapshot2.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-v2-2.bin")[..]
+        &include_bytes!("vectors/snapshot-v3-2.bin")[..]
     );
     assert_eq!(
         snapshot_empty.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-v2-empty-relays.bin")[..]
+        &include_bytes!("vectors/snapshot-v3-empty-relays.bin")[..]
     );
 
     // The committed artifacts themselves verify and admit under Production —
     // decoded from the files, not from the rebuild.
-    let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert-v2.bin")[..]).unwrap();
+    let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert-v3.bin")[..]).unwrap();
     let payload = verify_cert(&committed_cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     assert_eq!(payload.format_version, FORMAT_VERSION);
     let committed_snapshot =
-        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-1.bin")[..]).unwrap();
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v3-1.bin")[..]).unwrap();
     let set = AuthorizedSet::from_snapshot(
         &committed_snapshot,
         &issuer,
@@ -514,7 +552,7 @@ fn golden_vectors_pin_the_v2_encoding() {
     // The epoch-2 re-mint admits under Production and carries the omission
     // (member A retained, member B gone) with the ceiling carried.
     let committed_snapshot2 =
-        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-2.bin")[..]).unwrap();
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v3-2.bin")[..]).unwrap();
     let set2 = AuthorizedSet::from_snapshot(
         &committed_snapshot2,
         &issuer,
@@ -529,7 +567,7 @@ fn golden_vectors_pin_the_v2_encoding() {
     // The empty-relays shape is the signed LAN-only posture — admitted, with
     // an empty ceiling.
     let committed_empty =
-        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-empty-relays.bin")[..])
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v3-empty-relays.bin")[..])
             .unwrap();
     let set_empty =
         AuthorizedSet::from_snapshot(&committed_empty, &issuer, NOW, VerifierPolicy::Production)
@@ -540,14 +578,15 @@ fn golden_vectors_pin_the_v2_encoding() {
 
 // =============================================================================
 // The v1 golden vectors — RETAINED as executable REFUSAL fixtures
-// (byzantion/5.1, ADR 0019): strict v2-only verifiers refuse every committed
-// v1 artifact loudly BY NAME, and the refusal is a hard Err (the consumer
-// keeps its installed set). cert{,-payload,-sig}.bin + snapshot-{1,2}.bin are
-// the byzantion/1.5 originals (snapshot-1/2 doubling as their era's
-// install-iff-greater rollback pair), snapshot-4.bin the byzantion/3.3 re-key
-// shape, and the swift-* files the layer-2 fixtures. The Swift BYTE-COMPARE
-// arms returned at byzantion/5.2 over the regenerated swift-v2-* fixtures
-// (below); the v1 swift files stay refusal-only.
+// (byzantion/5.1, ADR 0019; discipline continued at v3 by gortyn/1.1):
+// strict v3-only verifiers refuse every committed v1 artifact loudly BY
+// NAME, and the refusal is a hard Err (the consumer keeps its installed
+// set). cert{,-payload,-sig}.bin + snapshot-{1,2}.bin are the byzantion/1.5
+// originals (snapshot-1/2 doubling as their era's install-iff-greater
+// rollback pair), snapshot-4.bin the byzantion/3.3 re-key shape, and the
+// swift-* files the layer-2 fixtures. The v2 family joins them below
+// (v2_vectors_are_executable_refusal_fixtures) — every superseded version
+// stays executable.
 // =============================================================================
 
 #[test]
@@ -617,6 +656,89 @@ fn v1_vectors_are_executable_refusal_fixtures() {
 }
 
 // =============================================================================
+// The v2 golden vectors — RETAINED as executable REFUSAL fixtures
+// (gortyn/1.1, ADR 0030): the exact v1 precedent, one version later. The
+// Rust-built v2 family (cert-v2*.bin, snapshot-v2-*.bin) and the
+// Swift-produced swift-v2-* fixtures (byzantion/5.2) all refuse loudly BY
+// NAME under strict v3-only verifiers, under both policies. The swift-v2
+// cert files carry SIGNING BYTES (v2 LABEL || payload) — the v2 label is
+// stripped here with the retained v2 constant; the payload inside carries
+// format_version 2, which is what refuses.
+// =============================================================================
+
+#[test]
+fn v2_vectors_are_executable_refusal_fixtures() {
+    let issuer = &include_bytes!("vectors/root-pub.sec1")[..];
+    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
+    let policies = [VerifierPolicy::Production, VerifierPolicy::AllowDevSoftware];
+
+    // Certs: the Rust-built v2 original plus the two Swift layer-2 signing
+    // byte/signature pairs, reassembled under the retained v2 label.
+    let committed = DeviceCert::decode(&include_bytes!("vectors/cert-v2.bin")[..]).unwrap();
+    let strip_v2 = |signing: &[u8]| -> Vec<u8> {
+        signing
+            .strip_prefix(CERT_DOMAIN_LABEL)
+            .expect("a committed swift-v2 fixture carries the v2 cert label")
+            .to_vec()
+    };
+    let swift = DeviceCert {
+        payload: strip_v2(&include_bytes!("vectors/swift-v2-cert-signing-bytes.bin")[..]),
+        root_sig: include_bytes!("vectors/swift-v2-cert-sig.bin").to_vec(),
+    };
+    let swift_cap = DeviceCert {
+        payload: strip_v2(&include_bytes!("vectors/swift-v2-cert-cap-signing-bytes.bin")[..]),
+        root_sig: include_bytes!("vectors/swift-v2-cert-cap-sig.bin").to_vec(),
+    };
+    for (name, cert, pin) in [
+        ("cert-v2.bin", &committed, issuer),
+        ("swift-v2-cert", &swift, swift_pub),
+        ("swift-v2-cert-cap", &swift_cap, swift_pub),
+    ] {
+        for policy in policies {
+            assert_eq!(
+                verify_cert(cert, pin, NOW, policy),
+                Err(CertError::UnsupportedFormatVersion),
+                "{name} must refuse naming the version under {policy:?}"
+            );
+        }
+    }
+
+    // Snapshots: the three Rust-built v2 shapes and the Swift epoch-2
+    // relay-bearing fixture.
+    for (name, bytes, pin) in [
+        (
+            "snapshot-v2-1.bin",
+            &include_bytes!("vectors/snapshot-v2-1.bin")[..],
+            issuer,
+        ),
+        (
+            "snapshot-v2-2.bin",
+            &include_bytes!("vectors/snapshot-v2-2.bin")[..],
+            issuer,
+        ),
+        (
+            "snapshot-v2-empty-relays.bin",
+            &include_bytes!("vectors/snapshot-v2-empty-relays.bin")[..],
+            issuer,
+        ),
+        (
+            "swift-v2-snapshot-2.bin",
+            &include_bytes!("vectors/swift-v2-snapshot-2.bin")[..],
+            swift_pub,
+        ),
+    ] {
+        let snapshot = SignedSnapshot::decode(bytes).unwrap();
+        for policy in policies {
+            assert_eq!(
+                AuthorizedSet::from_snapshot(&snapshot, pin, NOW, policy).err(),
+                Some(CertError::UnsupportedSnapshotFormatVersion),
+                "{name} must refuse naming the version under {policy:?}"
+            );
+        }
+    }
+}
+
+// =============================================================================
 // Capability-envelope golden vectors (byzantion/3.1) — the envelope format is
 // frozen the way the cert format was: from its first commit. Ed25519 (RFC
 // 8032) signing is deterministic, so the committed signature is a pure
@@ -638,8 +760,8 @@ const VECTOR_CAPABILITY_SEED: [u8; 32] = [
     0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40,
 ];
 
-const ENVELOPE_VECTOR_ISSUER: &str = "envelope-vector-issuer";
-const ENVELOPE_VECTOR_AUDIENCE: &str = "envelope-vector-audience";
+const ENVELOPE_VECTOR_ISSUER: &str = "00000000-0000-4000-8000-00000000e401";
+const ENVELOPE_VECTOR_AUDIENCE: &str = "00000000-0000-4000-8000-00000000e402";
 const ENVELOPE_VECTOR_AUDIENCE_ENDPOINT: [u8; 32] = [0xD2u8; 32];
 /// Fixed timestamps bracketing the tests' fixed `NOW` inside a default-TTL
 /// window, so the committed envelope verifies forever under the fixed clock.
@@ -784,10 +906,14 @@ fn build_epoch4_rekey_artifacts() -> (Vec<u8>, CapabilityKey, SignedSnapshot) {
     let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
     let capability_b = CapabilityKey::from_seed(&REKEY_CAPABILITY_SEED);
     let members = [
-        ([0xA1u8; 32], "vector-device-a", [0xC1u8; 32].to_vec()),
+        (
+            [0xA1u8; 32],
+            "00000000-0000-4000-8000-00000000ec0a",
+            [0xC1u8; 32].to_vec(),
+        ),
         (
             [0xB2u8; 32],
-            "vector-device-b",
+            "00000000-0000-4000-8000-00000000ec0b",
             capability_b.public_bytes().to_vec(),
         ),
     ];
@@ -812,12 +938,12 @@ fn build_epoch4_rekey_artifacts() -> (Vec<u8>, CapabilityKey, SignedSnapshot) {
 }
 
 #[test]
-fn epoch4_rekey_shape_stays_functional_under_v2() {
-    // byzantion/3.3's ceremony property, carried across the format bump: the
-    // SAME membership re-issued with every capability slot populated. The
-    // committed v1 snapshot-4.bin stays as a refusal fixture (above); the
-    // functional arms run over the in-memory v2 rebuild — the v2 ceremony
-    // re-mint's BYTE pin is snapshot-v2-2.bin's job.
+fn epoch4_rekey_shape_stays_functional_under_v3() {
+    // byzantion/3.3's ceremony property, carried across BOTH format bumps:
+    // the SAME membership re-issued with every capability slot populated.
+    // The committed v1 snapshot-4.bin stays as a refusal fixture (above);
+    // the functional arms run over the in-memory v3 rebuild — the v3
+    // ceremony re-mint's BYTE pin is snapshot-v3-2.bin's job.
     let (issuer, capability_b, snapshot4) = build_epoch4_rekey_artifacts();
     let set4 =
         AuthorizedSet::from_snapshot(&snapshot4, &issuer, NOW, VerifierPolicy::Production).unwrap();
@@ -832,8 +958,8 @@ fn epoch4_rekey_shape_stays_functional_under_v2() {
         CapabilityEnvelopePayload {
             format_version: 0, // stamped by mint
             grant_payload: b"epoch4-grant-opaque".to_vec(),
-            issuer_device_uuid: "vector-device-b".to_string(),
-            audience_device_uuid: "vector-device-a".to_string(),
+            issuer_device_uuid: "00000000-0000-4000-8000-00000000ec0b".to_string(),
+            audience_device_uuid: "00000000-0000-4000-8000-00000000ec0a".to_string(),
             issued_at_unix: ENVELOPE_VECTOR_ISSUED_AT,
             expires_at_unix: ENVELOPE_VECTOR_ISSUED_AT + ENVELOPE_DEFAULT_TTL_SECS,
             on_behalf_of_session: "00000000-1111-2222-3333-444444444444".to_string(),
@@ -842,7 +968,10 @@ fn epoch4_rekey_shape_stays_functional_under_v2() {
     .unwrap();
     let verified = verify_envelope(&envelope, &[0xA1u8; 32], &set4, NOW)
         .expect("the re-keyed issuer's envelope must verify against the epoch-4 set");
-    assert_eq!(verified.issuer_device_uuid(), "vector-device-b");
+    assert_eq!(
+        verified.issuer_device_uuid(),
+        "00000000-0000-4000-8000-00000000ec0b"
+    );
 
     // The honest-by-construction sequencing (the byzantion/3 riders): the
     // SAME envelope against the epoch-1 set — where B's cert carries an
@@ -857,139 +986,25 @@ fn epoch4_rekey_shape_stays_functional_under_v2() {
 }
 
 // =============================================================================
-// Vector layer 2, v2 (byzantion/5.2): the SWIFT-PRODUCED fixtures — signing
-// bytes built on-simulator through the new mesh-cert-ffi shim and signed
-// with a CryptoKit software P-256 key (the `se` builder driven by a
-// software key: the RawRoot pattern; custody is a self-attested claim and
-// the fixture is a conformance artifact, never a trust artifact). Platform
-// drift detection with no Swift in CI: payloads are byte-compared against
-// Rust rebuilds over the same inputs (mirrored from `SwiftFixture` in
+// Vector layer 2 (byzantion/5.2): the SWIFT-PRODUCED fixtures — signing
+// bytes built on-simulator through the mesh-cert-ffi shim and signed with a
+// CryptoKit software P-256 key (the `se` builder driven by a software key:
+// the RawRoot pattern; custody is a self-attested claim and the fixture is a
+// conformance artifact, never a trust artifact). Platform drift detection
+// with no Swift in CI: payloads are byte-compared against Rust rebuilds over
+// the same inputs (mirrored from `SwiftFixture` in
 // ios/ProxenosRoot/ProxenosRootTests), signatures checked by VERIFY —
 // CryptoKit software signing is randomized, so signatures are never
 // byte-comparable. The committed files carry the SIGNING BYTES verbatim
-// (LABEL || payload — the Swift side stays marshaling-dumb); the arms strip
-// the label here.
+// (LABEL || payload — the Swift side stays marshaling-dumb).
+//
+// At gortyn/1.1 the swift-v2 byte-identical/production-valid arms retired
+// with their format: those fixtures are refusal rows now
+// (v2_vectors_are_executable_refusal_fixtures above). Live Swift parity is
+// DELIBERATELY ABSENT until the phone increment cuts swift-v3-* via
+// produceSwiftFixture (PROXENOS_FIXTURE_OUT_DIR) — the v3 byte-compare arms
+// land beside them then; they are never faked from Rust.
 // =============================================================================
-
-#[test]
-fn swift_v2_fixture_is_byte_identical_and_production_valid() {
-    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
-    let swift_signing = &include_bytes!("vectors/swift-v2-cert-signing-bytes.bin")[..];
-    let swift_sig = &include_bytes!("vectors/swift-v2-cert-sig.bin")[..];
-
-    // The Swift fixture inputs, mirrored byte-for-byte — the rebuild IS the
-    // labeled signing bytes.
-    let rebuilt = external_cert_signing_bytes(
-        CertPayload {
-            endpoint_id: [0xE7u8; 32].to_vec(),
-            device_uuid: "swift-fixture-device".to_string(),
-            user_id: "operator".to_string(),
-            role: "member".to_string(),
-            chain_depth: 1,
-            allowed_routes: vec![],
-            not_after_unix: VECTOR_NOT_AFTER,
-            format_version: 0,
-            capability_pubkey: vec![],
-            transport_key_kind: 0,
-            not_before_unix: VECTOR_NOT_BEFORE,
-            key_provenance: 0,
-            issuer_key_sec1: vec![],
-        },
-        ExternalKeyCustody::SecureEnclave,
-        swift_pub,
-    )
-    .unwrap();
-    assert_eq!(rebuilt.as_slice(), swift_signing);
-
-    // The Swift-signed cert assembles (label validated + stripped) and
-    // verifies with the production verifier under Production policy — the
-    // consuming-side check that matters.
-    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
-        .expect("the committed signing bytes must carry the cert label");
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
-    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
-    assert_eq!(payload.device_uuid, "swift-fixture-device");
-    assert_eq!(payload.format_version, FORMAT_VERSION);
-
-    // The epoch-2 RELAY-BEARING snapshot fixture — the relay columns crossed
-    // the real shim slice on-simulator. The signing bytes are rebuilt from
-    // the COMMITTED cert bytes + the fixture relay entry (a pure function of
-    // committed files — the randomized cert signature lives inside them),
-    // byte-compared via the label strip; the outer signature is checked by
-    // verify; the whole artifact admits under Production at epoch 2 with the
-    // ceiling intact.
-    let committed_snapshot2 =
-        SignedSnapshot::decode(&include_bytes!("vectors/swift-v2-snapshot-2.bin")[..]).unwrap();
-    let rebuilt_signing = external_snapshot_signing_bytes(
-        2,
-        std::slice::from_ref(&cert),
-        None,
-        &[RelayEntry {
-            name: "fsn1".to_string(),
-            url: "https://fsn1.relay.proxenos.systems".to_string(),
-            roles: 0, // force-stamped by the builder
-            region: "eu-fsn1".to_string(),
-        }],
-        swift_pub,
-    )
-    .unwrap();
-    assert_eq!(
-        rebuilt_signing.strip_prefix(SNAPSHOT_DOMAIN_LABEL).unwrap(),
-        committed_snapshot2.payload.as_slice()
-    );
-    let set = AuthorizedSet::from_snapshot(
-        &committed_snapshot2,
-        swift_pub,
-        NOW,
-        VerifierPolicy::Production,
-    )
-    .unwrap();
-    assert_eq!((set.len(), set.epoch()), (1, 2));
-    assert!(set.contains(&[0xE7u8; 32]));
-    let [relay] = set.relays() else {
-        panic!("expected one relay entry, got {:?}", set.relays());
-    };
-    assert_eq!(relay.name, "fsn1");
-    assert_eq!(relay.roles, RELAY_ROLE_RELAY);
-}
-
-/// The capability-key-bearing Swift fixture, regenerated under v2: the
-/// populated tag-9 slot crosses the FFI and the label-stripping assembly
-/// path intact.
-#[test]
-fn swift_v2_capability_fixture_is_byte_identical_and_production_valid() {
-    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
-    let swift_signing = &include_bytes!("vectors/swift-v2-cert-cap-signing-bytes.bin")[..];
-    let swift_sig = &include_bytes!("vectors/swift-v2-cert-cap-sig.bin")[..];
-
-    let rebuilt = external_cert_signing_bytes(
-        CertPayload {
-            endpoint_id: [0xE8u8; 32].to_vec(),
-            device_uuid: "swift-fixture-device-cap".to_string(),
-            user_id: "operator".to_string(),
-            role: "member".to_string(),
-            chain_depth: 1,
-            allowed_routes: vec![],
-            not_after_unix: VECTOR_NOT_AFTER,
-            format_version: 0,
-            capability_pubkey: [0xD3u8; 32].to_vec(),
-            transport_key_kind: 0,
-            not_before_unix: VECTOR_NOT_BEFORE,
-            key_provenance: 0,
-            issuer_key_sec1: vec![],
-        },
-        ExternalKeyCustody::SecureEnclave,
-        swift_pub,
-    )
-    .unwrap();
-    assert_eq!(rebuilt.as_slice(), swift_signing);
-
-    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
-        .expect("the committed signing bytes must carry the cert label");
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
-    assert_eq!(payload.device_uuid, "swift-fixture-device-cap");
-    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
-}
 
 // =============================================================================
 // The relay-entitlement voucher (byzantion/10.1, ADR 0028) — the fourth
@@ -1136,7 +1151,7 @@ fn every_domain_label_is_distinct_and_non_prefixing() {
     let labels = ALL_DOMAIN_LABELS;
     assert_eq!(
         labels.len(),
-        11,
+        15,
         "a family was added or removed: enlist it in ALL_DOMAIN_LABELS and update this pin"
     );
     for (i, a) in labels.iter().enumerate() {
@@ -1227,6 +1242,70 @@ fn the_frozen_scalar_rule_matches_the_committed_ucd_fixture_exactly() {
             grant_v1_string_has_allowed_scalars(&format!("mac{c}dev")),
             !refused(cp),
             "U+{cp:04X} disagrees with the committed fixture"
+        );
+    }
+}
+
+// =============================================================================
+// Confirmation words (gortyn/1.1, ADR 0030 decision 4 as amended): the
+// humanhash construction over a DOMAIN-PREFIXED digest. The committed fixture
+// (`confirmation-words-v1.json`) is the cross-language contract — the
+// 256-word list plus derivation vectors computed INDEPENDENTLY of the Rust
+// implementation (a python derivation from the same spec), so the two check
+// each other the way the UCD fixture checks the scalar rule. Swift consumes
+// the SAME file.
+// =============================================================================
+
+#[test]
+fn confirmation_words_match_the_committed_fixture_exactly() {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/confirmation-words-v1.json"
+    ))
+    .expect("committed fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&raw).expect("fixture parses");
+
+    // The domain label, byte-exact — the JSON string carries the trailing
+    // NUL. Deriving words without the label (or under another label) fails
+    // the vectors below, so the prefix is pinned twice.
+    assert_eq!(
+        fixture["domain_label"].as_str().map(str::as_bytes),
+        Some(CONFIRMATION_WORDS_DOMAIN_LABEL),
+        "the fixture's domain label must be the crate constant, NUL included"
+    );
+
+    // The word list, entry by entry against the embedded const — plus the
+    // properties a usable list needs: 256 entries, unique, lowercase ASCII
+    // alphabetic.
+    let words: Vec<&str> = fixture["words"]
+        .as_array()
+        .expect("words array")
+        .iter()
+        .map(|w| w.as_str().expect("word string"))
+        .collect();
+    assert_eq!(words.len(), 256);
+    assert_eq!(words.as_slice(), &CONFIRMATION_WORDS[..]);
+    let mut sorted = words.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 256, "words must be unique");
+    for w in &words {
+        assert!(
+            !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()),
+            "{w:?} must be lowercase ASCII alphabetic"
+        );
+    }
+
+    // The derivation vectors: independently computed uuid → words pairs.
+    let vectors = fixture["vectors"].as_array().expect("vectors array");
+    assert!(!vectors.is_empty());
+    for v in vectors {
+        let uuid = v["uuid"].as_str().expect("uuid string");
+        let expected = v["words"].as_str().expect("words string");
+        assert_eq!(
+            confirmation_words(uuid).as_deref(),
+            Some(expected),
+            "{uuid} must render the committed words"
         );
     }
 }
@@ -1330,28 +1409,34 @@ fn subscribe_bind_refusal_table() {
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
-    // Writes ONLY the v2 + envelope + voucher families. The v1 files (cert*.bin,
-    // snapshot-{1,2,4}.bin, swift-*) are frozen history — refusal fixtures —
-    // and are NEVER rewritten; the swift-v2-* fixtures are produced by the
+    // Writes ONLY the v3 + envelope + voucher + subscribe-bind families. The
+    // v1 files (cert.bin, cert-payload.bin, cert-sig.bin,
+    // snapshot-{1,2,4}.bin, swift-*) AND the v2 files (cert-v2*.bin,
+    // snapshot-v2-*.bin, swift-v2-*) are frozen history — refusal fixtures —
+    // and are NEVER rewritten; the swift-v3-* fixtures are produced by the
     // operator-run Swift suite (produceSwiftFixture, PROXENOS_FIXTURE_OUT_DIR
-    // pointed here), never by this test.
+    // pointed here), never by this test. confirmation-words-v1.json is
+    // committed data derived independently (see its README entry), also
+    // never written here.
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
     let (issuer, cert_a, snapshot, snapshot2, snapshot_empty) = build_vector_artifacts();
     std::fs::write(dir.join("root-pub.sec1"), &issuer).unwrap();
-    std::fs::write(dir.join("cert-v2-payload.bin"), &cert_a.payload).unwrap();
-    std::fs::write(dir.join("cert-v2-sig.bin"), &cert_a.root_sig).unwrap();
-    std::fs::write(dir.join("cert-v2.bin"), cert_a.encode_to_vec()).unwrap();
-    std::fs::write(dir.join("snapshot-v2-1.bin"), snapshot.encode_to_vec()).unwrap();
-    std::fs::write(dir.join("snapshot-v2-2.bin"), snapshot2.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("cert-v3-payload.bin"), &cert_a.payload).unwrap();
+    std::fs::write(dir.join("cert-v3-sig.bin"), &cert_a.root_sig).unwrap();
+    std::fs::write(dir.join("cert-v3.bin"), cert_a.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-v3-1.bin"), snapshot.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-v3-2.bin"), snapshot2.encode_to_vec()).unwrap();
     std::fs::write(
-        dir.join("snapshot-v2-empty-relays.bin"),
+        dir.join("snapshot-v3-empty-relays.bin"),
         snapshot_empty.encode_to_vec(),
     )
     .unwrap();
 
-    // The capability-envelope family (byzantion/3.1 — format untouched at
-    // v2; these bytes must come out identical to the committed ones).
+    // The capability-envelope family (byzantion/3.1 — the envelope FORMAT
+    // stays v1, but its vector world is built over member certs, so the v3
+    // cert bump regenerates these bytes: values change shape, format does
+    // not — ADR 0030 decision 7's envelope clause).
     let (capability, _set, envelope) = build_envelope_vector_artifacts();
     std::fs::write(dir.join("capability-pub.bin"), capability.public_bytes()).unwrap();
     std::fs::write(dir.join("envelope-payload.bin"), &envelope.payload).unwrap();

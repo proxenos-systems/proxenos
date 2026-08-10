@@ -506,16 +506,20 @@ mod tests {
         let audience_endpoint = [2u8; 32];
         let slot = issuer_capability.unwrap_or_else(|| issuer_key.public_bytes().to_vec());
         let certs = vec![
-            root.mint(member_payload(issuer_endpoint, "dev-a", slot))
-                .unwrap(),
+            root.mint(member_payload(
+                issuer_endpoint,
+                "00000000-0000-4000-8000-0000000000da",
+                slot,
+            ))
+            .unwrap(),
             root.mint(member_payload(
                 audience_endpoint,
-                "dev-b",
+                "00000000-0000-4000-8000-0000000000db",
                 audience_key.public_bytes().to_vec(),
             ))
             .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -535,8 +539,8 @@ mod tests {
         CapabilityEnvelopePayload {
             format_version: 0, // stamped by mint
             grant_payload: b"opaque-grant-bytes".to_vec(),
-            issuer_device_uuid: "dev-a".to_string(),
-            audience_device_uuid: "dev-b".to_string(),
+            issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
+            audience_device_uuid: "00000000-0000-4000-8000-0000000000db".to_string(),
             issued_at_unix: NOW - 60,
             expires_at_unix: NOW - 60 + ENVELOPE_DEFAULT_TTL_SECS,
             on_behalf_of_session: "11111111-2222-3333-4444-555555555555".to_string(),
@@ -549,7 +553,10 @@ mod tests {
         let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
         let verified = verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap();
         assert_eq!(verified.grant_payload(), b"opaque-grant-bytes");
-        assert_eq!(verified.issuer_device_uuid(), "dev-a");
+        assert_eq!(
+            verified.issuer_device_uuid(),
+            "00000000-0000-4000-8000-0000000000da"
+        );
         assert_eq!(
             verified.on_behalf_of_session(),
             "11111111-2222-3333-4444-555555555555"
@@ -696,7 +703,7 @@ mod tests {
     fn unknown_issuer_is_refused_before_any_signature_check() {
         let w = world();
         let mut p = valid_payload();
-        p.issuer_device_uuid = "dev-nobody".to_string();
+        p.issuer_device_uuid = "00000000-0000-4000-8000-0000000000d0".to_string();
         let envelope = mint_envelope(&w.issuer_key, p).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
@@ -746,7 +753,7 @@ mod tests {
         );
         // Audience device not in the set.
         let mut p = valid_payload();
-        p.audience_device_uuid = "dev-nobody".to_string();
+        p.audience_device_uuid = "00000000-0000-4000-8000-0000000000d0".to_string();
         let envelope = mint_envelope(&w.issuer_key, p).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
@@ -836,22 +843,28 @@ mod tests {
         let certs = vec![
             root.mint(member_payload(
                 [1u8; 32],
-                "dev-a",
+                "00000000-0000-4000-8000-0000000000da",
                 issuer_key.public_bytes().to_vec(),
             ))
             .unwrap(),
-            root.mint(member_payload([2u8; 32], "dev-b", vec![]))
-                .unwrap(),
+            root.mint(member_payload(
+                [2u8; 32],
+                "00000000-0000-4000-8000-0000000000db",
+                vec![],
+            ))
+            .unwrap(),
         ];
         let epoch1 = AuthorizedSet::from_snapshot(
-            &root.sign_snapshot(1, &certs, &[]),
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
             &root.root_public_sec1(),
             NOW,
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
         let epoch2 = AuthorizedSet::from_snapshot(
-            &root.sign_snapshot(2, &certs, &["dev-a"]),
+            &root
+                .sign_snapshot(2, &certs, &["00000000-0000-4000-8000-0000000000da"])
+                .expect("sign snapshot"),
             &root.root_public_sec1(),
             NOW,
             VerifierPolicy::AllowDevSoftware,

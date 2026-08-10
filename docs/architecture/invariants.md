@@ -2341,13 +2341,35 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   **authorized-relay set** (`RelayEntry { name, url, roles, region }`,
   tag 6 — authorization + service metadata, NEVER mesh peers; roles are
   closed bitflags, per-bit ignore-unknown; the empty set is the
-  LAN-only posture). Verifiers are STRICT v2-only (v1 refused loudly by
-  name — the retained v1 vectors are executable refusal fixtures). The
-  byzantion/1.2 freeze DISCIPLINE continues at v2 verbatim: tags and
-  label constants are append-only, verifiers reject unknown versions,
-  and any further trust-affecting change is a v3 + a new ADR
-  (`0042`-class riders fold in). The capability envelope is untouched
-  (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
+  LAN-only posture). The byzantion/1.2 freeze DISCIPLINE continued at v2
+  verbatim: tags and label constants are append-only, verifiers reject
+  unknown versions, and any further trust-affecting change is a new
+  version + a new ADR (`0042`-class riders fold in). The capability
+  envelope is untouched (`ENVELOPE_FORMAT_VERSION` 1 — already
+  domain-separated).
+- The cert/snapshot formats are **v3 as of gortyn/1.1 (ADR 0030)** —
+  the verify-side grammar restriction that returns device identity to
+  ADR 0011's phone-minted UUID. At v3: `CertPayload.device_uuid` and
+  every `RevocationPayload.revoked_device_uuids` entry must satisfy
+  `is_canonical_device_uuid` (36-byte lowercase-hyphenated, shape-only,
+  version-nibble-agnostic) at BOTH mint sites (`MeshRoot::mint`,
+  `external_cert_signing_bytes`) AND independently at verify
+  (`verify_cert`, `verify_revocation`); one `EndpointId` or one
+  non-empty capability key admitted under two distinct `device_uuid`s
+  REFUSES the whole snapshot at `AuthorizedSet::from_snapshot`
+  (`DuplicateEndpointBinding`/`DuplicateCapabilityBinding` — up from
+  unchecked; empty capability slots never collide; duplicate
+  `device_uuid` keeps keep-first-WARN); per-type v3 domain labels are
+  appended beside the retained v2 constants (revocation has NO version
+  field — it versions with its snapshot; its v3 is label + grammar
+  only). Verifiers are STRICT v3-only (v1 AND v2 refused loudly by
+  name — both retained vector families are executable refusal
+  fixtures). The confirmation-words rendering (ADR 0030 d4 as amended)
+  is presentation-only and domain-prefixed
+  (`proxenos-confirmation-words-uuid-v1\0`; the humanhash 256-word list
+  is the committed cross-language fixture) — never on the wire, never
+  an identifier. The freeze discipline continues at v3 verbatim; any
+  further trust-affecting change is a v4 + a new ADR.
 - **The relay-entitlement voucher is the FOURTH `LABEL || payload`
   root-signed artifact (byzantion/10.1, ADR 0028 decision 3).**
   `proxenos-mesh-cert/voucher.rs` — P-256/RFC 6979 over

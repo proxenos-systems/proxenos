@@ -524,7 +524,9 @@ mod tests {
             .iter()
             .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
             .collect();
-        let snapshot = root.sign_snapshot(epoch, &certs, revoked);
+        let snapshot = root
+            .sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot");
         AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -576,7 +578,9 @@ mod tests {
             .iter()
             .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, &[]).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, &[])
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     fn request_with_token(id: [u8; 32], token: Option<&str>) -> ClientRequest {
@@ -775,7 +779,11 @@ mod tests {
         // non-warming. get_or_create in on_connect returns this slot.
         reg.seed_boot_slot(
             &root.root_public_sec1(),
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            ),
             now,
         );
         // The member is admitted by membership.
@@ -805,7 +813,11 @@ mod tests {
         let now = crate::boot::now_unix();
         reg.seed_boot_slot(
             &root.root_public_sec1(),
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            ),
             now,
         );
 
@@ -918,7 +930,11 @@ mod tests {
         // warming-only.
         reg.seed_boot_slot(
             &root.root_public_sec1(),
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            ),
             now,
         );
         assert!(matches!(
@@ -957,7 +973,12 @@ mod tests {
         let ids = test_ids(2);
         let (member, stranger) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let gate = gate_for(set_for(&root, 1, &[(member, "dev-a")], &[]));
+        let gate = gate_for(set_for(
+            &root,
+            1,
+            &[(member, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        ));
 
         assert!(matches!(
             gate.on_connect(&request_for(member)).await,
@@ -978,7 +999,12 @@ mod tests {
         let ids = test_ids(1);
         let member = ids[0];
         let root = MeshRoot::generate();
-        let gate = gate_for(set_for(&root, 1, &[(member, "dev-a")], &[]));
+        let gate = gate_for(set_for(
+            &root,
+            1,
+            &[(member, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        ));
 
         // The same endpoint holds two concurrent relay connections.
         let first = request_for(member);
@@ -999,14 +1025,22 @@ mod tests {
         let ids = test_ids(2);
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let (shared, gate) = shared_gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         gate.on_connect(&request_for(b)).await;
 
         // The epoch-2 revocation of b lands through the shared set (the ONE
         // install gate's write); the next sweep's kill list is exactly B.
-        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+        *shared.write().unwrap() = set_for(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
         // `false`: the default Clients registry holds no real relay
         // connection to shut down — the live end-to-end disconnect is
         // recorded-run territory (M1.1; re-proven at m22).
@@ -1029,7 +1063,10 @@ mod tests {
         let ids = test_ids(2);
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let (shared, gate) = shared_gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         let b_req = request_for(b);
@@ -1037,7 +1074,12 @@ mod tests {
 
         // The epoch-2 revocation installs; b was disconnect-attempted by the
         // install-driven sweep but (no real relay) stays in the live map.
-        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+        *shared.write().unwrap() = set_for(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
         assert_eq!(gate.sweep(&Clients::default()), vec![(b, false)]);
         assert!(gate.live_endpoints().contains(&b));
 
@@ -1059,7 +1101,10 @@ mod tests {
         let ids = test_ids(2);
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let shared = Arc::new(RwLock::new(set_for(&root, 1, &members, &[])));
         let gate = MeshAccessControl::new(shared.clone(), None);
 
@@ -1069,7 +1114,12 @@ mod tests {
         ));
 
         // Another holder of the Arc installs the epoch-2 revocation of b.
-        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+        *shared.write().unwrap() = set_for(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
 
         // New admission refuses b, and the very next sweep kills its live
         // connection — no install_and_sweep call on the gate itself needed.

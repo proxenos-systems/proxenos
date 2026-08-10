@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Property tests for the format-freeze guards (byzantion/1.2, continued at
-//! v2 by byzantion/5.1 — ADR 0019):
+//! v2 by byzantion/5.1 — ADR 0019 — and at v3 by gortyn/1.1 — ADR 0030):
 //!
 //! 1. **Snapshot tampering** (freeze item ⑤): arbitrary byte mutations of a
 //!    [`SignedSnapshot`] never verify into a *different* membership set —
@@ -12,11 +12,16 @@
 //! 3. **External-mint format identity** (byzantion/1.5, H6's byte claim
 //!    generalized): over ARBITRARY payload fields, the external(`se`) and
 //!    `mint`(`dev_software`) payload bytes differ at exactly the tag-12
-//!    provenance varint (compared after stripping the v2 domain label the
+//!    provenance varint (compared after stripping the domain label the
 //!    signing bytes carry).
 //! 4. **The v2 additions** (byzantion/5.1): arbitrary relay sets roundtrip
 //!    in order under the tag-6 encoding with the role bit force-stamped, and
-//!    every non-v2 version is refused BY NAME under both artifact types.
+//!    every non-current version is refused BY NAME under both artifact types
+//!    (v2 itself entered that refused space at gortyn/1.1).
+//! 5. **The v3 grammar** (gortyn/1.1, ADR 0030): every non-canonical
+//!    `device_uuid` string refuses at mint, at the external mint, and at
+//!    verify over raw root-signed bytes; every canonical one mints and
+//!    verifies.
 //!
 //! Default case count is 1024 per test (set in code so PR runs are
 //! deterministic). The `PROPTEST_CASES` environment variable still takes
@@ -29,18 +34,21 @@ use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
-    CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
-    ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
-    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
-    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CapabilityEnvelope, CapabilityEnvelopePayload,
+    CapabilityKey, CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS,
+    ENVELOPE_MAX_VALIDITY_SECS, ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
+    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry,
+    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
     VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
-    external_cert_signing_bytes, mint_envelope, mint_voucher, verify_cert, verify_envelope,
-    verify_voucher,
+    external_cert_signing_bytes, is_canonical_device_uuid, mint_envelope, mint_voucher,
+    verify_cert, verify_envelope, verify_voucher,
 };
 
-/// The exact v2 signed message — `label || payload` (the crate's private
+/// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
+const CANONICAL_DEVICE_UUID: &str = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+/// The exact signed message — `label || payload` (the crate's private
 /// helper, mirrored for the raw signers external tests must build).
 fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
     let mut msg = label.to_vec();
@@ -78,10 +86,20 @@ fn fixture() -> &'static Fixture {
     FIXTURE.get_or_init(|| {
         let root = MeshRoot::generate();
         let certs = vec![
-            root.mint(member_payload(MEMBER_A, "device-a")).unwrap(),
-            root.mint(member_payload(MEMBER_B, "device-b")).unwrap(),
+            root.mint(member_payload(
+                MEMBER_A,
+                "00000000-0000-4000-8000-0000000000aa",
+            ))
+            .unwrap(),
+            root.mint(member_payload(
+                MEMBER_B,
+                "00000000-0000-4000-8000-0000000000ab",
+            ))
+            .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(EPOCH, &certs, &["device-zz"]);
+        let snapshot = root
+            .sign_snapshot(EPOCH, &certs, &["00000000-0000-4000-8000-0000000000f2"])
+            .expect("sign snapshot");
         Fixture {
             snapshot,
             root_pub: root.root_public_sec1(),
@@ -198,7 +216,7 @@ impl RawRoot {
 
     fn sign_cert(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &bytes));
         DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -207,7 +225,9 @@ impl RawRoot {
 
     fn sign_snapshot_payload(&self, payload: &SnapshotPayload) -> SignedSnapshot {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &bytes));
         SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -236,7 +256,7 @@ proptest! {
             transport_key_kind: TRANSPORT_KEY_ED25519_IROH,
             key_provenance: provenance,
             issuer_key_sec1: root.public_sec1(),
-            ..member_payload([42u8; 32], "device-p")
+            ..member_payload([42u8; 32], "00000000-0000-4000-8000-0000000000f0")
         };
         let cert = root.sign_cert(&payload);
         for policy in [VerifierPolicy::Production, VerifierPolicy::AllowDevSoftware] {
@@ -262,7 +282,7 @@ proptest! {
     #[test]
     fn external_se_and_mint_diff_is_exactly_the_provenance_byte(
         endpoint in any::<[u8; 32]>(),
-        device in "[ -~]{0,24}",
+        device in CANONICAL_DEVICE_UUID,
         user in "[ -~]{0,16}",
         role in "[ -~]{0,16}",
         routes in prop::collection::vec("[ -~]{0,20}", 0..3),
@@ -301,7 +321,7 @@ proptest! {
         .unwrap();
         // The signing bytes are LABEL || payload (byzantion/5.1); the format
         // identity is a property of the payload underneath.
-        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
+        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL_V3).unwrap();
 
         prop_assert_eq!(external.len(), minted.payload.len());
         let diffs: Vec<usize> = minted
@@ -321,15 +341,15 @@ proptest! {
 }
 
 // =============================================================================
-// 4. The v2 additions (byzantion/5.1, ADR 0019): the tag-6 relay encoding and
-//    the strict version gate.
+// 4. The v2 additions (byzantion/5.1, ADR 0019), carried at v3: the tag-6
+//    relay encoding and the strict version gate.
 // =============================================================================
 
 proptest! {
     #![proptest_config(cfg())]
 
     #[test]
-    fn relay_sets_roundtrip_in_order_under_the_v2_encoding(
+    fn relay_sets_roundtrip_in_order_under_the_v3_encoding(
         entries in prop::collection::vec(("[a-z0-9]{0,8}", "[ -~]{0,12}"), 0..5),
     ) {
         let root = MeshRoot::generate();
@@ -375,23 +395,23 @@ proptest! {
     }
 
     #[test]
-    fn non_v2_versions_are_refused_by_name(
+    fn non_v3_versions_are_refused_by_name(
         version in any::<u32>().prop_filter(
             "not a supported version",
             |v| *v != FORMAT_VERSION && *v != SNAPSHOT_FORMAT_VERSION,
         ),
     ) {
-        // Strict v2-only, refused BY NAME (never BadSignature): the version
-        // gate runs before the signature check on both artifact types. v1 is
-        // just one point of this space; the committed v1 golden vectors are
-        // its executable twin in the sibling table file.
+        // Strict v3-only, refused BY NAME (never BadSignature): the version
+        // gate runs before the signature check on both artifact types. v1 and
+        // v2 are just two points of this space; the committed v1 and v2
+        // golden vectors are its executable twins in the sibling table file.
         let root = RawRoot::generate();
         let payload = CertPayload {
             format_version: version,
             transport_key_kind: TRANSPORT_KEY_ED25519_IROH,
             key_provenance: KEY_PROVENANCE_SE,
             issuer_key_sec1: root.public_sec1(),
-            ..member_payload([42u8; 32], "device-v")
+            ..member_payload([42u8; 32], "00000000-0000-4000-8000-0000000000f1")
         };
         let cert = root.sign_cert(&payload);
         prop_assert_eq!(
@@ -422,6 +442,79 @@ proptest! {
 }
 
 // =============================================================================
+// 5. The v3 canonical device-UUID grammar (gortyn/1.1, ADR 0030): shape-only,
+//    byte-exact, enforced at every mint site AND independently at verify.
+// =============================================================================
+
+/// Non-canonical device strings: arbitrary junk, plus near-canonical
+/// mutations of a valid UUID (one byte replaced with `g` — legal nowhere in
+/// the grammar — at an arbitrary position), so the boundary is exercised,
+/// not just the far field.
+fn non_canonical_device() -> impl Strategy<Value = String> {
+    prop_oneof![
+        any::<String>().prop_filter("must not be canonical", |s| !is_canonical_device_uuid(s)),
+        (CANONICAL_DEVICE_UUID, 0usize..36).prop_map(|(uuid, i)| {
+            let mut bytes = uuid.into_bytes();
+            bytes[i] = b'g';
+            String::from_utf8(bytes).unwrap()
+        }),
+    ]
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn canonical_device_uuids_mint_and_verify(device in CANONICAL_DEVICE_UUID) {
+        let root = MeshRoot::generate();
+        let cert = root.mint(member_payload([42u8; 32], &device)).unwrap();
+        let payload = verify_cert(
+            &cert,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        prop_assert_eq!(payload.device_uuid, device);
+    }
+
+    #[test]
+    fn non_canonical_device_uuids_refuse_at_both_mints_and_at_verify(
+        device in non_canonical_device(),
+    ) {
+        let root = MeshRoot::generate();
+        prop_assert_eq!(
+            root.mint(member_payload([42u8; 32], &device)).err(),
+            Some(CertError::NonCanonicalDeviceUuid)
+        );
+        prop_assert_eq!(
+            external_cert_signing_bytes(
+                member_payload([42u8; 32], &device),
+                ExternalKeyCustody::SecureEnclave,
+                &root.root_public_sec1(),
+            )
+            .err(),
+            Some(CertError::NonCanonicalDeviceUuid)
+        );
+        // Verify holds independently of mint: raw root-signed bytes that
+        // never passed a mint guard still refuse.
+        let raw = RawRoot::generate();
+        let payload = CertPayload {
+            format_version: FORMAT_VERSION,
+            transport_key_kind: TRANSPORT_KEY_ED25519_IROH,
+            key_provenance: KEY_PROVENANCE_SE,
+            issuer_key_sec1: raw.public_sec1(),
+            ..member_payload([42u8; 32], &device)
+        };
+        let cert = raw.sign_cert(&payload);
+        prop_assert_eq!(
+            verify_cert(&cert, &raw.public_sec1(), NOW, VerifierPolicy::Production),
+            Err(CertError::NonCanonicalDeviceUuid)
+        );
+    }
+}
+
+// =============================================================================
 // 5. The capability envelope (byzantion/3.1): arbitrary byte perturbations of
 //    a valid envelope never verify, and arbitrary well-shaped mints always
 //    verify and round-trip — the envelope-format halves of the freeze
@@ -444,14 +537,18 @@ fn envelope_fixture() -> &'static EnvelopeFixture {
     FIXTURE.get_or_init(|| {
         let root = MeshRoot::generate();
         let issuer_key = CapabilityKey::generate();
-        let mut issuer_cert = member_payload(ENV_ISSUER_ENDPOINT, "env-issuer");
+        let mut issuer_cert =
+            member_payload(ENV_ISSUER_ENDPOINT, "00000000-0000-4000-8000-0000000000e1");
         issuer_cert.capability_pubkey = issuer_key.public_bytes().to_vec();
         let certs = vec![
             root.mint(issuer_cert).unwrap(),
-            root.mint(member_payload(ENV_AUDIENCE_ENDPOINT, "env-audience"))
-                .unwrap(),
+            root.mint(member_payload(
+                ENV_AUDIENCE_ENDPOINT,
+                "00000000-0000-4000-8000-0000000000e2",
+            ))
+            .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -464,8 +561,8 @@ fn envelope_fixture() -> &'static EnvelopeFixture {
             CapabilityEnvelopePayload {
                 format_version: 0, // stamped by mint
                 grant_payload: b"fixture-grant-opaque".to_vec(),
-                issuer_device_uuid: "env-issuer".to_string(),
-                audience_device_uuid: "env-audience".to_string(),
+                issuer_device_uuid: "00000000-0000-4000-8000-0000000000e1".to_string(),
+                audience_device_uuid: "00000000-0000-4000-8000-0000000000e2".to_string(),
                 issued_at_unix: NOW - 60,
                 expires_at_unix: NOW - 60 + 3600,
                 on_behalf_of_session: "fixture-session".to_string(),
@@ -521,8 +618,8 @@ proptest! {
             CapabilityEnvelopePayload {
                 format_version: 0, // stamped by mint
                 grant_payload: grant.clone(),
-                issuer_device_uuid: "env-issuer".to_string(),
-                audience_device_uuid: "env-audience".to_string(),
+                issuer_device_uuid: "00000000-0000-4000-8000-0000000000e1".to_string(),
+                audience_device_uuid: "00000000-0000-4000-8000-0000000000e2".to_string(),
                 issued_at_unix: issued,
                 expires_at_unix: issued + window,
                 on_behalf_of_session: session.clone(),
@@ -532,7 +629,7 @@ proptest! {
         let verified = verify_envelope(&envelope, &ENV_AUDIENCE_ENDPOINT, &f.set, NOW)
             .expect("a well-shaped mint inside the window must verify");
         prop_assert_eq!(verified.grant_payload(), grant.as_slice());
-        prop_assert_eq!(verified.issuer_device_uuid(), "env-issuer");
+        prop_assert_eq!(verified.issuer_device_uuid(), "00000000-0000-4000-8000-0000000000e1");
         prop_assert_eq!(verified.on_behalf_of_session(), session.as_str());
     }
 }

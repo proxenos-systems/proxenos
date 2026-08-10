@@ -12,9 +12,9 @@ something the fleet did not enforce.
 
 | File | Contents |
 |---|---|
-| `binding-ssh-admission.bin` | Two dialer `device_uuid`s × the `ssh` service |
+| `binding-ssh-admission.bin` | Two dialer `device_uuid`s (the canonical-UUID fixture values `PEER`/`OTHER` — regenerated at the gortyn/1.1 v3 identity cut, ADR 0030) × the `ssh` service |
 | `binding-ssh-signing.bin` | Self-requester, one key fingerprint, userauth only, user `git`, one destination host key |
-| `binding-inference-egress.bin` | One provider scope (`anthropic`, any endpoint, model `claude-x`) × request class `large` |
+| `binding-inference-egress.bin` | Three provider scopes — (`anthropic`, any endpoint, `claude-x`), (`openai_compatible`, `api.groq.com`, `gpt-oss`), (`openai_compatible`, any endpoint, `llama`) — × request class `large`; the mixed `any_endpoint_host` bits pin that bit's place in the canonical order |
 
 Each is checked three ways by `golden_vectors_pin_the_binding_encoding`: the
 encoder still produces exactly these bytes; the bytes still decode **from the

@@ -505,8 +505,10 @@ back into this file.
   `[mesh]`-table-gated); admission is the `after_handshake` membership gate,
   applied symmetrically (dial-side too); relays are self-hosted (n0 never a
   production path).
-- Cert/snapshot formats are v2 (ADR 0019): per-type domain labels, the signed
-  authorized-relay set, strict v2-only verifiers; the byzantion/1.2 freeze
+- Cert/snapshot formats are v3 (ADRs 0019/0030): per-type domain labels, the
+  signed relay set, the canonical device-UUID grammar at mint AND verify,
+  duplicate endpoint/capability bindings refuse the snapshot; strict v3-only
+  verifiers (v1/v2 retained refusal fixtures); the byzantion/1.2 freeze
   discipline stands; verifier policy is strictness-only.
 - The mesh supervisor tears down revoked live connections on epoch advance
   (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =

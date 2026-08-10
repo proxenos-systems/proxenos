@@ -90,15 +90,24 @@ grant signed. This is the last cheap moment.
    against birthday odds.
 
 4. **Human-confirmable rendering, client-side.** Every surface that shows a
-   UUID may also show its **confirmation words**: SHA-256 over the 36-byte
-   canonical UUID string, first 4 digest bytes, each indexing a fixed
-   256-word English list, rendered hyphen-joined (the humanhash construction;
-   the word list is committed as a fixture with cross-language vectors so
-   Swift and Rust render identical words). Presentation-only: never on the
-   wire, never an identifier, never compared by machines — a confirmation
-   aid so a human can match a seat across surfaces (phone diff row against
-   seat CLI output) without comparing 36 hex characters. **The canonical
-   identity is always the UUID.**
+   UUID may also show its **confirmation words**: SHA-256 over the
+   **domain-prefixed** input `proxenos-confirmation-words-uuid-v1\0` ‖ the
+   36-byte canonical UUID string, first 4 digest bytes, each indexing a
+   fixed 256-word English list, rendered hyphen-joined (the humanhash
+   construction over a labeled digest; the list is the upstream humanhash
+   `DEFAULT_WORDLIST`, committed as a fixture with cross-language vectors so
+   Swift and Rust render identical words). *Amended at implementation
+   (gortyn/1.1 session B): the original text specified a bare SHA-256; the
+   domain prefix was added before the construction froze as a
+   cross-language contract, because an undomained digest would make any
+   later second rendering of the same identifier a silent construction
+   change rather than a new label. The word LIST is the shared,
+   version-independent artifact — a future words-v2 reuses it under a new
+   prefix; only the prefix was time-sensitive.* Presentation-only: never on
+   the wire, never an identifier, never compared by machines — a
+   confirmation aid so a human can match a seat across surfaces (phone diff
+   row against seat CLI output) without comparing 36 hex characters. **The
+   canonical identity is always the UUID.**
 
 5. **Phone-only allocation; ceremony request v4.** The ceremony request
    schema moves to **v4** with a structural member split:

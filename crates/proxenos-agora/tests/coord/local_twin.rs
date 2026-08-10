@@ -339,7 +339,7 @@ async fn await_relay_error(transport: &IrohTransport) -> String {
 async fn paid_voucher_admitted() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "paid");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-paid")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-706169640000")]).await;
 
     let token = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
     let seat = twin.seat(dir.path(), "paid", Some(&token)).await;
@@ -365,7 +365,7 @@ async fn paid_voucher_admitted() {
 async fn no_voucher_denied_at_connect() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "unpaid");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-unpaid")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-756e70616964")]).await;
 
     let seat = twin.seat(dir.path(), "unpaid", None).await;
     let rendered = await_relay_error(&seat).await;
@@ -392,7 +392,11 @@ async fn unauthorized_deny_is_not_a_billing_claim() {
     let dir = tempfile::tempdir().unwrap();
     let member = seat_id(dir.path(), "member");
     // The stranger's key exists but its id is deliberately NOT in the snapshot.
-    let twin = GatedTwin::start(dir.path(), &[(member, "dev-member")]).await;
+    let twin = GatedTwin::start(
+        dir.path(),
+        &[(member, "00000000-0000-4000-8000-6d656d626572")],
+    )
+    .await;
 
     let token = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
     let seat = twin.seat(dir.path(), "stranger", Some(&token)).await;
@@ -419,7 +423,11 @@ async fn unauthorized_deny_is_not_a_billing_claim() {
 async fn typed_reason_prefix_stable() {
     let dir = tempfile::tempdir().unwrap();
     let member = seat_id(dir.path(), "member");
-    let twin = GatedTwin::start(dir.path(), &[(member, "dev-member")]).await;
+    let twin = GatedTwin::start(
+        dir.path(),
+        &[(member, "00000000-0000-4000-8000-6d656d626572")],
+    )
+    .await;
 
     // Pre-expired: a window entirely in the past. Well inside
     // VOUCHER_MAX_VALIDITY_SECS, so `Expired` is the only verdict available.
@@ -470,7 +478,7 @@ async fn typed_reason_prefix_stable() {
 async fn expired_voucher_swept() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "lapsing");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-lapsing")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-6c617073696e")]).await;
 
     let expires = twin.now + 3_600;
     let token = token_between(&twin.issuer, &twin.root, twin.now - 60, expires);
@@ -522,9 +530,9 @@ async fn voucher_refresh_ratchet() {
     let twin = GatedTwin::start(
         dir.path(),
         &[
-            (early, "dev-early"),
-            (later, "dev-later"),
-            (stale, "dev-stale"),
+            (early, "00000000-0000-4000-8000-6561726c7900"),
+            (later, "00000000-0000-4000-8000-6c6174657200"),
+            (stale, "00000000-0000-4000-8000-7374616c6500"),
         ],
     )
     .await;
@@ -586,7 +594,7 @@ async fn voucher_refresh_ratchet() {
 async fn voucher_refresh_ratchet_takes_effect_on_rebind() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "refreshing");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-refreshing")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-726566726573")]).await;
 
     // First bind: no voucher cached yet — refused, typed.
     let unpaid = twin.seat(dir.path(), "refreshing", None).await;
@@ -624,7 +632,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
 
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "sup");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-sup")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-00000000d5b2")]).await;
 
     let root_pub_path = dir.path().join("sup/root-pub.sec1");
     std::fs::write(&root_pub_path, twin.root.root_public_sec1()).unwrap();
@@ -721,7 +729,7 @@ const SWAP_OBSERVATION: Duration = Duration::from_secs(10);
 async fn a_live_relay_auth_swap_never_re_authenticates() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "swapping");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-swapping")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-737761707069")]).await;
 
     // 1. The seat comes up with no cached voucher and is refused, typed.
     let seat = twin.seat(dir.path(), "swapping", None).await;
@@ -791,7 +799,7 @@ async fn a_live_relay_auth_swap_never_re_authenticates() {
 async fn a_relay_side_disconnect_reconnects_with_the_original_token() {
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "kicked");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-kicked")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-6b69636b6564")]).await;
 
     let expiry = twin.now + 3_600;
     let original = token_between(&twin.issuer, &twin.root, twin.now - 60, expiry);
@@ -875,7 +883,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
 
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "sup");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-sup")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-00000000d5b2")]).await;
 
     let root_pub_path = dir.path().join("sup/root-pub.sec1");
     std::fs::write(&root_pub_path, twin.root.root_public_sec1()).unwrap();
@@ -972,7 +980,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
 
     let dir = tempfile::tempdir().unwrap();
     let id = seat_id(dir.path(), "wire");
-    let twin = GatedTwin::start(dir.path(), &[(id, "dev-wire")]).await;
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-776972650000")]).await;
 
     let root_pub_path = dir.path().join("wire/root-pub.sec1");
     std::fs::write(&root_pub_path, twin.root.root_public_sec1()).unwrap();

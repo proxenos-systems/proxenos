@@ -958,13 +958,15 @@ mod tests {
 
         let root = MeshRoot::generate();
         let certs = vec![
-            root.mint(member_payload(id_a, "dev-a")).unwrap(),
-            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000da"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000db"))
+                .unwrap(),
         ];
         // Membership arrives as the byzantion/1.2 signed snapshot (epoch 1);
         // the software root's certs carry dev_software provenance, so the
         // verifier states AllowDevSoftware explicitly.
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -1039,10 +1041,12 @@ mod tests {
         let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
         let root = MeshRoot::generate();
         let certs = vec![
-            root.mint(member_payload(id_a, "dev-a")).unwrap(),
-            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000da"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000db"))
+                .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -1178,10 +1182,12 @@ mod tests {
         let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
         let root = MeshRoot::generate();
         let certs = vec![
-            root.mint(member_payload(id_a, "dev-a")).unwrap(),
-            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000da"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000db"))
+                .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -1306,10 +1312,12 @@ mod tests {
         let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
         let root = MeshRoot::generate();
         let certs = vec![
-            root.mint(member_payload(id_a, "dev-a")).unwrap(),
-            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000da"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000db"))
+                .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),

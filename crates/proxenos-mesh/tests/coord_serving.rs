@@ -69,7 +69,9 @@ fn snapshot_bytes(
         .iter()
         .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
         .collect();
-    root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+    root.sign_snapshot(epoch, &certs, revoked)
+        .expect("sign snapshot")
+        .encode_to_vec()
 }
 
 fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
@@ -311,13 +313,18 @@ async fn embedded_coordinator_distributes_a_revocation_end_to_end() {
         *secret(3).public().as_bytes(),
     );
     let members = [
-        (id_s, "dev-s"),
-        (id_m, "dev-m"),
-        (id_d, "dev-d"),
-        (id_e, "dev-e"),
+        (id_s, "00000000-0000-4000-8000-0000000000d4"),
+        (id_m, "00000000-0000-4000-8000-0000000000d2"),
+        (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
     ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+    let snap2 = snapshot_bytes(
+        &root,
+        2,
+        &members,
+        &["00000000-0000-4000-8000-0000000000dd"],
+    );
     let authority = root.root_public_sec1();
 
     // D: a raw presence peer the serving seat static-dials.
@@ -455,7 +462,11 @@ async fn fetch_serves_newer_and_send_me_yours_refeeds_a_stale_seat() {
     let id_s = seat_id(&dir.path().join("s"));
     let id_m = seat_id(&dir.path().join("m"));
     let id_e = *secret(3).public().as_bytes();
-    let members = [(id_s, "dev-s"), (id_m, "dev-m"), (id_e, "dev-e")];
+    let members = [
+        (id_s, "00000000-0000-4000-8000-0000000000d4"),
+        (id_m, "00000000-0000-4000-8000-0000000000d2"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let snap2 = snapshot_bytes(&root, 2, &members, &[]);
     let authority = root.root_public_sec1();
@@ -536,7 +547,10 @@ async fn served_traffic_emits_no_events_and_byte_identical_republish_is_silent()
     let root = MeshRoot::generate();
     let id_s = seat_id(&dir.path().join("s"));
     let id_e = *secret(3).public().as_bytes();
-    let members = [(id_s, "dev-s"), (id_e, "dev-e")];
+    let members = [
+        (id_s, "00000000-0000-4000-8000-0000000000d4"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let authority = root.root_public_sec1();
 
@@ -633,7 +647,10 @@ async fn state_dir_is_byte_unchanged_after_served_traffic() {
     let seat_dir = dir.path().join("s");
     let id_s = seat_id(&seat_dir);
     let id_e = *secret(3).public().as_bytes();
-    let members = [(id_s, "dev-s"), (id_e, "dev-e")];
+    let members = [
+        (id_s, "00000000-0000-4000-8000-0000000000d4"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let snap2 = snapshot_bytes(&root, 2, &members, &[]);
     let authority = root.root_public_sec1();
@@ -704,7 +721,12 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let id_s = seat_id(&dir.path().join("s"));
-    let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s")], &[]);
+    let snap1 = snapshot_bytes(
+        &root,
+        1,
+        &[(id_s, "00000000-0000-4000-8000-0000000000d4")],
+        &[],
+    );
     let s = seat(
         &dir.path().join("s"),
         &root,
@@ -749,7 +771,15 @@ async fn coord_dial_is_refused_when_not_serving() {
     let root = MeshRoot::generate();
     let id_s = seat_id(&dir.path().join("s"));
     let id_e = *secret(3).public().as_bytes();
-    let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_e, "dev-e")], &[]);
+    let snap1 = snapshot_bytes(
+        &root,
+        1,
+        &[
+            (id_s, "00000000-0000-4000-8000-0000000000d4"),
+            (id_e, "00000000-0000-4000-8000-0000000000de"),
+        ],
+        &[],
+    );
     let s = seat(
         &dir.path().join("s"),
         &root,
@@ -794,10 +824,10 @@ async fn a_seat_learns_a_second_coordinator_from_the_directory() {
     let id_m = seat_id(&dir.path().join("m"));
     let id_e = *secret(3).public().as_bytes();
     let members = [
-        (id_s1, "dev-s1"),
-        (id_s2, "dev-s2"),
-        (id_m, "dev-m"),
-        (id_e, "dev-e"),
+        (id_s1, "00000000-0000-4000-8000-733100000000"),
+        (id_s2, "00000000-0000-4000-8000-0000000000d6"),
+        (id_m, "00000000-0000-4000-8000-0000000000d2"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
     ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let authority = root.root_public_sec1();

@@ -33,11 +33,14 @@ fn ctx<'a>(
     }
 }
 
-fn snapshot_with_shared_endpoint(
+/// Build a snapshot binding one `EndpointId` under every member in
+/// `members`, and attempt to install it. Since format v3 (ADR 0030 decision
+/// 8) this REFUSES — the returned `Result` is the point.
+fn install_snapshot_with_shared_endpoint(
     root: &MeshRoot,
     members: &[&str],
     endpoint_id: [u8; 32],
-) -> AuthorizedSet {
+) -> Result<AuthorizedSet, proxenos_mesh_cert::CertError> {
     let certs: Vec<_> = members
         .iter()
         .map(|device_uuid| {
@@ -60,12 +63,11 @@ fn snapshot_with_shared_endpoint(
         })
         .collect();
     AuthorizedSet::from_snapshot(
-        &root.sign_snapshot(1, &certs, &[]),
+        &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
         &root.root_public_sec1(),
         NOW,
         VerifierPolicy::AllowDevSoftware,
     )
-    .expect("shared-endpoint snapshot")
 }
 
 fn admission_op<'a>(dialer: &'a str) -> ClassOperation<'a> {
@@ -247,42 +249,20 @@ async fn the_local_endpoint_cannot_borrow_another_current_seats_grant_scope() {
 }
 
 #[tokio::test]
-async fn a_shared_endpoint_id_does_not_make_local_grant_scope_nondeterministic() {
+async fn a_shared_endpoint_id_refuses_at_install_so_grant_scope_cannot_see_one() {
+    // Pre-v3 this test proved the explicit local UUID kept grant scope
+    // deterministic even when two members shared one EndpointId. Since v3
+    // (ADR 0030 decision 8) the property moved upstream: the snapshot
+    // REFUSES at install, so the ambiguous membership grants would have had
+    // to disambiguate can never exist — the forward device_uuid → EndpointId
+    // lookup design (never the reverse) remains why this crate is safe even
+    // against a hypothetical future relaxation.
     let root = MeshRoot::generate();
     let shared_endpoint = [0x5a; 32];
-    let snap = snapshot_with_shared_endpoint(&root, &[SEAT, OTHER], shared_endpoint);
-    assert_eq!(snap.endpoint_of(SEAT), Some(shared_endpoint));
-    assert_eq!(snap.endpoint_of(OTHER), Some(shared_endpoint));
-
-    let binding = egress_binding("anthropic", &["claude-x"], &["large"]);
-    let seat_record = record_payload("g-seat", GrantClass::InferenceEgress, &binding);
-    let mut other_record = record_payload("g-other", GrantClass::InferenceEgress, &binding);
-    other_record.seat_device_uuid = OTHER.into();
-    let set = signed_set(&root, vec![seat_record, other_record]);
-    let ledger = MemoryLedger::new();
-    let op = ClassOperation::InferenceEgress {
-        provider: "anthropic",
-        endpoint_host: "api.anthropic.com",
-        model: "claude-x",
-        request_class: Some("large"),
-    };
-
-    let seat_ctx = ctx(&snap, Some(&set), NOW);
     assert_eq!(
-        verify(&op, &seat_ctx, &ledger).await,
-        Verdict::Allow {
-            grant_id: "g-seat".into()
-        }
-    );
-
-    let mut other_ctx = ctx(&snap, Some(&set), NOW);
-    other_ctx.local_device_uuid = OTHER;
-    assert_eq!(
-        verify(&op, &other_ctx, &ledger).await,
-        Verdict::Allow {
-            grant_id: "g-other".into()
-        },
-        "the explicit UUID selects the scope even when the endpoint is shared"
+        install_snapshot_with_shared_endpoint(&root, &[SEAT, OTHER], shared_endpoint).err(),
+        Some(proxenos_mesh_cert::CertError::DuplicateEndpointBinding),
+        "a shared-endpoint snapshot must refuse whole at install"
     );
 }
 

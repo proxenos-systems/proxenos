@@ -14,9 +14,14 @@ use proxenos_mesh_cert::{
 };
 
 pub const NOW: u64 = 1_800_000_000;
-pub const SEAT: &str = "odin-dev";
-pub const PEER: &str = "mac-dev";
-pub const OTHER: &str = "frigg-dev";
+// Canonical device UUIDs (the v3 grammar, ADR 0030) with mnemonic trailing
+// bytes — the pre-v3 fixtures were the name-shaped "odin-dev" (seat),
+// "mac-dev" (peer), "frigg-dev" (other). Note SEAT < PEER < OTHER in byte
+// order now, where the old names ordered PEER < SEAT — mind any test that
+// reasons about sorted-set order.
+pub const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+pub const PEER: &str = "00000000-0000-4000-8000-00000000bee2";
+pub const OTHER: &str = "00000000-0000-4000-8000-00000000cafe";
 pub const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 /// A well-formed OpenSSH SHA-256 fingerprint (43 unpadded base64 chars).
@@ -162,7 +167,7 @@ pub fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
         })
         .collect();
     AuthorizedSet::from_snapshot(
-        &root.sign_snapshot(1, &certs, &[]),
+        &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
         &root.root_public_sec1(),
         NOW,
         VerifierPolicy::AllowDevSoftware,

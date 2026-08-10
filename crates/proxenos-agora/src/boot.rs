@@ -43,7 +43,7 @@ mod tests {
     fn member(root: &MeshRoot, id: [u8; 32]) -> proxenos_mesh_cert::DeviceCert {
         root.mint(CertPayload {
             endpoint_id: id.to_vec(),
-            device_uuid: "dev-a".to_string(),
+            device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
             user_id: "u".to_string(),
             role: "member".to_string(),
             chain_depth: 1,
@@ -66,7 +66,9 @@ mod tests {
     #[test]
     fn verifies_against_the_pinned_root_and_fails_closed() {
         let root = MeshRoot::generate();
-        let snapshot = root.sign_snapshot(1, &[member(&root, test_id())], &[]);
+        let snapshot = root
+            .sign_snapshot(1, &[member(&root, test_id())], &[])
+            .expect("sign snapshot");
         let bytes = snapshot.encode_to_vec();
 
         let set = verify_snapshot_bytes(
@@ -112,6 +114,7 @@ mod tests {
         let root = MeshRoot::generate();
         let bytes = root
             .sign_snapshot(1, &[member(&root, test_id())], &[])
+            .expect("sign snapshot")
             .encode_to_vec();
 
         let dev = verify_snapshot_bytes(

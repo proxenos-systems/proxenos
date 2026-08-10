@@ -2,13 +2,31 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The P-256 mesh DeviceCert (ADR 0011 field model) — **without `mesh_ip`**,
-//! format **v2 as of byzantion/5.1 (ADR 0019)**, succeeding the byzantion/1.2
-//! freeze (the seven-item checklist of ADR 0015 as amended by ADR 0016; every
-//! v1 decision stands — the freeze DISCIPLINE continues at v2 verbatim:
-//! append-only tags and label constants, reject-unknown verifiers, any further
-//! trust-affecting change is a v3 + a new ADR).
+//! format **v3 as of gortyn/1.1 (ADR 0030)**, succeeding the v2 bump of
+//! byzantion/5.1 (ADR 0019) and the byzantion/1.2 freeze (the seven-item
+//! checklist of ADR 0015 as amended by ADR 0016; every earlier decision
+//! stands — the freeze DISCIPLINE continues at v3 verbatim: append-only tags
+//! and label constants, reject-unknown verifiers, any further trust-affecting
+//! change is a v4 + a new ADR).
 //!
-//! The v2 bump carries exactly two things (ADR 0019):
+//! The v3 bump carries exactly three things (ADR 0030):
+//!
+//! - **The canonical device-UUID grammar** ([`is_canonical_device_uuid`]):
+//!   [`CertPayload::device_uuid`] and every
+//!   [`RevocationPayload::revoked_device_uuids`] entry must be the canonical
+//!   lowercase-hyphenated UUID string, enforced at mint AND at verify.
+//!   Identity returns to ADR 0011 decision 1's phone-minted UUID; names live
+//!   on the signing device as petnames, never on the wire.
+//! - **Duplicate-binding refusal** at [`AuthorizedSet::from_snapshot`]: one
+//!   `EndpointId` or one capability key admitted under two distinct
+//!   `device_uuid`s refuses the whole snapshot (up from unchecked) — under
+//!   phone-allocated identity that state is always a composition bug or an
+//!   attempted identity split.
+//! - **Per-type v3 domain labels** ([`CERT_DOMAIN_LABEL_V3`] /
+//!   [`SNAPSHOT_DOMAIN_LABEL_V3`] / [`REVOCATION_DOMAIN_LABEL_V3`]),
+//!   appended beside the v2 constants per the append-only label rule.
+//!
+//! The v2 bump carried exactly two things (ADR 0019):
 //!
 //! - **Signature domain separation** (`future/0042` discharged whole): every
 //!   root-signed type — cert, snapshot, revocation — signs
@@ -25,9 +43,10 @@
 //!   envelope. Relay entries are authorization + service metadata, **never
 //!   mesh peers**; the EMPTY set is the LAN-only posture, signed and explicit.
 //!
-//! Verifiers are **strict v2-only**: v1 artifacts refuse loudly by name
-//! (`Unsupported…FormatVersion`, the consumer keeps its installed set) — the
-//! committed v1 golden vectors are retained as executable refusal fixtures.
+//! Verifiers are **strict v3-only**: v1 and v2 artifacts refuse loudly by
+//! name (`Unsupported…FormatVersion`, the consumer keeps its installed set) —
+//! the committed v1 AND v2 golden vectors are retained as executable refusal
+//! fixtures.
 //!
 //! Per ADR 0015: the cert binds the Ed25519 iroh `EndpointId` as the
 //! transport-identity slot; the addressing anchor is
@@ -140,7 +159,12 @@ pub use voucher::{
 /// migration hook; an unknown version is rejected, never silently ignored.
 /// **2 as of byzantion/5.1 (ADR 0019)**: the signed message gained the
 /// [`CERT_DOMAIN_LABEL`] prefix; v1 certs refuse loudly by name.
-pub const FORMAT_VERSION: u32 = 2;
+/// **3 as of gortyn/1.1 (ADR 0030)**: `device_uuid` must satisfy
+/// [`is_canonical_device_uuid`] at mint AND at verify (a verify-side grammar
+/// restriction is a trust-affecting strictness change), and the signed
+/// message moved to the [`CERT_DOMAIN_LABEL_V3`] prefix; v1/v2 certs refuse
+/// loudly by name.
+pub const FORMAT_VERSION: u32 = 3;
 
 /// The snapshot-format version [`MeshRoot::sign_snapshot`] stamps and
 /// [`AuthorizedSet::from_snapshot`] validates. Versioned from birth,
@@ -150,7 +174,12 @@ pub const FORMAT_VERSION: u32 = 2;
 /// [`SNAPSHOT_DOMAIN_LABEL`] prefix and the payload gained the
 /// authorized-relay set ([`SnapshotPayload::relays`], tag 6); v1 snapshots
 /// refuse loudly by name.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
+/// **3 as of gortyn/1.1 (ADR 0030)**: every `revoked_device_uuids` entry must
+/// satisfy [`is_canonical_device_uuid`], duplicate endpoint/capability-key
+/// bindings refuse the whole snapshot at rebuild, and the signed message
+/// moved to the [`SNAPSHOT_DOMAIN_LABEL_V3`] prefix; v1/v2 snapshots refuse
+/// loudly by name.
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 3;
 
 // NOTE: domain labels are per-type, per-version, NUL-terminated, and
 // APPEND-ONLY-VERSIONED (the ENVELOPE_DOMAIN_LABEL precedent): a v3 appends
@@ -244,8 +273,351 @@ pub fn grant_v1_string_has_allowed_scalars(value: &str) -> bool {
     })
 }
 
-/// Every domain label this crate signs under, across every family — the
-/// registry the cross-family distinctness guard iterates.
+/// Whether `value` is the canonical device-UUID string ADR 0030 decision 1
+/// pins for format v3: exactly 36 bytes — 32 lowercase ASCII hex digits plus
+/// `-` at byte offsets 8, 13, 18, and 23 (the 8-4-4-4-12 grouping).
+///
+/// **Shape-only, deliberately version-nibble-agnostic**: the RFC 9562
+/// version/variant bits are an *allocation* policy (the phone mints v4
+/// UUIDs), not a format property — checking them here would make a future
+/// allocation change a format change. The nil UUID passes; uppercase,
+/// compact (32-char), braced, and URN spellings all refuse — a parser's
+/// acceptance of alternate spellings does not make those bytes canonical
+/// (the `subject_user` precedent, whose grammar this is byte-for-byte).
+///
+/// A cross-language implementation (the Swift approval surface) must check
+/// the BYTES of the exact string: no normalization, no case folding, no
+/// round-trip through a platform UUID type (a lenient parser plus re-render
+/// silently accepts non-canonical spellings). Enforced at mint AND at verify
+/// for [`CertPayload::device_uuid`] and every
+/// [`RevocationPayload::revoked_device_uuids`] entry (format v3), and —
+/// once the fleet is re-enrolled — on the grant plane's four device_uuid
+/// positions (ADR 0030 decision 10).
+pub fn is_canonical_device_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f')
+            }
+        })
+}
+
+/// The hash-domain label for [`confirmation_words`]: the digest input is
+/// `CONFIRMATION_WORDS_DOMAIN_LABEL || uuid_ascii`, never the bare UUID — so
+/// a future second rendering of the same identifier is a NEW label
+/// (a words-v2), not a silent construction change (ADR 0030 decision 4 as
+/// amended). Not a *signing* label — nothing signs under it — but it lives in
+/// [`ALL_DOMAIN_LABELS`] so the cross-family distinctness guard covers it
+/// with the rest.
+pub const CONFIRMATION_WORDS_DOMAIN_LABEL: &[u8] = b"proxenos-confirmation-words-uuid-v1\0";
+
+/// The fixed 256-word English list [`confirmation_words`] indexes — the
+/// humanhash `DEFAULT_WORDLIST` (public domain / Unlicense), committed as the
+/// cross-language contract at `tests/vectors/confirmation-words-v1.json`
+/// (words plus derivation vectors; a second implementation conforms to THAT
+/// file, and this array is compared against it entry-by-entry in the freeze
+/// table — the reason it is `pub`). The list is version-independent shared data: a future words-v2
+/// reuses it under a new domain label. It is FROZEN whole — editing an entry
+/// silently changes every rendering ever shown.
+pub const CONFIRMATION_WORDS: [&str; 256] = [
+    "ack",
+    "alabama",
+    "alanine",
+    "alaska",
+    "alpha",
+    "angel",
+    "apart",
+    "april",
+    "arizona",
+    "arkansas",
+    "artist",
+    "asparagus",
+    "aspen",
+    "august",
+    "autumn",
+    "avocado",
+    "bacon",
+    "bakerloo",
+    "batman",
+    "beer",
+    "berlin",
+    "beryllium",
+    "black",
+    "blossom",
+    "blue",
+    "bluebird",
+    "bravo",
+    "bulldog",
+    "burger",
+    "butter",
+    "california",
+    "carbon",
+    "cardinal",
+    "carolina",
+    "carpet",
+    "cat",
+    "ceiling",
+    "charlie",
+    "chicken",
+    "coffee",
+    "cola",
+    "cold",
+    "colorado",
+    "comet",
+    "connecticut",
+    "crazy",
+    "cup",
+    "dakota",
+    "december",
+    "delaware",
+    "delta",
+    "diet",
+    "don",
+    "double",
+    "early",
+    "earth",
+    "east",
+    "echo",
+    "edward",
+    "eight",
+    "eighteen",
+    "eleven",
+    "emma",
+    "enemy",
+    "equal",
+    "failed",
+    "fanta",
+    "fifteen",
+    "fillet",
+    "finch",
+    "fish",
+    "five",
+    "fix",
+    "floor",
+    "florida",
+    "football",
+    "four",
+    "fourteen",
+    "foxtrot",
+    "freddie",
+    "friend",
+    "fruit",
+    "gee",
+    "georgia",
+    "glucose",
+    "golf",
+    "green",
+    "grey",
+    "hamper",
+    "happy",
+    "harry",
+    "hawaii",
+    "helium",
+    "high",
+    "hot",
+    "hotel",
+    "hydrogen",
+    "idaho",
+    "illinois",
+    "india",
+    "indigo",
+    "ink",
+    "iowa",
+    "island",
+    "item",
+    "jersey",
+    "jig",
+    "johnny",
+    "juliet",
+    "july",
+    "jupiter",
+    "kansas",
+    "kentucky",
+    "kilo",
+    "king",
+    "kitten",
+    "lactose",
+    "lake",
+    "lamp",
+    "lemon",
+    "leopard",
+    "lima",
+    "lion",
+    "lithium",
+    "london",
+    "louisiana",
+    "low",
+    "magazine",
+    "magnesium",
+    "maine",
+    "mango",
+    "march",
+    "mars",
+    "maryland",
+    "massachusetts",
+    "may",
+    "mexico",
+    "michigan",
+    "mike",
+    "minnesota",
+    "mirror",
+    "mississippi",
+    "missouri",
+    "mobile",
+    "mockingbird",
+    "monkey",
+    "montana",
+    "moon",
+    "mountain",
+    "muppet",
+    "music",
+    "nebraska",
+    "neptune",
+    "network",
+    "nevada",
+    "nine",
+    "nineteen",
+    "nitrogen",
+    "north",
+    "november",
+    "nuts",
+    "october",
+    "ohio",
+    "oklahoma",
+    "one",
+    "orange",
+    "oranges",
+    "oregon",
+    "oscar",
+    "oven",
+    "oxygen",
+    "papa",
+    "paris",
+    "pasta",
+    "pennsylvania",
+    "pip",
+    "pizza",
+    "pluto",
+    "potato",
+    "princess",
+    "purple",
+    "quebec",
+    "queen",
+    "quiet",
+    "red",
+    "river",
+    "robert",
+    "robin",
+    "romeo",
+    "rugby",
+    "sad",
+    "salami",
+    "saturn",
+    "september",
+    "seven",
+    "seventeen",
+    "shade",
+    "sierra",
+    "single",
+    "sink",
+    "six",
+    "sixteen",
+    "skylark",
+    "snake",
+    "social",
+    "sodium",
+    "solar",
+    "south",
+    "spaghetti",
+    "speaker",
+    "spring",
+    "stairway",
+    "steak",
+    "stream",
+    "summer",
+    "sweet",
+    "table",
+    "tango",
+    "ten",
+    "tennessee",
+    "tennis",
+    "texas",
+    "thirteen",
+    "three",
+    "timing",
+    "triple",
+    "twelve",
+    "twenty",
+    "two",
+    "uncle",
+    "undress",
+    "uniform",
+    "uranus",
+    "utah",
+    "vegan",
+    "venus",
+    "vermont",
+    "victor",
+    "video",
+    "violet",
+    "virginia",
+    "washington",
+    "west",
+    "whiskey",
+    "white",
+    "william",
+    "winner",
+    "winter",
+    "wisconsin",
+    "wolfram",
+    "wyoming",
+    "xray",
+    "yankee",
+    "yellow",
+    "zebra",
+    "zulu",
+];
+
+/// The human-confirmation rendering of a canonical device UUID (ADR 0030
+/// decision 4, as amended: the humanhash construction over a domain-prefixed
+/// digest): SHA-256 over [`CONFIRMATION_WORDS_DOMAIN_LABEL`]` || uuid_ascii`,
+/// the first 4 digest bytes each indexing [`CONFIRMATION_WORDS`],
+/// hyphen-joined.
+///
+/// **Presentation-only**: never on the wire, never an identifier, never
+/// compared by machines — a confirmation aid so a human can match a seat
+/// across surfaces (a phone diff row against seat CLI output) without
+/// comparing 36 hex characters. The canonical identity is always the UUID.
+///
+/// Returns `None` unless `device_uuid` is canonical
+/// ([`is_canonical_device_uuid`]): words derived from a non-canonical
+/// spelling would silently differ from the canonical form's — exactly the
+/// confusion this rendering exists to prevent.
+pub fn confirmation_words(device_uuid: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if !is_canonical_device_uuid(device_uuid) {
+        return None;
+    }
+    let digest = Sha256::digest(labeled(
+        CONFIRMATION_WORDS_DOMAIN_LABEL,
+        device_uuid.as_bytes(),
+    ));
+    Some(
+        digest[..4]
+            .iter()
+            .map(|b| CONFIRMATION_WORDS[*b as usize])
+            .collect::<Vec<_>>()
+            .join("-"),
+    )
+}
+
+/// Every domain label this crate uses — the signing labels across every
+/// family, every retained superseded version, plus the confirmation-words
+/// hash-domain label — the registry the cross-family distinctness guard
+/// iterates.
 ///
 /// It exists because that guard used to be a hand-maintained array *beside* the
 /// labels, which meant a new signed family could be added without appearing in
@@ -263,8 +635,11 @@ pub fn grant_v1_string_has_allowed_scalars(value: &str) -> bool {
 /// compiler enforces.
 pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     CERT_DOMAIN_LABEL,
+    CERT_DOMAIN_LABEL_V3,
     SNAPSHOT_DOMAIN_LABEL,
+    SNAPSHOT_DOMAIN_LABEL_V3,
     REVOCATION_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL_V3,
     ENVELOPE_DOMAIN_LABEL,
     VOUCHER_DOMAIN_LABEL,
     SUBSCRIBE_BIND_DOMAIN_LABEL,
@@ -273,22 +648,44 @@ pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
     GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
     GRANT_SET_DOMAIN_LABEL,
+    CONFIRMATION_WORDS_DOMAIN_LABEL,
 ];
 
-/// The domain-separation label for [`CertPayload`] signatures (byzantion/5.1,
-/// ADR 0019): the signed message is `CERT_DOMAIN_LABEL || payload_bytes`,
-/// never the bare payload. The trailing NUL is part of the label.
+/// The **v2** domain-separation label for [`CertPayload`] signatures
+/// (byzantion/5.1, ADR 0019) — superseded by [`CERT_DOMAIN_LABEL_V3`] at
+/// gortyn/1.1 and retained unedited per the append-only label rule (it is
+/// the label the retained v2 refusal fixtures were signed under). The
+/// trailing NUL is part of the label.
 pub const CERT_DOMAIN_LABEL: &[u8] = b"proxenos-device-cert-v2\0";
 
-/// The domain-separation label for [`SnapshotPayload`] signatures — see
-/// [`CERT_DOMAIN_LABEL`].
+/// The domain-separation label for [`CertPayload`] signatures at
+/// [`FORMAT_VERSION`] 3 (gortyn/1.1, ADR 0030): the signed message is
+/// `CERT_DOMAIN_LABEL_V3 || payload_bytes`, never the bare payload. The
+/// trailing NUL is part of the label.
+pub const CERT_DOMAIN_LABEL_V3: &[u8] = b"proxenos-device-cert-v3\0";
+
+/// The **v2** domain-separation label for [`SnapshotPayload`] signatures —
+/// superseded by [`SNAPSHOT_DOMAIN_LABEL_V3`], retained unedited (see
+/// [`CERT_DOMAIN_LABEL`]).
 pub const SNAPSHOT_DOMAIN_LABEL: &[u8] = b"proxenos-membership-snapshot-v2\0";
 
-/// The domain-separation label for [`RevocationPayload`] signatures — see
-/// [`CERT_DOMAIN_LABEL`]. `RevocationPayload` has no version field of its own
-/// (it versions WITH the snapshot it travels inside); its separation is by
-/// its own label, not by container.
+/// The domain-separation label for [`SnapshotPayload`] signatures at
+/// [`SNAPSHOT_FORMAT_VERSION`] 3 — see [`CERT_DOMAIN_LABEL_V3`].
+pub const SNAPSHOT_DOMAIN_LABEL_V3: &[u8] = b"proxenos-membership-snapshot-v3\0";
+
+/// The **v2** domain-separation label for [`RevocationPayload`] signatures —
+/// superseded by [`REVOCATION_DOMAIN_LABEL_V3`], retained unedited (see
+/// [`CERT_DOMAIN_LABEL`]).
 pub const REVOCATION_DOMAIN_LABEL: &[u8] = b"proxenos-revocation-list-v2\0";
+
+/// The domain-separation label for [`RevocationPayload`] signatures at
+/// snapshot format v3 — see [`CERT_DOMAIN_LABEL_V3`]. `RevocationPayload`
+/// has no version field of its own (it versions WITH the snapshot it travels
+/// inside); its separation is by its own label, not by container — which is
+/// also why a v2-labeled revocation inside a hand-assembled v3 snapshot
+/// refuses via signature (label mismatch) rather than by name: the
+/// snapshot's own version gate refuses whole v2 snapshots by name first.
+pub const REVOCATION_DOMAIN_LABEL_V3: &[u8] = b"proxenos-revocation-list-v3\0";
 
 /// [`RelayEntry::roles`] bit: the entry is an authorized RELAY — the only bit
 /// v2 mints. Bit 2 (`0b10`) is documented-reserved for a future `coord` role;
@@ -597,10 +994,11 @@ pub enum CertError {
     /// (their empty tag-13 resolves to nothing; fail closed, re-mint).
     #[error("issuer claim does not resolve to a pinned trust anchor")]
     UnknownIssuer,
-    /// `chain_depth` is not 1. v1 defines no intermediates; a deeper chain
-    /// fails closed until a future `format_version` defines their shape
-    /// (freeze item ⑦'s designed old-verifier behavior).
-    #[error("unsupported chain_depth (v1 verifies depth 1 only)")]
+    /// `chain_depth` is not 1. No format version so far defines
+    /// intermediates; a deeper chain fails closed until a future
+    /// `format_version` defines their shape (freeze item ⑦'s designed
+    /// old-verifier behavior).
+    #[error("unsupported chain_depth (depth 1 only; intermediates need a future format_version)")]
     UnsupportedChainDepth,
     /// The snapshot's authority claim does not match (byte-equal) the pinned
     /// authority key.
@@ -620,6 +1018,29 @@ pub enum CertError {
     /// trust: the one validator is still verify/from_snapshot.
     #[error("signing bytes do not carry the expected domain label")]
     SigningBytesLabelMismatch,
+    /// A `device_uuid` (cert tag 2, or a `revoked_device_uuids` entry) is not
+    /// the canonical lowercase-hyphenated UUID string
+    /// ([`is_canonical_device_uuid`]) — the format-v3 grammar of ADR 0030
+    /// decision 1, enforced at mint AND at verify. An honest phone allocates
+    /// and renders canonically, so this is always a composition bug or a
+    /// pre-v3 artifact.
+    #[error("device_uuid is not the canonical uuid form")]
+    NonCanonicalDeviceUuid,
+    /// One `EndpointId` is bound under two distinct `device_uuid`s in the
+    /// same snapshot (ADR 0030 decision 8). Under phone-allocated identity
+    /// this is always a composition bug or an attempted identity split, and
+    /// the mix-and-match membership it would create is exactly what the
+    /// signed snapshot exists to prevent — the whole snapshot refuses and
+    /// the consumer keeps its installed set.
+    #[error("one EndpointId is bound to two distinct device_uuids")]
+    DuplicateEndpointBinding,
+    /// One capability key is bound under two distinct `device_uuid`s in the
+    /// same snapshot (ADR 0030 decision 8) — either member could then sign
+    /// capability envelopes that verify as the other's. Same refusal shape
+    /// as [`CertError::DuplicateEndpointBinding`]; empty capability slots
+    /// (no key) never collide.
+    #[error("one capability key is bound to two distinct device_uuids")]
+    DuplicateCapabilityBinding,
 }
 
 /// A mesh root signer: a P-256 signing key that mints DeviceCerts and signs
@@ -658,7 +1079,8 @@ impl MeshRoot {
     /// [`KEY_PROVENANCE_DEV_SOFTWARE`]: a software root cannot honestly claim
     /// SE custody), and `issuer_key_sec1` (its own public key — explicit
     /// self-rooting, never an empty sentinel), and refuses the forbidden
-    /// key-slot unification at the source, not just at verify.
+    /// key-slot unification and a non-canonical `device_uuid` (format v3,
+    /// ADR 0030) at the source, not just at verify.
     pub fn mint(&self, mut payload: CertPayload) -> Result<DeviceCert, CertError> {
         payload.format_version = FORMAT_VERSION;
         payload.transport_key_kind = TRANSPORT_KEY_ED25519_IROH;
@@ -668,8 +1090,11 @@ impl MeshRoot {
         {
             return Err(CertError::UnifiedKeySlots);
         }
+        if !is_canonical_device_uuid(&payload.device_uuid) {
+            return Err(CertError::NonCanonicalDeviceUuid);
+        }
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &bytes));
         Ok(DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -681,7 +1106,10 @@ impl MeshRoot {
     /// [`SNAPSHOT_FORMAT_VERSION`], the authority claim (its own public key),
     /// and — when any device is revoked — an inner [`RevocationList`] whose
     /// doc-deprecated `seq` equals `epoch`. Epoch discipline is the caller's:
-    /// publish monotonically from 1.
+    /// publish monotonically from 1. Refuses
+    /// ([`CertError::NonCanonicalDeviceUuid`]) a revocation entry that is not
+    /// the canonical UUID form — the mint half of the format-v3 grammar
+    /// (fallible since gortyn/1.1 for exactly this reason).
     ///
     /// The relay ceiling is EMPTY (the LAN-only posture) — the shape every
     /// pre-phase-5 caller meant; a relay-bearing snapshot is
@@ -691,7 +1119,7 @@ impl MeshRoot {
         epoch: u64,
         certs: &[DeviceCert],
         revoked_device_uuids: &[&str],
-    ) -> SignedSnapshot {
+    ) -> Result<SignedSnapshot, CertError> {
         self.sign_snapshot_inner(epoch, certs, revoked_device_uuids, Vec::new())
     }
 
@@ -707,7 +1135,7 @@ impl MeshRoot {
         relays: &[RelayEntry],
     ) -> Result<SignedSnapshot, CertError> {
         let stamped = validate_and_stamp_relays(relays)?;
-        Ok(self.sign_snapshot_inner(epoch, certs, revoked_device_uuids, stamped))
+        self.sign_snapshot_inner(epoch, certs, revoked_device_uuids, stamped)
     }
 
     fn sign_snapshot_inner(
@@ -716,11 +1144,11 @@ impl MeshRoot {
         certs: &[DeviceCert],
         revoked_device_uuids: &[&str],
         relays: Vec<RelayEntry>,
-    ) -> SignedSnapshot {
+    ) -> Result<SignedSnapshot, CertError> {
         let revocation = if revoked_device_uuids.is_empty() {
             None
         } else {
-            Some(self.sign_revocation(epoch, revoked_device_uuids))
+            Some(self.sign_revocation(epoch, revoked_device_uuids)?)
         };
         let payload = SnapshotPayload {
             format_version: SNAPSHOT_FORMAT_VERSION,
@@ -731,37 +1159,52 @@ impl MeshRoot {
             relays,
         };
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
-        SignedSnapshot {
+        let sig: Signature = self
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &bytes));
+        Ok(SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
-        }
+        })
     }
 
     /// Sign a revocation list. Private: snapshot signing is the one public
     /// path, so nothing can stamp a `seq` that disagrees with its snapshot's
-    /// epoch.
-    fn sign_revocation(&self, seq: u64, revoked_device_uuids: &[&str]) -> RevocationList {
+    /// epoch. Refuses a non-canonical entry (format v3, ADR 0030) — the mint
+    /// half; [`verify_revocation`] re-checks independently.
+    fn sign_revocation(
+        &self,
+        seq: u64,
+        revoked_device_uuids: &[&str],
+    ) -> Result<RevocationList, CertError> {
+        if !revoked_device_uuids
+            .iter()
+            .all(|uuid| is_canonical_device_uuid(uuid))
+        {
+            return Err(CertError::NonCanonicalDeviceUuid);
+        }
         let payload = RevocationPayload {
             seq,
             revoked_device_uuids: revoked_device_uuids.iter().map(|s| s.to_string()).collect(),
         };
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(REVOCATION_DOMAIN_LABEL, &bytes));
-        RevocationList {
+        let sig: Signature = self
+            .signing
+            .sign(&labeled(REVOCATION_DOMAIN_LABEL_V3, &bytes));
+        Ok(RevocationList {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
-        }
+        })
     }
 
     /// Sign an arbitrary cert payload WITHOUT the mint-time
     /// stamping/validation — test-only, for exercising verify-side rejection
     /// of payloads a well-behaved root would never emit. Signs under the
-    /// correct v2 label so exactly the perturbed semantics are under test.
+    /// correct v3 label so exactly the perturbed semantics are under test.
     #[cfg(test)]
     fn sign_raw_for_tests(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &bytes));
         DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -771,12 +1214,14 @@ impl MeshRoot {
     /// Sign an arbitrary snapshot payload WITHOUT the stamping — test-only,
     /// for exercising verify-side rejection (authority mismatch, alien
     /// versions, tampered inner artifacts under a valid outer signature).
-    /// Signs under the correct v2 label, like
+    /// Signs under the correct v3 label, like
     /// [`sign_raw_for_tests`](Self::sign_raw_for_tests).
     #[cfg(test)]
     fn sign_snapshot_raw_for_tests(&self, payload: &SnapshotPayload) -> SignedSnapshot {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = self
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &bytes));
         SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -828,7 +1273,8 @@ impl ExternalKeyCustody {
 /// custody class per ADR 0016; this crate cannot and does not check the
 /// claim), and `issuer_key_sec1` (`issuer_pub_sec1`, the external signer's
 /// own public key — explicit self-rooting), exactly as `mint` does; refuses
-/// the forbidden key-slot unification at the source; and fails fast
+/// the forbidden key-slot unification and a non-canonical `device_uuid`
+/// (format v3, ADR 0030) at the source; and fails fast
 /// ([`CertError::BadRootKey`]) on an issuer key that does not parse as SEC1
 /// P-256 — a builder must not emit bytes that can never verify.
 ///
@@ -849,7 +1295,10 @@ pub fn external_cert_signing_bytes(
     if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id {
         return Err(CertError::UnifiedKeySlots);
     }
-    Ok(labeled(CERT_DOMAIN_LABEL, &payload.encode_to_vec()))
+    if !is_canonical_device_uuid(&payload.device_uuid) {
+        return Err(CertError::NonCanonicalDeviceUuid);
+    }
+    Ok(labeled(CERT_DOMAIN_LABEL_V3, &payload.encode_to_vec()))
 }
 
 /// Assemble a [`DeviceCert`] from externally-produced parts: the exact bytes
@@ -863,7 +1312,7 @@ pub fn assemble_cert_from_signing_bytes(
     sig64: Vec<u8>,
 ) -> Result<DeviceCert, CertError> {
     Ok(DeviceCert {
-        payload: strip_label(&signing_bytes, CERT_DOMAIN_LABEL)?,
+        payload: strip_label(&signing_bytes, CERT_DOMAIN_LABEL_V3)?,
         root_sig: sig64,
     })
 }
@@ -901,7 +1350,7 @@ pub fn external_snapshot_signing_bytes(
         revocation,
         relays,
     };
-    Ok(labeled(SNAPSHOT_DOMAIN_LABEL, &payload.encode_to_vec()))
+    Ok(labeled(SNAPSHOT_DOMAIN_LABEL_V3, &payload.encode_to_vec()))
 }
 
 /// Assemble a [`SignedSnapshot`] from externally-produced parts: the exact
@@ -914,7 +1363,7 @@ pub fn assemble_snapshot_from_signing_bytes(
     sig64: Vec<u8>,
 ) -> Result<SignedSnapshot, CertError> {
     Ok(SignedSnapshot {
-        payload: strip_label(&signing_bytes, SNAPSHOT_DOMAIN_LABEL)?,
+        payload: strip_label(&signing_bytes, SNAPSHOT_DOMAIN_LABEL_V3)?,
         root_sig: sig64,
     })
 }
@@ -1067,9 +1516,9 @@ pub fn verify_cert(
 ) -> Result<CertPayload, CertError> {
     let payload =
         CertPayload::decode(cert.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
-    // The version gate runs BEFORE the signature check (byzantion/5.1): a v1
-    // artifact must refuse loudly BY NAME — under labeled signing it would
-    // otherwise surface as BadSignature (the label is what its preimage
+    // The version gate runs BEFORE the signature check (byzantion/5.1): a
+    // v1/v2 artifact must refuse loudly BY NAME — under labeled signing it
+    // would otherwise surface as BadSignature (the label is what its preimage
     // lacks). Error-code selection on an unverified payload; fail closed
     // either way.
     if payload.format_version != FORMAT_VERSION {
@@ -1085,7 +1534,7 @@ pub fn verify_cert(
     }
     verify_sig(
         &anchor,
-        &labeled(CERT_DOMAIN_LABEL, &cert.payload),
+        &labeled(CERT_DOMAIN_LABEL_V3, &cert.payload),
         &cert.root_sig,
     )?;
     if payload.transport_key_kind != TRANSPORT_KEY_ED25519_IROH {
@@ -1093,6 +1542,11 @@ pub fn verify_cert(
     }
     if payload.chain_depth != 1 {
         return Err(CertError::UnsupportedChainDepth);
+    }
+    // The v3 grammar (ADR 0030): verify re-checks what mint refuses, so a
+    // raw root-signed payload that never passed a mint guard still fails.
+    if !is_canonical_device_uuid(&payload.device_uuid) {
+        return Err(CertError::NonCanonicalDeviceUuid);
     }
     match payload.key_provenance {
         KEY_PROVENANCE_SE | KEY_PROVENANCE_STRONGBOX => {}
@@ -1119,7 +1573,9 @@ pub fn verify_cert(
 /// (The revocation shape predates the issuer claim and stays append-only; it
 /// travels inside the snapshot, whose authority claim covers the container.
 /// It has no version field — it versions WITH the snapshot; its signature is
-/// domain-separated by [`REVOCATION_DOMAIN_LABEL`], its own label.)
+/// domain-separated by [`REVOCATION_DOMAIN_LABEL_V3`], its own label.)
+/// Every entry must be the canonical UUID form (format v3, ADR 0030) — the
+/// verify half of the grammar [`MeshRoot::sign_snapshot`] enforces at mint.
 pub fn verify_revocation(
     list: &RevocationList,
     root_public_sec1: &[u8],
@@ -1127,10 +1583,19 @@ pub fn verify_revocation(
     let anchor = parse_root(root_public_sec1)?;
     verify_sig(
         &anchor,
-        &labeled(REVOCATION_DOMAIN_LABEL, &list.payload),
+        &labeled(REVOCATION_DOMAIN_LABEL_V3, &list.payload),
         &list.root_sig,
     )?;
-    RevocationPayload::decode(list.payload.as_slice()).map_err(|_| CertError::BadPayload)
+    let payload =
+        RevocationPayload::decode(list.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    if !payload
+        .revoked_device_uuids
+        .iter()
+        .all(|uuid| is_canonical_device_uuid(uuid))
+    {
+        return Err(CertError::NonCanonicalDeviceUuid);
+    }
+    Ok(payload)
 }
 
 fn to_id32(v: &[u8]) -> Option<[u8; 32]> {
@@ -1181,18 +1646,23 @@ impl AuthorizedSet {
     /// (installing empty on tamper would hand a tamperer a mesh-wide DoS
     /// lever) — on: an undecodable payload, an unknown snapshot
     /// `format_version`, an authority claim that doesn't match the pinned key
-    /// byte-equal, a bad outer signature, or an inner revocation list that
+    /// byte-equal, a bad outer signature, an inner revocation list that
     /// fails verification (silently dropping revocation would resurrect
     /// revoked devices — the mix-and-match hole the signed snapshot exists to
-    /// close; an honest authority can never produce that state).
+    /// close; an honest authority can never produce that state), or — v3,
+    /// ADR 0030 decision 8 — one `EndpointId` or one capability key admitted
+    /// under two distinct `device_uuid`s (under phone-allocated identity that
+    /// is always a composition bug or an attempted identity split; it also
+    /// made [`Self::device_uuid_of`] non-deterministic).
     ///
     /// Individually-invalid certs inside a validly-signed snapshot still drop
-    /// silently (their `EndpointId` never enters the set). Certs repeating a
-    /// `device_uuid` already admitted drop **keep-first with a WARN**, the same
-    /// rule [`RelayEntry`] names get: the `device_uuid` is both the member name
-    /// and the seat scope a factor-signed grant names, so admitting a second
-    /// cert under an existing name would silently retarget every grant scoped
-    /// to it.
+    /// silently (their `EndpointId` never enters the set) — including a cert
+    /// whose `device_uuid` fails the v3 grammar, which mint refuses to
+    /// produce. Certs repeating a `device_uuid` already admitted drop
+    /// **keep-first with a WARN**, the same rule [`RelayEntry`] names get:
+    /// the `device_uuid` is both the member name and the seat scope a
+    /// factor-signed grant names, so admitting a second cert under an
+    /// existing name would silently retarget every grant scoped to it.
     ///
     /// Rollback resistance is the **caller's** cross-snapshot check on
     /// [`epoch`](Self::epoch): install iff `candidate.epoch() >
@@ -1217,7 +1687,7 @@ impl AuthorizedSet {
         }
         verify_sig(
             &anchor,
-            &labeled(SNAPSHOT_DOMAIN_LABEL, &snapshot.payload),
+            &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
             &snapshot.root_sig,
         )?;
         let mut revoked_devices: HashSet<String> = HashSet::new();
@@ -1226,7 +1696,7 @@ impl AuthorizedSet {
             revoked_devices.extend(rev.revoked_device_uuids);
         }
         let mut ids = HashSet::new();
-        let mut members = HashMap::new();
+        let mut members: HashMap<String, MemberRecord> = HashMap::new();
         for cert in &payload.certs {
             if let Ok(cert_payload) = verify_cert(cert, root_public_sec1, now_unix, policy) {
                 if revoked_devices.contains(&cert_payload.device_uuid) {
@@ -1249,6 +1719,41 @@ impl AuthorizedSet {
                             "cert dropped: duplicate device_uuid (keep-first)"
                         );
                         continue;
+                    }
+                    // Duplicate CURRENT bindings refuse, not tolerate (v3,
+                    // ADR 0030 decision 8): checked over ADMITTED members —
+                    // after verify_cert and the revocation skip — because the
+                    // mix-and-match hazard is among live members. The
+                    // grant-set precedent argues drops over refusals at
+                    // verify, but that argument is about courier-assembled
+                    // artifacts; a snapshot is root-signed by the phone, so a
+                    // collision is the signer's bug and failing to the
+                    // previous epoch is the safe state. An EMPTY capability
+                    // slot means "no key" and never collides.
+                    if let Some(holder) = members
+                        .iter()
+                        .find(|(_, m)| m.endpoint_id == id)
+                        .map(|(uuid, _)| uuid)
+                    {
+                        tracing::error!(
+                            device_uuid = %cert_payload.device_uuid,
+                            bound_to = %holder,
+                            "snapshot refused: one EndpointId under two device_uuids"
+                        );
+                        return Err(CertError::DuplicateEndpointBinding);
+                    }
+                    if !cert_payload.capability_pubkey.is_empty()
+                        && let Some(holder) = members
+                            .iter()
+                            .find(|(_, m)| m.capability_pubkey == cert_payload.capability_pubkey)
+                            .map(|(uuid, _)| uuid)
+                    {
+                        tracing::error!(
+                            device_uuid = %cert_payload.device_uuid,
+                            bound_to = %holder,
+                            "snapshot refused: one capability key under two device_uuids"
+                        );
+                        return Err(CertError::DuplicateCapabilityBinding);
                     }
                     ids.insert(id);
                     members.insert(
@@ -1398,6 +1903,7 @@ mod tests {
             .map(|(id, dev)| mint_for(root, *id, dev))
             .collect();
         root.sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot")
     }
 
     #[test]
@@ -1412,7 +1918,15 @@ mod tests {
         let root = MeshRoot::generate();
         let (first, second) = ([7u8; 32], [8u8; 32]);
         let set = AuthorizedSet::from_snapshot(
-            &snapshot_for(&root, 1, &[(first, "dev-dup"), (second, "dev-dup")], &[]),
+            &snapshot_for(
+                &root,
+                1,
+                &[
+                    (first, "00000000-0000-4000-8000-0000000000dd"),
+                    (second, "00000000-0000-4000-8000-0000000000dd"),
+                ],
+                &[],
+            ),
             &root.root_public_sec1(),
             NOW,
             POLICY,
@@ -1420,7 +1934,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(set.len(), 1, "one name, one member");
-        assert_eq!(set.endpoint_of("dev-dup"), Some(first), "first wins");
+        assert_eq!(
+            set.endpoint_of("00000000-0000-4000-8000-0000000000dd"),
+            Some(first),
+            "first wins"
+        );
         assert!(set.contains(&first));
         assert!(
             !set.contains(&second),
@@ -1433,7 +1951,10 @@ mod tests {
     fn member_ids_enumerates_the_verified_set_and_supports_the_removal_diff() {
         let root = MeshRoot::generate();
         let (a, b) = ([1u8; 32], [2u8; 32]);
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let old = AuthorizedSet::from_snapshot(
             &snapshot_for(&root, 1, &members, &[]),
             &root.root_public_sec1(),
@@ -1442,7 +1963,12 @@ mod tests {
         )
         .unwrap();
         let new = AuthorizedSet::from_snapshot(
-            &snapshot_for(&root, 2, &members, &["dev-b"]),
+            &snapshot_for(
+                &root,
+                2,
+                &members,
+                &["00000000-0000-4000-8000-0000000000db"],
+            ),
             &root.root_public_sec1(),
             NOW,
             POLICY,
@@ -1468,7 +1994,7 @@ mod tests {
     fn minted_cert_verifies_and_roundtrips() {
         let root = MeshRoot::generate();
         let id = [7u8; 32];
-        let mut p = payload_for(id, "dev-uuid");
+        let mut p = payload_for(id, "00000000-0000-4000-8000-000000000001");
         p.allowed_routes = vec!["10.0.0.0/8".into()];
         p.capability_pubkey = [9u8; 32].to_vec();
         // A caller-supplied provenance/issuer must be overwritten by mint —
@@ -1478,7 +2004,7 @@ mod tests {
         let cert = root.mint(p).unwrap();
         let payload = verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY).unwrap();
         assert_eq!(payload.endpoint_id, id.to_vec());
-        assert_eq!(payload.device_uuid, "dev-uuid");
+        assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-000000000001");
         assert_eq!(payload.user_id, "user");
         assert_eq!(payload.role, "member");
         assert_eq!(payload.chain_depth, 1);
@@ -1495,7 +2021,7 @@ mod tests {
     #[test]
     fn tampered_payload_fails() {
         let root = MeshRoot::generate();
-        let cert = mint_for(&root, [1u8; 32], "d1");
+        let cert = mint_for(&root, [1u8; 32], "00000000-0000-4000-8000-000000000011");
 
         // Flip a byte inside the endpoint_id VALUE (tag 1 encodes as
         // [0x0a, 0x20, <32 id bytes>], so index 5 is id byte 3): the payload
@@ -1518,7 +2044,7 @@ mod tests {
     #[test]
     fn validity_window_is_enforced_both_ends() {
         let root = MeshRoot::generate();
-        let mut expired = payload_for([2u8; 32], "d2");
+        let mut expired = payload_for([2u8; 32], "00000000-0000-4000-8000-000000000012");
         expired.not_after_unix = NOW - 1;
         let cert = root.mint(expired).unwrap();
         assert_eq!(
@@ -1526,7 +2052,7 @@ mod tests {
             Err(CertError::Expired)
         );
 
-        let mut premature = payload_for([3u8; 32], "d3");
+        let mut premature = payload_for([3u8; 32], "00000000-0000-4000-8000-000000000013");
         premature.not_before_unix = NOW + 1;
         let cert = root.mint(premature).unwrap();
         assert_eq!(
@@ -1542,7 +2068,7 @@ mod tests {
         // before any signature check.
         let root = MeshRoot::generate();
         let foreign = MeshRoot::generate();
-        let cert = mint_for(&foreign, [3u8; 32], "d3");
+        let cert = mint_for(&foreign, [3u8; 32], "00000000-0000-4000-8000-000000000013");
         assert_eq!(
             verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
             Err(CertError::UnknownIssuer)
@@ -1558,7 +2084,8 @@ mod tests {
         // embedded claim bytes.
         let root = MeshRoot::generate();
         let attacker = MeshRoot::generate();
-        let mut forged = valid_raw_payload(&attacker, [4u8; 32], "d4");
+        let mut forged =
+            valid_raw_payload(&attacker, [4u8; 32], "00000000-0000-4000-8000-000000000014");
         forged.issuer_key_sec1 = root.root_public_sec1();
         let cert = attacker.sign_raw_for_tests(&forged);
         assert_eq!(
@@ -1575,7 +2102,7 @@ mod tests {
         // step executes and gates.
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
-        let mut wrong = valid_raw_payload(&root, [5u8; 32], "d5");
+        let mut wrong = valid_raw_payload(&root, [5u8; 32], "00000000-0000-4000-8000-000000000015");
         wrong.issuer_key_sec1 = other.root_public_sec1();
         let cert = root.sign_raw_for_tests(&wrong);
         assert_eq!(
@@ -1587,7 +2114,7 @@ mod tests {
     #[test]
     fn malformed_root_key_and_signature_are_distinguished() {
         let root = MeshRoot::generate();
-        let cert = mint_for(&root, [4u8; 32], "d4");
+        let cert = mint_for(&root, [4u8; 32], "00000000-0000-4000-8000-000000000014");
         assert_eq!(
             verify_cert(&cert, b"not-a-sec1-key", NOW, POLICY),
             Err(CertError::BadRootKey)
@@ -1605,7 +2132,8 @@ mod tests {
         // A well-behaved root never emits these; a validator must still refuse
         // them rather than silent-ignore (ADR 0011 decision 4).
         let root = MeshRoot::generate();
-        let mut future_version = valid_raw_payload(&root, [5u8; 32], "d5");
+        let mut future_version =
+            valid_raw_payload(&root, [5u8; 32], "00000000-0000-4000-8000-000000000015");
         future_version.format_version = FORMAT_VERSION + 1;
         let cert = root.sign_raw_for_tests(&future_version);
         assert_eq!(
@@ -1613,7 +2141,8 @@ mod tests {
             Err(CertError::UnsupportedFormatVersion)
         );
 
-        let mut alien_kind = valid_raw_payload(&root, [6u8; 32], "d6");
+        let mut alien_kind =
+            valid_raw_payload(&root, [6u8; 32], "00000000-0000-4000-8000-000000000016");
         alien_kind.transport_key_kind = TRANSPORT_KEY_ED25519_IROH + 1;
         let cert = root.sign_raw_for_tests(&alien_kind);
         assert_eq!(
@@ -1628,7 +2157,8 @@ mod tests {
         // the designed old-verifier behavior for future chain shapes.
         let root = MeshRoot::generate();
         for depth in [0u32, 2, 7] {
-            let mut deep = valid_raw_payload(&root, [7u8; 32], "d7");
+            let mut deep =
+                valid_raw_payload(&root, [7u8; 32], "00000000-0000-4000-8000-000000000017");
             deep.chain_depth = depth;
             let cert = root.sign_raw_for_tests(&deep);
             assert_eq!(
@@ -1644,7 +2174,7 @@ mod tests {
         // The provenance × policy matrix lives in tests/format_freeze_table.rs;
         // this is the load-bearing arm for everything the software root mints.
         let root = MeshRoot::generate();
-        let cert = mint_for(&root, [8u8; 32], "d8");
+        let cert = mint_for(&root, [8u8; 32], "00000000-0000-4000-8000-000000000018");
         assert!(
             verify_cert(
                 &cert,
@@ -1671,7 +2201,8 @@ mod tests {
         // The empty issuer claim fails resolution — fail closed; re-mint,
         // never convert.
         let root = MeshRoot::generate();
-        let mut legacy = valid_raw_payload(&root, [9u8; 32], "d9");
+        let mut legacy =
+            valid_raw_payload(&root, [9u8; 32], "00000000-0000-4000-8000-000000000019");
         legacy.key_provenance = 0;
         legacy.issuer_key_sec1 = vec![];
         let cert = root.sign_raw_for_tests(&legacy);
@@ -1683,7 +2214,8 @@ mod tests {
         // With only the issuer present (tag 13 but no tag 12), the zero
         // provenance is outside the closed enum — rejected under BOTH
         // policies.
-        let mut no_provenance = valid_raw_payload(&root, [9u8; 32], "d9");
+        let mut no_provenance =
+            valid_raw_payload(&root, [9u8; 32], "00000000-0000-4000-8000-000000000019");
         no_provenance.key_provenance = 0;
         let cert = root.sign_raw_for_tests(&no_provenance);
         for policy in [VerifierPolicy::Production, VerifierPolicy::AllowDevSoftware] {
@@ -1699,12 +2231,12 @@ mod tests {
         // ADR 0015 decision 4: capability_pubkey == endpoint_id is forbidden.
         let root = MeshRoot::generate();
         let id = [5u8; 32];
-        let mut unified = payload_for(id, "d5");
+        let mut unified = payload_for(id, "00000000-0000-4000-8000-000000000015");
         unified.capability_pubkey = id.to_vec();
         // Mint refuses at the source…
         assert_eq!(root.mint(unified), Err(CertError::UnifiedKeySlots));
         // …and a validator refuses even a root-signed unified cert.
-        let mut unified_raw = valid_raw_payload(&root, id, "d5");
+        let mut unified_raw = valid_raw_payload(&root, id, "00000000-0000-4000-8000-000000000015");
         unified_raw.capability_pubkey = id.to_vec();
         let cert = root.sign_raw_for_tests(&unified_raw);
         assert_eq!(
@@ -1712,7 +2244,7 @@ mod tests {
             Err(CertError::UnifiedKeySlots)
         );
         // A distinct (or absent) capability key passes.
-        let mut distinct = payload_for(id, "d5");
+        let mut distinct = payload_for(id, "00000000-0000-4000-8000-000000000015");
         distinct.capability_pubkey = [6u8; 32].to_vec();
         let cert = root.mint(distinct).unwrap();
         assert!(verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY).is_ok());
@@ -1723,7 +2255,10 @@ mod tests {
         let root = MeshRoot::generate();
         let a = [10u8; 32];
         let b = [11u8; 32];
-        let members = [(a, "device-a"), (b, "device-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000aa"),
+            (b, "00000000-0000-4000-8000-0000000000ab"),
+        ];
         let pk = root.root_public_sec1();
 
         // Epoch 1: everyone provisioned, no revocation.
@@ -1735,7 +2270,12 @@ mod tests {
 
         // Epoch 2: device-b revoked — its endpoint leaves the set atomically
         // with the epoch advance.
-        let snap2 = snapshot_for(&root, 2, &members, &["device-b"]);
+        let snap2 = snapshot_for(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000ab"],
+        );
         let set2 = AuthorizedSet::from_snapshot(&snap2, &pk, NOW, POLICY).unwrap();
         assert!(set2.contains(&a) && !set2.contains(&b));
         assert_eq!(set2.epoch(), 2);
@@ -1759,8 +2299,18 @@ mod tests {
         let new_key = [13u8; 32];
         let pk = root.root_public_sec1();
 
-        let snap1 = snapshot_for(&root, 1, &[(old_key, "device-x")], &[]);
-        let snap2 = snapshot_for(&root, 2, &[(new_key, "device-x")], &[]);
+        let snap1 = snapshot_for(
+            &root,
+            1,
+            &[(old_key, "00000000-0000-4000-8000-0000000000ac")],
+            &[],
+        );
+        let snap2 = snapshot_for(
+            &root,
+            2,
+            &[(new_key, "00000000-0000-4000-8000-0000000000ac")],
+            &[],
+        );
 
         let mut installed = AuthorizedSet::from_snapshot(&snap1, &pk, NOW, POLICY).unwrap();
         let candidate = AuthorizedSet::from_snapshot(&snap2, &pk, NOW, POLICY).unwrap();
@@ -1786,8 +2336,16 @@ mod tests {
         let root = MeshRoot::generate();
         let old_key = [12u8; 32];
         let new_key = [13u8; 32];
-        let members = [(old_key, "device-x"), (new_key, "device-x")];
-        let snap = snapshot_for(&root, 1, &members, &["device-x"]);
+        let members = [
+            (old_key, "00000000-0000-4000-8000-0000000000ac"),
+            (new_key, "00000000-0000-4000-8000-0000000000ac"),
+        ];
+        let snap = snapshot_for(
+            &root,
+            1,
+            &members,
+            &["00000000-0000-4000-8000-0000000000ac"],
+        );
         let set =
             AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
         assert!(set.is_empty());
@@ -1799,14 +2357,14 @@ mod tests {
         let foreign = MeshRoot::generate();
         let good = [20u8; 32];
         let bad = [21u8; 32];
-        let mut tampered = mint_for(&root, [22u8; 32], "d-t");
+        let mut tampered = mint_for(&root, [22u8; 32], "00000000-0000-4000-8000-0000000000a1");
         tampered.payload[0] ^= 0xff;
         let certs = vec![
-            mint_for(&root, good, "d-good"),
-            mint_for(&foreign, bad, "d-bad"), // chains to the wrong root
+            mint_for(&root, good, "00000000-0000-4000-8000-0000000000a2"),
+            mint_for(&foreign, bad, "00000000-0000-4000-8000-0000000000a3"), // chains to the wrong root
             tampered,
         ];
-        let snap = root.sign_snapshot(1, &certs, &[]);
+        let snap = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set =
             AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
         assert_eq!(set.len(), 1);
@@ -1819,7 +2377,12 @@ mod tests {
         // A tampered snapshot must never verify into a (silently empty or
         // altered) set — the consumer keeps its installed one.
         let root = MeshRoot::generate();
-        let snap = snapshot_for(&root, 3, &[([30u8; 32], "device-a")], &[]);
+        let snap = snapshot_for(
+            &root,
+            3,
+            &[([30u8; 32], "00000000-0000-4000-8000-0000000000aa")],
+            &[],
+        );
         let pk = root.root_public_sec1();
 
         let mut payload_tamper = snap.clone();
@@ -1836,10 +2399,12 @@ mod tests {
     fn foreign_or_mismatched_snapshot_authority_is_a_hard_err() {
         let root = MeshRoot::generate();
         let foreign = MeshRoot::generate();
-        let cert = mint_for(&root, [31u8; 32], "device-a");
+        let cert = mint_for(&root, [31u8; 32], "00000000-0000-4000-8000-0000000000aa");
 
         // A snapshot signed by (and claiming) a foreign authority.
-        let foreign_snap = foreign.sign_snapshot(1, std::slice::from_ref(&cert), &[]);
+        let foreign_snap = foreign
+            .sign_snapshot(1, std::slice::from_ref(&cert), &[])
+            .expect("sign snapshot");
         assert_eq!(
             AuthorizedSet::from_snapshot(&foreign_snap, &root.root_public_sec1(), NOW, POLICY)
                 .err(),
@@ -1871,7 +2436,11 @@ mod tests {
             format_version: SNAPSHOT_FORMAT_VERSION + 1,
             epoch: 1,
             authority_key_sec1: root.root_public_sec1(),
-            certs: vec![mint_for(&root, [32u8; 32], "device-a")],
+            certs: vec![mint_for(
+                &root,
+                [32u8; 32],
+                "00000000-0000-4000-8000-0000000000aa",
+            )],
             revocation: None,
             relays: vec![],
         };
@@ -1891,9 +2460,11 @@ mod tests {
         // always indicates malfunction or cross-key mixing: fail closed.
         let root = MeshRoot::generate();
         let foreign = MeshRoot::generate();
-        let cert = mint_for(&root, [33u8; 32], "device-a");
+        let cert = mint_for(&root, [33u8; 32], "00000000-0000-4000-8000-0000000000aa");
         // Build a foreign-signed revocation list naming device-a…
-        let foreign_snap = foreign.sign_snapshot(1, &[], &["device-a"]);
+        let foreign_snap = foreign
+            .sign_snapshot(1, &[], &["00000000-0000-4000-8000-0000000000aa"])
+            .expect("sign snapshot");
         let foreign_payload = SnapshotPayload::decode(foreign_snap.payload.as_slice()).unwrap();
         // …and embed it in an otherwise-valid snapshot signed by OUR root.
         let mixed = SnapshotPayload {
@@ -1932,7 +2503,7 @@ mod tests {
         // Caller-supplied stamped fields must be overwritten — in particular
         // the external path cannot be talked INTO dev_software (the mirror of
         // mint's cannot-be-talked-into-SE test).
-        let mut p = payload_for([7u8; 32], "dev-uuid");
+        let mut p = payload_for([7u8; 32], "00000000-0000-4000-8000-000000000001");
         p.format_version = 99;
         p.transport_key_kind = 7;
         p.key_provenance = KEY_PROVENANCE_DEV_SOFTWARE;
@@ -1940,7 +2511,7 @@ mod tests {
         let bytes =
             external_cert_signing_bytes(p, ExternalKeyCustody::SecureEnclave, &issuer).unwrap();
         // The signing bytes are the LABELED message; the payload follows.
-        let payload = bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
+        let payload = bytes.strip_prefix(CERT_DOMAIN_LABEL_V3).unwrap();
         let decoded = CertPayload::decode(payload).unwrap();
         assert_eq!(decoded.format_version, FORMAT_VERSION);
         assert_eq!(decoded.transport_key_kind, TRANSPORT_KEY_ED25519_IROH);
@@ -1962,10 +2533,14 @@ mod tests {
                 ExternalKeyCustody::SecureEnclave => KEY_PROVENANCE_SE,
                 ExternalKeyCustody::StrongBox => KEY_PROVENANCE_STRONGBOX,
             };
-            let bytes = external_cert_signing_bytes(payload_for([9u8; 32], "d9"), custody, &issuer)
-                .unwrap();
+            let bytes = external_cert_signing_bytes(
+                payload_for([9u8; 32], "00000000-0000-4000-8000-000000000019"),
+                custody,
+                &issuer,
+            )
+            .unwrap();
             let decoded =
-                CertPayload::decode(bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap()).unwrap();
+                CertPayload::decode(bytes.strip_prefix(CERT_DOMAIN_LABEL_V3).unwrap()).unwrap();
             assert_eq!(decoded.key_provenance, expected);
         }
     }
@@ -1975,7 +2550,7 @@ mod tests {
         let root = MeshRoot::generate();
         let id = [5u8; 32];
         // mint's unified-slot guard, verbatim, at the external source.
-        let mut unified = payload_for(id, "d5");
+        let mut unified = payload_for(id, "00000000-0000-4000-8000-000000000015");
         unified.capability_pubkey = id.to_vec();
         assert_eq!(
             external_cert_signing_bytes(
@@ -1988,7 +2563,7 @@ mod tests {
         // Fail fast on an issuer/authority key that can never verify.
         assert_eq!(
             external_cert_signing_bytes(
-                payload_for(id, "d5"),
+                payload_for(id, "00000000-0000-4000-8000-000000000015"),
                 ExternalKeyCustody::SecureEnclave,
                 b"not-a-sec1-key"
             ),
@@ -2005,7 +2580,7 @@ mod tests {
         let signer = fixed_signing_key();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let bytes = external_cert_signing_bytes(
-            payload_for([8u8; 32], "d8"),
+            payload_for([8u8; 32], "00000000-0000-4000-8000-000000000018"),
             ExternalKeyCustody::SecureEnclave,
             &issuer,
         )
@@ -2026,18 +2601,18 @@ mod tests {
             signing: signing.clone(),
         };
         let certs = vec![
-            mint_for(&root, [1u8; 32], "device-a"),
-            mint_for(&root, [2u8; 32], "device-b"),
+            mint_for(&root, [1u8; 32], "00000000-0000-4000-8000-0000000000aa"),
+            mint_for(&root, [2u8; 32], "00000000-0000-4000-8000-0000000000ab"),
         ];
 
         // No-revocation arm (the byzantion/1.5 provision shape).
-        let via_root = root.sign_snapshot(1, &certs, &[]);
+        let via_root = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let signing_bytes =
             external_snapshot_signing_bytes(1, &certs, None, &[], &root.root_public_sec1())
                 .unwrap();
         assert_eq!(
             signing_bytes,
-            labeled(SNAPSHOT_DOMAIN_LABEL, &via_root.payload),
+            labeled(SNAPSHOT_DOMAIN_LABEL_V3, &via_root.payload),
             "the external signing bytes must be exactly the labeled internal payload"
         );
         let sig: Signature = signing.sign(&signing_bytes);
@@ -2049,7 +2624,9 @@ mod tests {
         // Revocation arm: the external builder embeds a PRE-SIGNED inner
         // list (extracted from sign_snapshot's output — there is no external
         // revocation builder, by decision).
-        let via_root2 = root.sign_snapshot(2, &certs, &["device-b"]);
+        let via_root2 = root
+            .sign_snapshot(2, &certs, &["00000000-0000-4000-8000-0000000000ab"])
+            .expect("sign snapshot");
         let decoded = SnapshotPayload::decode(via_root2.payload.as_slice()).unwrap();
         let sb2 = external_snapshot_signing_bytes(
             2,
@@ -2059,7 +2636,7 @@ mod tests {
             &root.root_public_sec1(),
         )
         .unwrap();
-        assert_eq!(sb2, labeled(SNAPSHOT_DOMAIN_LABEL, &via_root2.payload));
+        assert_eq!(sb2, labeled(SNAPSHOT_DOMAIN_LABEL_V3, &via_root2.payload));
         let sig2: Signature = signing.sign(&sb2);
         assert_eq!(
             assemble_snapshot_from_signing_bytes(sb2, sig2.to_bytes().to_vec()).unwrap(),
@@ -2075,7 +2652,7 @@ mod tests {
         let sb3 =
             external_snapshot_signing_bytes(3, &certs, None, &relays, &root.root_public_sec1())
                 .unwrap();
-        assert_eq!(sb3, labeled(SNAPSHOT_DOMAIN_LABEL, &via_root3.payload));
+        assert_eq!(sb3, labeled(SNAPSHOT_DOMAIN_LABEL_V3, &via_root3.payload));
     }
 
     // =========================================================================
@@ -2096,7 +2673,7 @@ mod tests {
     #[test]
     fn relay_ceiling_roundtrips_and_roles_are_force_stamped() {
         let root = MeshRoot::generate();
-        let cert = mint_for(&root, [40u8; 32], "device-a");
+        let cert = mint_for(&root, [40u8; 32], "00000000-0000-4000-8000-0000000000aa");
         let snap = root
             .sign_snapshot_with_relays(1, std::slice::from_ref(&cert), &[], &[fsn1_relay_entry()])
             .unwrap();
@@ -2112,7 +2689,9 @@ mod tests {
 
         // The empty set (sign_snapshot's shape) is the signed LAN-only
         // posture and roundtrips as exactly that.
-        let lan_only = root.sign_snapshot(2, std::slice::from_ref(&cert), &[]);
+        let lan_only = root
+            .sign_snapshot(2, std::slice::from_ref(&cert), &[])
+            .expect("sign snapshot");
         let set2 =
             AuthorizedSet::from_snapshot(&lan_only, &root.root_public_sec1(), NOW, POLICY).unwrap();
         assert!(set2.relays().is_empty());
@@ -2175,7 +2754,7 @@ mod tests {
         // drop (ceiling-shrink is the fail-closed direction for a grant) —
         // never a hard error, and never admission.
         let root = MeshRoot::generate();
-        let cert = mint_for(&root, [41u8; 32], "device-a");
+        let cert = mint_for(&root, [41u8; 32], "00000000-0000-4000-8000-0000000000aa");
         let good = RelayEntry {
             roles: RELAY_ROLE_RELAY,
             ..fsn1_relay_entry()
@@ -2249,12 +2828,15 @@ mod tests {
         // rejection proves the label separation itself.
         let root = MeshRoot::generate();
 
-        // A fully-valid v2 cert payload, signed under the SNAPSHOT label:
+        // A fully-valid v3 cert payload, signed under the SNAPSHOT label:
         // decode ok, version ok, issuer resolves — the signature check under
         // the CERT label MUST be what refuses it.
-        let cert_payload = valid_raw_payload(&root, [50u8; 32], "d50");
+        let cert_payload =
+            valid_raw_payload(&root, [50u8; 32], "00000000-0000-4000-8000-000000000050");
         let bytes = cert_payload.encode_to_vec();
-        let sig: Signature = root.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = root
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &bytes));
         let cross_cert = DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -2264,18 +2846,22 @@ mod tests {
             Err(CertError::BadSignature)
         );
 
-        // And the mirror: a fully-valid v2 snapshot payload signed under the
+        // And the mirror: a fully-valid v3 snapshot payload signed under the
         // CERT label.
         let snap_payload = SnapshotPayload {
             format_version: SNAPSHOT_FORMAT_VERSION,
             epoch: 1,
             authority_key_sec1: root.root_public_sec1(),
-            certs: vec![mint_for(&root, [51u8; 32], "d51")],
+            certs: vec![mint_for(
+                &root,
+                [51u8; 32],
+                "00000000-0000-4000-8000-000000000051",
+            )],
             revocation: None,
             relays: vec![],
         };
         let bytes = snap_payload.encode_to_vec();
-        let sig: Signature = root.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let sig: Signature = root.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &bytes));
         let cross_snap = SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -2287,7 +2873,8 @@ mod tests {
 
         // The bare (v1-style, unlabeled) preimage fails the same way — a
         // labeled verifier never accepts an unprefixed artifact (no theater).
-        let cert_payload2 = valid_raw_payload(&root, [52u8; 32], "d52");
+        let cert_payload2 =
+            valid_raw_payload(&root, [52u8; 32], "00000000-0000-4000-8000-000000000052");
         let bytes2 = cert_payload2.encode_to_vec();
         let bare_sig: Signature = root.signing.sign(&bytes2);
         let bare_cert = DeviceCert {
@@ -2305,7 +2892,7 @@ mod tests {
         let signer = fixed_signing_key();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let cert_bytes = external_cert_signing_bytes(
-            payload_for([8u8; 32], "d8"),
+            payload_for([8u8; 32], "00000000-0000-4000-8000-000000000018"),
             ExternalKeyCustody::SecureEnclave,
             &issuer,
         )
@@ -2320,7 +2907,7 @@ mod tests {
             Some(CertError::SigningBytesLabelMismatch)
         );
         // Bare payload bytes (a stale v1-era signer) refuse too.
-        let bare = cert_bytes[CERT_DOMAIN_LABEL.len()..].to_vec();
+        let bare = cert_bytes[CERT_DOMAIN_LABEL_V3.len()..].to_vec();
         assert_eq!(
             assemble_cert_from_signing_bytes(bare, sig64.clone()).err(),
             Some(CertError::SigningBytesLabelMismatch)
@@ -2329,37 +2916,302 @@ mod tests {
         let cert = assemble_cert_from_signing_bytes(cert_bytes.clone(), sig64).unwrap();
         assert_eq!(
             cert.payload.as_slice(),
-            &cert_bytes[CERT_DOMAIN_LABEL.len()..]
+            &cert_bytes[CERT_DOMAIN_LABEL_V3.len()..]
         );
     }
 
     #[test]
-    fn v1_format_version_is_refused_by_name() {
-        // The strict-v2 contract at the unit level (the committed v1 golden
-        // vectors are the integration-level twin in format_freeze_table.rs):
-        // version 1 refuses NAMING THE VERSION ERROR, not BadSignature —
-        // the version gate runs before the signature check.
+    fn superseded_format_versions_are_refused_by_name() {
+        // The strict-v3 contract at the unit level (the committed v1 and v2
+        // golden vectors are the integration-level twins in
+        // format_freeze_table.rs): versions 1 and 2 refuse NAMING THE VERSION
+        // ERROR, not BadSignature — the version gate runs before the
+        // signature check.
         let root = MeshRoot::generate();
-        let mut v1 = valid_raw_payload(&root, [53u8; 32], "d53");
-        v1.format_version = 1;
-        let cert = root.sign_raw_for_tests(&v1);
+        for superseded in [1u32, 2] {
+            let mut old =
+                valid_raw_payload(&root, [53u8; 32], "00000000-0000-4000-8000-000000000053");
+            old.format_version = superseded;
+            let cert = root.sign_raw_for_tests(&old);
+            assert_eq!(
+                verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+                Err(CertError::UnsupportedFormatVersion),
+                "cert v{superseded} must refuse by name"
+            );
+
+            let snap_payload = SnapshotPayload {
+                format_version: superseded,
+                epoch: 1,
+                authority_key_sec1: root.root_public_sec1(),
+                certs: vec![],
+                revocation: None,
+                relays: vec![],
+            };
+            let snap = root.sign_snapshot_raw_for_tests(&snap_payload);
+            assert_eq!(
+                AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
+                Some(CertError::UnsupportedSnapshotFormatVersion),
+                "snapshot v{superseded} must refuse by name"
+            );
+        }
+    }
+
+    // ---- format v3: the canonical device-UUID grammar (ADR 0030) ----
+
+    #[test]
+    fn the_uuid_grammar_is_shape_only_and_byte_exact() {
+        // Accepted: canonical 36-byte lowercase-hyphenated, any version
+        // nibble (allocation policy is not a format property).
+        for ok in [
+            "00000000-0000-0000-0000-000000000000", // nil — shape-valid
+            "00000000-0000-4000-8000-000000000001",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        ] {
+            assert!(is_canonical_device_uuid(ok), "{ok:?} must pass");
+        }
+        // Refused: every alternate spelling a lenient parser would accept.
+        for bad in [
+            "",
+            "odin-dev",
+            "123E4567-e89b-12d3-a456-426614174000", // uppercase hex
+            "123e4567e89b12d3a456426614174000",     // compact 32-char
+            "{123e4567-e89b-12d3-a456-426614174000}", // braced
+            "urn:uuid:123e4567-e89b-12d3-a456-426614174000",
+            "123e4567-e89b-12d3-a456-42661417400",   // 35 bytes
+            "123e4567-e89b-12d3-a456-4266141740000", // 37 bytes
+            "123e4567_e89b_12d3_a456_426614174000",  // wrong separator
+            "123e4567-e89b-12d3-a456-42661417400g",  // non-hex
+            "123e4567-e89b-12d3-a456-426614174000 ", // trailing space
+            "12ье4567-e89b-12d3-a456-426614174000",  // non-ASCII confusable
+        ] {
+            assert!(!is_canonical_device_uuid(bad), "{bad:?} must refuse");
+        }
+    }
+
+    #[test]
+    fn mint_refuses_a_non_canonical_device_uuid() {
+        let root = MeshRoot::generate();
+        assert_eq!(
+            root.mint(payload_for([9u8; 32], "odin-dev")).err(),
+            Some(CertError::NonCanonicalDeviceUuid),
+            "the software mint is the first of the two mint sites"
+        );
+    }
+
+    #[test]
+    fn external_mint_refuses_a_non_canonical_device_uuid() {
+        let root = MeshRoot::generate();
+        assert_eq!(
+            external_cert_signing_bytes(
+                payload_for([9u8; 32], "odin-dev"),
+                ExternalKeyCustody::SecureEnclave,
+                &root.root_public_sec1(),
+            )
+            .err(),
+            Some(CertError::NonCanonicalDeviceUuid),
+            "the external signing-bytes builder is the second mint site"
+        );
+    }
+
+    #[test]
+    fn verify_refuses_a_non_canonical_device_uuid_from_raw_root_signed_bytes() {
+        // The verify half must hold independently of mint: a raw root-signed
+        // payload that never passed a mint guard (a compromised or stale
+        // signer) still refuses.
+        let root = MeshRoot::generate();
+        let cert = root.sign_raw_for_tests(&valid_raw_payload(&root, [9u8; 32], "odin-dev"));
         assert_eq!(
             verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
-            Err(CertError::UnsupportedFormatVersion)
+            Err(CertError::NonCanonicalDeviceUuid)
+        );
+    }
+
+    #[test]
+    fn snapshot_mint_refuses_a_non_canonical_revocation_entry() {
+        let root = MeshRoot::generate();
+        let certs = [mint_for(
+            &root,
+            [1u8; 32],
+            "00000000-0000-4000-8000-0000000000da",
+        )];
+        assert_eq!(
+            root.sign_snapshot(2, &certs, &["odin-dev"]).err(),
+            Some(CertError::NonCanonicalDeviceUuid),
+            "sign_snapshot is the revocation mint site"
+        );
+    }
+
+    #[test]
+    fn revocation_verify_refuses_a_non_canonical_entry_from_raw_signed_bytes() {
+        // Verify re-checks what mint refuses — a hand-signed revocation list
+        // with a name-shaped entry (every pre-v3 list) fails by name, and a
+        // snapshot embedding it hard-errors (the inner-revocation
+        // propagation), so a stale name-scoped revocation can never ride a
+        // v3 snapshot unnoticed.
+        let root = MeshRoot::generate();
+        let payload = RevocationPayload {
+            seq: 1,
+            revoked_device_uuids: vec!["odin-dev".to_string()],
+        };
+        let bytes = payload.encode_to_vec();
+        let sig: Signature = root
+            .signing
+            .sign(&labeled(REVOCATION_DOMAIN_LABEL_V3, &bytes));
+        let list = RevocationList {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            verify_revocation(&list, &root.root_public_sec1()).err(),
+            Some(CertError::NonCanonicalDeviceUuid)
         );
 
-        let snap_payload = SnapshotPayload {
-            format_version: 1,
+        let snap = root.sign_snapshot_raw_for_tests(&SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
             epoch: 1,
             authority_key_sec1: root.root_public_sec1(),
-            certs: vec![],
-            revocation: None,
+            certs: vec![mint_for(
+                &root,
+                [1u8; 32],
+                "00000000-0000-4000-8000-0000000000da",
+            )],
+            revocation: Some(list),
             relays: vec![],
-        };
-        let snap = root.sign_snapshot_raw_for_tests(&snap_payload);
+        });
         assert_eq!(
             AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
-            Some(CertError::UnsupportedSnapshotFormatVersion)
+            Some(CertError::NonCanonicalDeviceUuid)
+        );
+    }
+
+    #[test]
+    fn a_cert_with_a_non_canonical_device_uuid_drops_inside_a_snapshot() {
+        // Per-cert drop, not whole-snapshot refusal — the same arm as an
+        // expired cert (mint cannot produce one; decision 8's refusal is
+        // reserved for duplicate CURRENT bindings).
+        let root = MeshRoot::generate();
+        let good = mint_for(&root, [1u8; 32], "00000000-0000-4000-8000-0000000000da");
+        let bad = root.sign_raw_for_tests(&valid_raw_payload(&root, [2u8; 32], "odin-dev"));
+        let snap = root
+            .sign_snapshot(1, &[good, bad], &[])
+            .expect("sign snapshot");
+        let set = AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY)
+            .expect("snapshot verifies; the malformed cert drops");
+        assert_eq!(set.len(), 1);
+        assert!(!set.contains(&[2u8; 32]));
+    }
+
+    // ---- format v3: duplicate current bindings refuse (ADR 0030 d8) ----
+
+    #[test]
+    fn a_shared_endpoint_id_refuses_the_whole_snapshot() {
+        // Two distinct device_uuids binding ONE EndpointId is an identity
+        // split: either name would authenticate as that peer, and
+        // device_uuid_of() becomes iteration-order roulette. Up from
+        // unchecked (pre-v3 both members were admitted).
+        let root = MeshRoot::generate();
+        let shared = [0x5a; 32];
+        let snap = snapshot_for(
+            &root,
+            1,
+            &[
+                (shared, "00000000-0000-4000-8000-0000000000da"),
+                (shared, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
+            Some(CertError::DuplicateEndpointBinding)
+        );
+    }
+
+    #[test]
+    fn a_shared_capability_key_refuses_the_whole_snapshot() {
+        // Two members sharing a capability key means either can sign
+        // envelopes that verify as the other's issuer.
+        let root = MeshRoot::generate();
+        let cap = [7u8; 32].to_vec();
+        let mut a = payload_for([1u8; 32], "00000000-0000-4000-8000-0000000000da");
+        a.capability_pubkey = cap.clone();
+        let mut b = payload_for([2u8; 32], "00000000-0000-4000-8000-0000000000db");
+        b.capability_pubkey = cap;
+        let certs = [root.mint(a).unwrap(), root.mint(b).unwrap()];
+        let snap = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
+            Some(CertError::DuplicateCapabilityBinding)
+        );
+    }
+
+    #[test]
+    fn empty_capability_slots_never_collide() {
+        // An empty tag-9 slot means "no capability key", not a shared key —
+        // two envelope-less members must both admit.
+        let root = MeshRoot::generate();
+        let snap = snapshot_for(
+            &root,
+            1,
+            &[
+                ([1u8; 32], "00000000-0000-4000-8000-0000000000da"),
+                ([2u8; 32], "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
+        let set = AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY)
+            .expect("empty capability slots are not duplicate bindings");
+        assert_eq!(set.len(), 2);
+    }
+
+    #[test]
+    fn a_revoked_members_endpoint_can_rebind_to_a_new_member() {
+        // The duplicate-binding check runs over ADMITTED members: a revoked
+        // member never enters the set, so its endpoint key may re-bind under
+        // a fresh identity — exactly the re-enrollment flow (seats keep
+        // their transport keys; identity is the rotatable-attributes model).
+        let root = MeshRoot::generate();
+        let kept = [0x6b; 32];
+        let snap = snapshot_for(
+            &root,
+            2,
+            &[
+                (kept, "00000000-0000-4000-8000-0000000000da"),
+                (kept, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &["00000000-0000-4000-8000-0000000000da"],
+        );
+        let set = AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY)
+            .expect("the revoked holder never admits, so no duplicate binding exists");
+        assert_eq!(set.len(), 1);
+        assert_eq!(
+            set.device_uuid_of(&kept),
+            Some("00000000-0000-4000-8000-0000000000db")
+        );
+    }
+
+    // ---- confirmation words (ADR 0030 d4 as amended) ----
+
+    #[test]
+    fn confirmation_words_render_the_committed_construction() {
+        // One vector inline (the full committed set is cross-checked in
+        // format_freeze_table.rs): SHA-256 over the DOMAIN-PREFIXED uuid —
+        // dropping the label changes every rendering, which the fixture
+        // vectors catch.
+        assert_eq!(
+            confirmation_words("00000000-0000-0000-0000-000000000000").as_deref(),
+            Some("undress-table-blue-kansas")
+        );
+    }
+
+    #[test]
+    fn confirmation_words_refuse_a_non_canonical_spelling() {
+        // Words for a non-canonical spelling would silently differ from the
+        // canonical form's — None, never a divergent rendering.
+        assert_eq!(confirmation_words("odin-dev"), None);
+        assert_eq!(
+            confirmation_words("123E4567-e89b-12d3-a456-426614174000"),
+            None
         );
     }
 }
