@@ -1,7 +1,12 @@
 # ADR 0030 — Device identity returns to the phone-minted UUID
 
-> **Status:** Proposed
+> **Status:** Accepted
 > **Date:** 2026-08-09
+> **Ratified:** 2026-08-10 — the epoch-18 transition ceremony (gortyn/1.1
+> B4): all 8 members re-enrolled under phone-allocated UUIDs at
+> cert/snapshot v3, retiring names tombstoned; runbook
+> `docs/prds/gortyn/phase-1-transition-ceremony-runbook.md`, evidence
+> `docs/prds/gortyn/results/M1.1-b4.jsonl`.
 > **Amends:** [ADR 0011](0011-device-cert-format-and-trust-chain.md) decision 1
 > (a reaffirmation: that decision already specifies the UUID; this ADR ratifies
 > the return after an implementation drift, and adds the allocation, entropy,

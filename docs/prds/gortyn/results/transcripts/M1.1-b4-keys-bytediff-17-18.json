@@ -1,0 +1,54 @@
+{
+  "matched": 8,
+  "keys_ok": 8,
+  "rows": [
+    {
+      "name": "mac",
+      "uuid": "cf1ebff8-bbb2-4092-9e15-757a3ee240bf",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "odin",
+      "uuid": "7498fc38-675a-44c5-855a-3bfe6c8f5291",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "agora",
+      "uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "pub",
+      "uuid": "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "mjolnir",
+      "uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "mac-dev",
+      "uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "odin-dev",
+      "uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "endpoint_matched": true,
+      "keys_identical": true
+    },
+    {
+      "name": "frigg",
+      "uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+      "endpoint_matched": true,
+      "keys_identical": true
+    }
+  ]
+}

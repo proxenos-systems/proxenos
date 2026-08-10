@@ -100,10 +100,10 @@ in the PRD milestone sections, capstone evidence in
   agora gate, `ee/` goes live (`proxenos-entitlementd`), the StoreKit rail;
   fsn1 flipped 2026-08-06.
 
-**Open: gortyn phases 1–3** (generation Γ — the factor-grant plane + fleet
-SSH; track opened 2026-08-08, deliberately open-ended — later phases append).
-PRDs in `docs/prds/gortyn/`; ADR 0029 (factor-signed grant records) is
-Proposed, Accepted at spike close. Nothing shipped yet.
+**Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
+open-ended). PRDs in `docs/prds/gortyn/`; ADR 0029 flips Accepted at
+spike close. 1.1 B1–B4 shipped; fleet re-enrolled under UUIDs at epoch
+18 (ADR 0030 Accepted; `results/M1.1-b4.jsonl`).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -562,9 +562,10 @@ back into this file.
   refuses `bad_request` (dev hatch `PROXENOS_ALLOW_NONLOCAL_BACKENDS`, never a
   shipped posture).
 - A `device_uuid` is permanently bound to its first enrollment — re-enrolling
-  means a NEW name, never a retired one (a reused name silently revives every
-  grant scoped to it); ADR 0030 (Proposed) returns the shape to ADR 0011's
-  phone-minted UUID at cert/snapshot v3.
+  means a NEW identity, never a retired one (a reused one silently revives
+  every grant scoped to it); ADR 0030 (Accepted) returned it to ADR 0011's
+  phone-minted UUID at cert/snapshot v3 (epoch-18; tombstones detect
+  reuse).
 - Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
   per cert `format_version` (the sole migration hook); three keys kept
   distinct (root · transport · capability). v1.0.0 ships NO device cert.

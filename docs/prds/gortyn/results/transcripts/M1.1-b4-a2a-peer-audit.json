@@ -1,0 +1,48 @@
+{
+  "entries": [
+    {
+      "actor_sandbox": null,
+      "actor_session": null,
+      "actor_task": null,
+      "actor_user": null,
+      "event_kind": "genesis",
+      "id": "00000000-0000-7000-8000-000000000000",
+      "origin_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "payload": {},
+      "sequence": 0,
+      "timestamp": "1970-01-01T00:00:00Z"
+    },
+    {
+      "actor_sandbox": null,
+      "actor_session": null,
+      "actor_task": null,
+      "actor_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "event_kind": "user.created",
+      "id": "019f0c9e-23fa-7fc3-8e60-c3c4bbb80d76",
+      "origin_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "payload": {
+        "uid_or_sid": "1000",
+        "username": "dustin"
+      },
+      "sequence": 1,
+      "timestamp": "2026-06-28T05:05:18.330722618Z"
+    },
+    {
+      "actor_sandbox": null,
+      "actor_session": "1f081005-644f-4d24-a4e0-af1563356252",
+      "actor_task": null,
+      "actor_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "event_kind": "session.opened",
+      "id": "019f0c9e-23fa-7fc3-8e60-c3ded69b7206",
+      "origin_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "payload": {
+        "client_host": "",
+        "client_name": "proxenos-test-client",
+        "client_version": "0.11.0"
+      },
+      "sequence": 2,
+      "timestamp": "2026-06-28T05:05:18.330963879Z"
+    }
+  ],
+  "origin_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+}

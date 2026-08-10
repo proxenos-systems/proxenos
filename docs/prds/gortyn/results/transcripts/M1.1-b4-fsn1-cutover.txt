@@ -1,0 +1,8 @@
+27ef6d1c00105f4f6f5b87a7f219ce207b776f361ac6f246ebc8d1478e732943  /root/snapshot-18.bin
+active
+Aug 10 22:15:19 proxenos-relay-1 proxenos-agora[761118]: 2026-08-10T22:15:19.258148Z  INFO proxenos_agora::run_loop: boot-seeded slot loaded (hosted) members=8 epoch=18 policy=Production
+Aug 10 22:15:19 proxenos-relay-1 proxenos-agora[761118]: 2026-08-10T22:15:19.261947Z  INFO proxenos_agora::run_loop: agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept http=Some(0.0.0.0:80) https=Some(0.0.0.0:443)
+Aug 10 22:15:19 proxenos-relay-1 proxenos-agora[761118]: 2026-08-10T22:15:19.293793Z  INFO proxenos_agora::run_loop: agora coordinator up (hosted; slot-resolving router) endpoint_id=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119 policy=Production
+      2 
+── allows since restart
+1

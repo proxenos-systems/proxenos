@@ -3005,25 +3005,26 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
-- **A `device_uuid` is permanently bound to its first enrollment
-  (gortyn/1.1).** It is simultaneously the operator-typed member name and the
-  seat scope a factor-signed grant names, so reusing a retired name for new
-  hardware is a **silent grant transfer** — every grant scoped to that name
-  follows the name, while the phone renders the change as a routine key
-  change. Retiring a seat therefore retires its name: re-enrolling means a NEW
-  name, never the old one. `AuthorizedSet::from_snapshot` enforces the seat
-  half **keep-first with a WARN** (the relay-entry idiom in the same file):
-  the second cert bearing an admitted `device_uuid` drops entirely — neither
-  its endpoint nor its capability key is admitted, since honouring the name
-  for one and the endpoint for the other is exactly the mix-and-match state
-  the signed snapshot exists to prevent. The composer-side cross-epoch check
-  is phone work (recorded, not yet built). **ADR 0030 (Proposed, 2026-08-09)
-  ratifies returning the name's SHAPE to ADR 0011's phone-minted UUID at
-  cert/snapshot v3** — the operator-typed shape described above is the
-  as-built state until that ceremony lands; the permanence rule itself is
-  unchanged by the transition (a retired UUID is never reused either, and the
-  phone's baseline gains tombstones to make reuse detectable rather than
-  merely forbidden).
+- **A `device_uuid` is permanently bound to its first enrollment, and is
+  the phone-minted canonical UUID (gortyn/1.1, ADR 0030 — as built at the
+  epoch-18 transition ceremony, 2026-08-10).** It is simultaneously the
+  member name and the seat scope a factor-signed grant names, so reviving a
+  retired identifier would be a **silent grant transfer** — every grant
+  scoped to it would follow it onto new hardware. The rule is now
+  structural, not procedural: the phone allocates the UUID at approval
+  (`SecRandomCopyBytes` + RFC 9562 v4 bits, collision-refusing), a removed
+  member can never return as `existing`, and retired identifiers persist as
+  (uuid, last-petname) tombstones in the phone Baseline — a ceremony
+  presenting one refuses BY NAME, making G5's revival detectable on the
+  signing device rather than merely forbidden. The name-era identifiers
+  (`mac`, `odin`, …) retired wholesale at epoch 18 and are tombstoned;
+  audit rows written before the cutover carry them forever (the documented
+  seam — nothing renames the past). `AuthorizedSet::from_snapshot` keeps
+  the seat half: a second cert bearing an admitted `device_uuid` drops
+  entirely, **keep-first with a WARN** (neither its endpoint nor its
+  capability key admits — the mix-and-match state the signed snapshot
+  exists to prevent), and at v3 a duplicate EndpointId or capability key
+  across DISTINCT device_uuids refuses the whole snapshot.
 - The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
   decision 5)**: membership splits STRUCTURALLY into `existing` (a
   canonical device UUID + keys — accepted only against the phone's own
