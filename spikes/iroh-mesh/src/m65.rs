@@ -234,6 +234,15 @@ pub fn fold_offline(obs: &[PeerObs]) -> OfflineFold {
 /// view — the served-clients roster is deliberately absent, the ADR 0020 ZDR
 /// posture). The runner re-parses the live proto and asserts equality, so an
 /// unreviewed field addition FAILS the arm rather than sliding through.
+///
+/// Re-pinned at gortyn/1.1 for the additions reviewed in their own phases
+/// (the suite had a compile gap, so the drift test first fired late):
+/// `MeshRelayEffectiveProto` gained `gated`/`gate_reason`/`tier`/
+/// `tier_expiry` and `MeshRelaysProto` gained `bootstrap` with the new
+/// `MeshRelayBootstrapProto` (byzantion/10 + 10.5a, ADR 0028 — entitlement
+/// posture + bootstrap-window rows). Still nothing about the fetcher:
+/// `gate_reason` is the relay's own UNTRUSTED refusal text about the SEAT,
+/// bounded and classified at display.
 pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>> {
     BTreeMap::from([
         (
@@ -263,7 +272,14 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
             "MeshRelayAuthorizedProto",
             vec!["name", "url", "roles", "region"],
         ),
-        ("MeshRelayEffectiveProto", vec!["name", "url"]),
+        (
+            "MeshRelayEffectiveProto",
+            vec!["name", "url", "gated", "gate_reason", "tier", "tier_expiry"],
+        ),
+        (
+            "MeshRelayBootstrapProto",
+            vec!["url", "gated", "gate_reason", "tier", "tier_expiry"],
+        ),
         (
             "MeshRelaysProto",
             vec![
@@ -273,6 +289,7 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
                 "effective",
                 "bootstrap_active",
                 "staged_rebind",
+                "bootstrap",
             ],
         ),
         (

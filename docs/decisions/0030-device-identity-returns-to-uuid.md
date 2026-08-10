@@ -124,7 +124,27 @@ grant signed. This is the last cheap moment.
    structural, not a validation rule. ADR 0029's proposed grant-block
    ceremony bump is renumbered **v5** and stacks on this schema when it
    lands. The exact v4 field layout and digest block stay owned by the
-   phone-side increment (the PRD's standing assignment).
+   phone-side increment (the PRD's standing assignment). *Amended at
+   implementation (gortyn/1.1 session B): the field layout froze with the
+   composer increment (B2) — top-level `{ceremony_id, existing[],
+   installed_epoch, new[], relays[], version: 4}`, `existing` rows
+   `{capability_pubkey, endpoint_id, uuid}`, `new` rows
+   `{capability_pubkey, endpoint_id, proposed_petname?}` (an unproposed
+   petname OMITS the key); both member arrays are REQUIRED-may-be-empty —
+   absence stays distinguishable from empty, the v3 `relays` lesson
+   applied schema-wide. `installed_epoch` is REQUIRED: the fleet's
+   currently-installed epoch, composer-supplied (the app's tag-98 read;
+   the spike's structural read of the installed snapshot artifact). It is
+   the anti-rollback floor — the fleet is the one anchor a phone-side
+   restore does not restore — and it is untrusted only in the safe
+   direction: a lying composer can push the floor UP, an immediately
+   visible refusal at signing, and never down, because the phone's own
+   baseline already floors what it signs. To be binding it must be folded
+   into the phone's replay digest, which — with the rest of the digest
+   block — remains owned by the phone-side increment, where the floor rule
+   is: the phone signs at `lastSignedEpoch + 1` and REFUSES, never skips
+   ahead, when that is ≤ `installed_epoch` (a restored or rolled-back
+   baseline must SURFACE, not be papered over by a quietly bumped epoch).*
 
 6. **Petnames are advisory presentation state.** Human-friendly names live
    in the phone's `Baseline` as a petname map, phone-side only, rendered

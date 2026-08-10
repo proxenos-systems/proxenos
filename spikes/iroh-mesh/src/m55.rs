@@ -30,13 +30,18 @@
 //! seat-side ceiling, the embedded coordinator). Every fold below is a pure
 //! predicate so the aggregator decodes once and the criterion logic stays
 //! unit-testable offline.
+//!
+//! gortyn/1.1 later added the **v4 request reader** (`V4Request` /
+//! `parse_v4_request`) beside its v3 twin — the read side of ADR 0030's
+//! ceremony schema, hosted here because this module owns the reader-side
+//! contract; everything above stays the closed capstone's record.
 
 use std::collections::HashMap;
 
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
-    RELAY_ROLE_RELAY, RelayEntry, SNAPSHOT_DOMAIN_LABEL, SignedSnapshot, SnapshotPayload,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
+    RELAY_ROLE_RELAY, RelayEntry, SNAPSHOT_DOMAIN_LABEL_V3, SignedSnapshot, SnapshotPayload,
     VerifierPolicy, external_cert_signing_bytes, external_snapshot_signing_bytes, verify_cert,
 };
 use serde::Deserialize;
@@ -156,6 +161,78 @@ pub fn parse_v3_request(bytes: &[u8]) -> anyhow::Result<V3Request> {
     anyhow::ensure!(
         v.version == 3,
         "request version {} is not the v3 contract (byzantion/5.2: v1/v2 refused by name)",
+        v.version
+    );
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+// ------------------------------------------------------ the v4 request ----
+
+/// The v4 ceremony request, read side (gortyn/1.1, ADR 0030 decision 5 —
+/// [`crate::ceremony::ceremony_request_v4`] is the compose side): the
+/// structural `existing`/`new` member split plus the REQUIRED
+/// `installed_epoch` anti-rollback floor. None of the three carries
+/// `#[serde(default)]` — an absent key fails the decode loudly (the v3
+/// `relays` lesson applied schema-wide). Deny-unknown stays the PHONE's
+/// job; this reader feeds the compose round-trip test and the B4 evidence
+/// machinery.
+#[derive(Debug, Deserialize)]
+pub struct V4Request {
+    /// Must be 4 (check via [`parse_v4_request`], which names the version).
+    pub version: u64,
+    /// Replay identity, nothing more.
+    pub ceremony_id: String,
+    /// The fleet's currently-installed epoch — the anti-rollback floor the
+    /// phone folds into its replay digest. REQUIRED.
+    pub installed_epoch: u64,
+    /// Members already in the phone's baseline (uuid + possibly-rotated
+    /// keys). REQUIRED, may be empty.
+    pub existing: Vec<V4Existing>,
+    /// Members enrolling from zero — keys only, NO caller-selected uuid
+    /// (the phone allocates at approval). REQUIRED, may be empty.
+    pub new: Vec<V4New>,
+    /// The full authorized-relay ceiling (shape unchanged from v3).
+    pub relays: Vec<V3Relay>,
+}
+
+/// One v4 `existing` member.
+#[derive(Debug, Deserialize)]
+pub struct V4Existing {
+    /// The canonical device UUID (phone-allocated at first enrollment;
+    /// canonical-shape + baseline membership are the phone's checks).
+    pub uuid: String,
+    /// The 32-byte Ed25519 iroh EndpointId, lowercase hex.
+    pub endpoint_id: String,
+    /// The 32-byte Ed25519 capability public key, lowercase hex.
+    pub capability_pubkey: String,
+}
+
+/// One v4 `new` member — keys plus an optional advisory petname; a uuid is
+/// structurally inexpressible here (the decision-5 point).
+#[derive(Debug, Deserialize)]
+pub struct V4New {
+    /// The 32-byte Ed25519 iroh EndpointId, lowercase hex.
+    pub endpoint_id: String,
+    /// The 32-byte Ed25519 capability public key, lowercase hex.
+    pub capability_pubkey: String,
+    /// Untrusted advisory display text (the composer omits the key when
+    /// unproposed); bounded by [`crate::ceremony::petname_error`].
+    #[serde(default)]
+    pub proposed_petname: Option<String>,
+}
+
+/// Parse a request file as v4, refusing v1–v3 LOUDLY by version number
+/// BEFORE the field-shape errors could obscure it (the reader-side mirror
+/// of the phone's `unsupportedVersion` guard).
+pub fn parse_v4_request(bytes: &[u8]) -> anyhow::Result<V4Request> {
+    #[derive(Deserialize)]
+    struct VersionOnly {
+        version: u64,
+    }
+    let v: VersionOnly = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(
+        v.version == 4,
+        "request version {} is not the v4 contract (gortyn/1.1: v1-v3 refused by name)",
         v.version
     );
     Ok(serde_json::from_slice(bytes)?)
@@ -376,7 +453,7 @@ pub fn verify_v3_parts(
             ExternalKeyCustody::SecureEnclave,
             root_pub,
         )?;
-        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL) == Some(cert.payload.as_slice());
+        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL_V3) == Some(cert.payload.as_slice());
         payload_identity &= identical;
         details.push(format!(
             "member {}: payload_format_identity={identical} not_after={}",
@@ -394,7 +471,7 @@ pub fn verify_v3_parts(
         &request_relay_entries(request),
         root_pub,
     )?
-    .strip_prefix(SNAPSHOT_DOMAIN_LABEL)
+    .strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3)
         == Some(snap.payload.as_slice());
 
     Ok(VerifyV3Outcome {
@@ -583,7 +660,12 @@ mod tests {
         assert!(MEMBERS.contains(&PRESENTER) && !NODES.contains(&PRESENTER));
         // Three passes, baseline-relative, monotonic.
         assert_eq!(ROLLOUT_EPOCHS, [9, 10, 11]);
-        assert!(ROLLOUT_EPOCHS.iter().enumerate().all(|(i, e)| *e == BASELINE_EPOCH + 1 + i as u64));
+        assert!(
+            ROLLOUT_EPOCHS
+                .iter()
+                .enumerate()
+                .all(|(i, e)| *e == BASELINE_EPOCH + 1 + i as u64)
+        );
     }
 
     #[test]
@@ -642,6 +724,12 @@ mod tests {
     fn cap_seed(i: u8) -> [u8; 32] {
         [i; 32]
     }
+
+    // Canonical device UUIDs (the v3 grammar, ADR 0030) — synthetic
+    // patterned literals, mnemonic ASCII tails (the pre-v3 fixtures were
+    // the bare names "a"/"b"). Real allocation is the phone's CSPRNG.
+    const DEV_A: &str = "00000000-0000-4000-8000-000000000061";
+    const DEV_B: &str = "00000000-0000-4000-8000-000000000062";
 
     fn request(
         members: &[(&str, [u8; 32], [u8; 32])],
@@ -734,8 +822,8 @@ mod tests {
     fn v3_phone_like_artifacts_pass_at_the_ceremony_epoch() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let members = [
-            ("a", [1u8; 32], cap_seed(0x11)),
-            ("b", [2u8; 32], cap_seed(0x22)),
+            (DEV_A, [1u8; 32], cap_seed(0x11)),
+            (DEV_B, [2u8; 32], cap_seed(0x22)),
         ];
         let relays = [(
             "fsn1",
@@ -756,7 +844,7 @@ mod tests {
         // The export carries a DIFFERENT relay URL than the request asked
         // for: the row claim AND the snapshot byte-identity both catch it.
         let signer = SigningKey::random(&mut rand_core::OsRng);
-        let members = [("a", [1u8; 32], cap_seed(0x11))];
+        let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let minted = RelayEntry {
             url: "https://rogue.relay.example".into(),
             ..fsn1_entry()
@@ -780,7 +868,7 @@ mod tests {
         // A LAN-only export against a request that asked for fsn1: the row
         // count mismatch fails the claim (and byte identity with it).
         let signer = SigningKey::random(&mut rand_core::OsRng);
-        let members = [("a", [1u8; 32], cap_seed(0x11))];
+        let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, &[], 9);
         let req = request(
             &members,
@@ -838,17 +926,27 @@ mod tests {
         ));
         // Other closes never match.
         assert!(!close_reason_is_deauth("revoked"));
-        assert!(!close_reason_is_deauth("peer_closed(code=1, reason=admission)"));
+        assert!(!close_reason_is_deauth(
+            "peer_closed(code=1, reason=admission)"
+        ));
         assert!(!close_reason_is_deauth("peer_closed(code=5, reason=other)"));
     }
 
     #[test]
     fn relay_homed_fold() {
         let hel1 = "https://hel1.relay.proxenos.systems";
-        assert!(relay_homed("Relay", "https://hel1.relay.proxenos.systems/", hel1));
+        assert!(relay_homed(
+            "Relay",
+            "https://hel1.relay.proxenos.systems/",
+            hel1
+        ));
         assert!(relay_homed("Mixed", hel1, hel1));
         assert!(!relay_homed("Direct", hel1, hel1));
-        assert!(!relay_homed("Relay", "https://fsn1.relay.proxenos.systems", hel1));
+        assert!(!relay_homed(
+            "Relay",
+            "https://fsn1.relay.proxenos.systems",
+            hel1
+        ));
         assert!(!relay_homed("Relay", "", hel1));
     }
 
@@ -856,13 +954,11 @@ mod tests {
     // m14-verified fmt shape; the live run is itself the live validation).
     const SEAT_DROPPED: &str =
         "2026-07-10T10:00:01.000001Z  WARN mesh: relay_dropped url=https://bogus.relay.example/";
-    const SEAT_STRIPPED: &str =
-        "2026-07-10T10:00:02.000001Z  WARN mesh: relay_hint_stripped peer=aaaa url=https://bogus.relay.example/";
+    const SEAT_STRIPPED: &str = "2026-07-10T10:00:02.000001Z  WARN mesh: relay_hint_stripped peer=aaaa url=https://bogus.relay.example/";
     const SEAT_DEAUTH: &str = "2026-07-10T10:00:03.000001Z  INFO mesh: conn_closed peer=bbbb direction=we_dialed reason=relay_deauthorized";
     const SEAT_PEER_CLOSED: &str = "2026-07-10T10:00:04.000001Z  INFO mesh: conn_closed peer=cccc direction=they_dialed reason=peer_closed(code=5, reason=relay-deauthorized)";
     const SEAT_PATH: &str = "2026-07-10T10:00:05.000001Z DEBUG mesh: path_report peer=dddd direction=we_dialed path_kind=Relay rtt_ms=38 relay_url=https://hel1.relay.proxenos.systems/";
-    const SEAT_AGORA_PUBLISH: &str =
-        "2026-07-10T10:00:06.000001Z  INFO agora: snapshot_installed source=publish epoch=10 members=5";
+    const SEAT_AGORA_PUBLISH: &str = "2026-07-10T10:00:06.000001Z  INFO agora: snapshot_installed source=publish epoch=10 members=5";
 
     #[test]
     fn parses_the_5x_events() {

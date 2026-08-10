@@ -215,7 +215,7 @@ fn prep(flags: &Flags) -> anyhow::Result<()> {
         })
         .collect::<Result<_, _>>()?;
     save_signed_snapshot(
-        &root.sign_snapshot(1, &certs, &[]),
+        &root.sign_snapshot(1, &certs, &[])?,
         &control.join("snapshot-1.bin"),
     )?;
 
