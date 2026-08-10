@@ -68,7 +68,10 @@ root-signed grant-sets (revocation = omission), verified offline, spent
 against a seat-local ledger. Launch classes: `ssh-admission`, `ssh-signing`,
 `inference-egress`; `privileged-command` designed-only.
 [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) carries the
-architecture decisions.
+architecture decisions. The gortyn/1.1 B4
+[transition-ceremony runbook](phase-1-transition-ceremony-runbook.md)
+(ADR 0030) is the operator document for the fleet's one-time move to
+phone-allocated UUID identity.
 
 ### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
 
