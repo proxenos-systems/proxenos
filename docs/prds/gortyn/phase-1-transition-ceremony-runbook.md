@@ -82,15 +82,24 @@ accepts — so a baseline-lost phone could sign a valid, tombstone-free
 artifact under the correct root. This gate exists so that state is
 discovered NOW, not rationalized mid-ceremony.
 
-- [ ] Open Proxenos Root: the baseline screen shows **last signed epoch
-      17** and **8 members** under the retiring names. Screenshot →
-      evidence.
-- [ ] Root continuity: compare the app's root-pub display (the QR/output
-      channel) against a seat's pinned anchor —
-      `shasum -a 256 <state_dir>/mesh/root-pub.sec1` on any seat; the
-      fleet's standing fingerprint prefix is `9ed016be…`. Byte-prefix
-      match required. (A silently re-minted SE root — team/bundle change
-      at deploy — would fail HERE, before anything signs.)
+The app is ONE screen ("Proxenos Root") of sections, and the baseline
+line renders only AFTER a request is imported — so this gate has a
+pre-import half and an at-import half:
+
+- [ ] **Pre-import, Root section:** tap "Show root key QR +
+      fingerprint" — the 16-hex fingerprint (first 8 bytes of SHA-256
+      over the root public key) must equal the seat-side value:
+      `shasum -a 256 <state_dir>/mesh/root-pub.sec1 | cut -c1-16` →
+      the fleet's standing value `9ed016bec53df028`. (A silently
+      re-minted SE root — team/bundle change at deploy — fails HERE,
+      before anything signs.)
+- [ ] **Pre-import, Signed artifacts section:** present, newest row =
+      "Share epoch 17 (root-pub.sec1 + snapshot-17.bin)" — the signed
+      history survived the app update. Screenshot → evidence.
+- [ ] **At import (§6's first expectation):** the Ceremony section must
+      show `Baseline: epoch 17, 8 members — will sign epoch 18` the
+      moment the request imports — import is not signing; the aborts
+      below still fire before Face ID.
 - [ ] Face ID prompts on this build are first-use-expected; a sign
       failure at §6 aborts cleanly (nothing distributes).
 - **ABORT, no rationalization:** the app offers the loss-path /
