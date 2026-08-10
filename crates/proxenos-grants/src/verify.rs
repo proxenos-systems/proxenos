@@ -172,6 +172,13 @@ pub enum DenyReason {
     /// exists to ask (ADR 0029 decision 6). Registered from birth; it becomes
     /// reachable behavior, not a format event, when that channel ships.
     PromptUnavailable,
+    /// The installed set's OUTER scope names a different seat than the
+    /// snapshot-proved local one. Distinct from
+    /// [`Self::SubjectSeatNotMember`]: at this guard the local seat's snapshot
+    /// proof has already SUCCEEDED — the set is simply addressed elsewhere,
+    /// which calls for installing the right set, not for re-enrolling the
+    /// seat.
+    GrantSetScopeMismatch,
 }
 
 impl DenyReason {
@@ -188,6 +195,7 @@ impl DenyReason {
             Self::BudgetExhausted => "budget_exhausted",
             Self::LedgerUnavailable => "ledger_unavailable",
             Self::PromptUnavailable => "prompt_unavailable",
+            Self::GrantSetScopeMismatch => "grant_set_scope_mismatch",
         }
     }
 }
@@ -222,7 +230,10 @@ fn specificity(reason: DenyReason) -> u8 {
         // Ranked above an exhausted budget: a fault is strictly nearer the
         // truth than a policy answer we did not actually compute.
         DenyReason::LedgerUnavailable => 6,
-        DenyReason::NoGrantSet | DenyReason::GrantSetStale => 7,
+        // The set-level reasons are early returns that never enter the
+        // candidate accumulation, so their rank is cosmetic — but the match
+        // stays exhaustive so a new variant cannot ship unranked.
+        DenyReason::NoGrantSet | DenyReason::GrantSetStale | DenyReason::GrantSetScopeMismatch => 7,
     }
 }
 
@@ -334,6 +345,27 @@ fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
         .then_some(ctx.local_device_uuid)
 }
 
+/// Does the installed set's OUTER scope (if any) name the snapshot-proved
+/// local seat? Vacuously true with no set installed — absence is
+/// [`DenyReason::NoGrantSet`]'s to report, downstream.
+///
+/// This re-check exists because `verify_grant_set` already compared the
+/// scope, but against a string its caller supplied — and nothing couples that
+/// string to the identity this verifier proves. A set scoped to a look-alike
+/// name verifies under an installer that passes the look-alike, then would
+/// authorize here because only the inner records are re-examined. The inner
+/// half is transitively safe (a record's seat scope is checked against the
+/// proved name); the outer half is not, so it is checked rather than trusted.
+///
+/// Checked immediately after the local-seat proof and BEFORE peer membership:
+/// a wrong-seat set is a property of the installed set itself, and reporting
+/// a coincidentally removed peer instead would misattribute the fault.
+fn set_scope_binds_local(ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
+    ctx.set
+        .and_then(|set| set.scope_device_uuid())
+        .is_none_or(|scope| scope == local_device_uuid)
+}
+
 /// Is the peer this operation names still a current member?
 fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
     let peer = match op {
@@ -406,8 +438,9 @@ fn candidates<'s>(
 ///    revocation should not be reasoning about individual grants at all.
 /// 2. Check that the snapshot binds this process's claimed `device_uuid` to its
 ///    actual `EndpointId`, which proves the subject seat is current and yields
-///    the only seat scope the verifier will accept; then check any
-///    operation-named peer's membership.
+///    the only seat scope the verifier will accept; then that the installed
+///    set's OUTER scope names that proved seat; then any operation-named
+///    peer's membership.
 /// 3. Class, seat scope, subject, and validity window.
 /// 4. Whether the binding covers the operation, then the class ceiling, then
 ///    the human-in-loop mark. Coverage comes first deliberately: a reason like
@@ -447,6 +480,9 @@ pub async fn verify(
     let Some(local_device_uuid) = local_device_uuid(ctx) else {
         return Verdict::Deny(DenyReason::SubjectSeatNotMember);
     };
+    if !set_scope_binds_local(ctx, local_device_uuid) {
+        return Verdict::Deny(DenyReason::GrantSetScopeMismatch);
+    }
     if !peer_is_member(op, ctx, local_device_uuid) {
         return Verdict::Deny(DenyReason::PeerNotMember);
     }
@@ -541,6 +577,9 @@ pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
     let Some(local_device_uuid) = local_device_uuid(ctx) else {
         return false;
     };
+    if !set_scope_binds_local(ctx, local_device_uuid) {
+        return false;
+    }
     if !peer_is_member(op, ctx, local_device_uuid) {
         return false;
     }

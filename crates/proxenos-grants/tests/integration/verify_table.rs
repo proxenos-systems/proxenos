@@ -618,19 +618,35 @@ async fn an_unclassified_model_cannot_satisfy_a_class_constrained_grant() {
 
 #[test]
 fn deny_reason_strings_are_the_frozen_vocabulary() {
-    for (reason, s) in [
-        (DenyReason::NoGrantSet, "no_grant_set"),
-        (DenyReason::GrantSetStale, "grant_set_stale"),
-        (DenyReason::NoMatchingGrant, "no_matching_grant"),
-        (DenyReason::GrantExpired, "grant_expired"),
-        (DenyReason::PeerNotMember, "peer_not_member"),
-        (DenyReason::SubjectSeatNotMember, "subject_seat_not_member"),
-        (DenyReason::ClassWindowExceeded, "class_window_exceeded"),
-        (DenyReason::BudgetExhausted, "budget_exhausted"),
-        (DenyReason::LedgerUnavailable, "ledger_unavailable"),
-        (DenyReason::PromptUnavailable, "prompt_unavailable"),
+    for reason in [
+        DenyReason::NoGrantSet,
+        DenyReason::GrantSetStale,
+        DenyReason::NoMatchingGrant,
+        DenyReason::GrantExpired,
+        DenyReason::PeerNotMember,
+        DenyReason::SubjectSeatNotMember,
+        DenyReason::ClassWindowExceeded,
+        DenyReason::BudgetExhausted,
+        DenyReason::LedgerUnavailable,
+        DenyReason::PromptUnavailable,
+        DenyReason::GrantSetScopeMismatch,
     ] {
-        assert_eq!(reason.as_str(), s);
+        // Exhaustive by construction: a new variant fails to compile until it
+        // is pinned here — the previous pair-list shape let one ship unpinned.
+        let expected = match reason {
+            DenyReason::NoGrantSet => "no_grant_set",
+            DenyReason::GrantSetStale => "grant_set_stale",
+            DenyReason::NoMatchingGrant => "no_matching_grant",
+            DenyReason::GrantExpired => "grant_expired",
+            DenyReason::PeerNotMember => "peer_not_member",
+            DenyReason::SubjectSeatNotMember => "subject_seat_not_member",
+            DenyReason::ClassWindowExceeded => "class_window_exceeded",
+            DenyReason::BudgetExhausted => "budget_exhausted",
+            DenyReason::LedgerUnavailable => "ledger_unavailable",
+            DenyReason::PromptUnavailable => "prompt_unavailable",
+            DenyReason::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+        };
+        assert_eq!(reason.as_str(), expected);
     }
 }
 
@@ -983,4 +999,112 @@ async fn covered_also_answers_no_for_prompt_marked_and_over_ceiling_grants() {
         &admission_op(PEER),
         &ctx(&snap, Some(&wide_set), NOW)
     ));
+}
+
+/// Mint one SEAT-scoped admission record and sign it into a set whose OUTER
+/// scope is `scope`, verified the way an installer would (passing the scope's
+/// own name) — the shape the verify-time re-check exists to catch.
+fn set_scoped_to(root: &MeshRoot, scope: &str) -> proxenos_mesh_cert::VerifiedGrantSet {
+    let minted = vec![
+        root.mint_grant_record(record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        ))
+        .expect("mint"),
+    ];
+    let set = root
+        .sign_grant_set(1, NOW, Some(scope), minted)
+        .expect("sign set");
+    let verified = proxenos_mesh_cert::verify_grant_set(&set, &root.root_public_sec1(), scope)
+        .expect("verifies under the name it was scoped to");
+    assert_eq!(verified.scope_device_uuid(), Some(scope));
+    verified
+}
+
+#[tokio::test]
+async fn a_set_scoped_to_another_name_never_authorizes_here() {
+    // verify_grant_set compares the scope against a string its CALLER supplies,
+    // and nothing couples that string to the identity this verifier proves from
+    // the snapshot. So a set scoped to a look-alike name can be verified by an
+    // installer that passes the look-alike, and would previously authorize —
+    // because only the inner records were re-examined here.
+    //
+    // The other seat is a CURRENT MEMBER of the snapshot: a set addressed to a
+    // legitimately enrolled sibling is the realistic misdelivery, and an
+    // absent-name fixture would only prove rejection of a name that could
+    // never have resolved anyway.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER, OTHER]);
+    let verified = set_scoped_to(&root, OTHER);
+
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&verified), NOW),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::GrantSetScopeMismatch),
+        "a set complete for another seat must not authorize on this one — and \
+         must say so by the set's own name, not the local seat's"
+    );
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&verified), NOW)
+    ));
+}
+
+#[tokio::test]
+async fn a_set_scoped_exactly_to_this_seat_authorizes() {
+    // The positive half of the scope guard: without it, a guard that rejected
+    // EVERY Some(scope) would survive the suite — per-seat scoping is a legal
+    // shape and must keep working.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let verified = set_scoped_to(&root, SEAT);
+
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&verified), NOW),
+            &ledger
+        )
+        .await,
+        Verdict::Allow {
+            grant_id: "g-1".into()
+        },
+        "a set scoped exactly to the local seat must authorize"
+    );
+    assert!(covered(
+        &admission_op(PEER),
+        &ctx(&snap, Some(&verified), NOW)
+    ));
+}
+
+#[tokio::test]
+async fn a_wrong_seat_set_reports_its_own_fault_before_peer_membership() {
+    // Wrong-scope set AND removed peer at once: the scope mismatch is a
+    // property of the installed set itself, so it must win. Before the guard
+    // was hoisted above the peer check this misreported PeerNotMember —
+    // pointing the operator at the peer's enrollment when the actual fault is
+    // the set installed on this seat.
+    let root = MeshRoot::generate();
+    // PEER is NOT in this snapshot; the set is scoped to OTHER (which is).
+    let snap = snapshot_with(&root, &[SEAT, OTHER]);
+    let verified = set_scoped_to(&root, OTHER);
+
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&verified), NOW),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::GrantSetScopeMismatch),
+        "the set's own fault must be reported, not the peer's"
+    );
 }
