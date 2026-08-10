@@ -288,7 +288,12 @@ EXPECT 8 lines (`export MAC=…` … `export ODIN_DEV=…`). `source` it;
 ## 8. Per-seat cutover ×6 — order: mac-dev, mac, odin-dev, odin, frigg, mjolnir
 
 While mac-dev (the primary vantage) is down, watch via odin-dev. mjolnir
-goes last (weakest log tooling — and mind the PowerShell-over-SSH trap:
+goes last (an SSH-driven verify start needs
+`$env:PROXENOS_SKIP_BACKEND_DOCTOR="1"` — a key-based logon cannot
+reach Credential Manager (DPAPI), so the backend doctor otherwise
+exits the daemon before mesh start, and mesh verification does not
+exercise credential custody anyway; also mind the PowerShell-over-SSH
+trap:
 native tools' output lands on powershell.exe's STDERR, so never
 `2>/dev/null` the ssh, and verify builds by artifact `LastWriteTime`
 when output looks empty; its evidence = the staged start-script's
@@ -296,9 +301,25 @@ log redirect + on-box `fleet status`). Per seat:
 
 1. **stop** with the service manager's verb (selfhost seats:
    `tools/selfhost/selfhost stop`; never a bare kill — a managed daemon
-   would resurrect the OLD binary mid-swap).
-2. **binary** → the staged `$PIN` build (selfhost seats: already staged
-   by §4's `selfhost update`).
+   would resurrect the OLD binary mid-swap). On the DUAL-DAEMON boxes,
+   any hand-started seat daemon MUST get a private socket namespace —
+   and the variable is PER-PLATFORM: macOS derives the per-uid socket
+   from `TMPDIR`, Linux from `XDG_RUNTIME_DIR` (set BOTH to a private
+   dir to be safe: `TMPDIR=<seat>/tmp XDG_RUNTIME_DIR=<seat>/tmp`).
+   The default socket is remove-and-rebind on AddrInUse, so a bare
+   start STEALS the selfhost daemon's socket (bit live TWICE at the
+   epoch-18 ceremony — mac took mac-dev's via TMPDIR-default, then
+   odin took odin-dev's because TMPDIR alone does not move the Linux
+   socket; recovery = stop the thief, restart the selfhost).
+2. **binary** → the staged `$PIN` build. Selfhost seats run
+   `selfhost update` at THIS step — and on Linux it MUST carry
+   `SELFHOST_BASE_IMAGE=$HOME/.cache/proxenos-base-image-real.tar.zst`
+   (the script's own knob; it unconditionally overrides the inner
+   `PROXENOS_PREBUILT_BASE_IMAGE` with an EMPTY temp file otherwise —
+   the routing-only hatch — and Linux proxd hard-errors at boot on an
+   empty archive, so the smoke fails and update auto-aborts; bit live
+   twice at epoch 18 before the knob was identified). macOS (mac-dev)
+   stays routing-only by design — leave its knob unset.
 3. **snapshot** → `<state_dir>/mesh/snapshot.bin` ← epoch-`$NEW_EPOCH`
    bytes, atomically (copy beside + `mv`; the v2 file stays in the kit).
 4. **start**, then verify — ALL of:
