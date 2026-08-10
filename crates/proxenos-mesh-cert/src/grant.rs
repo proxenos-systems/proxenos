@@ -132,22 +132,26 @@ pub const GRANT_MAX_BINDING_BYTES: usize = 4096;
 pub const GRANT_SET_MAX_RECORDS: usize = 1024;
 
 /// The hard maximum for [`GrantSetPayload::seq`], enforced at mint AND at
-/// verify. Without a ceiling, one signed set near `u64::MAX` **permanently
-/// bricks the grant plane**: install-iff-greater means nothing installs on top
-/// of it ever again, so revocation-by-omission becomes impossible while every
-/// grant already in that set stands to its TTL. Refusing the artifact at verify
-/// (not merely at mint) is what makes the brick unreachable — a set that cannot
-/// occupy the top of the ordering cannot freeze it.
+/// verify. It keeps the signed value inside the ceremony rail's lossless JSON
+/// integer range and refuses the near-`u64::MAX` poison shape.
 ///
-/// The value is `2^53 - 1`, the largest integer a IEEE-754 double represents
-/// exactly: the ceremony rail marshals `seq` through JSON, so a larger value
-/// could not survive the round trip intact. Sequences advance by one per
-/// ceremony, which makes the ceiling unreachable in practice.
+/// The value is `2^53 - 1`, JavaScript's largest safe integer: the ceremony
+/// rail marshals `seq` through JSON, so arbitrary larger values could not
+/// survive the round trip with reliable integer semantics.
+///
+/// **This finite ceiling is not, by itself, an anti-freeze proof.** Its largest
+/// accepted value is necessarily terminal under install-iff-greater. The
+/// security control is the signing device's owned baseline and `+1` rule; that
+/// makes this terminal value unreachable in practice, while the ceiling catches
+/// serialization mistakes and grossly out-of-range signer output. A verifier
+/// cannot enforce the `+1` rule because it deliberately has no installed-set
+/// state.
 pub const GRANT_SET_MAX_SEQ: u64 = (1 << 53) - 1;
 
-/// Maximum bytes in the identifier and scope strings ([`GrantRecordPayload::grant_id`],
-/// `subject_user`, `seat_device_uuid`). Bounds what a verifier stores and what
-/// an audit line can be made to carry.
+/// Maximum bytes in the identifier and scope strings
+/// ([`GrantRecordPayload::grant_id`], `subject_user`, `seat_device_uuid`).
+/// Bounds what a verifier stores and what an audit line can be made to carry;
+/// individual fields may impose a narrower grammar.
 pub const GRANT_MAX_ID_BYTES: usize = 128;
 
 /// The signed body of one grant record — ADR 0029 decision 1's authorization
@@ -182,12 +186,20 @@ pub struct GrantRecordPayload {
     /// envelope is deliberately nonce-less because it counts nothing, and
     /// budgets do count, so a grant gets an id and, where counted, a ledger row.
     /// Must be unique within a [`GrantSet`] — a duplicate is a hard error, never
-    /// a silent pick.
+    /// a silent pick. Canonical grammar is one or more lowercase-ASCII
+    /// alphanumeric segments separated by single hyphens
+    /// (`[a-z0-9]+(?:-[a-z0-9]+)*`). This makes the approval text and ledger
+    /// key renderer-stable: whitespace, controls, bidi/zero-width format
+    /// characters, and alternate Unicode spellings are unrepresentable.
     #[prost(string, tag = "2")]
     pub grant_id: String,
     /// The subject `UserId` — which seat *user* this authorizes. `UserId` is
     /// the seat abstraction; multi-seat is additive by invariant, so the
     /// subject is carried explicitly rather than assumed to be "the operator".
+    /// Canonical wire form is exactly `UserId`'s `Display` form: 36 lowercase
+    /// hexadecimal ASCII characters in the hyphenated UUID layout. A parser's
+    /// acceptance of uppercase or compact UUID spellings does not make those
+    /// alternate bytes canonical.
     #[prost(string, tag = "3")]
     pub subject_user: String,
     /// The seat scope: the cert-bound, fleet-unique `device_uuid` this grant is
@@ -280,6 +292,8 @@ pub struct GrantSetPayload {
     /// install-iff-greater check keys on this; authorities publish from 1 (a
     /// fresh consumer starts at 0). Monotonicity is what makes
     /// revocation-by-omission irreversible: a replayed older set never installs.
+    /// The signing device owns the stateful `last_signed_seq + 1` rule; this
+    /// format enforces only the nonzero, JSON-safe wire range.
     #[prost(uint64, tag = "2")]
     pub seq: u64,
     /// The issuing authority's SEC1 public key — a **claim, never a key
@@ -350,9 +364,10 @@ pub enum GrantError {
     /// wrong version never surfaces as a bad signature).
     #[error("unsupported grant format_version")]
     UnsupportedVersion,
-    /// The payload bytes do not decode, or a required field is empty, or an
-    /// identifier/binding exceeds its ceiling, or the validity window is empty
-    /// or inverted. A well-behaved signer never emits any of these.
+    /// The payload bytes do not decode, an identifier is non-canonical, a
+    /// required field is empty, an identifier/binding exceeds its ceiling, a
+    /// set sequence is zero, or the validity window is empty or inverted. A
+    /// well-behaved signer never emits any of these.
     #[error("malformed grant")]
     Malformed,
     /// The `class` is not a known class — fail closed, and refused BY NAME
@@ -402,9 +417,10 @@ pub enum GrantError {
     #[error("grant signing bytes carry the wrong label")]
     SigningBytesLabelMismatch,
     /// [`GrantSetPayload::seq`] exceeds [`GRANT_SET_MAX_SEQ`]. A hard error at
-    /// verify as well as at mint: a set that cannot install is the whole point,
-    /// since one near-`u64::MAX` set at the top of install-iff-greater would
-    /// freeze the grant plane permanently.
+    /// verify as well as at mint: the ceiling keeps the signed value in the
+    /// ceremony rail's lossless JSON integer range and rejects grossly
+    /// out-of-range signer output. It does not replace the signing device's
+    /// stateful `last_signed_seq + 1` rule.
     #[error("grant set seq exceeds the maximum")]
     SeqExceedsMax,
 }
@@ -476,15 +492,45 @@ fn duplicated_ids(records: &[GrantRecord]) -> BTreeSet<String> {
     duplicated
 }
 
+/// The wire grammar for an approval-visible id and ledger key. Keeping this a
+/// positive ASCII profile avoids depending on a renderer's Unicode tables or
+/// normalization behavior across the Rust and Swift implementations.
+fn is_canonical_grant_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let is_alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+
+    !bytes.is_empty()
+        && bytes.len() <= GRANT_MAX_ID_BYTES
+        && bytes.first().is_some_and(|byte| is_alphanumeric(*byte))
+        && bytes.last().is_some_and(|byte| is_alphanumeric(*byte))
+        && bytes
+            .iter()
+            .all(|byte| is_alphanumeric(*byte) || *byte == b'-')
+        && !bytes.windows(2).any(|pair| pair == b"--")
+}
+
+/// `proxenos_types::UserId` displays a UUID in this exact form. Repeating the
+/// small byte grammar here avoids adding a dependency merely to parse and
+/// re-render one identifier while still pinning the cross-language wire form.
+fn is_canonical_subject_user(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f')
+            }
+        })
+}
+
 /// Shape-check a record payload — everything that is a property of the FORMAT
 /// rather than of the clock or of policy. Shared by mint and verify (the
 /// [`crate::verify_cert`] discipline), so a verifier can never admit what a mint
 /// would have refused.
 fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
-    if payload.grant_id.is_empty()
-        || payload.grant_id.len() > GRANT_MAX_ID_BYTES
-        || payload.subject_user.is_empty()
-        || payload.subject_user.len() > GRANT_MAX_ID_BYTES
+    if !is_canonical_grant_id(&payload.grant_id)
+        || !is_canonical_subject_user(&payload.subject_user)
         || payload.seat_device_uuid.is_empty()
         || payload.seat_device_uuid.len() > GRANT_MAX_ID_BYTES
         || payload.binding.len() > GRANT_MAX_BINDING_BYTES
@@ -551,9 +597,10 @@ impl MeshRoot {
     /// (ADR 0029 decision 4). The signing device owns the counter and signs
     /// `last_signed_seq + 1` against its own baseline, exactly as it owns
     /// `epoch` today; a caller-supplied `seq` is the software-root rig's
-    /// affordance, not a licence to pick one. [`GRANT_SET_MAX_SEQ`] backs the
-    /// rule at the format level so no signer, however buggy, can put the plane
-    /// beyond reach.
+    /// affordance, not a licence to pick one. [`GRANT_SET_MAX_SEQ`] bounds the
+    /// wire value but cannot prove this stateful rule; like every finite
+    /// ceiling, its largest accepted value is terminal under
+    /// install-iff-greater.
     ///
     /// `scope` is [`GrantSetPayload::scope_device_uuid`]: `None` for a
     /// fleet-wide set, `Some(device_uuid)` for a set complete for one seat only.
@@ -587,8 +634,8 @@ impl MeshRoot {
     }
 }
 
-/// Shape-check a set payload **at mint**: the sequence ceiling, the record
-/// ceiling, the scope string, and grant-id uniqueness.
+/// Shape-check a set payload **at mint**: the nonzero sequence range, the
+/// record ceiling, the scope string, and grant-id uniqueness.
 ///
 /// The uniqueness rule is deliberately asymmetric with verify. A duplicate id
 /// can only come from a signer bug — the set is root-signed, so nobody else can
@@ -598,6 +645,9 @@ impl MeshRoot {
 /// revocations, so one assembler bug would freeze the fleet's authorization
 /// state. Verify therefore drops the ambiguous records and installs the rest.
 fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
+    if payload.seq == 0 {
+        return Err(GrantError::Malformed);
+    }
     if payload.seq > GRANT_SET_MAX_SEQ {
         return Err(GrantError::SeqExceedsMax);
     }
@@ -664,8 +714,10 @@ pub fn assemble_grant_record(
 ///
 /// This is the surface the signing device drives, so it is where the sequence
 /// rule bites: the device supplies `last_signed_seq + 1` from its own baseline
-/// (see [`MeshRoot::sign_grant_set`]), and [`GRANT_SET_MAX_SEQ`] is enforced
-/// here as well as at verify.
+/// (see [`MeshRoot::sign_grant_set`]), and the nonzero
+/// `1..=`[`GRANT_SET_MAX_SEQ`] wire range is enforced here as well as at
+/// verify. The finite range is serialization hardening, not a substitute for
+/// the stateful signer rule.
 pub fn grant_set_signing_bytes(
     seq: u64,
     issued_at_unix: u64,
@@ -956,8 +1008,8 @@ pub fn verify_grant_record(
 /// installing empty on tamper would hand a tamperer a fleet-wide
 /// authorization-DoS lever — on: an undecodable payload, an unknown
 /// `format_version`, an authority claim that does not match the pinned key
-/// byte-equal, a scope naming another seat, a bad outer signature, a `seq` over
-/// [`GRANT_SET_MAX_SEQ`], or a record count over the ceiling.
+/// byte-equal, a scope naming another seat, a bad outer signature, a `seq`
+/// outside `1..=`[`GRANT_SET_MAX_SEQ`], or a record count over the ceiling.
 ///
 /// **Records drop rather than failing the set**, in two cases, because a set
 /// that cannot install is a set that cannot deliver revocations:
@@ -969,9 +1021,12 @@ pub fn verify_grant_record(
 ///   refuses duplicates outright, so reaching this state means a signer bug;
 ///   the counts are reported for the installer to audit rather than swallowed.
 ///
-/// Rollback resistance is the **caller's** cross-set check on [`VerifiedGrantSet::seq`]:
-/// install iff `candidate.seq() > installed.seq()`. That check is what makes
-/// revocation-by-omission irreversible.
+/// Rollback resistance is the **caller's** cross-set check on
+/// [`VerifiedGrantSet::seq`]: install iff
+/// `candidate.seq() > installed.seq()`. That check is what makes
+/// revocation-by-omission irreversible. The signer independently owns the
+/// stateful `+1` rule; verification cannot reconstruct that history from one
+/// artifact.
 pub fn verify_grant_set(
     set: &GrantSet,
     root_pub_sec1: &[u8],
@@ -1002,6 +1057,9 @@ pub fn verify_grant_set(
         && scope != seat_device_uuid
     {
         return Err(GrantError::ScopeMismatch);
+    }
+    if payload.seq == 0 {
+        return Err(GrantError::Malformed);
     }
     if payload.seq > GRANT_SET_MAX_SEQ {
         return Err(GrantError::SeqExceedsMax);
@@ -1036,12 +1094,13 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
+    const SUBJECT_USER: &str = "abcdef01-2345-4678-9abc-def012345678";
 
     fn payload(class: u32) -> GrantRecordPayload {
         GrantRecordPayload {
             format_version: 0, // the mint stamps it
             grant_id: "grant-0001".into(),
-            subject_user: "user-a".into(),
+            subject_user: SUBJECT_USER.into(),
             seat_device_uuid: "device-a".into(),
             class,
             binding: b"binding-bytes".to_vec(),
@@ -1074,7 +1133,7 @@ mod tests {
             let verified = verify_grant_record(&record, &pk).expect("verify");
             assert_eq!(verified.class(), class);
             assert_eq!(verified.grant_id(), "grant-0001");
-            assert_eq!(verified.subject_user(), "user-a");
+            assert_eq!(verified.subject_user(), SUBJECT_USER);
             assert_eq!(verified.seat_device_uuid(), "device-a");
             assert_eq!(verified.use_count(), None);
             // The binding is only reachable through the clock gate.
@@ -1279,6 +1338,53 @@ mod tests {
     }
 
     #[test]
+    fn approval_visible_identifiers_have_one_canonical_wire_form() {
+        let root = MeshRoot::generate();
+
+        for invalid in [
+            "grant\u{200b}-0001",
+            "gránt-0001",
+            "Grant-0001",
+            "grant_0001",
+            "-grant-0001",
+            "grant-0001-",
+            "grant--0001",
+        ] {
+            let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
+            bad.grant_id = invalid.into();
+            assert_eq!(
+                root.mint_grant_record(bad),
+                Err(GrantError::Malformed),
+                "grant id {invalid:?} must be refused"
+            );
+        }
+
+        // Both edges of the documented id grammar remain useful: a one-byte
+        // id and the storage ceiling itself are legal.
+        for valid in ["g".to_owned(), "x".repeat(GRANT_MAX_ID_BYTES)] {
+            let mut good = payload(GRANT_CLASS_SSH_ADMISSION);
+            good.grant_id = valid;
+            root.mint_grant_record(good).expect("canonical grant id");
+        }
+
+        for invalid in [
+            "user-a",
+            "abcdef01234546789abcdef012345678",
+            "abcdef0-12345-4678-9abc-def012345678",
+            "ABCDEF01-2345-4678-9ABC-DEF012345678",
+            "abcdef01-2345-4678-9abc-def012345678 ",
+        ] {
+            let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
+            bad.subject_user = invalid.into();
+            assert_eq!(
+                root.mint_grant_record(bad),
+                Err(GrantError::Malformed),
+                "subject user {invalid:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
     fn verify_re_enforces_the_shape_guards_a_mint_would_have_refused() {
         // A signer that skipped the mint (external seam misuse, or a future
         // buggy signer) must not get a shape past the verifier.
@@ -1295,6 +1401,27 @@ mod tests {
             verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
             GrantError::ZeroUseCount
         );
+
+        for mutate in [
+            (|p: &mut GrantRecordPayload| p.grant_id = "grant\u{200b}-0001".into())
+                as fn(&mut GrantRecordPayload),
+            |p: &mut GrantRecordPayload| {
+                p.subject_user = "ABCDEF01-2345-4678-9ABC-DEF012345678".into();
+            },
+        ] {
+            let mut malformed = payload(GRANT_CLASS_SSH_ADMISSION);
+            malformed.format_version = GRANT_FORMAT_VERSION;
+            mutate(&mut malformed);
+            let bytes = malformed.encode_to_vec();
+            let record = GrantRecord {
+                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+                payload: bytes,
+            };
+            assert_eq!(
+                verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+                GrantError::Malformed
+            );
+        }
     }
 
     #[test]
@@ -1673,14 +1800,18 @@ mod tests {
     }
 
     #[test]
-    fn a_set_beyond_the_seq_ceiling_is_refused_at_mint_and_at_verify() {
-        // The verify half is the load-bearing one. Refusing only at mint would
-        // still let a buggy or hostile signer's near-u64::MAX set install and
-        // sit permanently at the top of install-iff-greater, after which no
-        // later set — and therefore no revocation — can ever be delivered.
+    fn a_set_sequence_outside_the_wire_range_is_refused_at_mint_and_at_verify() {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
 
+        assert_eq!(
+            root.sign_grant_set(0, NOW, None, vec![]),
+            Err(GrantError::Malformed)
+        );
+        assert_eq!(
+            grant_set_signing_bytes(0, NOW, None, vec![], &pk),
+            Err(GrantError::Malformed)
+        );
         assert_eq!(
             root.sign_grant_set(GRANT_SET_MAX_SEQ + 1, NOW, None, vec![]),
             Err(GrantError::SeqExceedsMax)
@@ -1689,29 +1820,40 @@ mod tests {
             grant_set_signing_bytes(u64::MAX, NOW, None, vec![], &pk),
             Err(GrantError::SeqExceedsMax)
         );
-        // The ceiling itself is admissible — an off-by-one here would retire a
-        // legal sequence.
+        root.sign_grant_set(1, NOW, None, vec![])
+            .expect("the initial sequence is legal");
+
+        // The ceiling itself is admissible, and therefore terminal under
+        // install-iff-greater. This boundary test is deliberately honest about
+        // the finite range: signer-owned +1 sequencing, not the ceiling, makes
+        // the value unreachable over the product's lifetime.
         root.sign_grant_set(GRANT_SET_MAX_SEQ, NOW, None, vec![])
             .expect("the ceiling value is legal");
 
-        // Assembled past the mint guard, the way a signer that skipped it would.
-        let payload_bytes = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
-            seq: u64::MAX,
-            authority_key_sec1: pk.clone(),
-            records: vec![],
-            scope_device_uuid: None,
-            issued_at_unix: NOW,
+        // Assemble past the mint guard, the way an external signer that
+        // skipped it would. Both ends are independently re-enforced at verify.
+        for (seq, expected) in [
+            (0, GrantError::Malformed),
+            (u64::MAX, GrantError::SeqExceedsMax),
+        ] {
+            let payload_bytes = GrantSetPayload {
+                format_version: GRANT_SET_FORMAT_VERSION,
+                seq,
+                authority_key_sec1: pk.clone(),
+                records: vec![],
+                scope_device_uuid: None,
+                issued_at_unix: NOW,
+            }
+            .encode_to_vec();
+            let poisoned = GrantSet {
+                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+                payload: payload_bytes,
+            };
+            assert_eq!(
+                verify_grant_set(&poisoned, &pk, "device-a").unwrap_err(),
+                expected
+            );
         }
-        .encode_to_vec();
-        let poisoned = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
-            payload: payload_bytes,
-        };
-        assert_eq!(
-            verify_grant_set(&poisoned, &pk, "device-a").unwrap_err(),
-            GrantError::SeqExceedsMax
-        );
     }
 
     #[test]

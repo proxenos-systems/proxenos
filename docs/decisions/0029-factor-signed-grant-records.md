@@ -42,7 +42,10 @@ file-based ceremony I/O as a load-bearing isolation property.
    `device_uuid` — the cert-bound fleet-unique identity, resolved to the
    live `EndpointId` through the installed snapshot at verify time —
    never a hostname (naming is advisory) and never a bare transport key
-   (not fleet-unique, rotates).
+   (not fleet-unique, rotates). The signed scalar identifiers have one
+   cross-language wire form: grant ids match
+   `[a-z0-9]+(?:-[a-z0-9]+)*`, and `subject_user` is `UserId`'s canonical
+   lowercase, hyphenated UUID display form.
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never
@@ -80,10 +83,13 @@ file-based ceremony I/O as a load-bearing isolation property.
      signed near `u64::MAX` **permanently bricks the grant plane**, because
      install-iff-greater then admits nothing ever again — revocation
      becomes impossible while every grant already installed stands to its
-     TTL. `GRANT_SET_MAX_SEQ` (2^53 − 1, the JSON-safe integer bound the
-     ceremony rail marshals through) backs the rule at the format level,
-     enforced at mint **and at verify**, since only refusing the artifact
-     makes the top of the ordering unreachable.
+     TTL. The owned baseline and `+1` rule are the control that prevents such
+     a jump. `GRANT_SET_MAX_SEQ` (2^53 − 1, the JSON-safe integer bound the
+     ceremony rail marshals through) is still enforced at mint **and at
+     verify** to preserve lossless cross-language transport and reject grossly
+     out-of-range signer output, but it does not prove monotonicity: every
+     finite accepted range has a terminal largest value. Stateful signer
+     ownership makes that value unreachable over the product's lifetime.
    - *Freshness is carried, and its policy is not frozen.*
      `GrantSetPayload.issued_at_unix` lets a seat distinguish "this is the
      newest set" from "the operator signed a revocation an hour ago and my

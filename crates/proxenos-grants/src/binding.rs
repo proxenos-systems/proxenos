@@ -238,19 +238,56 @@ pub enum Binding {
     InferenceEgress(InferenceEgressBinding),
 }
 
+/// Unicode 17.0's complete union of `General_Category=Format` and
+/// `Default_Ignorable_Code_Point`.
+///
+/// Sources: `https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt`
+/// and `https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt`.
+///
+/// The literal table is deliberate: using a toolchain's evolving Unicode table
+/// would silently change which already-signed v1 bindings a verifier accepts
+/// after a compiler upgrade. This is only the formatting/invisibility guard;
+/// it does not settle the separate normalization and confusable-character
+/// policy.
+fn is_format_or_default_ignorable(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061c}'
+            | '\u{06dd}'
+            | '\u{070f}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08e2}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 /// Reject codepoints that make a rendered approval line lie about itself:
 /// controls (which can truncate or restart a line), line/paragraph separators,
-/// and the bidi/zero-width formatting characters that let one member visually
+/// and format/default-ignorable characters that let one member visually
 /// impersonate another or hide inside it. The approval screen is a security
 /// surface, so what can appear on it is part of the format.
 fn check_renderable(s: &str) -> Result<(), GrantsError> {
     if s.chars().any(|c| {
-        c.is_control()
-            || matches!(c, '\u{2028}' | '\u{2029}')
-            || ('\u{200b}'..='\u{200f}').contains(&c)
-            || ('\u{202a}'..='\u{202e}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c)
-            || c == '\u{feff}'
+        c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || is_format_or_default_ignorable(c)
     }) {
         return Err(GrantsError::MalformedBinding);
     }
@@ -297,15 +334,29 @@ fn check_wildcard(any: bool, set: &[String]) -> Result<(), GrantsError> {
     }
 }
 
-/// An OpenSSH SHA-256 fingerprint: `SHA256:` + 43 unpadded base64 characters.
+fn base64_value(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// An OpenSSH SHA-256 fingerprint: `SHA256:` + the canonical 43-character
+/// unpadded Base64 encoding of exactly 32 bytes.
 fn check_fingerprint(fp: &str) -> Result<(), GrantsError> {
     let Some(b64) = fp.strip_prefix("SHA256:") else {
         return Err(GrantsError::MalformedFingerprint);
     };
     if b64.len() != 43
-        || !b64
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+        || !b64.bytes().all(|c| base64_value(c).is_some())
+        // Thirty-two bytes leave four data bits in the final sextet. Its two
+        // unused low bits must be zero; accepting other values would admit
+        // alternate spellings that OpenSSH will never emit.
+        || base64_value(b64.as_bytes()[42]).is_none_or(|v| v & 0b11 != 0)
     {
         return Err(GrantsError::MalformedFingerprint);
     }
@@ -378,6 +429,15 @@ impl SshSigningBinding {
             check_set(&self.sshsig_namespaces, true)?;
         } else if !self.sshsig_namespaces.is_empty() {
             return Err(GrantsError::MalformedBinding);
+        }
+        let rows = self.requester_device_uuids.len()
+            + self.key_fingerprints.len()
+            + self.kinds.len()
+            + self.users.len()
+            + self.dest_hostkey_fingerprints.len()
+            + self.sshsig_namespaces.len();
+        if rows > BINDING_MAX_TOTAL_ROWS {
+            return Err(GrantsError::SetTooLarge);
         }
         Ok(())
     }

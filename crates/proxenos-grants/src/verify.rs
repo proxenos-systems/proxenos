@@ -114,10 +114,20 @@ pub struct VerifyCtx<'a> {
     /// would make "never received a grant set" indistinguishable from "was
     /// granted everything".
     pub set: Option<&'a VerifiedGrantSet>,
-    /// The seat user this verdict is for.
+    /// The seat user this verdict is for, in `UserId`'s canonical lowercase,
+    /// hyphenated UUID display form. Enforcement points should render their
+    /// typed local `UserId`, never copy this value from the grant record.
     pub subject_user: &'a str,
-    /// This seat's own `device_uuid` — the seat scope a grant must name.
-    pub seat_device_uuid: &'a str,
+    /// This seat's own stable `device_uuid`.
+    ///
+    /// It is accepted only when the snapshot binds it to
+    /// [`Self::local_endpoint_id`]. Both values are required because an
+    /// `EndpointId` is not a fleet-unique reverse-lookup key.
+    pub local_device_uuid: &'a str,
+    /// This process's actual transport `EndpointId`, paired with
+    /// [`Self::local_device_uuid`] through the installed snapshot before any
+    /// grant is considered.
+    pub local_endpoint_id: [u8; 32],
     /// Now, in unix seconds.
     pub now_unix: u64,
     /// How stale an installed set may be before every new operation denies.
@@ -144,6 +154,11 @@ pub enum DenyReason {
     GrantExpired,
     /// The dialing or requesting peer is not a current member.
     PeerNotMember,
+    /// The snapshot does not currently bind this enforcing subject seat's
+    /// `device_uuid` to its actual `EndpointId`. Distinct from
+    /// [`Self::PeerNotMember`]: losing the local seat and losing the remote
+    /// caller require different operator actions.
+    SubjectSeatNotMember,
     /// A covering grant's validity window exceeds its class ceiling.
     ClassWindowExceeded,
     /// A covering grant's counted budget is exhausted.
@@ -168,6 +183,7 @@ impl DenyReason {
             Self::NoMatchingGrant => "no_matching_grant",
             Self::GrantExpired => "grant_expired",
             Self::PeerNotMember => "peer_not_member",
+            Self::SubjectSeatNotMember => "subject_seat_not_member",
             Self::ClassWindowExceeded => "class_window_exceeded",
             Self::BudgetExhausted => "budget_exhausted",
             Self::LedgerUnavailable => "ledger_unavailable",
@@ -198,6 +214,7 @@ fn specificity(reason: DenyReason) -> u8 {
     match reason {
         DenyReason::NoMatchingGrant => 0,
         DenyReason::PeerNotMember => 1,
+        DenyReason::SubjectSeatNotMember => 1,
         DenyReason::GrantExpired => 2,
         DenyReason::ClassWindowExceeded => 3,
         DenyReason::PromptUnavailable => 4,
@@ -211,7 +228,7 @@ fn specificity(reason: DenyReason) -> u8 {
 
 /// Does `binding` cover `op`? Pure set membership — no clock, no ledger, no
 /// snapshot.
-fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid: &str) -> bool {
     match (binding, op) {
         (
             Binding::SshAdmission(b),
@@ -237,7 +254,7 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, ctx: &VerifyCtx<'_
                     // A peer naming this seat's own device_uuid is the self
                     // case arriving over the wire; it must not borrow the peer
                     // list's authority.
-                    if *uuid == ctx.seat_device_uuid {
+                    if *uuid == local_device_uuid {
                         b.allow_self_requester
                     } else {
                         b.requester_device_uuids.iter().any(|r| r == uuid)
@@ -305,14 +322,26 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, ctx: &VerifyCtx<'_
     }
 }
 
+/// Validate the enforcing seat's claimed stable name against its actual
+/// transport identity.
+///
+/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup.
+/// More than one current device may present the same endpoint id, so reversing
+/// through [`AuthorizedSet::device_uuid_of`] would choose by randomized
+/// `HashMap` iteration and make grant scope nondeterministic.
+fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
+    (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id))
+        .then_some(ctx.local_device_uuid)
+}
+
 /// Is the peer this operation names still a current member?
-fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
     let peer = match op {
         ClassOperation::SshAdmission { dialer, .. } => Some(*dialer),
         ClassOperation::SshSigning {
             requester: Requester::Peer(uuid),
             ..
-        } if *uuid != ctx.seat_device_uuid => Some(*uuid),
+        } if *uuid != local_device_uuid => Some(*uuid),
         _ => None,
     };
     match peer {
@@ -327,6 +356,7 @@ fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
 fn candidates<'s>(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'s>,
+    local_device_uuid: &str,
 ) -> Result<(Vec<(CurrentGrantRecord<'s>, Binding)>, bool), DenyReason> {
     let Some(set) = ctx.set else {
         return Err(DenyReason::NoGrantSet);
@@ -336,7 +366,7 @@ fn candidates<'s>(
     let mut out = Vec::new();
     for record in set.records() {
         if record.class() != class.discriminant()
-            || record.seat_device_uuid() != ctx.seat_device_uuid
+            || record.seat_device_uuid() != local_device_uuid
             || record.subject_user() != ctx.subject_user
         {
             continue;
@@ -355,7 +385,7 @@ fn candidates<'s>(
             // unrelated grant was live.
             if let Some(at_start) = record.valid_at(record.not_before_unix())
                 && let Ok(b) = decode_binding(class, at_start.binding())
-                && binding_covers(&b, op, ctx)
+                && binding_covers(&b, op, local_device_uuid)
             {
                 expired_covering = true;
             }
@@ -374,8 +404,11 @@ fn candidates<'s>(
 /// Order, and why it is this order:
 /// 1. **Staleness first**, over the whole set — a seat that may be missing a
 ///    revocation should not be reasoning about individual grants at all.
-/// 2. Class, seat scope, and subject — cheap identity filters.
-/// 3. The validity window, which is what unlocks the binding.
+/// 2. Check that the snapshot binds this process's claimed `device_uuid` to its
+///    actual `EndpointId`, which proves the subject seat is current and yields
+///    the only seat scope the verifier will accept; then check any
+///    operation-named peer's membership.
+/// 3. Class, seat scope, subject, and validity window.
 /// 4. Whether the binding covers the operation, then the class ceiling, then
 ///    the human-in-loop mark. Coverage comes first deliberately: a reason like
 ///    `class_window_exceeded` is only meaningful for a candidate that actually
@@ -411,10 +444,13 @@ pub async fn verify(
             return Verdict::Deny(DenyReason::GrantSetStale);
         }
     }
-    if !peer_is_member(op, ctx) {
+    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+        return Verdict::Deny(DenyReason::SubjectSeatNotMember);
+    };
+    if !peer_is_member(op, ctx, local_device_uuid) {
         return Verdict::Deny(DenyReason::PeerNotMember);
     }
-    let (mut matched, expired_covering) = match candidates(op, ctx) {
+    let (mut matched, expired_covering) = match candidates(op, ctx, local_device_uuid) {
         Ok(c) => c,
         Err(reason) => return Verdict::Deny(reason),
     };
@@ -432,7 +468,7 @@ pub async fn verify(
     });
 
     for (record, binding) in &matched {
-        if !binding_covers(binding, op, ctx) {
+        if !binding_covers(binding, op, local_device_uuid) {
             continue;
         }
         let window = record
@@ -487,29 +523,35 @@ impl DenyReason {
 /// **The ledger is deliberately skipped.** Budgets gate NEW operations; an
 /// exhausted count is not a withdrawal of authorization, and consulting it here
 /// would tear down the very stream a count-of-1 admission grant just admitted.
-/// Teardown triggers are revocation-by-omission and TTL expiry.
+/// Teardown triggers are revocation-by-omission, TTL expiry, and membership
+/// loss.
 ///
-/// Membership is skipped for the same reason it is skipped elsewhere in the
-/// sweep: snapshot install already owns tearing down de-membered peers, so
-/// checking it here would duplicate a control rather than add one. This is
-/// therefore **not** a complete liveness predicate on its own — it is the
-/// grant-plane half of one.
+/// Membership is checked for both the enforcing subject seat and any peer the
+/// operation names. This makes the predicate safe for consumers without a
+/// separate membership sweep, and keeps subject-seat revocation effective for
+/// local-only operations such as inference egress and self-requested signing.
 ///
-/// **Staleness is a third skip**, alongside the ledger and membership: this
+/// **Staleness is the other deliberate skip**, alongside the ledger: this
 /// function does not read `ctx.max_set_staleness_secs` at all. A sweep that
 /// wants a frozen-courier seat to tear down live connections must compare
 /// `set.issued_at_unix()` against its own ceiling BEFORE calling. (Whether it
 /// should is an open operator decision; the point here is that no value in that
 /// field changes this function in either direction.)
 pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
-    match candidates(op, ctx) {
+    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+        return false;
+    };
+    if !peer_is_member(op, ctx, local_device_uuid) {
+        return false;
+    }
+    match candidates(op, ctx, local_device_uuid) {
         Ok((matched, _)) => matched.iter().any(|(record, binding)| {
             !record.human_in_loop()
                 && record
                     .expires_at_unix()
                     .saturating_sub(record.not_before_unix())
                     <= class_max_validity_secs(op.class())
-                && binding_covers(binding, op, ctx)
+                && binding_covers(binding, op, local_device_uuid)
         }),
         Err(_) => false,
     }

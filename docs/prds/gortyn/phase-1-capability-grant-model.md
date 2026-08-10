@@ -70,7 +70,13 @@ enforcement points that warrant one.
    - *The grant id* is the ledger key and the revocation reference — an
      identity, not a replay nonce. Contrast recorded: the envelope is
      deliberately nonce-less because it needed no counting; budgets do, so
-     grant records get an id and (where present) a counted ledger entry.
+     grant records get an id and (where present) a counted ledger entry. Its
+     wire grammar is `[a-z0-9]+(?:-[a-z0-9]+)*`, a positive renderer-stable
+     profile for an approval-visible ledger key.
+   - *The subject user* is encoded as `UserId`'s canonical lowercase,
+     hyphenated UUID display form. Alternate but parseable UUID spellings are
+     not valid signed bytes; the Rust and Swift encoders must converge before
+     the phone signs them.
    - *Use-count is optional*: absent = unbounded uses within TTL (the
      standing-authorization shape); present = a counted budget.
 2. **Courier-never-authority, restated at grant scope.** No daemon, relay, or
@@ -111,12 +117,18 @@ enforcement points that warrant one.
    Grant records travel inside a **grant-set artifact** — root-signed, with a
    monotonic sequence, installed under the caller-owned install-iff-greater
    rule and distributed exactly like snapshots (file, and coordinator
-   publish with the immediate sweep). **Revoking a grant = omitting it from
-   the next grant-set** — the same discipline the cert plane uses (retiring a
-   cert is omitting it from the next snapshot; resurrection-by-replay is
-   blocked by monotonicity). Device-scoped revocation and TTL expiry are the
-   other two invalidation paths; all three are offline-verifiable at the
-   seat. This deliberately adds **no new revocation namespace** (the
+   publish with the immediate sweep). The signing device owns this sequence:
+   its baseline starts at zero and advances by exactly one, while the format
+   accepts only the nonzero JSON-safe range. The finite wire ceiling is
+   transport hardening, not a substitute for that stateful rule; its largest
+   accepted value is necessarily terminal under install-iff-greater.
+   **Revoking a grant = omitting it from the next grant-set** — the same
+   discipline the cert plane
+   uses (retiring a cert is omitting it from the next snapshot;
+   resurrection-by-replay is blocked by monotonicity). Device-scoped
+   revocation and TTL expiry are the other two invalidation paths; all three
+   are offline-verifiable at the seat. This deliberately adds **no new
+   revocation namespace** (the
    byzantion/1.2 freeze declined one, naming presentation-based verification
    as the revisit trigger — this design answers that trigger without
    reopening it) and **no snapshot change** (ADR 0019: any
@@ -332,6 +344,12 @@ phase of its own); any snapshot format change.
 - Final latency/size targets — set after first spike baselines (house rule).
 - Ceremony-request v4 exact schema + digest block — owner: the phone-side
   increment; mirrors the v3 relay-block discipline.
+- `inference-egress` request-class time semantics — owner: the operator before
+  A3 freezes the binding. Today a grant for class `small` follows later edits to
+  the seat's operator-owned model-class overrides. Either ratify that dynamic
+  delegation and make the phone render “models this seat now or later labels
+  Small,” or bind stable classification provenance / explicit model membership
+  so relabeling cannot widen an already-signed grant.
 - Grant-set scoping granularity (one set per fleet vs per seat scope) —
   decide at spike close from the install/sweep ergonomics; either fits the
   format.

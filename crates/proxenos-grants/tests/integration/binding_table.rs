@@ -5,11 +5,14 @@
 //! refusals, and round-trip stability.
 
 use prost::Message;
-use proxenos_grants::binding::{SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding};
+use proxenos_grants::binding::{
+    BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding,
+};
 use proxenos_grants::{
     Binding, GrantClass, GrantsError, InferenceEgressBinding, ProviderScope, SshSigningBinding,
     decode_binding, encode_binding,
 };
+use proxenos_mesh_cert::GRANT_MAX_BINDING_BYTES;
 
 use crate::fixtures::*;
 
@@ -208,6 +211,40 @@ fn a_malformed_fingerprint_is_refused() {
             GrantsError::MalformedFingerprint,
             "{bad} must be refused"
         );
+    }
+}
+
+#[test]
+fn sha256_fingerprint_pad_bits_have_one_canonical_spelling() {
+    // A 32-byte digest leaves four data bits in the 43rd Base64 character, so
+    // only every fourth alphabet value has zeroes in the two unused low bits.
+    // Checking length + alphabet alone accepts three alternate strings for the
+    // same bit sequence, none of which OpenSSH emits.
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (value, tail) in alphabet.chars().enumerate() {
+        let fingerprint = format!("SHA256:{}{tail}", "A".repeat(42));
+        let b = SshSigningBinding {
+            allow_self_requester: true,
+            requester_device_uuids: vec![],
+            key_fingerprints: vec![fingerprint.clone()],
+            kinds: vec![SIGN_KIND_SSHSIG.into()],
+            any_user: false,
+            users: vec![],
+            any_destination: false,
+            dest_hostkey_fingerprints: vec![],
+            allow_unbound_destination: false,
+            sshsig_namespaces: vec!["git".into()],
+        };
+        let result = decode_binding(GrantClass::SshSigning, &b.encode_to_vec());
+        if value % 4 == 0 {
+            result.unwrap_or_else(|e| panic!("canonical tail {tail} was refused: {e}"));
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                GrantsError::MalformedFingerprint,
+                "non-zero pad bits in tail {tail} must be refused"
+            );
+        }
     }
 }
 
@@ -584,6 +621,21 @@ fn unrenderable_codepoints_are_refused() {
     for bad in [
         "mac\u{202e}dev",
         "mac\u{200b}dev",
+        "mac\u{061c}dev",
+        "mac\u{2060}dev",
+        "mac\u{206a}dev",
+        "mac\u{206b}dev",
+        "mac\u{206c}dev",
+        "mac\u{206d}dev",
+        "mac\u{206e}dev",
+        "mac\u{206f}dev",
+        // General_Category=Format but not Default_Ignorable_Code_Point.
+        "mac\u{0600}dev",
+        "mac\u{13430}dev",
+        // Default_Ignorable_Code_Point but not General_Category=Format.
+        "mac\u{034f}dev",
+        "mac\u{fe00}dev",
+        "mac\u{e0001}dev",
         "mac\ndev",
         "mac\u{2028}dev",
     ] {
@@ -595,6 +647,29 @@ fn unrenderable_codepoints_are_refused() {
             decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()).unwrap_err(),
             GrantsError::MalformedBinding,
             "{bad:?} must not reach an approval line"
+        );
+    }
+
+    // Pin both ends of every range in the frozen Unicode 17.0
+    // Cf ∪ Default_Ignorable_Code_Point table. Sampling only the headline
+    // bidi characters would let a later "simplification" silently reopen one
+    // of the less familiar ranges.
+    for codepoint in [
+        0x00ad, 0x034f, 0x0600, 0x0605, 0x061c, 0x06dd, 0x070f, 0x0890, 0x0891, 0x08e2, 0x115f,
+        0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x200b, 0x200f, 0x202a, 0x202e, 0x2060, 0x206f,
+        0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0xfff0, 0xfffb, 0x110bd, 0x110cd, 0x13430, 0x1343f,
+        0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0000, 0xe0fff,
+    ] {
+        let c = char::from_u32(codepoint).expect("Unicode scalar");
+        let bad = format!("mac{c}dev");
+        let b = SshAdmissionBinding {
+            dialer_device_uuids: vec![bad],
+            target_services: vec!["ssh".into()],
+        };
+        assert_eq!(
+            decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()).unwrap_err(),
+            GrantsError::MalformedBinding,
+            "U+{codepoint:04X} must not reach an approval line"
         );
     }
 }
@@ -618,5 +693,67 @@ fn a_binding_that_would_flood_the_approval_screen_is_refused() {
     assert_eq!(
         decode_binding(GrantClass::InferenceEgress, &fat.encode_to_vec()).unwrap_err(),
         GrantsError::SetTooLarge
+    );
+}
+
+#[test]
+fn ssh_signing_total_row_limit_has_an_exact_boundary() {
+    fn short_members(count: usize) -> Vec<String> {
+        "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz"
+            .chars()
+            .take(count)
+            .map(|c| c.to_string())
+            .collect()
+    }
+
+    fn fingerprints() -> Vec<String> {
+        let mut values: Vec<_> = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            .chars()
+            .map(|head| format!("SHA256:{head}{}A", "A".repeat(41)))
+            .collect();
+        values.sort();
+        values
+    }
+
+    fn dense_binding(namespace_rows: usize) -> SshSigningBinding {
+        SshSigningBinding {
+            allow_self_requester: false,
+            requester_device_uuids: short_members(64),
+            key_fingerprints: fingerprints(),
+            // Canonical byte order, not the vocabulary declaration order.
+            kinds: vec![SIGN_KIND_SSHSIG.into(), SIGN_KIND_USERAUTH.into()],
+            any_user: false,
+            users: short_members(64),
+            any_destination: false,
+            dest_hostkey_fingerprints: vec![HOST_FP.into()],
+            allow_unbound_destination: false,
+            sshsig_namespaces: short_members(namespace_rows),
+        }
+    }
+
+    // 64 requesters + 64 keys + 2 kinds + 64 users + 1 destination + 61
+    // namespaces = 256. Short strings keep this below the independent record
+    // binding-byte ceiling, so the test observes the row limit itself.
+    let exact = dense_binding(61);
+    let exact_bytes = exact.encode_to_vec();
+    assert_eq!(
+        exact.requester_device_uuids.len()
+            + exact.key_fingerprints.len()
+            + exact.kinds.len()
+            + exact.users.len()
+            + exact.dest_hostkey_fingerprints.len()
+            + exact.sshsig_namespaces.len(),
+        BINDING_MAX_TOTAL_ROWS
+    );
+    assert!(exact_bytes.len() < GRANT_MAX_BINDING_BYTES);
+    decode_binding(GrantClass::SshSigning, &exact_bytes).expect("256 rows are legal");
+
+    let over = dense_binding(62);
+    let over_bytes = over.encode_to_vec();
+    assert!(over_bytes.len() < GRANT_MAX_BINDING_BYTES);
+    assert_eq!(
+        decode_binding(GrantClass::SshSigning, &over_bytes).unwrap_err(),
+        GrantsError::SetTooLarge,
+        "257 rows must not reach the approval screen"
     );
 }

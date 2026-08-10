@@ -17,11 +17,11 @@ pub const NOW: u64 = 1_800_000_000;
 pub const SEAT: &str = "odin-dev";
 pub const PEER: &str = "mac-dev";
 pub const OTHER: &str = "frigg-dev";
-pub const USER: &str = "user-a";
+pub const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 /// A well-formed OpenSSH SHA-256 fingerprint (43 unpadded base64 chars).
 pub const KEY_FP: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-pub const HOST_FP: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+pub const HOST_FP: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
 
 pub fn admission_binding(dialers: &[&str]) -> Binding {
     Binding::SshAdmission(SshAdmissionBinding {

@@ -9,7 +9,7 @@ use proxenos_grants::{
     ClassOperation, DenyReason, GrantClass, MintCompareError, Requester, SignKind, Verdict,
     VerifyCtx, covered, mint_compare, verify,
 };
-use proxenos_mesh_cert::MeshRoot;
+use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, VerifierPolicy};
 
 use crate::fixtures::*;
 
@@ -22,10 +22,50 @@ fn ctx<'a>(
         snapshot,
         set,
         subject_user: USER,
-        seat_device_uuid: SEAT,
+        local_device_uuid: SEAT,
+        // The normal fixture names SEAT first, but omission tests deliberately
+        // have no mapping for its real endpoint. Use a never-minted sentinel in
+        // that case so the verifier, rather than the test helper, observes the
+        // missing subject seat.
+        local_endpoint_id: snapshot.endpoint_of(SEAT).unwrap_or([u8::MAX; 32]),
         now_unix: now,
         max_set_staleness_secs: proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
     }
+}
+
+fn snapshot_with_shared_endpoint(
+    root: &MeshRoot,
+    members: &[&str],
+    endpoint_id: [u8; 32],
+) -> AuthorizedSet {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|device_uuid| {
+            root.mint(CertPayload {
+                format_version: 0,
+                endpoint_id: endpoint_id.to_vec(),
+                device_uuid: (*device_uuid).to_owned(),
+                role: String::new(),
+                allowed_routes: vec![],
+                chain_depth: 1,
+                not_after_unix: NOW + 86_400,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: NOW - 86_400,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+                user_id: String::new(),
+            })
+            .expect("mint shared-endpoint cert")
+        })
+        .collect();
+    AuthorizedSet::from_snapshot(
+        &root.sign_snapshot(1, &certs, &[]),
+        &root.root_public_sec1(),
+        NOW,
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("shared-endpoint snapshot")
 }
 
 fn admission_op<'a>(dialer: &'a str) -> ClassOperation<'a> {
@@ -113,6 +153,183 @@ async fn a_non_member_dialer_is_refused_by_name() {
 }
 
 #[tokio::test]
+async fn a_removed_subject_seat_cannot_dispatch_inference_or_remain_covered() {
+    let root = MeshRoot::generate();
+    // The peer remains current, but this enforcing seat's endpoint does not.
+    let snap = snapshot_with(&root, &[PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::InferenceEgress,
+            &egress_binding("anthropic", &["claude-x"], &["large"]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+    let op = ClassOperation::InferenceEgress {
+        provider: "anthropic",
+        endpoint_host: "api.anthropic.com",
+        model: "claude-x",
+        request_class: Some("large"),
+    };
+
+    assert_eq!(
+        verify(&op, &c, &ledger).await,
+        Verdict::Deny(DenyReason::SubjectSeatNotMember)
+    );
+    assert!(
+        !covered(&op, &c),
+        "covered must apply subject-seat membership even for a local-only operation"
+    );
+}
+
+#[tokio::test]
+async fn a_removed_subject_seat_cannot_self_request_a_signature() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[PEER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshSigning,
+            &signing_binding_userauth(&["git"], &[HOST_FP]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let c = ctx(&snap, Some(&set), NOW);
+    let op = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(HOST_FP),
+        },
+    };
+
+    assert_eq!(
+        verify(&op, &c, &ledger).await,
+        Verdict::Deny(DenyReason::SubjectSeatNotMember)
+    );
+    assert!(!covered(&op, &c));
+}
+
+#[tokio::test]
+async fn the_local_endpoint_cannot_borrow_another_current_seats_grant_scope() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, OTHER]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::InferenceEgress,
+            &egress_binding("anthropic", &["claude-x"], &["large"]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let mut c = ctx(&snap, Some(&set), NOW);
+    // Simulate this process actually holding OTHER's transport identity. The
+    // old string API let a caller still claim SEAT here and borrow its grants.
+    c.local_endpoint_id = snap.endpoint_of(OTHER).expect("OTHER is current");
+    let op = ClassOperation::InferenceEgress {
+        provider: "anthropic",
+        endpoint_host: "api.anthropic.com",
+        model: "claude-x",
+        request_class: Some("large"),
+    };
+
+    assert_eq!(
+        verify(&op, &c, &ledger).await,
+        Verdict::Deny(DenyReason::SubjectSeatNotMember),
+        "SEAT's name is not current for OTHER's actual endpoint"
+    );
+    assert!(!covered(&op, &c));
+}
+
+#[tokio::test]
+async fn a_shared_endpoint_id_does_not_make_local_grant_scope_nondeterministic() {
+    let root = MeshRoot::generate();
+    let shared_endpoint = [0x5a; 32];
+    let snap = snapshot_with_shared_endpoint(&root, &[SEAT, OTHER], shared_endpoint);
+    assert_eq!(snap.endpoint_of(SEAT), Some(shared_endpoint));
+    assert_eq!(snap.endpoint_of(OTHER), Some(shared_endpoint));
+
+    let binding = egress_binding("anthropic", &["claude-x"], &["large"]);
+    let seat_record = record_payload("g-seat", GrantClass::InferenceEgress, &binding);
+    let mut other_record = record_payload("g-other", GrantClass::InferenceEgress, &binding);
+    other_record.seat_device_uuid = OTHER.into();
+    let set = signed_set(&root, vec![seat_record, other_record]);
+    let ledger = MemoryLedger::new();
+    let op = ClassOperation::InferenceEgress {
+        provider: "anthropic",
+        endpoint_host: "api.anthropic.com",
+        model: "claude-x",
+        request_class: Some("large"),
+    };
+
+    let seat_ctx = ctx(&snap, Some(&set), NOW);
+    assert_eq!(
+        verify(&op, &seat_ctx, &ledger).await,
+        Verdict::Allow {
+            grant_id: "g-seat".into()
+        }
+    );
+
+    let mut other_ctx = ctx(&snap, Some(&set), NOW);
+    other_ctx.local_device_uuid = OTHER;
+    assert_eq!(
+        verify(&op, &other_ctx, &ledger).await,
+        Verdict::Allow {
+            grant_id: "g-other".into()
+        },
+        "the explicit UUID selects the scope even when the endpoint is shared"
+    );
+}
+
+#[tokio::test]
+async fn membership_denial_precedence_is_stale_then_subject_then_peer() {
+    let root = MeshRoot::generate();
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshAdmission,
+            &admission_binding(&[PEER]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let nobody = snapshot_with(&root, &[]);
+
+    let stale_now = NOW + proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS + 1;
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&nobody, Some(&set), stale_now),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::GrantSetStale),
+        "whole-set freshness remains the outermost gate"
+    );
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&nobody, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::SubjectSeatNotMember),
+        "the local seat is diagnosed before an operation-named peer"
+    );
+
+    let only_local = snapshot_with(&root, &[SEAT]);
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&only_local, Some(&set), NOW),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::PeerNotMember)
+    );
+}
+
+#[tokio::test]
 async fn a_grant_for_another_seat_or_subject_never_matches() {
     let root = MeshRoot::generate();
     let snap = snapshot_with(&root, &[SEAT, PEER]);
@@ -128,7 +345,7 @@ async fn a_grant_for_another_seat_or_subject_never_matches() {
         GrantClass::SshAdmission,
         &admission_binding(&[PEER]),
     );
-    other_user.subject_user = "someone-else".into();
+    other_user.subject_user = "00000000-0000-0000-0000-000000000002".into();
 
     let set = signed_set(&root, vec![other_seat, other_user]);
     let ledger = MemoryLedger::new();
@@ -306,6 +523,13 @@ async fn covered_follows_revocation_by_omission_and_ttl() {
         &admission_op(PEER),
         &ctx(&snap, Some(&empty), NOW)
     ));
+    // Peer membership is part of coverage too. Consumers may still perform a
+    // transport-level sweep, but covered() is safe when used without one.
+    let peer_removed = snapshot_with(&root, &[SEAT]);
+    assert!(!covered(
+        &admission_op(PEER),
+        &ctx(&peer_removed, Some(&set), NOW)
+    ));
 }
 
 #[tokio::test]
@@ -400,8 +624,10 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
         (DenyReason::NoMatchingGrant, "no_matching_grant"),
         (DenyReason::GrantExpired, "grant_expired"),
         (DenyReason::PeerNotMember, "peer_not_member"),
+        (DenyReason::SubjectSeatNotMember, "subject_seat_not_member"),
         (DenyReason::ClassWindowExceeded, "class_window_exceeded"),
         (DenyReason::BudgetExhausted, "budget_exhausted"),
+        (DenyReason::LedgerUnavailable, "ledger_unavailable"),
         (DenyReason::PromptUnavailable, "prompt_unavailable"),
     ] {
         assert_eq!(reason.as_str(), s);
@@ -435,7 +661,7 @@ fn mint_compare_refuses_every_widening_axis() {
     );
 
     let mut other_subject = parent.clone();
-    other_subject.subject_user = "someone-else".into();
+    other_subject.subject_user = "00000000-0000-0000-0000-000000000002".into();
     assert_eq!(
         mint_compare(&other_subject, &parent),
         Err(MintCompareError::IdentityMismatch)
