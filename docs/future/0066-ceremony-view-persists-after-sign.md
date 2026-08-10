@@ -1,8 +1,16 @@
 # future/0066 — Proxenos Root: the ceremony diff view persists after signing
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
+> **Resolved:** gortyn/1.1 B4 follow-up (2026-08-10) — `approveAndSign`'s
+> success arm now retires the whole imported-request state (request,
+> diff, allocations, edited petnames, preflight refusals, loss-path
+> confirmations); the post-sign surface is the status line + the
+> import-independent export row. A sign failure still keeps the request
+> visible beside its refusal. The stale view was worse than cosmetic:
+> the diff re-rendered against the RELOADED baseline as a phantom
+> "will sign epoch N+1" ceremony over already-applied rows.
 > **Blocking:** Not blocking — cosmetic-with-a-safe-floor. Observed live
 > at the epoch-18 transition (2026-08-10, gortyn/1.1 B4): after Face-ID
 > signing, the imported request's diff rows and sign affordance remained

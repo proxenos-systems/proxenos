@@ -657,6 +657,24 @@ final class CeremonyModel {
             rootExists = true
             baseline = try? store.load()
             baselineCorrupt = false
+            // The ceremony is COMPLETE: retire the approval surface with
+            // the act it authorized. Left in place, the import-time diff
+            // re-renders against the RELOADED baseline as a phantom
+            // next-epoch ceremony ("will sign epoch N+1" over
+            // already-applied rows — the epoch-18 run's operator
+            // confusion, future/0066), with a live sign button whose only
+            // outcome is a replay refusal. The signed epoch's record is
+            // the status line + its import-independent export row
+            // (future/0044). A sign FAILURE deliberately keeps the
+            // request visible, so a refusal stays inspectable beside the
+            // rows that provoked it.
+            self.request = nil  // `guard let request` shadows the property
+            diff = nil
+            allocatedNewUUIDs = []
+            editedPetnames = []
+            preflightRefusals = []
+            confirmedEpochText = ""
+            lossConfirmed = false
         } catch {
             lastError = presentableDescription(error)
         }
