@@ -156,6 +156,94 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 // APPEND-ONLY-VERSIONED (the ENVELOPE_DOMAIN_LABEL precedent): a v3 appends
 // NEW constants beside these — an existing label value is never edited.
 
+/// Unicode 17.0's complete union of `General_Category=Format` and
+/// `Default_Ignorable_Code_Point`.
+///
+/// Sources: `https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt`
+/// and `https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt`.
+///
+/// The literal table is deliberate: using a toolchain's evolving Unicode table
+/// would silently change which already-signed v1 bindings a verifier accepts
+/// after a compiler upgrade. This is only the formatting/invisibility guard;
+/// it does not settle the separate normalization and confusable-character
+/// policy.
+fn is_format_or_default_ignorable(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061c}'
+            | '\u{06dd}'
+            | '\u{070f}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08e2}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// Whether every scalar in `value` is allowed in a grant-v1 string field,
+/// under a **frozen** character rule.
+///
+/// The normative rule is exactly: refuse **Unicode 17.0 `Cf ∪
+/// Default_Ignorable_Code_Point` (unassigned DICP scalars included), plus
+/// `Cc`, plus U+2028 and U+2029.** It is frozen at that version deliberately —
+/// deriving it from a toolchain's or platform's current Unicode tables would
+/// silently change which already-signed artifacts verify after an upgrade.
+/// The machine-readable refused set is committed at
+/// `tests/vectors/grant-v1-refused-scalars.json` (UCD-derived, compared
+/// against this predicate over every scalar); a second implementation
+/// conforms to THAT file, never to its host's idea of the same properties.
+///
+/// A cross-language implementation (the Swift approval surface) must:
+/// iterate **Unicode scalars** (Swift `String.unicodeScalars`, never
+/// grapheme-cluster `Character`s, which can hide a refused scalar inside an
+/// accepted cluster); apply **no normalization and no case folding** before
+/// the check; take `Cc` as the two literal intervals U+0000–001F and
+/// U+007F–009F; reject U+2028/U+2029 explicitly; and include the table's
+/// unassigned `Default_Ignorable_Code_Point` scalars.
+///
+/// **Never edit this predicate for a later format.** Add a new, separately
+/// named one; editing this changes the meaning of bytes already signed.
+///
+/// It is a character rule only: it does not check emptiness, length, spaces,
+/// case, or confusability. Callers own those — the name is deliberately
+/// format-scoped, not "renderable": a value passing this check can still be
+/// whitespace-only or a cross-script homoglyph. Refusing the invisible class
+/// keeps a rendered approval line from lying about itself; it does not make
+/// the line trustworthy. Confusable-glyph attacks (Cyrillic `\u{43e}` against
+/// Latin `o`) remain open here — closing those needs a positive charset
+/// grammar at enrollment, which is a separate decision over a frozen format.
+///
+/// Lives here, in the crate that owns the signed formats, so the grant plane
+/// and this one cannot drift into two divergent security tables.
+pub fn grant_v1_string_has_allowed_scalars(value: &str) -> bool {
+    !value.chars().any(|c| {
+        // Cc as literal frozen intervals, not `char::is_control()` — no libstd
+        // Unicode property participates in a frozen predicate.
+        matches!(
+            c,
+            '\u{0000}'..='\u{001f}' | '\u{007f}'..='\u{009f}' | '\u{2028}' | '\u{2029}'
+        ) || is_format_or_default_ignorable(c)
+    })
+}
+
 /// Every domain label this crate signs under, across every family — the
 /// registry the cross-family distinctness guard iterates.
 ///

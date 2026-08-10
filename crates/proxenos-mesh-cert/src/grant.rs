@@ -533,6 +533,15 @@ fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
         || !is_canonical_subject_user(&payload.subject_user)
         || payload.seat_device_uuid.is_empty()
         || payload.seat_device_uuid.len() > GRANT_MAX_ID_BYTES
+        // The seat name is the most approval-visible field in a grant — "authorize
+        // X on seat Y" — so it must not be able to lie about itself on the line a
+        // human reads. `device_uuid` is the cert plane's namespace and stays
+        // free-form in shape (no charset grammar here; that is the enrollment
+        // decision), but an identifier carrying invisible or direction-flipping
+        // characters is refused. The dialer and requester sets inside bindings
+        // already enforce exactly this, so leaving the record's own copy exempt
+        // made the rule incoherent across the four device_uuid positions.
+        || !crate::grant_v1_string_has_allowed_scalars(&payload.seat_device_uuid)
         || payload.binding.len() > GRANT_MAX_BINDING_BYTES
     {
         return Err(GrantError::Malformed);
@@ -634,6 +643,16 @@ impl MeshRoot {
     }
 }
 
+/// A set scope names a seat, so it carries the same approval-surface rule the
+/// record's `seat_device_uuid` does. Shared by mint and verify because
+/// [`verify_grant_set`] does NOT call [`check_set_shape`] — it re-implements its
+/// checks inline, so anything added to one must be mirrored explicitly.
+fn is_valid_scope(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope.len() <= GRANT_MAX_ID_BYTES
+        && crate::grant_v1_string_has_allowed_scalars(scope)
+}
+
 /// Shape-check a set payload **at mint**: the nonzero sequence range, the
 /// record ceiling, the scope string, and grant-id uniqueness.
 ///
@@ -655,7 +674,7 @@ fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
         return Err(GrantError::TooManyRecords);
     }
     if let Some(scope) = &payload.scope_device_uuid
-        && (scope.is_empty() || scope.len() > GRANT_MAX_ID_BYTES)
+        && !is_valid_scope(scope)
     {
         return Err(GrantError::Malformed);
     }
@@ -1053,10 +1072,17 @@ pub fn verify_grant_set(
     // The scope gate sits AFTER the signature: an unsigned artifact should not
     // be able to steer which error a seat reports, and the scope is only
     // meaningful once it is known to be the root's own statement.
-    if let Some(scope) = &payload.scope_device_uuid
-        && scope != seat_device_uuid
-    {
-        return Err(GrantError::ScopeMismatch);
+    if let Some(scope) = &payload.scope_device_uuid {
+        // Shape before comparison: a malformed scope that happens not to equal
+        // this seat would otherwise report ScopeMismatch — "composed for
+        // somebody else" — when the real fault is that no seat could ever
+        // legitimately be named that.
+        if !is_valid_scope(scope) {
+            return Err(GrantError::Malformed);
+        }
+        if scope != seat_device_uuid {
+            return Err(GrantError::ScopeMismatch);
+        }
     }
     if payload.seq == 0 {
         return Err(GrantError::Malformed);
@@ -1381,6 +1407,118 @@ mod tests {
                 Err(GrantError::Malformed),
                 "subject user {invalid:?} must be refused"
             );
+        }
+    }
+
+    // The frozen scalar table's pin lives in tests/format_freeze_table.rs
+    // (`the_frozen_scalar_rule_matches_the_committed_ucd_fixture_exactly`):
+    // every Unicode scalar is compared against the committed UCD-derived
+    // fixture, so both interior misclassification and range damage fail — an
+    // endpoints-only pin here let either survive.
+
+    #[test]
+    fn seat_identifiers_cannot_lie_on_the_approval_line() {
+        // The seat name is what an approval screen renders as the thing being
+        // authorized. The dialer and requester sets inside bindings already
+        // refuse these; leaving the record's own copy exempt made the rule
+        // incoherent across the four device_uuid positions.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let unrenderable = [
+            "odin\u{202e}dev", // right-to-left override
+            "odin\u{200b}dev", // zero-width space
+            "odin\u{00ad}dev", // soft hyphen
+            "odin\u{feff}dev", // BOM
+            "odin\ndev",
+            "odin\u{2028}dev",
+        ];
+
+        for bad in unrenderable {
+            // (a) refused at mint …
+            let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+            p.seat_device_uuid = bad.into();
+            assert_eq!(
+                root.mint_grant_record(p),
+                Err(GrantError::Malformed),
+                "seat {bad:?} must be refused at mint"
+            );
+
+            // (b) … and independently at VERIFY, from raw root-signed bytes that
+            // never passed the mint guard — the external-signer path.
+            let mut raw = payload(GRANT_CLASS_SSH_ADMISSION);
+            raw.format_version = GRANT_FORMAT_VERSION;
+            raw.seat_device_uuid = bad.into();
+            let bytes = raw.encode_to_vec();
+            let record = GrantRecord {
+                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+                payload: bytes,
+            };
+            assert_eq!(
+                verify_grant_record(&record, &pk).unwrap_err(),
+                GrantError::Malformed,
+                "seat {bad:?} must be refused at verify"
+            );
+
+            // (c) the set scope carries the same rule, at mint …
+            assert_eq!(
+                root.sign_grant_set(1, NOW, Some(bad), vec![]),
+                Err(GrantError::Malformed),
+                "scope {bad:?} must be refused at mint"
+            );
+
+            // (d) … and at verify, which does NOT call check_set_shape and so
+            // must mirror it explicitly. Reported as Malformed rather than
+            // ScopeMismatch: the fault is that no seat could be named this.
+            let payload_bytes = GrantSetPayload {
+                format_version: GRANT_SET_FORMAT_VERSION,
+                seq: 1,
+                authority_key_sec1: pk.clone(),
+                records: vec![],
+                scope_device_uuid: Some(bad.to_owned()),
+                issued_at_unix: NOW,
+            }
+            .encode_to_vec();
+            let set = GrantSet {
+                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+                payload: payload_bytes,
+            };
+            // The local seat is a DIFFERENT, valid name on purpose. Passing
+            // `bad` here too would make this pass under either ordering — the
+            // scope would equal the seat, so ScopeMismatch could not fire and
+            // both orders reach Malformed. With a distinct seat, swapping the
+            // two checks yields ScopeMismatch and this fails, which is the
+            // whole claim: shape is judged before the comparison.
+            assert_eq!(
+                verify_grant_set(&set, &pk, "device-a").unwrap_err(),
+                GrantError::Malformed,
+                "scope {bad:?} must be refused BEFORE the ScopeMismatch comparison"
+            );
+        }
+    }
+
+    #[test]
+    fn the_seat_rule_closes_only_the_invisible_class_not_the_confusable_one() {
+        // Deliberately pinned so the scope of this guard is not overstated
+        // later: it rejects controls, separators, format and
+        // default-ignorable characters ONLY. Spaces, mixed case, and every
+        // visible script stay legal until the separate enrollment-grammar
+        // decision, and a Cyrillic homoglyph is still indistinguishable from
+        // its Latin twin on an approval line.
+        let root = MeshRoot::generate();
+        for still_legal in [
+            "odin dev",
+            "ODIN-DEV",
+            "\u{043e}din-dev", // Cyrillic 'о' — renders as "odin-dev"
+            "オーディン",
+            "odin.dev_1",
+        ] {
+            let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+            p.seat_device_uuid = still_legal.into();
+            root.mint_grant_record(p)
+                .unwrap_or_else(|e| panic!("seat {still_legal:?} must remain legal: {e}"));
+            root.sign_grant_set(1, NOW, Some(still_legal), vec![])
+                .unwrap_or_else(|e| panic!("scope {still_legal:?} must remain legal: {e}"));
         }
     }
 

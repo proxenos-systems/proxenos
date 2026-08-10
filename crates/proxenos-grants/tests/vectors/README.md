@@ -27,5 +27,6 @@ Regenerate only on a deliberate encoding change:
 cargo test -p proxenos-grants -- --ignored regenerate_binding_vectors
 ```
 
-Then confirm no *other* vector moved — including the grant-record vectors in
-`proxenos-mesh-cert`, which pin these same bytes inside signed records.
+Then confirm no *other* vector moved. Once A3 cuts the grant-record vectors in
+`proxenos-mesh-cert`, those pin these same bytes inside signed records and
+must be re-checked here too.

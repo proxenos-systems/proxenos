@@ -35,6 +35,10 @@ zeroize.workspace = true
 # properties (tests/format_freeze_proptest.rs, per the repo proptest+table
 # convention).
 proptest.workspace = true
+# gortyn/1.1: parses the committed UCD-derived refused-scalar fixture the
+# frozen grant-v1 scalar rule is byte-checked against (already
+# workspace-registered; test-only).
+serde_json.workspace = true
 
 [lints]
 workspace = true

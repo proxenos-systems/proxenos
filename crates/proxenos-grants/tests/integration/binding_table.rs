@@ -6,13 +6,14 @@
 
 use prost::Message;
 use proxenos_grants::binding::{
-    BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding,
+    BINDING_MAX_SET_LEN, BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH,
+    SshAdmissionBinding,
 };
 use proxenos_grants::{
     Binding, GrantClass, GrantsError, InferenceEgressBinding, ProviderScope, SshSigningBinding,
     decode_binding, encode_binding,
 };
-use proxenos_mesh_cert::GRANT_MAX_BINDING_BYTES;
+use proxenos_mesh_cert::{GRANT_MAX_BINDING_BYTES, grant_v1_string_has_allowed_scalars};
 
 use crate::fixtures::*;
 
@@ -649,28 +650,48 @@ fn unrenderable_codepoints_are_refused() {
             "{bad:?} must not reach an approval line"
         );
     }
+}
 
-    // Pin both ends of every range in the frozen Unicode 17.0
-    // Cf ∪ Default_Ignorable_Code_Point table. Sampling only the headline
-    // bidi characters would let a later "simplification" silently reopen one
-    // of the less familiar ranges.
-    for codepoint in [
-        0x00ad, 0x034f, 0x0600, 0x0605, 0x061c, 0x06dd, 0x070f, 0x0890, 0x0891, 0x08e2, 0x115f,
-        0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x200b, 0x200f, 0x202a, 0x202e, 0x2060, 0x206f,
-        0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0xfff0, 0xfffb, 0x110bd, 0x110cd, 0x13430, 0x1343f,
-        0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0000, 0xe0fff,
-    ] {
-        let c = char::from_u32(codepoint).expect("Unicode scalar");
-        let bad = format!("mac{c}dev");
-        let b = SshAdmissionBinding {
-            dialer_device_uuids: vec![bad],
-            target_services: vec!["ssh".into()],
+/// The binding codec against the owning crate's frozen predicate, over EVERY
+/// Unicode scalar. The fixture pin in proxenos-mesh-cert proves the table is
+/// right; this end proves the codec consults that table on every scalar — a
+/// future local copy that diverges anywhere fails here, where the previous
+/// one-sample sentinel only caught a duplicate missing that exact sample.
+#[test]
+fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
+    let service = || vec!["ssh".into()];
+    let mut accepted = Vec::new();
+    for cp in 0u32..=0x10FFFF {
+        // Surrogates are not scalars; no string can carry them.
+        let Some(c) = char::from_u32(cp) else {
+            continue;
         };
-        assert_eq!(
-            decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()).unwrap_err(),
-            GrantsError::MalformedBinding,
-            "U+{codepoint:04X} must not reach an approval line"
-        );
+        let s = c.to_string();
+        if grant_v1_string_has_allowed_scalars(&s) {
+            accepted.push(s);
+        } else {
+            let refused = SshAdmissionBinding {
+                dialer_device_uuids: vec![s],
+                target_services: service(),
+            };
+            assert_eq!(
+                decode_binding(GrantClass::SshAdmission, &refused.encode_to_vec()).unwrap_err(),
+                GrantsError::MalformedBinding,
+                "U+{cp:04X}: the codec must refuse what the owning table refuses"
+            );
+        }
+    }
+    // Accepted scalars ride in full sets: consecutive scalars are strictly
+    // increasing in UTF-8 byte order, so each chunk is already canonical.
+    for chunk in accepted.chunks(BINDING_MAX_SET_LEN) {
+        let b = SshAdmissionBinding {
+            dialer_device_uuids: chunk.to_vec(),
+            target_services: service(),
+        };
+        if let Err(e) = decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()) {
+            let first = chunk[0].chars().next().expect("non-empty") as u32;
+            panic!("chunk starting at U+{first:04X} must be accepted, got {e:?}");
+        }
     }
 }
 

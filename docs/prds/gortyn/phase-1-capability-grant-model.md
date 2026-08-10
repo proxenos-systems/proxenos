@@ -77,6 +77,15 @@ enforcement points that warrant one.
      hyphenated UUID display form. Alternate but parseable UUID spellings are
      not valid signed bytes; the Rust and Swift encoders must converge before
      the phone signs them.
+   - *`device_uuid` keeps the cert plane's free-form shape*, but every
+     position a grant carries it in — `seat_device_uuid`, `scope_device_uuid`,
+     and the binding dialer/requester sets — refuses non-renderable
+     identifiers under a frozen rule (Unicode 17.0 `Cf ∪
+     Default_Ignorable_Code_Point`, plus `Cc`, plus U+2028/U+2029 line and
+     paragraph separators; ordinary spaces stay legal), at mint and
+     independently at verify. This closes the invisible class only;
+     confusable glyphs await the enrollment-grammar decision, and the signing
+     device renders defensively meanwhile.
    - *Use-count is optional*: absent = unbounded uses within TTL (the
      standing-authorization shape); present = a counted budget.
 2. **Courier-never-authority, restated at grant scope.** No daemon, relay, or
@@ -350,6 +359,10 @@ phase of its own); any snapshot format change.
   delegation and make the phone render “models this seat now or later labels
   Small,” or bind stable classification provenance / explicit model membership
   so relabeling cannot widen an already-signed grant.
+- A `device_uuid` enrollment grammar — owner: its own ADR, not A3. It is the
+  only thing that closes confusable-glyph impersonation, it is a strictness
+  change to the frozen cert plane, and its blast radius grows with every seat
+  enrolled.
 - Grant-set scoping granularity (one set per fleet vs per seat scope) —
   decide at spike close from the install/sweep ergonomics; either fits the
   format.

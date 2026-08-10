@@ -15,6 +15,7 @@
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
+use proxenos_mesh_cert::grant_v1_string_has_allowed_scalars;
 use proxenos_mesh_cert::{
     ALL_DOMAIN_LABELS, AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope,
     CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload, DeviceCert,
@@ -1164,6 +1165,68 @@ fn the_grant_family_labels_are_in_the_registry() {
             ALL_DOMAIN_LABELS.contains(&label),
             "{} is not enlisted in ALL_DOMAIN_LABELS",
             String::from_utf8_lossy(label)
+        );
+    }
+}
+
+/// The grant-v1 scalar rule against the committed UCD-derived fixture, over
+/// EVERY Unicode scalar. The fixture (`grant-v1-refused-scalars.json`) was
+/// derived from the Unicode 17.0 UCD files independently of the Rust table, so
+/// the two encodings check each other: interior misclassification and range
+/// damage both fail here, where an endpoints-only pin let either survive. The
+/// fixture is also the cross-language contract the Swift implementation
+/// conforms to.
+#[test]
+fn the_frozen_scalar_rule_matches_the_committed_ucd_fixture_exactly() {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/grant-v1-refused-scalars.json"
+    ))
+    .expect("committed fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&raw).expect("fixture parses");
+    assert_eq!(
+        fixture["unicode_version"].as_str(),
+        Some("17.0.0"),
+        "the rule is frozen at Unicode 17.0 — a fixture at any other version is a different rule"
+    );
+    let ranges: Vec<(u32, u32)> = fixture["ranges"]
+        .as_array()
+        .expect("ranges array")
+        .iter()
+        .map(|r| {
+            let bound = |key: &str| {
+                u32::from_str_radix(r[key].as_str().expect("hex string"), 16).expect("hex bound")
+            };
+            (bound("start"), bound("end"))
+        })
+        .collect();
+    // The fixture itself must be well-formed: non-empty, ordered, disjoint,
+    // non-adjacent — so no refusal can hide in an overlap or an empty list.
+    assert!(!ranges.is_empty());
+    for pair in ranges.windows(2) {
+        assert!(
+            pair[0].1 + 1 < pair[1].0,
+            "ranges must be sorted and disjoint"
+        );
+    }
+    for &(start, end) in &ranges {
+        assert!(start <= end, "range bounds must be ordered");
+    }
+
+    let refused = |cp: u32| {
+        ranges
+            .iter()
+            .any(|&(start, end)| (start..=end).contains(&cp))
+    };
+    for cp in 0u32..=0x10FFFF {
+        // Surrogates are not scalars; no string can carry them.
+        let Some(c) = char::from_u32(cp) else {
+            continue;
+        };
+        assert_eq!(
+            grant_v1_string_has_allowed_scalars(&format!("mac{c}dev")),
+            !refused(cp),
+            "U+{cp:04X} disagrees with the committed fixture"
         );
     }
 }

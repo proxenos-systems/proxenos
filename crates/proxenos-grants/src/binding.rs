@@ -238,60 +238,17 @@ pub enum Binding {
     InferenceEgress(InferenceEgressBinding),
 }
 
-/// Unicode 17.0's complete union of `General_Category=Format` and
-/// `Default_Ignorable_Code_Point`.
-///
-/// Sources: `https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt`
-/// and `https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt`.
-///
-/// The literal table is deliberate: using a toolchain's evolving Unicode table
-/// would silently change which already-signed v1 bindings a verifier accepts
-/// after a compiler upgrade. This is only the formatting/invisibility guard;
-/// it does not settle the separate normalization and confusable-character
-/// policy.
-fn is_format_or_default_ignorable(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00ad}'
-            | '\u{034f}'
-            | '\u{0600}'..='\u{0605}'
-            | '\u{061c}'
-            | '\u{06dd}'
-            | '\u{070f}'
-            | '\u{0890}'..='\u{0891}'
-            | '\u{08e2}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
-}
-
 /// Reject codepoints that make a rendered approval line lie about itself:
 /// controls (which can truncate or restart a line), line/paragraph separators,
 /// and format/default-ignorable characters that let one member visually
 /// impersonate another or hide inside it. The approval screen is a security
 /// surface, so what can appear on it is part of the format.
 fn check_renderable(s: &str) -> Result<(), GrantsError> {
-    if s.chars().any(|c| {
-        c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || is_format_or_default_ignorable(c)
-    }) {
-        return Err(GrantsError::MalformedBinding);
+    if proxenos_mesh_cert::grant_v1_string_has_allowed_scalars(s) {
+        Ok(())
+    } else {
+        Err(GrantsError::MalformedBinding)
     }
-    Ok(())
 }
 
 /// A set that is sorted, deduplicated, bounded, non-empty-if-required, and whose

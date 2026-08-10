@@ -46,6 +46,34 @@ file-based ceremony I/O as a load-bearing isolation property.
    cross-language wire form: grant ids match
    `[a-z0-9]+(?:-[a-z0-9]+)*`, and `subject_user` is `UserId`'s canonical
    lowercase, hyphenated UUID display form.
+   - *`device_uuid` stays free-form in shape and is NOT given a grant-only
+     grammar.* That namespace belongs to the frozen cert plane, so narrowing it
+     here alone could strand a legitimately enrolled seat. What every
+     `device_uuid` position in a grant DOES enforce — the record's
+     `seat_device_uuid`, the set's `scope_device_uuid`, and the dialer and
+     requester sets inside bindings — is that the identifier carries only
+     allowed scalars under a frozen rule: **Unicode 17.0 `Cf ∪
+     Default_Ignorable_Code_Point`, plus `Cc`, plus U+2028/U+2029**, refused
+     at mint and independently at verify. The version is pinned normatively,
+     and the refused set is committed as a machine-readable UCD-derived
+     fixture (`grant-v1-refused-scalars.json`, byte-checked against the
+     predicate over every Unicode scalar) — a second implementation conforms
+     to that file, never to its platform's current Unicode properties.
+     Ordinary spaces are NOT refused. Enforcing it on two of four positions
+     and not the other two was incoherent, since the seat name is the most
+     approval-visible field a grant carries.
+   - *This closes the invisible-character class only.* Spaces, mixed case, and
+     every visible script remain legal, so a Cyrillic homoglyph is still
+     indistinguishable from its Latin twin on an approval line. Closing that
+     needs a positive charset grammar at **enrollment** — a strictness change
+     to a frozen format and therefore its own decision, not this one. Until it
+     lands, the signing device MUST render identifiers defensively: resolve
+     seat and scope only from its own membership baseline rather than
+     composer-supplied text, refuse unknown identifiers, escape controls,
+     whitespace, bidi and default-ignorable characters visibly, apply no
+     normalization or case folding (checking Unicode scalars one by one, per
+     the committed fixture), and disambiguate visually colliding members. The
+     rendering half of that contract needs cross-language vectors, not prose.
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never
@@ -54,8 +82,19 @@ file-based ceremony I/O as a load-bearing isolation property.
 3. **Verification is offline at the enforcement point.** Inputs: the pinned
    root anchor, the installed snapshot (subject-seat resolution and — once
    non-root factors exist — factor-cert currency), the installed grant-set,
-   and the seat-local ledger. No network round trip on any verify path; the
-   phone round trip exists only at mint time. Grant-format and signature
+   and the seat-local ledger. Subject-seat resolution is a **forward**
+   `device_uuid` → `EndpointId` lookup that the enforcing seat's own transport
+   identity must satisfy: an `EndpointId` is not a fleet-unique reverse key, so
+   resolving backwards would let grant scope depend on map iteration order.
+   **Every class therefore requires current fleet enrollment, including the
+   purely local `inference-egress`** — a seat absent from the installed
+   snapshot authorizes nothing, which is what makes removing a seat revoke its
+   own local spending as well as its inbound access. Consequence to wire
+   deliberately: `proxenos-endpoint` has no mesh edge today, so Chunk C passes
+   membership context into the enforcement seam rather than giving that crate
+   mesh policy of its own. Standalone, non-enrolled grants would need a second
+   trusted seat identity and are out of scope pre-A3. No network round trip
+   on any verify path; the phone round trip exists only at mint time. Grant-format and signature
    verification live in `proxenos-mesh-cert` (pure, vectored,
    freeze-table-covered); class registry, binding partial orders, verdict
    logic, and the ledger trait live in a new `proxenos-grants` crate — one
