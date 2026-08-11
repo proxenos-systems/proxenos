@@ -89,4 +89,7 @@ bun run build                      # production bundle -> dist/
 The branding mark (the symbolon — a split token whose halves key
 together) is inlined in `src/lib/Symbolon.svelte` and copied to
 `public/favicon.svg` + `src-tauri/icons/icon.png`; the working branding
-sources live outside the repo until the lockup settles.
+sources live outside the repo until the lockup settles. The mark's
+functional extension — identity-derived halves whose seam renders gold
+kintsugi joinery on a machine-verified binding — is recorded as
+[`docs/future/0068`](../docs/future/0068-symbolon-identity-rendering.md).
