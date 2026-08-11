@@ -119,6 +119,22 @@ protocol BaselineStore {
     /// tombstones or ledger keys the anchor remembers would regress on
     /// every later load, permanently.
     func recoveryAnchor() -> BaselineAnchor?
+    /// Whether the restore witness is present. The witness is the one
+    /// stored item that is NEVER backed up
+    /// (`kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` — "Aren't
+    /// backed up", Apple Platform Security), so a same-device restore
+    /// brings the baseline and anchor back WITHOUT it: absence beside
+    /// present records is mechanical evidence of a restore (or of
+    /// passcode removal, which system-deletes the class — rare, and a
+    /// loud moment the fleet root deserves). The engine then refuses to
+    /// sign until the operator confirms the fleet's installed epoch —
+    /// the decision-16 anchor cannot see a full restore (both its items
+    /// move together), and the composer's `installed_epoch` is untrusted
+    /// (Principle 17), so in exactly that state the floor needs a value
+    /// the composer does not control. `false` on a read error: failing
+    /// toward demanding reconciliation is annoying, failing toward
+    /// silencing the detector is unsafe.
+    func restoreWitnessPresent() -> Bool
 }
 
 /// Keychain-backed baseline — deliberately the same service and
@@ -142,6 +158,18 @@ final class KeychainBaselineStore: BaselineStore {
     private static let service = "systems.proxenos.ProxenosRoot"
     private static let account = "ceremony-baseline"
     private static let anchorAccount = "ceremony-baseline-anchor"
+    /// The restore witness (session H): constant bytes under
+    /// `WhenPasscodeSetThisDeviceOnly`, the one accessibility class that
+    /// is never included in ANY backup — unlike the baseline/anchor/root
+    /// items, which ride encrypted and iCloud backups UID-wrapped and DO
+    /// restore to the same device. Re-armed by every `save()`; its
+    /// absence beside present records is how the engine detects a
+    /// restore. Keychain survival across app reinstall (undocumented but
+    /// stable) means a reinstall does NOT false-positive; if that ever
+    /// changes, everything dies together and lands on the total-loss
+    /// path — consistent, never a false alarm.
+    private static let witnessAccount = "ceremony-restore-witness"
+    private static let witnessValue = Data("witness-v1".utf8)
 
     func load() throws -> Baseline? {
         guard let data = try Self.loadItem(account: Self.account) else { return nil }
@@ -182,12 +210,25 @@ final class KeychainBaselineStore: BaselineStore {
         try Self.saveItem(
             account: Self.anchorAccount,
             data: try JSONEncoder().encode(anchor.advanced(by: baseline)))
+        // Arm the witness LAST: a failure here throws after the records
+        // moved, which drops the artifacts and refuses the retry as
+        // already-signed — the anchor-write posture (annoying, never
+        // unsafe). A device without a passcode cannot hold this class,
+        // but cannot evaluate `.userPresence` for the SE root either, so
+        // the failure is not a new constraint — just a loud one.
+        try Self.saveItem(
+            account: Self.witnessAccount, data: Self.witnessValue,
+            accessibility: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)
     }
 
     func recoveryAnchor() -> BaselineAnchor? {
         (try? Self.loadItem(account: Self.anchorAccount))
             .flatMap { $0 }
             .flatMap { try? JSONDecoder().decode(BaselineAnchor.self, from: $0) }
+    }
+
+    func restoreWitnessPresent() -> Bool {
+        ((try? Self.loadItem(account: Self.witnessAccount)) ?? nil) != nil
     }
 
     private static func loadItem(account: String) throws -> Data? {
@@ -210,7 +251,10 @@ final class KeychainBaselineStore: BaselineStore {
         }
     }
 
-    private static func saveItem(account: String, data: Data) throws {
+    private static func saveItem(
+        account: String, data: Data,
+        accessibility: CFString = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    ) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -223,8 +267,7 @@ final class KeychainBaselineStore: BaselineStore {
             return
         case errSecItemNotFound:
             var add = query
-            add[kSecAttrAccessible as String] =
-                kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            add[kSecAttrAccessible as String] = accessibility
             add[kSecValueData as String] = data
             let addStatus = SecItemAdd(add as CFDictionary, nil)
             guard addStatus == errSecSuccess else {

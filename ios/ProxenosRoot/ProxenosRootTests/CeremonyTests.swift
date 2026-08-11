@@ -1571,63 +1571,145 @@ struct AnchorSeededRecovery {
     }
 }
 
-/// One defect found in review (2026-08-10), recorded here as EXECUTABLE
-/// evidence rather than prose, wrapped in `withKnownIssue` so the suite
-/// stays green while the defect stands — which is what makes this test, and
-/// not a comment, the record. It needs `AnchorBackedBaselineStore`: the
-/// defect arises from the INTERACTION of the baseline blob and the
-/// decision-16 anchor across a save/reload cycle, which
-/// `InMemoryBaselineStore` cannot see.
-struct RecoveryAndFloorDefects {
-    /// **High — a downward `installed_epoch` defeats the only restore
-    /// detector.** The decision-16 anchor deliberately does NOT cover a full
-    /// same-device restore: both keychain items move together, so the guard
-    /// sees nothing. That case is assigned to the `installed_epoch` floor —
-    /// but `installed_epoch` is a bare integer supplied by the composer, which
-    /// is untrusted by design (Principle 17).
-    ///
-    /// So the one control covering the restore case is the one the attacker
-    /// fills in. Understating it lets a restored phone sign a divergent
-    /// snapshot at an epoch the fleet already has, and then a genuinely
-    /// installable successor — carrying a stale membership and, more
-    /// seriously, a stale TOMBSTONE set, which is how retired identities and
-    /// their grants come back.
-    @Test func aDownwardInstalledEpochDefeatsTheRestoreDetector() throws {
+/// The restore-reconciliation hardening (gortyn/1.1 session H), replacing
+/// the session-G `withKnownIssue` reproduction of the HIGH ceremony-v4
+/// defect: `installed_epoch` — the one control covering a full same-device
+/// restore, which the decision-16 anchor cannot see because both its items
+/// move together — was a bare integer supplied by the untrusted composer
+/// (Principle 17), so understating it switched the restore detector off.
+///
+/// The fix is the restore WITNESS: a third keychain item under
+/// `WhenPasscodeSetThisDeviceOnly`, the one class never included in any
+/// backup (the baseline/anchor/root items ride backups UID-wrapped and DO
+/// restore same-device), re-armed by every save. Records present + witness
+/// absent is mechanical evidence of a restore; in that state the engine
+/// refuses (`restoreUnreconciled`) until the operator confirms the fleet's
+/// installed epoch from a trusted seat, and the floor becomes
+/// `max(composer, human)` — the composer's integer can no longer be the
+/// sole control in exactly the state where it was.
+struct RestoreReconciliation {
+    /// A full same-device restore: both keychain items roll back together
+    /// (the anchor is consistent with the stale baseline), the witness —
+    /// never in the backup — is gone. The gate refuses BOTH composer
+    /// claims: it is about the state, not the claim, so a lying composer
+    /// no longer signs a fork and a truthful one no longer depends on its
+    /// own honesty.
+    @Test func aRestoredPhoneRefusesToSignUntilReconciled() throws {
         let signer = SoftwareSigner()
-        // Restored from an old backup: the phone's records say 17, the fleet
-        // is really at 18. Both items moved together, so the anchor is
-        // consistent with the stale baseline and cannot see the restore.
         let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
         #expect(store.anchor?.lastSignedEpoch == 17)
+        store.witnessData = nil
 
-        // A TRUTHFUL composer: the floor does its job and surfaces the stale
-        // phone. This half is a permanent correctness assertion.
-        #expect(throws: CeremonyError.epochBehindFleet(signing: 18, installed: 18)) {
+        // The LYING composer (understating to 16 — the session-G forgery
+        // that used to sign a divergent epoch 18 and then an installable
+        // successor):
+        #expect(throws: CeremonyError.restoreUnreconciled) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "fork", installedEpoch: 16),
+                signer: signer, store: store)
+        }
+        // The TRUTHFUL composer refuses identically — reconciliation, not
+        // composer honesty, is what re-enables signing:
+        #expect(throws: CeremonyError.restoreUnreconciled) {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "truthful", installedEpoch: 18),
                 signer: signer, store: store)
         }
-        #expect(try store.load()?.lastSignedEpoch == 17, "the refusal moved nothing")
+        #expect(try store.load()?.lastSignedEpoch == 17, "the refusals moved nothing")
+    }
 
-        // A LYING composer understates it. Nothing cross-checks the claim, so
-        // the detector is simply switched off.
-        withKnownIssue(
-            "installed_epoch is composer-controlled, so understating it disables the restore detector"
-        ) {
-            let fork = try CeremonyEngine.sign(
+    /// The marquee assertion: with the human's number in, the floor works
+    /// DESPITE the lying composer — the stale phone surfaces as
+    /// records-behind-fleet exactly as the design copy promises.
+    @Test func reconciliationRestoresTheFloorDespiteALyingComposer() throws {
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        store.witnessData = nil
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 18, installed: 18)) {
+            _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "fork", installedEpoch: 16),
-                signer: signer, store: store)
-            // A SECOND, divergent snapshot at 18. The fleet refuses it under
-            // install-iff-greater — but the phone has advanced.
-            #expect(fork.epoch == 18)
-
-            // Which makes the next one installable everywhere, built from the
-            // stale baseline's membership and tombstone set.
-            let installable = try CeremonyEngine.sign(
-                request: request(new: [newMember("22")], id: "successor", installedEpoch: 16),
-                signer: signer, store: store)
-            #expect(installable.epoch == 19)
-            Issue.record("signed an installable epoch \(installable.epoch) from a stale baseline")
+                signer: SoftwareSigner(), store: store,
+                confirmedInstalledEpoch: 18)
         }
+    }
+
+    /// MAX, never replace: a lower human number cannot silence a higher
+    /// composer claim (the composer's safe direction keeps refusing
+    /// upward).
+    @Test func theFloorTakesTheMaxOfComposerAndHuman() throws {
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        store.witnessData = nil
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 18, installed: 18)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "over", installedEpoch: 18),
+                signer: SoftwareSigner(), store: store,
+                confirmedInstalledEpoch: 16)
+        }
+    }
+
+    /// A restore from a CURRENT backup (nothing actually lost): the
+    /// reconciled ceremony signs, and the save re-arms the witness — the
+    /// phone returns to the mechanical-trust state.
+    @Test func aCurrentBackupReconcilesAndRearms() throws {
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        store.witnessData = nil
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "current", installedEpoch: 17),
+            signer: SoftwareSigner(), store: store,
+            confirmedInstalledEpoch: 17)
+        #expect(artifacts.epoch == 18)
+        #expect(store.witnessData != nil, "the recording save re-armed the witness")
+        #expect(try store.load()?.lastSignedEpoch == 18)
+    }
+
+    /// With the witness intact the honest path is untouched: the upward
+    /// floor still refuses an overstating composer, and a truthful one
+    /// signs — no false positive from the new gate.
+    @Test func intactWitnessKeepsTheHonestPathAndTheUpwardFloor() throws {
+        let signer = SoftwareSigner()
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        #expect(store.witnessData != nil, "healthy() arms via save")
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 18, installed: 18)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "overstated", installedEpoch: 18),
+                signer: signer, store: store)
+        }
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "honest", installedEpoch: 17),
+            signer: signer, store: store)
+        #expect(artifacts.epoch == 18)
+    }
+
+    /// Anchor-only records (the fix-2 absent-blob door) still count as
+    /// records: the gate fires first, and a reconciled recovery then
+    /// composes both fixes — the seed rebuilds from the anchor while the
+    /// human's number floors the epoch.
+    @Test func anchorOnlyRecordsStillTripTheGateThenRecover() throws {
+        let signer = SoftwareSigner()
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        store.baselineData = nil
+        store.witnessData = nil
+        #expect(throws: CeremonyError.restoreUnreconciled) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "gate", installedEpoch: 16),
+                signer: signer, store: store)
+        }
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "gate", installedEpoch: 16),
+            signer: signer, store: store,
+            confirmedInstalledEpoch: 17)
+        #expect(artifacts.epoch == 18)
+    }
+
+    /// A phone with no records at all has nothing to roll back: the gate
+    /// stays silent and the provision path signs epoch 1 exactly as
+    /// before — witness absence alone is NOT an event.
+    @Test func freshRecordsNeverTripTheGate() throws {
+        let store = AnchorBackedBaselineStore()
+        #expect(!store.restoreWitnessPresent())
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "fresh", installedEpoch: 0),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 0)
+        #expect(artifacts.epoch == 1)
     }
 }

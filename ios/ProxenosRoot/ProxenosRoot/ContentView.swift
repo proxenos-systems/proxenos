@@ -161,6 +161,42 @@ struct ContentView: View {
     /// authoritative from below), only an explicit acknowledgment.
     @ViewBuilder
     private var baselineStatus: some View {
+        // The restore-reconciliation banner (session H) renders ABOVE the
+        // baseline branches — it is orthogonal to them: an intact-looking
+        // baseline is exactly what a same-device restore leaves behind.
+        // The engine refuses to sign until the typed epoch is supplied;
+        // this surface mirrors the loss path's field + explicit toggle.
+        if model.restoreReconciliationNeeded {
+            Label {
+                Text(
+                    """
+                    This phone's ceremony records exist, but their restore \
+                    witness is missing — the phone was likely RESTORED from a \
+                    backup (or its passcode was removed). Restored records can \
+                    be stale, and a stale baseline also means stale \
+                    tombstones. Read the fleet's currently-installed epoch \
+                    from the Fleet pane of a seat you trust and enter it \
+                    below — the app never guesses.
+                    """
+                )
+            } icon: {
+                Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                    .foregroundStyle(.red)
+            }
+            .font(.callout.bold())
+
+            TextField(
+                "Fleet's installed epoch (from a seat you trust)",
+                text: $model.confirmedInstalledText
+            )
+            .keyboardType(.numberPad)
+            .font(.body.monospaced())
+
+            Toggle(isOn: $model.restoreConfirmed) {
+                Text("I read this epoch from a seat I trust, not from this request")
+                    .font(.footnote)
+            }
+        }
         if let baseline = model.baseline {
             Text(
                 "Baseline: epoch \(baseline.lastSignedEpoch), "
@@ -461,6 +497,7 @@ struct ContentView: View {
             }
             .disabled(
                 model.busy || !model.rootExists || !model.lossPathSatisfied
+                    || !model.reconciliationSatisfied
                     || !model.preflightRefusals.isEmpty)
         }
     }
@@ -546,6 +583,13 @@ final class CeremonyModel {
     var preflightRefusals: [String] = []
     var confirmedEpochText = ""
     var lossConfirmed = false
+    /// Whether the restore witness was present at import. `false` beside
+    /// any prior records means this phone was likely restored from a
+    /// backup: the engine will refuse until the operator confirms the
+    /// fleet's installed epoch (read off a trusted seat's Fleet pane).
+    var witnessIntact = true
+    var confirmedInstalledText = ""
+    var restoreConfirmed = false
     var signedExports: [SignedExport] = SignedExport.loadAll()
     var status: String?
     var lastError: String?
@@ -568,6 +612,20 @@ final class CeremonyModel {
     /// a stored baseline there is nothing extra to satisfy.
     var lossPathSatisfied: Bool {
         baseline != nil || lossConfirmed
+    }
+
+    /// The restore-reconciliation state (session H): prior records beside
+    /// an absent witness. Mirrors the engine's gate exactly — the UI
+    /// surfaces it, the engine enforces it.
+    var restoreReconciliationNeeded: Bool {
+        !witnessIntact && (baseline != nil || recoveredBaseline != nil || baselineCorrupt)
+    }
+
+    /// Satisfied when not needed, or when the operator has typed a
+    /// parseable fleet epoch AND set the independent-verification toggle.
+    var reconciliationSatisfied: Bool {
+        !restoreReconciliationNeeded
+            || (UInt64(confirmedInstalledText) != nil && restoreConfirmed)
     }
 
     func createRoot() {
@@ -649,6 +707,9 @@ final class CeremonyModel {
             preflightRefusals = CeremonyEngine.preflight(
                 request: loaded, baseline: effective,
                 recovering: baseline == nil && recoveredBaseline != nil)
+            witnessIntact = store.restoreWitnessPresent()
+            confirmedInstalledText = ""
+            restoreConfirmed = false
             confirmedEpochText = ""
             lossConfirmed = false
             // Deliberately NOT touching signedExports (future/0044): an
@@ -685,6 +746,8 @@ final class CeremonyModel {
                 signer: signer,
                 store: store,
                 confirmedLastSignedEpoch: confirmed,
+                confirmedInstalledEpoch: restoreReconciliationNeeded
+                    ? UInt64(confirmedInstalledText) : nil,
                 allocatedNewUUIDs: allocatedNewUUIDs,
                 newMemberPetnames: editedPetnames.map { name in
                     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -727,6 +790,10 @@ final class CeremonyModel {
             preflightRefusals = []
             confirmedEpochText = ""
             lossConfirmed = false
+            // The save that recorded this ceremony re-armed the witness.
+            witnessIntact = store.restoreWitnessPresent()
+            confirmedInstalledText = ""
+            restoreConfirmed = false
         } catch {
             lastError = presentableDescription(error)
         }

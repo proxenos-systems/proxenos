@@ -29,6 +29,11 @@ final class AnchorBackedBaselineStore: BaselineStore {
     /// memory is gone; the real store treats that as weakening the guard,
     /// never as blocking the load).
     var anchorData: Data?
+    /// The `ceremony-restore-witness` item — the one item that is never
+    /// in a backup, so simulating a same-device restore means rolling
+    /// `baselineData`/`anchorData` back together while setting THIS to
+    /// `nil`. `save()` re-arms it, like the real store.
+    var witnessData: Data?
 
     init(baseline: Baseline? = nil, anchor: BaselineAnchor? = nil) {
         self.baselineData = baseline.flatMap { try? JSONEncoder().encode($0) }
@@ -55,6 +60,8 @@ final class AnchorBackedBaselineStore: BaselineStore {
 
     func recoveryAnchor() -> BaselineAnchor? { anchor }
 
+    func restoreWitnessPresent() -> Bool { witnessData != nil }
+
     func load() throws -> Baseline? {
         guard let baselineData else { return nil }
         return try KeychainBaselineStore.decodeGuarded(
@@ -65,5 +72,6 @@ final class AnchorBackedBaselineStore: BaselineStore {
         baselineData = try JSONEncoder().encode(baseline)
         let current = anchor ?? .empty
         anchorData = try JSONEncoder().encode(current.advanced(by: baseline))
+        witnessData = Data("witness-v1".utf8)
     }
 }

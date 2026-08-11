@@ -23,12 +23,18 @@ final class InMemoryBaselineStore: BaselineStore {
     /// test in this file asserts; two-item interaction lives in
     /// `AnchorBackedBaselineStore`.
     var storedAnchor: BaselineAnchor?
+    /// Defaults to armed, so every engine-routing test keeps its
+    /// pre-witness semantics; restore-shaped states live in
+    /// `AnchorBackedBaselineStore`.
+    var witnessPresent = true
 
     init(baseline: Baseline? = nil) {
         self.baseline = baseline
     }
 
     func recoveryAnchor() -> BaselineAnchor? { storedAnchor }
+
+    func restoreWitnessPresent() -> Bool { witnessPresent }
 
     func load() throws -> Baseline? {
         if corrupt { throw BaselineStoreError.corrupt }

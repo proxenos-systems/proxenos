@@ -124,16 +124,30 @@ enum CeremonyEngine {
     /// only the all-`new` identity-reset shape signs from a confirmed
     /// (or anchor-recovered) epoch.
     ///
-    /// The guard order is load-bearing: replay ledger → the epoch floor
-    /// (refuse when `lastSignedEpoch + 1 <= installed_epoch` — a restored
-    /// or rolled-back baseline must SURFACE, never be papered over by a
-    /// quietly bumped epoch) → existing-membership + tombstone checks →
-    /// UUID allocation (this phone's, `SecRandomCopyBytes`; a collision
-    /// with baseline ∪ tombstones refuses — the allocator-bug backstop) →
-    /// mint/sign → persist the advanced baseline (petname map + tombstones
-    /// included) → only then return. A failed persist drops the artifacts
-    /// (a signed snapshot never leaves the device unrecorded); a cancelled
-    /// presence evaluation fails before the baseline moves.
+    /// The guard order is load-bearing: the restore-reconciliation gate
+    /// (prior records + an absent witness + no human floor → refuse
+    /// before consulting records that may be rolled back) → replay ledger
+    /// → the epoch floor (refuse when `lastSignedEpoch + 1 <=
+    /// max(installed_epoch, confirmedInstalledEpoch)` — a restored or
+    /// rolled-back baseline must SURFACE, never be papered over by a
+    /// quietly bumped epoch; the MAX matters both ways: the composer's
+    /// claim keeps refusing upward, and in the witness-absent state the
+    /// human's number restores the downward guarantee the
+    /// composer-controlled integer cannot provide) → existing-membership
+    /// + tombstone checks → UUID allocation (this phone's,
+    /// `SecRandomCopyBytes`; a collision with baseline ∪ tombstones
+    /// refuses — the allocator-bug backstop) → mint/sign → persist the
+    /// advanced baseline (petname map + tombstones included; the save
+    /// re-arms the witness) → only then return. A failed persist drops
+    /// the artifacts (a signed snapshot never leaves the device
+    /// unrecorded); a cancelled presence evaluation fails before the
+    /// baseline moves.
+    ///
+    /// `confirmedInstalledEpoch` is the reconciliation value — human-typed
+    /// from a trusted seat's Fleet pane, transient, never persisted and
+    /// never part of the replay digest (it is not part of the ceremony
+    /// bytes). It is REQUIRED exactly when records exist but the restore
+    /// witness is absent.
     ///
     /// `allocatedNewUUIDs` lets the UI allocate at import so the approver
     /// SEES the identities they approve — sign then binds exactly those;
@@ -145,6 +159,7 @@ enum CeremonyEngine {
         signer: RootSigner,
         store: BaselineStore,
         confirmedLastSignedEpoch: UInt64? = nil,
+        confirmedInstalledEpoch: UInt64? = nil,
         allocatedNewUUIDs: [String]? = nil,
         newMemberPetnames: [String?]? = nil,
         now: Date = Date(),
@@ -161,10 +176,29 @@ enum CeremonyEngine {
         // event that propagates and refuses; keychain hard errors still
         // throw too.
         let stored: Baseline?
+        var blobPresent = false
         do {
             stored = try store.load()
+            blobPresent = stored != nil
         } catch BaselineStoreError.corrupt {
             stored = nil
+            blobPresent = true
+        }
+        let anchor = store.recoveryAnchor()
+        // The restore-reconciliation gate: prior records (a decoded blob,
+        // a corrupt blob, or a surviving anchor — each is evidence this
+        // phone signed before) beside an ABSENT witness mean the records
+        // may have been rolled back by a same-device restore — the one
+        // case the decision-16 anchor cannot see, because both its items
+        // move together. The composer's `installed_epoch` is untrusted
+        // (Principle 17), so in exactly this state the floor requires a
+        // human-confirmed value; a phone with no records at all has
+        // nothing to roll back and skips the gate (fresh + total-loss
+        // paths unchanged).
+        if (blobPresent || anchor != nil), !store.restoreWitnessPresent(),
+            confirmedInstalledEpoch == nil
+        {
+            throw CeremonyError.restoreUnreconciled
         }
         if stored == nil && !request.existing.isEmpty {
             throw CeremonyError.existingMembersWithoutBaseline
@@ -172,7 +206,7 @@ enum CeremonyEngine {
         guard
             let baseline = stored
                 ?? Self.recoveryBaseline(
-                    anchor: store.recoveryAnchor(),
+                    anchor: anchor,
                     confirmedLastSignedEpoch: confirmedLastSignedEpoch)
         else {
             throw CeremonyError.baselineMissing
@@ -186,10 +220,17 @@ enum CeremonyEngine {
         // The anti-rollback floor (ADR 0030 d5/d11): this phone's records
         // must be AHEAD of the fleet's installed epoch. Refuse, never
         // skip ahead — a silently bumped epoch would still sign from
-        // stale members and a stale tombstone set.
-        guard epoch > request.installedEpoch else {
+        // stale members and a stale tombstone set. MAX, never replace:
+        // the composer's claim keeps refusing upward (its safe
+        // direction), and the human's reconciliation value restores the
+        // downward guarantee in the witness-absent state — a lower human
+        // number can never silence a higher composer claim, nor the
+        // reverse.
+        let effectiveInstalled = max(
+            request.installedEpoch, confirmedInstalledEpoch ?? 0)
+        guard epoch > effectiveInstalled else {
             throw CeremonyError.epochBehindFleet(
-                signing: epoch, installed: request.installedEpoch)
+                signing: epoch, installed: effectiveInstalled)
         }
 
         // `existing` must name CURRENT baseline members: a tombstoned
@@ -358,6 +399,7 @@ enum CeremonyError: Error, LocalizedError, Equatable {
     case identityTombstoned(String)
     case allocationMismatch(expected: Int, got: Int)
     case allocatedNotCanonical(String)
+    case restoreUnreconciled
 
     var errorDescription: String? {
         switch self {
@@ -403,6 +445,13 @@ enum CeremonyError: Error, LocalizedError, Equatable {
         case .allocatedNotCanonical(let uuid):
             return "An allocated identity (\(uuid)) is not canonical — allocator bug; "
                 + "refusing."
+        case .restoreUnreconciled:
+            return "This phone's ceremony records exist but their restore witness is "
+                + "missing — this phone was likely RESTORED from a backup (or its "
+                + "passcode was removed), so the records may be stale: a stale "
+                + "baseline also means stale tombstones. Read the fleet's currently-"
+                + "installed epoch from the Fleet pane of a seat you trust and enter "
+                + "it to continue — the app never guesses."
         }
     }
 }
