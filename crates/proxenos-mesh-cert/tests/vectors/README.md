@@ -139,3 +139,51 @@ cargo test -p proxenos-mesh-cert --test format_freeze_table \
 ```
 
 The signing scalar is test-only and deliberately public.
+
+## Regenerating the `swift-v3-*` half
+
+Needed whenever a change moves the bytes the shim produces. Run it **once, at
+the end of a change set**: `produceSwiftFixture` builds its root with a fresh
+`SoftwareSigner()` per run, so unlike the Rust half (fixed scalar, RFC 6979,
+fully deterministic) it is **not idempotent** — every run rewrites all six
+files with a new root key and new signatures. Two runs means two unrelated
+binary diffs.
+
+No Secure Enclave and no phone are involved; it is an Xcode run on a Mac.
+
+```sh
+# 1. The shim must carry the change first — the Swift suite links it.
+ios/mesh-cert-ffi/build-ios.sh
+
+# 2. Build the test bundle, keeping the derived data so the .xctestrun survives.
+xcodebuild build-for-testing -project ios/ProxenosRoot/ProxenosRoot.xcodeproj \
+  -scheme ProxenosRoot -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -derivedDataPath /tmp/pxdd
+
+# 3. Inject the env into the generated .xctestrun (see the trap below), under
+#    TestConfigurations[].TestTargets[] where ProductModuleName is
+#    "ProxenosRootTests": PROXENOS_FIXTURE_OUT_DIR and PROXENOS_VECTORS_DIR,
+#    both pointing at THIS directory. plistlib works; PlistBuddy did not
+#    persist the edit.
+
+# 4. Run it.
+xcodebuild test-without-building -xctestrun /tmp/pxdd/Build/Products/*.xctestrun \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -only-testing:ProxenosRootTests
+```
+
+**The trap — read this before trusting a green run.** Passing the variables as
+`TEST_RUNNER_PROXENOS_FIXTURE_OUT_DIR=…` on the `xcodebuild test` command line
+does **not** reach an app-hosted test process (that prefix is for the XCUITest
+runner). The fixture and vector tests are `@Test(.enabled(if: … != nil))`, so
+they SKIP, and the run reports success with exit 0. A green `xcodebuild` is
+therefore not evidence the fixtures were rewritten.
+
+**Verify by the skip count, never the exit code.** A correct run reports
+`0 skipped`; the env-gated arms are `produceSwiftFixture`,
+`VectorConformance/*`, and `SubscribeBindTests/signingBytesMatchTheRustVector`.
+Then confirm with `git status` that all six `swift-v3-*` files actually moved.
+
+Finally, re-run the Rust gate: `golden_vectors_pin_the_v3_encoding` and
+`swift_v3_capability_fixture_is_byte_identical_and_production_valid` are what
+prove the two halves still agree.

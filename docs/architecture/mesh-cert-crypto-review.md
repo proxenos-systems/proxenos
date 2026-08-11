@@ -156,6 +156,54 @@ not lost.
    caller (the `future/0038` presentation-based / offline-verification flow the
    crate anticipates). Asserting the length inside `verify_cert` would keep the
    guarantee with the validator.
+   *Closed at gortyn/1.1 — `verify_cert` now refuses a non-32-byte
+   `endpoint_id` by name (`MalformedEndpointId`), so `to_id32` at set-build is
+   no longer the only length gate and the cert no longer vanishes silently.*
+6. **The capability slot was structurally unvalidated, and the envelope
+   verifier was non-strict** (found and FIXED at gortyn/1.1; this review had
+   not covered it). Cert tag 9 was opaque bytes to the whole cert plane: the
+   only content constraint at any gate was `!is_empty() && != endpoint_id`,
+   `verify_cert` never parsed it, and its sole structural check happened at
+   *envelope*-verify time on a different code path — where clause 3 called
+   dalek's permissive `verify()`.
+
+   Those compose into a complete authorization bypass. Under a low-order
+   public key the cofactorless equation `[S]B = R + [k]A` is satisfied by
+   `S = 0, R = A` **for any message**, so a 64-byte constant verifies with no
+   private key; the identity point is the zero-work case and the other seven
+   need trivial grinding. Reproduced end to end before the fix. Two details
+   make it sharper than it first looks: all-zeros is **not** an inert value
+   (`y = 0` decompresses to a point of order 4, so a zeroed provisioning
+   buffer produces a forgeable key by bug rather than malice), and nothing in
+   the approval surface could have caught it — the confirmation words render a
+   low-order key exactly like a sound one.
+
+   Reachability was bounded by two preconditions — the attacker must complete
+   an iroh handshake as some current member, and a weak key must have been
+   root-signed into a cert — but **no control stood between those two states**.
+   Not the Rust mint, not `verify_cert`, not snapshot install, not the Swift
+   ceremony (which checked only `bytes.count == 32`).
+
+   Fixed on both planes. `is_valid_capability_pubkey` (exactly 32 bytes, a
+   canonical encoding, and a point of exactly prime order) is enforced at both
+   mint sites and at `verify_cert`; clause 3 uses `verify_strict`. The order
+   predicate needs **both** of its clauses and neither implies the other: the
+   identity point IS torsion-free (it is the neutral element of every
+   subgroup), so `is_torsion_free()` alone admits it, while a *mixed-order*
+   key `A + T` is not low-order and `verify_strict` accepts it — yet ~1 in 8 of
+   the honest holder-of-`A`'s signatures also verify under `A + T`, and
+   `A + T` differs bytewise from `A` so `DuplicateCapabilityBinding` never
+   sees it. No format bump: this is strictness-only verifier policy, and the
+   frozen v3 golden vectors were recut only because they had carried filler
+   byte patterns where keys belong — the assumption the fix removes.
+
+   **Residual, deliberately not closed here.** The envelope's claimed issuer
+   is still never cross-checked against the QUIC/iroh TLS-verified peer:
+   presenter-independence is a recorded design property, so the capability
+   signature remains the sole authorization signal at the mesh ingress. That
+   is now sound because the signature is again unforgeable, but it means the
+   transport contributes no independent barrier — worth revisiting on its own
+   terms, not as a bug fix.
 
 Two **systemic gaps** worth naming — consequences of the trusted-root model,
 not defects:

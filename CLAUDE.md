@@ -569,6 +569,11 @@ back into this file.
 - Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
   per cert `format_version` (the sole migration hook); three keys kept
   distinct (root · transport · capability). v1.0.0 ships NO device cert.
+- A cert's Ed25519 key slots are validated by the validator, not by their
+  consumers: a non-empty `capability_pubkey` is 32 bytes, canonical, and
+  **exactly prime order** (mint AND `verify_cert`); `endpoint_id` is 32 bytes
+  at `verify_cert`; envelope clause 3 uses `verify_strict`. A low-order slot
+  admits a forgery needing no private key.
 
 ## Workflow conventions
 

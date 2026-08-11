@@ -35,7 +35,15 @@ file-based ceremony I/O as a load-bearing isolation property.
 
 1. **A grant record is a root-signed authorization tuple**: {grant id,
    subject user (`UserId`), seat scope (`device_uuid`), capability class,
-   class-specific binding, not-before, TTL, optional use-count}. It is the
+   class-specific binding, not-before, TTL, optional use-count,
+   human-in-loop mark}. The last of these is present **in v1 rather than
+   appended later**, and the reason is general enough to state here: prost
+   drops an unknown tag silently, so appending a tag is safe only for a fact
+   a v1 verifier may correctly *ignore*. Anything a verifier must not ignore
+   fails **open** when appended — old verifiers drop the new restriction and
+   allow exactly what it was added to forbid. A constraint therefore arrives
+   as a new `GRANT_FORMAT_VERSION` with new per-class labels, which refuses
+   by name on every verifier that predates it. It is the
    next parallel `LABEL || payload` artifact family in the ADR 0019
    discipline, with **per-class, per-version domain labels** (append-only
    constants, never edits; the voucher precedent). Seat scope is
@@ -46,9 +54,10 @@ file-based ceremony I/O as a load-bearing isolation property.
    cross-language wire form: grant ids match
    `[a-z0-9]+(?:-[a-z0-9]+)*`, and `subject_user` is `UserId`'s canonical
    lowercase, hyphenated UUID display form.
-   - *`device_uuid` stays free-form in shape and is NOT given a grant-only
-     grammar.* That namespace belongs to the frozen cert plane, so narrowing it
-     here alone could strand a legitimately enrolled seat. What every
+   - *`device_uuid` stayed free-form in shape and was NOT given a grant-only
+     grammar.* **Superseded at gortyn/1.1 — see the closing note on this
+     bullet.** That namespace belongs to the frozen cert plane, so narrowing it
+     here alone could have stranded a legitimately enrolled seat. What every
      `device_uuid` position in a grant DOES enforce — the record's
      `seat_device_uuid`, the set's `scope_device_uuid`, and the dialer and
      requester sets inside bindings — is that the identifier carries only
@@ -62,6 +71,21 @@ file-based ceremony I/O as a load-bearing isolation property.
      Ordinary spaces are NOT refused. Enforcing it on two of four positions
      and not the other two was incoherent, since the seat name is the most
      approval-visible field a grant carries.
+     *Superseded at gortyn/1.1 by [ADR 0030](0030-device-identity-returns-to-uuid.md):
+     once the fleet re-enrolled under phone-minted UUIDs at epoch 18, the
+     stranding risk that justified the free-form stance was gone. All four
+     `device_uuid` positions — the record's `seat_device_uuid`, the set's
+     `scope_device_uuid`, and the dialer and requester sets inside bindings —
+     now enforce the canonical grammar (`is_canonical_device_uuid`: exactly 36
+     bytes, lowercase hex, 8-4-4-4-12) at mint **and** independently at verify,
+     and `subject_user` carries the same grammar. For those positions the
+     canonical form subsumes the emptiness, length, and frozen-scalar checks
+     spelled out above: a 36-byte lowercase-hex-and-hyphen string can hide no
+     invisible, confusable, or oversized identifier. The frozen scalar rule
+     itself is NOT retired — it still governs the free-form strings a binding
+     carries (`grant_v1_string_has_allowed_scalars`, applied in
+     `proxenos-grants`), and its committed UCD fixture remains the
+     cross-language contract for those.*
    - *This closes the invisible-character class only.* Spaces, mixed case, and
      every visible script remain legal, so a Cyrillic homoglyph is still
      indistinguishable from its Latin twin on an approval line. Closing that
@@ -148,6 +172,25 @@ file-based ceremony I/O as a load-bearing isolation property.
      acknowledgement; whether a live-connection recheck consults it) is
      seat-side policy over an already-carried field, revisable after the
      format freezes.
+     *A second freshness field landed at gortyn/1.1 (G6):*
+     `GrantSetPayload.refresh_interval_secs` (tag 7, optional) — **the
+     signer-declared cadence**, how often the authority intends to re-issue.
+     Absent = no declaration, and staleness policy is then wholly the seat's
+     local configuration; present ⇒ nonzero, refused at mint and re-enforced
+     at verify (the `use_count` discipline), because a zero cadence declares
+     every set stale at birth. The enforcement layer takes
+     `min(signer_declared, locally_configured)` — **narrow-only**: a signer
+     can tighten a seat's staleness posture, never loosen it. Unlike
+     `issued_at_unix`'s policy, the field itself is NOT revisable after the
+     freeze, and it is the worked example of decision 1's fail-open rule: a
+     verifier must not ignore a declared cadence, so appending the tag after
+     the set vectors froze would leave pre-field verifiers silently falling
+     back to local config alone — the widening direction. It therefore landed
+     **before A3**, deliberately, and the field number is pinned by
+     literal-wire-byte tests rather than by round-trip alone (a renumbering
+     moves mint and verify together and is otherwise invisible). Carrying it
+     leaves this module clock-free: a duration is not a timestamp, so the
+     golden vectors stay byte-stable.
 5. **The launch factor set is the root, alone.** Certs are frozen at
    `chain_depth` 1, the cert `role` string is reserved-unenforced, and no
    intermediate authority type exists — so the only qualifying enrolled

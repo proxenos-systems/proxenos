@@ -3025,6 +3025,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   capability key admits — the mix-and-match state the signed snapshot
   exists to prevent), and at v3 a duplicate EndpointId or capability key
   across DISTINCT device_uuids refuses the whole snapshot.
+- **A cert's key slots are validated structurally by the validator, not by
+  their eventual consumers (gortyn/1.1).** A non-empty `capability_pubkey`
+  MUST be exactly 32 bytes, a canonical Ed25519 encoding, and a point of
+  **exactly prime order** (`is_valid_capability_pubkey`) — refused as
+  `WeakCapabilityKey` at both mint sites AND independently at `verify_cert`,
+  so a root-signed payload that never passed a mint guard still fails; an
+  EMPTY slot stays a fielded shape and skips the rule. `endpoint_id` MUST be
+  32 bytes at `verify_cert` (`MalformedEndpointId`), no longer deferred to
+  `to_id32`. Envelope clause 3 verifies with **`verify_strict`**, never the
+  permissive `verify`. Both order clauses are load-bearing and neither
+  implies the other: the identity point is torsion-free, and a mixed-order
+  key is not low-order. Rationale, the reproduced forgery, and the residual:
+  [`mesh-cert-crypto-review.md`](mesh-cert-crypto-review.md) finding 6.
+  A weak-keyed cert DROPS at set-build (fail-closed, logged) rather than
+  refusing the snapshot — one bad cert is never a fleet-wide
+  authorization-DoS lever. This is strictness-only verifier policy: no
+  format bump, and no live member is affected (an honest key is `[s]B` and
+  therefore always prime-order — proved against the epoch-18 fleet by the
+  env-gated `the_live_snapshot_still_installs_under_the_weak_key_rule`).
 - The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
   decision 5)**: membership splits STRUCTURALLY into `existing` (a
   canonical device UUID + keys — accepted only against the phone's own

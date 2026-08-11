@@ -247,6 +247,23 @@ grant signed. This is the last cheap moment.
     makes the identity shape permanent. If any step slips, the interim risk
     is G5 remaining procedurally-pinned only; the trigger to re-run this
     analysis is any request to cut A3 early.
+    - *Amended 2026-08-10, after (a)–(c) had landed.* Step (a) was re-run: the
+      v3 cert and snapshot vectors were recut, and the six phone-produced
+      `swift-v3-*` fixtures with them. **This did not reopen the format.** The
+      v3 *verifier* gained a strictness rule — a non-empty `capability_pubkey`
+      must be a prime-order Ed25519 point, and the envelope verifier moved to
+      `verify_strict` (see [`mesh-cert-crypto-review.md`](../architecture/mesh-cert-crypto-review.md)
+      finding 6) — which the standing "verifier policy is strictness-only"
+      invariant permits without a `format_version` bump; the payload encoding
+      and every field number are unchanged, and the recut files are
+      byte-length-identical to their predecessors. The vectors moved only
+      because they had carried filler byte patterns where capability keys
+      belong, which was legal exactly while the slot was unvalidated. Doing it
+      pre-A3 is this decision's own argument applied to itself: the artifacts
+      were operator-held and cheap to re-mint, and the alternative — enforcing
+      at mint only, to leave the fixtures untouched — would have left a
+      root-signed mixed-order key installable, which `verify_strict` does not
+      catch.
 
 ## Data inventory
 

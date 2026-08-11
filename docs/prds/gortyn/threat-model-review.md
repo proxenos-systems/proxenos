@@ -161,6 +161,27 @@ approver sees, whether it is a diff or an inventory, where human-readable naming
 comes from, and above all **whether a compromised composer could change what is
 signed without changing what the approver sees**.
 
+## Found later, in the area this review disclaimed (2026-08-10)
+
+The completeness note below was right, and the first thing found in that area
+was the most serious finding of the cycle.
+
+| ID | Finding | Residual |
+|---|---|---|
+| **M1** | **A weak capability key in a root-signed cert forged any envelope, and the envelope verifier was non-strict.** Cert tag 9 was opaque bytes to the entire cert plane (`!is_empty() && != endpoint_id` was the only content constraint; `verify_cert` never parsed it), and envelope clause 3 called dalek's permissive `verify()`. Under a low-order key, `S = 0, R = A` verifies **any** message with no private key — reproduced end to end. All-zeros is not inert (`y = 0` is a point of order 4), so a zeroed provisioning buffer produces a forgeable key by bug, not only by malice. The approval surface could not have caught it: confirmation words render a low-order key exactly like a sound one. Reachability needed a root-signed weak key plus fleet-member handshake — but **nothing anywhere prevented the first**, on the mint side this review did not analyse. | **FIXED at gortyn/1.1.** Prime-order validation at both mint sites and `verify_cert`; `verify_strict` at clause 3; FFI code 9 so the phone's mint path refuses too. Strictness-only, no format bump. Detail + the order-predicate subtlety: [`mesh-cert-crypto-review.md`](../../architecture/mesh-cert-crypto-review.md) finding 6. |
+
+Two things this says about *method*, both worth carrying into the next review:
+
+- **The verifier was reviewed; the values it verifies were not.** The same shape
+  as G1 (the approval surface was not reviewed) one layer down — and the same
+  cause: everything that *looked* like the security boundary got read, and the
+  inputs crossing it did not.
+- **Test fixtures encoded the defect.** Every golden vector carried a filler
+  byte pattern where a capability key belongs, which was legal precisely
+  because the slot was unvalidated. Fixture placeholders in a signed format
+  are worth auditing as a class: they are an executable statement of what the
+  format is believed to permit.
+
 ## Not covered by this review
 
 The completeness pass flagged that the three adversary classes cover **couriers
