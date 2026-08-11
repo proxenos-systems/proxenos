@@ -3059,11 +3059,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   discipline; the phone's diff screen stays the second gate).
   `installed_epoch` is REQUIRED — the anti-rollback floor: the phone
   signs at `lastSignedEpoch + 1` and REFUSES, never skips ahead, when
-  that is ≤ the fleet's installed epoch (a restored or rolled-back
-  baseline must SURFACE; the field is untrusted only in the safe
-  direction). On the loss path, a request carrying `existing` members
-  refuses — only the all-new identity-reset shape signs from a
-  confirmed epoch (no trust-the-composer recovery, decision 9).
+  that is ≤ max(the fleet's installed epoch, the operator's
+  reconciliation confirmation) — a restored or rolled-back baseline
+  must SURFACE. The composer's integer is binding UPWARD only (the
+  session-H revision of ADR 0030 d5: the original both-directions
+  claim was circular in the full-restore case — the baseline that
+  "already floors" is the thing a restore rolls back); the DOWNWARD
+  guarantee is the restore WITNESS: a third keychain item
+  (`ceremony-restore-witness`, constant bytes,
+  `WhenPasscodeSetThisDeviceOnly` — the one accessibility class never
+  included in any backup), re-armed by every baseline save. Records
+  present (decoded blob, corrupt blob, or surviving anchor) beside an
+  absent witness ⇒ `restoreUnreconciled`: signing refuses until the
+  operator confirms the fleet's installed epoch from a trusted seat;
+  the confirmation is transient (never persisted, never in the replay
+  digest), and a phone with no records skips the gate (fresh provision
+  + total loss unchanged). On the loss path, a request carrying
+  `existing` members refuses — only the all-new identity-reset shape
+  signs from a confirmed epoch (no trust-the-composer recovery,
+  decision 9).
   Proxenos Root accepts v4 ONLY (v1–v3 → `unsupportedVersion`, loudly,
   naming the version). Relay entries pre-validate on-phone as a MIRROR
   of the mint rules — canonical https URL (non-empty host, no trailing
@@ -3099,9 +3113,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   replays), and a decode that regresses any of the three throws a
   distinct `regressed` error routed LOUD — an identity event, never
   mapped to the loss path, never silently accepted. A full same-device
-  restore moves both items together by design; that case belongs to the
-  `installed_epoch` floor (the fleet is the one anchor a phone-side
-  restore does not restore). **Signed artifacts persist**
+  restore moves both items together by design; that case belongs to
+  the restore witness + reconciliation above (the baseline/anchor/root
+  items ride encrypted and iCloud backups UID-wrapped and DO restore
+  same-device — the verified matrix and the one hardware-unresolved
+  flow are `mesh-cert-crypto-review.md` → "Platform custody" +
+  `future/0069`). Recovery of a corrupt-or-absent blob beside a
+  surviving anchor SEEDS the rebuild from the anchor
+  (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
+  confirmation honored only upward; ledger keys under sentinel epoch
+  0, so replay refusal survives the loss; tombstone uuids with nil
+  petnames) — a bare rebuild would regress against the union-advanced
+  anchor forever (the session-G brick); membership is not recoverable,
+  so recovery ceremonies remain the all-new identity-reset shape.
+  **Signed artifacts persist**
   (`future/0044` resolved at byzantion/5.2): every signed epoch's
   root-pub + snapshot land under the app's
   `Documents/SignedArtifacts/epoch-<N>/` (public material only — no

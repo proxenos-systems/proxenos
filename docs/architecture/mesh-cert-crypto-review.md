@@ -218,7 +218,90 @@ not defects:
   (a mild freeze-attack surface). TUF carries a separate timestamp role for
   exactly this; we do not.
 
-## Method
+## Platform custody: what iOS backup, restore, and erase actually do
+
+The phone-root recovery story (ADR 0030 decisions 5 + 9, session-H
+amendments; the restore witness; threat-model M2/M3) rests on specific iOS
+storage semantics that are scattered across Apple documentation and DTS
+forum answers and are widely mis-stated in circulation. This section is the
+project's one explicit record of them — verified 2026-08-10 against the
+sources cited, so a future reader can re-check the claims rather than
+re-derive them.
+
+**The matrix, per storage class:**
+
+- **`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` keychain items** — the
+  baseline (`ceremony-baseline`), the anchor (`ceremony-baseline-anchor`),
+  and the SE root's wrapped blob — ARE included in encrypted local and
+  iCloud backups, UID-entangled, and DO restore to the SAME device: "always
+  protected with the UID when being copied from the device during a backup,
+  rendering it useless if it's restored to a different device"
+  (Platform Security, [Keychain data protection](https://support.apple.com/guide/security/secb0694df1a/web));
+  iCloud Backup "is also used to back up the local device keychain …
+  restored only to the same device from which it originated"
+  ([Security of iCloud Backup](https://support.apple.com/guide/security/sec2c21e7f49/web));
+  DTS empirical matrix (iOS 12-era, mechanism unchanged since):
+  [forums 93373](https://developer.apple.com/forums/thread/93373), and
+  explicitly for erase-then-restore on the same hardware,
+  [forums 682480](https://developer.apple.com/forums/thread/682480).
+  **Consequence: a same-device restore is a rollback vector for these
+  items.** The Apple API doc's "do not migrate to a new device" wording
+  rules out only OTHER devices — a common misreading.
+- **`kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` keychain items** —
+  the restore witness (`ceremony-restore-witness`) — are NEVER backed up
+  at all ("Aren't backed up", "Aren't included in escrow keybags",
+  [Keychain data protection](https://support.apple.com/guide/security/secb0694df1a/web)),
+  so no restore of any kind can bring one back; disabling the device
+  passcode system-deletes the class. **This asymmetry — records restore,
+  witness does not — is the entire restore detector.** Requires a
+  passcode, which any signing-capable phone already has (`.userPresence`
+  on the SE root is unevaluable without one).
+- **Secure Enclave keys**: the private key never leaves the enclave; what
+  the keychain holds is a wrapped blob only that specific SE iteration can
+  use. "Erase All Content and Settings" is an SE **anti-replay boundary**
+  ([the Secure Enclave](https://support.apple.com/guide/security/sec59b0b31ff/web)):
+  after an erase, previously wrapped SE key blobs are permanently unusable
+  — "erasing the device does result in a 'new' SE"
+  ([forums 682480](https://developer.apple.com/forums/thread/682480);
+  [SecItem: Pitfalls and Best Practices, forums 724013](https://developer.apple.com/forums/thread/724013)).
+  The failure surfaces at USE time, not lookup: `SecItemCopyMatching`
+  can succeed on a restored blob whose key is dead
+  ([forums 749819](https://developer.apple.com/forums/thread/749819)) —
+  there is no API to probe staleness short of attempting the operation.
+  **Unresolved on hardware:** Finder's "Restore Backup" does not
+  factory-erase, no anti-replay boundary on the documented list fires, and
+  DTS has never addressed that flow — a restored phone plausibly CAN still
+  sign there. The witness is designed to be correct under either outcome;
+  the drill that settles it empirically is `future/0069`.
+- **App container files** marked excluded-from-backup die on restore but
+  also on app deletion, and the exclusion attribute is non-sticky under
+  common file operations (Apple: re-set it on every save) — which is why
+  the witness is a keychain item, not a file. Keychain items surviving app
+  deletion + reinstall is real but UNDOCUMENTED behavior (the iOS
+  10.3-beta deletion was rolled back for compatibility,
+  [forums 36442](https://developer.apple.com/forums/thread/36442); Apple's
+  standing advice is "don't rely on that",
+  [forums 730924](https://developer.apple.com/forums/thread/730924)). The
+  witness only LEANS on it for ergonomics: if Apple ever deletes keychain
+  on uninstall, baseline + anchor + witness + root all die together and
+  land on the existing total-loss path — consistent, never a false alarm.
+- **Device-to-device migration (Quick Start)**: SE keys are never usable
+  on the new device (hardware-bound); whether `ThisDeviceOnly` keychain
+  items transfer is contested between DTS statements and developer
+  reports ([forums 788360](https://developer.apple.com/forums/thread/788360)
+  vs [forums 112555](https://developer.apple.com/forums/thread/112555)).
+  Moot for signing — a phone without the SE root cannot sign — but do not
+  design anything new against either assumption without testing.
+
+**Design consequences, stated once:** the root, baseline, and anchor stay
+`WhenUnlockedThisDeviceOnly` deliberately — surviving a same-device
+restore is the AUTHENTICATED-RESTORE half of ADR 0030 decision 9's
+recovery story, and the rollback risk that survival creates is exactly
+what the witness + reconciliation gate carries. Moving the records
+themselves to the never-backed-up class would convert every restore into
+total loss and every backup into a placebo. The witness carries no
+secret and no identity: constant bytes whose only information is
+presence.
 
 The review read the frozen crate in full (including its tests), the crate
 README, the FFI shim, the Swift ceremony flow, and both `AuthorizedSet`

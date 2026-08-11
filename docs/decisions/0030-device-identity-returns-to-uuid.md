@@ -150,6 +150,33 @@ grant signed. This is the last cheap moment.
    is: the phone signs at `lastSignedEpoch + 1` and REFUSES, never skips
    ahead, when that is ≤ `installed_epoch` (a restored or rolled-back
    baseline must SURFACE, not be papered over by a quietly bumped epoch).*
+   *Amended 2026-08-11 (session H — threat-model M2): the "untrusted only
+   in the safe direction" claim above was REFUTED for the full same-device
+   restore case, which is the one case decision 9's anchor cannot see
+   (both keychain items move together) and therefore the one case this
+   floor exclusively carries. The argument was circular there: "the
+   phone's own baseline already floors what it signs" assumes the baseline
+   is intact, and a restore is precisely the event that rolls it back —
+   understating the composer-supplied integer switched the restore
+   detector off (reproduced, session G). The floor's conveyance is now
+   split by direction: the composer's integer remains binding UPWARD
+   (unchanged — a visible refusal), and the DOWNWARD guarantee is the
+   restore witness — a third keychain item (`ceremony-restore-witness`,
+   constant bytes, `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`, the
+   one accessibility class never included in any backup, re-armed by every
+   baseline save). Records present beside an absent witness is mechanical
+   evidence of a restore no composer can fabricate away; in that state the
+   phone REFUSES (`restoreUnreconciled`) until the operator confirms the
+   fleet's installed epoch from a trusted seat's Fleet pane, and the floor
+   becomes max(`installed_epoch`, confirmation) — MAX, never replace, so
+   neither party's lower number silences the other's higher one. The
+   confirmation is transient: never persisted, never in the replay digest
+   (it is not part of the ceremony bytes; no format change). A phone with
+   no records at all skips the gate — fresh provision and total loss are
+   unchanged. The verified platform-custody matrix behind the witness
+   class, and the one flow still unresolved on hardware (Finder no-erase
+   restore vs SE-key survival, drill tracked as `future/0069`), live in
+   `mesh-cert-crypto-review.md` → "Platform custody".*
 
 6. **Petnames are advisory presentation state.** Human-friendly names live
    in the phone's `Baseline` as a petname map, phone-side only, rendered
@@ -213,6 +240,24 @@ grant signed. This is the last cheap moment.
    write throws, the artifacts drop, and the retry is refused as
    already-signed — recovery is a fresh ceremony id at the next epoch:
    annoying, never unsafe.*
+   *Amended 2026-08-11 (session H — threat-model M3): recovery of a
+   corrupt-or-absent baseline blob beside a surviving anchor SEEDS the
+   rebuild from the anchor's monotonic quantities
+   (`CeremonyEngine.recoveryBaseline`) instead of rebuilding bare — the
+   bare rebuild dropped tombstones and ledger keys the union-advanced
+   anchor remembered, so every later load threw `regressed`, permanently
+   (the session-G brick; the union itself was correct). Seeding:
+   last-signed epoch = max(anchor, manual confirmation) — the confirmation
+   is honored only UPWARD, and becomes optional when an anchor survives;
+   ledger keys re-enter the replay ledger under sentinel epoch 0 (replay
+   refusal now SURVIVES the loss); tombstone uuids re-enter with nil
+   petnames (display-only loss — the anchor holds uuids, deliberately).
+   Membership remains non-recoverable and this decision's recovery
+   posture stands unchanged: an authenticated restore or the all-`new`
+   identity reset, never trust-the-composer. The witness item of the
+   decision-5 session-H amendment also counts anchor-only records as
+   records: a rolled-back or selectively-wiped store still demands
+   reconciliation before its seeded rebuild signs.*
 
 10. **Grant-v1 adopts the UUID shape on all four device_uuid positions,
     before A3.** `seat_device_uuid`, `scope_device_uuid`, and the binding

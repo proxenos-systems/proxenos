@@ -169,8 +169,10 @@ was the most serious finding of the cycle.
 | ID | Finding | Residual |
 |---|---|---|
 | **M1** | **A weak capability key in a root-signed cert forged any envelope, and the envelope verifier was non-strict.** Cert tag 9 was opaque bytes to the entire cert plane (`!is_empty() && != endpoint_id` was the only content constraint; `verify_cert` never parsed it), and envelope clause 3 called dalek's permissive `verify()`. Under a low-order key, `S = 0, R = A` verifies **any** message with no private key — reproduced end to end. All-zeros is not inert (`y = 0` is a point of order 4), so a zeroed provisioning buffer produces a forgeable key by bug, not only by malice. The approval surface could not have caught it: confirmation words render a low-order key exactly like a sound one. Reachability needed a root-signed weak key plus fleet-member handshake — but **nothing anywhere prevented the first**, on the mint side this review did not analyse. | **FIXED at gortyn/1.1.** Prime-order validation at both mint sites and `verify_cert`; `verify_strict` at clause 3; FFI code 9 so the phone's mint path refuses too. Strictness-only, no format bump. Detail + the order-predicate subtlety: [`mesh-cert-crypto-review.md`](../../architecture/mesh-cert-crypto-review.md) finding 6. |
+| **M2** | **`installed_epoch` — the one control covering a full same-device restore — was composer-controlled.** The decision-16 anchor deliberately cannot see a full restore (both keychain items move together); that case was assigned to the floor, whose value the untrusted composer supplies (Principle 17). ADR 0030 d5's "untrusted only in the safe direction … because the phone's own baseline already floors what it signs" is circular exactly there: the baseline is what rolled back. Understating the floor let a restored phone sign a divergent snapshot, then an installable successor from stale membership and a stale TOMBSTONE set — retired identities and their grants revived. Reproduced as a `withKnownIssue` (session G), severity HIGH. | **FIXED at gortyn/1.1 session H.** The restore witness: a third keychain item under `WhenPasscodeSetThisDeviceOnly` — the one class never in any backup — re-armed by every save; records-present-plus-witness-absent refuses (`restoreUnreconciled`) until the operator confirms the fleet's installed epoch from a trusted seat, and the floor becomes max(composer, human). Platform facts + the one unresolved flow (Finder no-erase SE survival): `mesh-cert-crypto-review.md` → "Platform custody"; hardware drill tracked as `future/0069`. |
+| **M3** | **Corrupt-baseline recovery bricked the store.** Recovery correctly treated corruption as loss and signed once, but rebuilt a bare baseline (empty ledger, no tombstones) while `save()` advances the anchor by UNION — the anchor kept what the rebuild dropped and every later load threw `.regressed`, permanently. Same defect one door over for an absent blob beside a surviving anchor. Severity MEDIUM (a self-inflicted availability brick on the recovery path; the union instinct itself was correct). | **FIXED at gortyn/1.1 session H.** Recovery seeds the rebuild from the anchor's monotonic quantities (`recoveryBaseline`): epoch = max(anchor, confirmation) — the manual confirmation honored only upward; ledger keys under sentinel epoch 0 (replay protection now SURVIVES the loss); tombstone uuids with nil petnames (display-only loss). Membership stays non-recoverable — the all-`new` identity-reset shape stands (ADR 0030 d9). |
 
-Two things this says about *method*, both worth carrying into the next review:
+Three things this says about *method*, all worth carrying into the next review:
 
 - **The verifier was reviewed; the values it verifies were not.** The same shape
   as G1 (the approval surface was not reviewed) one layer down — and the same
@@ -181,6 +183,14 @@ Two things this says about *method*, both worth carrying into the next review:
   because the slot was unvalidated. Fixture placeholders in a signed format
   are worth auditing as a class: they are an executable statement of what the
   format is believed to permit.
+- **The test double determined what was observable.** `InMemoryBaselineStore`
+  models one keychain item — its `corrupt` is a bool a save heals — which is
+  right for asserting how the engine ROUTES each error and structurally blind
+  to anything arising from the INTERACTION of the two stored items across a
+  save/reload cycle. Both M2's premise and all of M3 lived in that blind spot;
+  neither was findable until the two-item `AnchorBackedBaselineStore` existed.
+  When a guard spans multiple stored artifacts, at least one double must store
+  all of them as the real bytes.
 
 ## Not covered by this review
 
