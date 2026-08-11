@@ -290,9 +290,9 @@ pub fn grant_v1_string_has_allowed_scalars(value: &str) -> bool {
 /// round-trip through a platform UUID type (a lenient parser plus re-render
 /// silently accepts non-canonical spellings). Enforced at mint AND at verify
 /// for [`CertPayload::device_uuid`] and every
-/// [`RevocationPayload::revoked_device_uuids`] entry (format v3), and —
-/// once the fleet is re-enrolled — on the grant plane's four device_uuid
-/// positions (ADR 0030 decision 10).
+/// [`RevocationPayload::revoked_device_uuids`] entry (format v3), and on the
+/// grant plane's four device_uuid positions (ADR 0030 decision 10; the fleet
+/// re-enrolled under phone-allocated UUIDs at epoch 18).
 pub fn is_canonical_device_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36

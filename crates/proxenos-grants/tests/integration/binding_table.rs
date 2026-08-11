@@ -485,7 +485,7 @@ fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
     // entirely the wrong reason, and a splice of the guard it named stayed
     // green.
     let unsorted = SshAdmissionBinding {
-        dialer_device_uuids: vec!["zzz-seat".into(), "aaa-seat".into(), "aaa-seat".into()],
+        dialer_device_uuids: vec![OTHER.into(), PEER.into(), PEER.into()],
         target_services: vec!["ssh".into()],
     };
     // Encoding the struct DIRECTLY produces bytes the verifier refuses…
@@ -498,11 +498,7 @@ fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
     let decoded = decode_binding(GrantClass::SshAdmission, &bytes).expect("must decode");
     match &decoded {
         Binding::SshAdmission(b) => {
-            assert_eq!(
-                b.dialer_device_uuids,
-                vec!["aaa-seat", "zzz-seat"],
-                "sorted + deduped"
-            );
+            assert_eq!(b.dialer_device_uuids, vec![PEER, OTHER], "sorted + deduped");
         }
         _ => unreachable!(),
     }
@@ -568,7 +564,7 @@ fn a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so() {
     // that claim would ship a v2 binding without a new domain label believing
     // old seats fail closed. They do not.
     let v1 = SshAdmissionBinding {
-        dialer_device_uuids: vec!["mac-dev".into()],
+        dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["ssh".into()],
     };
     let v1_bytes = v1.encode_to_vec();
@@ -615,6 +611,67 @@ fn the_destination_fingerprint_grammar_is_enforced_too() {
 }
 
 #[test]
+fn device_uuid_dimensions_refuse_a_scalar_legal_name_shaped_member() {
+    // "odin-dev" passes the frozen scalar rule and every set-level rule —
+    // under the pre-ADR-0030 rules it was a legal member of both device-uuid
+    // dimensions (it is literally a retired epoch-17 identifier). Decision
+    // 10's per-element UUID grammar refuses it on BOTH paths of BOTH
+    // dimensions: at encode, so a signer learns at compose time, and at
+    // decode from raw prost bytes that never passed encode — the verifier's
+    // own gate. Every other string dimension keeps the scalar rule
+    // (decision 11); the sibling record positions are pinned in
+    // proxenos-mesh-cert's grant tests.
+    let dialer = SshAdmissionBinding {
+        dialer_device_uuids: vec!["odin-dev".into()],
+        target_services: vec!["ssh".into()],
+    };
+    assert_eq!(
+        encode_binding(&Binding::SshAdmission(dialer.clone())).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "dialer: refused at encode"
+    );
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &dialer.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "dialer: refused at decode"
+    );
+
+    let requester = SshSigningBinding {
+        allow_self_requester: true,
+        requester_device_uuids: vec!["odin-dev".into()],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: true,
+        users: vec![],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![HOST_FP.into()],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    };
+    assert_eq!(
+        encode_binding(&Binding::SshSigning(requester.clone())).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "requester: refused at encode"
+    );
+    assert_eq!(
+        decode_binding(GrantClass::SshSigning, &requester.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "requester: refused at decode"
+    );
+
+    // The canonical spelling of a seat passes both dimensions — the grammar
+    // is the only thing that changed.
+    let canonical_dialer = SshAdmissionBinding {
+        dialer_device_uuids: vec![PEER.into()],
+        target_services: vec!["ssh".into()],
+    };
+    encode_binding(&Binding::SshAdmission(canonical_dialer)).expect("canonical dialer");
+    let mut canonical_requester = requester;
+    canonical_requester.requester_device_uuids = vec![PEER.into()];
+    encode_binding(&Binding::SshSigning(canonical_requester)).expect("canonical requester");
+}
+
+#[test]
 fn unrenderable_codepoints_are_refused() {
     // The approval screen is a security surface, so what can appear on it is
     // part of the format: a right-to-left override or a zero-width joiner lets
@@ -657,9 +714,22 @@ fn unrenderable_codepoints_are_refused() {
 /// right; this end proves the codec consults that table on every scalar — a
 /// future local copy that diverges anywhere fails here, where the previous
 /// one-sample sentinel only caught a duplicate missing that exact sample.
+/// The vehicle is the `models` dimension: genuinely free-form, so the scalar
+/// rule is the only per-element grammar on it (the device-uuid dimensions
+/// stopped qualifying when ADR 0030 decision 10 put the UUID grammar on them).
 #[test]
 fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
-    let service = || vec!["ssh".into()];
+    let egress = |models: Vec<String>| InferenceEgressBinding {
+        provider_scopes: vec![ProviderScope {
+            provider: "prov".into(),
+            any_endpoint_host: true,
+            endpoint_host: String::new(),
+            any_model: false,
+            models,
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
     let mut accepted = Vec::new();
     for cp in 0u32..=0x10FFFF {
         // Surrogates are not scalars; no string can carry them.
@@ -670,12 +740,12 @@ fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
         if grant_v1_string_has_allowed_scalars(&s) {
             accepted.push(s);
         } else {
-            let refused = SshAdmissionBinding {
-                dialer_device_uuids: vec![s],
-                target_services: service(),
-            };
             assert_eq!(
-                decode_binding(GrantClass::SshAdmission, &refused.encode_to_vec()).unwrap_err(),
+                decode_binding(
+                    GrantClass::InferenceEgress,
+                    &egress(vec![s]).encode_to_vec()
+                )
+                .unwrap_err(),
                 GrantsError::MalformedBinding,
                 "U+{cp:04X}: the codec must refuse what the owning table refuses"
             );
@@ -684,11 +754,8 @@ fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
     // Accepted scalars ride in full sets: consecutive scalars are strictly
     // increasing in UTF-8 byte order, so each chunk is already canonical.
     for chunk in accepted.chunks(BINDING_MAX_SET_LEN) {
-        let b = SshAdmissionBinding {
-            dialer_device_uuids: chunk.to_vec(),
-            target_services: service(),
-        };
-        if let Err(e) = decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()) {
+        let b = egress(chunk.to_vec());
+        if let Err(e) = decode_binding(GrantClass::InferenceEgress, &b.encode_to_vec()) {
             let first = chunk[0].chars().next().expect("non-empty") as u32;
             panic!("chunk starting at U+{first:04X} must be accepted, got {e:?}");
         }
@@ -736,10 +803,17 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
         values
     }
 
+    // 64 canonical UUIDs whose hex tails ascend, so the set is already sorted.
+    fn requester_uuids() -> Vec<String> {
+        (0..64)
+            .map(|i| format!("00000000-0000-4000-8000-0000000000{i:02x}"))
+            .collect()
+    }
+
     fn dense_binding(namespace_rows: usize) -> SshSigningBinding {
         SshSigningBinding {
             allow_self_requester: false,
-            requester_device_uuids: short_members(64),
+            requester_device_uuids: requester_uuids(),
             key_fingerprints: fingerprints(),
             // Canonical byte order, not the vocabulary declaration order.
             kinds: vec![SIGN_KIND_SSHSIG.into(), SIGN_KIND_USERAUTH.into()],
@@ -753,8 +827,11 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
     }
 
     // 64 requesters + 64 keys + 2 kinds + 64 users + 1 destination + 61
-    // namespaces = 256. Short strings keep this below the independent record
-    // binding-byte ceiling, so the test observes the row limit itself.
+    // namespaces = 256. Since ADR 0030 made requesters 36-byte UUIDs, a
+    // 256-row signing binding no longer fits under the record layer's
+    // independent binding-byte ceiling (requesters and fingerprints alone
+    // exceed it), so the row cap is pinned here at the binding layer — which
+    // is where it lives — rather than through a mintable record.
     let exact = dense_binding(61);
     let exact_bytes = exact.encode_to_vec();
     assert_eq!(
@@ -766,14 +843,16 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
             + exact.sshsig_namespaces.len(),
         BINDING_MAX_TOTAL_ROWS
     );
-    assert!(exact_bytes.len() < GRANT_MAX_BINDING_BYTES);
+    assert!(
+        exact_bytes.len() > GRANT_MAX_BINDING_BYTES,
+        "if this class's 256-row point fits in a record again, restore the \
+         record-layer observability claim this comment describes"
+    );
     decode_binding(GrantClass::SshSigning, &exact_bytes).expect("256 rows are legal");
 
     let over = dense_binding(62);
-    let over_bytes = over.encode_to_vec();
-    assert!(over_bytes.len() < GRANT_MAX_BINDING_BYTES);
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &over_bytes).unwrap_err(),
+        decode_binding(GrantClass::SshSigning, &over.encode_to_vec()).unwrap_err(),
         GrantsError::SetTooLarge,
         "257 rows must not reach the approval screen"
     );

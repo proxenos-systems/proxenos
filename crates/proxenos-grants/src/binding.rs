@@ -113,9 +113,11 @@ pub struct SshAdmissionBinding {
 #[derive(Clone, PartialEq, Message)]
 pub struct SshSigningBinding {
     /// Whether the enforcing seat may request signatures for itself. A
-    /// structural bit rather than a reserved `"self"` string, because any
-    /// sentinel string can collide with an operator-typed member name — and
-    /// name collisions are exactly the contested namespace here.
+    /// structural bit rather than a reserved `"self"` string — chosen when
+    /// members were operator-typed names any sentinel could collide with.
+    /// The canonical UUID grammar (ADR 0030) has since made a sentinel
+    /// inexpressible in the set, which retires the collision argument and
+    /// leaves the bit as the simpler shape regardless.
     #[prost(bool, tag = "1")]
     pub allow_self_requester: bool,
     /// Peer seats permitted to request signatures. At least one of this and
@@ -276,6 +278,24 @@ fn check_set(set: &[String], required: bool) -> Result<(), GrantsError> {
     Ok(())
 }
 
+/// The device-uuid dimensions ([`SshAdmissionBinding::dialer_device_uuids`],
+/// [`SshSigningBinding::requester_device_uuids`]) carry ADR 0030 decision 10's
+/// canonical UUID grammar per element, on top of the shared set rules — which
+/// stay exactly as they are for every other string dimension (decision 11:
+/// the frozen scalar rule's duty shrinks here, the rule itself is untouched).
+/// A sibling of [`check_set`] rather than a change to it because
+/// [`check_wildcard`] funnels the genuinely free-form dimensions through the
+/// same set checker.
+fn check_uuid_set(set: &[String], required: bool) -> Result<(), GrantsError> {
+    check_set(set, required)?;
+    for s in set {
+        if !proxenos_mesh_cert::is_canonical_device_uuid(s) {
+            return Err(GrantsError::MalformedBinding);
+        }
+    }
+    Ok(())
+}
+
 /// An "any" flag and its set are mutually exclusive and jointly exhaustive:
 /// exactly one of them carries the dimension.
 fn check_wildcard(any: bool, set: &[String]) -> Result<(), GrantsError> {
@@ -331,7 +351,7 @@ fn check_vocabulary(values: &[String], vocabulary: &[&str]) -> Result<(), Grants
 
 impl SshAdmissionBinding {
     fn validate(&self) -> Result<(), GrantsError> {
-        check_set(&self.dialer_device_uuids, true)?;
+        check_uuid_set(&self.dialer_device_uuids, true)?;
         check_set(&self.target_services, true)?;
         check_vocabulary(&self.target_services, TARGET_SERVICES)
     }
@@ -343,7 +363,7 @@ impl SshSigningBinding {
         if !self.allow_self_requester && self.requester_device_uuids.is_empty() {
             return Err(GrantsError::EmptyRequiredDimension);
         }
-        check_set(&self.requester_device_uuids, false)?;
+        check_uuid_set(&self.requester_device_uuids, false)?;
         check_set(&self.key_fingerprints, true)?;
         for fp in &self.key_fingerprints {
             check_fingerprint(fp)?;

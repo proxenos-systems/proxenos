@@ -148,10 +148,11 @@ pub const GRANT_SET_MAX_RECORDS: usize = 1024;
 /// state.
 pub const GRANT_SET_MAX_SEQ: u64 = (1 << 53) - 1;
 
-/// Maximum bytes in the identifier and scope strings
-/// ([`GrantRecordPayload::grant_id`], `subject_user`, `seat_device_uuid`).
-/// Bounds what a verifier stores and what an audit line can be made to carry;
-/// individual fields may impose a narrower grammar.
+/// Maximum bytes in [`GrantRecordPayload::grant_id`] — the one identifier
+/// string bounded by a ceiling alone. `subject_user`, `seat_device_uuid`, and
+/// the set scope are exactly 36 bytes by the canonical UUID grammar (ADR 0030
+/// decision 11 subsumed their use of this bound). Bounds what a verifier
+/// stores and what an audit line can be made to carry.
 pub const GRANT_MAX_ID_BYTES: usize = 128;
 
 /// The signed body of one grant record — ADR 0029 decision 1's authorization
@@ -509,19 +510,11 @@ fn is_canonical_grant_id(value: &str) -> bool {
         && !bytes.windows(2).any(|pair| pair == b"--")
 }
 
-/// `proxenos_types::UserId` displays a UUID in this exact form. Repeating the
-/// small byte grammar here avoids adding a dependency merely to parse and
-/// re-render one identifier while still pinning the cross-language wire form.
+/// `proxenos_types::UserId` displays a UUID in this exact form — the same
+/// canonical grammar [`crate::is_canonical_device_uuid`] pins, so the one
+/// predicate serves both positions and the two cannot drift apart.
 fn is_canonical_subject_user(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                *byte == b'-'
-            } else {
-                byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f')
-            }
-        })
+    crate::is_canonical_device_uuid(value)
 }
 
 /// Shape-check a record payload — everything that is a property of the FORMAT
@@ -531,17 +524,16 @@ fn is_canonical_subject_user(value: &str) -> bool {
 fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
     if !is_canonical_grant_id(&payload.grant_id)
         || !is_canonical_subject_user(&payload.subject_user)
-        || payload.seat_device_uuid.is_empty()
-        || payload.seat_device_uuid.len() > GRANT_MAX_ID_BYTES
-        // The seat name is the most approval-visible field in a grant — "authorize
-        // X on seat Y" — so it must not be able to lie about itself on the line a
-        // human reads. `device_uuid` is the cert plane's namespace and stays
-        // free-form in shape (no charset grammar here; that is the enrollment
-        // decision), but an identifier carrying invisible or direction-flipping
-        // characters is refused. The dialer and requester sets inside bindings
-        // already enforce exactly this, so leaving the record's own copy exempt
-        // made the rule incoherent across the four device_uuid positions.
-        || !crate::grant_v1_string_has_allowed_scalars(&payload.seat_device_uuid)
+        // The seat is the most approval-visible field in a grant — "authorize
+        // X on seat Y" — and since the fleet re-enrolled under phone-allocated
+        // identity it carries the canonical device-UUID grammar (ADR 0030
+        // decision 10), which subsumes the emptiness/length bounds and the
+        // frozen scalar rule this arm used to spell out (decision 11): a
+        // 36-byte lowercase-hex-and-hyphen string can hide no invisible,
+        // confusable, or oversized identifier. Shared by mint and verify;
+        // the binding dialer/requester sets enforce the same grammar per
+        // element, so all four device_uuid positions carry one rule.
+        || !crate::is_canonical_device_uuid(&payload.seat_device_uuid)
         || payload.binding.len() > GRANT_MAX_BINDING_BYTES
     {
         return Err(GrantError::Malformed);
@@ -643,14 +635,15 @@ impl MeshRoot {
     }
 }
 
-/// A set scope names a seat, so it carries the same approval-surface rule the
-/// record's `seat_device_uuid` does. Shared by mint and verify because
-/// [`verify_grant_set`] does NOT call [`check_set_shape`] — it re-implements its
-/// checks inline, so anything added to one must be mirrored explicitly.
+/// A set scope names a seat, so it carries the same canonical device-UUID
+/// grammar the record's `seat_device_uuid` does (ADR 0030 decision 10; the
+/// grammar subsumes the emptiness/length/scalar checks this held before —
+/// decision 11). Shared by mint and verify because [`verify_grant_set`] does
+/// NOT call [`check_set_shape`] — it re-implements its checks inline, so
+/// anything added to one must be mirrored explicitly; keeping the rule inside
+/// this one helper is what makes that mirror safe.
 fn is_valid_scope(scope: &str) -> bool {
-    !scope.is_empty()
-        && scope.len() <= GRANT_MAX_ID_BYTES
-        && crate::grant_v1_string_has_allowed_scalars(scope)
+    crate::is_canonical_device_uuid(scope)
 }
 
 /// Shape-check a set payload **at mint**: the nonzero sequence range, the
@@ -1121,13 +1114,20 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
     const SUBJECT_USER: &str = "abcdef01-2345-4678-9abc-def012345678";
+    // Canonical fixture UUIDs, the B1 convention: patterned literals with a
+    // mnemonic tail naming the retired name-shaped fixture ("device-a"/"-b";
+    // "zzz" is the ASCII-hex of its suffix). SEAT_A < SEAT_B < SEAT_Z in byte
+    // order, matching the old names' order.
+    const SEAT_A: &str = "00000000-0000-4000-8000-0000000000da";
+    const SEAT_B: &str = "00000000-0000-4000-8000-0000000000db";
+    const SEAT_Z: &str = "00000000-0000-4000-8000-0000007a7a7a";
 
     fn payload(class: u32) -> GrantRecordPayload {
         GrantRecordPayload {
             format_version: 0, // the mint stamps it
             grant_id: "grant-0001".into(),
             subject_user: SUBJECT_USER.into(),
-            seat_device_uuid: "device-a".into(),
+            seat_device_uuid: SEAT_A.into(),
             class,
             binding: b"binding-bytes".to_vec(),
             not_before_unix: NOW,
@@ -1160,7 +1160,7 @@ mod tests {
             assert_eq!(verified.class(), class);
             assert_eq!(verified.grant_id(), "grant-0001");
             assert_eq!(verified.subject_user(), SUBJECT_USER);
-            assert_eq!(verified.seat_device_uuid(), "device-a");
+            assert_eq!(verified.seat_device_uuid(), SEAT_A);
             assert_eq!(verified.use_count(), None);
             // The binding is only reachable through the clock gate.
             let current = verified.valid_at(NOW).expect("inside the window");
@@ -1292,7 +1292,7 @@ mod tests {
 
         let mut tampered = record.clone();
         let mut decoded = GrantRecordPayload::decode(tampered.payload.as_slice()).expect("decode");
-        decoded.seat_device_uuid = "device-b".into();
+        decoded.seat_device_uuid = SEAT_B.into();
         tampered.payload = decoded.encode_to_vec();
         assert_eq!(
             verify_grant_record(&tampered, &root.root_public_sec1()).unwrap_err(),
@@ -1408,6 +1408,25 @@ mod tests {
                 "subject user {invalid:?} must be refused"
             );
         }
+
+        // The seat carries the same canonical-UUID grammar (ADR 0030
+        // decision 10), so the same non-canonical spellings refuse there too:
+        // name-shaped, compact, mis-grouped, uppercase, trailing space.
+        for invalid in [
+            "seat-a",
+            "000000000000400080000000000000da",
+            "0000000-00000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000DA",
+            "00000000-0000-4000-8000-0000000000da ",
+        ] {
+            let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
+            bad.seat_device_uuid = invalid.into();
+            assert_eq!(
+                root.mint_grant_record(bad),
+                Err(GrantError::Malformed),
+                "seat {invalid:?} must be refused"
+            );
+        }
     }
 
     // The frozen scalar table's pin lives in tests/format_freeze_table.rs
@@ -1490,7 +1509,7 @@ mod tests {
             // two checks yields ScopeMismatch and this fails, which is the
             // whole claim: shape is judged before the comparison.
             assert_eq!(
-                verify_grant_set(&set, &pk, "device-a").unwrap_err(),
+                verify_grant_set(&set, &pk, SEAT_A).unwrap_err(),
                 GrantError::Malformed,
                 "scope {bad:?} must be refused BEFORE the ScopeMismatch comparison"
             );
@@ -1498,15 +1517,18 @@ mod tests {
     }
 
     #[test]
-    fn the_seat_rule_closes_only_the_invisible_class_not_the_confusable_one() {
-        // Deliberately pinned so the scope of this guard is not overstated
-        // later: it rejects controls, separators, format and
-        // default-ignorable characters ONLY. Spaces, mixed case, and every
-        // visible script stay legal until the separate enrollment-grammar
-        // decision, and a Cyrillic homoglyph is still indistinguishable from
-        // its Latin twin on an approval line.
+    fn the_uuid_grammar_closes_the_confusable_class_the_scalar_rule_left_open() {
+        // Until ADR 0030, these five were deliberately pinned LEGAL: the
+        // frozen scalar rule rejects only invisibles — spaces, mixed case,
+        // and every visible script passed it, so a Cyrillic homoglyph was
+        // indistinguishable from its Latin twin on an approval line. That
+        // scope statement about the scalar rule stays true (the rule is
+        // frozen); what changed is that seat and scope now carry the
+        // canonical device-UUID grammar (decision 11), under which none of
+        // these can be spelled at all — the confusable class is closed
+        // structurally, not by enumerating lookalikes.
         let root = MeshRoot::generate();
-        for still_legal in [
+        for confusable in [
             "odin dev",
             "ODIN-DEV",
             "\u{043e}din-dev", // Cyrillic 'о' — renders as "odin-dev"
@@ -1514,12 +1536,76 @@ mod tests {
             "odin.dev_1",
         ] {
             let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
-            p.seat_device_uuid = still_legal.into();
-            root.mint_grant_record(p)
-                .unwrap_or_else(|e| panic!("seat {still_legal:?} must remain legal: {e}"));
-            root.sign_grant_set(1, NOW, Some(still_legal), vec![])
-                .unwrap_or_else(|e| panic!("scope {still_legal:?} must remain legal: {e}"));
+            p.seat_device_uuid = confusable.into();
+            assert_eq!(
+                root.mint_grant_record(p),
+                Err(GrantError::Malformed),
+                "seat {confusable:?} must refuse on shape"
+            );
+            assert_eq!(
+                root.sign_grant_set(1, NOW, Some(confusable), vec![]),
+                Err(GrantError::Malformed),
+                "scope {confusable:?} must refuse on shape"
+            );
         }
+    }
+
+    #[test]
+    fn a_scalar_legal_name_shaped_identifier_refuses_as_seat_and_scope() {
+        // "odin-dev" passes the frozen scalar rule, the emptiness check, and
+        // the length ceiling — under the pre-ADR-0030 rules it was a legal
+        // seat. It is also literally a retired identifier: the epoch-18
+        // transition ceremony tombstoned it. The UUID grammar refuses it at
+        // both record positions, mint and verify alike; the binding
+        // dialer/requester twins are pinned in proxenos-grants'
+        // binding_table. Decision 11's subsumption claim, pinned.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let retired = "odin-dev";
+
+        // Seat, at mint …
+        let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+        p.seat_device_uuid = retired.into();
+        assert_eq!(root.mint_grant_record(p), Err(GrantError::Malformed));
+
+        // … and at verify, from raw root-signed bytes that never saw the mint.
+        let mut raw = payload(GRANT_CLASS_SSH_ADMISSION);
+        raw.format_version = GRANT_FORMAT_VERSION;
+        raw.seat_device_uuid = retired.into();
+        let bytes = raw.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &pk).unwrap_err(),
+            GrantError::Malformed
+        );
+
+        // Scope, at mint …
+        assert_eq!(
+            root.sign_grant_set(1, NOW, Some(retired), vec![]),
+            Err(GrantError::Malformed)
+        );
+
+        // … and at verify — the inline mirror, not check_set_shape.
+        let payload_bytes = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: vec![],
+            scope_device_uuid: Some(retired.to_owned()),
+            issued_at_unix: NOW,
+        }
+        .encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            payload: payload_bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A).unwrap_err(),
+            GrantError::Malformed
+        );
     }
 
     #[test]
@@ -1605,7 +1691,7 @@ mod tests {
         let set = root
             .sign_grant_set(7, NOW, None, vec![a, b])
             .expect("sign set");
-        let verified = verify_grant_set(&set, &pk, "device-a").expect("verify set");
+        let verified = verify_grant_set(&set, &pk, SEAT_A).expect("verify set");
         assert_eq!(verified.seq(), 7);
         assert_eq!(verified.records().len(), 2);
         assert_eq!(verified.records()[1].use_count(), Some(5));
@@ -1620,7 +1706,7 @@ mod tests {
         // checked byte-equal first, so this refuses by name rather than as a
         // bad signature.
         assert_eq!(
-            verify_grant_set(&set, &other.root_public_sec1(), "device-a").unwrap_err(),
+            verify_grant_set(&set, &other.root_public_sec1(), SEAT_A).unwrap_err(),
             GrantError::AuthorityMismatch
         );
 
@@ -1629,7 +1715,7 @@ mod tests {
         decoded.seq = 99;
         tampered.payload = decoded.encode_to_vec();
         assert_eq!(
-            verify_grant_set(&tampered, &root.root_public_sec1(), "device-a").unwrap_err(),
+            verify_grant_set(&tampered, &root.root_public_sec1(), SEAT_A).unwrap_err(),
             GrantError::BadSignature
         );
     }
@@ -1651,7 +1737,7 @@ mod tests {
             .sign_grant_set(1, NOW, None, vec![good, foreign])
             .expect("sign set");
         let verified =
-            verify_grant_set(&set, &root.root_public_sec1(), "device-a").expect("verify set");
+            verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
         assert_eq!(verified.records().len(), 1);
         assert_eq!(verified.records()[0].grant_id(), "grant-0001");
     }
@@ -1735,7 +1821,7 @@ mod tests {
             assemble_grant_set(signing_bytes, native.root_sig.clone()).expect("assemble");
         assert_eq!(assembled, native);
         assert_eq!(
-            verify_grant_set(&assembled, &pk, "device-a")
+            verify_grant_set(&assembled, &pk, SEAT_A)
                 .expect("verify")
                 .seq(),
             3
@@ -1828,7 +1914,7 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let set = root.sign_grant_set(1, NOW, None, vec![]).expect("sign set");
-        for seat in ["device-a", "device-b", "device-zzz"] {
+        for seat in [SEAT_A, SEAT_B, SEAT_Z] {
             let verified = verify_grant_set(&set, &pk, seat).expect("fleet-wide set verifies");
             assert_eq!(verified.scope_device_uuid(), None);
         }
@@ -1846,15 +1932,15 @@ mod tests {
             .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
             .expect("mint");
         let set = root
-            .sign_grant_set(1, NOW, Some("device-a"), vec![record])
+            .sign_grant_set(1, NOW, Some(SEAT_A), vec![record])
             .expect("sign set");
 
-        let mine = verify_grant_set(&set, &pk, "device-a").expect("the named seat accepts");
-        assert_eq!(mine.scope_device_uuid(), Some("device-a"));
+        let mine = verify_grant_set(&set, &pk, SEAT_A).expect("the named seat accepts");
+        assert_eq!(mine.scope_device_uuid(), Some(SEAT_A));
         assert_eq!(mine.records().len(), 1);
 
         assert_eq!(
-            verify_grant_set(&set, &pk, "device-b").unwrap_err(),
+            verify_grant_set(&set, &pk, SEAT_B).unwrap_err(),
             GrantError::ScopeMismatch
         );
     }
@@ -1909,7 +1995,7 @@ mod tests {
             payload: payload_bytes,
         };
 
-        let verified = verify_grant_set(&set, &pk, "device-a").expect("the set still installs");
+        let verified = verify_grant_set(&set, &pk, SEAT_A).expect("the set still installs");
         assert_eq!(verified.seq(), 9);
         assert_eq!(verified.records().len(), 1, "both duplicates dropped");
         assert_eq!(verified.records()[0].grant_id(), "grant-unique");
@@ -1931,7 +2017,7 @@ mod tests {
             .sign_grant_set(1, NOW, None, vec![good, foreign])
             .expect("sign set");
         let verified =
-            verify_grant_set(&set, &root.root_public_sec1(), "device-a").expect("verify set");
+            verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
         assert_eq!(verified.records().len(), 1);
         assert_eq!(verified.dropped_unverifiable(), 1);
         assert!(verified.dropped_duplicate_ids().is_empty());
@@ -1988,7 +2074,7 @@ mod tests {
                 payload: payload_bytes,
             };
             assert_eq!(
-                verify_grant_set(&poisoned, &pk, "device-a").unwrap_err(),
+                verify_grant_set(&poisoned, &pk, SEAT_A).unwrap_err(),
                 expected
             );
         }
