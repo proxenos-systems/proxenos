@@ -238,7 +238,9 @@ qualify today. Consequences, stated rather than implied:
   a **per-provider** model subset (a list of provider scopes, each carrying
   its own model set — never a flat provider × model cross-product, which reads
   to an approver as a pairing while authorizing every model through every
-  provider, aggregators included) × request class; **use-count doubles as
+  provider, aggregators included) × request class (class semantics are
+  DYNAMIC — the resolved time-semantics decision in §Open decisions: the
+  model dimension is what bounds a grant over time); **use-count doubles as
   request budget** at **one use per dispatched request** (a streamed response
   is one request — the dispatch unit, where `RouterState` counters already
   balance). Enforced in the endpoint's serve path (`serve_resolved`) when
@@ -355,13 +357,36 @@ phase of its own); any snapshot format change.
 - Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030
   renumbered it: the device-identity `existing`/`new` split takes v4 and lands
   first) — owner: the phone-side increment; mirrors the v3 relay-block
-  discipline.
-- `inference-egress` request-class time semantics — owner: the operator before
-  A3 freezes the binding. Today a grant for class `small` follows later edits to
-  the seat's operator-owned model-class overrides. Either ratify that dynamic
-  delegation and make the phone render “models this seat now or later labels
-  Small,” or bind stable classification provenance / explicit model membership
-  so relabeling cannot widen an already-signed grant.
+  discipline. Carries the dynamic-pointer rendering duty from the resolved
+  `inference-egress` decision below.
+- ~~`inference-egress` request-class time semantics~~ — **RESOLVED 2026-08-10
+  (operator-ratified)**: dynamic delegation stands, bounded by the model
+  dimension. A class resolves against the seat's live model-class table at
+  request time (as built: `binding_covers` requires the model dimension AND
+  the class dimension to cover, and an unclassified model fails any
+  class-constrained grant). The widening hazard closes compositionally: the
+  composer's default shape is explicit `models` ∩ `request_classes` — the
+  approved model set is the authorization and the class is the swappable
+  pointer within it, so a relabel re-points among approved models and can
+  never pull in a model the approver did not name. The `any_model` +
+  class-constrained shape — coverage riding entirely on the seat's table —
+  must render on the phone as a visually distinct dynamic-pointer row
+  ("models this seat now or later labels *Small*"), never a plain model
+  list; that rendering duty rides the grant-block increment above. No wire
+  change: both dimensions and both wildcard bits already exist in the
+  binding.
+- Grant-set staleness: the signer-declared refresh cadence (G6) — **RESOLVED
+  2026-08-10 (operator-ratified)**: `GrantSetPayload` gains an OPTIONAL
+  `refresh_interval_secs` — the next appended tag, landed BEFORE A3 cuts the
+  set vectors, because appending it after the freeze would fail open (old
+  verifiers drop unknown tags and fall back to local config, which is the
+  widening direction). Each seat enforces `min(signer_declared,
+  locally_configured)` — narrow-only: a signer can tighten a seat, never
+  loosen one. The seat-side posture halves stay revisable post-freeze and are
+  decided at the enforcement increment, carrying the memo's recommendation:
+  advisory below the threshold, deny-with-ack at it (bounded to one audited
+  window), the default tightening when coordinator carriage is enabled; and
+  the mesh sweep's `covered()` consults staleness, skipping only the ledger.
 - ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
   (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
   UUID at cert/snapshot v3, dissolving the grammar question into the identity

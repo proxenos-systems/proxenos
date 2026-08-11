@@ -317,6 +317,10 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid:
                     && (s.any_endpoint_host || s.endpoint_host == *endpoint_host)
                     && (s.any_model || s.models.iter().any(|m| m == model))
             });
+            // Class semantics are dynamic by ratified decision (phase-1 PRD,
+            // 2026-08-10): `request_class` is the seat's CURRENT label for the
+            // model, so a relabel re-points class-scoped coverage — bounded by
+            // the model dimension above, which a relabel can never widen.
             let class_ok = if b.any_request_class {
                 true
             } else {

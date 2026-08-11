@@ -221,7 +221,13 @@ pub struct InferenceEgressBinding {
     /// Any request class.
     #[prost(bool, tag = "2")]
     pub any_request_class: bool,
-    /// The request classes covered — see [`REQUEST_CLASSES`].
+    /// The request classes covered — see [`REQUEST_CLASSES`]. Class semantics
+    /// are DYNAMIC by ratified decision (phase-1 PRD, 2026-08-10): a class
+    /// resolves against the seat's live model-class table at request time, so
+    /// the model dimension is what bounds a grant over time. The composer's
+    /// default shape is explicit models ∩ classes, and the phone renders the
+    /// `any_model` + class-constrained shape as a distinct dynamic-pointer
+    /// row, never a plain model list.
     #[prost(string, repeated, tag = "3")]
     pub request_classes: Vec<String>,
 }
