@@ -324,6 +324,9 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
                 "device_uuid": m.device_uuid,
                 "endpoint_id": hex(&m.endpoint_id),
                 "capability_pubkey": hex(&m.capability_pubkey),
+                // The INSTALLED binding's words — what the fleet currently
+                // signs for this member, from the snapshot.
+                "key_binding_words": key_binding_words_json(&m.endpoint_id, &m.capability_pubkey),
                 "user_id": m.user_id,
                 "not_after": m.not_after,
             })
@@ -391,16 +394,52 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
             })).collect::<Vec<_>>(),
         })
     });
+    // The key-binding cross-surface (gortyn/1.1): live = the keys proxd
+    // actually loaded; installed = this seat's own row in the snapshot.
+    // Divergence = a rotation is pending its ceremony — exactly the state
+    // the pre-approval words comparison exists to catch.
+    let live_words = key_binding_words_json(&s.endpoint_id, &s.local_capability_pubkey);
+    let installed_words = s
+        .members
+        .iter()
+        .find(|m| !s.device_uuid.is_empty() && m.device_uuid == s.device_uuid)
+        .map(|m| key_binding_words_json(&m.endpoint_id, &m.capability_pubkey))
+        .unwrap_or(Value::Null);
+    let rotation_pending = match (&live_words, &installed_words) {
+        (Value::String(live), Value::String(installed)) => json!(live != installed),
+        _ => Value::Null,
+    };
     json!({
         "enabled": true,
         "device_uuid": nullable(&s.device_uuid),
         "endpoint_id": hex(&s.endpoint_id),
         "installed_epoch": s.installed_epoch,
+        "key_binding": {
+            "live_words": live_words,
+            "installed_words": installed_words,
+            "rotation_pending": rotation_pending,
+        },
         "members": members,
         "relays": relays,
         "peers": peers,
         "coordinator": coordinator,
     })
+}
+
+/// The key-binding words for an (endpoint_id, capability_pubkey) pair off the
+/// wire, or null when either half is not exactly 32 bytes — an empty
+/// capability slot means no capability key enrolled: no words, never an
+/// empty-segment rendering.
+fn key_binding_words_json(endpoint_id: &[u8], capability_pubkey: &[u8]) -> Value {
+    match (
+        <&[u8; 32]>::try_from(endpoint_id),
+        <&[u8; 32]>::try_from(capability_pubkey),
+    ) {
+        (Ok(endpoint), Ok(capability)) => json!(
+            proxenos_mesh_cert::key_binding_confirmation_words(endpoint, capability)
+        ),
+        _ => Value::Null,
+    }
 }
 
 use proxenos_types::hex;
@@ -3406,6 +3445,7 @@ mod pool_discriminant_tests {
             enabled: true,
             device_uuid: "dev-a".to_string(),
             endpoint_id: vec![0xab, 0xcd],
+            local_capability_pubkey: vec![],
             installed_epoch: 2,
             members: vec![],
             relays: None,
@@ -3425,6 +3465,11 @@ mod pool_discriminant_tests {
         let v = mesh_status_json(&s);
         assert_eq!(v["endpoint_id"], "abcd");
         assert_eq!(v["installed_epoch"], 2);
+        assert!(
+            v["key_binding"]["live_words"].is_null(),
+            "no capability key renders null, never empty-segment words"
+        );
+        assert!(v["key_binding"]["rotation_pending"].is_null());
         let p = &v["peers"][0];
         assert_eq!(p["endpoint_id"], "01");
         assert_eq!(p["presence"], "gone");
@@ -3432,5 +3477,65 @@ mod pool_discriminant_tests {
         assert!(p["last_transition_at"].is_null());
         assert!(p["rtt_ms"].is_null(), "0 = unmeasured renders null");
         assert!(p["path_kind"].is_null());
+    }
+
+    /// The key-binding cross-surface (gortyn/1.1): member rows and the live
+    /// pair render 8 hyphen-joined words; a live pair differing from the
+    /// seat's own installed row reads rotation_pending = true; an empty
+    /// capability slot renders null.
+    #[test]
+    fn mesh_status_json_renders_key_binding_words_and_divergence() {
+        let member = |uuid: &str, cap: u8| proto::MeshMemberProto {
+            device_uuid: uuid.to_string(),
+            endpoint_id: vec![0xaa; 32],
+            capability_pubkey: vec![cap; 32],
+            user_id: "operator".to_string(),
+            not_after: "2027-01-01T00:00:00Z".to_string(),
+        };
+        let s = proto::QueryMeshStatusResponse {
+            enabled: true,
+            device_uuid: "dev-self".to_string(),
+            endpoint_id: vec![0xaa; 32],
+            // The live keyfile holds a key the snapshot does not yet bind —
+            // the mid-rotation window.
+            local_capability_pubkey: vec![0x22; 32],
+            installed_epoch: 2,
+            members: vec![member("dev-self", 0x11), {
+                let mut bare = member("dev-peer", 0x33);
+                bare.capability_pubkey = vec![];
+                bare
+            }],
+            relays: None,
+            peers: vec![],
+            coordinator: None,
+        };
+        let v = mesh_status_json(&s);
+
+        let live = v["key_binding"]["live_words"].as_str().expect("live words");
+        assert_eq!(
+            live.split('-').count(),
+            8,
+            "the key-binding family renders 8 words"
+        );
+        let installed = v["key_binding"]["installed_words"]
+            .as_str()
+            .expect("installed words");
+        assert_ne!(
+            live, installed,
+            "distinct capability keys render distinct words"
+        );
+        assert_eq!(v["key_binding"]["rotation_pending"], true);
+        assert_eq!(v["members"][0]["key_binding_words"], installed);
+        assert!(
+            v["members"][1]["key_binding_words"].is_null(),
+            "an empty capability slot renders null"
+        );
+
+        // The settled state: live == installed, no divergence.
+        let mut settled = s.clone();
+        settled.local_capability_pubkey = vec![0x11; 32];
+        let v = mesh_status_json(&settled);
+        assert_eq!(v["key_binding"]["rotation_pending"], false);
+        assert_eq!(v["key_binding"]["live_words"], installed);
     }
 }

@@ -55,6 +55,23 @@ index the list; hyphen-joined. Consumed by
 the Swift implementation (the SAME file). Committed data — never written by
 `regenerate_golden_vectors`.
 
+`confirmation-words-keybinding-v1.json` — the second rendering family
+(gortyn/1.1 session F): SHA-256 over
+`proxenos-confirmation-words-keybinding-v1\0 || endpoint_id ||
+capability_pubkey` (both raw 32 bytes, endpoint first; fixed width, so no
+length framing), the first **8** digest bytes indexing the SAME shared
+256-word list — committed once, in the uuid fixture above, and deliberately
+not restated (a rendering family is a new label reusing the list, per d4 as
+amended). 8 words, not 4: this family exists for the key-substitution
+residual ADR 0030's approval surface records, so the rendering carries 64
+bits against a keypair-grinding composer where the uuid family's 32 suffice
+for display consistency. Vectors independently derived (python, same
+discipline); the swapped-halves pair pins the concatenation order. Consumed
+by `key_binding_words_match_the_committed_fixture_exactly` Rust-side; the
+phone half (rendering beside key-change rows) rides the next phone
+increment against this same file. Committed data — never written by
+`regenerate_golden_vectors`.
+
 ## The voucher family (byzantion/10.1, ADR 0028 — live pins)
 
 The relay-entitlement voucher: the fourth `LABEL || payload` root-signed family

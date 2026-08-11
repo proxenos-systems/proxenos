@@ -20,6 +20,9 @@ rpassword.workspace = true
 serde = { workspace = true }
 serde_json.workspace = true
 proxenos-ipc.workspace = true
+# gortyn/1.1: the key-binding confirmation words render on `fleet status`
+# (iroh-free format crate; already a workspace member — graph-neutral).
+proxenos-mesh-cert.workspace = true
 proxenos-proto.workspace = true
 proxenos-recipes.workspace = true
 proxenos-store.workspace = true

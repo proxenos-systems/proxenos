@@ -614,6 +614,60 @@ pub fn confirmation_words(device_uuid: &str) -> Option<String> {
     )
 }
 
+/// The hash-domain label for [`key_binding_confirmation_words`] — the second
+/// rendering family, SEPARATE from [`CONFIRMATION_WORDS_DOMAIN_LABEL`]'s UUID
+/// family by exactly the rule that family's amendment recorded: a second
+/// rendering is a NEW label, never a silent construction change (ADR 0030
+/// decision 4 as amended). Not a *signing* label — nothing signs under it —
+/// but enlisted in [`ALL_DOMAIN_LABELS`] like its sibling.
+pub const KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL: &[u8] =
+    b"proxenos-confirmation-words-keybinding-v1\0";
+
+/// The human-confirmation rendering of a seat's KEY BINDING — the
+/// `(endpoint_id, capability_pubkey)` pair: SHA-256 over
+/// [`KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL`]` || endpoint_id ||
+/// capability_pubkey` (both raw 32 bytes — Ed25519 publics, endpoint first;
+/// fixed width, so concatenation needs no length framing), the first **8**
+/// digest bytes each indexing the shared [`CONFIRMATION_WORDS`] list,
+/// hyphen-joined.
+///
+/// 8 words where the UUID family renders 4, deliberately: the UUID words
+/// guard casual display consistency, while this family exists for the
+/// key-substitution residual ADR 0030's approval surface records — a
+/// compromised composer grinding keypairs until the words collide. 4 words
+/// is 32 bits (a GPU afternoon); 8 is 64 bits, out of practical reach —
+/// still modest beside Signal safety numbers, and read once per rotation.
+///
+/// **A procedure, not a control**: the words close nothing by existing. They
+/// let an operator compare "the binding my seat holds" (this rendering, from
+/// the seat's live keyfiles) against "the binding this ceremony signs" (the
+/// phone's rendering of a key-change row) BEFORE approving — and they work
+/// only if that comparison is actually performed.
+///
+/// The absent-capability-key case is unrepresentable by signature: both
+/// halves are required `[u8; 32]`. A caller holding no capability key renders
+/// no words — never an empty-segment form, which would invite confirming
+/// half an identity.
+///
+/// **Presentation-only**: never on the wire, never an identifier, never
+/// compared by machines. The canonical identity remains the device UUID; the
+/// canonical binding remains the key bytes.
+pub fn key_binding_confirmation_words(
+    endpoint_id: &[u8; 32],
+    capability_pubkey: &[u8; 32],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut pair = Vec::with_capacity(64);
+    pair.extend_from_slice(endpoint_id);
+    pair.extend_from_slice(capability_pubkey);
+    let digest = Sha256::digest(labeled(KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL, &pair));
+    digest[..8]
+        .iter()
+        .map(|b| CONFIRMATION_WORDS[*b as usize])
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// Every domain label this crate uses — the signing labels across every
 /// family, every retained superseded version, plus the confirmation-words
 /// hash-domain label — the registry the cross-family distinctness guard
@@ -649,6 +703,7 @@ pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
     GRANT_SET_DOMAIN_LABEL,
     CONFIRMATION_WORDS_DOMAIN_LABEL,
+    KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
 ];
 
 /// The **v2** domain-separation label for [`CertPayload`] signatures
@@ -3213,5 +3268,31 @@ mod tests {
             confirmation_words("123E4567-e89b-12d3-a456-426614174000"),
             None
         );
+    }
+
+    #[test]
+    fn key_binding_words_render_the_committed_construction() {
+        // One vector inline (the committed set is cross-checked in
+        // format_freeze_table.rs): the all-zeros pair, so a dropped label or
+        // a different digest slice shows up as different words here too.
+        assert_eq!(
+            key_binding_confirmation_words(&[0u8; 32], &[0u8; 32]),
+            "diet-sad-friend-red-mobile-south-six-sierra"
+        );
+    }
+
+    #[test]
+    fn key_binding_words_pin_the_concatenation_order_and_length() {
+        // endpoint-first is load-bearing: a halves-swapped implementation
+        // renders different words (the committed fixture carries the same
+        // swapped pair), and the family renders 8 words, not the UUID
+        // family's 4.
+        let a = [0x01u8; 32];
+        let b = [0x02u8; 32];
+        assert_ne!(
+            key_binding_confirmation_words(&a, &b),
+            key_binding_confirmation_words(&b, &a)
+        );
+        assert_eq!(key_binding_confirmation_words(&a, &b).split('-').count(), 8);
     }
 }

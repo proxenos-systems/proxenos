@@ -27,17 +27,17 @@ use proxenos_mesh_cert::{
     ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION,
     GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
     GRANT_SET_DOMAIN_LABEL, GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL,
-    INFERENCE_ENVELOPE_TTL_SECS, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
-    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
-    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
-    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError,
-    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
+    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
+    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, REVOCATION_DOMAIN_LABEL_V3, RelayEntry,
+    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3,
+    SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot,
+    SubscribeBindError, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy,
     VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
     confirmation_words, external_cert_signing_bytes, external_snapshot_signing_bytes,
-    mint_envelope, mint_voucher, subscribe_bind_signing_bytes, verify_cert, verify_envelope,
-    verify_voucher,
+    key_binding_confirmation_words, mint_envelope, mint_voucher, subscribe_bind_signing_bytes,
+    verify_cert, verify_envelope, verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -121,6 +121,10 @@ fn v3_domain_labels_and_version_constants_are_pinned() {
     assert_eq!(
         CONFIRMATION_WORDS_DOMAIN_LABEL,
         b"proxenos-confirmation-words-uuid-v1\0"
+    );
+    assert_eq!(
+        KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
+        b"proxenos-confirmation-words-keybinding-v1\0"
     );
     assert_eq!(FORMAT_VERSION, 3);
     assert_eq!(SNAPSHOT_FORMAT_VERSION, 3);
@@ -1271,7 +1275,7 @@ fn every_domain_label_is_distinct_and_non_prefixing() {
     let labels = ALL_DOMAIN_LABELS;
     assert_eq!(
         labels.len(),
-        15,
+        16,
         "a family was added or removed: enlist it in ALL_DOMAIN_LABELS and update this pin"
     );
     for (i, a) in labels.iter().enumerate() {
@@ -1426,6 +1430,58 @@ fn confirmation_words_match_the_committed_fixture_exactly() {
             confirmation_words(uuid).as_deref(),
             Some(expected),
             "{uuid} must render the committed words"
+        );
+    }
+}
+
+/// The key-binding words fixture (gortyn/1.1 session F): the second rendering
+/// family — a NEW domain label over `endpoint_id ‖ capability_pubkey` (both
+/// raw 32 bytes, endpoint first; fixed width, so no length framing), the
+/// first **8** digest bytes indexing the SHARED 256-word list. The list is
+/// pinned once, by the uuid fixture above, and deliberately not restated in
+/// this one. Vectors computed independently (python, same discipline); the
+/// swapped-halves pair is what pins the concatenation order.
+#[test]
+fn key_binding_words_match_the_committed_fixture_exactly() {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/confirmation-words-keybinding-v1.json"
+    ))
+    .expect("committed fixture");
+    let fixture: serde_json::Value = serde_json::from_str(&raw).expect("fixture parses");
+
+    assert_eq!(
+        fixture["domain_label"].as_str().map(str::as_bytes),
+        Some(KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL),
+        "the fixture's domain label must be the crate constant, NUL included"
+    );
+    assert!(
+        ALL_DOMAIN_LABELS.contains(&KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL),
+        "the key-binding label must be enlisted in ALL_DOMAIN_LABELS"
+    );
+
+    let unhex32 = |s: &str| -> [u8; 32] {
+        assert_eq!(s.len(), 64, "vector halves are 32 raw bytes, hex-encoded");
+        let mut out = [0u8; 32];
+        for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
+            out[i] = u8::from_str_radix(std::str::from_utf8(chunk).expect("ascii"), 16)
+                .expect("hex byte");
+        }
+        out
+    };
+    let vectors = fixture["vectors"].as_array().expect("vectors array");
+    assert!(
+        vectors.len() >= 5,
+        "the committed set includes the corner and swapped pairs"
+    );
+    for v in vectors {
+        let endpoint = unhex32(v["endpoint_id_hex"].as_str().expect("endpoint hex"));
+        let capability = unhex32(v["capability_pubkey_hex"].as_str().expect("capability hex"));
+        let expected = v["words"].as_str().expect("words string");
+        assert_eq!(
+            key_binding_confirmation_words(&endpoint, &capability),
+            expected,
+            "the committed vector must reproduce"
         );
     }
 }

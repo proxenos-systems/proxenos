@@ -2529,6 +2529,14 @@ impl SupervisorCore {
                 served_epoch: installed_epoch,
                 connections,
             }),
+            // The LIVE key, deliberately not the snapshot's copy: a rotation
+            // lands in the keyfile first, and the words comparison exists for
+            // exactly that window.
+            local_capability_pubkey: self
+                .capability_key
+                .as_ref()
+                .map(|k| k.public_bytes().to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -2952,6 +2960,14 @@ impl MeshSupervisor {
             Some(cap) => tracing::info!(
                 target: "mesh",
                 capability_pub = %hex(&cap.public_bytes()),
+                // The seat-side half of the key-binding comparison (gortyn/1.1):
+                // words over the LIVE (endpoint_id, capability_pub) pair, for
+                // the operator to match against the phone's key-change row
+                // before approving. A procedure, not a control.
+                key_binding_words = %proxenos_mesh_cert::key_binding_confirmation_words(
+                    &endpoint_id,
+                    &cap.public_bytes(),
+                ),
                 "capability key loaded"
             ),
             None => tracing::info!(
