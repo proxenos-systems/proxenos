@@ -288,15 +288,21 @@ proptest! {
         routes in prop::collection::vec("[ -~]{0,20}", 0..3),
         not_before in any::<u64>(),
         not_after in any::<u64>(),
-        capability in proptest::option::of(any::<[u8; 32]>()),
+        capability_seed in proptest::option::of(any::<[u8; 32]>()),
     ) {
         let root = MeshRoot::generate();
-        // The unified-slot refusal is its own (deterministic) test; keep this
-        // property on the accepting path.
-        let mut capability = capability.map(|c| c.to_vec()).unwrap_or_default();
-        if capability == endpoint.to_vec() {
-            capability[0] ^= 0x01;
-        }
+        // The slot-shape refusals (unified, weak) are their own deterministic
+        // tests; keep this property on the accepting path. That means DERIVING
+        // a key from the generated seed rather than using the raw bytes as one:
+        // an arbitrary 32-byte value is almost never a prime-order point, and
+        // perturbing a real key's bytes destroys exactly the property that makes
+        // it a key.
+        let capability = capability_seed
+            .map(|s| CapabilityKey::from_seed(&s).public_bytes().to_vec())
+            .unwrap_or_default();
+        // A derived public key colliding with the generated endpoint is a
+        // 2^-256 event, so this never actually rejects a case.
+        prop_assume!(capability != endpoint.to_vec());
         let fields = CertPayload {
             endpoint_id: endpoint.to_vec(),
             device_uuid: device,

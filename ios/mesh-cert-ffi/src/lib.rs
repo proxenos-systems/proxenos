@@ -61,6 +61,14 @@ pub const PXM_ERR_SIGNING_BYTES_LABEL: i32 = 7;
 /// imported request (the app's decode pre-validates), like
 /// [`PXM_ERR_UNIFIED_KEY_SLOTS`].
 pub const PXM_ERR_NON_CANONICAL_DEVICE_UUID: i32 = 8;
+/// `capability_pubkey` is not a 32-byte canonical Ed25519 encoding of a point
+/// of exactly prime order — refused at the mint site exactly as the crate's
+/// `mint` refuses it, alongside [`PXM_ERR_UNIFIED_KEY_SLOTS`].
+///
+/// This is the one refusal the approval surface cannot show the operator: a
+/// low-order or mixed-order slot renders as ordinary confirmation words, so a
+/// composer supplying one would otherwise be signed for.
+pub const PXM_ERR_WEAK_CAPABILITY_KEY: i32 = 9;
 
 fn code_for(err: CertError) -> i32 {
     match err {
@@ -69,6 +77,7 @@ fn code_for(err: CertError) -> i32 {
         CertError::InvalidRelayEntry(_) => PXM_ERR_INVALID_RELAY_ENTRY,
         CertError::SigningBytesLabelMismatch => PXM_ERR_SIGNING_BYTES_LABEL,
         CertError::NonCanonicalDeviceUuid => PXM_ERR_NON_CANONICAL_DEVICE_UUID,
+        CertError::WeakCapabilityKey => PXM_ERR_WEAK_CAPABILITY_KEY,
         // The builders/assemblers can only return the variants above today;
         // anything else means the crate grew a failure mode the shim does
         // not map yet — surface loudly as a shim bug, not a caller error.
@@ -487,11 +496,26 @@ mod tests {
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
     use proxenos_mesh_cert::{
-        AuthorizedSet, CERT_DOMAIN_LABEL, KEY_PROVENANCE_SE, RELAY_ROLE_RELAY, SignedSnapshot,
+        AuthorizedSet, CERT_DOMAIN_LABEL_V3, KEY_PROVENANCE_SE, RELAY_ROLE_RELAY, SignedSnapshot,
         VerifierPolicy, verify_cert,
     };
 
     const NOW: u64 = 1_800_000_000;
+
+    /// A canonical device UUID (ADR 0030's format-v3 grammar). These fixtures
+    /// carried `"device-x"`-style names until the grammar landed; this suite
+    /// is its own gate, never the main one, so the drift went unseen.
+    const DEVICE_X: &str = "00000000-0000-4000-8000-00000000de78";
+
+    /// A real capability key derived from a repeated-byte seed — the crate now
+    /// requires tag 9 to be an Ed25519 point of exactly prime order, which a
+    /// filler pattern is not. Mirrors `fixture_capability_pub` in the freeze
+    /// table and `fixtureCapabilityPub` in the Swift suite.
+    fn fixture_capability_pub(seed_byte: u8) -> Vec<u8> {
+        proxenos_mesh_cert::CapabilityKey::from_seed(&[seed_byte; 32])
+            .public_bytes()
+            .to_vec()
+    }
 
     /// Copy a shim out-buffer to a Vec and release it through the ABI.
     fn take(ptr: *mut u8, len: usize) -> Vec<u8> {
@@ -628,7 +652,10 @@ mod tests {
         let b = [2u8; 32];
 
         let mut cert_bufs = Vec::new();
-        for (id, dev) in [(a, "device-a"), (b, "device-b")] {
+        for (id, dev) in [
+            (a, "00000000-0000-4000-8000-00000000de0a"),
+            (b, "00000000-0000-4000-8000-00000000de0b"),
+        ] {
             let signing_bytes = se_signing_bytes_via_abi(&id, dev, &[], &issuer).unwrap();
             let sig: Signature = signer.sign(&signing_bytes);
             cert_bufs.push(
@@ -685,18 +712,19 @@ mod tests {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let via_abi =
-            se_signing_bytes_via_abi(&[7u8; 32], "device-x", &[9u8; 32], &issuer).unwrap();
+            se_signing_bytes_via_abi(&[7u8; 32], DEVICE_X, &fixture_capability_pub(9), &issuer)
+                .unwrap();
         let via_crate = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: [7u8; 32].to_vec(),
-                device_uuid: "device-x".to_string(),
+                device_uuid: DEVICE_X.to_string(),
                 user_id: "operator".to_string(),
                 role: "member".to_string(),
                 chain_depth: 1,
                 allowed_routes: vec![],
                 not_after_unix: NOW + 3600,
                 format_version: 0,
-                capability_pubkey: [9u8; 32].to_vec(),
+                capability_pubkey: fixture_capability_pub(9),
                 transport_key_kind: 0,
                 not_before_unix: NOW - 3600,
                 key_provenance: 0,
@@ -708,7 +736,7 @@ mod tests {
         .unwrap();
         assert_eq!(via_abi, via_crate);
         // And the signing bytes ARE the labeled message.
-        assert!(via_abi.starts_with(CERT_DOMAIN_LABEL));
+        assert!(via_abi.starts_with(CERT_DOMAIN_LABEL_V3));
 
         // Snapshot parity over the same relay set.
         let relays = [("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1")];
@@ -737,12 +765,45 @@ mod tests {
 
         // The crate's fail-fast guards, through the ABI.
         assert_eq!(
-            se_signing_bytes_via_abi(&id, "d5", &[], b"not-a-sec1-key"),
+            se_signing_bytes_via_abi(&id, DEVICE_X, &[], b"not-a-sec1-key"),
             Err(PXM_ERR_BAD_ROOT_KEY)
         );
         assert_eq!(
-            se_signing_bytes_via_abi(&id, "d5", &id, &issuer),
+            se_signing_bytes_via_abi(&id, DEVICE_X, &id, &issuer),
             Err(PXM_ERR_UNIFIED_KEY_SLOTS)
+        );
+        assert_eq!(
+            se_signing_bytes_via_abi(&id, "not-a-uuid", &[], &issuer),
+            Err(PXM_ERR_NON_CANONICAL_DEVICE_UUID)
+        );
+
+        // The weak-capability-key refusal: the phone mints THROUGH this ABI,
+        // so this arm is what stops a composer-supplied low-order or
+        // mixed-order slot from being signed — the confirmation words render
+        // one exactly like a sound key, so there is no second line here.
+        for slot in [
+            // identity (order 1) — the zero-work forgery case
+            {
+                let mut b = [0u8; 32];
+                b[0] = 1;
+                b.to_vec()
+            },
+            // all-zeros decompresses to a point of order 4
+            vec![0u8; 32],
+            // right length, not a curve point at all
+            vec![0xFFu8; 32],
+            // wrong length
+            vec![0xABu8; 16],
+        ] {
+            assert_eq!(
+                se_signing_bytes_via_abi(&id, DEVICE_X, &slot, &issuer),
+                Err(PXM_ERR_WEAK_CAPABILITY_KEY),
+                "slot {slot:02x?}"
+            );
+        }
+        // An honest key passes the same door.
+        assert!(
+            se_signing_bytes_via_abi(&id, DEVICE_X, &fixture_capability_pub(9), &issuer).is_ok()
         );
 
         // The relay mint-validation refusal (byzantion/5.2): a non-https
@@ -760,7 +821,7 @@ mod tests {
         // The label validation at assembly (byzantion/5.2): cert signing
         // bytes are not snapshot signing bytes, and bare payload bytes (a
         // stale v1-era signer) refuse too.
-        let cert_signing = se_signing_bytes_via_abi(&id, "d5", &[], &issuer).unwrap();
+        let cert_signing = se_signing_bytes_via_abi(&id, DEVICE_X, &[], &issuer).unwrap();
         let sig: Signature = signer.sign(&cert_signing);
         assert_eq!(
             assemble_via_abi(
@@ -770,7 +831,7 @@ mod tests {
             ),
             Err(PXM_ERR_SIGNING_BYTES_LABEL)
         );
-        let bare = &cert_signing[CERT_DOMAIN_LABEL.len()..];
+        let bare = &cert_signing[CERT_DOMAIN_LABEL_V3.len()..];
         assert_eq!(
             assemble_via_abi(pxm_assemble_cert_from_signing_bytes, bare, &sig.to_bytes()),
             Err(PXM_ERR_SIGNING_BYTES_LABEL)

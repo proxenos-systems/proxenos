@@ -35,7 +35,7 @@
 //! [`AuthorizedSet`], so a revoked issuer's envelopes die with the epoch that
 //! removed it — zero new revocation machinery.
 
-use ed25519_dalek::{Signer, Verifier};
+use ed25519_dalek::Signer;
 use prost::Message;
 
 use crate::AuthorizedSet;
@@ -412,6 +412,13 @@ pub fn verify_envelope(
     // Clause 3: the domain-separated signature under the issuer's capability
     // key. An unparseable slot (wrong length / invalid point) is BadSignature
     // — see the variant docs.
+    //
+    // `verify_strict`, NOT `verify`: the permissive check accepts the
+    // cofactorless equation [S]B = R + [k]A, which for a low-order A is
+    // satisfied by S = 0, R = A over ANY message — a forgery needing no
+    // private key. `crate::is_valid_capability_pubkey` keeps such a slot out
+    // of the set at cert mint and verify; this is the second line, so a key
+    // reaching here from a pre-hardening path still cannot be forged under.
     let pk_bytes: [u8; 32] = issuer
         .capability_pubkey
         .as_slice()
@@ -421,7 +428,7 @@ pub fn verify_envelope(
         .map_err(|_| EnvelopeError::BadSignature)?;
     let sig = ed25519_dalek::Signature::from_slice(&envelope.sig)
         .map_err(|_| EnvelopeError::BadSignature)?;
-    vk.verify(&domain_separated(&envelope.payload), &sig)
+    vk.verify_strict(&domain_separated(&envelope.payload), &sig)
         .map_err(|_| EnvelopeError::BadSignature)?;
 
     // Clause 4: audience == the presenting peer (resolved via the set's
@@ -447,6 +454,10 @@ pub fn verify_envelope(
 mod tests {
     use super::*;
     use crate::{CertPayload, MeshRoot, VerifierPolicy};
+    // The permissive verifier, for the arms that assert what it would have
+    // accepted — production clause 3 uses `verify_strict`.
+    use ed25519_dalek::Verifier;
+    use std::collections::{HashMap, HashSet};
 
     const NOW: u64 = 1_800_000_000;
 
@@ -530,6 +541,50 @@ mod tests {
         World {
             set,
             issuer_key,
+            issuer_endpoint,
+            audience_endpoint,
+        }
+    }
+
+    /// A world whose issuer slot bypasses the cert plane entirely: the set is
+    /// built by hand because [`crate::verify_cert`] now refuses every slot
+    /// these arms need to place, so no snapshot can carry one. That refusal IS
+    /// the first line ([`crate::tests::weak_capability_pubkey_never_reaches_a_set`]);
+    /// these arms exercise the second — clause 3's `verify_strict` holding on a
+    /// key that reached the verifier anyway.
+    ///
+    /// The set is an EXHAUSTIVE struct literal on purpose: a new
+    /// [`AuthorizedSet`] field breaks this build, which is the prompt to decide
+    /// what the field should be for a hand-built set. Do NOT "fix" that with
+    /// `..Default::default()` — `AuthorizedSet` derives `Default`, so the
+    /// spread would absorb every future field silently and this helper would
+    /// stop tracking the type.
+    fn world_with_raw_issuer_slot(slot: Vec<u8>) -> World {
+        let issuer_endpoint = [1u8; 32];
+        let audience_endpoint = [2u8; 32];
+        World {
+            set: AuthorizedSet {
+                ids: HashSet::from([issuer_endpoint, audience_endpoint]),
+                members: HashMap::from([
+                    (
+                        "00000000-0000-4000-8000-0000000000da".to_string(),
+                        crate::MemberRecord {
+                            endpoint_id: issuer_endpoint,
+                            capability_pubkey: slot,
+                        },
+                    ),
+                    (
+                        "00000000-0000-4000-8000-0000000000db".to_string(),
+                        crate::MemberRecord {
+                            endpoint_id: audience_endpoint,
+                            capability_pubkey: vec![],
+                        },
+                    ),
+                ]),
+                epoch: 1,
+                relay_entries: vec![],
+            },
+            issuer_key: CapabilityKey::generate(),
             issuer_endpoint,
             audience_endpoint,
         }
@@ -726,14 +781,55 @@ mod tests {
 
     #[test]
     fn unparseable_capability_slot_is_bad_signature() {
-        // Wrong-length slot bytes (a cert the phone would never mint): no
-        // signature can verify under an unparseable key.
-        let w = world_with_issuer_capability(Some(vec![0xAB; 16]));
+        // Wrong-length slot bytes: no signature can verify under an
+        // unparseable key.
+        let w = world_with_raw_issuer_slot(vec![0xAB; 16]);
         let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
             EnvelopeError::BadSignature
         );
+    }
+
+    /// The Ed25519 identity point (0, 1) in compressed form: y = 1 little-endian
+    /// with a zero x-sign bit. A canonical encoding `VerifyingKey::from_bytes`
+    /// accepts, of order 1.
+    const IDENTITY_POINT: [u8; 32] = {
+        let mut b = [0u8; 32];
+        b[0] = 1;
+        b
+    };
+
+    #[test]
+    fn low_order_capability_key_cannot_be_forged_under() {
+        // The keyless forgery: for a low-order A the cofactorless equation
+        // [S]B = R + [k]A is satisfied by S = 0, R = A over ANY message, so
+        // this 64-byte constant needs no private key — there is none in this
+        // test. `verify_strict` in clause 3 is what refuses it.
+        //
+        let mut sig = [0u8; 64];
+        sig[0] = 1; // R = the identity point; S stays zero
+
+        let mut payload = valid_payload();
+        payload.format_version = ENVELOPE_FORMAT_VERSION;
+        let envelope = CapabilityEnvelope {
+            payload: payload.encode_to_vec(),
+            sig: sig.to_vec(),
+        };
+
+        for (name, slot) in [
+            ("identity", IDENTITY_POINT),
+            // y = 0 decompresses to a point of order 4 — the value a zeroed
+            // provisioning buffer produces.
+            ("all-zeros", [0u8; 32]),
+        ] {
+            let w = world_with_raw_issuer_slot(slot.to_vec());
+            assert_eq!(
+                verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
+                EnvelopeError::BadSignature,
+                "low-order slot {name:?} must not admit the forgery"
+            );
+        }
     }
 
     #[test]

@@ -292,7 +292,7 @@ fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
     let root = MeshRoot::generate();
     let issuer = root.root_public_sec1();
     let mut fields = member_payload([42u8; 32], "00000000-0000-4000-8000-0000000000f0");
-    fields.capability_pubkey = [43u8; 32].to_vec();
+    fields.capability_pubkey = fixture_capability_pub(43);
     let minted = root.mint(fields.clone()).unwrap();
 
     for (custody, token) in [
@@ -456,7 +456,7 @@ fn build_vector_artifacts() -> (
         (
             [0xA1u8; 32],
             "00000000-0000-4000-8000-00000000ec0a",
-            [0xC1u8; 32].to_vec(),
+            fixture_capability_pub(0xC1),
         ),
         ([0xB2u8; 32], "00000000-0000-4000-8000-00000000ec0b", vec![]),
     ];
@@ -751,11 +751,31 @@ fn v2_vectors_are_executable_refusal_fixtures() {
 // or dropping it would break the committed bytes.
 //
 // The envelope-vector world is built IN-MEMORY (deterministically, via the
-// external-signer machinery under the fixed P-256 vector scalar): the issuer
-// cert must carry the REAL fixture capability key, and the committed
-// cert-vector files — frozen with a dummy capability slot — are deliberately
-// untouched.
+// external-signer machinery under the fixed P-256 vector scalar), with the
+// issuer cert carrying the fixture capability key. Since the weak-key
+// hardening EVERY vector's capability slot is a real prime-order point —
+// the cert-vector files no longer carry a dummy slot (see
+// [`fixture_capability_pub`]), so this world is no longer the odd one out.
 // =============================================================================
+
+/// Derive the fixture capability key whose SEED is `seed_byte` repeated 32
+/// times.
+///
+/// Every capability slot in these vectors used to carry a byte pattern used
+/// *directly* as the key — legal while tag 9 was opaque bytes. Since the
+/// weak-key hardening a slot must decode to an Ed25519 point of exactly prime
+/// order, which a filler pattern essentially never is, so each old pattern is
+/// now the SEED and the slot carries the real `[s]B`.
+///
+/// The Swift fixtures derive from the SAME seeds via CryptoKit
+/// (`Curve25519.Signing.PrivateKey(rawRepresentation:)`). RFC 8032 key
+/// derivation is fully deterministic, so the two implementations must agree —
+/// and the byte-identity arms over the `swift-v3-*` files are what prove it.
+fn fixture_capability_pub(seed_byte: u8) -> Vec<u8> {
+    CapabilityKey::from_seed(&[seed_byte; 32])
+        .public_bytes()
+        .to_vec()
+}
 
 /// The fixed capability-key seed — test-only, deliberately public; continues
 /// the [`VECTOR_SIGNING_SCALAR`] byte pattern (0x21..=0x40).
@@ -913,7 +933,7 @@ fn build_epoch4_rekey_artifacts() -> (Vec<u8>, CapabilityKey, SignedSnapshot) {
         (
             [0xA1u8; 32],
             "00000000-0000-4000-8000-00000000ec0a",
-            [0xC1u8; 32].to_vec(),
+            fixture_capability_pub(0xC1),
         ),
         (
             [0xB2u8; 32],
@@ -1110,7 +1130,7 @@ fn swift_v3_capability_fixture_is_byte_identical_and_production_valid() {
             allowed_routes: vec![],
             not_after_unix: VECTOR_NOT_AFTER,
             format_version: 0,
-            capability_pubkey: [0xD3u8; 32].to_vec(),
+            capability_pubkey: fixture_capability_pub(0xD3),
             transport_key_kind: 0,
             not_before_unix: VECTOR_NOT_BEFORE,
             key_provenance: 0,
@@ -1126,7 +1146,7 @@ fn swift_v3_capability_fixture_is_byte_identical_and_production_valid() {
         .expect("the committed signing bytes must carry the v3 cert label");
     let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-737769667463");
-    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+    assert_eq!(payload.capability_pubkey, fixture_capability_pub(0xD3));
 }
 // =============================================================================
 

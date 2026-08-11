@@ -9,6 +9,7 @@
 // epoch>1 SNAPSHOT BYTES are verified by the production crate via the
 // committed fixture (produceSwiftFixture + the Rust gate test) — not here.
 
+import CryptoKit
 import Foundation
 import Testing
 
@@ -24,17 +25,37 @@ func fixtureUUID(_ mnemonic: String) -> String {
     return "00000000-0000-4000-8000-" + tail
 }
 
+/// The capability key a `fill` stands for, as lowercase hex.
+///
+/// These fixtures used to spell the key as the fill repeated to 32 bytes,
+/// which was legal while cert tag 9 was opaque bytes. The weak-key hardening
+/// requires an Ed25519 point of exactly prime order, so the fill is now the
+/// SEED and this returns the derived `[s]B` — every mint in this suite goes
+/// through the FFI, which refuses anything else.
+///
+/// Derivation is from the LOWERCASED fill, so a re-cased fill still names the
+/// same key (hex case is not identity); distinct fills still give distinct
+/// keys, and the same fill always gives the same key.
+private func fixtureCapabilityHex(_ fill: String) -> String {
+    let unit = Array(fill.lowercased().utf8)
+    var seed = Data()
+    while seed.count < 32 { seed.append(unit[seed.count % unit.count]) }
+    // `try!`: the seed is always exactly 32 bytes by construction.
+    let key = try! Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+    return key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+}
+
 /// A v4 `existing` member: the capability fill defaults to `c` + the
 /// endpoint fill's last character, so distinct endpoints get distinct
-/// capability keys and a re-cased endpoint fill re-cases its capability
-/// the same way.
+/// capability keys and a re-cased endpoint fill names the same capability
+/// key.
 private func existing(
     _ mnemonic: String, _ fill: String, cap: String? = nil
 ) -> CeremonyRequest.Existing {
     .init(
         uuid: fixtureUUID(mnemonic),
         endpointIDHex: String(repeating: fill, count: 32),
-        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+        capabilityPubkeyHex: fixtureCapabilityHex(cap ?? "c\(fill.last!)"))
 }
 
 /// The same member as the BASELINE records it (the signed-set shape;
@@ -45,7 +66,7 @@ private func member(
     .init(
         name: fixtureUUID(mnemonic),
         endpointIDHex: String(repeating: fill, count: 32),
-        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+        capabilityPubkeyHex: fixtureCapabilityHex(cap ?? "c\(fill.last!)"))
 }
 
 /// A NAME-era baseline member (the pre-v4 stored shape — `name` is the
@@ -56,7 +77,7 @@ private func legacyMember(
     .init(
         name: name,
         endpointIDHex: String(repeating: fill, count: 32),
-        capabilityPubkeyHex: cap.map { String(repeating: $0, count: 32) })
+        capabilityPubkeyHex: cap.map(fixtureCapabilityHex))
 }
 
 /// A v4 `new` member.
@@ -65,7 +86,7 @@ private func newMember(
 ) -> CeremonyRequest.New {
     .init(
         endpointIDHex: String(repeating: fill, count: 32),
-        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32),
+        capabilityPubkeyHex: fixtureCapabilityHex(cap ?? "c\(fill.last!)"),
         proposedPetname: petname)
 }
 
@@ -743,8 +764,8 @@ struct DiffTable {
             diff.capabilityKeyChanged == [
                 .init(
                     uuid: fixtureUUID("rekey"),
-                    oldCapabilityPubkeyHex: String(repeating: "c3", count: 32),
-                    newCapabilityPubkeyHex: String(repeating: "c4", count: 32))
+                    oldCapabilityPubkeyHex: fixtureCapabilityHex("c3"),
+                    newCapabilityPubkeyHex: fixtureCapabilityHex("c4"))
             ])
         #expect(diff.hasChanges)
     }
@@ -820,8 +841,8 @@ struct DiffTable {
             diff.capabilityKeyChanged == [
                 .init(
                     uuid: fixtureUUID("dev-a"),
-                    oldCapabilityPubkeyHex: String(repeating: "d1", count: 32),
-                    newCapabilityPubkeyHex: String(repeating: "d2", count: 32))
+                    oldCapabilityPubkeyHex: fixtureCapabilityHex("d1"),
+                    newCapabilityPubkeyHex: fixtureCapabilityHex("d2"))
             ])
         #expect(diff.capabilityKeyChanged.allSatisfy { !$0.isAddition })
         #expect(diff.unchanged.isEmpty && diff.keyChanged.isEmpty)

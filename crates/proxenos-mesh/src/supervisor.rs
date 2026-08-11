@@ -7595,11 +7595,16 @@ mod tests {
         let root = MeshRoot::generate();
 
         // Custom payloads: a finite expiry + a capability key, so the wire
-        // rendering (RFC 3339, bytes passthrough) is assertable.
+        // rendering (RFC 3339, bytes passthrough) is assertable. The key is a
+        // REAL prime-order point: the cert plane refuses anything else at mint
+        // and at verify, so a filler pattern is no longer a representable slot.
+        let capability = CapabilityKey::from_seed(&[0x04; 32])
+            .public_bytes()
+            .to_vec();
         let mut pay_self = member_payload(id_self, "00000000-0000-4000-8000-00000000d5e1");
         pay_self.user_id = "operator".to_string();
         pay_self.not_after_unix = 1_900_000_000; // 2030-03-17T17:46:40Z
-        pay_self.capability_pubkey = vec![0x04; 33];
+        pay_self.capability_pubkey = capability.clone();
         let mut pay_b = member_payload(id_b, "00000000-0000-4000-8000-0000000000db");
         pay_b.not_after_unix = 1_900_000_000;
         let certs = vec![root.mint(pay_self).unwrap(), root.mint(pay_b).unwrap()];
@@ -7670,7 +7675,7 @@ mod tests {
             .unwrap();
         assert_eq!(m_self.endpoint_id, id_self.to_vec());
         assert_eq!(m_self.user_id, "operator");
-        assert_eq!(m_self.capability_pubkey, vec![0x04; 33]);
+        assert_eq!(m_self.capability_pubkey, capability);
         assert!(
             m_self.not_after.starts_with("2030-03-17T"),
             "{}",

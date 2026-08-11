@@ -305,6 +305,46 @@ pub fn is_canonical_device_uuid(value: &str) -> bool {
         })
 }
 
+/// Whether `bytes` is a capability key slot ([`CertPayload::capability_pubkey`],
+/// tag 9) this validator will bind: exactly 32 bytes, a canonical Ed25519
+/// compressed encoding that decompresses to a curve point, and a point of
+/// **exactly** prime order L.
+///
+/// The order condition is what makes the slot an authenticator rather than
+/// decoration, and it takes both clauses:
+///
+/// - `!is_weak()` rejects the 8 low-order points. Under a low-order `A` the
+///   cofactorless verification equation `[S]B = R + [k]A` is satisfied by
+///   `S = 0, R = A` for ANY message — a 64-byte constant forgery requiring no
+///   private key. The identity point is the zero-work case; the other seven
+///   need a handful of grinding attempts. Note **all-zeros is not inert**:
+///   `y = 0` decompresses to a point of order 4, so a zeroed provisioning
+///   buffer lands here by bug, not only by malice.
+/// - `is_torsion_free()` rejects mixed-order points `A + T`. These are NOT
+///   low-order and `verify_strict` accepts them, yet ~1 in 8 of the honest
+///   holder-of-`A`'s signatures also verifies under `A + T` — and `A + T`
+///   differs bytewise from `A`, so the duplicate-binding refusal in
+///   [`AuthorizedSet::from_snapshot`] does not see it either.
+///
+/// Neither clause implies the other: the identity IS torsion-free (it is the
+/// neutral element of every subgroup), and a mixed-order point is not weak.
+///
+/// An honestly generated key is `[s]B` and therefore always passes. Enforced
+/// at mint AND at verify (the [`is_canonical_device_uuid`] discipline), so a
+/// raw root-signed payload that never passed a mint guard still fails. The
+/// caller applies it only to a NON-EMPTY slot — an absent capability key is a
+/// fielded shape (pre-epoch-4 certs), refused later and by name at
+/// `EnvelopeError::IssuerHasNoCapabilityKey`.
+pub fn is_valid_capability_pubkey(bytes: &[u8]) -> bool {
+    let Ok(compressed) = <[u8; 32]>::try_from(bytes) else {
+        return false;
+    };
+    let Ok(vk) = ed25519_dalek::VerifyingKey::from_bytes(&compressed) else {
+        return false;
+    };
+    !vk.is_weak() && vk.to_edwards().is_torsion_free()
+}
+
 /// The hash-domain label for [`confirmation_words`]: the digest input is
 /// `CONFIRMATION_WORDS_DOMAIN_LABEL || uuid_ascii`, never the bare UUID — so
 /// a future second rendering of the same identifier is a NEW label
@@ -1096,6 +1136,20 @@ pub enum CertError {
     /// (no key) never collide.
     #[error("one capability key is bound to two distinct device_uuids")]
     DuplicateCapabilityBinding,
+    /// A non-empty `capability_pubkey` is not a 32-byte canonical Ed25519
+    /// encoding of a point of exactly prime order
+    /// ([`is_valid_capability_pubkey`]). A low-order slot admits a forgery
+    /// needing no private key, and a mixed-order one collides with an honest
+    /// member's signatures; neither is detectable from the confirmation words,
+    /// so the slot is validated structurally at mint AND at verify.
+    #[error("capability_pubkey is not a prime-order Ed25519 point")]
+    WeakCapabilityKey,
+    /// `endpoint_id` is not 32 bytes. Previously deferred to `to_id32` at
+    /// set-build, where a malformed endpoint made the whole cert vanish
+    /// silently; asserting it here keeps the guarantee with the validator, for
+    /// the direct-`verify_cert` callers the crate anticipates.
+    #[error("endpoint_id is not a 32-byte iroh EndpointId")]
+    MalformedEndpointId,
 }
 
 /// A mesh root signer: a P-256 signing key that mints DeviceCerts and signs
@@ -1144,6 +1198,11 @@ impl MeshRoot {
         if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id
         {
             return Err(CertError::UnifiedKeySlots);
+        }
+        if !payload.capability_pubkey.is_empty()
+            && !is_valid_capability_pubkey(&payload.capability_pubkey)
+        {
+            return Err(CertError::WeakCapabilityKey);
         }
         if !is_canonical_device_uuid(&payload.device_uuid) {
             return Err(CertError::NonCanonicalDeviceUuid);
@@ -1349,6 +1408,11 @@ pub fn external_cert_signing_bytes(
     payload.issuer_key_sec1 = issuer_pub_sec1.to_vec();
     if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id {
         return Err(CertError::UnifiedKeySlots);
+    }
+    if !payload.capability_pubkey.is_empty()
+        && !is_valid_capability_pubkey(&payload.capability_pubkey)
+    {
+        return Err(CertError::WeakCapabilityKey);
     }
     if !is_canonical_device_uuid(&payload.device_uuid) {
         return Err(CertError::NonCanonicalDeviceUuid);
@@ -1621,6 +1685,19 @@ pub fn verify_cert(
     if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id {
         return Err(CertError::UnifiedKeySlots);
     }
+    // The key slots are validated structurally HERE, not deferred to their
+    // consumers: `endpoint_id` used to be length-checked only incidentally at
+    // `to_id32` (set-build), and `capability_pubkey` only at envelope-verify
+    // on a different code path. Verify re-checks what mint refuses, so a raw
+    // root-signed payload that never passed a mint guard still fails.
+    if to_id32(&payload.endpoint_id).is_none() {
+        return Err(CertError::MalformedEndpointId);
+    }
+    if !payload.capability_pubkey.is_empty()
+        && !is_valid_capability_pubkey(&payload.capability_pubkey)
+    {
+        return Err(CertError::WeakCapabilityKey);
+    }
     Ok(payload)
 }
 
@@ -1753,73 +1830,88 @@ impl AuthorizedSet {
         let mut ids = HashSet::new();
         let mut members: HashMap<String, MemberRecord> = HashMap::new();
         for cert in &payload.certs {
-            if let Ok(cert_payload) = verify_cert(cert, root_public_sec1, now_unix, policy) {
-                if revoked_devices.contains(&cert_payload.device_uuid) {
+            // A cert that fails verification DROPS (fail-closed: the member is
+            // simply not in the set) rather than refusing the whole snapshot,
+            // so one bad cert is never a fleet-wide authorization-DoS lever —
+            // the asymmetry the duplicate-binding refusals deliberately break
+            // for set-level inconsistencies. It is logged because the silent
+            // version of this loop is what made a malformed slot undiagnosable.
+            let cert_payload = match verify_cert(cert, root_public_sec1, now_unix, policy) {
+                Ok(p) => p,
+                Err(err) => {
+                    tracing::warn!(%err, "snapshot cert dropped: verification failed");
                     continue;
                 }
-                if let Some(id) = to_id32(&cert_payload.endpoint_id) {
-                    // Keep-first on device_uuid, mirroring the relay-entry rule
-                    // above. A `device_uuid` is the fleet-unique member name AND
-                    // the seat scope a factor-signed grant names, so
-                    // last-writer-wins would let a second cert bearing an
-                    // existing name silently retarget every grant scoped to it —
-                    // a grant transfer that renders to an approver as a routine
-                    // key change. Neither the duplicate's endpoint nor its
-                    // capability key is admitted: honouring the name for one and
-                    // the endpoint for the other is the mix-and-match state the
-                    // signed snapshot exists to prevent.
-                    if members.contains_key(&cert_payload.device_uuid) {
-                        tracing::warn!(
-                            device_uuid = %cert_payload.device_uuid,
-                            "cert dropped: duplicate device_uuid (keep-first)"
-                        );
-                        continue;
-                    }
-                    // Duplicate CURRENT bindings refuse, not tolerate (v3,
-                    // ADR 0030 decision 8): checked over ADMITTED members —
-                    // after verify_cert and the revocation skip — because the
-                    // mix-and-match hazard is among live members. The
-                    // grant-set precedent argues drops over refusals at
-                    // verify, but that argument is about courier-assembled
-                    // artifacts; a snapshot is root-signed by the phone, so a
-                    // collision is the signer's bug and failing to the
-                    // previous epoch is the safe state. An EMPTY capability
-                    // slot means "no key" and never collides.
-                    if let Some(holder) = members
-                        .iter()
-                        .find(|(_, m)| m.endpoint_id == id)
-                        .map(|(uuid, _)| uuid)
-                    {
-                        tracing::error!(
-                            device_uuid = %cert_payload.device_uuid,
-                            bound_to = %holder,
-                            "snapshot refused: one EndpointId under two device_uuids"
-                        );
-                        return Err(CertError::DuplicateEndpointBinding);
-                    }
-                    if !cert_payload.capability_pubkey.is_empty()
-                        && let Some(holder) = members
-                            .iter()
-                            .find(|(_, m)| m.capability_pubkey == cert_payload.capability_pubkey)
-                            .map(|(uuid, _)| uuid)
-                    {
-                        tracing::error!(
-                            device_uuid = %cert_payload.device_uuid,
-                            bound_to = %holder,
-                            "snapshot refused: one capability key under two device_uuids"
-                        );
-                        return Err(CertError::DuplicateCapabilityBinding);
-                    }
-                    ids.insert(id);
-                    members.insert(
-                        cert_payload.device_uuid,
-                        MemberRecord {
-                            endpoint_id: id,
-                            capability_pubkey: cert_payload.capability_pubkey,
-                        },
-                    );
-                }
+            };
+            if revoked_devices.contains(&cert_payload.device_uuid) {
+                continue;
             }
+            // Infallible since verify_cert asserts the length — the fallible
+            // `to_id32` here used to be the only place it was checked, which is
+            // how a malformed endpoint made a whole cert vanish silently.
+            let Some(id) = to_id32(&cert_payload.endpoint_id) else {
+                continue;
+            };
+            // Keep-first on device_uuid, mirroring the relay-entry rule
+            // above. A `device_uuid` is the fleet-unique member name AND
+            // the seat scope a factor-signed grant names, so
+            // last-writer-wins would let a second cert bearing an
+            // existing name silently retarget every grant scoped to it —
+            // a grant transfer that renders to an approver as a routine
+            // key change. Neither the duplicate's endpoint nor its
+            // capability key is admitted: honouring the name for one and
+            // the endpoint for the other is the mix-and-match state the
+            // signed snapshot exists to prevent.
+            if members.contains_key(&cert_payload.device_uuid) {
+                tracing::warn!(
+                    device_uuid = %cert_payload.device_uuid,
+                    "cert dropped: duplicate device_uuid (keep-first)"
+                );
+                continue;
+            }
+            // Duplicate CURRENT bindings refuse, not tolerate (v3,
+            // ADR 0030 decision 8): checked over ADMITTED members —
+            // after verify_cert and the revocation skip — because the
+            // mix-and-match hazard is among live members. The
+            // grant-set precedent argues drops over refusals at
+            // verify, but that argument is about courier-assembled
+            // artifacts; a snapshot is root-signed by the phone, so a
+            // collision is the signer's bug and failing to the
+            // previous epoch is the safe state. An EMPTY capability
+            // slot means "no key" and never collides.
+            if let Some(holder) = members
+                .iter()
+                .find(|(_, m)| m.endpoint_id == id)
+                .map(|(uuid, _)| uuid)
+            {
+                tracing::error!(
+                    device_uuid = %cert_payload.device_uuid,
+                    bound_to = %holder,
+                    "snapshot refused: one EndpointId under two device_uuids"
+                );
+                return Err(CertError::DuplicateEndpointBinding);
+            }
+            if !cert_payload.capability_pubkey.is_empty()
+                && let Some(holder) = members
+                    .iter()
+                    .find(|(_, m)| m.capability_pubkey == cert_payload.capability_pubkey)
+                    .map(|(uuid, _)| uuid)
+            {
+                tracing::error!(
+                    device_uuid = %cert_payload.device_uuid,
+                    bound_to = %holder,
+                    "snapshot refused: one capability key under two device_uuids"
+                );
+                return Err(CertError::DuplicateCapabilityBinding);
+            }
+            ids.insert(id);
+            members.insert(
+                cert_payload.device_uuid,
+                MemberRecord {
+                    endpoint_id: id,
+                    capability_pubkey: cert_payload.capability_pubkey,
+                },
+            );
         }
         Ok(Self {
             ids,
@@ -1907,6 +1999,66 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
+
+    /// A real capability key's public bytes, derived deterministically from
+    /// `seed`. An honest key is `[s]B` and so always passes
+    /// [`is_valid_capability_pubkey`]; an arbitrary 32-byte filler almost
+    /// never does, which is the whole point of the guard — these tests want a
+    /// key, not key-shaped bytes.
+    fn capability_pub(seed: u8) -> Vec<u8> {
+        CapabilityKey::from_seed(&[seed; 32])
+            .public_bytes()
+            .to_vec()
+    }
+
+    /// The Ed25519 identity point (0, 1) compressed: y = 1 little-endian with a
+    /// zero x-sign bit. Order 1 — the zero-work forgery case.
+    const IDENTITY_POINT: [u8; 32] = {
+        let mut b = [0u8; 32];
+        b[0] = 1;
+        b
+    };
+
+    /// An honest key plus a torsion component. NOT low-order, so `verify_strict`
+    /// accepts it, and not byte-equal to the honest key, so the duplicate-
+    /// capability-binding refusal never sees it — yet ~1 in 8 of the honest
+    /// holder's signatures also verify under it. Only `is_torsion_free` rejects
+    /// this one.
+    fn mixed_order_capability_pub() -> Vec<u8> {
+        let honest = ed25519_dalek::VerifyingKey::from_bytes(
+            &CapabilityKey::from_seed(&[3u8; 32]).public_bytes(),
+        )
+        .expect("honest key decompresses")
+        .to_edwards();
+        // y = 0 decompresses to a point of order 4.
+        let torsion = ed25519_dalek::VerifyingKey::from_bytes(&[0u8; 32])
+            .expect("all-zeros is a valid order-4 point")
+            .to_edwards();
+        (honest + torsion).compress().to_bytes().to_vec()
+    }
+
+    /// Every capability slot [`is_valid_capability_pubkey`] must refuse, with
+    /// the reason each one exists. Shared by the mint/verify refusal arms.
+    fn weak_capability_slots() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("identity (order 1)", IDENTITY_POINT.to_vec()),
+            ("all-zeros (order 4)", vec![0u8; 32]),
+            ("mixed order", mixed_order_capability_pub()),
+            ("too short", vec![0xAB; 16]),
+            ("too long", vec![0xAB; 33]),
+            // A VALID key with one trailing byte. The only thing wrong with
+            // it is its length, so this is the arm that isolates the length
+            // check: truncate-instead-of-refuse would accept it, while every
+            // other over-length case would still fail on point validity.
+            ("valid key plus a trailing byte", {
+                let mut v = capability_pub(5);
+                v.push(0x00);
+                v
+            }),
+            // A canonical-length value that is not on the curve at all.
+            ("not a curve point", vec![0xFFu8; 32]),
+        ]
+    }
     const VALID_FROM: u64 = NOW - 3600;
     const VALID_UNTIL: u64 = NOW + 3600;
     const POLICY: VerifierPolicy = VerifierPolicy::AllowDevSoftware;
@@ -2051,7 +2203,7 @@ mod tests {
         let id = [7u8; 32];
         let mut p = payload_for(id, "00000000-0000-4000-8000-000000000001");
         p.allowed_routes = vec!["10.0.0.0/8".into()];
-        p.capability_pubkey = [9u8; 32].to_vec();
+        p.capability_pubkey = capability_pub(9);
         // A caller-supplied provenance/issuer must be overwritten by mint —
         // the software root cannot be talked into claiming SE custody.
         p.key_provenance = KEY_PROVENANCE_SE;
@@ -2066,7 +2218,7 @@ mod tests {
         assert_eq!(payload.allowed_routes, vec!["10.0.0.0/8".to_string()]);
         assert_eq!(payload.format_version, FORMAT_VERSION);
         assert_eq!(payload.transport_key_kind, TRANSPORT_KEY_ED25519_IROH);
-        assert_eq!(payload.capability_pubkey, [9u8; 32].to_vec());
+        assert_eq!(payload.capability_pubkey, capability_pub(9));
         assert_eq!(payload.not_before_unix, VALID_FROM);
         assert_eq!(payload.not_after_unix, VALID_UNTIL);
         assert_eq!(payload.key_provenance, KEY_PROVENANCE_DEV_SOFTWARE);
@@ -2300,9 +2452,136 @@ mod tests {
         );
         // A distinct (or absent) capability key passes.
         let mut distinct = payload_for(id, "00000000-0000-4000-8000-000000000015");
-        distinct.capability_pubkey = [6u8; 32].to_vec();
+        distinct.capability_pubkey = capability_pub(6);
         let cert = root.mint(distinct).unwrap();
         assert!(verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY).is_ok());
+    }
+
+    #[test]
+    fn weak_capability_pubkey_is_refused_at_mint_and_verify() {
+        // A low-order slot admits a signature forgery needing no private key;
+        // a mixed-order one collides with an honest member's signatures. The
+        // slot is validated structurally, at BOTH gates, so a root-signed
+        // payload that never passed a mint guard still fails.
+        let root = MeshRoot::generate();
+        let id = [5u8; 32];
+        let uuid = "00000000-0000-4000-8000-000000000016";
+
+        for (name, slot) in weak_capability_slots() {
+            let mut p = payload_for(id, uuid);
+            p.capability_pubkey = slot.clone();
+            assert_eq!(
+                root.mint(p),
+                Err(CertError::WeakCapabilityKey),
+                "mint must refuse slot {name:?}"
+            );
+
+            let mut raw = valid_raw_payload(&root, id, uuid);
+            raw.capability_pubkey = slot;
+            let cert = root.sign_raw_for_tests(&raw);
+            assert_eq!(
+                verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+                Err(CertError::WeakCapabilityKey),
+                "verify must refuse root-signed slot {name:?}"
+            );
+        }
+    }
+
+    /// Install a REAL seat's snapshot under this verifier and report what the
+    /// weak-key rule makes of every live capability slot.
+    ///
+    /// The hardening is only safe because honestly generated keys are `[s]B`
+    /// and therefore always prime-order — but that is an argument, and an
+    /// argument is not evidence about a fleet that already exists. This is the
+    /// evidence. Point it at a seat's state dir:
+    ///
+    /// ```text
+    /// PROXENOS_LIVE_SNAPSHOT_DIR=~/.proxenos/selfhost/state/mesh \
+    ///   cargo test -p proxenos-mesh-cert --lib live_snapshot -- --ignored --nocapture
+    /// ```
+    ///
+    /// Self-skips when the variable is unset, so it never gates CI.
+    #[test]
+    #[ignore = "reads a live seat's installed snapshot; set PROXENOS_LIVE_SNAPSHOT_DIR"]
+    fn the_live_snapshot_still_installs_under_the_weak_key_rule() {
+        let Ok(dir) = std::env::var("PROXENOS_LIVE_SNAPSHOT_DIR") else {
+            eprintln!("PROXENOS_LIVE_SNAPSHOT_DIR unset — skipping");
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        let snapshot = SignedSnapshot::decode(
+            std::fs::read(dir.join("snapshot.bin"))
+                .expect("snapshot.bin")
+                .as_slice(),
+        )
+        .expect("decode");
+        let root = std::fs::read(dir.join("root-pub.sec1")).expect("root-pub.sec1");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+
+        let set = AuthorizedSet::from_snapshot(&snapshot, &root, now, VerifierPolicy::Production)
+            .expect("the live snapshot must still install under the hardened verifier");
+        eprintln!("epoch {} — {} members", set.epoch(), set.len());
+
+        let mut refused = vec![];
+        for id in set.member_ids().copied().collect::<Vec<_>>() {
+            let uuid = set.device_uuid_of(&id).expect("member").to_string();
+            let slot = &set.member(&uuid).expect("member").capability_pubkey;
+            let verdict = if slot.is_empty() {
+                "no capability key".to_string()
+            } else if is_valid_capability_pubkey(slot) {
+                format!("prime-order OK ({} bytes)", slot.len())
+            } else {
+                refused.push(uuid.clone());
+                format!("WOULD BE REFUSED ({} bytes)", slot.len())
+            };
+            eprintln!("  {uuid}  {verdict}");
+        }
+        assert!(
+            refused.is_empty(),
+            "live members whose capability slot the rule would refuse: {refused:?}"
+        );
+    }
+
+    #[test]
+    fn weak_capability_pubkey_never_reaches_a_set() {
+        // The first line, end to end: a root-signed cert carrying a low-order
+        // slot DROPS at set-build (fail-closed — the member is simply absent),
+        // rather than refusing the whole snapshot and making one bad cert a
+        // fleet-wide authorization-DoS lever. Its honest peer still admits.
+        let root = MeshRoot::generate();
+        let good = mint_for(&root, [1u8; 32], "00000000-0000-4000-8000-0000000000da");
+        let mut raw = valid_raw_payload(&root, [2u8; 32], "00000000-0000-4000-8000-0000000000db");
+        raw.capability_pubkey = IDENTITY_POINT.to_vec();
+        let poisoned = root.sign_raw_for_tests(&raw);
+        let snap = root
+            .sign_snapshot(1, &[good, poisoned], &[])
+            .expect("sign snapshot");
+
+        let set =
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert!(set.member("00000000-0000-4000-8000-0000000000da").is_some());
+        assert!(set.member("00000000-0000-4000-8000-0000000000db").is_none());
+    }
+
+    #[test]
+    fn malformed_endpoint_id_is_refused_at_verify_by_name() {
+        // Previously deferred to `to_id32` at set-build, where the cert
+        // vanished without a named reason.
+        let root = MeshRoot::generate();
+        let uuid = "00000000-0000-4000-8000-000000000017";
+        for len in [0usize, 31, 33] {
+            let mut raw = valid_raw_payload(&root, [5u8; 32], uuid);
+            raw.endpoint_id = vec![0xEE; len];
+            let cert = root.sign_raw_for_tests(&raw);
+            assert_eq!(
+                verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+                Err(CertError::MalformedEndpointId),
+                "endpoint_id of {len} bytes"
+            );
+        }
     }
 
     #[test]
@@ -3187,7 +3466,7 @@ mod tests {
         // Two members sharing a capability key means either can sign
         // envelopes that verify as the other's issuer.
         let root = MeshRoot::generate();
-        let cap = [7u8; 32].to_vec();
+        let cap = capability_pub(7);
         let mut a = payload_for([1u8; 32], "00000000-0000-4000-8000-0000000000da");
         a.capability_pubkey = cap.clone();
         let mut b = payload_for([2u8; 32], "00000000-0000-4000-8000-0000000000db");

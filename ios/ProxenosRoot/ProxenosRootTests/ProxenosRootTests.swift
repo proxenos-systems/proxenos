@@ -39,9 +39,28 @@ private let snapshotDomainLabel = Data("proxenos-membership-snapshot-v3\u{0}".ut
 private enum RustVector {
     static let endpointA = Data(repeating: 0xA1, count: 32)
     static let deviceA = "00000000-0000-4000-8000-00000000ec0a"
-    static let capabilityA = Data(repeating: 0xC1, count: 32)
+    static let capabilityA = fixtureCapabilityPub(0xC1)
     static let notBefore: UInt64 = 1_700_000_000
     static let notAfter: UInt64 = 4_000_000_000
+}
+
+/// Derive the fixture capability key whose SEED is `seedByte` repeated 32
+/// times — the Swift half of the freeze table's `fixture_capability_pub`.
+///
+/// These slots used to carry the byte pattern *directly* as the key, which was
+/// legal while cert tag 9 was opaque bytes. The weak-key hardening requires an
+/// Ed25519 point of exactly prime order, so each old pattern became the SEED.
+///
+/// Rust derives with `ed25519-dalek` and this derives with CryptoKit; RFC 8032
+/// key derivation is fully deterministic, so the two MUST agree. That is not
+/// assumed — the byte-identity arms over the shared vectors are what prove it,
+/// and they would fail loudly if the stacks ever diverged.
+func fixtureCapabilityPub(_ seedByte: UInt8) -> Data {
+    let seed = Data(repeating: seedByte, count: 32)
+    // `try!`: the input is a fixed 32-byte literal, so this cannot fail, and a
+    // fixture helper that returns optional would obscure every call site.
+    let key = try! Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+    return key.publicKey.rawRepresentation
 }
 
 struct VectorConformance {
@@ -92,8 +111,8 @@ struct SoftwareKeyFlow {
     /// capability key AND its phone-allocated uuid, the relay ceiling, and
     /// advances the baseline — petnames and ledger included.
     @Test func ceremonyEngineRoundTripsOnASoftwareKey() throws {
-        let capabilityA = Data(repeating: 0xD4, count: 32)
-        let capabilityB = Data(repeating: 0xD5, count: 32)
+        let capabilityA = fixtureCapabilityPub(0xD4)
+        let capabilityB = fixtureCapabilityPub(0xD5)
         let uuidA = fixtureUUID("sim-a")
         let uuidB = fixtureUUID("sim-b")
         let relay = CeremonyRequest.Relay(
@@ -228,8 +247,38 @@ struct SoftwareKeyFlow {
                 chainDepth: 1,
                 notBeforeUnix: 0,
                 notAfterUnix: RustVector.notAfter,
-                capabilityPubkey: Data(repeating: 0xD1, count: 32),
+                // A REAL key, so this arm varies only the uuid: the
+                // weak-key guard below sits earlier in the mint, and a
+                // filler pattern here would make the arm observe it instead.
+                capabilityPubkey: fixtureCapabilityPub(0xD1),
                 issuerPublicKeyX963: signer.publicKeyX963)
+        }
+        // The weak-capability-key guard (gortyn/1.1). UNLIKE its siblings this
+        // one IS reachable from an imported request: the v4 decode checks only
+        // that the slot is 32 bytes, and the confirmation words render a low-
+        // or mixed-order key exactly like a sound one. The phone mints THROUGH
+        // this shim, so this refusal is the only thing standing between a
+        // composer-supplied forgeable key and a root signature over it.
+        var identityPoint = Data(repeating: 0, count: 32)
+        identityPoint[0] = 1
+        for slot in [
+            identityPoint,                    // order 1 — forgeable with no key
+            Data(repeating: 0, count: 32),    // decompresses to order 4
+            Data(repeating: 0xFF, count: 32), // right length, not on the curve
+            Data(repeating: 0xAB, count: 16), // wrong length
+        ] {
+            #expect(throws: MeshCertFFIError.weakCapabilityKey) {
+                _ = try MeshCertFFI.certSigningBytesSE(
+                    endpointID: endpoint,
+                    deviceUUID: RustVector.deviceA,
+                    userID: "operator",
+                    role: "member",
+                    chainDepth: 1,
+                    notBeforeUnix: 0,
+                    notAfterUnix: RustVector.notAfter,
+                    capabilityPubkey: slot,
+                    issuerPublicKeyX963: signer.publicKeyX963)
+            }
         }
     }
 }
@@ -251,7 +300,7 @@ private enum SwiftFixture {
     /// the shim.
     static let capEndpoint = Data(repeating: 0xE8, count: 32)
     static let capDevice = "00000000-0000-4000-8000-737769667463"
-    static let capability = Data(repeating: 0xD3, count: 32)
+    static let capability = fixtureCapabilityPub(0xD3)
     /// The fixture snapshot's relay entry — the relay columns crossing the
     /// REAL shim slice on-simulator is part of what the fixture pins.
     static let relay = FFIRelay(
