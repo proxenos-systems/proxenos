@@ -90,7 +90,7 @@ grant signed. This is the last cheap moment.
    platform from ADR 0011's set — Android StrongBox, a self-hosted TPM — the
    implementing change names that platform's CSPRNG the same way. Never a
    time-seeded PRNG, never key material. At 122 random bits collision is
-   negligible, but the phone's baseline-uniqueness check (decision 5) stays
+   negligible, but the phone's baseline-uniqueness check (decision 9) stays
    as the structural backstop — defense against an allocator bug, not
    against birthday odds.
 
@@ -295,7 +295,20 @@ compromised composer cannot route around):
   as an existing one (no baseline membership). Display names are not on the
   wire, so the composer cannot influence how a member is rendered — the one
   advisory exception, the proposed petname on `new` entries, is rendered
-  explicitly as an untrusted proposal.
+  explicitly as an untrusted proposal. *Amended at implementation
+  (gortyn/1.1 session F): the closed classes above are the UUID identity
+  model's — selection, revival, collision, and the two masquerades. They do
+  NOT close key substitution under a live identity: on an `existing`
+  member's key-change row, a composer that substitutes its own key for the
+  seat's is byte-identical to a legitimate rotation — the row carries
+  (uuid, old key, new key) and nothing an approver could distinguish. That
+  residual is carried by the key-change row being loud, and — once the
+  phone renders them — by the key-binding confirmation words (the shared
+  word list under a new domain label over `endpoint_id` ‖
+  `capability_pubkey`; the seat-side print and cross-language vectors land
+  in session F, the phone rendering with the next phone increment). A
+  procedure, not a control: it works only if the operator performs the
+  comparison before approving.*
 - **Is it a diff or an inventory?** A diff, unchanged in kind: the phone's
   baseline diff remains the gate, now with tombstones extending it to
   detect the one change class it previously could not (identity reuse).
@@ -387,6 +400,14 @@ ergonomics.
   the invariant is one hurried re-enrollment away from silently failing.
 - **UUIDv7 / time-ordered allocation.** Rejected in decision 2: timestamp
   leakage into signed artifacts with no consumer for the ordering.
+- **Publishing tombstones (snapshot/wire distribution).** Rejected:
+  distributed tombstones only work if every seat accumulates them
+  append-only — a rolled-back phone would otherwise publish a rolled-back
+  tombstone set and silently un-tombstone retired identities — and an
+  append-only seat-side set is a second revocation namespace beside
+  `revoked_device_uuids`. Declined under the byzantion/1.2 freeze
+  discipline, and un-undoable once shipped besides; tombstones stay
+  phone-local, where the diff and replay ledger already carry them.
 
 ## Sequencing
 
