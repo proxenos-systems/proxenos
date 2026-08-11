@@ -1825,19 +1825,251 @@ mod tests {
         );
     }
 
+    /// prost key byte for field 7, varint wire type: `(7 << 3) | 0`.
+    const TAG7_VARINT_KEY: u8 = 0x38;
+
     #[test]
-    fn set_refuses_more_records_than_the_ceiling() {
+    fn the_refresh_cadence_is_pinned_to_field_7_on_the_wire() {
+        // Mint and verify share `GrantSetPayload`, so renumbering the field
+        // stays invisible to every round-trip test — both ends move together
+        // and the set still verifies. These arms read and write LITERAL wire
+        // bytes, so the field NUMBER is pinned independently of the struct.
+        //
+        // This matters more than an ordinary tag pin because the field fails
+        // OPEN: a verifier that does not recognise the cadence drops it as an
+        // unknown field and falls back to local config alone, which is the
+        // widening direction. Hence the pre-A3 freeze.
         let root = MeshRoot::generate();
-        let records = (0..=GRANT_SET_MAX_RECORDS)
+        let pk = root.root_public_sec1();
+
+        // Writing: 300 must appear as 0x38 || varint(300) = 0x38 0xAC 0x02.
+        let set = root
+            .sign_grant_set(1, NOW, None, Some(300), vec![])
+            .expect("mint");
+        assert!(
+            set.payload
+                .windows(3)
+                .any(|w| w == [TAG7_VARINT_KEY, 0xAC, 0x02]),
+            "the cadence must encode at field 7; payload = {:02x?}",
+            set.payload
+        );
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A)
+                .expect("verify")
+                .refresh_interval_secs(),
+            Some(300)
+        );
+
+        // Reading: bytes that spell field 7 = 0 must hit the zero-cadence
+        // refusal. If the field moved, prost would tolerate these as an
+        // unknown field and the set would VERIFY — which is exactly what
+        // makes this arm discriminate.
+        let base = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let mut bytes = base.encode_to_vec();
+        bytes.extend_from_slice(&[TAG7_VARINT_KEY, 0x00]);
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A).unwrap_err(),
+            GrantError::ZeroRefreshInterval
+        );
+    }
+
+    #[test]
+    fn the_human_in_loop_mark_is_pinned_to_field_10_on_the_wire() {
+        // Same blind spot as the refresh cadence, same consequence: this is a
+        // CONSTRAINT field, so a renumbering fails open — a verifier that does
+        // not recognise it reads the proto3 default (false) and enforces no
+        // human-in-loop requirement at all. Round-trip tests cannot see that,
+        // because mint and verify move together.
+        //
+        // prost key byte for field 10, varint wire type: (10 << 3) | 0 = 0x50.
+        const TAG10_VARINT_KEY: u8 = 0x50;
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let mut marked = payload(GRANT_CLASS_PRIVILEGED_COMMAND);
+        marked.human_in_loop = true;
+        let record = root.mint_grant_record(marked).expect("mint");
+        assert!(
+            record
+                .payload
+                .windows(2)
+                .any(|w| w == [TAG10_VARINT_KEY, 0x01]),
+            "the mark must encode at field 10; payload = {:02x?}",
+            record.payload
+        );
+        assert!(
+            verify_grant_record(&record, &pk)
+                .expect("verify")
+                .human_in_loop()
+        );
+
+        // And the default is genuinely absent from the wire — which is why a
+        // golden vector built with the mark unset would pin nothing here.
+        let unmarked = root
+            .mint_grant_record(payload(GRANT_CLASS_PRIVILEGED_COMMAND))
+            .expect("mint");
+        assert!(
+            !unmarked.payload.contains(&TAG10_VARINT_KEY),
+            "a false bool must not appear on the wire"
+        );
+    }
+
+    #[test]
+    fn unknown_outer_tags_are_tolerated_not_refused() {
+        // Forward compatibility is a property of the OUTER envelope only, and
+        // it holds for a structural reason worth stating: the signature covers
+        // the PAYLOAD bytes, so an unknown field beside the payload cannot
+        // change what was signed. An unknown field INSIDE the payload is a
+        // different matter — it changes the signed bytes and therefore fails
+        // the signature, which is why this tolerance is safe rather than lax.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        // Field 15, varint wire type: (15 << 3) | 0 = 0x78.
+        const UNKNOWN_TAG: [u8; 2] = [0x78, 0x01];
+
+        let record = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut record_bytes = record.encode_to_vec();
+        record_bytes.extend_from_slice(&UNKNOWN_TAG);
+        let reparsed = GrantRecord::decode(record_bytes.as_slice()).expect("outer decode");
+        assert_eq!(
+            verify_grant_record(&reparsed, &pk)
+                .expect("an unknown outer field must not refuse the record")
+                .grant_id(),
+            "grant-0001"
+        );
+
+        let set = root
+            .sign_grant_set(1, NOW, None, None, vec![record])
+            .expect("mint");
+        let mut set_bytes = set.encode_to_vec();
+        set_bytes.extend_from_slice(&UNKNOWN_TAG);
+        let reparsed = GrantSet::decode(set_bytes.as_slice()).expect("outer decode");
+        assert_eq!(
+            verify_grant_set(&reparsed, &pk, SEAT_A)
+                .expect("an unknown outer field must not refuse the set")
+                .records()
+                .len(),
+            1
+        );
+
+        // The contrast, stated as a test: the same bytes appended INSIDE the
+        // signed payload break the signature.
+        let mut tampered = set;
+        tampered.payload.extend_from_slice(&UNKNOWN_TAG);
+        assert_eq!(
+            verify_grant_set(&tampered, &pk, SEAT_A).unwrap_err(),
+            GrantError::BadSignature
+        );
+    }
+
+    #[test]
+    fn the_set_record_ceiling_holds_at_both_edges_at_mint_and_at_verify() {
+        // One minting pass covers both edges: the ceiling itself is legal,
+        // one past it is not. A test that only exercises N+1 cannot tell a
+        // correct bound from an off-by-one that refuses the legal maximum.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let records: Vec<GrantRecord> = (0..=GRANT_SET_MAX_RECORDS)
             .map(|i| {
                 let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
                 p.grant_id = format!("grant-{i:05}");
                 root.mint_grant_record(p).expect("mint")
             })
             .collect();
+
+        let at_ceiling = records[..GRANT_SET_MAX_RECORDS].to_vec();
+        let set = root
+            .sign_grant_set(1, NOW, None, None, at_ceiling)
+            .expect("the ceiling itself is legal at mint");
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, None, records),
+            verify_grant_set(&set, &pk, SEAT_A)
+                .expect("and at verify")
+                .records()
+                .len(),
+            GRANT_SET_MAX_RECORDS
+        );
+        assert_eq!(
+            root.sign_grant_set(1, NOW, None, None, records.clone()),
             Err(GrantError::TooManyRecords)
+        );
+
+        // The verify-side mirror, reached the way an external signer that
+        // skipped the mint guard would. The ceiling check precedes the
+        // duplicate-id check, so cloning one record is enough to overflow it
+        // without paying for 1025 more signatures.
+        let over = vec![records[0].clone(); GRANT_SET_MAX_RECORDS + 1];
+        let raw = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: over,
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let bytes = raw.encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A).unwrap_err(),
+            GrantError::TooManyRecords
+        );
+    }
+
+    #[test]
+    fn the_binding_ceiling_holds_at_both_edges_at_mint_and_at_verify() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let mut at_ceiling = payload(GRANT_CLASS_SSH_ADMISSION);
+        at_ceiling.binding = vec![0xAB; GRANT_MAX_BINDING_BYTES];
+        let record = root
+            .mint_grant_record(at_ceiling)
+            .expect("the ceiling itself is legal at mint");
+        assert_eq!(
+            verify_grant_record(&record, &pk)
+                .expect("and at verify")
+                .valid_at(NOW)
+                .expect("inside the window")
+                .binding()
+                .len(),
+            GRANT_MAX_BINDING_BYTES
+        );
+
+        let mut over = payload(GRANT_CLASS_SSH_ADMISSION);
+        over.binding = vec![0xAB; GRANT_MAX_BINDING_BYTES + 1];
+        assert_eq!(
+            root.mint_grant_record(over.clone()),
+            Err(GrantError::Malformed)
+        );
+
+        // The verify-side mirror on a root-signed payload the mint refused.
+        over.format_version = GRANT_FORMAT_VERSION;
+        let bytes = over.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &pk).unwrap_err(),
+            GrantError::Malformed
         );
     }
 

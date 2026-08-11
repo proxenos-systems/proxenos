@@ -30,3 +30,22 @@ cargo test -p proxenos-grants -- --ignored regenerate_binding_vectors
 Then confirm no *other* vector moved. Once A3 cuts the grant-record vectors in
 `proxenos-mesh-cert`, those pin these same bytes inside signed records and
 must be re-checked here too.
+
+## Required of the A3 cut
+
+Carry these into the grant golden vectors when A3 freezes them; each closes a
+gap the in-code tests cannot:
+
+- **The set vector MUST carry a nonzero `refresh_interval_secs`.** An absent
+  cadence is indistinguishable from a dropped one, so a vector without it pins
+  nothing about tag 7 — and this is the field that fails OPEN when ignored (a
+  pre-field verifier silently falls back to local config alone). The in-code
+  literal-byte arms (`the_refresh_cadence_is_pinned_to_field_7_on_the_wire`)
+  pin the field number today; the committed bytes are what make a second
+  implementation conform.
+- **The record vector SHOULD carry `human_in_loop = true`**, for the same
+  reason: a false-valued bool is absent on the wire under prost, so a vector
+  built from the default pins nothing about tag 10.
+- Cut the set vector at the record ceiling only if it stays reviewable —
+  boundary behaviour is already covered in-code by
+  `the_set_record_ceiling_holds_at_both_edges_at_mint_and_at_verify`.
