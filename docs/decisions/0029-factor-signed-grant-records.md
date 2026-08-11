@@ -2,6 +2,9 @@
 
 > **Status:** Proposed
 > **Date:** 2026-08-08
+> **Amended:** 2026-08-11 — typed-principal addenda on decisions 1, 2, and 8
+> (the subject stays untyped; the acting principal is a post-A3 binding-plane
+> dimension).
 
 Proposed at the gortyn track opening; flips to Accepted when the
 gortyn/phase-1 increment-0 spike passes its gates (G1–G5) — the model is
@@ -109,11 +112,45 @@ file-based ceremony I/O as a load-bearing isolation property.
      petname-collision flag — a colliding proposal is flagged naming the
      prior bearer by petname + uuid fragment + confirmation words, never
      silently rendered alike.*
+   - *Amended 2026-08-11 (the typed-principal decision, operator-ratified).*
+     The subject stays the untyped human `UserId` **permanently**; the typed
+     acting principal is a per-class binding dimension, post-A3, never a
+     record field. The fail-open rule above governs fields appended to
+     artifacts old verifiers *accept* — under the binding path its predicate
+     is vacuous, because no v1 artifact ever carries principal semantics:
+     principal-bearing grants are v2-labeled per adopting class and refuse at
+     `UnsupportedVersion` before any signature check, so there is no field
+     for a v1 verifier to drop. The record's own placement test agrees:
+     `human_in_loop` sits on the record as class-agnostic policy *about* the
+     grant; the principal is set-valued, attenuable, per-class in policy, and
+     renderability-critical — a dimension of what the grant *reaches*. And
+     until attribution plumbing exists, a typed subject would be revocation
+     theater: agent requests are indistinguishable from the human's and
+     simply ride the human's grant. Schedule and duties: the phase-1 PRD's
+     resolved open-decision entry (the phase-3 increment-2 window).
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never
    authorization. Outside a factor ceremony, only verification code paths
    touch grants.
+   - *Amended 2026-08-11 (the typed-principal decision).* Two clauses, split
+     deliberately. The **union bound** — a machine may attest which of its
+     own principals is acting, but never exceed the union of authority
+     granted to that machine — is a *corollary* of this decision plus the
+     verify structure: candidates filter on the snapshot-proved local seat
+     and class before any binding is read, so an attested principal can only
+     select among the enforcing seat's installed grants. An operation
+     attribute is not grant custody; this decision's text needs no
+     rewording. The genuinely new clause: a cross-seat acting-principal
+     claim will be the system's **first requester-asserted verify input** —
+     today every verify input is locally proved or channel-proved, never
+     taken from anything the requester asserts. Its honest limit, recorded
+     now: the principal partition holds against a compromised *agent* under
+     an honest seat; under a compromised *seat* it collapses to
+     misattribution within that seat's granted union — never authority
+     beyond it. The verify-path doctrine comment is re-scoped when the
+     dimension lands: the seat is channel-proved; the principal within it is
+     seat-attested, bounded by the union.
 3. **Verification is offline at the enforcement point.** Inputs: the pinned
    root anchor, the installed snapshot (subject-seat resolution and — once
    non-root factors exist — factor-cert currency), the installed grant-set,
@@ -235,6 +272,17 @@ file-based ceremony I/O as a load-bearing isolation property.
    no-caller-auth invariant is untouched; `mesh_dispatch` never serves
    hosted pools, `backend_probe` is non-generative, and `pool_calibrate`
    cannot reach hosted adapters).
+   - *Amended 2026-08-11 (the typed-principal decision).* The per-class
+     `…-v2\0` label path is the sanctioned mechanism for the acting-principal
+     dimension: the label map is keyed on class AND version precisely so an
+     adopting class gets a v2 label of its own while every other class stays
+     put, and an unknown version refuses by name before the signature check.
+     The v2 cut converts the label resolver's global `format_version` guard
+     into label-map-driven per-(class, version) acceptance, keeping
+     version-before-class error ordering. Parallel *agent classes* were
+     considered and rejected: cross-class bindings are never comparable, so
+     attenuating a human grant into its agent sibling would be inexpressible
+     at the mint comparison — the same label machinery, minus the coherence.
 9. **Grants carry no secrets, and budget ledgers are seat-local and
    durable.** No key material, tokens, or credentials in grant records — a
    leaked grant-set is authorization metadata, never a credential leak.

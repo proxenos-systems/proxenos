@@ -412,6 +412,44 @@ phase of its own); any snapshot format change.
   UUID at cert/snapshot v3, dissolving the grammar question into the identity
   model; the fresh ceremony and grant-v1 UUID adoption are sequenced BEFORE A3
   (the ADR's decision 12 is the hard gate).
+- ~~Typed acting principals (agents) in the grant subject~~ — **RESOLVED
+  2026-08-11 (operator-ratified; the typed-principal decision memo)**: the
+  record's `subject_user` stays the untyped human `UserId` **permanently** —
+  no typed subject, no reserved discriminant, the record tuple untouched. The
+  typed principal is a POST-A3, per-class, three-state **acting-principal
+  dimension** inside the binding: exercisable interactively / by named
+  content-bound agent principals (the canonical hash of the launching
+  recipe's authority-relevant serialization — never the operator-editable
+  recipe *name*, which would recreate the identifier-reuse failure ADR 0030
+  closed for devices) / by principals the enforcing seat cannot attribute.
+  "Any agent" is deliberately inexpressible (the dialer-set precedent), and
+  "any principal" vs "unattested principal" are distinct authorizations (the
+  `allow_unbound_destination` precedent, one dimension over). It lands per
+  adopting class as `format_version = 2` records under that class's `…-v2\0`
+  label — the designed evolution path: old verifiers refuse v2 records by
+  name at `UnsupportedVersion` before any signature check, and within a mixed
+  set v2 records drop individually while the set — and its revocations —
+  still install. Scheduled to the **phase-3 increment-2 window** (cross-seat
+  brokering): a shipped-scope repair of that phase's collapsed per-sandbox
+  grant tables, not an unscheduled someday. v1 semantics stays "any principal
+  of `subject_user`," knowingly — that is what the approver approves, and
+  phase-3's launch thesis (sandbox-originated signing) depends on it; seats
+  may always narrow locally, the relay-ceiling pattern. ADR 0029 carries the
+  architecture addenda (decisions 1, 2, and 8).
+  *Duties recorded so they are not rediscovered: the v5 ceremony renders a v1
+  grant's subject row as "user U — any principal, including agents," never a
+  human-only line (rides the grant-block increment beside the two rendering
+  duties above); `proxenos/agent/1` is designed with the
+  principal-attestation slot named, or `/2` pre-declared; phase-3 increment 1
+  persists the launch recipe's content hash in sandbox metadata + audit from
+  birth (without it, every sandbox alive at the dimension's arrival is
+  unattributable and seat-local narrowing has nothing to key on); first
+  approval of a composer-carried recipe hash renders a ≥ 64-bit verification
+  string — the 4-word form is reserved for hashes already in the phone's
+  baseline, because a composer-authored preimage makes a 32-bit rendering
+  grindable. NOT shipped: everything — this entry is the decision record; the
+  wire shape, validation, prover predicate, and differential proptest land
+  with the adopting class per ADR 0029 decision 7.*
 - Grant-set scoping granularity (one set per fleet vs per seat scope) —
   decide at spike close from the install/sweep ergonomics; either fits the
   format.
