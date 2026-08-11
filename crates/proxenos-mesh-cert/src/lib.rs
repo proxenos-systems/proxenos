@@ -1627,6 +1627,13 @@ fn verify_sig(vk: &VerifyingKey, msg: &[u8], sig_bytes: &[u8]) -> Result<(), Cer
 /// key-slot unification). v1 input has no intermediates, so the walk
 /// terminates at the anchor in one step; certs minted before byzantion/1.2
 /// (no provenance, empty issuer) fail closed — re-mint, never convert.
+///
+/// The signature is checked over the RECEIVED payload bytes exactly as
+/// carried — never over a re-encoding — so a signature-covered unknown
+/// payload field verifies and is semantically inert here: additive appends
+/// stay open to future signers (the phone updates on its own cadence), and
+/// constraint growth remains a `format_version` bump, the fail-closed
+/// direction.
 pub fn verify_cert(
     cert: &DeviceCert,
     root_public_sec1: &[u8],
@@ -1708,6 +1715,9 @@ pub fn verify_cert(
 /// domain-separated by [`REVOCATION_DOMAIN_LABEL_V3`], its own label.)
 /// Every entry must be the canonical UUID form (format v3, ADR 0030) — the
 /// verify half of the grammar [`MeshRoot::sign_snapshot`] enforces at mint.
+/// The signature is checked over the RECEIVED payload bytes exactly as
+/// carried, never a re-encoding — load-bearing here because a revocation
+/// failure hard-fails its whole snapshot.
 pub fn verify_revocation(
     list: &RevocationList,
     root_public_sec1: &[u8],
@@ -1800,6 +1810,10 @@ impl AuthorizedSet {
     /// [`epoch`](Self::epoch): install iff `candidate.epoch() >
     /// installed.epoch()` (a byte-identical re-read is an idempotent no-op; a
     /// fresh consumer starts at 0, authorities publish from 1).
+    ///
+    /// The outer signature — like every payload verifier in this crate — is
+    /// checked over the RECEIVED `snapshot.payload` bytes exactly as carried,
+    /// never a re-encoding.
     pub fn from_snapshot(
         snapshot: &SignedSnapshot,
         root_public_sec1: &[u8],
@@ -3573,5 +3587,132 @@ mod tests {
             key_binding_confirmation_words(&b, &a)
         );
         assert_eq!(key_binding_confirmation_words(&a, &b).split('-').count(), 8);
+    }
+
+    /// Field 1000, wire type 2: key = (1000 << 3) | 2 = 8002 = varint
+    /// [0xC2, 0x3E], then a 3-byte body — far above every real payload tag,
+    /// so legitimate format growth never collides with what these arms append.
+    const UNKNOWN_PAYLOAD_FIELD: [u8; 6] = [0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC];
+
+    #[test]
+    fn a_resigned_unknown_cert_payload_field_verifies_with_known_field_semantics() {
+        // The grant plane's payload compatibility rule, pinned on the cert
+        // plane it was named after ("the CertPayload discipline"): an unknown
+        // payload field the ROOT signed verifies, with semantics equal to the
+        // known-field decode. This is the mixed-fleet property — the phone
+        // (signer) updates independently of seats (verifiers), and RelayEntry's
+        // docs license an additive advisory append within a version. A
+        // verifier that re-encodes the decode, or refuses non-canonical
+        // received bytes, kills it while every round-trip and golden-vector
+        // test stays green (vectors are canonical mint output by construction).
+        let root = MeshRoot::generate();
+        let original = mint_for(&root, [7u8; 32], "00000000-0000-4000-8000-000000000007");
+
+        let mut appended = original.payload.clone();
+        appended.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let sig: Signature = root.signing.sign(&labeled(CERT_DOMAIN_LABEL_V3, &appended));
+        let cert = DeviceCert {
+            payload: appended,
+            root_sig: sig.to_bytes().to_vec(),
+        };
+
+        let verified = verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY)
+            .expect("a signature-covered unknown payload field must verify");
+        // "Semantically inert" made exact: verify_cert returns the decode,
+        // which must EQUAL the known-field decode, field for field.
+        assert_eq!(
+            verified,
+            CertPayload::decode(original.payload.as_slice()).expect("decode")
+        );
+    }
+
+    #[test]
+    fn a_resigned_unknown_snapshot_payload_field_installs_with_known_field_semantics() {
+        // The container twin, with BOTH inner artifacts exercised, because
+        // their failure modes differ:
+        // - a member cert carrying a signature-covered unknown field must
+        //   INSTALL — certs drop silently at rebuild, so a cert-only
+        //   canonicalizing refactor would read as a quietly shrinking fleet;
+        // - the revocation list carrying one must keep VERIFYING — its
+        //   failure is a hard Err on the whole snapshot, so a canonicalizing
+        //   verify_revocation is a fleet-wide authorization-DoS lever.
+        let root = MeshRoot::generate();
+        let dev_a = "00000000-0000-4000-8000-00000000000a";
+        let dev_b = "00000000-0000-4000-8000-00000000000b";
+        let dev_c = "00000000-0000-4000-8000-00000000000c";
+
+        let cert_a = mint_for(&root, [0xAAu8; 32], dev_a);
+        let minted_b = mint_for(&root, [0xBBu8; 32], dev_b);
+        let mut b_payload = minted_b.payload.clone();
+        b_payload.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let b_sig: Signature = root
+            .signing
+            .sign(&labeled(CERT_DOMAIN_LABEL_V3, &b_payload));
+        let cert_b = DeviceCert {
+            payload: b_payload,
+            root_sig: b_sig.to_bytes().to_vec(),
+        };
+        let cert_c = mint_for(&root, [0xCCu8; 32], dev_c);
+
+        let mut rev_bytes = RevocationPayload {
+            seq: 3,
+            revoked_device_uuids: vec![dev_c.to_string()],
+        }
+        .encode_to_vec();
+        rev_bytes.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let rev_sig: Signature = root
+            .signing
+            .sign(&labeled(REVOCATION_DOMAIN_LABEL_V3, &rev_bytes));
+        let revocation = RevocationList {
+            payload: rev_bytes,
+            root_sig: rev_sig.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            verify_revocation(&revocation, &root.root_public_sec1())
+                .expect("a signature-covered unknown revocation field must verify")
+                .revoked_device_uuids,
+            vec![dev_c.to_string()]
+        );
+
+        let snap_payload = SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: 3,
+            authority_key_sec1: root.root_public_sec1(),
+            certs: vec![cert_a, cert_b, cert_c],
+            revocation: Some(revocation),
+            relays: vec![],
+        };
+        let mut snap_bytes = snap_payload.encode_to_vec();
+        snap_bytes.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let snap_sig: Signature = root
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snap_bytes));
+        let snapshot = SignedSnapshot {
+            payload: snap_bytes,
+            root_sig: snap_sig.to_bytes().to_vec(),
+        };
+
+        let set = AuthorizedSet::from_snapshot(&snapshot, &root.root_public_sec1(), NOW, POLICY)
+            .expect("a signature-covered unknown snapshot field must install");
+        assert_eq!(set.epoch(), 3);
+        assert_eq!(
+            set.len(),
+            2,
+            "the unknown-field cert must INSTALL, not drop"
+        );
+        assert!(
+            set.endpoint_of(dev_b).is_some(),
+            "the unknown-field cert's member is present"
+        );
+        assert!(
+            set.endpoint_of(dev_c).is_none(),
+            "the unknown-field revocation still revokes"
+        );
+        // Semantically inert at the container: the decode equals the
+        // known-field struct the bytes were built from.
+        assert_eq!(
+            SnapshotPayload::decode(snapshot.payload.as_slice()).expect("decode"),
+            snap_payload
+        );
     }
 }

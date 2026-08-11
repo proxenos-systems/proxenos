@@ -3044,28 +3044,40 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   format bump, and no live member is affected (an honest key is `[s]B` and
   therefore always prime-order — proved against the epoch-18 fleet by the
   env-gated `the_live_snapshot_still_installs_under_the_weak_key_rule`).
-- **Grant verifiers verify the RECEIVED payload bytes — never a
-  canonicalization (gortyn/1.1).** `verify_grant_record` / `verify_grant_set`
-  check the root signature over `label || payload` exactly as carried;
-  semantics come from the permissive prost decode, so an unknown payload
-  field that a future signer SIGNED verifies on today's verifier and is
-  semantically inert — the forward-compat posture (an appended tag may only
-  be an additive fact; a constraint appended post-freeze fails open on old
-  verifiers and therefore must be a new `GRANT_FORMAT_VERSION`, the
-  fail-closed direction). Both refactor shapes that would kill this — verify
-  over a re-encode of the decode (which also silently ACCEPTS unsigned
-  in-payload appends), and a strict received-equals-re-encoded refusal — are
-  pinned off by
-  `a_resigned_unknown_payload_field_verifies_with_known_field_semantics`
-  (record and set arms; the unknown-field record rides NESTED in the set so
-  a record-only canonicalization cannot hide behind the set's silent record
-  drop). The BINDING rule is deliberately the strict opposite
-  (`decode_binding` refuses `NonCanonicalBinding` —
+- **Every mesh-cert payload verifier verifies the RECEIVED payload bytes —
+  never a canonicalization (gortyn/1.1).** `verify_cert`,
+  `AuthorizedSet::from_snapshot`, `verify_revocation`, `verify_envelope`,
+  `verify_voucher`, and `verify_grant_record` / `verify_grant_set` all check
+  the signature over `label || payload` exactly as carried; semantics come
+  from the permissive prost decode, so an unknown payload field that a
+  future signer SIGNED verifies on today's verifier and is semantically
+  inert — the forward-compat posture (an appended tag may only be an
+  additive fact; a constraint append fails open on old verifiers and
+  therefore must be a format-version bump, the fail-closed direction), and
+  on the cert plane the mixed-fleet property (the phone signs, seats verify,
+  and they update on different cadences). Both refactor shapes that would
+  kill this — verify over a re-encode of the decode (which also silently
+  ACCEPTS unsigned in-payload appends), and a strict
+  received-equals-re-encoded refusal — are pinned off per format by the
+  a_resigned_unknown_* acceptance family: the grant test
+  (`a_resigned_unknown_payload_field_verifies_with_known_field_semantics`;
+  record and set arms, the unknown-field record NESTED in the set so a
+  record-only canonicalization cannot hide behind the set's silent record
+  drop), the snapshot test
+  (`a_resigned_unknown_snapshot_payload_field_installs_with_known_field_semantics`;
+  the unknown-field cert must INSTALL — certs drop silently at rebuild — and
+  the unknown-field revocation must keep verifying, since a revocation
+  failure hard-fails its whole snapshot: a canonicalizing
+  `verify_revocation` is a fleet-wide authorization-DoS lever), and the
+  cert, envelope, and voucher twins. The BINDING rule is deliberately the
+  strict opposite (`decode_binding` refuses `NonCanonicalBinding` —
   `an_appended_unknown_tag_is_refused`): binding bytes are rendered to a
   human before signing, so a non-rendered appended field there is a
-  smuggling channel, not evolution. The A3 golden vectors must carry an
-  unknown-payload-field ACCEPTANCE fixture so second implementations inherit
-  the rule (`crates/proxenos-grants/tests/vectors/README.md`).
+  smuggling channel, not evolution — the same reasoning that keeps the v4
+  ceremony request's smuggled-key refusal strict. The A3 golden vectors must
+  carry an unknown-payload-field ACCEPTANCE fixture so second
+  implementations inherit the rule
+  (`crates/proxenos-grants/tests/vectors/README.md`).
 - The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
   decision 5)**: membership splits STRUCTURALLY into `existing` (a
   canonical device UUID + keys — accepted only against the phone's own

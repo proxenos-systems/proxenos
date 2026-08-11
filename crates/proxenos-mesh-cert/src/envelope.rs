@@ -385,6 +385,10 @@ impl VerifiedEnvelope {
 /// dominates the required grant) is the daemon's, on
 /// [`VerifiedEnvelope::grant_payload`] — this crate never decodes grants.
 ///
+/// Clause 3 verifies over the RECEIVED payload bytes exactly as carried —
+/// never a re-encoding — so a signature-covered unknown payload field
+/// verifies and is semantically inert.
+///
 /// Passing the CURRENT installed set is what makes revocation = membership
 /// epoch true: authority is never cached across requests; a revoked issuer
 /// fails clause 2 the moment the new epoch installs.
@@ -615,6 +619,40 @@ mod tests {
         assert_eq!(
             verified.on_behalf_of_session(),
             "11111111-2222-3333-4444-555555555555"
+        );
+    }
+
+    #[test]
+    fn a_resigned_unknown_envelope_payload_field_verifies_with_known_field_semantics() {
+        // The grant plane's payload compatibility rule at the envelope: an
+        // unknown payload field the issuer's CAPABILITY key signed verifies,
+        // with semantics equal to the known-field decode. The envelope format
+        // is frozen, so nothing emits such bytes today — this pins the
+        // verifier against the two canonicalizing refactor shapes
+        // (re-encode-then-verify, strict non-canonical refusal), either of
+        // which would land green on every round-trip test because mint output
+        // is canonical by construction.
+        let w = world();
+        let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
+
+        // Field 1000, wire type 2: key = (1000 << 3) | 2 = 8002 = varint
+        // [0xC2, 0x3E], then a 3-byte body — far above every real payload tag.
+        let mut appended = envelope.payload.clone();
+        appended.extend_from_slice(&[0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC]);
+        let sig = w.issuer_key.signing.sign(&domain_separated(&appended));
+        let resigned = CapabilityEnvelope {
+            payload: appended,
+            sig: sig.to_bytes().to_vec(),
+        };
+
+        let verified = verify_envelope(&resigned, &w.audience_endpoint, &w.set, NOW)
+            .expect("a signature-covered unknown payload field must verify");
+        assert_eq!(verified.grant_payload(), b"opaque-grant-bytes");
+        // "Semantically inert" made exact: the decode equals the known-field
+        // decode, field for field.
+        assert_eq!(
+            CapabilityEnvelopePayload::decode(resigned.payload.as_slice()).expect("decode"),
+            CapabilityEnvelopePayload::decode(envelope.payload.as_slice()).expect("decode"),
         );
     }
 

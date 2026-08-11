@@ -484,6 +484,11 @@ impl VerifiedVoucher {
 ///    ([`VoucherError::ValidityWindowExceedsMax`]);
 /// 6. `now` sits inside the window ([`VoucherError::NotYetValid`] /
 ///    [`VoucherError::Expired`], the exclusive upper bound).
+///
+/// The signature is checked over the RECEIVED payload bytes exactly as
+/// carried — never a re-encoding — so a signature-covered unknown payload
+/// field verifies and is semantically inert (mint services and relay gates
+/// update on their own cadences).
 pub fn verify_voucher(
     voucher: &RelayVoucher,
     issuers: &[&[u8]],
@@ -631,6 +636,44 @@ mod tests {
         let mut want = [0u8; 32];
         want.copy_from_slice(&Sha256::digest(root_pub()));
         assert_eq!(verified.root_pub_hash(), want);
+    }
+
+    #[test]
+    fn a_resigned_unknown_voucher_payload_field_verifies_with_known_field_semantics() {
+        // The grant plane's payload compatibility rule at the voucher: an
+        // unknown payload field the ISSUER signed verifies, with semantics
+        // equal to the known-field decode — the mixed-version property between
+        // the mint service and relay gates that update on their own cadence.
+        // Pins the verifier against the two canonicalizing refactor shapes
+        // (re-encode-then-verify, strict non-canonical refusal), either of
+        // which would land green on every round-trip test because mint output
+        // is canonical by construction.
+        let k = issuer();
+        let original = mint_voucher(&k, valid_payload()).unwrap();
+
+        // Field 1000, wire type 2: key = (1000 << 3) | 2 = 8002 = varint
+        // [0xC2, 0x3E], then a 3-byte body — far above every real payload tag.
+        let mut appended = original.payload.clone();
+        appended.extend_from_slice(&[0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC]);
+        let sig: Signature = k
+            .signing
+            .sign(&crate::labeled(VOUCHER_DOMAIN_LABEL, &appended));
+        let resigned = RelayVoucher {
+            payload: appended,
+            signature: sig.to_bytes().to_vec(),
+        };
+
+        let pinned = pin(&k);
+        let verified = verify_voucher(&resigned, &[pinned.as_slice()], NOW)
+            .expect("a signature-covered unknown payload field must verify");
+        assert_eq!(verified.root_pub_sec1(), root_pub().as_slice());
+        assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+        // "Semantically inert" made exact: the decode equals the known-field
+        // decode, field for field.
+        assert_eq!(
+            RelayVoucherPayload::decode(resigned.payload.as_slice()).expect("decode"),
+            RelayVoucherPayload::decode(original.payload.as_slice()).expect("decode"),
+        );
     }
 
     #[test]
