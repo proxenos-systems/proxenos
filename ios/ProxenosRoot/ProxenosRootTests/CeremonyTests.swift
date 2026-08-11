@@ -1428,3 +1428,112 @@ struct ErrorPresentation {
 }
 
 private let vectorsDir = ProcessInfo.processInfo.environment["PROXENOS_VECTORS_DIR"]
+
+/// Two defects found in review (2026-08-10), recorded here as EXECUTABLE
+/// evidence rather than prose. Both are wrapped in `withKnownIssue`, so the
+/// suite stays green while the defect stands and FAILS the moment a fix lands
+/// — which is what makes these tests, and not a comment, the record.
+///
+/// Both need `AnchorBackedBaselineStore`: they arise from the INTERACTION of
+/// the baseline blob and the decision-16 anchor across a save/reload cycle,
+/// and `InMemoryBaselineStore` models only one item, so neither is observable
+/// through it. That blindness is itself the finding for the first one.
+struct RecoveryAndFloorDefects {
+    /// **Medium — iOS recovery bricks the store.** A corrupt baseline blob
+    /// beside an intact anchor is the partial-corruption shape the anchor
+    /// exists to catch. Recovery signs once (correctly — corruption IS loss),
+    /// but it writes a baseline with an empty ledger and no tombstones, while
+    /// `save()` advances the anchor by UNION — so the anchor keeps the
+    /// tombstones the new baseline lacks and every later load regresses,
+    /// permanently.
+    ///
+    /// The security instinct behind the union is right: a shrunken tombstone
+    /// set re-arms identity reuse and must never be silently accepted. What is
+    /// missing is that recovery should SEED the rebuilt baseline from the
+    /// anchor — the anchor holds exactly the monotonic quantities (last-signed
+    /// epoch, ledger keys, tombstone uuids) that a recovery must carry
+    /// forward. Clearing the anchor instead would be the wrong direction.
+    @Test func corruptBaselineRecoveryBricksTheStoreOnTheNextLoad() throws {
+        let retired = fixtureUUID("dev-t")
+        // Reach the healthy state the honest way, so the anchor is DERIVED by
+        // the real `advanced(by:)` rather than asserted into place.
+        let store = AnchorBackedBaselineStore.healthy(
+            baseline(
+                epoch: 5, digests: ["earlier-request": 3],
+                tombstones: [.init(uuid: retired, lastPetname: "retired-seat")]))
+        #expect(store.anchor?.tombstoneUUIDs == [retired])
+        #expect(store.anchor?.lastSignedEpoch == 5)
+
+        // Partial corruption: the blob is unreadable, the anchor survives.
+        store.corruptBaselineBlob()
+        #expect(throws: BaselineStoreError.self) { _ = try store.load() }
+
+        // The advertised recovery — the all-`new` identity-reset shape from a
+        // confirmed epoch — succeeds, exactly once.
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "recovery", installedEpoch: 5),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 5)
+        #expect(artifacts.epoch == 6)
+
+        // And the phone is now permanently unusable: the rebuilt baseline
+        // dropped the retired identity the anchor still remembers.
+        withKnownIssue(
+            "recovery writes a baseline the anchor rejects forever; the rebuild must be seeded from the anchor"
+        ) {
+            _ = try store.load()
+        }
+    }
+
+    /// **High — a downward `installed_epoch` defeats the only restore
+    /// detector.** The decision-16 anchor deliberately does NOT cover a full
+    /// same-device restore: both keychain items move together, so the guard
+    /// sees nothing. That case is assigned to the `installed_epoch` floor —
+    /// but `installed_epoch` is a bare integer supplied by the composer, which
+    /// is untrusted by design (Principle 17).
+    ///
+    /// So the one control covering the restore case is the one the attacker
+    /// fills in. Understating it lets a restored phone sign a divergent
+    /// snapshot at an epoch the fleet already has, and then a genuinely
+    /// installable successor — carrying a stale membership and, more
+    /// seriously, a stale TOMBSTONE set, which is how retired identities and
+    /// their grants come back.
+    @Test func aDownwardInstalledEpochDefeatsTheRestoreDetector() throws {
+        let signer = SoftwareSigner()
+        // Restored from an old backup: the phone's records say 17, the fleet
+        // is really at 18. Both items moved together, so the anchor is
+        // consistent with the stale baseline and cannot see the restore.
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 17))
+        #expect(store.anchor?.lastSignedEpoch == 17)
+
+        // A TRUTHFUL composer: the floor does its job and surfaces the stale
+        // phone. This half is a permanent correctness assertion.
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 18, installed: 18)) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "truthful", installedEpoch: 18),
+                signer: signer, store: store)
+        }
+        #expect(try store.load()?.lastSignedEpoch == 17, "the refusal moved nothing")
+
+        // A LYING composer understates it. Nothing cross-checks the claim, so
+        // the detector is simply switched off.
+        withKnownIssue(
+            "installed_epoch is composer-controlled, so understating it disables the restore detector"
+        ) {
+            let fork = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "fork", installedEpoch: 16),
+                signer: signer, store: store)
+            // A SECOND, divergent snapshot at 18. The fleet refuses it under
+            // install-iff-greater — but the phone has advanced.
+            #expect(fork.epoch == 18)
+
+            // Which makes the next one installable everywhere, built from the
+            // stale baseline's membership and tombstone set.
+            let installable = try CeremonyEngine.sign(
+                request: request(new: [newMember("22")], id: "successor", installedEpoch: 16),
+                signer: signer, store: store)
+            #expect(installable.epoch == 19)
+            Issue.record("signed an installable epoch \(installable.epoch) from a stale baseline")
+        }
+    }
+}
