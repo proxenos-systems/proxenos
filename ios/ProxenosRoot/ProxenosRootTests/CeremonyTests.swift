@@ -1429,37 +1429,29 @@ struct ErrorPresentation {
 
 private let vectorsDir = ProcessInfo.processInfo.environment["PROXENOS_VECTORS_DIR"]
 
-/// Two defects found in review (2026-08-10), recorded here as EXECUTABLE
-/// evidence rather than prose. Both are wrapped in `withKnownIssue`, so the
-/// suite stays green while the defect stands and FAILS the moment a fix lands
-/// — which is what makes these tests, and not a comment, the record.
-///
-/// Both need `AnchorBackedBaselineStore`: they arise from the INTERACTION of
-/// the baseline blob and the decision-16 anchor across a save/reload cycle,
-/// and `InMemoryBaselineStore` models only one item, so neither is observable
-/// through it. That blindness is itself the finding for the first one.
-struct RecoveryAndFloorDefects {
-    /// **Medium — iOS recovery bricks the store.** A corrupt baseline blob
-    /// beside an intact anchor is the partial-corruption shape the anchor
-    /// exists to catch. Recovery signs once (correctly — corruption IS loss),
-    /// but it writes a baseline with an empty ledger and no tombstones, while
-    /// `save()` advances the anchor by UNION — so the anchor keeps the
-    /// tombstones the new baseline lacks and every later load regresses,
-    /// permanently.
-    ///
-    /// The security instinct behind the union is right: a shrunken tombstone
-    /// set re-arms identity reuse and must never be silently accepted. What is
-    /// missing is that recovery should SEED the rebuilt baseline from the
-    /// anchor — the anchor holds exactly the monotonic quantities (last-signed
-    /// epoch, ledger keys, tombstone uuids) that a recovery must carry
-    /// forward. Clearing the anchor instead would be the wrong direction.
-    @Test func corruptBaselineRecoveryBricksTheStoreOnTheNextLoad() throws {
+/// The corrupt-recovery hardening (gortyn/1.1 session H): recovery of an
+/// unusable baseline blob SEEDS the rebuild from the decision-16 anchor's
+/// monotonic quantities. Before the fix, recovery wrote a bare baseline
+/// (empty ledger, no tombstones) while `save()` advanced the anchor by
+/// UNION — the anchor kept what the rebuild dropped and every later load
+/// threw `.regressed`, permanently (the session-G `withKnownIssue`
+/// reproduction this suite replaces). These need `AnchorBackedBaselineStore`:
+/// the defect class arises from the INTERACTION of the two stored items
+/// across a save/reload cycle, which no single-item double can see.
+struct AnchorSeededRecovery {
+    /// The full recovery arc over the exact state that used to brick: the
+    /// rebuild carries the anchor's tombstones and ledger keys forward, so
+    /// the store survives its own recovery — and retirement stays
+    /// detectable and replay stays refused THROUGH the loss.
+    @Test func corruptRecoverySeedsFromTheAnchorAndTheStoreSurvives() throws {
         let retired = fixtureUUID("dev-t")
+        let replayed = request(
+            new: [newMember("33")], id: "replayed-before", installedEpoch: 5)
         // Reach the healthy state the honest way, so the anchor is DERIVED by
         // the real `advanced(by:)` rather than asserted into place.
         let store = AnchorBackedBaselineStore.healthy(
             baseline(
-                epoch: 5, digests: ["earlier-request": 3],
+                epoch: 5, digests: [replayed.canonicalDigest: 3],
                 tombstones: [.init(uuid: retired, lastPetname: "retired-seat")]))
         #expect(store.anchor?.tombstoneUUIDs == [retired])
         #expect(store.anchor?.lastSignedEpoch == 5)
@@ -1468,23 +1460,125 @@ struct RecoveryAndFloorDefects {
         store.corruptBaselineBlob()
         #expect(throws: BaselineStoreError.self) { _ = try store.load() }
 
-        // The advertised recovery — the all-`new` identity-reset shape from a
-        // confirmed epoch — succeeds, exactly once.
+        // The advertised recovery — the all-`new` identity-reset shape —
+        // succeeds…
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "recovery", installedEpoch: 5),
             signer: SoftwareSigner(), store: store,
             confirmedLastSignedEpoch: 5)
         #expect(artifacts.epoch == 6)
 
-        // And the phone is now permanently unusable: the rebuilt baseline
-        // dropped the retired identity the anchor still remembers.
-        withKnownIssue(
-            "recovery writes a baseline the anchor rejects forever; the rebuild must be seeded from the anchor"
-        ) {
-            _ = try store.load()
+        // …and the store SURVIVES it: the rebuilt baseline satisfies the
+        // anchor `save()` just advanced (the pre-fix brick was exactly this
+        // load throwing `.regressed` forever).
+        let rebuilt = try #require(try store.load())
+        #expect(rebuilt.lastSignedEpoch == 6)
+
+        // Retirement survived the loss — as uuids only (the petname was
+        // display state; the anchor holds none).
+        let carried = try #require(rebuilt.tombstones?.first { $0.uuid == retired })
+        #expect(carried.lastPetname == nil)
+        #expect(throws: CeremonyError.identityTombstoned(retired)) {
+            _ = try CeremonyEngine.sign(
+                request: request(
+                    existing: [existing("dev-t", "d")], id: "revival",
+                    installedEpoch: 6),
+                signer: SoftwareSigner(), store: store)
         }
+
+        // Replay protection survived too, under the sentinel epoch 0 (the
+        // anchor holds ledger KEYS only), and the sentinel renders as a
+        // designed message, not a bogus "epoch 0".
+        #expect(throws: CeremonyError.alreadySigned(epoch: 0)) {
+            _ = try CeremonyEngine.sign(
+                request: replayed, signer: SoftwareSigner(), store: store)
+        }
+        let text = presentableDescription(CeremonyError.alreadySigned(epoch: 0))
+        #expect(text.contains("lost") && !text.contains("epoch 0"))
     }
 
+    /// The manual confirmation is honored only UPWARD from the anchor: an
+    /// understated confirmation cannot roll the recovered epoch back (the
+    /// anchor advanced on every save — nothing below it was ever unsigned).
+    @Test func recoveryFloorsTheConfirmationAtTheAnchor() throws {
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 5))
+        store.corruptBaselineBlob()
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "understated", installedEpoch: 5),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 2)
+        #expect(artifacts.epoch == 6, "the anchor floors an understated confirmation")
+    }
+
+    /// The same brick existed one door over: an ABSENT blob beside a
+    /// surviving anchor (a selective deletion). The seed covers it — and
+    /// needs no manual confirmation at all, because the anchor is the
+    /// better record.
+    @Test func absentBlobBesideTheAnchorRecoversWithoutConfirmation() throws {
+        let retired = fixtureUUID("dev-t")
+        let store = AnchorBackedBaselineStore.healthy(
+            baseline(
+                epoch: 5,
+                tombstones: [.init(uuid: retired, lastPetname: "retired-seat")]))
+        store.baselineData = nil
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "absent-blob", installedEpoch: 5),
+            signer: SoftwareSigner(), store: store)
+        #expect(artifacts.epoch == 6)
+        let rebuilt = try #require(try store.load())
+        #expect(rebuilt.tombstones?.map(\.uuid) == [retired])
+    }
+
+    /// With no anchor either, recovery stays exactly the manual loss path:
+    /// a confirmed epoch signs, no confirmation refuses `baselineMissing`.
+    @Test func bareRecoveryWithoutAnchorStaysManual() throws {
+        let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 5))
+        store.corruptBaselineBlob()
+        store.anchorData = nil
+        #expect(throws: CeremonyError.baselineMissing) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
+                signer: SoftwareSigner(), store: store)
+        }
+        let artifacts = try CeremonyEngine.sign(
+            request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 5)
+        #expect(artifacts.epoch == 6)
+    }
+
+    /// The import surface mirrors sign: over the recovery seed, `existing`
+    /// members refuse with the loss-path message (never per-member noise),
+    /// and the floor reads the seeded epoch.
+    @Test func preflightMirrorsTheRecoverySemantics() throws {
+        let seed = try #require(
+            CeremonyEngine.recoveryBaseline(
+                anchor: BaselineAnchor(
+                    lastSignedEpoch: 5, signedRequestDigestKeys: [],
+                    tombstoneUUIDs: [fixtureUUID("dev-t")]),
+                confirmedLastSignedEpoch: nil))
+        let blanket = CeremonyEngine.preflight(
+            request: request(
+                existing: [existing("dev-a", "a")], id: "x", installedEpoch: 5),
+            baseline: seed, recovering: true)
+        try #require(blanket.count == 1)
+        #expect(blanket[0].contains("no baseline"))
+        let floor = CeremonyEngine.preflight(
+            request: request(new: [newMember("11")], id: "y", installedEpoch: 6),
+            baseline: seed, recovering: true)
+        try #require(floor.count == 1)
+        #expect(floor[0].contains("BEHIND"))
+    }
+}
+
+/// One defect found in review (2026-08-10), recorded here as EXECUTABLE
+/// evidence rather than prose, wrapped in `withKnownIssue` so the suite
+/// stays green while the defect stands — which is what makes this test, and
+/// not a comment, the record. It needs `AnchorBackedBaselineStore`: the
+/// defect arises from the INTERACTION of the baseline blob and the
+/// decision-16 anchor across a save/reload cycle, which
+/// `InMemoryBaselineStore` cannot see.
+struct RecoveryAndFloorDefects {
     /// **High — a downward `installed_epoch` defeats the only restore
     /// detector.** The decision-16 anchor deliberately does NOT cover a full
     /// same-device restore: both keychain items move together, so the guard

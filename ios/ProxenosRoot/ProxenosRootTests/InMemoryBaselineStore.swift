@@ -18,10 +18,17 @@ final class InMemoryBaselineStore: BaselineStore {
     /// Simulates the decision-16 anchor guard firing (a regressed blob) —
     /// the engine must PROPAGATE this, never map it to the loss path.
     var regressedReason: String?
+    /// The anchor exposed to recovery seeding. Defaults to absent, which
+    /// preserves the pre-anchor loss-path semantics every engine-routing
+    /// test in this file asserts; two-item interaction lives in
+    /// `AnchorBackedBaselineStore`.
+    var storedAnchor: BaselineAnchor?
 
     init(baseline: Baseline? = nil) {
         self.baseline = baseline
     }
+
+    func recoveryAnchor() -> BaselineAnchor? { storedAnchor }
 
     func load() throws -> Baseline? {
         if corrupt { throw BaselineStoreError.corrupt }

@@ -155,7 +155,10 @@ struct ContentView: View {
 
     /// The baseline the diff was computed against — or the LOUD loss path:
     /// warning, manual last-signed entry, explicit confirmation. The app
-    /// never guesses an epoch.
+    /// never guesses an epoch. Between the two sits recovery: the blob is
+    /// lost but the tamper-guard anchor survived, so the records were
+    /// rebuilt from it — the epoch needs no manual entry (the anchor is
+    /// authoritative from below), only an explicit acknowledgment.
     @ViewBuilder
     private var baselineStatus: some View {
         if let baseline = model.baseline {
@@ -166,6 +169,36 @@ struct ContentView: View {
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
+        } else if let recovered = model.recoveredBaseline {
+            Label {
+                Text(
+                    (model.baselineCorrupt
+                        ? "The stored baseline exists but cannot be read. "
+                        : "The stored baseline is missing. ")
+                        + "Its tamper-guard anchor survived, and this phone's "
+                        + "records were recovered from it: last signed epoch "
+                        + "\(recovered.lastSignedEpoch), "
+                        + "\((recovered.tombstones ?? []).count) retired "
+                        + "identities remembered, "
+                        + "\(recovered.signedRequestDigests.count) prior requests "
+                        + "still replay-refused. Membership is NOT recoverable — "
+                        + "the diff below cannot show removals or changes, and "
+                        + "only an all-new request (an identity reset) can sign "
+                        + "on this path."
+                )
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+            .font(.callout.bold())
+
+            Toggle(isOn: $model.lossConfirmed) {
+                Text(
+                    "I understand this ceremony signs epoch "
+                        + "\(recovered.lastSignedEpoch + 1) from the recovered records"
+                )
+                .font(.footnote)
+            }
         } else {
             Label {
                 Text(
@@ -495,6 +528,10 @@ final class CeremonyModel {
     var request: CeremonyRequest?
     var baseline: Baseline?
     var baselineCorrupt = false
+    /// The anchor-seeded rebuild standing in when the baseline blob is
+    /// corrupt or missing — DISPLAY-ONLY: sign re-derives the same seed
+    /// from the store itself, so no UI state reaches the engine.
+    var recoveredBaseline: Baseline?
     var diff: MembershipDiff?
     /// The identities allocated at IMPORT (aligned with `request.new`) so
     /// the approver SEES what they approve; sign binds exactly these.
@@ -516,11 +553,13 @@ final class CeremonyModel {
 
     private let store: BaselineStore = KeychainBaselineStore()
 
-    /// The epoch the sign button will produce: stored baseline + 1, or the
-    /// manually confirmed last-signed + 1 on the loss path. Nil until the
-    /// loss path has a parseable epoch.
+    /// The epoch the sign button will produce: stored baseline + 1, the
+    /// anchor-recovered last-signed + 1, or the manually confirmed
+    /// last-signed + 1 on the bare loss path. Nil until the loss path has
+    /// a parseable epoch.
     var pendingEpoch: UInt64? {
         if let baseline { return baseline.lastSignedEpoch + 1 }
+        if let recoveredBaseline { return recoveredBaseline.lastSignedEpoch + 1 }
         guard let confirmed = UInt64(confirmedEpochText) else { return nil }
         return confirmed + 1
     }
@@ -573,12 +612,22 @@ final class CeremonyModel {
             // A REGRESSED baseline propagates out of the do/catch below —
             // it is present-but-backwards, an identity event that blocks
             // the import entirely, never a loss path.
+            // With the blob lost but the anchor surviving, the same seed
+            // sign will use drives the diff and the preflight — the
+            // recovered tombstones and replay ledger stay visible at
+            // import instead of going dark with the blob.
+            recoveredBaseline =
+                baseline == nil
+                ? CeremonyEngine.recoveryBaseline(
+                    anchor: store.recoveryAnchor(), confirmedLastSignedEpoch: nil)
+                : nil
+            let effective = baseline ?? recoveredBaseline
             request = loaded
             diff = MembershipDiff.compute(
-                baseline: baseline?.members ?? [],
-                baselinePetnames: baseline?.petnames,
-                baselineTombstones: baseline?.tombstones,
-                baselineRelays: baseline?.relays,
+                baseline: effective?.members ?? [],
+                baselinePetnames: effective?.petnames,
+                baselineTombstones: effective?.tombstones,
+                baselineRelays: effective?.relays,
                 existing: loaded.existing,
                 new: loaded.new,
                 requestedRelays: loaded.relays)
@@ -586,8 +635,8 @@ final class CeremonyModel {
             // the exact uuids approval will bind (ADR 0030: the phone
             // allocates; a re-import re-allocates — nothing persists
             // until sign).
-            let taken = Set((baseline?.members ?? []).map(\.name))
-                .union((baseline?.tombstones ?? []).map(\.uuid))
+            let taken = Set((effective?.members ?? []).map(\.name))
+                .union((effective?.tombstones ?? []).map(\.uuid))
                 .union(loaded.existing.map(\.uuid))
             var allocated: [String] = []
             for _ in loaded.new {
@@ -598,7 +647,8 @@ final class CeremonyModel {
             allocatedNewUUIDs = allocated
             editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
             preflightRefusals = CeremonyEngine.preflight(
-                request: loaded, baseline: baseline)
+                request: loaded, baseline: effective,
+                recovering: baseline == nil && recoveredBaseline != nil)
             confirmedEpochText = ""
             lossConfirmed = false
             // Deliberately NOT touching signedExports (future/0044): an
@@ -608,6 +658,7 @@ final class CeremonyModel {
         } catch {
             request = nil
             diff = nil
+            recoveredBaseline = nil
             preflightRefusals = []
             lastError = presentableDescription(error)
         }
@@ -657,6 +708,7 @@ final class CeremonyModel {
             rootExists = true
             baseline = try? store.load()
             baselineCorrupt = false
+            recoveredBaseline = nil
             // The ceremony is COMPLETE: retire the approval surface with
             // the act it authorized. Left in place, the import-time diff
             // re-renders against the RELOADED baseline as a phantom

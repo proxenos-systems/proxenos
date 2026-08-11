@@ -31,7 +31,13 @@ enum CeremonyEngine {
     /// The refusals a baseline-bearing import can already see, computed
     /// pure so the UI surfaces them at IMPORT time — sign re-enforces
     /// every one authoritatively (the same rules, same order).
-    static func preflight(request: CeremonyRequest, baseline: Baseline?) -> [String] {
+    /// `recovering` marks an anchor-seeded rebuild standing in for a lost
+    /// blob: `existing` members then refuse with the loss-path message (a
+    /// rebuild has no membership to validate against, exactly like sign),
+    /// and the per-member checks are skipped as subsumed.
+    static func preflight(
+        request: CeremonyRequest, baseline: Baseline?, recovering: Bool = false
+    ) -> [String] {
         var refusals: [String] = []
         guard let baseline else {
             if !request.existing.isEmpty {
@@ -39,6 +45,10 @@ enum CeremonyEngine {
                     CeremonyError.existingMembersWithoutBaseline.errorDescription ?? "")
             }
             return refusals
+        }
+        if recovering && !request.existing.isEmpty {
+            refusals.append(
+                CeremonyError.existingMembersWithoutBaseline.errorDescription ?? "")
         }
         if let signedAs = baseline.signedRequestDigests[request.canonicalDigest] {
             refusals.append(
@@ -51,28 +61,68 @@ enum CeremonyEngine {
                     signing: signing, installed: request.installedEpoch
                 ).errorDescription ?? "")
         }
-        let memberUUIDs = Set(baseline.members.map(\.name))
-        let tombstoned = Set((baseline.tombstones ?? []).map(\.uuid))
-        for member in request.existing {
-            if tombstoned.contains(member.uuid) {
-                refusals.append(
-                    CeremonyError.identityTombstoned(member.uuid).errorDescription ?? "")
-            } else if !memberUUIDs.contains(member.uuid) {
-                refusals.append(
-                    CeremonyError.existingNotInBaseline(member.uuid).errorDescription ?? "")
+        if !recovering {
+            let memberUUIDs = Set(baseline.members.map(\.name))
+            let tombstoned = Set((baseline.tombstones ?? []).map(\.uuid))
+            for member in request.existing {
+                if tombstoned.contains(member.uuid) {
+                    refusals.append(
+                        CeremonyError.identityTombstoned(member.uuid).errorDescription ?? "")
+                } else if !memberUUIDs.contains(member.uuid) {
+                    refusals.append(
+                        CeremonyError.existingNotInBaseline(member.uuid).errorDescription
+                            ?? "")
+                }
             }
         }
         return refusals
     }
 
+    /// The recovery rebuild for an unusable (corrupt or absent) baseline
+    /// blob beside a surviving decision-16 anchor: seeded from the
+    /// anchor's monotonic quantities, so the rebuilt record can never
+    /// regress against the anchor that `save()` will advance by union — a
+    /// bare rebuild that dropped tombstones or ledger keys the anchor
+    /// remembers would throw `.regressed` on every later load,
+    /// permanently. The epoch floors at the anchor's high-water (the
+    /// manual confirmation is honored only UPWARD — the anchor advanced
+    /// on every save, so nothing below it was ever unsigned); ledger keys
+    /// re-arm replay refusal under the sentinel epoch 0 (the anchor holds
+    /// keys only; `alreadySigned` renders 0 as an epoch lost in
+    /// recovery); tombstone uuids keep retirement detectable, their
+    /// petnames display-only and gone. Membership is NOT recoverable (the
+    /// anchor deliberately holds none), so recovery ceremonies remain the
+    /// all-`new` identity-reset shape. `nil` when there is no anchor and
+    /// no confirmation either.
+    static func recoveryBaseline(
+        anchor: BaselineAnchor?, confirmedLastSignedEpoch: UInt64?
+    ) -> Baseline? {
+        guard anchor != nil || confirmedLastSignedEpoch != nil else { return nil }
+        let seed = anchor ?? .empty
+        var rebuilt = Baseline(
+            lastSignedEpoch: max(seed.lastSignedEpoch, confirmedLastSignedEpoch ?? 0),
+            members: [],
+            signedRequestDigests: Dictionary(
+                uniqueKeysWithValues: seed.signedRequestDigestKeys.map { ($0, 0) }))
+        if !seed.tombstoneUUIDs.isEmpty {
+            rebuilt.tombstones = seed.tombstoneUUIDs.sorted().map {
+                Baseline.Tombstone(uuid: $0, lastPetname: nil)
+            }
+        }
+        return rebuilt
+    }
+
     /// Sign one ceremony. The stored baseline ALWAYS wins:
     /// `confirmedLastSignedEpoch` (the loss path's manual confirmation) is
-    /// honored only when the phone has no baseline at all — it can never
-    /// override or roll back live records. On the loss path a request
-    /// carrying `existing` members REFUSES: with no baseline there is
-    /// nothing to validate membership against, and there is no
-    /// trust-the-composer recovery (ADR 0030 decision 9) — only the
-    /// all-`new` identity-reset shape signs from a confirmed epoch.
+    /// honored only when the phone has no decodable baseline — and even
+    /// then only UPWARD from the surviving anchor's high-water (the
+    /// recovery rebuild is seeded from the anchor, so a confirmation can
+    /// never override or roll back what the anchor remembers). On the
+    /// loss path a request carrying `existing` members REFUSES: with no
+    /// baseline there is nothing to validate membership against, and
+    /// there is no trust-the-composer recovery (ADR 0030 decision 9) —
+    /// only the all-`new` identity-reset shape signs from a confirmed
+    /// (or anchor-recovered) epoch.
     ///
     /// The guard order is load-bearing: replay ledger → the epoch floor
     /// (refuse when `lastSignedEpoch + 1 <= installed_epoch` — a restored
@@ -101,12 +151,15 @@ enum CeremonyEngine {
         validitySeconds: UInt64 = defaultValiditySeconds
     ) throws -> Artifacts {
         // A corrupt baseline IS baseline loss (the UI has already warned with
-        // the corruption named): mapping it to absent here lets the
-        // confirmed-epoch fallback engage, and the post-sign save overwrites
-        // the undecodable blob — otherwise the advertised recovery path
-        // dead-ends on this re-load. A REGRESSED baseline is NOT loss — it is
-        // present-but-backwards, an identity event that propagates and
-        // refuses; keychain hard errors still throw too.
+        // the corruption named): mapping it to absent here lets the recovery
+        // rebuild engage, and the post-sign save overwrites the undecodable
+        // blob — otherwise the advertised recovery path dead-ends on this
+        // re-load. The rebuild is SEEDED from the surviving anchor
+        // (`recoveryBaseline`): `save()` advances the anchor by union, so a
+        // bare rebuild would regress against it forever after. A REGRESSED
+        // baseline is NOT loss — it is present-but-backwards, an identity
+        // event that propagates and refuses; keychain hard errors still
+        // throw too.
         let stored: Baseline?
         do {
             stored = try store.load()
@@ -118,9 +171,9 @@ enum CeremonyEngine {
         }
         guard
             let baseline = stored
-                ?? confirmedLastSignedEpoch.map({
-                    Baseline(lastSignedEpoch: $0, members: [], signedRequestDigests: [:])
-                })
+                ?? Self.recoveryBaseline(
+                    anchor: store.recoveryAnchor(),
+                    confirmedLastSignedEpoch: confirmedLastSignedEpoch)
         else {
             throw CeremonyError.baselineMissing
         }
@@ -312,6 +365,15 @@ enum CeremonyError: Error, LocalizedError, Equatable {
             return "This phone has no record of what it last signed. Confirm the "
                 + "last-signed epoch manually — the app never guesses."
         case .alreadySigned(let epoch):
+            // Epoch 0 is unreachable by a real ceremony (signing starts at
+            // 1): it is the recovery rebuild's sentinel for a ledger entry
+            // whose epoch the anchor does not record.
+            if epoch == 0 {
+                return "This exact request was already signed in a prior ceremony — "
+                    + "the exact epoch was lost when this phone's records were "
+                    + "rebuilt in recovery — and replaying it is refused. Compose a "
+                    + "fresh request for a new ceremony."
+            }
             return "This exact request was already signed as epoch \(epoch) — replaying "
                 + "it is refused. Compose a fresh request for a new ceremony."
         case .existingMembersWithoutBaseline:

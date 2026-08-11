@@ -53,6 +53,8 @@ final class AnchorBackedBaselineStore: BaselineStore {
         anchorData.flatMap { try? JSONDecoder().decode(BaselineAnchor.self, from: $0) }
     }
 
+    func recoveryAnchor() -> BaselineAnchor? { anchor }
+
     func load() throws -> Baseline? {
         guard let baselineData else { return nil }
         return try KeychainBaselineStore.decodeGuarded(

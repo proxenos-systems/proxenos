@@ -110,6 +110,15 @@ struct BaselineAnchor: Codable, Equatable {
 protocol BaselineStore {
     func load() throws -> Baseline?
     func save(_ baseline: Baseline) throws
+    /// The decision-16 anchor's monotonic quantities, for seeding a
+    /// recovery rebuild when the baseline blob is corrupt or absent —
+    /// `nil` when the anchor is absent or undecodable (the guard's
+    /// memory, not the record; its loss weakens the guard, never blocks).
+    /// Recovery MUST seed from this rather than rebuild bare: `save()`
+    /// advances the anchor by union, so a bare rebuild that drops
+    /// tombstones or ledger keys the anchor remembers would regress on
+    /// every later load, permanently.
+    func recoveryAnchor() -> BaselineAnchor?
 }
 
 /// Keychain-backed baseline — deliberately the same service and
@@ -169,14 +178,16 @@ final class KeychainBaselineStore: BaselineStore {
     func save(_ baseline: Baseline) throws {
         try Self.saveItem(
             account: Self.account, data: try JSONEncoder().encode(baseline))
-        let anchor: BaselineAnchor =
-            (try? Self.loadItem(account: Self.anchorAccount))
-            .flatMap { $0 }
-            .flatMap { try? JSONDecoder().decode(BaselineAnchor.self, from: $0) }
-            ?? .empty
+        let anchor = recoveryAnchor() ?? .empty
         try Self.saveItem(
             account: Self.anchorAccount,
             data: try JSONEncoder().encode(anchor.advanced(by: baseline)))
+    }
+
+    func recoveryAnchor() -> BaselineAnchor? {
+        (try? Self.loadItem(account: Self.anchorAccount))
+            .flatMap { $0 }
+            .flatMap { try? JSONDecoder().decode(BaselineAnchor.self, from: $0) }
     }
 
     private static func loadItem(account: String) throws -> Data? {
