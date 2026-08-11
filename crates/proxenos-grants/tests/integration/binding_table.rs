@@ -41,8 +41,11 @@ fn an_appended_unknown_tag_is_refused() {
     // signature, inert today and live the moment any appended-tag evolution
     // ships.
     let mut bytes = encode_binding(&admission_binding(&[PEER])).expect("legal");
-    // Field 99, wire type 2 (length-delimited), 3 bytes of payload.
-    bytes.extend_from_slice(&[(99 << 3) | 2, 3, b'x', b'y', b'z']);
+    // Field 1000, wire type 2 (length-delimited): key = (1000 << 3) | 2 = 8002
+    // = varint [0xC2, 0x3E], then 3 bytes of payload — far above any tag this
+    // message will ever define, and the same tag the record-plane ACCEPTANCE
+    // pin appends (`proxenos-mesh-cert`), so the two regimes' tests mirror.
+    bytes.extend_from_slice(&[0xC2, 0x3E, 3, b'x', b'y', b'z']);
 
     // prost itself accepts it — which is exactly the hazard.
     let permissive = SshAdmissionBinding::decode(bytes.as_slice()).expect("prost accepts");

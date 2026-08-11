@@ -1038,6 +1038,12 @@ impl VerifiedGrantSet {
 ///    `class_label || payload`;
 /// 4. the shape guards pass on the now-authenticated payload.
 ///
+/// The signature is checked over the RECEIVED payload bytes exactly as carried
+/// — never over a re-encoding of the decode — so an unknown payload field a
+/// future signer signed verifies here and is semantically inert (see
+/// [`GrantRecordPayload`]'s append-only rules; the binding plane's stricter
+/// canonical-decode regime deliberately does NOT extend to this layer).
+///
 /// The time window is deliberately NOT checked here — see the module docs.
 pub fn verify_grant_record(
     record: &GrantRecord,
@@ -1066,7 +1072,9 @@ pub fn verify_grant_record(
 }
 
 /// Verify a grant set against the pinned `root_pub_sec1`, offline and
-/// clock-free.
+/// clock-free. The signature is checked over the RECEIVED `set.payload` bytes
+/// exactly as carried, never a re-encoding — the [`verify_grant_record`] rule,
+/// at the container.
 ///
 /// `seat_device_uuid` is the LOCAL seat's identity, checked against the set's
 /// [`GrantSetPayload::scope_device_uuid`]. A fleet-wide set (no scope) is
@@ -1974,6 +1982,82 @@ mod tests {
         assert_eq!(
             verify_grant_set(&tampered, &pk, SEAT_A).unwrap_err(),
             GrantError::BadSignature
+        );
+    }
+
+    #[test]
+    fn a_resigned_unknown_payload_field_verifies_with_known_field_semantics() {
+        // The POSITIVE half of the payload compatibility rule, and the pin
+        // that keeps the verifiers verifying the RECEIVED payload bytes. A
+        // future signer appends a field this verifier does not know and signs
+        // the NEW bytes; verification must accept, with semantics equal to the
+        // known-field decode — the signature covers exactly what was signed,
+        // and prost's permissive decode makes the addition inert — or the
+        // append-only evolution the payload docs promise does not exist.
+        //
+        // Two canonicalizing refactors would kill it while every round-trip
+        // test stays green: a verifier that re-encodes the decoded payload and
+        // checks the signature over its own canonicalization (which also
+        // silently ACCEPTS the unsigned in-payload append the contrast arm
+        // above refuses), and a verifier that refuses non-canonical received
+        // bytes (the binding plane's deliberate rule, which must NOT extend
+        // out here).
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        // Field 1000, wire type 2: key = (1000 << 3) | 2 = 8002 = varint
+        // [0xC2, 0x3E], then a 3-byte body. Deliberately far above the real
+        // payload tags (record ends at 10, set at 7) so legitimate format
+        // growth never collides with what this test appends.
+        const UNKNOWN_PAYLOAD_FIELD: [u8; 6] = [0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC];
+
+        let original = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut appended = original.payload.clone();
+        appended.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &appended),
+            payload: appended,
+        };
+
+        let verified = verify_grant_record(&record, &pk)
+            .expect("a signature-covered unknown payload field must verify");
+        assert_eq!(verified.grant_id(), "grant-0001");
+        // "Semantically inert" made exact: the decode EQUALS the known-field
+        // decode, field for field.
+        assert_eq!(
+            GrantRecordPayload::decode(record.payload.as_slice()).expect("decode"),
+            GrantRecordPayload::decode(original.payload.as_slice()).expect("decode"),
+        );
+
+        // The set twin, with the unknown-field record NESTED inside: a
+        // record-only canonicalizing refactor would drop that record SILENTLY
+        // on the set path (records drop rather than failing the set), which is
+        // why the installs-and-counts assertion lives here beside the loud
+        // record arm above.
+        let set = root
+            .sign_grant_set(1, NOW, None, Some(300), vec![record])
+            .expect("mint");
+        let mut set_appended = set.payload.clone();
+        set_appended.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
+        let resigned = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &set_appended),
+            payload: set_appended,
+        };
+
+        let verified = verify_grant_set(&resigned, &pk, SEAT_A)
+            .expect("a signature-covered unknown set-payload field must verify");
+        assert_eq!(
+            verified.records().len(),
+            1,
+            "the nested unknown-field record must INSTALL, not drop"
+        );
+        assert_eq!(verified.seq(), 1);
+        assert_eq!(verified.refresh_interval_secs(), Some(300));
+        assert_eq!(
+            GrantSetPayload::decode(resigned.payload.as_slice()).expect("decode"),
+            GrantSetPayload::decode(set.payload.as_slice()).expect("decode"),
         );
     }
 

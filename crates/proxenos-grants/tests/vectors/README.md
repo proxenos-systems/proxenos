@@ -46,6 +46,16 @@ gap the in-code tests cannot:
 - **The record vector SHOULD carry `human_in_loop = true`**, for the same
   reason: a false-valued bool is absent on the wire under prost, so a vector
   built from the default pins nothing about tag 10.
+- **The cut MUST carry an unknown-payload-field ACCEPTANCE fixture**: payload
+  bytes bearing a deliberately-high unknown tag (the in-code pin uses field
+  1000, wire-type 2 — high so legitimate format growth never claims it),
+  correctly RE-SIGNED over the new bytes, that every verifier MUST accept
+  with semantics equal to the known-field decode. This is the one rule a
+  round-trip vector cannot pin: a canonicalizing or strict-refusing second
+  implementation passes every mint-produced vector and fails only on bytes
+  its own encoder would not emit. In-code pin:
+  `a_resigned_unknown_payload_field_verifies_with_known_field_semantics`
+  (record and set arms, nested-record drop covered).
 - Cut the set vector at the record ceiling only if it stays reviewable —
   boundary behaviour is already covered in-code by
   `the_set_record_ceiling_holds_at_both_edges_at_mint_and_at_verify`.
