@@ -135,7 +135,7 @@ pub fn signed_set_at(
         .map(|p| root.mint_grant_record(p).expect("mint"))
         .collect();
     let set = root
-        .sign_grant_set(1, issued_at, None, records)
+        .sign_grant_set(1, issued_at, None, None, records)
         .expect("sign set");
     verify_grant_set(&set, &root.root_public_sec1(), SEAT).expect("verify set")
 }

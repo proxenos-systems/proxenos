@@ -387,6 +387,26 @@ phase of its own); any snapshot format change.
   advisory below the threshold, deny-with-ack at it (bounded to one audited
   window), the default tightening when coordinator carriage is enabled; and
   the mesh sweep's `covered()` consults staleness, skipping only the ledger.
+  *Wire half SHIPPED 2026-08-11 (session F): `refresh_interval_secs` is tag 7,
+  `optional uint64`, present ⇒ nonzero (`ZeroRefreshInterval`, the
+  `use_count` reasoning — a zero cadence is born stale) — enforced in
+  `check_set_shape` and mirrored at `verify_grant_set` via the shared
+  `is_valid_refresh_interval` helper (the `is_valid_scope` pattern), with a
+  `VerifiedGrantSet::refresh_interval_secs` accessor for the enforcement
+  increment to read. Pinned by
+  `a_declared_refresh_interval_survives_the_round_trip` (both mint seams,
+  byte-identical), `an_undeclared_refresh_interval_is_absent_not_zero`, and
+  the three single-purpose refusal tests
+  `a_zero_refresh_interval_is_refused_at_{mint,the_external_seam,verify}`;
+  splice-proved (S1: helper call removed from `check_set_shape` → the mint
+  AND external-seam tests both fail while verify's passes; S2: the mirror
+  arm removed from `verify_grant_set` → the verify test fails while the mint
+  tests pass). The rendering duty — the phone showing "this set declares a
+  refresh cadence of N" — rides the grant-block increment with the
+  dynamic-pointer row duty above. NOT shipped: the seat-side
+  `min(signer_declared, locally_configured)` enforcement — no install/sweep
+  wiring exists yet; it gates the enforcement increment together with the
+  posture halves.*
 - ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
   (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
   UUID at cert/snapshot v3, dissolving the grammar question into the identity

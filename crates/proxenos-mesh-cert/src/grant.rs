@@ -337,6 +337,25 @@ pub struct GrantSetPayload {
     /// clock-free and only carries the field.
     #[prost(uint64, tag = "6")]
     pub issued_at_unix: u64,
+    /// The signer-declared refresh cadence (seconds): how often the authority
+    /// intends to re-issue this set. **Absent = no declaration** — staleness
+    /// policy is then wholly the seat's local configuration. Present ⇒ nonzero
+    /// (a zero cadence declares every set stale at birth; refused at mint and
+    /// re-enforced at verify, the `use_count` discipline). The enforcement
+    /// layer takes `min(signer_declared, locally_configured)` — narrow-only: a
+    /// signer can tighten a seat's staleness posture, never loosen it. Like
+    /// `issued_at_unix`, this module stays clock-free and only carries the
+    /// field; a duration is not a timestamp, so the golden vectors stay
+    /// byte-stable.
+    ///
+    /// Appended (tag 7) BEFORE the set vectors freeze at A3, deliberately: a
+    /// verifier must not ignore a declared cadence, so appending it after the
+    /// freeze would fail open — pre-field verifiers would drop the unknown tag
+    /// and fall back to local config alone, which is the widening direction
+    /// (the `human_in_loop` reasoning; PRD gortyn/phase-1 §Open decisions,
+    /// ratified 2026-08-10).
+    #[prost(uint64, optional, tag = "7")]
+    pub refresh_interval_secs: Option<u64>,
 }
 
 /// A grant set = canonical [`GrantSetPayload`] bytes + the P-256 root signature
@@ -424,6 +443,12 @@ pub enum GrantError {
     /// stateful `last_signed_seq + 1` rule.
     #[error("grant set seq exceeds the maximum")]
     SeqExceedsMax,
+    /// [`GrantSetPayload::refresh_interval_secs`] is present and zero. A zero
+    /// refresh cadence declares every set stale at birth; refused at the
+    /// source rather than shipped as a puzzle (the [`Self::ZeroUseCount`]
+    /// reasoning, applied to the set's one declared-cadence field).
+    #[error("grant set refresh_interval_secs is zero")]
+    ZeroRefreshInterval,
 }
 
 impl GrantError {
@@ -445,6 +470,7 @@ impl GrantError {
             Self::DuplicateGrantId => "duplicate_grant_id",
             Self::SigningBytesLabelMismatch => "signing_bytes_label_mismatch",
             Self::SeqExceedsMax => "seq_exceeds_max",
+            Self::ZeroRefreshInterval => "zero_refresh_interval",
         }
     }
 }
@@ -605,6 +631,9 @@ impl MeshRoot {
     ///
     /// `scope` is [`GrantSetPayload::scope_device_uuid`]: `None` for a
     /// fleet-wide set, `Some(device_uuid)` for a set complete for one seat only.
+    /// `refresh_interval_secs` is the declared re-issue cadence, or `None` to
+    /// leave staleness policy wholly local — see
+    /// [`GrantSetPayload::refresh_interval_secs`].
     ///
     /// Records are carried as given: each already bears its own root signature,
     /// and this signature binds *which* records are current at this `seq`.
@@ -613,6 +642,7 @@ impl MeshRoot {
         seq: u64,
         issued_at_unix: u64,
         scope: Option<&str>,
+        refresh_interval_secs: Option<u64>,
         records: Vec<GrantRecord>,
     ) -> Result<GrantSet, GrantError> {
         let payload = GrantSetPayload {
@@ -622,6 +652,7 @@ impl MeshRoot {
             records,
             scope_device_uuid: scope.map(str::to_owned),
             issued_at_unix,
+            refresh_interval_secs,
         };
         check_set_shape(&payload)?;
         let bytes = payload.encode_to_vec();
@@ -646,8 +677,19 @@ fn is_valid_scope(scope: &str) -> bool {
     crate::is_canonical_device_uuid(scope)
 }
 
+/// Present ⇒ nonzero: a zero refresh cadence declares every set stale at birth
+/// — refused at the source rather than shipped as a puzzle (the `use_count`
+/// precedent). Shared by mint and verify for the same reason [`is_valid_scope`]
+/// is: [`verify_grant_set`] does NOT call [`check_set_shape`], so a rule that
+/// lives in one helper is a rule the hand-written mirror cannot restate
+/// differently.
+fn is_valid_refresh_interval(value: Option<u64>) -> bool {
+    value != Some(0)
+}
+
 /// Shape-check a set payload **at mint**: the nonzero sequence range, the
-/// record ceiling, the scope string, and grant-id uniqueness.
+/// record ceiling, the scope string, the refresh cadence, and grant-id
+/// uniqueness.
 ///
 /// The uniqueness rule is deliberately asymmetric with verify. A duplicate id
 /// can only come from a signer bug — the set is root-signed, so nobody else can
@@ -670,6 +712,9 @@ fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
         && !is_valid_scope(scope)
     {
         return Err(GrantError::Malformed);
+    }
+    if !is_valid_refresh_interval(payload.refresh_interval_secs) {
+        return Err(GrantError::ZeroRefreshInterval);
     }
     if !duplicated_ids(&payload.records).is_empty() {
         return Err(GrantError::DuplicateGrantId);
@@ -734,6 +779,7 @@ pub fn grant_set_signing_bytes(
     seq: u64,
     issued_at_unix: u64,
     scope: Option<&str>,
+    refresh_interval_secs: Option<u64>,
     records: Vec<GrantRecord>,
     root_pub_sec1: &[u8],
 ) -> Result<Vec<u8>, GrantError> {
@@ -747,6 +793,7 @@ pub fn grant_set_signing_bytes(
         records,
         scope_device_uuid: scope.map(str::to_owned),
         issued_at_unix,
+        refresh_interval_secs,
     };
     check_set_shape(&payload)?;
     Ok(crate::labeled(
@@ -919,6 +966,7 @@ impl CurrentGrantRecord<'_> {
 pub struct VerifiedGrantSet {
     seq: u64,
     issued_at_unix: u64,
+    refresh_interval_secs: Option<u64>,
     scope_device_uuid: Option<String>,
     records: Vec<VerifiedGrantRecord>,
     dropped_unverifiable: usize,
@@ -937,6 +985,14 @@ impl VerifiedGrantSet {
     /// them, and only this can distinguish "newest" from "frozen".
     pub fn issued_at_unix(&self) -> u64 {
         self.issued_at_unix
+    }
+
+    /// The signer-declared refresh cadence (seconds), or `None` if the
+    /// authority declared nothing. Carried for the enforcement layer's
+    /// `min(signer_declared, locally_configured)` — narrow-only; this crate
+    /// only transports it. Nonzero when present: a zero never verifies.
+    pub fn refresh_interval_secs(&self) -> Option<u64> {
+        self.refresh_interval_secs
     }
 
     /// The seat this set is complete for, or `None` for a fleet-wide set.
@@ -1021,7 +1077,8 @@ pub fn verify_grant_record(
 /// authorization-DoS lever — on: an undecodable payload, an unknown
 /// `format_version`, an authority claim that does not match the pinned key
 /// byte-equal, a scope naming another seat, a bad outer signature, a `seq`
-/// outside `1..=`[`GRANT_SET_MAX_SEQ`], or a record count over the ceiling.
+/// outside `1..=`[`GRANT_SET_MAX_SEQ`], a record count over the ceiling, or a
+/// present-and-zero [`GrantSetPayload::refresh_interval_secs`].
 ///
 /// **Records drop rather than failing the set**, in two cases, because a set
 /// that cannot install is a set that cannot deliver revocations:
@@ -1086,6 +1143,9 @@ pub fn verify_grant_set(
     if payload.records.len() > GRANT_SET_MAX_RECORDS {
         return Err(GrantError::TooManyRecords);
     }
+    if !is_valid_refresh_interval(payload.refresh_interval_secs) {
+        return Err(GrantError::ZeroRefreshInterval);
+    }
 
     let duplicated = duplicated_ids(&payload.records);
     let mut dropped_unverifiable = 0usize;
@@ -1101,6 +1161,7 @@ pub fn verify_grant_set(
     Ok(VerifiedGrantSet {
         seq: payload.seq,
         issued_at_unix: payload.issued_at_unix,
+        refresh_interval_secs: payload.refresh_interval_secs,
         scope_device_uuid: payload.scope_device_uuid,
         records,
         dropped_unverifiable,
@@ -1193,6 +1254,7 @@ mod tests {
                 "signing_bytes_label_mismatch",
             ),
             (GrantError::SeqExceedsMax, "seq_exceeds_max"),
+            (GrantError::ZeroRefreshInterval, "zero_refresh_interval"),
         ] {
             assert_eq!(err.reason(), reason);
         }
@@ -1481,7 +1543,7 @@ mod tests {
 
             // (c) the set scope carries the same rule, at mint …
             assert_eq!(
-                root.sign_grant_set(1, NOW, Some(bad), vec![]),
+                root.sign_grant_set(1, NOW, Some(bad), None, vec![]),
                 Err(GrantError::Malformed),
                 "scope {bad:?} must be refused at mint"
             );
@@ -1496,6 +1558,7 @@ mod tests {
                 records: vec![],
                 scope_device_uuid: Some(bad.to_owned()),
                 issued_at_unix: NOW,
+                refresh_interval_secs: None,
             }
             .encode_to_vec();
             let set = GrantSet {
@@ -1543,7 +1606,7 @@ mod tests {
                 "seat {confusable:?} must refuse on shape"
             );
             assert_eq!(
-                root.sign_grant_set(1, NOW, Some(confusable), vec![]),
+                root.sign_grant_set(1, NOW, Some(confusable), None, vec![]),
                 Err(GrantError::Malformed),
                 "scope {confusable:?} must refuse on shape"
             );
@@ -1584,7 +1647,7 @@ mod tests {
 
         // Scope, at mint …
         assert_eq!(
-            root.sign_grant_set(1, NOW, Some(retired), vec![]),
+            root.sign_grant_set(1, NOW, Some(retired), None, vec![]),
             Err(GrantError::Malformed)
         );
 
@@ -1596,6 +1659,7 @@ mod tests {
             records: vec![],
             scope_device_uuid: Some(retired.to_owned()),
             issued_at_unix: NOW,
+            refresh_interval_secs: None,
         }
         .encode_to_vec();
         let set = GrantSet {
@@ -1689,7 +1753,7 @@ mod tests {
         let b = root.mint_grant_record(second).expect("mint");
 
         let set = root
-            .sign_grant_set(7, NOW, None, vec![a, b])
+            .sign_grant_set(7, NOW, None, None, vec![a, b])
             .expect("sign set");
         let verified = verify_grant_set(&set, &pk, SEAT_A).expect("verify set");
         assert_eq!(verified.seq(), 7);
@@ -1701,7 +1765,9 @@ mod tests {
     fn set_refuses_a_foreign_authority_and_a_tampered_signature() {
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
-        let set = root.sign_grant_set(1, NOW, None, vec![]).expect("sign set");
+        let set = root
+            .sign_grant_set(1, NOW, None, None, vec![])
+            .expect("sign set");
         // Signed by `root`, verified against `other`: the authority claim is
         // checked byte-equal first, so this refuses by name rather than as a
         // bad signature.
@@ -1734,7 +1800,7 @@ mod tests {
         let foreign = other.mint_grant_record(foreign_payload).expect("mint");
 
         let set = root
-            .sign_grant_set(1, NOW, None, vec![good, foreign])
+            .sign_grant_set(1, NOW, None, None, vec![good, foreign])
             .expect("sign set");
         let verified =
             verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
@@ -1754,7 +1820,7 @@ mod tests {
             .mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
             .expect("mint");
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, vec![a, b]),
+            root.sign_grant_set(1, NOW, None, None, vec![a, b]),
             Err(GrantError::DuplicateGrantId)
         );
     }
@@ -1770,7 +1836,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, records),
+            root.sign_grant_set(1, NOW, None, None, records),
             Err(GrantError::TooManyRecords)
         );
     }
@@ -1807,10 +1873,10 @@ mod tests {
         let record = root
             .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
             .expect("mint");
-        let signing_bytes = grant_set_signing_bytes(3, NOW, None, vec![record.clone()], &pk)
+        let signing_bytes = grant_set_signing_bytes(3, NOW, None, None, vec![record.clone()], &pk)
             .expect("signing bytes");
         let native = root
-            .sign_grant_set(3, NOW, None, vec![record])
+            .sign_grant_set(3, NOW, None, None, vec![record])
             .expect("sign set");
         assert_eq!(
             signing_bytes,
@@ -1849,7 +1915,8 @@ mod tests {
         );
 
         let set_bytes =
-            grant_set_signing_bytes(1, NOW, None, vec![], &root.root_public_sec1()).expect("bytes");
+            grant_set_signing_bytes(1, NOW, None, None, vec![], &root.root_public_sec1())
+                .expect("bytes");
         assert_eq!(
             assemble_grant_record(GRANT_CLASS_SSH_ADMISSION, set_bytes, vec![0; 64]),
             Err(GrantError::SigningBytesLabelMismatch)
@@ -1859,7 +1926,7 @@ mod tests {
     #[test]
     fn the_external_set_seam_requires_a_full_sec1_authority_key() {
         assert_eq!(
-            grant_set_signing_bytes(1, NOW, None, vec![], b"short"),
+            grant_set_signing_bytes(1, NOW, None, None, vec![], b"short"),
             Err(GrantError::BadAuthorityKey)
         );
     }
@@ -1913,7 +1980,9 @@ mod tests {
     fn a_fleet_wide_set_is_accepted_by_any_seat() {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
-        let set = root.sign_grant_set(1, NOW, None, vec![]).expect("sign set");
+        let set = root
+            .sign_grant_set(1, NOW, None, None, vec![])
+            .expect("sign set");
         for seat in [SEAT_A, SEAT_B, SEAT_Z] {
             let verified = verify_grant_set(&set, &pk, seat).expect("fleet-wide set verifies");
             assert_eq!(verified.scope_device_uuid(), None);
@@ -1932,7 +2001,7 @@ mod tests {
             .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
             .expect("mint");
         let set = root
-            .sign_grant_set(1, NOW, Some(SEAT_A), vec![record])
+            .sign_grant_set(1, NOW, Some(SEAT_A), None, vec![record])
             .expect("sign set");
 
         let mine = verify_grant_set(&set, &pk, SEAT_A).expect("the named seat accepts");
@@ -1964,7 +2033,8 @@ mod tests {
         let unique = root.mint_grant_record(unique_payload).expect("mint");
 
         // Assemble past the mint guard, the way a buggy external signer would.
-        let signing_bytes = grant_set_signing_bytes(9, NOW, None, vec![dup_a, dup_b, unique], &pk);
+        let signing_bytes =
+            grant_set_signing_bytes(9, NOW, None, None, vec![dup_a, dup_b, unique], &pk);
         assert_eq!(
             signing_bytes.as_ref().unwrap_err(),
             &GrantError::DuplicateGrantId,
@@ -1988,6 +2058,7 @@ mod tests {
             ],
             scope_device_uuid: None,
             issued_at_unix: NOW,
+            refresh_interval_secs: None,
         }
         .encode_to_vec();
         let set = GrantSet {
@@ -2014,7 +2085,7 @@ mod tests {
         foreign_payload.grant_id = "grant-foreign".into();
         let foreign = other.mint_grant_record(foreign_payload).expect("mint");
         let set = root
-            .sign_grant_set(1, NOW, None, vec![good, foreign])
+            .sign_grant_set(1, NOW, None, None, vec![good, foreign])
             .expect("sign set");
         let verified =
             verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
@@ -2029,29 +2100,29 @@ mod tests {
         let pk = root.root_public_sec1();
 
         assert_eq!(
-            root.sign_grant_set(0, NOW, None, vec![]),
+            root.sign_grant_set(0, NOW, None, None, vec![]),
             Err(GrantError::Malformed)
         );
         assert_eq!(
-            grant_set_signing_bytes(0, NOW, None, vec![], &pk),
+            grant_set_signing_bytes(0, NOW, None, None, vec![], &pk),
             Err(GrantError::Malformed)
         );
         assert_eq!(
-            root.sign_grant_set(GRANT_SET_MAX_SEQ + 1, NOW, None, vec![]),
+            root.sign_grant_set(GRANT_SET_MAX_SEQ + 1, NOW, None, None, vec![]),
             Err(GrantError::SeqExceedsMax)
         );
         assert_eq!(
-            grant_set_signing_bytes(u64::MAX, NOW, None, vec![], &pk),
+            grant_set_signing_bytes(u64::MAX, NOW, None, None, vec![], &pk),
             Err(GrantError::SeqExceedsMax)
         );
-        root.sign_grant_set(1, NOW, None, vec![])
+        root.sign_grant_set(1, NOW, None, None, vec![])
             .expect("the initial sequence is legal");
 
         // The ceiling itself is admissible, and therefore terminal under
         // install-iff-greater. This boundary test is deliberately honest about
         // the finite range: signer-owned +1 sequencing, not the ceiling, makes
         // the value unreachable over the product's lifetime.
-        root.sign_grant_set(GRANT_SET_MAX_SEQ, NOW, None, vec![])
+        root.sign_grant_set(GRANT_SET_MAX_SEQ, NOW, None, None, vec![])
             .expect("the ceiling value is legal");
 
         // Assemble past the mint guard, the way an external signer that
@@ -2067,6 +2138,7 @@ mod tests {
                 records: vec![],
                 scope_device_uuid: None,
                 issued_at_unix: NOW,
+                refresh_interval_secs: None,
             }
             .encode_to_vec();
             let poisoned = GrantSet {
@@ -2078,6 +2150,96 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_declared_refresh_interval_survives_the_round_trip() {
+        // Carried, not enforced: this crate transports the signer's declared
+        // cadence; min(signer_declared, locally_configured) is the enforcement
+        // layer's question, asked through the accessor this pins.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let set = root
+            .sign_grant_set(4, NOW, None, Some(86_400), vec![])
+            .expect("sign set");
+        let verified = verify_grant_set(&set, &pk, SEAT_A).expect("verify");
+        assert_eq!(verified.refresh_interval_secs(), Some(86_400));
+
+        // The external seam carries it byte-identically — the phone's
+        // cross-language contract, field included.
+        let signing_bytes =
+            grant_set_signing_bytes(4, NOW, None, Some(86_400), vec![], &pk).expect("bytes");
+        assert_eq!(
+            signing_bytes,
+            crate::labeled(GRANT_SET_DOMAIN_LABEL, &set.payload)
+        );
+    }
+
+    #[test]
+    fn an_undeclared_refresh_interval_is_absent_not_zero() {
+        // prost `optional`: None emits no tag-7 bytes at all, so absent and
+        // Some(0) are distinguishable on the wire — and only absent is legal.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let set = root
+            .sign_grant_set(5, NOW, None, None, vec![])
+            .expect("sign set");
+        let decoded = GrantSetPayload::decode(set.payload.as_slice()).expect("decode");
+        assert_eq!(decoded.refresh_interval_secs, None);
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A)
+                .expect("verify")
+                .refresh_interval_secs(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_zero_refresh_interval_is_refused_at_mint() {
+        // Present ⇒ nonzero: a zero cadence declares every set stale at birth
+        // (the use_count precedent) — refused at the source rather than
+        // shipped as a puzzle.
+        let root = MeshRoot::generate();
+        assert_eq!(
+            root.sign_grant_set(1, NOW, None, Some(0), vec![]),
+            Err(GrantError::ZeroRefreshInterval)
+        );
+    }
+
+    #[test]
+    fn a_zero_refresh_interval_is_refused_at_the_external_seam() {
+        let root = MeshRoot::generate();
+        assert_eq!(
+            grant_set_signing_bytes(1, NOW, None, Some(0), vec![], &root.root_public_sec1()),
+            Err(GrantError::ZeroRefreshInterval)
+        );
+    }
+
+    #[test]
+    fn a_zero_refresh_interval_is_refused_at_verify() {
+        // Assemble past the mint guard, the way an external signer that
+        // skipped it would — this exercises the inline mirror, not
+        // check_set_shape.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let payload_bytes = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: Some(0),
+        }
+        .encode_to_vec();
+        let poisoned = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            payload: payload_bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&poisoned, &pk, SEAT_A).unwrap_err(),
+            GrantError::ZeroRefreshInterval
+        );
     }
 
     #[test]

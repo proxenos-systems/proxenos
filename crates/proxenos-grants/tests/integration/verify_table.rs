@@ -994,7 +994,7 @@ fn set_scoped_to(root: &MeshRoot, scope: &str) -> proxenos_mesh_cert::VerifiedGr
         .expect("mint"),
     ];
     let set = root
-        .sign_grant_set(1, NOW, Some(scope), minted)
+        .sign_grant_set(1, NOW, Some(scope), None, minted)
         .expect("sign set");
     let verified = proxenos_mesh_cert::verify_grant_set(&set, &root.root_public_sec1(), scope)
         .expect("verifies under the name it was scoped to");
