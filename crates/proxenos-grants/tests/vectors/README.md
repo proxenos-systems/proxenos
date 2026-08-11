@@ -31,6 +31,33 @@ Then confirm no *other* vector moved. Once A3 cuts the grant-record vectors in
 `proxenos-mesh-cert`, those pin these same bytes inside signed records and
 must be re-checked here too.
 
+## Refusal vectors (frozen — never regenerated)
+
+The acceptance vectors above cannot pin the strict decode regime: each is, by
+construction, bytes a permissive second implementation also accepts. An
+implementation that skips the re-encode comparison or the set-order check
+passes every mint-produced artifact and fails only on bytes its own encoder
+would never emit. These files are the committed evidence for the refusals —
+each a one-mutation derivative of `binding-ssh-admission.bin`, checked by
+`binding_refusal_vectors_are_executable`, which re-derives every file from the
+committed acceptance bytes (a deliberate regeneration therefore fails loudly
+there, forcing a conscious re-cut) and asserts the exact refusal.
+`regenerate_binding_vectors` never writes them: `encode_binding` cannot
+produce refusable bytes.
+
+| File | Mutation | Refuses | Rule it pins |
+|---|---|---|---|
+| `binding-ssh-admission-unknown-tag.bin` | + field 1000, wire type 2, 3-byte body — the same tag the record plane's acceptance pin appends | `NonCanonicalBinding` | The re-encode byte-compare. prost drops the unknown tag silently, so the comparison is the only thing refusing |
+| `binding-ssh-admission-unsorted-set.bin` | the two dialer entries swapped (`OTHER` before `PEER` — real canonical UUIDs, so the grammar passes) | `NonCanonicalBinding` | The strictly-increasing set order. These bytes re-encode to themselves, so the byte-compare PASSES — an implementation without the order check fully accepts this file |
+| `binding-ssh-admission-nonminimal-varint.bin` | the `"ssh"` length `0x03` (offset 0x4D, the file's only `0x03`) re-spelled `0x83 0x00` | `NonCanonicalBinding` | Varint minimality. prost decodes the long spelling to the same value; the minimal re-encoding differs and the byte-compare refuses — the first executable evidence for a rule previously claimed only in prose |
+
+These are the binding plane's dual of the record plane's unknown-payload-field
+ACCEPTANCE fixture (required of the A3 cut, below): record payloads tolerate
+unknown fields because verifiers check received bytes; bindings refuse them
+because the signing device renders every field it signs. Committed artifacts
+on both sides make that two-regime asymmetry executable for a second
+implementation, not just for this crate's tests.
+
 ## Required of the A3 cut
 
 Carry these into the grant golden vectors when A3 freezes them; each closes a

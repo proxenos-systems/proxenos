@@ -14,7 +14,9 @@
 //! something the fleet did not enforce — so one side's output is pinned here and
 //! the other is checked against it.
 
-use proxenos_grants::{Binding, GrantClass, decode_binding, encode_binding};
+use prost::Message;
+use proxenos_grants::binding::SshAdmissionBinding;
+use proxenos_grants::{Binding, GrantClass, GrantsError, decode_binding, encode_binding};
 
 use crate::fixtures::*;
 
@@ -84,11 +86,114 @@ fn golden_vectors_pin_the_binding_encoding() {
     }
 }
 
+/// The refusal vectors: hand-frozen mutations of the committed
+/// `binding-ssh-admission.bin`, one per strict-decode rule the crate claims.
+/// The acceptance vectors above cannot pin those rules: every one of them is,
+/// by construction, bytes a permissive second implementation also accepts —
+/// an implementation that skips the re-encode comparison or the set-order
+/// check passes every mint-produced artifact and fails only on bytes its own
+/// encoder would never emit. These files are the committed cross-language
+/// evidence for the refusals. The record plane's dual is the
+/// unknown-payload-field ACCEPTANCE fixture the A3 cut carries
+/// (`proxenos-mesh-cert`); together the two make the two-regime asymmetry —
+/// record payloads tolerate unknown fields, bindings refuse them — executable
+/// from committed artifacts on both sides.
+///
+/// Frozen, never regenerated: `regenerate_binding_vectors` cannot produce
+/// them (`encode_binding` canonicalizes — pinned by
+/// `encode_binding_never_emits_bytes_decode_binding_would_refuse`), so each
+/// arm re-derives its file from the committed acceptance bytes and
+/// byte-compares first. A deliberate encoding change that regenerates the
+/// acceptance vectors therefore fails loudly here, forcing these files to be
+/// re-cut consciously instead of drifting.
+#[test]
+fn binding_refusal_vectors_are_executable() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
+    let read = |name: &str| {
+        std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name} must be committed: {e}"))
+    };
+    let base = read("binding-ssh-admission.bin");
+
+    // 1. Unknown non-default tag: field 1000, wire type 2, 3-byte body — the
+    //    exact bytes of the in-code pin (`an_appended_unknown_tag_is_refused`).
+    //    prost accepts and silently drops the field, so the re-encode
+    //    comparison is the only thing refusing.
+    let unknown = read("binding-ssh-admission-unknown-tag.bin");
+    let mut expected = base.clone();
+    expected.extend_from_slice(&[0xC2, 0x3E, 3, b'x', b'y', b'z']);
+    assert_eq!(
+        unknown, expected,
+        "unknown-tag file must be the acceptance bytes + the field-1000 idiom"
+    );
+    SshAdmissionBinding::decode(unknown.as_slice()).expect("prost accepts — the hazard");
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &unknown).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+
+    // 2. Unsorted set: the two dialer entries swapped (OTHER before PEER) —
+    //    real canonical UUIDs, so the grammar passes and ONLY the order
+    //    refuses. These bytes re-encode to themselves (prost preserves
+    //    repeated-field order), so the byte-compare PASSES; the refusal is
+    //    `check_set`'s strictly-increasing arm. An implementation that skips
+    //    that check would fully ACCEPT this file.
+    let unsorted = read("binding-ssh-admission-unsorted-set.bin");
+    let expected = SshAdmissionBinding {
+        dialer_device_uuids: vec![OTHER.into(), PEER.into()],
+        target_services: vec!["ssh".into()],
+    }
+    .encode_to_vec();
+    assert_eq!(
+        unsorted, expected,
+        "unsorted-set file must be the swapped-order raw encoding"
+    );
+    let permissive = SshAdmissionBinding::decode(unsorted.as_slice()).expect("valid message");
+    assert_eq!(
+        permissive.encode_to_vec(),
+        unsorted,
+        "passes the byte-compare — the refusal is the order check, nothing else"
+    );
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &unsorted).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+
+    // 3. Non-minimal varint: the `"ssh"` length 0x03 (offset 0x4D — the
+    //    file's only 0x03 byte) re-spelled [0x83, 0x00]. prost's varint
+    //    decoder does not enforce minimality, so the bytes decode to the same
+    //    value as the acceptance vector; the minimal re-encoding differs and
+    //    the byte-compare refuses. The crate claims this refusal in prose in
+    //    three places (this directory's README, `GrantsError`,
+    //    `decode_binding`); this file is its first executable evidence.
+    let varint = read("binding-ssh-admission-nonminimal-varint.bin");
+    let mut expected = base[..0x4D].to_vec();
+    expected.extend_from_slice(&[0x83, 0x00]);
+    expected.extend_from_slice(&base[0x4E..]);
+    assert_eq!(
+        varint, expected,
+        "nonminimal-varint file must be the acceptance bytes with the length re-spelled"
+    );
+    let permissive = SshAdmissionBinding::decode(varint.as_slice())
+        .expect("prost accepts non-minimal varints — the hazard");
+    assert_eq!(
+        permissive.encode_to_vec(),
+        base,
+        "decodes to the acceptance value; only the varint spelling differs"
+    );
+    assert_eq!(
+        decode_binding(GrantClass::SshAdmission, &varint).unwrap_err(),
+        GrantsError::NonCanonicalBinding
+    );
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate encoding change"]
 fn regenerate_binding_vectors() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
+    // Writes ONLY the acceptance vectors in `vector_bindings()`. The refusal
+    // files are frozen — `encode_binding` cannot produce them — and are
+    // re-derived executably by `binding_refusal_vectors_are_executable`.
     for (name, _, binding) in vector_bindings() {
         std::fs::write(dir.join(name), encode_binding(&binding).expect("legal")).unwrap();
     }
