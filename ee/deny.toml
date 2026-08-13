@@ -4,7 +4,7 @@
 # crates (LicenseRef-Proxenos-Commercial) over the AGPL path-dep subtree, so
 # both sides of the one-way edge must be allowed.
 #
-# Run:  cargo deny --manifest-path ee/Cargo.toml check licenses
+# Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources
 
 [graph]
 # Same shipped-target scoping as the root file (see the rationale there);
@@ -48,3 +48,10 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+
+[sources]
+# Same posture as the root file: crates.io only, git refused. The AGPL
+# path-dep subtree enters as local path sources, which source checking never
+# flags.
+unknown-registry = "deny"
+unknown-git = "deny"
