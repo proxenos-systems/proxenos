@@ -160,6 +160,15 @@ guards, and a conforming implementation refuses on:
    and may carry any of the four legal wire types);
 8. a truncated or overrun frame, or trailing bytes after the last field.
 
+**Rule 4 is a deliberate dialect, and must be implemented rather than
+inferred.** Protobuf does not require ascending field order, so an
+implementation derived from the protobuf specification alone will accept
+reordered fields and diverge from the fleet on bytes every committed vector
+agrees with. It is required here because a field set then has exactly one legal
+spelling. The choice is recorded in ADR 0029 decision 1's amendment, with its
+reasoning: loosening this later is a single reader-first rollout, while adding
+it later would arrive as a new profile per class.
+
 The scan descends one level from set tag 4 into the `GrantRecord` wrapper, so
 the framing pinned above — payload at tag 1, signature at tag 2, in that order —
 is enforced, not merely documented. It does NOT descend into a record's
@@ -250,6 +259,22 @@ import `prost`, a generated schema, a project message type, or a project codec.
 It may use the existing `p256` dev dependency only to sign/verify bytes already
 derived independently. It also checks that each `*-sig.bin` is exactly the
 signature carried by its full artifact.
+
+**The derivation must also implement §"The canonical wire language" above, not
+only the encoding.** A conforming verifier both decodes and scans, so a
+derivation that reproduces bytes while accepting ambiguous ones validates half
+of what a second implementation has to get right — and the half it skips is the
+half no acceptance vector can catch. Two consequences of the isolation rule
+follow, and they are the reason this is harder than it reads:
+
+- The production scan walks bytes with `prost::encoding`'s `decode_key`,
+  `decode_varint` and `encoded_len_varint`. The reference implementation may not,
+  so it must hand-roll varint **reading** as well as writing. That is the point:
+  a scan borrowing prost's reader cannot catch a bug in prost's reader.
+- Minimality is a property of the *encoding*, not of the decoded value, so a
+  reference reader that decodes a varint without measuring how many bytes it
+  consumed cannot check rule 1 at all. Measure the consumed length and compare
+  it against the minimal length of the value recovered.
 
 At the A3 cut, the default `format_freeze_table` gate separately rebuilds all
 launch-v1 semantic inputs through the production Rust API, reconstructs the

@@ -404,6 +404,21 @@ phase of its own); any snapshot format change.
 
 ## Open decisions (owned)
 
+- **Whether the A3 matrix gains canonical-encoding refusal stems** — owner: the
+  A3-cut session, **before** the cut rather than after, because it changes what
+  the manifest freezes. The 27 committed files are structurally blind to
+  §"The canonical wire language": every one is produced by an already-canonical
+  encoder, so an implementation emitting reordered fields, a duplicated tag, or
+  a non-minimal varint would agree with all of them and still be
+  non-conforming. Closing that means adding at least a non-minimal-varint stem
+  and a duplicated-tag stem to the frozen set. The shape to copy is one crate
+  over — `binding_refusal_vectors_are_executable` in `proxenos-grants`, which
+  asserts prost *accepts* each hostile file (pinning the hazard), then asserts
+  the production path refuses it, and re-derives each file from the committed
+  acceptance bytes with a byte-compare first so a deliberate regeneration fails
+  loudly instead of silently re-cutting a refusal fixture. Deciding not to add
+  them is a legitimate answer; deciding by omission is not, since the gap is
+  invisible in a green gate.
 - Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
   inventory) — owner: the spike/build session, with the consumer PRDs.
 - Final latency/size targets — set after first spike baselines (house rule).
