@@ -433,13 +433,21 @@ phase of its own); any snapshot format change.
   `refresh_interval_secs` — the next appended tag, landed BEFORE A3 cuts the
   set vectors, because appending it after the freeze would fail open (old
   verifiers drop unknown tags and fall back to local config, which is the
-  widening direction). Each seat enforces `min(signer_declared,
+  widening direction). Each seat is to enforce `min(signer_declared,
   locally_configured)` — narrow-only: a signer can tighten a seat, never
   loosen one. The seat-side posture halves stay revisable post-freeze and are
   decided at the enforcement increment, carrying the memo's recommendation:
   advisory below the threshold, deny-with-ack at it (bounded to one audited
   window), the default tightening when coordinator carriage is enabled; and
-  the mesh sweep's `covered()` consults staleness, skipping only the ledger.
+  that the mesh sweep's `covered()` consult staleness, skipping only the ledger.
+  *That last item is a RECOMMENDATION for the enforcement increment, not a
+  description of shipped code, and the code has since chosen otherwise:
+  `covered()` skips staleness deliberately and says so
+  (`proxenos-grants/src/verify.rs`, "Staleness is the other deliberate skip"),
+  reframing the question as an open operator decision — a sweep wanting
+  frozen-courier teardown must compare `set.issued_at_unix()` against its own
+  ceiling BEFORE calling. Reconciled here rather than in the code, since the
+  recommendation is still live and the code's stance is the more recent one.*
   *Wire half SHIPPED 2026-08-11 (session F): `refresh_interval_secs` is tag 7,
   `optional uint64`, present ⇒ nonzero (`ZeroRefreshInterval`, the
   `use_count` reasoning — a zero cadence is born stale) — enforced in

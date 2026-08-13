@@ -134,6 +134,16 @@ pub struct VerifyCtx<'a> {
     /// Install-iff-greater blocks rollback but not *freeze*: a seat holding
     /// seq 7 cannot otherwise distinguish "7 is newest" from "8 revoked me an
     /// hour ago and my courier never delivered it".
+    ///
+    /// **Today this is the whole staleness rule, and that is not the end state.**
+    /// A set may also carry a signer-declared cadence
+    /// (`GrantSetPayload::refresh_interval_secs`), which ADR 0029 decision 4
+    /// specifies the enforcement layer narrows against as
+    /// `min(signer_declared, locally_configured)`. [`verify`] does NOT read it:
+    /// the narrowing belongs to the enforcement layer, which does not exist yet
+    /// (a ratified descope gating the first production consumer). A seat that
+    /// wants the signer's cadence honoured must apply the `min` itself until
+    /// then.
     pub max_set_staleness_secs: u64,
 }
 

@@ -518,8 +518,14 @@ pub struct GrantSetPayload {
     /// policy is then wholly the seat's local configuration. Present ⇒ nonzero
     /// (a zero cadence declares every set stale at birth; refused at mint and
     /// re-enforced at verify, the `use_count` discipline). The enforcement
-    /// layer takes `min(signer_declared, locally_configured)` — narrow-only: a
-    /// signer can tighten a seat's staleness posture, never loosen it. Like
+    /// layer is specified to take `min(signer_declared, locally_configured)` —
+    /// narrow-only: a signer can tighten a seat's staleness posture, never
+    /// loosen it. **Not yet implemented anywhere**: the enforcement layer, not
+    /// `proxenos_grants::verify`, applies this, and that layer does not exist
+    /// yet — `verify` compares only against its locally-configured ceiling. The
+    /// wire half landed pre-A3 deliberately (appending the field after the
+    /// freeze would fail open), while the seat-side narrowing is a ratified
+    /// descope gating the first production consumer. Like
     /// `issued_at_unix`, this module stays clock-free and only carries the
     /// field; a duration is not a timestamp, so the golden vectors stay
     /// byte-stable.

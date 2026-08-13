@@ -184,6 +184,16 @@ these doc comments are the normative prose a second implementation reads:
 *the enforcement layer, not `verify()`, applies this today*. Recorded so
 whoever writes the first enforcement point does not inherit the trap.
 
+*Correction applied 2026-08-13, at all four sites that stated the narrowing in
+the present tense: `GrantSetPayload::refresh_interval_secs`'s field doc, ADR
+0029 decision 4, `VerifyCtx::max_set_staleness_secs` (which had never mentioned
+the signer-declared half at all, so a reader took the local ceiling for the
+whole rule), and the phase-1 PRD's G6 entry. The narrowing itself remains
+UNIMPLEMENTED by ratified descope — only the tense changed. The G6 entry needed
+more than a tense fix: its `covered()`-consults-staleness clause is a
+recommendation for the enforcement increment, and the shipped `covered()` skips
+staleness deliberately, so the two were reconciled explicitly.*
+
 ## The A3 freeze-gate review — same day, different question
 
 Run immediately after the above, on the reasoning that "nothing is exploitable

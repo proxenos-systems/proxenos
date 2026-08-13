@@ -272,9 +272,14 @@ file-based ceremony I/O as a load-bearing isolation property.
      Absent = no declaration, and staleness policy is then wholly the seat's
      local configuration; present ⇒ nonzero, refused at mint and re-enforced
      at verify (the `use_count` discipline), because a zero cadence declares
-     every set stale at birth. The enforcement layer takes
+     every set stale at birth. The enforcement layer is specified to take
      `min(signer_declared, locally_configured)` — **narrow-only**: a signer
-     can tighten a seat's staleness posture, never loosen it. Unlike
+     can tighten a seat's staleness posture, never loosen it. *That narrowing is
+     NOT yet implemented anywhere: it belongs to the enforcement layer, not to
+     `proxenos_grants::verify`, which compares only against its
+     locally-configured ceiling. The wire half shipped pre-A3 because appending
+     the field afterwards would fail open; the seat-side half is a ratified
+     descope gating the first production consumer.* Unlike
      `issued_at_unix`'s policy, the field itself is NOT revisable after the
      freeze, and it is the worked example of decision 1's fail-open rule: a
      verifier must not ignore a declared cadence, so appending the tag after
