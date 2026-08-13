@@ -538,7 +538,9 @@ mod tests {
             .iter()
             .map(|p| root.mint(p.clone()).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, &[]).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, &[])
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     /// Seed a real session row (the register_backend actor FK) — the
@@ -969,7 +971,7 @@ mod tests {
             "messages": [{"role": "user", "content": "hi"}],
         });
         RemoteInferenceRequest {
-            peer_device_uuid: "dev-b".to_string(),
+            peer_device_uuid: "00000000-0000-4000-8000-0000000000db".to_string(),
             grant_payload: grant,
             on_behalf_of: uuid::Uuid::nil().to_string(),
             pool_id: pool_id.to_string(),
@@ -1015,12 +1017,12 @@ mod tests {
         let members = vec![
             member_payload(
                 id_a,
-                "dev-a",
+                "00000000-0000-4000-8000-0000000000da",
                 CapabilityKey::from_seed(&a_seed).public_bytes().to_vec(),
             ),
             member_payload(
                 id_b,
-                "dev-b",
+                "00000000-0000-4000-8000-0000000000db",
                 CapabilityKey::from_seed(&b_seed).public_bytes().to_vec(),
             ),
         ];
@@ -1061,7 +1063,8 @@ mod tests {
         let backend =
             f.b.register_backend(&url, "b-model", 4, SovereigntyClass::Local)
                 .await;
-        f.a.ingest_peer(&f.b, "dev-b").await;
+        f.a.ingest_peer(&f.b, "00000000-0000-4000-8000-0000000000db")
+            .await;
         // The client names an alias A resolves to the remote model — the
         // body crosses VERBATIM carrying the alias; the ONE rewrite (to
         // "b-model") happens on B.
@@ -1137,7 +1140,10 @@ mod tests {
         assert!(e.actor_user.is_none() && e.actor_session.is_none());
         let payload =
             audit_proto::MeshInferenceServedPayload::decode(e.payload.as_slice()).unwrap();
-        assert_eq!(payload.issuer_device_uuid, "dev-a");
+        assert_eq!(
+            payload.issuer_device_uuid,
+            "00000000-0000-4000-8000-0000000000da"
+        );
         assert_eq!(payload.issuer_endpoint_id, hex(&f.a.local_id));
         assert_eq!(
             payload.on_behalf_of_session,
@@ -1373,7 +1379,7 @@ mod tests {
                 proxenos_mesh_cert::CapabilityEnvelopePayload {
                     format_version: 0,
                     grant_payload: mesh_grant("b-model"),
-                    issuer_device_uuid: "dev-a".to_string(),
+                    issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
                     audience_device_uuid: audience.to_string(),
                     issued_at_unix: issued,
                     expires_at_unix: expires,
@@ -1434,10 +1440,20 @@ mod tests {
         };
 
         // expired: a window entirely in the past.
-        let reason = present(mint(now - 7200, now - 3600, "dev-b")).await;
+        let reason = present(mint(
+            now - 7200,
+            now - 3600,
+            "00000000-0000-4000-8000-0000000000db",
+        ))
+        .await;
         assert_eq!(reason, "expired");
         // audience mismatch: minted for dev-a, presented to B.
-        let reason = present(mint(now - 60, now + 3600, "dev-a")).await;
+        let reason = present(mint(
+            now - 60,
+            now + 3600,
+            "00000000-0000-4000-8000-0000000000da",
+        ))
+        .await;
         assert_eq!(reason, "audience_mismatch");
 
         let reasons = f.b.denied_reasons().await;
@@ -1457,7 +1473,8 @@ mod tests {
         let backend =
             f.b.register_backend(&url, "b-model", 4, SovereigntyClass::Local)
                 .await;
-        f.a.ingest_peer(&f.b, "dev-b").await;
+        f.a.ingest_peer(&f.b, "00000000-0000-4000-8000-0000000000db")
+            .await;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1544,7 +1561,7 @@ mod tests {
         let id_b = f.b.local_id;
         let b_members = vec![member_payload(
             id_b,
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000db",
             CapabilityKey::from_seed(&[2u8; 32]).public_bytes().to_vec(),
         )];
         let snap2 = snapshot_bytes(&f.root, 2, &b_members);

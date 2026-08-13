@@ -155,9 +155,48 @@ struct ContentView: View {
 
     /// The baseline the diff was computed against — or the LOUD loss path:
     /// warning, manual last-signed entry, explicit confirmation. The app
-    /// never guesses an epoch.
+    /// never guesses an epoch. Between the two sits recovery: the blob is
+    /// lost but the tamper-guard anchor survived, so the records were
+    /// rebuilt from it — the epoch needs no manual entry (the anchor is
+    /// authoritative from below), only an explicit acknowledgment.
     @ViewBuilder
     private var baselineStatus: some View {
+        // The restore-reconciliation banner (session H) renders ABOVE the
+        // baseline branches — it is orthogonal to them: an intact-looking
+        // baseline is exactly what a same-device restore leaves behind.
+        // The engine refuses to sign until the typed epoch is supplied;
+        // this surface mirrors the loss path's field + explicit toggle.
+        if model.restoreReconciliationNeeded {
+            Label {
+                Text(
+                    """
+                    This phone's ceremony records exist, but their restore \
+                    witness is missing — the phone was likely RESTORED from a \
+                    backup (or its passcode was removed). Restored records can \
+                    be stale, and a stale baseline also means stale \
+                    tombstones. Read the fleet's currently-installed epoch \
+                    from the Fleet pane of a seat you trust and enter it \
+                    below — the app never guesses.
+                    """
+                )
+            } icon: {
+                Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                    .foregroundStyle(.red)
+            }
+            .font(.callout.bold())
+
+            TextField(
+                "Fleet's installed epoch (from a seat you trust)",
+                text: $model.confirmedInstalledText
+            )
+            .keyboardType(.numberPad)
+            .font(.body.monospaced())
+
+            Toggle(isOn: $model.restoreConfirmed) {
+                Text("I read this epoch from a seat I trust, not from this request")
+                    .font(.footnote)
+            }
+        }
         if let baseline = model.baseline {
             Text(
                 "Baseline: epoch \(baseline.lastSignedEpoch), "
@@ -166,6 +205,36 @@ struct ContentView: View {
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
+        } else if let recovered = model.recoveredBaseline {
+            Label {
+                Text(
+                    (model.baselineCorrupt
+                        ? "The stored baseline exists but cannot be read. "
+                        : "The stored baseline is missing. ")
+                        + "Its tamper-guard anchor survived, and this phone's "
+                        + "records were recovered from it: last signed epoch "
+                        + "\(recovered.lastSignedEpoch), "
+                        + "\((recovered.tombstones ?? []).count) retired "
+                        + "identities remembered, "
+                        + "\(recovered.signedRequestDigests.count) prior requests "
+                        + "still replay-refused. Membership is NOT recoverable — "
+                        + "the diff below cannot show removals or changes, and "
+                        + "only an all-new request (an identity reset) can sign "
+                        + "on this path."
+                )
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+            .font(.callout.bold())
+
+            Toggle(isOn: $model.lossConfirmed) {
+                Text(
+                    "I understand this ceremony signs epoch "
+                        + "\(recovered.lastSignedEpoch + 1) from the recovered records"
+                )
+                .font(.footnote)
+            }
         } else {
             Label {
                 Text(
@@ -173,11 +242,13 @@ struct ContentView: View {
                         ? """
                         The stored baseline exists but cannot be read. This phone \
                         cannot verify what it last signed — the diff below cannot \
-                        show removals or changes.
+                        show removals or changes. Only an all-new request (an \
+                        identity reset) can sign on this path.
                         """
                         : """
                         This phone has no record of what it last signed. The diff \
-                        below cannot show removals or changes.
+                        below cannot show removals or changes. Only an all-new \
+                        request (an identity reset) can sign on this path.
                         """
                 )
             } icon: {
@@ -202,8 +273,33 @@ struct ContentView: View {
         }
     }
 
+    /// The operator's local display name for an identity: the petname
+    /// map's entry, else the trailing uuid fragment. Naming comes from
+    /// THIS side, never the wire.
+    private func displayName(_ uuid: String) -> String {
+        model.baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    }
+
+    /// The identity detail line: uuid fragment + confirmation words (the
+    /// human cross-surface check; absent for a transition-era name-shaped
+    /// identifier, which has no canonical words).
+    private func identityDetail(_ uuid: String) -> String {
+        let words = DeviceIdentity.confirmationWords(uuid).map { " · \($0)" } ?? ""
+        return "…\(uuid.suffix(12))\(words)"
+    }
+
     @ViewBuilder
     private var diffRows: some View {
+        // The refusals the engine will enforce, shown at import — a loud
+        // banner naming the rollback or the refused identity, never a
+        // quietly-adjusted ceremony. Signing stays disabled.
+        ForEach(model.preflightRefusals, id: \.self) { refusal in
+            Label {
+                Text(refusal).font(.callout.bold())
+            } icon: {
+                Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+            }
+        }
         if let diff = model.diff {
             if !diff.hasChanges {
                 Text(
@@ -212,19 +308,20 @@ struct ContentView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            ForEach(diff.added) { member in
-                memberRow("+", member.name, member.endpointIDHex, .green)
+            ForEach(diff.newMembers) { row in
+                newMemberRow(row)
             }
             ForEach(diff.removed) { member in
-                memberRow("−", member.name, member.endpointIDHex, .red)
-            }
-            ForEach(diff.keyChanged, id: \.name) { change in
                 memberRow(
-                    "~", change.name,
+                    "−", displayName(member.name), identityDetail(member.name), .red)
+            }
+            ForEach(diff.keyChanged, id: \.uuid) { change in
+                memberRow(
+                    "~", displayName(change.uuid),
                     "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
                     .orange)
             }
-            ForEach(diff.capabilityKeyChanged, id: \.name) { change in
+            ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
                 capabilityRow(change)
             }
             if !diff.unchanged.isEmpty {
@@ -266,6 +363,70 @@ struct ContentView: View {
         }
     }
 
+    /// One enrolling member (gortyn/1.1): the identity THIS phone
+    /// allocated (uuid + confirmation words — what approval binds), the
+    /// key-continuity marker (a re-enrollment reads as one; foreign keys
+    /// read as a LOUD genuine addition), the editable petname proposal
+    /// (the composer's untrusted suggestion), and the collision flag
+    /// naming a prior bearer when the proposal is already taken.
+    private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("+")
+                    .font(.body.monospaced().bold())
+                    .foregroundStyle(
+                        row.continuityOfUUID == nil ? Color.green : Color.blue)
+                VStack(alignment: .leading) {
+                    if let prior = row.continuityOfUUID {
+                        Label(
+                            "Re-enrollment of \(displayName(prior)) — same keys, "
+                                + "fresh identity",
+                            systemImage: "arrow.triangle.2.circlepath")
+                        .font(.callout)
+                    } else {
+                        Label(
+                            "New machine — keys match no current member",
+                            systemImage: "plus.circle.fill")
+                        .font(.callout.bold())
+                    }
+                    if row.index < model.allocatedNewUUIDs.count {
+                        let uuid = model.allocatedNewUUIDs[row.index]
+                        Text("Will enroll as \(identityDetail(uuid))")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("endpoint \(row.endpointIDHex.prefix(8))…")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if row.index < model.editedPetnames.count {
+                TextField(
+                    "Petname (your local name — optional)",
+                    text: $model.editedPetnames[row.index]
+                )
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            }
+            if let collision = row.petnameCollision {
+                Label {
+                    Text(
+                        "Proposed name “\(collision.petname)” is already borne by "
+                            + (collision.isTombstone
+                                ? "RETIRED member " : "current member ")
+                            + identityDetail(collision.uuid)
+                            + " — legitimate if intended (e.g. odin-old beside odin); "
+                            + "edit above otherwise.")
+                    .font(.footnote)
+                } icon: {
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
     /// A relay-ceiling event — its own visual vocabulary (antenna, worded
     /// title), deliberately unlike the member rows.
     private func relayRow(_ title: String, _ detail: String, _ color: Color) -> some View {
@@ -294,8 +455,8 @@ struct ContentView: View {
             VStack(alignment: .leading) {
                 Text(
                     change.isAddition
-                        ? "\(change.name) — capability key added"
-                        : "\(change.name) — capability key changed")
+                        ? "\(displayName(change.uuid)) — capability key added"
+                        : "\(displayName(change.uuid)) — capability key changed")
                 Text(
                     change.isAddition
                         ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
@@ -334,7 +495,10 @@ struct ContentView: View {
                     "Approve & sign epoch \(epoch)",
                     systemImage: "signature")
             }
-            .disabled(model.busy || !model.rootExists || !model.lossPathSatisfied)
+            .disabled(
+                model.busy || !model.rootExists || !model.lossPathSatisfied
+                    || !model.reconciliationSatisfied
+                    || !model.preflightRefusals.isEmpty)
         }
     }
 }
@@ -401,9 +565,31 @@ final class CeremonyModel {
     var request: CeremonyRequest?
     var baseline: Baseline?
     var baselineCorrupt = false
+    /// The anchor-seeded rebuild standing in when the baseline blob is
+    /// corrupt or missing — DISPLAY-ONLY: sign re-derives the same seed
+    /// from the store itself, so no UI state reaches the engine.
+    var recoveredBaseline: Baseline?
     var diff: MembershipDiff?
+    /// The identities allocated at IMPORT (aligned with `request.new`) so
+    /// the approver SEES what they approve; sign binds exactly these.
+    var allocatedNewUUIDs: [String] = []
+    /// The editable petname proposals (aligned with `request.new`) — the
+    /// composer's untrusted suggestions until the operator confirms or
+    /// edits them.
+    var editedPetnames: [String] = []
+    /// Refusals the engine will enforce, surfaced at import — floor
+    /// violations, unknown or tombstoned existing members. Non-empty
+    /// disables signing.
+    var preflightRefusals: [String] = []
     var confirmedEpochText = ""
     var lossConfirmed = false
+    /// Whether the restore witness was present at import. `false` beside
+    /// any prior records means this phone was likely restored from a
+    /// backup: the engine will refuse until the operator confirms the
+    /// fleet's installed epoch (read off a trusted seat's Fleet pane).
+    var witnessIntact = true
+    var confirmedInstalledText = ""
+    var restoreConfirmed = false
     var signedExports: [SignedExport] = SignedExport.loadAll()
     var status: String?
     var lastError: String?
@@ -411,11 +597,13 @@ final class CeremonyModel {
 
     private let store: BaselineStore = KeychainBaselineStore()
 
-    /// The epoch the sign button will produce: stored baseline + 1, or the
-    /// manually confirmed last-signed + 1 on the loss path. Nil until the
-    /// loss path has a parseable epoch.
+    /// The epoch the sign button will produce: stored baseline + 1, the
+    /// anchor-recovered last-signed + 1, or the manually confirmed
+    /// last-signed + 1 on the bare loss path. Nil until the loss path has
+    /// a parseable epoch.
     var pendingEpoch: UInt64? {
         if let baseline { return baseline.lastSignedEpoch + 1 }
+        if let recoveredBaseline { return recoveredBaseline.lastSignedEpoch + 1 }
         guard let confirmed = UInt64(confirmedEpochText) else { return nil }
         return confirmed + 1
     }
@@ -424,6 +612,20 @@ final class CeremonyModel {
     /// a stored baseline there is nothing extra to satisfy.
     var lossPathSatisfied: Bool {
         baseline != nil || lossConfirmed
+    }
+
+    /// The restore-reconciliation state (session H): prior records beside
+    /// an absent witness. Mirrors the engine's gate exactly — the UI
+    /// surfaces it, the engine enforces it.
+    var restoreReconciliationNeeded: Bool {
+        !witnessIntact && (baseline != nil || recoveredBaseline != nil || baselineCorrupt)
+    }
+
+    /// Satisfied when not needed, or when the operator has typed a
+    /// parseable fleet epoch AND set the independent-verification toggle.
+    var reconciliationSatisfied: Bool {
+        !restoreReconciliationNeeded
+            || (UInt64(confirmedInstalledText) != nil && restoreConfirmed)
     }
 
     func createRoot() {
@@ -465,12 +667,49 @@ final class CeremonyModel {
                 baseline = nil
                 baselineCorrupt = true
             }
+            // A REGRESSED baseline propagates out of the do/catch below —
+            // it is present-but-backwards, an identity event that blocks
+            // the import entirely, never a loss path.
+            // With the blob lost but the anchor surviving, the same seed
+            // sign will use drives the diff and the preflight — the
+            // recovered tombstones and replay ledger stay visible at
+            // import instead of going dark with the blob.
+            recoveredBaseline =
+                baseline == nil
+                ? CeremonyEngine.recoveryBaseline(
+                    anchor: store.recoveryAnchor(), confirmedLastSignedEpoch: nil)
+                : nil
+            let effective = baseline ?? recoveredBaseline
             request = loaded
             diff = MembershipDiff.compute(
-                baseline: baseline?.members ?? [],
-                baselineRelays: baseline?.relays,
-                requested: loaded.members,
+                baseline: effective?.members ?? [],
+                baselinePetnames: effective?.petnames,
+                baselineTombstones: effective?.tombstones,
+                baselineRelays: effective?.relays,
+                existing: loaded.existing,
+                new: loaded.new,
                 requestedRelays: loaded.relays)
+            // Allocate every new member's identity NOW so the diff shows
+            // the exact uuids approval will bind (ADR 0030: the phone
+            // allocates; a re-import re-allocates — nothing persists
+            // until sign).
+            let taken = Set((effective?.members ?? []).map(\.name))
+                .union((effective?.tombstones ?? []).map(\.uuid))
+                .union(loaded.existing.map(\.uuid))
+            var allocated: [String] = []
+            for _ in loaded.new {
+                allocated.append(
+                    try DeviceIdentity.allocateDeviceUUID(
+                        excluding: taken.union(allocated)))
+            }
+            allocatedNewUUIDs = allocated
+            editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
+            preflightRefusals = CeremonyEngine.preflight(
+                request: loaded, baseline: effective,
+                recovering: baseline == nil && recoveredBaseline != nil)
+            witnessIntact = store.restoreWitnessPresent()
+            confirmedInstalledText = ""
+            restoreConfirmed = false
             confirmedEpochText = ""
             lossConfirmed = false
             // Deliberately NOT touching signedExports (future/0044): an
@@ -478,6 +717,10 @@ final class CeremonyModel {
             // already-signed snapshot's export away.
             status = nil
         } catch {
+            request = nil
+            diff = nil
+            recoveredBaseline = nil
+            preflightRefusals = []
             lastError = presentableDescription(error)
         }
     }
@@ -495,11 +738,21 @@ final class CeremonyModel {
             let signer = try SecureEnclaveSigner.loadOrCreate(context: context)
             let confirmed: UInt64? =
                 baseline == nil ? UInt64(confirmedEpochText) : nil
+            // Bind EXACTLY the identities and petnames the diff showed:
+            // the import-time allocations and the operator's (possibly
+            // edited) proposals — an emptied field means "no petname".
             let artifacts = try CeremonyEngine.sign(
                 request: request,
                 signer: signer,
                 store: store,
-                confirmedLastSignedEpoch: confirmed)
+                confirmedLastSignedEpoch: confirmed,
+                confirmedInstalledEpoch: restoreReconciliationNeeded
+                    ? UInt64(confirmedInstalledText) : nil,
+                allocatedNewUUIDs: allocatedNewUUIDs,
+                newMemberPetnames: editedPetnames.map { name in
+                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : name
+                })
 
             // Persist under Documents (future/0044): a durable export per
             // epoch, never the purgeable tmp dir, never import-clobbered.
@@ -518,6 +771,29 @@ final class CeremonyModel {
             rootExists = true
             baseline = try? store.load()
             baselineCorrupt = false
+            recoveredBaseline = nil
+            // The ceremony is COMPLETE: retire the approval surface with
+            // the act it authorized. Left in place, the import-time diff
+            // re-renders against the RELOADED baseline as a phantom
+            // next-epoch ceremony ("will sign epoch N+1" over
+            // already-applied rows — the epoch-18 run's operator
+            // confusion, future/0066), with a live sign button whose only
+            // outcome is a replay refusal. The signed epoch's record is
+            // the status line + its import-independent export row
+            // (future/0044). A sign FAILURE deliberately keeps the
+            // request visible, so a refusal stays inspectable beside the
+            // rows that provoked it.
+            self.request = nil  // `guard let request` shadows the property
+            diff = nil
+            allocatedNewUUIDs = []
+            editedPetnames = []
+            preflightRefusals = []
+            confirmedEpochText = ""
+            lossConfirmed = false
+            // The save that recorded this ceremony re-armed the witness.
+            witnessIntact = store.restoreWitnessPresent()
+            confirmedInstalledText = ""
+            restoreConfirmed = false
         } catch {
             lastError = presentableDescription(error)
         }

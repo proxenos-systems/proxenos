@@ -12,10 +12,10 @@
 
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
-    ExternalKeyCustody, KEY_PROVENANCE_SE, SNAPSHOT_DOMAIN_LABEL, SignedSnapshot, SnapshotPayload,
-    VerifierPolicy, external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope,
-    verify_cert, verify_envelope,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
+    ExternalKeyCustody, KEY_PROVENANCE_SE, SNAPSHOT_DOMAIN_LABEL_V3, SignedSnapshot,
+    SnapshotPayload, VerifierPolicy, external_cert_signing_bytes, external_snapshot_signing_bytes,
+    mint_envelope, verify_cert, verify_envelope,
 };
 use serde::Deserialize;
 
@@ -241,8 +241,9 @@ pub fn verify_v2_parts(
 
         // The H6 comparison: rebuild the expected signing bytes with the
         // production external builder — tag 9 rides through verbatim — and
-        // byte-compare the payload underneath (v2 signing bytes are
-        // LABEL || payload).
+        // byte-compare the payload underneath (signing bytes are
+        // LABEL || payload; the label tracks the live format — v3 since
+        // gortyn/1.1).
         let rebuilt = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: p.endpoint_id.clone(),
@@ -262,7 +263,7 @@ pub fn verify_v2_parts(
             ExternalKeyCustody::SecureEnclave,
             root_pub,
         )?;
-        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL) == Some(cert.payload.as_slice());
+        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL_V3) == Some(cert.payload.as_slice());
         payload_identity &= identical;
         details.push(format!(
             "member {}: payload_format_identity={identical} not_after={}",
@@ -277,7 +278,7 @@ pub fn verify_v2_parts(
         &payload.relays,
         root_pub,
     )?
-    .strip_prefix(SNAPSHOT_DOMAIN_LABEL)
+    .strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3)
         == Some(snap.payload.as_slice());
 
     Ok(VerifyV2Outcome {
@@ -333,6 +334,12 @@ mod tests {
     };
 
     const NOW: u64 = 1_800_000_000;
+
+    // Canonical device UUIDs (the v3 grammar, ADR 0030) — synthetic
+    // patterned literals, mnemonic ASCII tails (the pre-v3 fixtures were
+    // the bare names "a"/"b"). Real allocation is the phone's CSPRNG.
+    const DEV_A: &str = "00000000-0000-4000-8000-000000000061";
+    const DEV_B: &str = "00000000-0000-4000-8000-000000000062";
 
     #[test]
     fn composition_constants_are_the_spec() {
@@ -426,8 +433,8 @@ mod tests {
     fn v2_phone_like_artifacts_pass_at_the_ceremony_epoch() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let members = [
-            ("a", [1u8; 32], cap_seed(0x11)),
-            ("b", [2u8; 32], cap_seed(0x22)),
+            (DEV_A, [1u8; 32], cap_seed(0x11)),
+            (DEV_B, [2u8; 32], cap_seed(0x22)),
         ];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, 4);
         let req = request(&members);
@@ -444,12 +451,12 @@ mod tests {
         // asked for: slots flag AND byte-identity both catch it.
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let minted = [
-            ("a", [1u8; 32], cap_seed(0x11)),
-            ("b", [2u8; 32], cap_seed(0x99)),
+            (DEV_A, [1u8; 32], cap_seed(0x11)),
+            (DEV_B, [2u8; 32], cap_seed(0x99)),
         ];
         let requested = [
-            ("a", [1u8; 32], cap_seed(0x11)),
-            ("b", [2u8; 32], cap_seed(0x22)),
+            (DEV_A, [1u8; 32], cap_seed(0x11)),
+            (DEV_B, [2u8; 32], cap_seed(0x22)),
         ];
         let (root_pub, snap) = phone_like_artifacts(&signer, &minted, 4);
         let out = verify_v2_parts(&root_pub, &snap, &request(&requested), 4, NOW).unwrap();
@@ -464,7 +471,7 @@ mod tests {
         // m15::verify_parts would wrongly bless.
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
-        let members = [("a", [1u8; 32], cap_seed(0x11))];
+        let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let certs: Vec<_> = members
             .iter()
             .map(|(name, id, _)| {
@@ -501,8 +508,8 @@ mod tests {
     fn envelope_round_trip_against_the_installed_set() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let members = [
-            ("a", [1u8; 32], cap_seed(0x11)),
-            ("b", [2u8; 32], cap_seed(0x22)),
+            (DEV_A, [1u8; 32], cap_seed(0x11)),
+            (DEV_B, [2u8; 32], cap_seed(0x22)),
         ];
         let (root_pub, snap_bytes) = phone_like_artifacts(&signer, &members, 4);
         let snap = SignedSnapshot::decode(snap_bytes.as_slice()).unwrap();
@@ -511,18 +518,42 @@ mod tests {
 
         // a → b verifies with b's endpoint as the verifier…
         assert_eq!(
-            envelope_round_trip(&set, "a", &cap_seed(0x11), "b", &[2u8; 32], vec![7], NOW),
+            envelope_round_trip(
+                &set,
+                DEV_A,
+                &cap_seed(0x11),
+                DEV_B,
+                &[2u8; 32],
+                vec![7],
+                NOW
+            ),
             Ok(())
         );
         // …and the audience-mismatch shape refuses when the verifier is not
         // the audience (the clause-4 semantics the live arm drives).
         assert_eq!(
-            envelope_round_trip(&set, "a", &cap_seed(0x11), "b", &[1u8; 32], vec![7], NOW),
+            envelope_round_trip(
+                &set,
+                DEV_A,
+                &cap_seed(0x11),
+                DEV_B,
+                &[1u8; 32],
+                vec![7],
+                NOW
+            ),
             Err("audience_mismatch".to_string())
         );
         // A non-provisioned issuer seed fails the signature clause.
         assert_eq!(
-            envelope_round_trip(&set, "a", &cap_seed(0x33), "b", &[2u8; 32], vec![7], NOW),
+            envelope_round_trip(
+                &set,
+                DEV_A,
+                &cap_seed(0x33),
+                DEV_B,
+                &[2u8; 32],
+                vec![7],
+                NOW
+            ),
             Err("bad_signature".to_string())
         );
     }

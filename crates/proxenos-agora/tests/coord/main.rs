@@ -66,7 +66,9 @@ fn snapshot_bytes(
         .iter()
         .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
         .collect();
-    root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+    root.sign_snapshot(epoch, &certs, revoked)
+        .expect("sign snapshot")
+        .encode_to_vec()
 }
 
 fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
@@ -90,7 +92,7 @@ fn secret(seed: u8) -> iroh::SecretKey {
 fn agora_member() -> ([u8; 32], &'static str) {
     (
         *iroh::SecretKey::from_bytes(&[0xaa; 32]).public().as_bytes(),
-        "agora",
+        "00000000-0000-4000-8000-00000000a90a",
     )
 }
 
@@ -224,7 +226,10 @@ async fn fetch_arms_over_the_wire() {
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let id_a = *secret(1).public().as_bytes();
-    let members = [(id_a, "dev-a"), agora_member()];
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let agora = TestAgora::start(dir.path(), &root, &snap1).await;
     let authority = root.root_public_sec1();
@@ -264,7 +269,10 @@ async fn reconciliation_refeeds_a_stale_coordinator() {
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let id_a = *secret(1).public().as_bytes();
-    let members = [(id_a, "dev-a"), agora_member()];
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let snap2 = snapshot_bytes(&root, 2, &members, &[]);
     let agora = TestAgora::start(dir.path(), &root, &snap1).await;
@@ -309,9 +317,18 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
         *secret(1).public().as_bytes(),
         *secret(2).public().as_bytes(),
     );
-    let members = [(id_a, "dev-a"), (id_b, "dev-b"), agora_member()];
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        (id_b, "00000000-0000-4000-8000-0000000000db"),
+        agora_member(),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let snap2 = snapshot_bytes(
+        &root,
+        2,
+        &members,
+        &["00000000-0000-4000-8000-0000000000db"],
+    );
     let agora = TestAgora::start(dir.path(), &root, &snap1).await;
     let authority = root.root_public_sec1();
 
@@ -370,7 +387,15 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let id_a = *secret(1).public().as_bytes();
-    let snap1 = snapshot_bytes(&root, 1, &[(id_a, "dev-a"), agora_member()], &[]);
+    let snap1 = snapshot_bytes(
+        &root,
+        1,
+        &[
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            agora_member(),
+        ],
+        &[],
+    );
     let agora = TestAgora::start(dir.path(), &root, &snap1).await;
 
     // seed 9 is NOT in the membership.
@@ -405,9 +430,18 @@ async fn directory_publish_query_about_self_and_prune() {
         *secret(1).public().as_bytes(),
         *secret(2).public().as_bytes(),
     );
-    let members = [(id_a, "dev-a"), (id_b, "dev-b"), agora_member()];
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        (id_b, "00000000-0000-4000-8000-0000000000db"),
+        agora_member(),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let snap2 = snapshot_bytes(
+        &root,
+        2,
+        &members,
+        &["00000000-0000-4000-8000-0000000000db"],
+    );
     let agora = TestAgora::start(dir.path(), &root, &snap1).await;
     let authority = root.root_public_sec1();
 
@@ -482,7 +516,10 @@ async fn state_dir_is_byte_unchanged_after_ingest_traffic() {
     let dir = tempfile::tempdir().unwrap();
     let root = MeshRoot::generate();
     let id_a = *secret(1).public().as_bytes();
-    let members = [(id_a, "dev-a"), agora_member()];
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
     let snap2 = snapshot_bytes(&root, 2, &members, &[]);
 
@@ -545,7 +582,7 @@ mod install_gate_table {
     fn epoch_sequences_resolve_to_the_highest_valid_epoch() {
         let root = MeshRoot::generate();
         let id = [1u8; 32];
-        let members = [(id, "dev-a")];
+        let members = [(id, "00000000-0000-4000-8000-0000000000da")];
         // (sequence of (epoch, revoke) installs, expected final epoch)
         let cases: &[(&[(u64, bool)], u64)] = &[
             (&[(1, false), (2, false), (3, false)], 3), // ascending
@@ -561,7 +598,11 @@ mod install_gate_table {
                 Arc::new(RwLock::new(AuthorizedSet::default())),
             );
             for (epoch, revoke) in seq.iter() {
-                let revoked: &[&str] = if *revoke { &["dev-a"] } else { &[] };
+                let revoked: &[&str] = if *revoke {
+                    &["00000000-0000-4000-8000-0000000000da"]
+                } else {
+                    &[]
+                };
                 let bytes = snapshot_bytes(&root, *epoch, &members, revoked);
                 state.install(&bytes, IngestSource::Publish);
             }
@@ -589,11 +630,15 @@ mod install_gate_proptest {
         static CORPUS: OnceLock<Corpus> = OnceLock::new();
         CORPUS.get_or_init(|| {
             let root = MeshRoot::generate();
-            let members = [([1u8; 32], "dev-a")];
+            let members = [([1u8; 32], "00000000-0000-4000-8000-0000000000da")];
             let mut snaps = HashMap::new();
             for epoch in 1..12u64 {
                 for revoke in [false, true] {
-                    let revoked: &[&str] = if revoke { &["dev-a"] } else { &[] };
+                    let revoked: &[&str] = if revoke {
+                        &["00000000-0000-4000-8000-0000000000da"]
+                    } else {
+                        &[]
+                    };
                     snaps.insert(
                         (epoch, revoke),
                         snapshot_bytes(&root, epoch, &members, revoked),
@@ -676,13 +721,18 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         *secret(3).public().as_bytes(),
     );
     let members = [
-        (id_sup, "dev-sup"),
-        (id_b, "dev-b"),
-        (id_ext, "dev-ext"),
+        (id_sup, "00000000-0000-4000-8000-00000000d5b2"),
+        (id_b, "00000000-0000-4000-8000-0000000000db"),
+        (id_ext, "00000000-0000-4000-8000-657874000000"),
         agora_member(),
     ];
     let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let snap2 = snapshot_bytes(
+        &root,
+        2,
+        &members,
+        &["00000000-0000-4000-8000-0000000000db"],
+    );
     let authority = root.root_public_sec1();
 
     let agora_dir = dir.path().join("agora");
@@ -823,9 +873,17 @@ async fn install_gate_parity_across_personas() {
         .unwrap()
         .endpoint_id();
     let id_e = *secret(3).public().as_bytes();
-    let members = [(id_sup, "dev-s"), (id_e, "dev-e"), ([0x77; 32], "dev-x")];
+    let members = [
+        (id_sup, "00000000-0000-4000-8000-0000000000d4"),
+        (id_e, "00000000-0000-4000-8000-0000000000de"),
+        ([0x77; 32], "00000000-0000-4000-8000-0000000000d5"),
+    ];
     let snap = |e: u64, revoke_x: bool| {
-        let revoked: &[&str] = if revoke_x { &["dev-x"] } else { &[] };
+        let revoked: &[&str] = if revoke_x {
+            &["00000000-0000-4000-8000-0000000000d5"]
+        } else {
+            &[]
+        };
         snapshot_bytes(&root, e, &members, revoked)
     };
     let authority = root.root_public_sec1();
@@ -840,7 +898,10 @@ async fn install_gate_parity_across_personas() {
             .iter()
             .map(|(id, dev)| other.mint(payload(*id, dev)).unwrap())
             .collect();
-        other.sign_snapshot(2, &certs, &[]).encode_to_vec()
+        other
+            .sign_snapshot(2, &certs, &[])
+            .expect("sign snapshot")
+            .encode_to_vec()
     };
     // The shared sequence, from an installed epoch-1 base:
     // garbage/tampered/foreign-authority → Invalid; strictly-greater →
@@ -1136,8 +1197,24 @@ mod hosted_multitenant {
 
         // Each mesh's snapshot includes agora (the coordinator is an ordinary
         // member — symmetric admission means a member's own hook admits it).
-        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
-        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+        let snap_a = snapshot_bytes(
+            &root_a,
+            1,
+            &[
+                (agora_id, "00000000-0000-4000-8000-00000000a90a"),
+                (member_a, "00000000-0000-4000-8000-0000000000da"),
+            ],
+            &[],
+        );
+        let snap_b = snapshot_bytes(
+            &root_b,
+            1,
+            &[
+                (agora_id, "00000000-0000-4000-8000-00000000a90a"),
+                (member_b, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
         let auth_a = root_a.root_public_sec1();
         let auth_b = root_b.root_public_sec1();
 
@@ -1255,8 +1332,24 @@ mod hosted_multitenant {
         let now = now_unix();
         let auth_a = root_a.root_public_sec1();
         let auth_b = root_b.root_public_sec1();
-        let snap_a = snapshot_bytes(&root_a, 1, &[(agora_id, "agora"), (member_a, "dev-a")], &[]);
-        let snap_b = snapshot_bytes(&root_b, 1, &[(agora_id, "agora"), (member_b, "dev-b")], &[]);
+        let snap_a = snapshot_bytes(
+            &root_a,
+            1,
+            &[
+                (agora_id, "00000000-0000-4000-8000-00000000a90a"),
+                (member_a, "00000000-0000-4000-8000-0000000000da"),
+            ],
+            &[],
+        );
+        let snap_b = snapshot_bytes(
+            &root_b,
+            1,
+            &[
+                (agora_id, "00000000-0000-4000-8000-00000000a90a"),
+                (member_b, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
 
         // Both slots exist and are FILLED (a filled B makes member_a a real
         // non-member of a real slot), via the per-slot install sink.
@@ -1351,7 +1444,15 @@ mod hosted_multitenant {
         let member = *secret(0xc3).public().as_bytes();
         let now = now_unix();
         let auth = root.root_public_sec1();
-        let snap = snapshot_bytes(&root, 1, &[(agora_id, "agora"), (member, "dev-c")], &[]);
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (agora_id, "00000000-0000-4000-8000-00000000a90a"),
+                (member, "00000000-0000-4000-8000-0000000000dc"),
+            ],
+            &[],
+        );
 
         agora.registry.get_or_create(&auth, now);
         let slot = agora.registry.resolve_by_authority(&auth).unwrap();
@@ -1439,9 +1540,9 @@ mod hosted_multitenant {
             &root,
             1,
             &[
-                (agora.id, "agora"),
-                (id_seat, "dev-seat"),
-                (id_obs, "dev-obs"),
+                (agora.id, "00000000-0000-4000-8000-00000000a90a"),
+                (id_seat, "00000000-0000-4000-8000-00000000d5ea"),
+                (id_obs, "00000000-0000-4000-8000-00000000d0b5"),
             ],
             &[],
         );
@@ -1548,7 +1649,11 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
     let snap1 = snapshot_bytes(
         &root,
         1,
-        &[(id_seat, "dev-seat"), (id_obs, "dev-obs"), agora_member()],
+        &[
+            (id_seat, "00000000-0000-4000-8000-00000000d5ea"),
+            (id_obs, "00000000-0000-4000-8000-00000000d0b5"),
+            agora_member(),
+        ],
         &[],
     );
     let authority = root.root_public_sec1();

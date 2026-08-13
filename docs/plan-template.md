@@ -2,7 +2,7 @@
 
 Skeleton for the plan that precedes any new milestone or non-trivial change
 (CLAUDE.md "Workflow conventions": propose a plan first, wait for explicit
-greenlight). Copy the four sections below and keep their order. The three
+greenlight). Copy the four sections below and keep their order. The four
 sub-blocks marked **required** are hard requirements, not prompts — a plan
 that skips one that applies is incomplete and goes back for revision.
 
@@ -29,6 +29,30 @@ every step, including transient ones (generation, transit, backup, recovery).
 | Step | Where it lives | Form (plaintext / encrypted / hardware-held / split) | Who can reach it |
 |---|---|---|---|
 |  |  |  |  |
+
+### Approval surface — **required** whenever the change adds or alters a signed format, or changes what a human authorizes
+
+A signature is only worth what the signer could see. Review the **human
+approval surface as a component of the format**, not as downstream UI — because
+the composer that assembles what gets signed is untrusted by design (Principle
+17: the app is an ordinary IPC client with no authority), and the approving
+human is the only control that a compromised composer cannot route around.
+
+Answer all four, concretely:
+
+| Question | What a good answer looks like |
+|---|---|
+| What exactly does the approver see? | Field by field, in the form it renders — not "the payload" |
+| Can a compromised composer change what is signed **without** changing what the approver sees? | If yes, the format is wrong, not the UI |
+| Is it a **diff** or an inventory? | An approver reviews changes; a list of N current items is unreviewable and misstates what is being decided |
+| Where does human-readable naming come from? | Approver-side (petnames held on the signing device) beats a label field on the wire — free text in a distributed signed artifact is a display-trust problem you own forever |
+
+**Why:** gortyn/1.1 froze a grant format in which the class was renderable but
+the *binding* — the field naming what is actually authorized — was opaque
+bytes. The approver would have seen "an ssh-admission grant for seat X,
+expiring in 90 days," and a swapped binding would have rendered identically.
+The verifier had been reviewed end to end; the approval surface had not, and it
+surfaced only because a threat model ran before the format froze.
 
 ### Disclosure — **required** line for every plan
 
@@ -60,5 +84,9 @@ each one checkable, none of them "the rest of the work."
 - [ ] If key material or credential custody is in scope: the custody table
       covers every step — where the material lives, in what form, and who
       can reach it.
+- [ ] If a signed format or a human authorization changes: the approval-surface
+      block answers all four questions, and in particular states whether a
+      compromised composer could alter what is signed without altering what the
+      approver sees.
 - [ ] The Disclosure line is filled in: where the behavior/default/semantics
       change is disclosed, or an explicit "no user-visible change."

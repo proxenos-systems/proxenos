@@ -365,6 +365,12 @@ proxenos-mesh-cert = { path = "crates/proxenos-mesh-cert" }
 # bare `-p proxenos-mesh` build (outside the workspace unification) is still
 # empty without `--features mesh`.
 proxenos-mesh = { path = "crates/proxenos-mesh" }
+# gortyn/1.1 (ADR 0029): the factor-grant class registry, per-class binding
+# codecs and partial orders, and the one shared verify path every enforcement
+# point calls. Depends on proxenos-mesh-cert (format + signatures) and nothing
+# else in the workspace — no store, mesh, prover, or routing edge, so the
+# verify path cannot acquire an I/O dependency.
+proxenos-grants = { path = "crates/proxenos-grants" }
 proxenos-identity = { path = "crates/proxenos-identity" }
 proxenos-kernel = { path = "crates/proxenos-kernel" }
 proxenos-capabilities = { path = "crates/proxenos-capabilities" }

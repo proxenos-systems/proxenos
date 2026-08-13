@@ -675,7 +675,9 @@ fn drive_custody(flags: &Flags) -> anyhow::Result<()> {
             stamp(
                 &phases,
                 "custody_rehearsal",
-                Some("doctor-enabled boot + mesh_started Production; keys passed the load-path ACL check"),
+                Some(
+                    "doctor-enabled boot + mesh_started Production; keys passed the load-path ACL check",
+                ),
             )?;
             println!(
                 "rehearsal OK -> {}\nnext: loosen the key (icacls ... /grant Everyone:R), \
@@ -1068,7 +1070,10 @@ fn drive_a2a(flags: &Flags) -> anyhow::Result<()> {
                 &format!("a2a_{}", direction.replace('-', "_")),
                 Some(&format!("origin={origin} entries={entries}")),
             )?;
-            println!("a2a read ({direction}) OK ({entries} entries) -> {}", out.display());
+            println!(
+                "a2a read ({direction}) OK ({entries} entries) -> {}",
+                out.display()
+            );
         }
         "refusal" => {
             // The m34 arm shape, ONE control: an EXPIRED envelope (issuer
@@ -1107,11 +1112,17 @@ fn drive_a2a(flags: &Flags) -> anyhow::Result<()> {
             }]);
             let out = fleet.join("arms/a2a-refusal.json");
             std::fs::write(&out, serde_json::to_vec_pretty(&outcome)?)?;
-            anyhow::ensure!(pass, "the refusal control produced {got:?} — see {}", out.display());
+            anyhow::ensure!(
+                pass,
+                "the refusal control produced {got:?} — see {}",
+                out.display()
+            );
             stamp(
                 &phases,
                 "a2a_refusal",
-                Some(&format!("expired envelope -> {got} (presented to {JOINER})")),
+                Some(&format!(
+                    "expired envelope -> {got} (presented to {JOINER})"
+                )),
             )?;
             println!("refusal control OK -> {}", out.display());
         }
@@ -1444,7 +1455,10 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
          over the shipped byzantion wire + the 7.1-7.3 Windows substrate."
             .to_string(),
     );
-    for (flag, label) in [("models", "models named"), ("provenance", "binary provenance")] {
+    for (flag, label) in [
+        ("models", "models named"),
+        ("provenance", "binary provenance"),
+    ] {
         if let Some(v) = flags.get(flag) {
             r.note(format!("{label}: {v}"));
         }

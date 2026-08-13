@@ -1,0 +1,4 @@
+[2m2026-08-10T22:17:27.946145Z[0m [33m WARN[0m [1mendpoint[0m[1m{[0m[3mid[0m[2m=[0m8939804640[1m}[0m[2m:[0m[1mrelay-actor[0m[2m:[0m[1mactive-relay[0m[1m{[0m[3murl[0m[2m=[0mhttps://fsn1.relay.proxenos.systems/[1m}[0m[2m:[0m [2miroh::socket::transports::relay::actor[0m[2m:[0m Failed to connect to relay server: unable to connect: The relay denied our authentication (entitlement: missing voucher)
+[2m2026-08-10T22:17:36.923297Z[0m [31mERROR[0m [2miroh::socket[0m[2m:[0m Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+[2m2026-08-10T22:17:36.924457Z[0m [31mERROR[0m [1mendpoint[0m[1m{[0m[3mid[0m[2m=[0m8939804640[1m}[0m[2m:[0m[1mactor[0m[2m:[0m[1mQADv4[0m[1m{[0m[3mrelay_url[0m[2m=[0mhttps://fsn1.relay.proxenos.systems/[1m}[0m[2m:[0m [2mnoq::connection[0m[2m:[0m I/O error: connection closed
+Error: dial timed out (30s)

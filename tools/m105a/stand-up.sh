@@ -29,10 +29,23 @@ RUN="$ROOT/run"
 mkdir -p "$FIX" "$RUN" "$ROOT/seat-a/mesh" "$ROOT/seat-a/tmp" \
          "$ROOT/seat-b/mesh" "$ROOT/seat-b/tmp"
 
+# The stack advertises "$ROOT/tear-down.sh" at the end — put it there (the
+# rig dir is the disposable unit; killing the pids must survive an rm -rf
+# of the CHECKOUT, not the other way around).
+cp "$(cd "$(dirname "$0")" && pwd)/tear-down.sh" "$ROOT/tear-down.sh"
+chmod +x "$ROOT/tear-down.sh"
+
 # ── 1. The fixture mesh: root + two seat identities + agora's coordinator key.
+# mesh-cert v3 (gortyn/1.1 B1, ADR 0030) requires canonical device UUIDs at
+# mint, so the rig's identities are fixed synthetic UUIDs — tails spell
+# seat-a / seat-b / agora in ASCII hex, the workspace fixture convention —
+# and the provision artifacts under $FIX are named by UUID.
+SEAT_A_UUID="00000000-0000-4000-8000-736561742d61" # "seat-a"
+SEAT_B_UUID="00000000-0000-4000-8000-736561742d62" # "seat-b"
+AGORA_UUID="00000000-0000-4000-8000-0061676f7261"  # "agora"
 if [ ! -f "$FIX/root-pub.sec1" ]; then
   "$SPIKE_BIN/mesh-root" provision --out "$FIX" \
-    --device seat-a --device seat-b --device agora-coord
+    --device "$SEAT_A_UUID" --device "$SEAT_B_UUID" --device "$AGORA_UUID"
 fi
 
 # ── 2. The fixture issuer + the entitlement DB: the fixture root, comped open-ended.
@@ -45,11 +58,15 @@ ROOT_HASH=$(shasum -a 256 "$FIX/root-pub.sec1" | awk '{print $1}')
 
 # ── 3. Keys into place (0600 — proxd and agora both refuse group/other bits).
 for seat in a b; do
-  cp "$FIX/seat-$seat.secret" "$ROOT/seat-$seat/mesh/transport.key"
-  cp "$FIX/root-pub.sec1"     "$ROOT/seat-$seat/mesh/root-pub.sec1"
+  case "$seat" in
+  a) uuid="$SEAT_A_UUID" ;;
+  b) uuid="$SEAT_B_UUID" ;;
+  esac
+  cp "$FIX/$uuid.secret"  "$ROOT/seat-$seat/mesh/transport.key"
+  cp "$FIX/root-pub.sec1" "$ROOT/seat-$seat/mesh/root-pub.sec1"
   chmod 600 "$ROOT/seat-$seat/mesh/transport.key"
 done
-cp "$FIX/agora-coord.secret" "$RUN/agora.transport.key"
+cp "$FIX/$AGORA_UUID.secret" "$RUN/agora.transport.key"
 chmod 600 "$RUN/agora.transport.key"
 
 # ── 4. Configs.

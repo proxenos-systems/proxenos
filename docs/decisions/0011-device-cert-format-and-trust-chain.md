@@ -30,6 +30,13 @@
 > v1 verifier accepts **depth-1 chains only**; depth ≥ 2 requires a future
 > `format_version` that defines the intermediate shape (see the inline ⚠ at
 > decision 2; [ADR 0016](0016-cert-format-multi-authority-reservations.md) item ⑦).
+>
+> **Reaffirmed by:** [ADR 0030](0030-device-identity-returns-to-uuid.md)
+> (2026-08-09) — the byzantion implementation drifted from decision 1's opaque
+> UUID to operator-typed member names in the `device_uuid` slot; no ADR ever
+> overrode the decision. ADR 0030 ratifies the return to phone-minted UUIDs at
+> cert/snapshot format v3 and adds the allocation, entropy, and rendering rules
+> decision 1 left open. See the inline ⚠ at decision 1.
 
 ## Context
 
@@ -75,6 +82,14 @@ chain roots).
    > `EndpointId` (type-tagged in the cert as `transport_key_kind`), not an X25519
    > WireGuard key. The device-identity-≠-keys model and key rotation semantics are
    > unchanged.
+
+   > ⚠ **Reaffirmed by ADR 0030 (2026-08-09):** the shipped byzantion
+   > implementation drifted to operator-typed member names in the `device_uuid`
+   > slot — documented in code comments and one invariants bullet, never decided
+   > in an ADR. ADR 0030 returns the field to this decision's phone-minted,
+   > never-reused UUID at cert/snapshot format v3 (a fresh ceremony re-enrolls
+   > every seat; human-friendly names become phone-side petnames rather than
+   > wire values). This decision's text needed no change — that is the point.
 
 2. **Trust chain: phone-rooted, depth-1 for prosumers, chain-depth ≥ 2 reserved.**
    The prosumer/self-host model is **mesh-root (phone) → device**, a single

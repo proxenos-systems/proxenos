@@ -169,7 +169,15 @@ decision, not a patch. Options worth weighing:
   case refusing to complete until durability is confirmed.
 
 (b) and (d) are cheap and preserve every current invariant; (a) and (c) are the
-ones that need a decision. **Note the protocol path is not redundant even if
+ones that need a decision.
+
+**Post-10.6b note (2026-08-10, the epoch-18 transition):** the bare
+`coord-publish` CLI cannot present an entitlement voucher, so the hosted
+relay now denies the workstation `pub` identity outright ("entitlement:
+missing voucher") — the publisher leg needs voucher presentation before it
+works against fsn1 at all (surfaced as the deferred pub-probe criterion in
+`../prds/gortyn/results/M1.1-b4.jsonl`; whatever amend-path tooling this
+note's redesign produces should carry it). **Note the protocol path is not redundant even if
 the boot file stays manual**: an operator with root on the box gets both
 properties from one `scp` + `reload`, but an operator *without* shell on the
 coordinator — the hosted relay case — has only the protocol. Whatever is

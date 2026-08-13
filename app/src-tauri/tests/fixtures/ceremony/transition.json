@@ -1,0 +1,40 @@
+{
+  "ceremony_id": "f4b2e9c0-0000-4000-8000-000000000000",
+  "existing": [],
+  "installed_epoch": 11,
+  "new": [
+    {
+      "capability_pubkey": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "endpoint_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "proposed_petname": "mac"
+    },
+    {
+      "capability_pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+      "endpoint_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "proposed_petname": "odin"
+    },
+    {
+      "capability_pubkey": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "endpoint_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "proposed_petname": "frigg"
+    },
+    {
+      "capability_pubkey": "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+      "endpoint_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "proposed_petname": "agora"
+    },
+    {
+      "capability_pubkey": "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5",
+      "endpoint_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "proposed_petname": "pub"
+    }
+  ],
+  "relays": [
+    {
+      "name": "fsn1",
+      "region": "eu-fsn1",
+      "url": "https://fsn1.relay.proxenos.systems"
+    }
+  ],
+  "version": 4
+}

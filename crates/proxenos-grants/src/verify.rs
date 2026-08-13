@@ -1,0 +1,633 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The one shared verify path (ADR 0029 decision 3, spike gate G1).
+//!
+//! Every enforcement point — the SSH ALPN accept, the ssh-agent sign verdict,
+//! the endpoint's hosted-dispatch arm — calls [`verify`]. There are no
+//! per-class verifiers and no per-consumer forks, because three
+//! independently-written verifiers would be three chances to disagree about
+//! what a grant means, and the disagreement would surface as authorization.
+//!
+//! Everything here is **offline**: the pinned root already verified the set, the
+//! snapshot resolves seats, the ledger is seat-local. No network round trip sits
+//! on this path; the phone round trip exists only at mint time.
+
+use proxenos_mesh_cert::{AuthorizedSet, CurrentGrantRecord, VerifiedGrantSet};
+
+use crate::binding::{Binding, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, decode_binding};
+use crate::ledger::GrantLedger;
+use crate::{GRANT_SET_FORWARD_SKEW_SECS, GrantClass, class_max_validity_secs};
+
+/// Who asked for a signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requester<'a> {
+    /// The enforcing seat itself.
+    SelfSeat,
+    /// A peer seat, by `device_uuid`, resolved from the mutually-authenticated
+    /// mesh connection — never from anything the requester asserts.
+    Peer(&'a str),
+}
+
+/// What kind of signature, and the context the enforcement point could prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignKind<'a> {
+    /// An SSH userauth signature.
+    Userauth {
+        /// The remote username from the to-be-signed blob.
+        user: &'a str,
+        /// The destination host-key fingerprint, **only if cryptographically
+        /// established**: either the `publickey-hostbound-v00@openssh.com`
+        /// to-be-signed blob's host key, or a `session-bind@openssh.com` whose
+        /// host-key signature over the session id verified. `None` when the
+        /// client proved no destination (pre-8.9 clients, and any server that
+        /// does not negotiate the hostbound method — which includes git hosting
+        /// front ends, so this is the common case, not the exotic one).
+        ///
+        /// An unverified assertion must never be passed here: the binding
+        /// treats this as proof.
+        dest_hostkey_fp: Option<&'a str>,
+    },
+    /// An SSHSIG (detached) signature. It opens no session, so it has no
+    /// destination on any client version; the namespace is the whole context.
+    Sshsig {
+        /// The SSHSIG namespace, e.g. `git`.
+        namespace: &'a str,
+    },
+}
+
+/// The operation an enforcement point is asking about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassOperation<'a> {
+    /// An inbound SSH stream on the `proxenos/ssh/1` ALPN.
+    SshAdmission {
+        /// The dialing seat's `device_uuid`, resolved from the authenticated
+        /// connection through the installed snapshot.
+        dialer: &'a str,
+        /// The service being reached on this seat.
+        target_service: &'a str,
+    },
+    /// One ssh-agent SIGN_REQUEST.
+    SshSigning {
+        /// The signing key's OpenSSH `SHA256:…` fingerprint.
+        key_fp: &'a str,
+        /// Who asked.
+        requester: Requester<'a>,
+        /// What was asked for.
+        kind: SignKind<'a>,
+    },
+    /// One dispatched hosted-inference request.
+    InferenceEgress {
+        /// The backend-kind discriminant of the selected pool's backend.
+        provider: &'a str,
+        /// The backend's endpoint host (aggregator kinds are distinguished only
+        /// by this).
+        endpoint_host: &'a str,
+        /// The resolved model identifier.
+        model: &'a str,
+        /// The resolved pool's derived capability class, or `None` when the
+        /// model is unclassified. Derived seat-locally from the selected pool
+        /// rather than threaded from the request, because the request may name
+        /// a concrete model that never passed through a class alias at all.
+        request_class: Option<&'a str>,
+    },
+}
+
+impl ClassOperation<'_> {
+    /// The class whose grants can cover this operation.
+    pub fn class(&self) -> GrantClass {
+        match self {
+            ClassOperation::SshAdmission { .. } => GrantClass::SshAdmission,
+            ClassOperation::SshSigning { .. } => GrantClass::SshSigning,
+            ClassOperation::InferenceEgress { .. } => GrantClass::InferenceEgress,
+        }
+    }
+}
+
+/// The inputs a seat brings to a verdict, all of them local.
+pub struct VerifyCtx<'a> {
+    /// The installed membership snapshot — resolves seat `device_uuid`s and
+    /// answers whether a peer is still a member.
+    pub snapshot: &'a AuthorizedSet,
+    /// The installed grant set. `None` means **deny everything**: a seat with
+    /// no installed set has no human authorization, and defaulting to permissive
+    /// would make "never received a grant set" indistinguishable from "was
+    /// granted everything".
+    pub set: Option<&'a VerifiedGrantSet>,
+    /// The seat user this verdict is for, in `UserId`'s canonical lowercase,
+    /// hyphenated UUID display form. Enforcement points should render their
+    /// typed local `UserId`, never copy this value from the grant record.
+    pub subject_user: &'a str,
+    /// This seat's own stable `device_uuid`.
+    ///
+    /// It is accepted only when the snapshot binds it to
+    /// [`Self::local_endpoint_id`]. Both values are required because an
+    /// `EndpointId` is not a fleet-unique reverse-lookup key.
+    pub local_device_uuid: &'a str,
+    /// This process's actual transport `EndpointId`, paired with
+    /// [`Self::local_device_uuid`] through the installed snapshot before any
+    /// grant is considered.
+    pub local_endpoint_id: [u8; 32],
+    /// Now, in unix seconds.
+    pub now_unix: u64,
+    /// How stale an installed set may be before every new operation denies.
+    /// Install-iff-greater blocks rollback but not *freeze*: a seat holding
+    /// seq 7 cannot otherwise distinguish "7 is newest" from "8 revoked me an
+    /// hour ago and my courier never delivered it".
+    ///
+    /// **Today this is the whole staleness rule, and that is not the end state.**
+    /// A set may also carry a signer-declared cadence
+    /// (`GrantSetPayload::refresh_interval_secs`), which ADR 0029 decision 4
+    /// specifies the enforcement layer narrows against as
+    /// `min(signer_declared, locally_configured)`. [`verify`] does NOT read it:
+    /// the narrowing belongs to the enforcement layer, which does not exist yet
+    /// (a ratified descope gating the first production consumer). A seat that
+    /// wants the signer's cadence honoured must apply the `min` itself until
+    /// then.
+    pub max_set_staleness_secs: u64,
+}
+
+/// Why an operation was denied. **Append-only from birth** — these strings
+/// enter the `grant.denied` audit vocabulary, so a new failure mode adds a
+/// variant, never a rename.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenyReason {
+    /// No grant set is installed on this seat.
+    NoGrantSet,
+    /// The installed set is older than the seat's staleness ceiling.
+    GrantSetStale,
+    /// No installed grant covers the operation.
+    NoMatchingGrant,
+    /// A grant matched in every other respect but is outside its validity
+    /// window. Distinguished from [`Self::NoMatchingGrant`] because "your grant
+    /// expired" and "you never had one" call for different operator actions.
+    GrantExpired,
+    /// The dialing or requesting peer is not a current member.
+    PeerNotMember,
+    /// The snapshot does not currently bind this enforcing subject seat's
+    /// `device_uuid` to its actual `EndpointId`. Distinct from
+    /// [`Self::PeerNotMember`]: losing the local seat and losing the remote
+    /// caller require different operator actions.
+    SubjectSeatNotMember,
+    /// A covering grant's validity window exceeds its class ceiling.
+    ClassWindowExceeded,
+    /// A covering grant's counted budget is exhausted.
+    BudgetExhausted,
+    /// The ledger could not be read, so remaining budget is UNKNOWN. Distinct
+    /// from [`Self::BudgetExhausted`]: "you are out" and "I cannot tell" call
+    /// for different operator responses, and collapsing them would report a
+    /// database fault as a policy outcome.
+    LedgerUnavailable,
+    /// A covering grant is marked human-in-loop, and no live factor channel
+    /// exists to ask (ADR 0029 decision 6). Registered from birth; it becomes
+    /// reachable behavior, not a format event, when that channel ships.
+    PromptUnavailable,
+    /// The installed set's OUTER scope names a different seat than the
+    /// snapshot-proved local one. Distinct from
+    /// [`Self::SubjectSeatNotMember`]: at this guard the local seat's snapshot
+    /// proof has already SUCCEEDED — the set is simply addressed elsewhere,
+    /// which calls for installing the right set, not for re-enrolling the
+    /// seat.
+    GrantSetScopeMismatch,
+}
+
+impl DenyReason {
+    /// The append-only audit reason string.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NoGrantSet => "no_grant_set",
+            Self::GrantSetStale => "grant_set_stale",
+            Self::NoMatchingGrant => "no_matching_grant",
+            Self::GrantExpired => "grant_expired",
+            Self::PeerNotMember => "peer_not_member",
+            Self::SubjectSeatNotMember => "subject_seat_not_member",
+            Self::ClassWindowExceeded => "class_window_exceeded",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::LedgerUnavailable => "ledger_unavailable",
+            Self::PromptUnavailable => "prompt_unavailable",
+            Self::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+        }
+    }
+}
+
+/// The outcome of a verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Authorized by the named grant. When that grant was counted, one use has
+    /// already been spent — the spend happens inside [`verify`] so that
+    /// exactly-once rides the ledger's atomic step rather than a
+    /// check-then-act the caller could interleave.
+    Allow {
+        /// The grant that authorized it — the audit and revocation reference.
+        grant_id: String,
+    },
+    /// Refused, with the reason nearest to authorization that was reached.
+    Deny(DenyReason),
+}
+
+/// Rank a denial by how close it came, so the reported reason is the most
+/// specific one any candidate reached. An operator debugging a refusal needs
+/// "your budget is spent", not "nothing matched".
+fn specificity(reason: DenyReason) -> u8 {
+    match reason {
+        DenyReason::NoMatchingGrant => 0,
+        DenyReason::PeerNotMember => 1,
+        DenyReason::SubjectSeatNotMember => 1,
+        DenyReason::GrantExpired => 2,
+        DenyReason::ClassWindowExceeded => 3,
+        DenyReason::PromptUnavailable => 4,
+        DenyReason::BudgetExhausted => 5,
+        // Ranked above an exhausted budget: a fault is strictly nearer the
+        // truth than a policy answer we did not actually compute.
+        DenyReason::LedgerUnavailable => 6,
+        // The set-level reasons are early returns that never enter the
+        // candidate accumulation, so their rank is cosmetic — but the match
+        // stays exhaustive so a new variant cannot ship unranked.
+        DenyReason::NoGrantSet | DenyReason::GrantSetStale | DenyReason::GrantSetScopeMismatch => 7,
+    }
+}
+
+/// Does `binding` cover `op`? Pure set membership — no clock, no ledger, no
+/// snapshot.
+fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid: &str) -> bool {
+    match binding {
+        Binding::SshAdmissionV1(b) => match op {
+            ClassOperation::SshAdmission {
+                dialer,
+                target_service,
+            } => {
+                b.dialer_device_uuids.iter().any(|d| d == dialer)
+                    && b.target_services.iter().any(|s| s == target_service)
+            }
+            ClassOperation::SshSigning { .. } | ClassOperation::InferenceEgress { .. } => false,
+        },
+        Binding::SshSigningV1(b) => match op {
+            ClassOperation::SshSigning {
+                key_fp,
+                requester,
+                kind,
+            } => {
+                let requester_ok = match requester {
+                    Requester::SelfSeat => b.allow_self_requester,
+                    Requester::Peer(uuid) => {
+                        // A peer naming this seat's own device_uuid is the self
+                        // case arriving over the wire; it must not borrow the peer
+                        // list's authority.
+                        if *uuid == local_device_uuid {
+                            b.allow_self_requester
+                        } else {
+                            b.requester_device_uuids.iter().any(|r| r == uuid)
+                        }
+                    }
+                };
+                if !requester_ok || !b.key_fingerprints.iter().any(|k| k == key_fp) {
+                    return false;
+                }
+                match kind {
+                    SignKind::Userauth {
+                        user,
+                        dest_hostkey_fp,
+                    } => {
+                        if !b.kinds.iter().any(|k| k == SIGN_KIND_USERAUTH) {
+                            return false;
+                        }
+                        let user_ok = b.any_user || b.users.iter().any(|u| u == user);
+                        let dest_ok = match dest_hostkey_fp {
+                            Some(fp) => {
+                                b.any_destination
+                                    || b.dest_hostkey_fingerprints.iter().any(|d| d == fp)
+                            }
+                            // No destination was proved. `any_destination` does NOT
+                            // cover this: "any host" and "a host I cannot identify"
+                            // are different authorizations, and conflating them
+                            // would silently admit every pre-8.9 client under a
+                            // grant that meant "anywhere, but I want to know where".
+                            None => b.allow_unbound_destination,
+                        };
+                        user_ok && dest_ok
+                    }
+                    SignKind::Sshsig { namespace } => {
+                        b.kinds.iter().any(|k| k == SIGN_KIND_SSHSIG)
+                            && b.sshsig_namespaces.iter().any(|n| n == namespace)
+                    }
+                }
+            }
+            ClassOperation::SshAdmission { .. } | ClassOperation::InferenceEgress { .. } => false,
+        },
+        Binding::InferenceEgressV1(b) => match op {
+            ClassOperation::InferenceEgress {
+                provider,
+                endpoint_host,
+                model,
+                request_class,
+            } => {
+                let scope_ok = b.provider_scopes.iter().any(|s| {
+                    s.provider == *provider
+                        && (s.any_endpoint_host || s.endpoint_host == *endpoint_host)
+                        && (s.any_model || s.models.iter().any(|m| m == model))
+                });
+                // Class semantics are dynamic by ratified decision (phase-1 PRD,
+                // 2026-08-10): `request_class` is the seat's CURRENT label for the
+                // model, so a relabel re-points class-scoped coverage — bounded by
+                // the model dimension above, which a relabel can never widen.
+                let class_ok = if b.any_request_class {
+                    true
+                } else {
+                    // An unclassified model cannot satisfy a class-constrained
+                    // grant: fail closed rather than treating "unknown" as "fine".
+                    match request_class {
+                        Some(c) => b.request_classes.iter().any(|rc| rc == c),
+                        None => false,
+                    }
+                };
+                scope_ok && class_ok
+            }
+            ClassOperation::SshAdmission { .. } | ClassOperation::SshSigning { .. } => false,
+        },
+    }
+}
+
+/// Validate the enforcing seat's claimed stable name against its actual
+/// transport identity.
+///
+/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup.
+/// More than one current device may present the same endpoint id, so reversing
+/// through [`AuthorizedSet::device_uuid_of`] would choose by randomized
+/// `HashMap` iteration and make grant scope nondeterministic.
+fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
+    (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id))
+        .then_some(ctx.local_device_uuid)
+}
+
+/// Does the installed set's OUTER scope (if any) name the snapshot-proved
+/// local seat? Vacuously true with no set installed — absence is
+/// [`DenyReason::NoGrantSet`]'s to report, downstream.
+///
+/// This re-check exists because `verify_grant_set` already compared the
+/// scope, but against a string its caller supplied — and nothing couples that
+/// string to the identity this verifier proves. A set scoped to a look-alike
+/// name verifies under an installer that passes the look-alike, then would
+/// authorize here because only the inner records are re-examined. The inner
+/// half is transitively safe (a record's seat scope is checked against the
+/// proved name); the outer half is not, so it is checked rather than trusted.
+///
+/// Checked immediately after the local-seat proof and BEFORE peer membership:
+/// a wrong-seat set is a property of the installed set itself, and reporting
+/// a coincidentally removed peer instead would misattribute the fault.
+fn set_scope_binds_local(ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
+    ctx.set
+        .and_then(|set| set.scope_device_uuid())
+        .is_none_or(|scope| scope == local_device_uuid)
+}
+
+/// Is the peer this operation names still a current member?
+fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
+    let peer = match op {
+        ClassOperation::SshAdmission { dialer, .. } => Some(*dialer),
+        ClassOperation::SshSigning {
+            requester: Requester::Peer(uuid),
+            ..
+        } if *uuid != local_device_uuid => Some(*uuid),
+        _ => None,
+    };
+    match peer {
+        Some(uuid) => ctx.snapshot.endpoint_of(uuid).is_some(),
+        None => true,
+    }
+}
+
+/// The candidates that match this operation on identity and class, paired with
+/// their decoded bindings. Shared by [`verify`] and [`covered`] so the two can
+/// never disagree about which grants are even eligible.
+fn candidates<'s>(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'s>,
+    local_device_uuid: &str,
+) -> Result<(Vec<(CurrentGrantRecord<'s>, Binding)>, bool), DenyReason> {
+    let Some(set) = ctx.set else {
+        return Err(DenyReason::NoGrantSet);
+    };
+    let class = op.class();
+    let mut expired_covering = false;
+    let mut out = Vec::new();
+    for record in set.records() {
+        let profile = record.profile();
+        if profile.class() != class.discriminant()
+            || record.seat_device_uuid() != local_device_uuid
+            || record.subject_user() != ctx.subject_user
+        {
+            continue;
+        }
+        // valid_at is the ONLY door to the binding, by construction in
+        // mesh-cert: an expired grant's authorizing field is unreachable, so
+        // "forgot to check expiry" is a compile error rather than a review
+        // catch.
+        let Some(current) = record.valid_at(ctx.now_unix) else {
+            // Re-open the clock gate at `not_before` (inclusive) purely to read
+            // the binding: "your grant expired" is only the right answer when
+            // the expired grant would actually have covered this operation.
+            // Flagging every out-of-window record of the same class would
+            // report expiry for operations no grant ever authorized, and — far
+            // worse — the old `out.is_empty()` guard SUPPRESSED it whenever any
+            // unrelated grant was live.
+            if let Some(at_start) = record.valid_at(record.not_before_unix())
+                && let Ok(b) = decode_binding(profile, at_start.binding())
+                && binding_covers(&b, op, local_device_uuid)
+            {
+                expired_covering = true;
+            }
+            continue;
+        };
+        let Ok(binding) = decode_binding(profile, current.binding()) else {
+            continue;
+        };
+        out.push((current, binding));
+    }
+    Ok((out, expired_covering))
+}
+
+/// Decide whether `op` is authorized, spending a counted budget if one applies.
+///
+/// Order, and why it is this order:
+/// 1. **Staleness first**, over the whole set — a seat that may be missing a
+///    revocation should not be reasoning about individual grants at all.
+/// 2. Check that the snapshot binds this process's claimed `device_uuid` to its
+///    actual `EndpointId`, which proves the subject seat is current and yields
+///    the only seat scope the verifier will accept; then that the installed
+///    set's OUTER scope names that proved seat; then any operation-named
+///    peer's membership.
+/// 3. Class, seat scope, subject, and validity window.
+/// 4. Whether the binding covers the operation, then the class ceiling, then
+///    the human-in-loop mark. Coverage comes first deliberately: a reason like
+///    `class_window_exceeded` is only meaningful for a candidate that actually
+///    covers the operation, so testing it on non-covering candidates would
+///    attribute a refusal to the wrong grant.
+/// 5. **The ledger last**, because a spend is irreversible: nothing may consume
+///    a use until every other condition has already passed.
+///
+/// **Not cancellation-safe past the ledger await.** A spend commits inside
+/// `try_spend`, so a dropped future can consume a use that no caller ever
+/// observes as an `Allow`. Enforcement points must not wrap this in a
+/// `timeout`/`select!` that abandons it; bound the ledger inside its own
+/// implementation instead.
+///
+/// Candidates are consulted **uncounted first, then counted in `grant_id`
+/// order**. Without a fixed order, which budget burned would depend on
+/// iteration, and a standing uncounted grant could be shadowed by a counted
+/// sibling that silently spent a use to authorize what was already free.
+pub async fn verify(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+) -> Verdict {
+    if let Some(set) = ctx.set {
+        // A set dated in the future would make `now - issued_at` saturate to
+        // zero and read as eternally fresh — so a composer bug (JS milliseconds
+        // through the JSON ceremony rail) or a hostile one could switch the
+        // staleness gate off permanently. Refuse forward-dating outright, the
+        // envelope/voucher skew idiom.
+        if set.issued_at_unix() > ctx.now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS)
+            || ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
+        {
+            return Verdict::Deny(DenyReason::GrantSetStale);
+        }
+    }
+    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+        return Verdict::Deny(DenyReason::SubjectSeatNotMember);
+    };
+    if !set_scope_binds_local(ctx, local_device_uuid) {
+        return Verdict::Deny(DenyReason::GrantSetScopeMismatch);
+    }
+    if !peer_is_member(op, ctx, local_device_uuid) {
+        return Verdict::Deny(DenyReason::PeerNotMember);
+    }
+    let (mut matched, expired_covering) = match candidates(op, ctx, local_device_uuid) {
+        Ok(c) => c,
+        Err(reason) => return Verdict::Deny(reason),
+    };
+    let mut worst = if expired_covering {
+        DenyReason::GrantExpired
+    } else {
+        DenyReason::NoMatchingGrant
+    };
+
+    matched.sort_by(|a, b| {
+        a.0.use_count()
+            .is_some()
+            .cmp(&b.0.use_count().is_some())
+            .then_with(|| a.0.grant_id().cmp(b.0.grant_id()))
+    });
+
+    for (record, binding) in &matched {
+        if !binding_covers(binding, op, local_device_uuid) {
+            continue;
+        }
+        let window = record
+            .expires_at_unix()
+            .saturating_sub(record.not_before_unix());
+        if window > class_max_validity_secs(op.class()) {
+            worst = worst.max_by(DenyReason::ClassWindowExceeded);
+            continue;
+        }
+        if record.human_in_loop() {
+            worst = worst.max_by(DenyReason::PromptUnavailable);
+            continue;
+        }
+        match record.use_count() {
+            None => {
+                return Verdict::Allow {
+                    grant_id: record.grant_id().to_owned(),
+                };
+            }
+            Some(limit) => match ledger
+                .try_spend(record.grant_id(), limit, ctx.now_unix)
+                .await
+            {
+                Ok(true) => {
+                    return Verdict::Allow {
+                        grant_id: record.grant_id().to_owned(),
+                    };
+                }
+                Ok(false) => worst = worst.max_by(DenyReason::BudgetExhausted),
+                // A ledger that cannot be read cannot be known to have uses
+                // left, so a storage fault denies — but says so by its own name.
+                Err(_) => worst = worst.max_by(DenyReason::LedgerUnavailable),
+            },
+        }
+    }
+    Verdict::Deny(worst)
+}
+
+impl DenyReason {
+    fn max_by(self, other: DenyReason) -> DenyReason {
+        if specificity(other) > specificity(self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// Is `op` still authorized *right now*, ignoring budgets — the predicate the
+/// mesh sweep uses to decide whether a live connection may stay up.
+///
+/// **The ledger is deliberately skipped.** Budgets gate NEW operations; an
+/// exhausted count is not a withdrawal of authorization, and consulting it here
+/// would tear down the very stream a count-of-1 admission grant just admitted.
+/// Teardown triggers are revocation-by-omission, TTL expiry, and membership
+/// loss.
+///
+/// Membership is checked for both the enforcing subject seat and any peer the
+/// operation names. This makes the predicate safe for consumers without a
+/// separate membership sweep, and keeps subject-seat revocation effective for
+/// local-only operations such as inference egress and self-requested signing.
+///
+/// **Staleness is the other deliberate skip**, alongside the ledger: this
+/// function does not read `ctx.max_set_staleness_secs` at all. A sweep that
+/// wants a frozen-courier seat to tear down live connections must compare
+/// `set.issued_at_unix()` against its own ceiling BEFORE calling. (Whether it
+/// should is an open operator decision; the point here is that no value in that
+/// field changes this function in either direction.)
+pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
+    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+        return false;
+    };
+    if !set_scope_binds_local(ctx, local_device_uuid) {
+        return false;
+    }
+    if !peer_is_member(op, ctx, local_device_uuid) {
+        return false;
+    }
+    match candidates(op, ctx, local_device_uuid) {
+        Ok((matched, _)) => matched.iter().any(|(record, binding)| {
+            !record.human_in_loop()
+                && record
+                    .expires_at_unix()
+                    .saturating_sub(record.not_before_unix())
+                    <= class_max_validity_secs(op.class())
+                && binding_covers(binding, op, local_device_uuid)
+        }),
+        Err(_) => false,
+    }
+}
+
+/// The ssh-agent sign-verdict front door. A thin alias so the enforcement point
+/// reads as what it is, while sharing one implementation with every other class.
+pub async fn sign_verdict(
+    key_fp: &str,
+    requester: Requester<'_>,
+    kind: SignKind<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+) -> Verdict {
+    verify(
+        &ClassOperation::SshSigning {
+            key_fp,
+            requester,
+            kind,
+        },
+        ctx,
+        ledger,
+    )
+    .await
+}

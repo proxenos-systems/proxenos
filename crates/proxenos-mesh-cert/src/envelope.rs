@@ -35,7 +35,7 @@
 //! [`AuthorizedSet`], so a revoked issuer's envelopes die with the epoch that
 //! removed it — zero new revocation machinery.
 
-use ed25519_dalek::{Signer, Verifier};
+use ed25519_dalek::Signer;
 use prost::Message;
 
 use crate::AuthorizedSet;
@@ -385,6 +385,10 @@ impl VerifiedEnvelope {
 /// dominates the required grant) is the daemon's, on
 /// [`VerifiedEnvelope::grant_payload`] — this crate never decodes grants.
 ///
+/// Clause 3 verifies over the RECEIVED payload bytes exactly as carried —
+/// never a re-encoding — so a signature-covered unknown payload field
+/// verifies and is semantically inert.
+///
 /// Passing the CURRENT installed set is what makes revocation = membership
 /// epoch true: authority is never cached across requests; a revoked issuer
 /// fails clause 2 the moment the new epoch installs.
@@ -412,6 +416,13 @@ pub fn verify_envelope(
     // Clause 3: the domain-separated signature under the issuer's capability
     // key. An unparseable slot (wrong length / invalid point) is BadSignature
     // — see the variant docs.
+    //
+    // `verify_strict`, NOT `verify`: the permissive check accepts the
+    // cofactorless equation [S]B = R + [k]A, which for a low-order A is
+    // satisfied by S = 0, R = A over ANY message — a forgery needing no
+    // private key. `crate::is_valid_capability_pubkey` keeps such a slot out
+    // of the set at cert mint and verify; this is the second line, so a key
+    // reaching here from a pre-hardening path still cannot be forged under.
     let pk_bytes: [u8; 32] = issuer
         .capability_pubkey
         .as_slice()
@@ -421,7 +432,7 @@ pub fn verify_envelope(
         .map_err(|_| EnvelopeError::BadSignature)?;
     let sig = ed25519_dalek::Signature::from_slice(&envelope.sig)
         .map_err(|_| EnvelopeError::BadSignature)?;
-    vk.verify(&domain_separated(&envelope.payload), &sig)
+    vk.verify_strict(&domain_separated(&envelope.payload), &sig)
         .map_err(|_| EnvelopeError::BadSignature)?;
 
     // Clause 4: audience == the presenting peer (resolved via the set's
@@ -447,6 +458,10 @@ pub fn verify_envelope(
 mod tests {
     use super::*;
     use crate::{CertPayload, MeshRoot, VerifierPolicy};
+    // The permissive verifier, for the arms that assert what it would have
+    // accepted — production clause 3 uses `verify_strict`.
+    use ed25519_dalek::Verifier;
+    use std::collections::{HashMap, HashSet};
 
     const NOW: u64 = 1_800_000_000;
 
@@ -506,16 +521,20 @@ mod tests {
         let audience_endpoint = [2u8; 32];
         let slot = issuer_capability.unwrap_or_else(|| issuer_key.public_bytes().to_vec());
         let certs = vec![
-            root.mint(member_payload(issuer_endpoint, "dev-a", slot))
-                .unwrap(),
+            root.mint(member_payload(
+                issuer_endpoint,
+                "00000000-0000-4000-8000-0000000000da",
+                slot,
+            ))
+            .unwrap(),
             root.mint(member_payload(
                 audience_endpoint,
-                "dev-b",
+                "00000000-0000-4000-8000-0000000000db",
                 audience_key.public_bytes().to_vec(),
             ))
             .unwrap(),
         ];
-        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
         let set = AuthorizedSet::from_snapshot(
             &snapshot,
             &root.root_public_sec1(),
@@ -531,12 +550,56 @@ mod tests {
         }
     }
 
+    /// A world whose issuer slot bypasses the cert plane entirely: the set is
+    /// built by hand because [`crate::verify_cert`] now refuses every slot
+    /// these arms need to place, so no snapshot can carry one. That refusal IS
+    /// the first line ([`crate::tests::weak_capability_pubkey_never_reaches_a_set`]);
+    /// these arms exercise the second — clause 3's `verify_strict` holding on a
+    /// key that reached the verifier anyway.
+    ///
+    /// The set is an EXHAUSTIVE struct literal on purpose: a new
+    /// [`AuthorizedSet`] field breaks this build, which is the prompt to decide
+    /// what the field should be for a hand-built set. Do NOT "fix" that with
+    /// `..Default::default()` — `AuthorizedSet` derives `Default`, so the
+    /// spread would absorb every future field silently and this helper would
+    /// stop tracking the type.
+    fn world_with_raw_issuer_slot(slot: Vec<u8>) -> World {
+        let issuer_endpoint = [1u8; 32];
+        let audience_endpoint = [2u8; 32];
+        World {
+            set: AuthorizedSet {
+                ids: HashSet::from([issuer_endpoint, audience_endpoint]),
+                members: HashMap::from([
+                    (
+                        "00000000-0000-4000-8000-0000000000da".to_string(),
+                        crate::MemberRecord {
+                            endpoint_id: issuer_endpoint,
+                            capability_pubkey: slot,
+                        },
+                    ),
+                    (
+                        "00000000-0000-4000-8000-0000000000db".to_string(),
+                        crate::MemberRecord {
+                            endpoint_id: audience_endpoint,
+                            capability_pubkey: vec![],
+                        },
+                    ),
+                ]),
+                epoch: 1,
+                relay_entries: vec![],
+            },
+            issuer_key: CapabilityKey::generate(),
+            issuer_endpoint,
+            audience_endpoint,
+        }
+    }
+
     fn valid_payload() -> CapabilityEnvelopePayload {
         CapabilityEnvelopePayload {
             format_version: 0, // stamped by mint
             grant_payload: b"opaque-grant-bytes".to_vec(),
-            issuer_device_uuid: "dev-a".to_string(),
-            audience_device_uuid: "dev-b".to_string(),
+            issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
+            audience_device_uuid: "00000000-0000-4000-8000-0000000000db".to_string(),
             issued_at_unix: NOW - 60,
             expires_at_unix: NOW - 60 + ENVELOPE_DEFAULT_TTL_SECS,
             on_behalf_of_session: "11111111-2222-3333-4444-555555555555".to_string(),
@@ -549,10 +612,47 @@ mod tests {
         let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
         let verified = verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap();
         assert_eq!(verified.grant_payload(), b"opaque-grant-bytes");
-        assert_eq!(verified.issuer_device_uuid(), "dev-a");
+        assert_eq!(
+            verified.issuer_device_uuid(),
+            "00000000-0000-4000-8000-0000000000da"
+        );
         assert_eq!(
             verified.on_behalf_of_session(),
             "11111111-2222-3333-4444-555555555555"
+        );
+    }
+
+    #[test]
+    fn a_resigned_unknown_envelope_payload_field_verifies_with_known_field_semantics() {
+        // The grant plane's payload compatibility rule at the envelope: an
+        // unknown payload field the issuer's CAPABILITY key signed verifies,
+        // with semantics equal to the known-field decode. The envelope format
+        // is frozen, so nothing emits such bytes today — this pins the
+        // verifier against the two canonicalizing refactor shapes
+        // (re-encode-then-verify, strict non-canonical refusal), either of
+        // which would land green on every round-trip test because mint output
+        // is canonical by construction.
+        let w = world();
+        let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
+
+        // Field 1000, wire type 2: key = (1000 << 3) | 2 = 8002 = varint
+        // [0xC2, 0x3E], then a 3-byte body — far above every real payload tag.
+        let mut appended = envelope.payload.clone();
+        appended.extend_from_slice(&[0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC]);
+        let sig = w.issuer_key.signing.sign(&domain_separated(&appended));
+        let resigned = CapabilityEnvelope {
+            payload: appended,
+            sig: sig.to_bytes().to_vec(),
+        };
+
+        let verified = verify_envelope(&resigned, &w.audience_endpoint, &w.set, NOW)
+            .expect("a signature-covered unknown payload field must verify");
+        assert_eq!(verified.grant_payload(), b"opaque-grant-bytes");
+        // "Semantically inert" made exact: the decode equals the known-field
+        // decode, field for field.
+        assert_eq!(
+            CapabilityEnvelopePayload::decode(resigned.payload.as_slice()).expect("decode"),
+            CapabilityEnvelopePayload::decode(envelope.payload.as_slice()).expect("decode"),
         );
     }
 
@@ -696,7 +796,7 @@ mod tests {
     fn unknown_issuer_is_refused_before_any_signature_check() {
         let w = world();
         let mut p = valid_payload();
-        p.issuer_device_uuid = "dev-nobody".to_string();
+        p.issuer_device_uuid = "00000000-0000-4000-8000-0000000000d0".to_string();
         let envelope = mint_envelope(&w.issuer_key, p).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
@@ -719,14 +819,55 @@ mod tests {
 
     #[test]
     fn unparseable_capability_slot_is_bad_signature() {
-        // Wrong-length slot bytes (a cert the phone would never mint): no
-        // signature can verify under an unparseable key.
-        let w = world_with_issuer_capability(Some(vec![0xAB; 16]));
+        // Wrong-length slot bytes: no signature can verify under an
+        // unparseable key.
+        let w = world_with_raw_issuer_slot(vec![0xAB; 16]);
         let envelope = mint_envelope(&w.issuer_key, valid_payload()).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
             EnvelopeError::BadSignature
         );
+    }
+
+    /// The Ed25519 identity point (0, 1) in compressed form: y = 1 little-endian
+    /// with a zero x-sign bit. A canonical encoding `VerifyingKey::from_bytes`
+    /// accepts, of order 1.
+    const IDENTITY_POINT: [u8; 32] = {
+        let mut b = [0u8; 32];
+        b[0] = 1;
+        b
+    };
+
+    #[test]
+    fn low_order_capability_key_cannot_be_forged_under() {
+        // The keyless forgery: for a low-order A the cofactorless equation
+        // [S]B = R + [k]A is satisfied by S = 0, R = A over ANY message, so
+        // this 64-byte constant needs no private key — there is none in this
+        // test. `verify_strict` in clause 3 is what refuses it.
+        //
+        let mut sig = [0u8; 64];
+        sig[0] = 1; // R = the identity point; S stays zero
+
+        let mut payload = valid_payload();
+        payload.format_version = ENVELOPE_FORMAT_VERSION;
+        let envelope = CapabilityEnvelope {
+            payload: payload.encode_to_vec(),
+            sig: sig.to_vec(),
+        };
+
+        for (name, slot) in [
+            ("identity", IDENTITY_POINT),
+            // y = 0 decompresses to a point of order 4 — the value a zeroed
+            // provisioning buffer produces.
+            ("all-zeros", [0u8; 32]),
+        ] {
+            let w = world_with_raw_issuer_slot(slot.to_vec());
+            assert_eq!(
+                verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
+                EnvelopeError::BadSignature,
+                "low-order slot {name:?} must not admit the forgery"
+            );
+        }
     }
 
     #[test]
@@ -746,7 +887,7 @@ mod tests {
         );
         // Audience device not in the set.
         let mut p = valid_payload();
-        p.audience_device_uuid = "dev-nobody".to_string();
+        p.audience_device_uuid = "00000000-0000-4000-8000-0000000000d0".to_string();
         let envelope = mint_envelope(&w.issuer_key, p).unwrap();
         assert_eq!(
             verify_envelope(&envelope, &w.audience_endpoint, &w.set, NOW).unwrap_err(),
@@ -836,22 +977,28 @@ mod tests {
         let certs = vec![
             root.mint(member_payload(
                 [1u8; 32],
-                "dev-a",
+                "00000000-0000-4000-8000-0000000000da",
                 issuer_key.public_bytes().to_vec(),
             ))
             .unwrap(),
-            root.mint(member_payload([2u8; 32], "dev-b", vec![]))
-                .unwrap(),
+            root.mint(member_payload(
+                [2u8; 32],
+                "00000000-0000-4000-8000-0000000000db",
+                vec![],
+            ))
+            .unwrap(),
         ];
         let epoch1 = AuthorizedSet::from_snapshot(
-            &root.sign_snapshot(1, &certs, &[]),
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
             &root.root_public_sec1(),
             NOW,
             VerifierPolicy::AllowDevSoftware,
         )
         .unwrap();
         let epoch2 = AuthorizedSet::from_snapshot(
-            &root.sign_snapshot(2, &certs, &["dev-a"]),
+            &root
+                .sign_snapshot(2, &certs, &["00000000-0000-4000-8000-0000000000da"])
+                .expect("sign snapshot"),
             &root.root_public_sec1(),
             NOW,
             VerifierPolicy::AllowDevSoftware,

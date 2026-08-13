@@ -2221,7 +2221,7 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 
 ---
 
-## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, 0016, forthcoming v2)
+## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, 0016, 0030 proposed, forthcoming v2)
 
 See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
 `docs/decisions/0012-zero-knowledge-boundary.md`,
@@ -2341,13 +2341,35 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   **authorized-relay set** (`RelayEntry { name, url, roles, region }`,
   tag 6 — authorization + service metadata, NEVER mesh peers; roles are
   closed bitflags, per-bit ignore-unknown; the empty set is the
-  LAN-only posture). Verifiers are STRICT v2-only (v1 refused loudly by
-  name — the retained v1 vectors are executable refusal fixtures). The
-  byzantion/1.2 freeze DISCIPLINE continues at v2 verbatim: tags and
-  label constants are append-only, verifiers reject unknown versions,
-  and any further trust-affecting change is a v3 + a new ADR
-  (`0042`-class riders fold in). The capability envelope is untouched
-  (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
+  LAN-only posture). The byzantion/1.2 freeze DISCIPLINE continued at v2
+  verbatim: tags and label constants are append-only, verifiers reject
+  unknown versions, and any further trust-affecting change is a new
+  version + a new ADR (`0042`-class riders fold in). The capability
+  envelope is untouched (`ENVELOPE_FORMAT_VERSION` 1 — already
+  domain-separated).
+- The cert/snapshot formats are **v3 as of gortyn/1.1 (ADR 0030)** —
+  the verify-side grammar restriction that returns device identity to
+  ADR 0011's phone-minted UUID. At v3: `CertPayload.device_uuid` and
+  every `RevocationPayload.revoked_device_uuids` entry must satisfy
+  `is_canonical_device_uuid` (36-byte lowercase-hyphenated, shape-only,
+  version-nibble-agnostic) at BOTH mint sites (`MeshRoot::mint`,
+  `external_cert_signing_bytes`) AND independently at verify
+  (`verify_cert`, `verify_revocation`); one `EndpointId` or one
+  non-empty capability key admitted under two distinct `device_uuid`s
+  REFUSES the whole snapshot at `AuthorizedSet::from_snapshot`
+  (`DuplicateEndpointBinding`/`DuplicateCapabilityBinding` — up from
+  unchecked; empty capability slots never collide; duplicate
+  `device_uuid` keeps keep-first-WARN); per-type v3 domain labels are
+  appended beside the retained v2 constants (revocation has NO version
+  field — it versions with its snapshot; its v3 is label + grammar
+  only). Verifiers are STRICT v3-only (v1 AND v2 refused loudly by
+  name — both retained vector families are executable refusal
+  fixtures). The confirmation-words rendering (ADR 0030 d4 as amended)
+  is presentation-only and domain-prefixed
+  (`proxenos-confirmation-words-uuid-v1\0`; the humanhash 256-word list
+  is the committed cross-language fixture) — never on the wire, never
+  an identifier. The freeze discipline continues at v3 verbatim; any
+  further trust-affecting change is a v4 + a new ADR.
 - **The relay-entitlement voucher is the FOURTH `LABEL || payload`
   root-signed artifact (byzantion/10.1, ADR 0028 decision 3).**
   `proxenos-mesh-cert/voucher.rs` — P-256/RFC 6979 over
@@ -2983,14 +3005,114 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
-- The ceremony request schema is **version 3 (byzantion/5.2)**:
-  `capability_pubkey` stays required per member (the v2 rules), and
-  **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never
-  an omission accident; a stale v2 composer fails loudly instead of
-  silently minting an empty ceiling — and the Mac-side composer mirrors
-  the discipline: `--relay …` XOR `--lan-only`, an unstated ceiling
-  refuses at compose; the phone's diff screen stays the second gate).
-  Proxenos Root accepts v3 ONLY (v1/v2 → `unsupportedVersion`, loudly,
+- **A `device_uuid` is permanently bound to its first enrollment, and is
+  the phone-minted canonical UUID (gortyn/1.1, ADR 0030 — as built at the
+  epoch-18 transition ceremony, 2026-08-10).** It is simultaneously the
+  member name and the seat scope a factor-signed grant names, so reviving a
+  retired identifier would be a **silent grant transfer** — every grant
+  scoped to it would follow it onto new hardware. The rule is now
+  structural, not procedural: the phone allocates the UUID at approval
+  (`SecRandomCopyBytes` + RFC 9562 v4 bits, collision-refusing), a removed
+  member can never return as `existing`, and retired identifiers persist as
+  (uuid, last-petname) tombstones in the phone Baseline — a ceremony
+  presenting one refuses BY NAME, making G5's revival detectable on the
+  signing device rather than merely forbidden. The name-era identifiers
+  (`mac`, `odin`, …) retired wholesale at epoch 18 and are tombstoned;
+  audit rows written before the cutover carry them forever (the documented
+  seam — nothing renames the past). `AuthorizedSet::from_snapshot` keeps
+  the seat half: a second cert bearing an admitted `device_uuid` drops
+  entirely, **keep-first with a WARN** (neither its endpoint nor its
+  capability key admits — the mix-and-match state the signed snapshot
+  exists to prevent), and at v3 a duplicate EndpointId or capability key
+  across DISTINCT device_uuids refuses the whole snapshot.
+- **A cert's key slots are validated structurally by the validator, not by
+  their eventual consumers (gortyn/1.1).** A non-empty `capability_pubkey`
+  MUST be exactly 32 bytes, a canonical Ed25519 encoding, and a point of
+  **exactly prime order** (`is_valid_capability_pubkey`) — refused as
+  `WeakCapabilityKey` at both mint sites AND independently at `verify_cert`,
+  so a root-signed payload that never passed a mint guard still fails; an
+  EMPTY slot stays a fielded shape and skips the rule. `endpoint_id` MUST be
+  32 bytes at `verify_cert` (`MalformedEndpointId`), no longer deferred to
+  `to_id32`. Envelope clause 3 verifies with **`verify_strict`**, never the
+  permissive `verify`. Both order clauses are load-bearing and neither
+  implies the other: the identity point is torsion-free, and a mixed-order
+  key is not low-order. Rationale, the reproduced forgery, and the residual:
+  [`mesh-cert-crypto-review.md`](mesh-cert-crypto-review.md) finding 6.
+  A weak-keyed cert DROPS at set-build (fail-closed, logged) rather than
+  refusing the snapshot — one bad cert is never a fleet-wide
+  authorization-DoS lever. This is strictness-only verifier policy: no
+  format bump, and no live member is affected (an honest key is `[s]B` and
+  therefore always prime-order — proved against the epoch-18 fleet by the
+  env-gated `the_live_snapshot_still_installs_under_the_weak_key_rule`).
+- **Every mesh-cert payload verifier verifies the RECEIVED payload bytes —
+  never a canonicalization (gortyn/1.1).** `verify_cert`,
+  `AuthorizedSet::from_snapshot`, `verify_revocation`, `verify_envelope`,
+  `verify_voucher`, and `verify_grant_record` / `verify_grant_set` all check
+  the signature over `label || payload` exactly as carried; semantics come
+  from the permissive prost decode, so an unknown payload field that a
+  future signer SIGNED verifies on today's verifier and is semantically
+  inert — the forward-compat posture (an appended tag may only be an
+  additive fact; a constraint append fails open on old verifiers and
+  therefore must be a format-version bump, the fail-closed direction), and
+  on the cert plane the mixed-fleet property (the phone signs, seats verify,
+  and they update on different cadences). Both refactor shapes that would
+  kill this — verify over a re-encode of the decode (which also silently
+  ACCEPTS unsigned in-payload appends), and a strict
+  received-equals-re-encoded refusal — are pinned off per format by the
+  a_resigned_unknown_* acceptance family: the grant test
+  (`a_resigned_unknown_payload_field_verifies_with_known_field_semantics`;
+  record and set arms, the unknown-field record NESTED in the set so a
+  record-only canonicalization cannot hide behind the set's silent record
+  drop), the snapshot test
+  (`a_resigned_unknown_snapshot_payload_field_installs_with_known_field_semantics`;
+  the unknown-field cert must INSTALL — certs drop silently at rebuild — and
+  the unknown-field revocation must keep verifying, since a revocation
+  failure hard-fails its whole snapshot: a canonicalizing
+  `verify_revocation` is a fleet-wide authorization-DoS lever), and the
+  cert, envelope, and voucher twins. The BINDING rule is deliberately the
+  strict opposite (`decode_binding` refuses `NonCanonicalBinding` —
+  `an_appended_unknown_tag_is_refused`): binding bytes are rendered to a
+  human before signing, so a non-rendered appended field there is a
+  smuggling channel, not evolution — the same reasoning that keeps the v4
+  ceremony request's smuggled-key refusal strict. The A3 golden vectors must
+  carry an unknown-payload-field ACCEPTANCE fixture so second
+  implementations inherit the rule
+  (`crates/proxenos-grants/tests/vectors/README.md`).
+- The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
+  decision 5)**: membership splits STRUCTURALLY into `existing` (a
+  canonical device UUID + keys — accepted only against the phone's own
+  baseline, tombstones refused by name) and `new` (keys + an optional
+  `proposed_petname`, bounded by the frozen scalar rule + 64 UTF-8
+  bytes + non-empty-after-trim; NO caller uuid — a smuggled `uuid` key
+  REFUSES rather than being decoder-ignored, and the phone allocates
+  the identity at approval via `SecRandomCopyBytes` + RFC 9562 v4
+  bits, collision-refusing against baseline ∪ tombstones). Both member
+  arrays and `relays` are **REQUIRED — may be empty** (absence is a
+  stale composer, refused loudly; LAN-only stays the explicit empty
+  ceiling; the Mac-side composers keep the `--relay …` XOR `--lan-only`
+  discipline; the phone's diff screen stays the second gate).
+  `installed_epoch` is REQUIRED — the anti-rollback floor: the phone
+  signs at `lastSignedEpoch + 1` and REFUSES, never skips ahead, when
+  that is ≤ max(the fleet's installed epoch, the operator's
+  reconciliation confirmation) — a restored or rolled-back baseline
+  must SURFACE. The composer's integer is binding UPWARD only (the
+  session-H revision of ADR 0030 d5: the original both-directions
+  claim was circular in the full-restore case — the baseline that
+  "already floors" is the thing a restore rolls back); the DOWNWARD
+  guarantee is the restore WITNESS: a third keychain item
+  (`ceremony-restore-witness`, constant bytes,
+  `WhenPasscodeSetThisDeviceOnly` — the one accessibility class never
+  included in any backup), re-armed by every baseline save. Records
+  present (decoded blob, corrupt blob, or surviving anchor) beside an
+  absent witness ⇒ `restoreUnreconciled`: signing refuses until the
+  operator confirms the fleet's installed epoch from a trusted seat;
+  the confirmation is transient (never persisted, never in the replay
+  digest), and a phone with no records skips the gate (fresh provision
+  + total loss unchanged). On the loss path, a request carrying
+  `existing` members refuses — only the all-new identity-reset shape
+  signs from a confirmed epoch (no trust-the-composer recovery,
+  decision 9).
+  Proxenos Root accepts v4 ONLY (v1–v3 → `unsupportedVersion`, loudly,
   naming the version). Relay entries pre-validate on-phone as a MIRROR
   of the mint rules — canonical https URL (non-empty host, no trailing
   dot, no userinfo/query/fragment), non-empty unique names, unique
@@ -2998,21 +3120,47 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parsed-equality approximation); the crate re-validates
   authoritatively at mint through the shim, which force-stamps the
   relay roles (the phone check is UX-loud pre-validation, never the
-  enforcement). The replay digest folds a sorted length-prefixed relay
-  block (name, url, region) AFTER the member block, under the
-  version-interpolated domain prefix — v3 digests can never collide
-  with v1/v2 ledger entries, a relays-only delta is a DIFFERENT
-  ceremony, and the empty set contributes no block (its explicitness is
-  the REQUIRED key + the version prefix). Relay diffs render as their
+  enforcement). The v4 replay digest folds — after the ceremony id —
+  the REQUIRED `installed_epoch` (8-byte BE; the floor is part of what
+  the ledger remembers) and three COUNT-prefixed sorted blocks:
+  `existing` (uuid + both keys), `new` (proposed petname + both keys —
+  the imported artifact's bytes are the ceremony; on-phone petname
+  edits land in the petname map, never rewrite the ledger), then the
+  relay entries — all under the version-interpolated domain prefix, so
+  v4 digests can never collide with v1–v3 ledger entries, a delta in
+  ANY of epoch/petname/relays/which-array is a DIFFERENT ceremony, and
+  count prefixes make the block boundaries unambiguous. Relay diffs render as their
   OWN rows, never member churn (adds/removes/changes keyed by the
   stable name — URL rotation under a name is a change, not
   remove+re-add; an empty requested ceiling shows the explicit
   "LAN-only" banner). The baseline's relay set is Codable-OPTIONAL: a
   pre-phase-5 stored baseline decodes with it `nil` (= never-recorded ⇒
   the first v3 diff shows every relay as an ADDITION), and the recorded
-  EMPTY set stays distinguishable from `nil`. The request stays
-  epoch-free; the ledger mechanism and baseline monotonicity are
-  unchanged (no second ledger). **Signed artifacts persist**
+  EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
+  petname map + tombstone set follow the same Codable-OPTIONAL
+  precedent. The signer still owns epoch monotonicity against its own
+  baseline (`installed_epoch` only FLOORS it); the replay-ledger
+  mechanism is unchanged, and the store gains the decision-16 monotonic
+  guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
+  the high-water epoch + the FULL ledger-key and tombstone-uuid sets
+  (full sets, not counts — a substituted ledger re-arms specific
+  replays), and a decode that regresses any of the three throws a
+  distinct `regressed` error routed LOUD — an identity event, never
+  mapped to the loss path, never silently accepted. A full same-device
+  restore moves both items together by design; that case belongs to
+  the restore witness + reconciliation above (the baseline/anchor/root
+  items ride encrypted and iCloud backups UID-wrapped and DO restore
+  same-device — the verified matrix and the one hardware-unresolved
+  flow are `mesh-cert-crypto-review.md` → "Platform custody" +
+  `future/0069`). Recovery of a corrupt-or-absent blob beside a
+  surviving anchor SEEDS the rebuild from the anchor
+  (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
+  confirmation honored only upward; ledger keys under sentinel epoch
+  0, so replay refusal survives the loss; tombstone uuids with nil
+  petnames) — a bare rebuild would regress against the union-advanced
+  anchor forever (the session-G brick); membership is not recoverable,
+  so recovery ceremonies remain the all-new identity-reset shape.
+  **Signed artifacts persist**
   (`future/0044` resolved at byzantion/5.2): every signed epoch's
   root-pub + snapshot land under the app's
   `Documents/SignedArtifacts/epoch-<N>/` (public material only — no
@@ -3024,8 +3172,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
   tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
-  the unchanged membership): it emits the same v3 schema under the same
-  mint-mirror validation and the same explicit-LAN-only discipline;
+  the unchanged membership): it emits the same v4 schema — `existing[]`
+  verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always
+  present-and-empty, never a petname — under the same mint-mirror
+  validation and the same explicit-LAN-only discipline;
   `spikes/iroh-mesh` remains the reference implementation and composer
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key

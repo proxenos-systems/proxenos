@@ -154,10 +154,9 @@ use iroh_mesh_spike::m14::{Marks, iso_utc, strip_ansi};
 use iroh_mesh_spike::m22::parse_relay_events;
 use iroh_mesh_spike::m24::note_field;
 use iroh_mesh_spike::m55::{
-    BASELINE_EPOCH, Ev, FSN1, HEL1, M15_FINGERPRINT, MEMBERS, NODES,
-    PRESENTER, REBIND_FLOOR_WARN, ROLLOUT_EPOCHS, SECOND, SERVING, V3Request, VEHICLE,
-    close_reason_is_deauth, parse_log, parse_v3_request, relay_homed, relays_for, urls_equal,
-    verify_v3_parts,
+    BASELINE_EPOCH, Ev, FSN1, HEL1, M15_FINGERPRINT, MEMBERS, NODES, PRESENTER, REBIND_FLOOR_WARN,
+    ROLLOUT_EPOCHS, SECOND, SERVING, V3Request, VEHICLE, close_reason_is_deauth, parse_log,
+    parse_v3_request, relay_homed, relays_for, urls_equal, verify_v3_parts,
 };
 use iroh_mesh_spike::results::Results;
 use iroh_mesh_spike::snapshot::{
@@ -171,8 +170,7 @@ use proxenos_mesh::coord::{
 };
 use proxenos_mesh::{CLOSE_SHUTDOWN, COORD_ALPN, LAN_DISCOVERY_SERVICE_NAME};
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityKey, CertPayload, MeshRoot, RelayEntry, SignedSnapshot,
-    VerifierPolicy,
+    AuthorizedSet, CapabilityKey, CertPayload, MeshRoot, RelayEntry, SignedSnapshot, VerifierPolicy,
 };
 use proxenos_proto::audit as audit_proto;
 use rand_core::{OsRng, RngCore};
@@ -612,7 +610,9 @@ fn verify_cmd(flags: &Flags) -> anyhow::Result<()> {
     );
     for (got, (name, url, region)) in request.relays.iter().zip(expected_relays) {
         anyhow::ensure!(
-            got.name == *name && urls_equal(&got.url, url) && got.region.as_deref() == Some(*region),
+            got.name == *name
+                && urls_equal(&got.url, url)
+                && got.region.as_deref() == Some(*region),
             "request relay row {:?} != the m55 spec ({name}, {url}, {region})",
             (&got.name, &got.url, &got.region),
         );
@@ -620,7 +620,10 @@ fn verify_cmd(flags: &Flags) -> anyhow::Result<()> {
     println!(
         "request OK: the durable five members + {} relay row(s) ({:?})",
         request.relays.len(),
-        expected_relays.iter().map(|(n, _, _)| *n).collect::<Vec<_>>()
+        expected_relays
+            .iter()
+            .map(|(n, _, _)| *n)
+            .collect::<Vec<_>>()
     );
     if flags.has("request-only") {
         println!("(request-only — the export gate runs after the phone pass)");
@@ -637,7 +640,10 @@ fn verify_cmd(flags: &Flags) -> anyhow::Result<()> {
     println!("admitted_under_production      = {}", out.admitted);
     println!("provenance_all_se              = {}", out.provenance_all_se);
     println!("cert_fields_ok                 = {}", out.cert_fields_ok);
-    println!("capability_slots_ok            = {}", out.capability_slots_ok);
+    println!(
+        "capability_slots_ok            = {}",
+        out.capability_slots_ok
+    );
     println!("relay_rows_ok                  = {}", out.relay_rows_ok);
     println!("payload_format_identity        = {}", out.payload_identity);
     println!(
@@ -865,7 +871,9 @@ fn drive_flip(flags: &Flags) -> anyhow::Result<()> {
         if started && installed {
             Ok(())
         } else {
-            Err(format!("started={started} epoch{epoch_owned}_file={installed}"))
+            Err(format!(
+                "started={started} epoch{epoch_owned}_file={installed}"
+            ))
         }
     })?;
     stamp(&phases, &mark, Some("binary+snapshot+restart, atomic"))?;
@@ -894,7 +902,9 @@ fn drive_flip_gate(flags: &Flags) -> anyhow::Result<()> {
         if started && installed {
             Ok(())
         } else {
-            Err(format!("started={started} epoch{epoch}_{source}={installed}"))
+            Err(format!(
+                "started={started} epoch{epoch}_{source}={installed}"
+            ))
         }
     })?;
     stamp(&phases, &mark, Some("binary+snapshot+restart, atomic"))?;
@@ -1059,16 +1069,22 @@ fn drive_serve(flags: &Flags) -> anyhow::Result<()> {
         run_shell(cmd)?;
         stamp(&phases, "serve_restart", Some(cmd))?;
     }
-    await_log(SECOND, &mac_log, wait, "derived promotion gate", |events, _| {
-        let connected = events
-            .iter()
-            .any(|e| e.event == "coordinator_connected" && e.f("coordinator") == serving_id);
-        if connected {
-            Ok(())
-        } else {
-            Err(format!("coordinator_connected coordinator={serving_id}"))
-        }
-    })?;
+    await_log(
+        SECOND,
+        &mac_log,
+        wait,
+        "derived promotion gate",
+        |events, _| {
+            let connected = events
+                .iter()
+                .any(|e| e.event == "coordinator_connected" && e.f("coordinator") == serving_id);
+            if connected {
+                Ok(())
+            } else {
+                Err(format!("coordinator_connected coordinator={serving_id}"))
+            }
+        },
+    )?;
     stamp(
         &phases,
         "derived_promotion",
@@ -1111,9 +1127,8 @@ fn drive_v1feed(flags: &Flags) -> anyhow::Result<()> {
     let artifacts = ArtifactsDir(PathBuf::from(flags.require("artifacts")?));
     let arms = PathBuf::from(flags.require("arms")?);
     let stage: u32 = flags.get_or("stage", "9").parse().context("--stage")?;
-    let v1_snapshot = PathBuf::from(
-        flags.get_or("v1-snapshot", artifacts.snapshot_path(8).to_str().unwrap()),
-    );
+    let v1_snapshot =
+        PathBuf::from(flags.get_or("v1-snapshot", artifacts.snapshot_path(8).to_str().unwrap()));
     let target = flags.get_or("target", SERVING);
     let lan = flags.has("lan");
     let relay_url = flags.get("relay-url").map(str::to_string);
@@ -1122,8 +1137,8 @@ fn drive_v1feed(flags: &Flags) -> anyhow::Result<()> {
         "need --lan or --relay-url to reach the target coordinator"
     );
 
-    let v1_bytes = std::fs::read(&v1_snapshot)
-        .with_context(|| format!("read {}", v1_snapshot.display()))?;
+    let v1_bytes =
+        std::fs::read(&v1_snapshot).with_context(|| format!("read {}", v1_snapshot.display()))?;
     let root_pub = artifacts.root_pub()?;
     let target_id = read_id32(&artifacts, &target)?;
 
@@ -1177,7 +1192,10 @@ fn drive_v1feed(flags: &Flags) -> anyhow::Result<()> {
         let reason = match resp.body {
             Some(coord_response::Body::PublishRefused(r)) => r.reason,
             Some(coord_response::Body::Installed(p)) => {
-                anyhow::bail!("the v1 snapshot INSTALLED (epoch {}) — gate failure", p.epoch)
+                anyhow::bail!(
+                    "the v1 snapshot INSTALLED (epoch {}) — gate failure",
+                    p.epoch
+                )
             }
             other => anyhow::bail!("unexpected publish response: {other:?}"),
         };
@@ -1417,7 +1435,11 @@ fn drive_zdr(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         &format!("zdr_{tag}"),
-        Some(&format!("{} entries -> {}", listing.lines().count(), out.display())),
+        Some(&format!(
+            "{} entries -> {}",
+            listing.lines().count(),
+            out.display()
+        )),
     )?;
     Ok(())
 }
@@ -1435,21 +1457,30 @@ fn drive_relayhome(flags: &Flags) -> anyhow::Result<()> {
 
     let frigg_id = read_id(&artifacts, VEHICLE)?;
     let mut detail = String::new();
-    await_log(SECOND, &mac_log, wait, "relay-homed dial gate", |events, _| {
-        let report = events.iter().rev().find(|e| {
-            e.event == "path_report"
-                && e.f("peer") == frigg_id
-                && relay_homed(e.f("path_kind"), e.f("relay_url"), &hel1_url)
-        });
-        let up = events
-            .iter()
-            .rfind(|e| e.event == "presence_changed" && e.f("peer") == frigg_id)
-            .is_some_and(|e| e.f("to") == "up");
-        match (report, up) {
-            (Some(_), true) => Ok(()),
-            _ => Err(format!("hel1_path_report={} presence_up={up}", report.is_some())),
-        }
-    })?;
+    await_log(
+        SECOND,
+        &mac_log,
+        wait,
+        "relay-homed dial gate",
+        |events, _| {
+            let report = events.iter().rev().find(|e| {
+                e.event == "path_report"
+                    && e.f("peer") == frigg_id
+                    && relay_homed(e.f("path_kind"), e.f("relay_url"), &hel1_url)
+            });
+            let up = events
+                .iter()
+                .rfind(|e| e.event == "presence_changed" && e.f("peer") == frigg_id)
+                .is_some_and(|e| e.f("to") == "up");
+            match (report, up) {
+                (Some(_), true) => Ok(()),
+                _ => Err(format!(
+                    "hel1_path_report={} presence_up={up}",
+                    report.is_some()
+                )),
+            }
+        },
+    )?;
     // Re-read for the stamped detail (the closure can't return it).
     let content = std::fs::read_to_string(&mac_log).unwrap_or_default();
     if let Some(e) = parse_log(SECOND, &content).into_iter().rev().find(|e| {
@@ -1467,7 +1498,9 @@ fn drive_relayhome(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "relayhome_observed",
-        Some(&format!("{SECOND}->{VEHICLE} relay-homed via hel1: {detail}")),
+        Some(&format!(
+            "{SECOND}->{VEHICLE} relay-homed via hel1: {detail}"
+        )),
     )?;
     Ok(())
 }
@@ -1485,28 +1518,34 @@ fn drive_deauth(flags: &Flags) -> anyhow::Result<()> {
     let epoch = ROLLOUT_EPOCHS[2].to_string();
 
     let frigg_id = read_id(&artifacts, VEHICLE)?;
-    await_log(SECOND, &mac_log, wait, "de-authorization gate", |events, _| {
-        let install = events
-            .iter()
-            .find(|e| e.event == "snapshot_installed" && e.f("epoch") == epoch)
-            .map(|e| e.ts);
-        let Some(install) = install else {
-            return Err(format!("snapshot_installed epoch={epoch}"));
-        };
-        let teardown = events.iter().find(|e| {
-            e.event == "conn_closed"
-                && e.f("peer") == frigg_id
-                && close_reason_is_deauth(e.f("reason"))
-                && e.ts >= install - 5.0
-        });
-        let dropped = events
-            .iter()
-            .any(|e| e.event == "relay_dropped" && urls_equal(e.f("url"), &hel1_url));
-        match (teardown, dropped) {
-            (Some(_), true) => Ok(()),
-            (t, d) => Err(format!("teardown={} hel1_dropped={d}", t.is_some())),
-        }
-    })?;
+    await_log(
+        SECOND,
+        &mac_log,
+        wait,
+        "de-authorization gate",
+        |events, _| {
+            let install = events
+                .iter()
+                .find(|e| e.event == "snapshot_installed" && e.f("epoch") == epoch)
+                .map(|e| e.ts);
+            let Some(install) = install else {
+                return Err(format!("snapshot_installed epoch={epoch}"));
+            };
+            let teardown = events.iter().find(|e| {
+                e.event == "conn_closed"
+                    && e.f("peer") == frigg_id
+                    && close_reason_is_deauth(e.f("reason"))
+                    && e.ts >= install - 5.0
+            });
+            let dropped = events
+                .iter()
+                .any(|e| e.event == "relay_dropped" && urls_equal(e.f("url"), &hel1_url));
+            match (teardown, dropped) {
+                (Some(_), true) => Ok(()),
+                (t, d) => Err(format!("teardown={} hel1_dropped={d}", t.is_some())),
+            }
+        },
+    )?;
     let content = std::fs::read_to_string(&mac_log).unwrap_or_default();
     let events = parse_log(SECOND, &content);
     let install_ts = events
@@ -1604,7 +1643,7 @@ fn drive_lan_only(flags: &Flags) -> anyhow::Result<()> {
         std::fs::write(mesh.join("root-pub.sec1"), &root_pub)?;
         ids.push((name, hex_encode(&endpoint_id)));
     }
-    let snap1 = root.sign_snapshot(1, &certs, &[]);
+    let snap1 = root.sign_snapshot(1, &certs, &[])?;
     let snap2 = root.sign_snapshot_with_relays(
         2,
         &certs,
@@ -1669,24 +1708,30 @@ fn drive_lan_only(flags: &Flags) -> anyhow::Result<()> {
 
     let arm = (|| -> anyhow::Result<serde_json::Value> {
         let b_id = b.1.clone();
-        await_log(a.0, &lan.join(format!("{}.log", a.0)), wait, "LAN-only gate", |events, _| {
-            let started = events
-                .iter()
-                .any(|e| e.event == "mesh_started" && e.f("policy") == "AllowDevSoftware");
-            let stripped = events
-                .iter()
-                .any(|e| e.event == "relay_hint_stripped" && e.f("peer") == b_id);
-            let dialed = events
-                .iter()
-                .any(|e| e.event == "conn_registered" && e.f("peer") == b_id);
-            if started && stripped && dialed {
-                Ok(())
-            } else {
-                Err(format!(
-                    "dev_started={started} hint_stripped={stripped} mdns_dial={dialed}"
-                ))
-            }
-        })?;
+        await_log(
+            a.0,
+            &lan.join(format!("{}.log", a.0)),
+            wait,
+            "LAN-only gate",
+            |events, _| {
+                let started = events
+                    .iter()
+                    .any(|e| e.event == "mesh_started" && e.f("policy") == "AllowDevSoftware");
+                let stripped = events
+                    .iter()
+                    .any(|e| e.event == "relay_hint_stripped" && e.f("peer") == b_id);
+                let dialed = events
+                    .iter()
+                    .any(|e| e.event == "conn_registered" && e.f("peer") == b_id);
+                if started && stripped && dialed {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "dev_started={started} hint_stripped={stripped} mdns_dial={dialed}"
+                    ))
+                }
+            },
+        )?;
 
         // The staged 0→n posture flip: swap in the relay-bearing epoch-2 —
         // the install lands live (file source) but the relay transport does
@@ -1707,7 +1752,10 @@ fn drive_lan_only(flags: &Flags) -> anyhow::Result<()> {
                             && e.f("epoch") == "2"
                             && e.f("source") == "file"
                     });
-                    let floor = content.lines().map(strip_ansi).any(|l| l.contains(REBIND_FLOOR_WARN));
+                    let floor = content
+                        .lines()
+                        .map(strip_ansi)
+                        .any(|l| l.contains(REBIND_FLOOR_WARN));
                     if installed && floor {
                         Ok(())
                     } else {
@@ -1954,7 +2002,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
          fsn1 (Hetzner cx23, the standing region) · hel1 (Hetzner cx23, relay-ONLY: no agora \
          coordinator, no member cert — provisioned for this run and deleted after unless the \
          operator amends)",
-        flags.get("hardware").unwrap_or("(not named — see criteria)")
+        flags
+            .get("hardware")
+            .unwrap_or("(not named — see criteria)")
     ));
     r.note(format!(
         "rollout: MINT-FIRST (ADR 0019 — strict v2-only verifiers refuse the fielded v1 \
@@ -2024,10 +2074,7 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     let fps_ok = ROLLOUT_EPOCHS
         .iter()
         .all(|e| fp_ok(&format!("fingerprint_epoch{e}")));
-    r.assert_true(
-        "M5.5.same_root_as_m15",
-        root_equal && epochs_ok && fps_ok,
-    );
+    r.assert_true("M5.5.same_root_as_m15", root_equal && epochs_ok && fps_ok);
     r.record(
         "M5.5.same_root_detail",
         serde_json::json!({
@@ -2321,9 +2368,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     // The vehicle's wire-close receipt (code 5, hyphen reason bytes) — it
     // never learns epoch 11 while pinned (coordinator-orphaned by its own
     // ceiling; honest detail), so its evidence is the peer close.
-    let vehicle_wire_close = v2[VEHICLE].iter().any(|e| {
-        e.event == "conn_closed" && close_reason_is_deauth(e.f("reason"))
-    });
+    let vehicle_wire_close = v2[VEHICLE]
+        .iter()
+        .any(|e| e.event == "conn_closed" && close_reason_is_deauth(e.f("reason")));
     // The ceiling stripped the static hel1 hint at epoch-11
     // (`relay_hint_stripped`, once per peer+epoch) — the composed-hint half
     // of the arm.
@@ -2354,10 +2401,7 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         .fold(f64::NEG_INFINITY, f64::max);
     let post = mac_restore_boot;
     let reestablished = v2[SECOND].iter().any(|e| {
-        e.event == "presence_changed"
-            && e.f("peer") == frigg_id
-            && e.f("to") == "up"
-            && e.ts > post
+        e.event == "presence_changed" && e.f("peer") == frigg_id && e.f("to") == "up" && e.ts > post
     });
     let no_hel1_after_restore = !v2[SECOND].iter().any(|e| {
         e.event == "path_report"
@@ -2440,9 +2484,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     let odin_served = v2[SERVING]
         .iter()
         .any(|e| e.target == "agora" && e.event == "coord_conn_opened");
-    let odin_notified = v2[SERVING]
-        .iter()
-        .any(|e| e.target == "agora" && e.event == "notify_pushed" && e.f("epoch") == e2.to_string());
+    let odin_notified = v2[SERVING].iter().any(|e| {
+        e.target == "agora" && e.event == "notify_pushed" && e.f("epoch") == e2.to_string()
+    });
     let grad_probe = notes
         .get("graduation_probe")
         .is_some_and(|n| n.contains(&format!("fetch newer epoch={e3} verified=true")));
@@ -2543,10 +2587,7 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
             .get(&format!("replay_refused_epoch{e}"))
             .is_some_and(|n| refused(n))
     });
-    r.assert_true(
-        "M5.5.phone_monotonic_guard_held",
-        epochs_ok && any_replay,
-    );
+    r.assert_true("M5.5.phone_monotonic_guard_held", epochs_ok && any_replay);
     r.record(
         "M5.5.phone_guard_detail",
         serde_json::json!({
@@ -2578,7 +2619,13 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         .iter()
         .filter(|e| e.ts >= vehicle_window_start - 60.0)
         .filter(|e| e.endpoint_id == frigg_id || e.endpoint_id == mac_id)
-        .map(|e| format!("{}:{}", e.event, &e.endpoint_id[..8.min(e.endpoint_id.len())]))
+        .map(|e| {
+            format!(
+                "{}:{}",
+                e.event,
+                &e.endpoint_id[..8.min(e.endpoint_id.len())]
+            )
+        })
         .collect();
     r.record(
         "M5.5.hel1_lifecycle",

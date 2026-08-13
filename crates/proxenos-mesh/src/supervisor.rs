@@ -2529,6 +2529,14 @@ impl SupervisorCore {
                 served_epoch: installed_epoch,
                 connections,
             }),
+            // The LIVE key, deliberately not the snapshot's copy: a rotation
+            // lands in the keyfile first, and the words comparison exists for
+            // exactly that window.
+            local_capability_pubkey: self
+                .capability_key
+                .as_ref()
+                .map(|k| k.public_bytes().to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -2952,6 +2960,14 @@ impl MeshSupervisor {
             Some(cap) => tracing::info!(
                 target: "mesh",
                 capability_pub = %hex(&cap.public_bytes()),
+                // The seat-side half of the key-binding comparison (gortyn/1.1):
+                // words over the LIVE (endpoint_id, capability_pub) pair, for
+                // the operator to match against the phone's key-change row
+                // before approving. A procedure, not a control.
+                key_binding_words = %proxenos_mesh_cert::key_binding_confirmation_words(
+                    &endpoint_id,
+                    &cap.public_bytes(),
+                ),
                 "capability key loaded"
             ),
             None => tracing::info!(
@@ -3481,7 +3497,9 @@ mod tests {
             .iter()
             .map(|(id, dev)| root.mint(member_payload(*id, dev)).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     /// A relay-bearing snapshot (byzantion/5.3 — minted through the 5.1
@@ -3718,7 +3736,15 @@ mod tests {
         let sk_p = random_secret();
         let id_p = *sk_p.public().as_bytes();
         let root = MeshRoot::generate();
-        let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_p, "dev-p")], &[]);
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (id_s, "00000000-0000-4000-8000-0000000000d4"),
+                (id_p, "00000000-0000-4000-8000-0000000000d3"),
+            ],
+            &[],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
         let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
         let p = Arc::new(
@@ -3757,7 +3783,15 @@ mod tests {
         // supervisor, fresh key — the snapshot must admit the dialer too),
         // and update P's admission set symmetrically (P's dial-side hook
         // must admit id_s2).
-        let snap = snapshot_bytes(&root, 2, &[(id_s2, "dev-s2"), (id_p, "dev-p")], &[]);
+        let snap = snapshot_bytes(
+            &root,
+            2,
+            &[
+                (id_s2, "00000000-0000-4000-8000-0000000000d6"),
+                (id_p, "00000000-0000-4000-8000-0000000000d3"),
+            ],
+            &[],
+        );
         std::fs::write(&paths.snapshot, &snap).unwrap();
         *peer_set.write().unwrap() = set_from(&snap, &root.root_public_sec1());
         let s_hints = sup.bound_sockets();
@@ -3832,9 +3866,17 @@ mod tests {
         let sk_p = random_secret();
         let id_p = *sk_p.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_s, "dev-s"), (id_p, "dev-p")];
+        let members = [
+            (id_s, "00000000-0000-4000-8000-0000000000d4"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-p"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000d3"],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
         let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
         let p = Arc::new(
@@ -3895,8 +3937,21 @@ mod tests {
         let root = MeshRoot::generate();
         // Epoch 1 contains ONLY dev-p: the issuer resolves the audience but
         // not itself (the SelfNotInSet posture); epoch 2 adds dev-s.
-        let snap1 = snapshot_bytes(&root, 1, &[(id_p, "dev-p")], &[]);
-        let snap2 = snapshot_bytes(&root, 2, &[(id_s, "dev-s"), (id_p, "dev-p")], &[]);
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[(id_p, "00000000-0000-4000-8000-0000000000d3")],
+            &[],
+        );
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &[
+                (id_s, "00000000-0000-4000-8000-0000000000d4"),
+                (id_p, "00000000-0000-4000-8000-0000000000d3"),
+            ],
+            &[],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
 
         // The raw seam peer serves a canned a2a result and reports what the
@@ -3932,7 +3987,7 @@ mod tests {
                     let resp = crate::a2a::A2aResponse {
                         body: Some(crate::a2a::a2a_response::Body::QueryAudit(
                             crate::a2a::A2aQueryAuditResult {
-                                origin_device_uuid: "dev-p".into(),
+                                origin_device_uuid: "00000000-0000-4000-8000-0000000000d3".into(),
                                 response: Some(
                                     proxenos_proto::ipc::QueryAuditLogResponse::default(),
                                 ),
@@ -3959,7 +4014,7 @@ mod tests {
         let run = tokio::spawn(sup.run(token.clone()));
         let err = client
             .query_peer_audit(
-                "dev-p".into(),
+                "00000000-0000-4000-8000-0000000000d3".into(),
                 b"grant".to_vec(),
                 "session-1".into(),
                 proxenos_proto::ipc::QueryAuditLogRequest::default(),
@@ -3989,7 +4044,7 @@ mod tests {
         let run = tokio::spawn(sup.run(token.clone()));
         let err = client
             .query_peer_audit(
-                "dev-p".into(),
+                "00000000-0000-4000-8000-0000000000d3".into(),
                 b"grant".to_vec(),
                 "session-1".into(),
                 proxenos_proto::ipc::QueryAuditLogRequest::default(),
@@ -4009,7 +4064,7 @@ mod tests {
         .await;
         let err = client
             .query_peer_audit(
-                "dev-nobody".into(),
+                "00000000-0000-4000-8000-6e6f626f6479".into(),
                 b"grant".to_vec(),
                 "session-1".into(),
                 proxenos_proto::ipc::QueryAuditLogRequest::default(),
@@ -4021,7 +4076,7 @@ mod tests {
         let result = tokio::time::timeout(
             PATIENCE,
             client.query_peer_audit(
-                "dev-p".into(),
+                "00000000-0000-4000-8000-0000000000d3".into(),
                 b"grant".to_vec(),
                 "session-1".into(),
                 proxenos_proto::ipc::QueryAuditLogRequest::default(),
@@ -4030,13 +4085,22 @@ mod tests {
         .await
         .expect("outbound a2a call timed out")
         .expect("the provisioned two-member call must succeed");
-        assert_eq!(result.origin_device_uuid, "dev-p");
+        assert_eq!(
+            result.origin_device_uuid,
+            "00000000-0000-4000-8000-0000000000d3"
+        );
         assert!(result.response.is_some());
 
         // The serving side saw the minted envelope's attribution payload.
         let payload = seen_rx.recv().await.expect("the peer saw the request");
-        assert_eq!(payload.issuer_device_uuid, "dev-s");
-        assert_eq!(payload.audience_device_uuid, "dev-p");
+        assert_eq!(
+            payload.issuer_device_uuid,
+            "00000000-0000-4000-8000-0000000000d4"
+        );
+        assert_eq!(
+            payload.audience_device_uuid,
+            "00000000-0000-4000-8000-0000000000d3"
+        );
         assert_eq!(payload.on_behalf_of_session, "session-1");
         assert_eq!(payload.grant_payload, b"grant");
         assert_eq!(
@@ -4059,9 +4123,18 @@ mod tests {
         let (sk_d, sk_b) = (random_secret(), random_secret());
         let (id_d, id_b) = (*sk_d.public().as_bytes(), *sk_b.public().as_bytes());
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_d, "dev-d"), (id_b, "dev-b")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
 
         // d and b are raw seam peers on the epoch-1 set — d deliberately
@@ -4235,13 +4308,31 @@ mod tests {
         let sk_d = random_secret();
         let id_d = *sk_d.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_d, "dev-d")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
         // S BOOTS on epoch 2 (nobody revoked); the refusal candidates are a
         // LOWER epoch and a DIFFERENT same-epoch snapshot, both revoking d.
         let snap2 = snapshot_bytes(&root, 2, &members, &[]);
-        let snap1_revoking = snapshot_bytes(&root, 1, &members, &["dev-d"]);
-        let snap2_revoking = snapshot_bytes(&root, 2, &members, &["dev-d"]);
-        let snap3_revoking = snapshot_bytes(&root, 3, &members, &["dev-d"]);
+        let snap1_revoking = snapshot_bytes(
+            &root,
+            1,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
+        let snap2_revoking = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
+        let snap3_revoking = snapshot_bytes(
+            &root,
+            3,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
         let paths = write_paths(dir.path(), &root, &snap2);
 
         let peer_set = Arc::new(RwLock::new(set_from(&snap2, &root.root_public_sec1())));
@@ -4324,7 +4415,10 @@ mod tests {
         let sk_p = random_secret();
         let id_p = *sk_p.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths = write_paths(dir.path(), &root, &snap1);
 
@@ -4422,7 +4516,10 @@ mod tests {
         let id_a = load_or_create_transport_key(&key_a).unwrap().endpoint_id();
         let id_b = load_or_create_transport_key(&key_b).unwrap().endpoint_id();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_b, "dev-b")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths_a = write_paths(dir_a.path(), &root, &snap1);
         let paths_b = write_paths(dir_b.path(), &root, &snap1);
@@ -4595,9 +4692,17 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_d, "dev-d")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
 
         let authorized = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
         let transport = Arc::new(
@@ -4717,7 +4822,10 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap =
             snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
 
@@ -4875,7 +4983,7 @@ mod tests {
         let snap = snapshot_bytes_with_relays(
             &root,
             1,
-            &[(id, "dev-a")],
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[
                 ("fsn1", "https://127.0.0.1:9092"),
                 ("hel1", "https://127.0.0.1:9093"),
@@ -4913,7 +5021,12 @@ mod tests {
         let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
             .endpoint_id();
-        let snap = snapshot_bytes(&root, 1, &[(id, "dev-a")], &[]);
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        );
         let paths = write_paths(dir.path(), &root, &snap);
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
         cfg.relay_urls = vec![bootstrap_url.clone()];
@@ -4996,7 +5109,7 @@ mod tests {
         let snap1 = snapshot_bytes_with_relays(
             &root,
             1,
-            &[(id, "dev-a")],
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[("fsn1", "https://127.0.0.1:9092")],
         );
         sup.core.on_tick(Some(snap1));
@@ -5032,7 +5145,12 @@ mod tests {
 
         // Epoch 2 empties the ceiling: everything removed live (the relay
         // TRANSPORT remains until rebind — the WARN-logged remnant).
-        let snap2 = snapshot_bytes(&root, 2, &[(id, "dev-a")], &[]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        );
         sup.core.on_tick(Some(snap2));
         let reconciled = await_tap(&mut tap, "n->0 reconcile", |e| {
             matches!(e, TapEvent::RelayReconciled { .. })
@@ -5070,7 +5188,7 @@ mod tests {
         let snap1 = snapshot_bytes_with_relays(
             &root,
             1,
-            &[(id, "dev-a")],
+            &[(id, "00000000-0000-4000-8000-0000000000da")],
             &[("fsn1", "https://127.0.0.1:9092")],
         );
         sup.core.on_tick(Some(snap1));
@@ -5379,7 +5497,7 @@ mod tests {
         let snap1 = snapshot_bytes_with_relays(
             &root,
             1,
-            &[(id_self, "dev-self")],
+            &[(id_self, "00000000-0000-4000-8000-00000000d5e1")],
             &[("fsn1", a.as_str()), ("hel1", b.as_str())],
         );
         assert!(matches!(
@@ -5405,8 +5523,12 @@ mod tests {
         );
 
         // Epoch 2 de-authorizes B.
-        let snap2 =
-            snapshot_bytes_with_relays(&root, 2, &[(id_self, "dev-self")], &[("fsn1", a.as_str())]);
+        let snap2 = snapshot_bytes_with_relays(
+            &root,
+            2,
+            &[(id_self, "00000000-0000-4000-8000-00000000d5e1")],
+            &[("fsn1", a.as_str())],
+        );
         assert!(matches!(
             sup.core.try_install(&snap2, SnapshotSource::File),
             InstallDisposition::Installed { epoch: 2 }
@@ -5760,7 +5882,15 @@ mod tests {
         let root = MeshRoot::generate();
         // LAN-only snapshot: the ceiling installs ACTIVE and empty — every
         // relay hint strips.
-        let snap = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_b, "dev-b")], &[]);
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (id_s, "00000000-0000-4000-8000-0000000000d4"),
+                (id_b, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
         let paths = write_paths(dir.path(), &root, &snap);
         let peer_set = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
         let b = Arc::new(
@@ -5803,7 +5933,15 @@ mod tests {
 
         // An epoch advance re-arms the once-per-(peer, epoch) dedup: the
         // next composition strips FRESH under epoch 2 — the observable arm.
-        let snap2 = snapshot_bytes(&root, 2, &[(id_s, "dev-s"), (id_b, "dev-b")], &[]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &[
+                (id_s, "00000000-0000-4000-8000-0000000000d4"),
+                (id_b, "00000000-0000-4000-8000-0000000000db"),
+            ],
+            &[],
+        );
         std::fs::write(&paths.snapshot, &snap2).unwrap();
         await_tap(&mut tap, "epoch-2 install", |e| {
             matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
@@ -5848,7 +5986,10 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap =
             snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
 
@@ -5922,7 +6063,12 @@ mod tests {
         core.on_event(dir_entry("https://127.0.0.1:9777"));
         while tap.try_recv().is_ok() {}
         let (_, audience, relay_url, hints) = core
-            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .mint_for_peer(
+                "00000000-0000-4000-8000-0000000000d3",
+                b"grant".to_vec(),
+                "session".into(),
+                60,
+            )
             .unwrap();
         assert_eq!(audience, id_p);
         assert_eq!(relay_url, None, "out-of-ceiling hint stripped");
@@ -5936,7 +6082,12 @@ mod tests {
         );
         // Same (peer, epoch): still stripped, no second tap/WARN.
         let (_, _, relay_url, _) = core
-            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .mint_for_peer(
+                "00000000-0000-4000-8000-0000000000d3",
+                b"grant".to_vec(),
+                "session".into(),
+                60,
+            )
             .unwrap();
         assert_eq!(relay_url, None);
         assert!(tap.try_recv().is_err(), "once per (peer, epoch)");
@@ -5945,7 +6096,12 @@ mod tests {
         core.on_event(dir_entry("https://127.0.0.1:9092"));
         while tap.try_recv().is_ok() {}
         let (_, _, relay_url, _) = core
-            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .mint_for_peer(
+                "00000000-0000-4000-8000-0000000000d3",
+                b"grant".to_vec(),
+                "session".into(),
+                60,
+            )
             .unwrap();
         assert_eq!(relay_url.as_deref(), Some("https://127.0.0.1:9092"));
         assert!(tap.try_recv().is_err(), "an authorized hint never warns");
@@ -5966,7 +6122,11 @@ mod tests {
         let id_e = *random_secret().public().as_bytes();
         let id_x = *random_secret().public().as_bytes(); // never a member
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_d, "dev-d"), (id_e, "dev-e")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000de"),
+        ];
         let snap = snapshot_bytes(&root, 1, &members, &[]);
 
         let authorized = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
@@ -6079,14 +6239,14 @@ mod tests {
         statuses.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
         assert_eq!(statuses.len(), 2, "the non-member row is omitted");
         let d = &statuses[0];
-        assert_eq!(d.device_uuid, "dev-d");
+        assert_eq!(d.device_uuid, "00000000-0000-4000-8000-0000000000dd");
         assert_eq!(d.endpoint_id, id_d);
         assert!(d.present);
         assert_eq!(d.rtt_ms, Some(12.5));
         assert_eq!(d.path_changes, 2);
         assert!(d.advertises_inference);
         let e = &statuses[1];
-        assert_eq!(e.device_uuid, "dev-e");
+        assert_eq!(e.device_uuid, "00000000-0000-4000-8000-0000000000de");
         assert!(!e.present, "a2a conns never feed presence");
         assert!(!e.advertises_inference);
 
@@ -6097,7 +6257,7 @@ mod tests {
         let statuses = core.peer_statuses();
         let d = statuses
             .iter()
-            .find(|s| s.device_uuid == "dev-d")
+            .find(|s| s.device_uuid == "00000000-0000-4000-8000-0000000000dd")
             .expect("dev-d still supervised");
         assert!(d.present, "Degraded is present — teardown happens at Gone");
     }
@@ -6115,7 +6275,10 @@ mod tests {
         let id_a = load_or_create_transport_key(&key_a).unwrap().endpoint_id();
         let id_b = load_or_create_transport_key(&key_b).unwrap().endpoint_id();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_b, "dev-b")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths_a = write_paths(dir_a.path(), &root, &snap1);
         let paths_b = write_paths(dir_b.path(), &root, &snap1);
@@ -6197,7 +6360,10 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let authorized = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
         let transport = Arc::new(
@@ -6424,9 +6590,18 @@ mod tests {
         let (sk_d, sk_c) = (random_secret(), random_secret());
         let (id_d, id_c) = (*sk_d.public().as_bytes(), *sk_c.public().as_bytes());
         let root = MeshRoot::generate();
-        let members = [(id_s, "dev-s"), (id_d, "dev-d"), (id_c, "coordinator")];
+        let members = [
+            (id_s, "00000000-0000-4000-8000-0000000000d4"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_c, "00000000-0000-4000-8000-0000000000c0"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
 
         // The stub coordinator + the raw presence peer d.
@@ -6554,7 +6729,10 @@ mod tests {
         let sk_c = random_secret();
         let id_c = *sk_c.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_s, "dev-s"), (id_c, "coordinator")];
+        let members = [
+            (id_s, "00000000-0000-4000-8000-0000000000d4"),
+            (id_c, "00000000-0000-4000-8000-0000000000c0"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let snap2 = snapshot_bytes(&root, 2, &members, &[]);
         // The supervisor boots on epoch 2; the coordinator is STALE at 1.
@@ -6657,10 +6835,10 @@ mod tests {
         // observable through the byzantion/5.3 chokepoint (in-ceiling
         // hints pass verbatim).
         let members = [
-            (id_self, "dev-self"),
-            (id_m, "dev-m"),
-            (id_n, "dev-n"),
-            (id_s, "dev-s"),
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_m, "00000000-0000-4000-8000-0000000000d2"),
+            (id_n, "00000000-0000-4000-8000-6e0000000000"),
+            (id_s, "00000000-0000-4000-8000-0000000000d4"),
         ];
         let snap1 = snapshot_bytes_with_relays(
             &root,
@@ -6738,9 +6916,13 @@ mod tests {
             .unwrap()
             .endpoint_id();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a")];
+        let members = [(id_a, "00000000-0000-4000-8000-0000000000da")];
         let snap = |e: u64, revoke: bool| {
-            let revoked: &[&str] = if revoke { &["dev-a"] } else { &[] };
+            let revoked: &[&str] = if revoke {
+                &["00000000-0000-4000-8000-0000000000da"]
+            } else {
+                &[]
+            };
             snapshot_bytes(&root, e, &members, revoked)
         };
         let paths = write_paths(dir.path(), &root, &snap(1, false));
@@ -6951,9 +7133,17 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_self, "dev-self"), (id_d, "dev-d")];
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
         let transport = Arc::new(
             IrohTransport::bind_local(
@@ -7029,9 +7219,17 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_self, "dev-self"), (id_d, "dev-d")];
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
-        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let snap2 = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000dd"],
+        );
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
         let transport = Arc::new(
             IrohTransport::bind_local(
@@ -7137,9 +7335,13 @@ mod tests {
         let sk = random_secret();
         let id_self = *sk.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_self, "dev-self")];
+        let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1")];
         let snap = |e: u64, revoke: bool| {
-            let revoked: &[&str] = if revoke { &["dev-self"] } else { &[] };
+            let revoked: &[&str] = if revoke {
+                &["00000000-0000-4000-8000-00000000d5e1"]
+            } else {
+                &[]
+            };
             snapshot_bytes(&root, e, &members, revoked)
         };
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
@@ -7183,7 +7385,10 @@ mod tests {
                 .iter()
                 .map(|(id, dev)| other.mint(member_payload(*id, dev)).unwrap())
                 .collect();
-            other.sign_snapshot(2, &certs, &[]).encode_to_vec()
+            other
+                .sign_snapshot(2, &certs, &[])
+                .expect("sign snapshot")
+                .encode_to_vec()
         };
         assert!(matches!(
             install(&mut core, &foreign),
@@ -7238,10 +7443,10 @@ mod tests {
         );
         let root = MeshRoot::generate();
         let members = [
-            (id_self, "dev-self"),
-            (id_static, "dev-static"),
-            (id_derived, "dev-derived"),
-            (id_srv, "dev-srv"),
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_static, "00000000-0000-4000-8000-737461746963"),
+            (id_derived, "00000000-0000-4000-8000-646572697665"),
+            (id_srv, "00000000-0000-4000-8000-737276000000"),
         ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
@@ -7390,12 +7595,17 @@ mod tests {
         let root = MeshRoot::generate();
 
         // Custom payloads: a finite expiry + a capability key, so the wire
-        // rendering (RFC 3339, bytes passthrough) is assertable.
-        let mut pay_self = member_payload(id_self, "dev-self");
+        // rendering (RFC 3339, bytes passthrough) is assertable. The key is a
+        // REAL prime-order point: the cert plane refuses anything else at mint
+        // and at verify, so a filler pattern is no longer a representable slot.
+        let capability = CapabilityKey::from_seed(&[0x04; 32])
+            .public_bytes()
+            .to_vec();
+        let mut pay_self = member_payload(id_self, "00000000-0000-4000-8000-00000000d5e1");
         pay_self.user_id = "operator".to_string();
         pay_self.not_after_unix = 1_900_000_000; // 2030-03-17T17:46:40Z
-        pay_self.capability_pubkey = vec![0x04; 33];
-        let mut pay_b = member_payload(id_b, "dev-b");
+        pay_self.capability_pubkey = capability.clone();
+        let mut pay_b = member_payload(id_b, "00000000-0000-4000-8000-0000000000db");
         pay_b.not_after_unix = 1_900_000_000;
         let certs = vec![root.mint(pay_self).unwrap(), root.mint(pay_b).unwrap()];
         let entries = vec![
@@ -7453,7 +7663,7 @@ mod tests {
         let s = core.mesh_status();
 
         assert!(s.enabled);
-        assert_eq!(s.device_uuid, "dev-self");
+        assert_eq!(s.device_uuid, "00000000-0000-4000-8000-00000000d5e1");
         assert_eq!(s.endpoint_id, id_self.to_vec());
         assert_eq!(s.installed_epoch, 1);
 
@@ -7461,17 +7671,21 @@ mod tests {
         let m_self = s
             .members
             .iter()
-            .find(|m| m.device_uuid == "dev-self")
+            .find(|m| m.device_uuid == "00000000-0000-4000-8000-00000000d5e1")
             .unwrap();
         assert_eq!(m_self.endpoint_id, id_self.to_vec());
         assert_eq!(m_self.user_id, "operator");
-        assert_eq!(m_self.capability_pubkey, vec![0x04; 33]);
+        assert_eq!(m_self.capability_pubkey, capability);
         assert!(
             m_self.not_after.starts_with("2030-03-17T"),
             "{}",
             m_self.not_after
         );
-        assert!(s.members.iter().any(|m| m.device_uuid == "dev-b"));
+        assert!(
+            s.members
+                .iter()
+                .any(|m| m.device_uuid == "00000000-0000-4000-8000-0000000000db")
+        );
 
         // Relays: the full authorized ceiling; selection echoed with the
         // explicit present marker; effective = authorized ∩ selected; epoch
@@ -7501,7 +7715,7 @@ mod tests {
         // empty reason/transition — never an error.
         assert_eq!(s.peers.len(), 1);
         let p = &s.peers[0];
-        assert_eq!(p.device_uuid, "dev-b");
+        assert_eq!(p.device_uuid, "00000000-0000-4000-8000-0000000000db");
         assert_eq!(p.presence, "gone");
         assert!(p.gone_reason.is_empty() && p.last_transition_at.is_empty());
         assert!(p.path_kind.is_empty() && p.relay_url.is_empty());
@@ -7578,7 +7792,7 @@ mod tests {
         let snap = snapshot_bytes_with_relays(
             &root,
             1,
-            &[(id_self, "dev-self")],
+            &[(id_self, "00000000-0000-4000-8000-00000000d5e1")],
             &[("fsn1", "https://fsn1.relay.proxenos.test")],
         );
         assert!(matches!(
@@ -7767,7 +7981,10 @@ mod tests {
             *random_secret().public().as_bytes(),
         );
         let root = MeshRoot::generate();
-        let members = [(id_self, "dev-self"), (id_d, "dev-d")];
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
         let snap = snapshot_bytes(&root, 1, &members, &[]);
         let authorized = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
         let transport = Arc::new(
@@ -7798,7 +8015,7 @@ mod tests {
             core.mesh_status()
                 .peers
                 .iter()
-                .find(|p| p.device_uuid == "dev-d")
+                .find(|p| p.device_uuid == "00000000-0000-4000-8000-0000000000dd")
                 .cloned()
                 .expect("dev-d renders")
         };
@@ -7852,7 +8069,10 @@ mod tests {
         let sk_p = random_secret();
         let id_p = *sk_p.public().as_bytes();
         let root = MeshRoot::generate();
-        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_p, "00000000-0000-4000-8000-0000000000d3"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths = write_paths(dir.path(), &root, &snap1);
 
@@ -7905,7 +8125,7 @@ mod tests {
         let row = |s: &proxenos_proto::ipc::QueryMeshStatusResponse| {
             s.peers
                 .iter()
-                .find(|p| p.device_uuid == "dev-p")
+                .find(|p| p.device_uuid == "00000000-0000-4000-8000-0000000000d3")
                 .cloned()
                 .expect("dev-p renders")
         };
@@ -7913,7 +8133,7 @@ mod tests {
         // Up, with the identity/epoch context.
         let s = status.status().await.unwrap();
         assert!(s.enabled);
-        assert_eq!(s.device_uuid, "dev-a");
+        assert_eq!(s.device_uuid, "00000000-0000-4000-8000-0000000000da");
         assert_eq!(s.installed_epoch, 1);
         assert_eq!(s.members.len(), 2);
         let up = row(&s);
@@ -7982,7 +8202,10 @@ mod tests {
             .unwrap()
             .endpoint_id();
         let id_c = *random_secret().public().as_bytes();
-        let members = [(id_a, "dev-a"), (id_c, "dev-c")];
+        let members = [
+            (id_a, "00000000-0000-4000-8000-0000000000da"),
+            (id_c, "00000000-0000-4000-8000-0000000000dc"),
+        ];
         let snap1 = snapshot_bytes(&root, 1, &members, &[]);
         let paths = write_paths(dir.path(), &root, &snap1);
 
@@ -8040,11 +8263,15 @@ mod tests {
                 let rt = tokio::runtime::Runtime::new().unwrap();
                 let root = MeshRoot::generate();
                 let id = [1u8; 32];
-                let members = [(id, "dev-a")];
+                let members = [(id, "00000000-0000-4000-8000-0000000000da")];
                 let snaps = (1..10u64)
                     .flat_map(|e| {
                         [false, true].map(|revoke| {
-                            let revoked: &[&str] = if revoke { &["dev-a"] } else { &[] };
+                            let revoked: &[&str] = if revoke {
+                                &["00000000-0000-4000-8000-0000000000da"]
+                            } else {
+                                &[]
+                            };
                             ((e, revoke), snapshot_bytes(&root, e, &members, revoked))
                         })
                     })

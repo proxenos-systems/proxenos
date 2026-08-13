@@ -1,32 +1,34 @@
 {
   "ceremony_id": "f4b2e9c0-0000-4000-8000-000000000000",
-  "members": [
+  "existing": [
     {
       "capability_pubkey": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
       "endpoint_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "name": "mac"
+      "uuid": "00000000-0000-4000-8000-0000006d6163"
     },
     {
       "capability_pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
       "endpoint_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "name": "odin"
+      "uuid": "00000000-0000-4000-8000-00006f64696e"
     },
     {
       "capability_pubkey": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
       "endpoint_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-      "name": "frigg"
+      "uuid": "00000000-0000-4000-8000-006672696767"
     },
     {
       "capability_pubkey": "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
       "endpoint_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-      "name": "agora"
+      "uuid": "00000000-0000-4000-8000-0061676f7261"
     },
     {
       "capability_pubkey": "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5",
       "endpoint_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-      "name": "pub"
+      "uuid": "00000000-0000-4000-8000-000000707562"
     }
   ],
+  "installed_epoch": 11,
+  "new": [],
   "relays": [],
-  "version": 3
+  "version": 4
 }

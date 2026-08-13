@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The in-app ceremony-request composer (byzantion/6.4) — the SECOND v3
-//! composer, scoped to CEILING-ONLY ceremonies over the UNCHANGED
-//! membership. Pure JSON emission + a save-file hand-off: the app never
-//! signs and holds no key custody; the phone's diff + replay ledger stay
-//! the gate. `spikes/iroh-mesh/src/ceremony.rs` is the reference
-//! implementation — parity is FIXTURE-pinned in this module's tests (no
-//! spike import, no shared crate until a third composer exists).
+//! The in-app ceremony-request composer (byzantion/6.4; v4 as of
+//! gortyn/1.1 — ADR 0030 decision 5) — the SECOND composer, scoped to
+//! CEILING-ONLY ceremonies over the UNCHANGED membership. Pure JSON
+//! emission + a save-file hand-off: the app never signs and holds no key
+//! custody; the phone's diff + replay ledger stay the gate.
+//! `spikes/iroh-mesh/src/ceremony.rs` is the reference implementation —
+//! parity is FIXTURE-pinned in this module's tests (no spike import, no
+//! shared crate until a third composer exists).
 //!
-//! Members go in VERBATIM from a fresh tag-98 read at compose time, with
-//! `name = device_uuid`: the m55 baseline discipline (the spike's one
-//! `--device`/`--member` arg feeds both cert `device_uuid` and ceremony
-//! `name`), so the phone's stored names ARE the device uuids. A name
-//! mismatch would render as member churn on the phone and the operator
-//! aborts — the gate stands either way.
+//! Members go in VERBATIM from a fresh tag-98 read at compose time, as
+//! `existing[]` rows (`uuid` = the tag-98 `device_uuid`, keys as rendered
+//! by the projection), with the REQUIRED `installed_epoch` from the same
+//! read — the v4 anti-rollback floor the phone folds into its replay
+//! digest. The ceiling-only compose NEVER emits `new` members or petnames
+//! (the array stays present-and-empty), which is why the app still needs
+//! no mesh-cert dep. Known gap until the phone increment lands: the app
+//! emits v4 while the on-device decode still accepts v3 — no ceremony
+//! runs in that window, and a v4 file refuses LOUDLY on-device
+//! (`unsupportedVersion`), never silently.
 //!
 //! Relay validation MIRRORS mint (`proxenos-mesh-cert`'s private
 //! `relay_url_canonical` + `validate_and_stamp_relays`): UX-loud
@@ -38,30 +43,49 @@ use crate::types::{
 
 // --- emission -----------------------------------------------------------
 
-/// The emitted v3 request. Field DECLARATION order is the serialization
-/// order, deliberately pinned to the reference composer's bytes: the
-/// spike builds a `serde_json::Value` (BTreeMap ⇒ keys sort
-/// alphabetically), so these structs declare their fields alphabetically
-/// and the parity fixtures compare BYTE-identical — independent of
-/// serde_json feature unification (`preserve_order` would silently
-/// reorder a `Value`, never a struct).
+/// The emitted v4 request (gortyn/1.1, ADR 0030 decision 5). Field
+/// DECLARATION order is the serialization order, deliberately pinned to
+/// the reference composer's bytes: the spike builds a `serde_json::Value`
+/// (BTreeMap ⇒ keys sort alphabetically), so these structs declare their
+/// fields alphabetically and the parity fixtures compare BYTE-identical —
+/// independent of serde_json feature unification (`preserve_order` would
+/// silently reorder a `Value`, never a struct).
 #[derive(serde::Serialize)]
-struct RequestV3 {
+struct RequestV4 {
     ceremony_id: String,
-    members: Vec<MemberV3>,
-    relays: Vec<RelayV3>,
+    existing: Vec<ExistingV4>,
+    installed_epoch: u64,
+    new: Vec<NewV4>,
+    relays: Vec<RelayV4>,
     version: u32,
 }
 
+/// One member already in the phone's baseline — the ONLY member shape the
+/// ceiling-only compose emits (verbatim from tag 98).
 #[derive(serde::Serialize)]
-struct MemberV3 {
+struct ExistingV4 {
     capability_pubkey: String,
     endpoint_id: String,
-    name: String,
+    uuid: String,
+}
+
+/// One enrolling member — keys plus an optional advisory petname, never a
+/// uuid (the phone allocates; the split is structural). The ceiling-only
+/// compose NEVER constructs one (`new` stays present-and-empty); the
+/// struct exists so the full v4 contract — the transition shape B4's
+/// spike compose emits — stays pinned byte-identical in this composer's
+/// parity tests too.
+#[derive(serde::Serialize)]
+struct NewV4 {
+    capability_pubkey: String,
+    endpoint_id: String,
+    /// `None` OMITS the key, matching the spike (the `region` precedent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proposed_petname: Option<String>,
 }
 
 #[derive(serde::Serialize)]
-struct RelayV3 {
+struct RelayV4 {
     name: String,
     /// `None` OMITS the key, matching the spike (the phone treats absent
     /// and empty alike as unspecified).
@@ -70,35 +94,39 @@ struct RelayV3 {
     url: String,
 }
 
-/// The pure composer: the v3 request bytes, pretty-printed exactly as
+/// The pure composer: the v4 request bytes, pretty-printed exactly as
 /// the spike's compose CLI writes them (`serde_json::to_vec_pretty`, no
-/// trailing newline). Members verbatim from the tag-98 view — `name =
-/// device_uuid`, hex keys as already rendered by the projection.
-fn request_v3_bytes(
+/// trailing newline). Members verbatim from the tag-98 view as
+/// `existing[]` (`uuid` = `device_uuid`, hex keys as already rendered by
+/// the projection); `installed_epoch` from the same read; `new` present
+/// and EMPTY — the ceiling-only scope cannot express an enrollment.
+fn request_v4_bytes(
     ceremony_id: &str,
     status: &MeshStatusView,
     relays: &[CeremonyRelayInput],
 ) -> Vec<u8> {
-    let req = RequestV3 {
+    let req = RequestV4 {
         ceremony_id: ceremony_id.to_string(),
-        members: status
+        existing: status
             .members
             .iter()
-            .map(|m| MemberV3 {
+            .map(|m| ExistingV4 {
                 capability_pubkey: m.capability_pubkey.clone(),
                 endpoint_id: m.endpoint_id.clone(),
-                name: m.device_uuid.clone(),
+                uuid: m.device_uuid.clone(),
             })
             .collect(),
+        installed_epoch: status.installed_epoch,
+        new: Vec::new(),
         relays: relays
             .iter()
-            .map(|r| RelayV3 {
+            .map(|r| RelayV4 {
                 name: r.name.clone(),
                 region: r.region.clone(),
                 url: r.url.clone(),
             })
             .collect(),
-        version: 3,
+        version: 4,
     };
     serde_json::to_vec_pretty(&req).expect("plain strings and integers always serialize")
 }
@@ -365,7 +393,7 @@ pub async fn ceremony_preview(
     })
 }
 
-/// Compose the v3 request and hand it off through the save-file dialog
+/// Compose the v4 request and hand it off through the save-file dialog
 /// (`path: None` = the operator canceled). Re-validates against a FRESH
 /// tag-98 read, so members go in verbatim from the daemon at emission
 /// time; a fresh UUIDv4 `ceremony_id` per compose (replay identity,
@@ -387,7 +415,7 @@ pub async fn compose_ceiling_request(
     check_lan_only(relays.is_empty(), lan_only_confirmed)
         .map_err(|e| AppError::local("bad_request", e))?;
     let ceremony_id = uuid::Uuid::new_v4().to_string();
-    let bytes = request_v3_bytes(&ceremony_id, &status, &relays);
+    let bytes = request_v4_bytes(&ceremony_id, &status, &relays);
 
     // The save dialog runs from the Rust core (a deliberate deviation
     // from the panes' JS-side `open()` pickers): compose→emit stays one
@@ -421,20 +449,32 @@ mod tests {
     use super::*;
     use crate::types::{MeshCoordinatorView, MeshMemberView, MeshRelaysView};
 
+    /// Canonical device UUIDs for the five fleet-shaped fixture members —
+    /// SYNTHETIC patterned literals whose tails spell the old mnemonic
+    /// names (mac/odin/frigg/agora/pub) in ASCII hex. Committed test
+    /// constants in lockstep with the spike's `gen_ceremony_fixtures`;
+    /// real allocation is the phone's CSPRNG (ADR 0030 decisions 2–3),
+    /// never anything name-derived.
+    const UUID_MAC: &str = "00000000-0000-4000-8000-0000006d6163";
+    const UUID_ODIN: &str = "00000000-0000-4000-8000-00006f64696e";
+    const UUID_FRIGG: &str = "00000000-0000-4000-8000-006672696767";
+    const UUID_AGORA: &str = "00000000-0000-4000-8000-0061676f7261";
+    const UUID_PUB: &str = "00000000-0000-4000-8000-000000707562";
+
     /// The five-member fleet-shaped baseline the parity fixtures pin
-    /// (synthetic keys; the REAL fleet's names — mac/odin/frigg/agora/pub
-    /// — because name == device_uuid is the m55 baseline discipline).
+    /// (synthetic keys, the fixed UUIDs above, `installed_epoch` 11 — the
+    /// epoch the fixtures carry).
     fn fixture_status(authorized: Vec<MeshRelayAuthorizedView>) -> MeshStatusView {
         let members = [
-            ("mac", "aa", "c1"),
-            ("odin", "bb", "c2"),
-            ("frigg", "cc", "c3"),
-            ("agora", "dd", "c4"),
-            ("pub", "ee", "c5"),
+            (UUID_MAC, "aa", "c1"),
+            (UUID_ODIN, "bb", "c2"),
+            (UUID_FRIGG, "cc", "c3"),
+            (UUID_AGORA, "dd", "c4"),
+            (UUID_PUB, "ee", "c5"),
         ]
         .into_iter()
-        .map(|(name, ep, cap)| MeshMemberView {
-            device_uuid: name.to_string(),
+        .map(|(uuid, ep, cap)| MeshMemberView {
+            device_uuid: uuid.to_string(),
             endpoint_id: ep.repeat(32),
             capability_pubkey: cap.repeat(32),
             user_id: "operator".to_string(),
@@ -443,7 +483,7 @@ mod tests {
         .collect();
         MeshStatusView {
             enabled: true,
-            device_uuid: Some("mac".to_string()),
+            device_uuid: Some(UUID_MAC.to_string()),
             endpoint_id: "aa".repeat(32),
             installed_epoch: 11,
             members,
@@ -499,7 +539,7 @@ mod tests {
     /// (see tests/fixtures/ceremony/README.md).
     #[test]
     fn parity_fsn1_only() {
-        let out = request_v3_bytes(
+        let out = request_v4_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[relay("fsn1", FSN1, Some("eu-fsn1"))],
@@ -512,7 +552,7 @@ mod tests {
 
     #[test]
     fn parity_fsn1_plus_second_region() {
-        let out = request_v3_bytes(
+        let out = request_v4_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[
@@ -530,7 +570,7 @@ mod tests {
     fn parity_lan_only_confirmed() {
         // The empty relay set is a PRESENT-and-empty key, never absent —
         // the on-device stale-composer refusal keys on the key's absence.
-        let out = request_v3_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
+        let out = request_v4_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
         assert_eq!(
             String::from_utf8(out).unwrap(),
             include_str!("../tests/fixtures/ceremony/lan-only.json"),
@@ -541,7 +581,7 @@ mod tests {
     fn parity_region_tag_change() {
         // A region retag under the same name/url + a region-less entry
         // (the OMITTED key, not an empty string).
-        let out = request_v3_bytes(
+        let out = request_v4_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[
@@ -556,21 +596,84 @@ mod tests {
     }
 
     #[test]
-    fn emitted_member_names_are_the_device_uuids_verbatim() {
-        let out = request_v3_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
+    fn emitted_member_uuids_are_verbatim() {
+        let out = request_v4_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
         let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
-        let names: Vec<&str> = v["members"]
+        let uuids: Vec<&str> = v["existing"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|m| m["name"].as_str().unwrap())
+            .map(|m| m["uuid"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["mac", "odin", "frigg", "agora", "pub"]);
-        // Exactly the four top-level keys — no epoch, no prior context —
-        // and exactly the three member keys (the spike test's asserts).
-        assert_eq!(v.as_object().unwrap().len(), 4);
-        assert_eq!(v["members"][0].as_object().unwrap().len(), 3);
-        assert_eq!(v["version"], 3);
+        assert_eq!(
+            uuids,
+            [UUID_MAC, UUID_ODIN, UUID_FRIGG, UUID_AGORA, UUID_PUB],
+        );
+        // Exactly the six top-level keys and exactly the three
+        // existing-member keys; `installed_epoch` rides from the tag-98
+        // read, and the ceiling-only compose leaves `new` PRESENT and
+        // empty — never absent (a stale composer must stay
+        // distinguishable on-device).
+        assert_eq!(v.as_object().unwrap().len(), 6);
+        assert_eq!(v["existing"][0].as_object().unwrap().len(), 3);
+        assert_eq!(v["installed_epoch"], 11);
+        assert_eq!(v["new"], serde_json::json!([]));
+        assert_eq!(v["version"], 4);
+    }
+
+    /// The transition fixture pins the OTHER half of the v4 contract —
+    /// the all-`new` flag-day shape B4's spike compose emits. The app
+    /// never composes it (the ceiling-only scope), so this parity test
+    /// constructs the struct directly: the two composers stay
+    /// byte-identical over the FULL schema, not just the half the app
+    /// emits live.
+    #[test]
+    fn parity_transition_shape() {
+        let req = RequestV4 {
+            ceremony_id: FIXTURE_ID.to_string(),
+            existing: Vec::new(),
+            installed_epoch: 11,
+            new: [
+                ("mac", "aa", "c1"),
+                ("odin", "bb", "c2"),
+                ("frigg", "cc", "c3"),
+                ("agora", "dd", "c4"),
+                ("pub", "ee", "c5"),
+            ]
+            .into_iter()
+            .map(|(petname, ep, cap)| NewV4 {
+                capability_pubkey: cap.repeat(32),
+                endpoint_id: ep.repeat(32),
+                proposed_petname: Some(petname.to_string()),
+            })
+            .collect(),
+            relays: vec![RelayV4 {
+                name: "fsn1".to_string(),
+                region: Some("eu-fsn1".to_string()),
+                url: FSN1.to_string(),
+            }],
+            version: 4,
+        };
+        let out = serde_json::to_vec_pretty(&req).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            include_str!("../tests/fixtures/ceremony/transition.json"),
+        );
+    }
+
+    #[test]
+    fn unproposed_petname_omits_the_key() {
+        // The `region` precedent applied to `new` rows: `None` must OMIT
+        // `proposed_petname`, so absent-vs-empty stays meaningful on the
+        // phone.
+        let v = serde_json::to_value(NewV4 {
+            capability_pubkey: "c1".repeat(32),
+            endpoint_id: "aa".repeat(32),
+            proposed_petname: None,
+        })
+        .unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 2);
+        assert!(v.get("proposed_petname").is_none());
     }
 
     // --- validation refusal arms (the mint mirror) ---

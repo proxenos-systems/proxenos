@@ -14,19 +14,28 @@
 //! non-member endpoint the "unauthorized refused at the relay" criterion
 //! dials with.
 //!
-//! `compose-request` (byzantion/3.3; v3 as of byzantion/5.2) composes the
-//! ceremony request the REAL phone root signs, against an EXISTING fleet
-//! artifacts dir: existing transport secrets are preserved (the live
-//! fleet's endpoint ids must not change), missing ones are generated (the
-//! throwaway seat's path), and capability keypairs are read-or-generated
-//! beside each seat's transport artifacts — runbook step 1 and step 2 in
-//! one idempotent invocation. The v3 relay ceiling is stated explicitly:
-//! `--relay 'name=url[|region]'` per entry, or `--lan-only` for the
-//! deliberate empty set — composing with NEITHER refuses, so a forgotten
-//! ceiling can't silently cut the fleet's relay (the phone's diff screen
-//! is the second gate).
+//! `compose-request` (byzantion/3.3; v4 as of gortyn/1.1 — ADR 0030
+//! decision 5) composes the ceremony request the REAL phone root signs,
+//! against the INSTALLED snapshot artifact (`--installed`, structurally
+//! decoded, deliberately verification-free — the composer is untrusted by
+//! design and the phone's baseline diff is the gate). The REQUIRED
+//! `installed_epoch` anti-rollback floor comes from that artifact.
+//! Members split structurally: `--existing <uuid>` carries an installed
+//! member forward (canonical shape + installed membership checked
+//! compose-side as a convenience; keys verbatim from the installed cert),
+//! `--new <petname>` enrolls a fresh seat (keys read-or-generated in
+//! `--artifacts` — the throwaway-seat path; the phone allocates the UUID).
+//! `--transition` is the one-time flag-day mode (decision 12 step c):
+//! EVERY installed member re-enrolls as `new`, keys verbatim, its retiring
+//! name as the proposed petname. The relay ceiling discipline is
+//! unchanged: `--relay 'name=url[|region]'` per entry, or `--lan-only`
+//! for the deliberate empty set — composing with NEITHER refuses, so a
+//! forgotten ceiling can't silently cut the fleet's relay (the phone's
+//! diff screen is the second gate).
 
-use iroh_mesh_spike::ceremony::ceremony_request_v3;
+use iroh_mesh_spike::ceremony::{
+    ceremony_request_v4, installed_members, petname_error, resolve_existing, transition_new_entries,
+};
 use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
@@ -37,25 +46,33 @@ const DEFAULT_VALIDITY_SECS: u64 = 30 * 24 * 3600;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: mesh-root provision --out <dir> --device <name>... \
-         [--stranger <name>] [--revoke <name>] [--validity-secs <n>]\n\
-       mesh-root compose-request --artifacts <dir> --member <name>... --out <file>\n\
+        "usage: mesh-root provision --out <dir> --device <uuid>... \
+         [--stranger <name>] [--revoke <uuid>] [--validity-secs <n>]\n\
+       mesh-root compose-request --installed <snapshot.bin> --out <file>\n\
          (--relay 'name=url[|region]'... | --lan-only)\n\
+         (--transition | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
          \n\
          provision emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
          <name>.capability.key + <name>.capability.pub per device (strangers get\n\
          keys but no cert), snapshot-1.bin (epoch 1 — everyone provisioned; member\n\
          certs carry their capability pubkey in the tag-9 slot), and — with\n\
          --revoke — snapshot-2.bin (epoch 2 — that device revoked). The root\n\
-         private key is never written anywhere.\n\
+         private key is never written anywhere. Since format v3 (ADR 0030)\n\
+         --device values must be canonical device UUIDs — mint refuses anything\n\
+         else at runtime.\n\
          \n\
-         compose-request writes a VERSION-3 ceremony request (fresh ceremony_id,\n\
-         no epoch) for the named members + the STATED relay ceiling, preserving\n\
-         existing transport secrets and reading-or-generating capability keypairs\n\
-         in <dir>. The ceiling must be explicit: repeat --relay per entry, or pass\n\
-         --lan-only for the deliberate empty set — neither refuses. An existing\n\
-         --out file is preserved byte-identical (the on-device replay check\n\
-         re-imports that exact artifact)."
+         compose-request writes a VERSION-4 ceremony request (fresh ceremony_id;\n\
+         installed_epoch read from --installed, the anti-rollback floor) against\n\
+         the INSTALLED snapshot, structurally decoded — the phone is the gate.\n\
+         --existing carries an installed member forward (uuid must be canonical\n\
+         and installed; keys verbatim from its cert). --new enrolls a fresh seat\n\
+         under a proposed petname (keys read-or-generated in --artifacts; the\n\
+         phone allocates the UUID). --transition is the one-time flag-day mode:\n\
+         every installed member re-enrolls as new, keys verbatim, its retiring\n\
+         name as the proposed petname. The ceiling must be explicit: repeat\n\
+         --relay per entry, or pass --lan-only for the deliberate empty set —\n\
+         neither refuses. An existing --out file is preserved byte-identical\n\
+         (the on-device replay check re-imports that exact artifact)."
     );
     std::process::exit(2);
 }
@@ -69,8 +86,16 @@ struct Args {
 }
 
 struct ComposeArgs {
-    artifacts: std::path::PathBuf,
-    members: Vec<String>,
+    /// The installed `SignedSnapshot` artifact — REQUIRED: the source of the
+    /// v4 `installed_epoch` floor and the member material.
+    installed: std::path::PathBuf,
+    /// Where `--new` seats' keys are read-or-generated (required iff `--new`).
+    artifacts: Option<std::path::PathBuf>,
+    existing: Vec<String>,
+    new: Vec<String>,
+    /// The one-time flag-day mode: every installed member re-enrolls as
+    /// `new` (mutually exclusive with `--existing`/`--new`).
+    transition: bool,
     out: std::path::PathBuf,
     /// The stated relay ceiling: `(name, url, region)` per `--relay`.
     relays: Vec<(String, String, Option<String>)>,
@@ -95,26 +120,42 @@ fn parse_relay(value: &str) -> (String, String, Option<String>) {
 }
 
 fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
+    let mut installed = None;
     let mut artifacts = None;
-    let mut members = Vec::new();
+    let mut existing = Vec::new();
+    let mut new = Vec::new();
+    let mut transition = false;
     let mut out = None;
     let mut relays = Vec::new();
     let mut lan_only = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
+            "--installed" => installed = Some(value().into()),
             "--artifacts" => artifacts = Some(value().into()),
-            "--member" => members.push(value()),
+            "--existing" => existing.push(value()),
+            "--new" => new.push(value()),
+            "--transition" => transition = true,
             "--out" => out = Some(value().into()),
             "--relay" => relays.push(parse_relay(&value())),
             "--lan-only" => lan_only = true,
             _ => usage(),
         }
     }
-    let (Some(artifacts), Some(out)) = (artifacts, out) else {
+    let (Some(installed), Some(out)) = (installed, out) else {
         usage()
     };
-    if members.is_empty() {
+    // Membership must be STATED one way: the transition mode (which derives
+    // it whole from the installed snapshot), or explicit rows — never both,
+    // never neither.
+    if transition && (!existing.is_empty() || !new.is_empty()) {
+        usage();
+    }
+    if !transition && existing.is_empty() && new.is_empty() {
+        usage();
+    }
+    // A --new seat's keys live in --artifacts; nothing else needs the dir.
+    if !new.is_empty() && artifacts.is_none() {
         usage();
     }
     // The ceiling must be STATED: relays given, or --lan-only, never both,
@@ -123,8 +164,11 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
         usage();
     }
     ComposeArgs {
+        installed,
         artifacts,
-        members,
+        existing,
+        new,
+        transition,
         out,
         relays,
         lan_only,
@@ -145,75 +189,113 @@ fn write_0600(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&args.artifacts)?;
-    let dir = ArtifactsDir(args.artifacts.clone());
-
-    let mut members: Vec<(String, String, String)> = Vec::new();
-    for name in &args.members {
-        // Transport identity: existing = preserved (the live fleet's
-        // endpoint ids must not change); missing = generated (the throwaway
-        // seat's path).
-        let endpoint_hex = if dir.secret_path(name).exists() {
-            let id = *dir.secret(name)?.public().as_bytes();
-            let hex = hex_encode(&id);
-            println!("{name}: endpoint_id={hex} (existing — preserved)");
-            hex
-        } else {
-            let mut seed = [0u8; 32];
-            OsRng.fill_bytes(&mut seed);
-            let secret = iroh::SecretKey::from_bytes(&seed);
-            let hex = hex_encode(secret.public().as_bytes());
-            write_0600(&dir.secret_path(name), hex_encode(&seed).as_bytes())?;
-            println!("{name}: endpoint_id={hex} (generated)");
-            hex
-        };
-        if !dir.endpoint_id_path(name).exists() {
-            std::fs::write(dir.endpoint_id_path(name), &endpoint_hex)?;
-        }
-
-        // Capability keypair: read-or-generate beside the transport
-        // artifacts (runbook step 1 — the `.key` file copies to a seat's
-        // <state_dir>/mesh/capability.key at distribution time).
-        let capability_hex = if dir.capability_secret_path(name).exists() {
-            let hex = std::fs::read_to_string(dir.capability_secret_path(name))?;
-            let seed: [u8; 32] = {
-                let bytes = (0..hex.trim().len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&hex.trim()[i..i + 2], 16))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| {
-                        anyhow::anyhow!("{}: not hex", dir.capability_secret_path(name).display())
-                    })?;
-                bytes.try_into().map_err(|_| {
-                    anyhow::anyhow!(
-                        "{}: not 32 hex-encoded bytes",
-                        dir.capability_secret_path(name).display()
-                    )
-                })?
-            };
-            let hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
-            println!("{name}: capability_pubkey={hex} (existing — preserved)");
-            hex
-        } else {
-            let mut seed = [0u8; 32];
-            OsRng.fill_bytes(&mut seed);
-            let key = CapabilityKey::from_seed(&seed);
-            let hex = hex_encode(&key.public_bytes());
-            write_0600(
-                &dir.capability_secret_path(name),
-                hex_encode(&seed).as_bytes(),
-            )?;
-            std::fs::write(dir.capability_pub_path(name), &hex)?;
-            println!("{name}: capability_pubkey={hex} (generated)");
-            hex
-        };
-        if !dir.capability_pub_path(name).exists() {
-            std::fs::write(dir.capability_pub_path(name), &capability_hex)?;
-        }
-
-        members.push((name.clone(), endpoint_hex, capability_hex));
+/// Read-or-generate a seat's transport + capability keypairs in the
+/// artifacts dir under `name` (the throwaway-seat path, kept from the v3
+/// composer): existing secrets are preserved — a live seat's endpoint id
+/// must not change — missing ones are generated. Returns
+/// `(endpoint_hex, capability_hex)`.
+fn read_or_generate_keys(dir: &ArtifactsDir, name: &str) -> anyhow::Result<(String, String)> {
+    let endpoint_hex = if dir.secret_path(name).exists() {
+        let id = *dir.secret(name)?.public().as_bytes();
+        let hex = hex_encode(&id);
+        println!("{name}: endpoint_id={hex} (existing — preserved)");
+        hex
+    } else {
+        let mut seed = [0u8; 32];
+        OsRng.fill_bytes(&mut seed);
+        let secret = iroh::SecretKey::from_bytes(&seed);
+        let hex = hex_encode(secret.public().as_bytes());
+        write_0600(&dir.secret_path(name), hex_encode(&seed).as_bytes())?;
+        println!("{name}: endpoint_id={hex} (generated)");
+        hex
+    };
+    if !dir.endpoint_id_path(name).exists() {
+        std::fs::write(dir.endpoint_id_path(name), &endpoint_hex)?;
     }
+
+    // Capability keypair: read-or-generate beside the transport artifacts
+    // (the `.key` file copies to a seat's <state_dir>/mesh/capability.key
+    // at distribution time).
+    let capability_hex = if dir.capability_secret_path(name).exists() {
+        let hex = std::fs::read_to_string(dir.capability_secret_path(name))?;
+        let seed: [u8; 32] = {
+            let bytes = (0..hex.trim().len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex.trim()[i..i + 2], 16))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| {
+                    anyhow::anyhow!("{}: not hex", dir.capability_secret_path(name).display())
+                })?;
+            bytes.try_into().map_err(|_| {
+                anyhow::anyhow!(
+                    "{}: not 32 hex-encoded bytes",
+                    dir.capability_secret_path(name).display()
+                )
+            })?
+        };
+        let hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
+        println!("{name}: capability_pubkey={hex} (existing — preserved)");
+        hex
+    } else {
+        let mut seed = [0u8; 32];
+        OsRng.fill_bytes(&mut seed);
+        let key = CapabilityKey::from_seed(&seed);
+        let hex = hex_encode(&key.public_bytes());
+        write_0600(
+            &dir.capability_secret_path(name),
+            hex_encode(&seed).as_bytes(),
+        )?;
+        std::fs::write(dir.capability_pub_path(name), &hex)?;
+        println!("{name}: capability_pubkey={hex} (generated)");
+        hex
+    };
+    if !dir.capability_pub_path(name).exists() {
+        std::fs::write(dir.capability_pub_path(name), &capability_hex)?;
+    }
+    Ok((endpoint_hex, capability_hex))
+}
+
+fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+    let snapshot_bytes = std::fs::read(&args.installed)
+        .map_err(|e| anyhow::anyhow!("read {}: {e}", args.installed.display()))?;
+    let (installed_epoch, installed) = installed_members(&snapshot_bytes)?;
+    println!(
+        "{}: epoch {installed_epoch}, {} installed member(s) (structural decode — \
+         the phone's baseline diff is the gate)",
+        args.installed.display(),
+        installed.len()
+    );
+
+    let (existing, new) = if args.transition {
+        let new = transition_new_entries(&installed)?;
+        for (endpoint_hex, _, petname) in &new {
+            println!(
+                "transition: endpoint {}… re-enrolls as NEW (proposed petname \
+                 {:?}, keys verbatim from the installed cert)",
+                &endpoint_hex[..8],
+                petname.as_deref().unwrap_or(""),
+            );
+        }
+        (Vec::new(), new)
+    } else {
+        let existing = resolve_existing(&installed, &args.existing)?;
+        for (uuid, ..) in &existing {
+            println!("existing: {uuid} (keys verbatim from the installed cert)");
+        }
+        let mut new = Vec::new();
+        if !args.new.is_empty() {
+            let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
+            std::fs::create_dir_all(&dir.0)?;
+            for petname in &args.new {
+                if let Some(reason) = petname_error(petname) {
+                    anyhow::bail!("--new {petname:?}: {reason}");
+                }
+                let (endpoint_hex, capability_hex) = read_or_generate_keys(&dir, petname)?;
+                new.push((endpoint_hex, capability_hex, Some(petname.clone())));
+            }
+        }
+        (existing, new)
+    };
 
     if args.out.exists() {
         println!(
@@ -225,12 +307,20 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     }
     let mut id_bytes = [0u8; 16];
     OsRng.fill_bytes(&mut id_bytes);
-    let request = ceremony_request_v3(&uuid_v4(id_bytes), &members, &args.relays);
+    let request = ceremony_request_v4(
+        &uuid_v4(id_bytes),
+        &existing,
+        installed_epoch,
+        &new,
+        &args.relays,
+    );
     std::fs::write(&args.out, serde_json::to_vec_pretty(&request)?)?;
     println!(
-        "wrote {} (version 3, {} members, {} relays{}, fresh ceremony_id)",
+        "wrote {} (version 4, installed_epoch {installed_epoch}, {} existing, \
+         {} new, {} relays{}, fresh ceremony_id)",
         args.out.display(),
-        members.len(),
+        existing.len(),
+        new.len(),
         args.relays.len(),
         if args.lan_only { " — LAN-only" } else { "" }
     );
@@ -352,7 +442,7 @@ fn provision(args: Args) -> anyhow::Result<()> {
         );
     }
 
-    let stage1 = root.sign_snapshot(1, &certs, &[]);
+    let stage1 = root.sign_snapshot(1, &certs, &[])?;
     save_signed_snapshot(&stage1, &dir.snapshot_path(1))?;
     println!(
         "snapshot-1.bin: epoch 1 — {} member cert(s), no revocation",
@@ -360,7 +450,7 @@ fn provision(args: Args) -> anyhow::Result<()> {
     );
 
     if let Some(revoked) = &args.revoke {
-        let stage2 = root.sign_snapshot(2, &certs, &[revoked.as_str()]);
+        let stage2 = root.sign_snapshot(2, &certs, &[revoked.as_str()])?;
         save_signed_snapshot(&stage2, &dir.snapshot_path(2))?;
         println!("snapshot-2.bin: epoch 2 — {revoked} revoked (the mid-run swap artifact)");
     }

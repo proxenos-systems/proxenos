@@ -70,7 +70,23 @@ enforcement points that warrant one.
    - *The grant id* is the ledger key and the revocation reference — an
      identity, not a replay nonce. Contrast recorded: the envelope is
      deliberately nonce-less because it needed no counting; budgets do, so
-     grant records get an id and (where present) a counted ledger entry.
+     grant records get an id and (where present) a counted ledger entry. Its
+     wire grammar is `[a-z0-9]+(?:-[a-z0-9]+)*`, a positive renderer-stable
+     profile for an approval-visible ledger key.
+   - *The subject user* is encoded as `UserId`'s canonical lowercase,
+     hyphenated UUID display form. Alternate but parseable UUID spellings are
+     not valid signed bytes; the Rust and Swift encoders must converge before
+     the phone signs them.
+   - *`device_uuid` carries the canonical UUID grammar* (ADR 0030 decision
+     10, adopted after the epoch-18 re-enrollment): every position a grant
+     carries it in — `seat_device_uuid`, `scope_device_uuid`, and the binding
+     dialer/requester sets — validates the 36-byte lowercase-hex canonical
+     form at mint and independently at verify. On these positions the UUID
+     grammar subsumes the frozen renderability rule (Unicode 17.0 `Cf ∪
+     Default_Ignorable_Code_Point`, plus `Cc`, plus U+2028/U+2029; decision
+     11) and closes the confusable class that rule deliberately left open.
+     The scalar rule itself is unchanged and remains the normative rule for
+     the genuinely free-form grant strings.
    - *Use-count is optional*: absent = unbounded uses within TTL (the
      standing-authorization shape); present = a counted budget.
 2. **Courier-never-authority, restated at grant scope.** No daemon, relay, or
@@ -111,12 +127,18 @@ enforcement points that warrant one.
    Grant records travel inside a **grant-set artifact** — root-signed, with a
    monotonic sequence, installed under the caller-owned install-iff-greater
    rule and distributed exactly like snapshots (file, and coordinator
-   publish with the immediate sweep). **Revoking a grant = omitting it from
-   the next grant-set** — the same discipline the cert plane uses (retiring a
-   cert is omitting it from the next snapshot; resurrection-by-replay is
-   blocked by monotonicity). Device-scoped revocation and TTL expiry are the
-   other two invalidation paths; all three are offline-verifiable at the
-   seat. This deliberately adds **no new revocation namespace** (the
+   publish with the immediate sweep). The signing device owns this sequence:
+   its baseline starts at zero and advances by exactly one, while the format
+   accepts only the nonzero JSON-safe range. The finite wire ceiling is
+   transport hardening, not a substitute for that stateful rule; its largest
+   accepted value is necessarily terminal under install-iff-greater.
+   **Revoking a grant = omitting it from the next grant-set** — the same
+   discipline the cert plane
+   uses (retiring a cert is omitting it from the next snapshot;
+   resurrection-by-replay is blocked by monotonicity). Device-scoped
+   revocation and TTL expiry are the other two invalidation paths; all three
+   are offline-verifiable at the seat. This deliberately adds **no new
+   revocation namespace** (the
    byzantion/1.2 freeze declined one, naming presentation-based verification
    as the revisit trigger — this design answers that trigger without
    reopening it) and **no snapshot change** (ADR 0019: any
@@ -152,6 +174,55 @@ enforcement points that warrant one.
    inside grant records — structural incapacity extends into the grant
    plane. A leaked grant-set is an authorization-metadata leak, never a
    credential leak.
+10. **Version evolution is profile-based and reader-first.** Launch is
+    uniformly v1, but record compatibility is keyed on the exact
+    `(class, format_version)` pair. Profile identities and meanings are
+    append-only and never reused. `ALL_GRANT_PROFILES` and
+    `ALL_GRANT_SET_PROFILES` retain those identities and labels after
+    retirement so cross-family collision coverage cannot shrink. The
+    reader-first active registry
+    (`SUPPORTED_GRANT_PROFILES`) may remove an old pair only at the retirement
+    gate below; a separate mint-current registry
+    (`MINT_CURRENT_GRANT_PROFILES`) has exactly one profile per class. The
+    grant-set has its own `SUPPORTED_GRANT_SET_PROFILES` active registry,
+    `MINT_CURRENT_GRANT_SET_PROFILE`, version namespace, and label, independent
+    of every nested record profile. Version `0` and `u32::MAX` are permanently
+    reserved in both namespaces.
+    - Record resolution is version first, then the closed class vocabulary,
+      then the exact pair. A reserved or wholly absent version returns
+      `UnsupportedVersion`; a known version plus unknown class returns
+      `UnknownClass`; a known version and class whose pair is absent returns
+      `UnsupportedProfile`. All precede signature parsing. The set has no
+      class dimension and returns `UnsupportedVersion` for a reserved or
+      absent version. Verification and assembly accept historical registered
+      profiles, but minting and external signing-byte construction require the
+      exact current entry and return `ProfileNotMintCurrent`
+      (`profile_not_mint_current`) for an accepted noncurrent profile before
+      serialization or signing. New composition resolves the current record
+      profile with `resolve_mint_current_grant_profile(class)` and the current
+      set profile with `mint_current_grant_set_profile()`; callers do not pin
+      launch-v1 profile constants.
+    - For a new record profile, upgrade every reader for that class before the
+      phone mints it. Then publish one atomic replacement set: omit the old
+      record and insert the new profile under a distinct `grant_id`. Never
+      overlap semantically equivalent old/new records. The same id makes the
+      duplicate rule drop both; distinct ids can double a counted budget.
+      Mixed profiles in one set are allowed only for genuinely distinct
+      authorizations. Retire old-profile reads only after the replacement set
+      has reached every affected seat and the final old validity window has
+      elapsed.
+    - For a new set version, upgrade readers fleet-wide before first mint. An
+      old reader refuses the whole unknown container, including its
+      revocations; retire the old set reader only after every seat has
+      installed the new version.
+    - The profile/version registry selects the domain label and signature
+      suite. The payload never selects an `alg`, and there is no generic
+      `critical_extensions` mechanism: semantics an old reader must understand
+      require a new profile or set version. Private synthetic v2 profiles and
+      labels in launch-v1 tests are nonnormative architecture rehearsals for
+      unknown-version refusal and reader-first transition/retirement; the
+      future adopting class defines and vectors its real v2 label, binding,
+      and semantics together.
 
 ## Launch factor reality (root-only)
 
@@ -182,18 +253,47 @@ qualify today. Consequences, stated rather than implied:
 ## Consumers and enforcement points (requirements matrix)
 
 - **`ssh-admission`** ([phase-2](phase-2-ssh-stream-bridge.md)): binding =
-  dialer seat → target seat (both `device_uuid`; service/port dimension
-  deferred — the bridge fronts exactly one loopback sshd at launch); enforced
-  at `proxenos/ssh/1` ALPN accept on the target seat, behind membership
-  admission; teardown duty on grant-set install (phase-2 G4).
+  dialer-seat **set** × target-service **set**; the record's own seat scope is
+  the target, so the binding never restates it. Enforced at `proxenos/ssh/1`
+  ALPN accept on the target seat, behind membership admission; teardown duty
+  on grant-set install (phase-2 G4). *Amended gortyn/1.1:* the service
+  dimension is **present in v1 and pinned to `["ssh"]`** rather than deferred
+  — phase-2's deferral was of the second service, not of the field. A checked
+  field admitting an unknown value denies (fail-closed); the same dimension
+  appended once a second service exists cannot be added in place at all,
+  because a binding append does **not** behave the way a record-payload append
+  does — `decode_binding`'s re-encode byte-compare **refuses** a non-default
+  append (`NonCanonicalBinding`), and an all-default one is byte-identical to
+  v1 and so invisible. The dimension is therefore v1 or an admission-v2
+  reissue.
 - **`ssh-signing`** ([phase-3](phase-3-ssh-agent-brokering.md)): binding =
-  key fingerprint × parsed context (user, service, hostname-when-session-bind,
-  SSHSIG namespace); enforced per SIGN_REQUEST at the seat holding the
-  upstream agent; the prompt class is the deferred live-factor-channel work
-  (phase-3 increment 3 inherits the gate).
+  requester × key-fingerprint set × message kind × parsed context. Enforced
+  per SIGN_REQUEST at the seat holding the upstream agent; the prompt class is
+  the deferred live-factor-channel work (phase-3 increment 3 inherits the
+  gate). *Amended gortyn/1.1, from the threat-model review:*
+  - a **requester dimension is required** (G3) — a self-scope bit plus a
+    requesting-`device_uuid` set, at least one set, so "any requester" is
+    inexpressible;
+  - the destination dimension binds a **host-key fingerprint set, never a
+    hostname** (G4) — the wire protocol carries no hostname. The enforcement
+    point supplies a destination only when it is cryptographically
+    established: the `publickey-hostbound-v00@openssh.com` to-be-signed blob's
+    host key, **or** a `session-bind@openssh.com` whose host-key signature
+    over the session id verified. Keying on the hostbound blob alone would
+    deny every sandboxed `git push`, since git front ends and any sshd < 8.9
+    never negotiate that method — a modern client then sends session-bind to
+    the agent and classic `publickey` on the wire;
+  - "any destination" and "unbound destinations permitted" are **separate
+    affirmative bits**, so the operator can refuse pre-8.9-shaped unbound
+    requests without also having to enumerate every host.
 - **`inference-egress`** (no standalone PRD — this row *is* its consumer
   spec; spawn a full PRD only if this row outgrows a page): binding =
-  provider/model identifier subset × request class; **use-count doubles as
+  a **per-provider** model subset (a list of provider scopes, each carrying
+  its own model set — never a flat provider × model cross-product, which reads
+  to an approver as a pairing while authorizing every model through every
+  provider, aggregators included) × request class (class semantics are
+  DYNAMIC — the resolved time-semantics decision in §Open decisions: the
+  model dimension is what bounds a grant over time); **use-count doubles as
   request budget** at **one use per dispatched request** (a streamed response
   is one request — the dispatch unit, where `RouterState` counters already
   balance). Enforced in the endpoint's serve path (`serve_resolved`) when
@@ -304,11 +404,143 @@ phase of its own); any snapshot format change.
 
 ## Open decisions (owned)
 
+- ~~Whether the A3 matrix gains canonical-encoding refusal stems~~ —
+  **RESOLVED 2026-08-13 (operator-ratified at the A3-cut plan review)**: the
+  frozen set gains THREE stems — one more than this entry's minimum two —
+  covering rules 1/4/5 and all three failure granularities in the
+  version-refusal family's mould:
+  `grant-ssh-admission-v1-nonminimal-varint-refused` (rule 1, record-level
+  hard refusal), `grant-set-v1-reordered-fields-refused` (rule 4 — the
+  deliberate dialect a protobuf-spec-derived implementation accepts by
+  default, the one stem acceptance coverage can never replace; set-level hard
+  refusal), and `grant-set-v1-with-duplicated-tag-record` (rule 5 inside a
+  valid set, pinning the drop granularity: mutant dropped,
+  `dropped_unverifiable = 1`, revocations still install). All three carry
+  VALID RFC-6979 signatures over their mutated payloads, so each required
+  result is provably the wire scan's — after signature verification — never a
+  signature error. Frozen, never regenerated; validated under the
+  `binding_refusal_vectors_are_executable` regime this entry named (re-derived
+  from committed acceptance bytes, byte-compared before the refusal/drop
+  assert, prost-accepts pinned beside the production refusal). Exact
+  constructions and required results: the manifest's §"Frozen
+  canonical-encoding artifacts"
+  (`crates/proxenos-mesh-cert/tests/vectors/README.md`); the cut totals
+  became twelve stems / 36 files, then thirteen / 39 with the same-day
+  decode-granularity completion stem (`grant-set-v1-with-undecodable-record`,
+  the Sol post-cut review's finding 1 — additive, never a recut).
 - Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
   inventory) — owner: the spike/build session, with the consumer PRDs.
 - Final latency/size targets — set after first spike baselines (house rule).
-- Ceremony-request v4 exact schema + digest block — owner: the phone-side
-  increment; mirrors the v3 relay-block discipline.
+- Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030
+  renumbered it: the device-identity `existing`/`new` split takes v4 and lands
+  first) — owner: the phone-side increment; mirrors the v3 relay-block
+  discipline. Carries the dynamic-pointer rendering duty from the resolved
+  `inference-egress` decision below.
+- ~~`inference-egress` request-class time semantics~~ — **RESOLVED 2026-08-10
+  (operator-ratified)**: dynamic delegation stands, bounded by the model
+  dimension. A class resolves against the seat's live model-class table at
+  request time (as built: `binding_covers` requires the model dimension AND
+  the class dimension to cover, and an unclassified model fails any
+  class-constrained grant). The widening hazard closes compositionally: the
+  composer's default shape is explicit `models` ∩ `request_classes` — the
+  approved model set is the authorization and the class is the swappable
+  pointer within it, so a relabel re-points among approved models and can
+  never pull in a model the approver did not name. The `any_model` +
+  class-constrained shape — coverage riding entirely on the seat's table —
+  must render on the phone as a visually distinct dynamic-pointer row
+  ("models this seat now or later labels *Small*"), never a plain model
+  list; that rendering duty rides the grant-block increment above. No wire
+  change: both dimensions and both wildcard bits already exist in the
+  binding.
+- Grant-set staleness: the signer-declared refresh cadence (G6) — **RESOLVED
+  2026-08-10 (operator-ratified)**: `GrantSetPayload` gains an OPTIONAL
+  `refresh_interval_secs` — the next appended tag, landed BEFORE A3 cuts the
+  set vectors, because appending it after the freeze would fail open (old
+  verifiers drop unknown tags and fall back to local config, which is the
+  widening direction). Each seat is to enforce `min(signer_declared,
+  locally_configured)` — narrow-only: a signer can tighten a seat, never
+  loosen one. The seat-side posture halves stay revisable post-freeze and are
+  decided at the enforcement increment, carrying the memo's recommendation:
+  advisory below the threshold, deny-with-ack at it (bounded to one audited
+  window), the default tightening when coordinator carriage is enabled; and
+  that the mesh sweep's `covered()` consult staleness, skipping only the ledger.
+  *That last item is a RECOMMENDATION for the enforcement increment, not a
+  description of shipped code, and the code has since chosen otherwise:
+  `covered()` skips staleness deliberately and says so
+  (`proxenos-grants/src/verify.rs`, "Staleness is the other deliberate skip"),
+  reframing the question as an open operator decision — a sweep wanting
+  frozen-courier teardown must compare `set.issued_at_unix()` against its own
+  ceiling BEFORE calling. Reconciled here rather than in the code, since the
+  recommendation is still live and the code's stance is the more recent one.*
+  *Wire half SHIPPED 2026-08-11 (session F): `refresh_interval_secs` is tag 7,
+  `optional uint64`, present ⇒ nonzero (`ZeroRefreshInterval`, the
+  `use_count` reasoning — a zero cadence is born stale) — enforced in
+  `check_set_shape` and mirrored at `verify_grant_set` via the shared
+  `is_valid_refresh_interval` helper (the `is_valid_scope` pattern), with a
+  `VerifiedGrantSet::refresh_interval_secs` accessor for the enforcement
+  increment to read. Pinned by
+  `a_declared_refresh_interval_survives_the_round_trip` (both mint seams,
+  byte-identical), `an_undeclared_refresh_interval_is_absent_not_zero`, and
+  the three single-purpose refusal tests
+  `a_zero_refresh_interval_is_refused_at_{mint,the_external_seam,verify}`;
+  splice-proved (S1: helper call removed from `check_set_shape` → the mint
+  AND external-seam tests both fail while verify's passes; S2: the mirror
+  arm removed from `verify_grant_set` → the verify test fails while the mint
+  tests pass). The rendering duty — the phone showing "this set declares a
+  refresh cadence of N" — rides the grant-block increment with the
+  dynamic-pointer row duty above. NOT shipped: the seat-side
+  `min(signer_declared, locally_configured)` enforcement — no install/sweep
+  wiring exists yet; it gates the enforcement increment together with the
+  posture halves.*
+- ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
+  (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
+  UUID at cert/snapshot v3, dissolving the grammar question into the identity
+  model; the fresh ceremony and grant-v1 UUID adoption are sequenced BEFORE A3
+  (the ADR's decision 12 is the hard gate).
+- ~~Typed acting principals (agents) in the grant subject~~ — **RESOLVED
+  2026-08-11 (operator-ratified; the typed-principal decision memo)**: the
+  record's `subject_user` stays the untyped human `UserId` **permanently** —
+  no typed subject, no reserved discriminant, the record tuple untouched. The
+  typed principal is a POST-A3, per-class, three-state **acting-principal
+  dimension** inside the binding: exercisable interactively / by named
+  content-bound agent principals (the canonical hash of the launching
+  recipe's authority-relevant serialization — never the operator-editable
+  recipe *name*, which would recreate the identifier-reuse failure ADR 0030
+  closed for devices) / by principals the enforcing seat cannot attribute.
+  "Any agent" is deliberately inexpressible (the dialer-set precedent), and
+  "any principal" vs "unattested principal" are distinct authorizations (the
+  `allow_unbound_destination` precedent, one dimension over). It lands per
+  adopting class as `format_version = 2` records under that class's `…-v2\0`
+  label — the designed evolution path: a launch-v1 verifier refuses at
+  `UnsupportedVersion`; a reader that knows version 2 for another class but
+  lacks this exact pair refuses at `UnsupportedProfile`. Both results precede
+  signature checking, and within a mixed set the record drops individually
+  while the set — and its revocations — still install. Rollout follows locked
+  decision 10: readers first, atomic
+  replacement with a distinct id and no semantically equivalent overlap, and
+  no v2 bytes treated as normative until the adopting class defines and vectors
+  its real binding semantics. Scheduled to the
+  **phase-3 increment-2 window** (cross-seat
+  brokering): a shipped-scope repair of that phase's collapsed per-sandbox
+  grant tables, not an unscheduled someday. v1 semantics stays "any principal
+  of `subject_user`," knowingly — that is what the approver approves, and
+  phase-3's launch thesis (sandbox-originated signing) depends on it; seats
+  may always narrow locally, the relay-ceiling pattern. ADR 0029 carries the
+  architecture addenda (decisions 1, 2, and 8).
+  *Duties recorded so they are not rediscovered: the v5 ceremony renders a v1
+  grant's subject row as "user U — any principal, including agents," never a
+  human-only line (rides the grant-block increment beside the two rendering
+  duties above); `proxenos/agent/1` is designed with the
+  principal-attestation slot named, or `/2` pre-declared; phase-3 increment 1
+  persists the launch recipe's content hash in sandbox metadata + audit from
+  birth (without it, every sandbox alive at the dimension's arrival is
+  unattributable and seat-local narrowing has nothing to key on); first
+  approval of a composer-carried recipe hash renders a ≥ 64-bit verification
+  string — the 4-word form is reserved for hashes already in the phone's
+  baseline, because a composer-authored preimage makes a 32-bit rendering
+  grindable. NOT shipped: everything — this entry is the decision record; the
+  wire shape, validation, prover predicate, and differential proptest land
+  with the adopting class per ADR 0029 decision 7.*
 - Grant-set scoping granularity (one set per fleet vs per seat scope) —
   decide at spike close from the install/sweep ergonomics; either fits the
   format.
@@ -319,8 +551,16 @@ Grant record + grant-set schema (parallel v2-discipline family) with test
 vectors and freeze-table rows; the `proxenos-grants` crate (registry, binding
 codecs, partial orders, verdict logic, ledger trait); the seat-local ledger
 migration; grant-set install + sweep wiring; prover model additions per
-class; the ceremony-v4 + phone assembler increment; spike JSONL evidence for
-G1–G6 under `results/`.
+class; **a read surface for installed grants** (an IPC read plus an app pane —
+added gortyn/1.1); the ceremony-v4 + phone assembler increment; spike JSONL
+evidence for G1–G6 under `results/`.
+
+The read surface is listed as a terminal artifact rather than left to the
+consumer phases because without it an operator cannot enumerate what is
+authorized on a seat — which is precisely what makes a mis-owned sequence
+(G2), a reused member name (G5), and a frozen grant-set (G6) undetectable in
+practice. It is an ordinary read in the Fleet-pane mould: no new authority,
+nothing retained, and it is where set freshness surfaces to a human.
 
 ## References
 

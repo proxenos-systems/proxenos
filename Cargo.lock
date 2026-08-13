@@ -5608,6 +5608,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-grants"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "prost",
+ "proxenos-grants",
+ "proxenos-mesh-cert",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "proxenos-hcs"
 version = "0.22.0"
 dependencies = [
@@ -5748,6 +5761,7 @@ dependencies = [
  "proptest",
  "prost",
  "rand_core 0.6.4",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
@@ -5899,6 +5913,7 @@ dependencies = [
  "clap",
  "prost",
  "proxenos-ipc",
+ "proxenos-mesh-cert",
  "proxenos-proto",
  "proxenos-recipes",
  "proxenos-store",

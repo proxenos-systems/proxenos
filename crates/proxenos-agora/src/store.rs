@@ -462,7 +462,9 @@ mod tests {
             .iter()
             .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     fn state_for(root: &MeshRoot) -> AgoraState {
@@ -481,7 +483,7 @@ mod tests {
     fn install_matrix_verify_failures_keep_the_installed_set() {
         let root = MeshRoot::generate();
         let idv = ids(1);
-        let members = [(idv[0], "dev-a")];
+        let members = [(idv[0], "00000000-0000-4000-8000-0000000000da")];
         let state = state_for(&root);
         let good = snapshot_bytes(&root, 1, &members, &[]);
         assert!(matches!(
@@ -526,7 +528,10 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (a, b) = (idv[0], idv[1]);
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let state = state_for(&root);
 
         let snap2 = snapshot_bytes(&root, 2, &members, &[]);
@@ -536,7 +541,12 @@ mod tests {
         ));
 
         // Lower epoch → rollback refused, set kept.
-        let snap1 = snapshot_bytes(&root, 1, &members, &["dev-b"]);
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
         assert!(matches!(
             state.install(&snap1, IngestSource::Publish),
             InstallOutcome::RollbackRefused {
@@ -548,7 +558,12 @@ mod tests {
 
         // Equal epoch, DIFFERENT bytes → refused (publishing a change
         // requires a new epoch).
-        let snap2_revoking = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+        let snap2_revoking = snapshot_bytes(
+            &root,
+            2,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
         assert!(matches!(
             state.install(&snap2_revoking, IngestSource::Publish),
             InstallOutcome::RollbackRefused {
@@ -564,7 +579,12 @@ mod tests {
         ));
 
         // Greater epoch revoking b → installed, removal diff names exactly b.
-        let snap3 = snapshot_bytes(&root, 3, &members, &["dev-b"]);
+        let snap3 = snapshot_bytes(
+            &root,
+            3,
+            &members,
+            &["00000000-0000-4000-8000-0000000000db"],
+        );
         match state.install(&snap3, IngestSource::Publish) {
             InstallOutcome::Installed {
                 epoch,
@@ -604,7 +624,10 @@ mod tests {
         const EPOCHS: u64 = 8;
         let root = MeshRoot::generate();
         let idv = ids(2);
-        let members = [(idv[0], "dev-a"), (idv[1], "dev-b")];
+        let members = [
+            (idv[0], "00000000-0000-4000-8000-0000000000da"),
+            (idv[1], "00000000-0000-4000-8000-0000000000db"),
+        ];
         let authority = root.root_public_sec1();
         let snaps: Vec<Vec<u8>> = (2..2 + EPOCHS)
             .map(|epoch| snapshot_bytes(&root, epoch, &members, &[]))
@@ -645,7 +668,7 @@ mod tests {
     fn fetch_arms_and_the_unknown_authority_refusal() {
         let root = MeshRoot::generate();
         let idv = ids(1);
-        let members = [(idv[0], "dev-a")];
+        let members = [(idv[0], "00000000-0000-4000-8000-0000000000da")];
         let state = state_for(&root);
         let snap2 = snapshot_bytes(&root, 2, &members, &[]);
         state.install(&snap2, IngestSource::Boot);
@@ -680,7 +703,10 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(3);
         let (a, b, stranger) = (idv[0], idv[1], idv[2]);
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
         let state = state_for(&root);
         state.install(&snapshot_bytes(&root, 1, &members, &[]), IngestSource::Boot);
 
@@ -707,7 +733,12 @@ mod tests {
 
         // Epoch advance revoking b prunes b's entry.
         state.install(
-            &snapshot_bytes(&root, 2, &members, &["dev-b"]),
+            &snapshot_bytes(
+                &root,
+                2,
+                &members,
+                &["00000000-0000-4000-8000-0000000000db"],
+            ),
             IngestSource::Publish,
         );
         let listing = state.directory_list();
@@ -719,7 +750,7 @@ mod tests {
     fn install_pushes_the_epoch_to_subscribers() {
         let root = MeshRoot::generate();
         let idv = ids(1);
-        let members = [(idv[0], "dev-a")];
+        let members = [(idv[0], "00000000-0000-4000-8000-0000000000da")];
         let state = state_for(&root);
         let mut rx = state.subscribe();
         assert_eq!(*rx.borrow_and_update(), 0);

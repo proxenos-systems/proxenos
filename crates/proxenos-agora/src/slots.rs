@@ -891,7 +891,9 @@ mod tests {
             .iter()
             .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, revoked)
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     /// Mint a fresh process-unique `ConnectionId` (the only public path).
@@ -964,7 +966,12 @@ mod tests {
         // Filled ⇒ not warming.
         let member = ids(1)[0];
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-a")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000da")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         assert!(!slot.is_warming(NOW, WARMING), "a filled slot never warms");
@@ -973,7 +980,12 @@ mod tests {
         let boot = registry();
         boot.seed_boot_slot(
             &root.root_public_sec1(),
-            &snapshot_bytes(&root, 1, &[(member, "dev-a")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000da")],
+                &[],
+            ),
             NOW,
         );
         let boot_slot = boot.resolve_by_authority(&root.root_public_sec1()).unwrap();
@@ -992,7 +1004,12 @@ mod tests {
         let slot_a = reg.get_or_create(&root_a.root_public_sec1(), NOW);
         let slot_b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
 
-        let a_snap = snapshot_bytes(&root_a, 1, &[(a_id, "dev-a")], &[]);
+        let a_snap = snapshot_bytes(
+            &root_a,
+            1,
+            &[(a_id, "00000000-0000-4000-8000-0000000000da")],
+            &[],
+        );
         assert!(matches!(
             slot_a.install(&a_snap, IngestSource::Publish),
             InstallOutcome::Installed { epoch: 1, .. }
@@ -1016,7 +1033,12 @@ mod tests {
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         // Fill it so membership admits the member, and register a live conn.
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         slot.ratchet(NOW + 1000); // horizon = NOW+1000
@@ -1050,7 +1072,12 @@ mod tests {
 
         // The snapshot installs `member` only → fill.
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         let swept = reg.sweep(&Clients::default(), NOW);
@@ -1080,7 +1107,12 @@ mod tests {
         b.ratchet(NOW + 10 * SLACK);
         // B is filled and `both` is a member there; A stays empty (warming).
         b.install(
-            &snapshot_bytes(&root_b, 1, &[(both, "dev-x")], &[]),
+            &snapshot_bytes(
+                &root_b,
+                1,
+                &[(both, "00000000-0000-4000-8000-0000000000d5")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         let cid_a = conn(both);
@@ -1117,7 +1149,12 @@ mod tests {
         assert!(reg.record_live(&slot, squatter, s2), "seated");
 
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         let swept = reg.sweep(&Clients::default(), NOW);
@@ -1148,7 +1185,12 @@ mod tests {
         let idv = ids(2);
         let (member, stranger) = (idv[0], idv[1]);
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
-        let snap = snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]);
+        let snap = snapshot_bytes(
+            &root,
+            1,
+            &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            &[],
+        );
 
         // The stranger is not in the snapshot they are pushing.
         let refused = slot.publish(stranger, snap.clone()).await;
@@ -1185,7 +1227,15 @@ mod tests {
         let (leaving, staying) = (idv[0], idv[1]);
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
 
-        let epoch1 = snapshot_bytes(&root, 1, &[(leaving, "dev-l"), (staying, "dev-s")], &[]);
+        let epoch1 = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (leaving, "00000000-0000-4000-8000-0000000000d1"),
+                (staying, "00000000-0000-4000-8000-0000000000d4"),
+            ],
+            &[],
+        );
         assert!(matches!(
             slot.publish(leaving, epoch1).await,
             InstallDisposition::Installed { epoch: 1 }
@@ -1193,7 +1243,12 @@ mod tests {
 
         // Epoch 2 drops the publisher. The slot is filled, so no self-inclusion
         // requirement applies and the retirement installs.
-        let epoch2 = snapshot_bytes(&root, 2, &[(staying, "dev-s")], &["dev-l"]);
+        let epoch2 = snapshot_bytes(
+            &root,
+            2,
+            &[(staying, "00000000-0000-4000-8000-0000000000d4")],
+            &["00000000-0000-4000-8000-0000000000d1"],
+        );
         assert!(matches!(
             slot.publish(leaving, epoch2).await,
             InstallDisposition::Installed { epoch: 2 }
@@ -1333,13 +1388,23 @@ mod tests {
         let b = reg.get_or_create(&root_b.root_public_sec1(), NOW);
         b.ratchet(NOW + 10 * SLACK);
         b.install(
-            &snapshot_bytes(&root_b, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root_b,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         // C: boot-seeded → never pruned even when idle.
         reg.seed_boot_slot(
             &root_c.root_public_sec1(),
-            &snapshot_bytes(&root_c, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root_c,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             NOW,
         );
 
@@ -1366,8 +1431,11 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (legit, ex_member) = (idv[0], idv[1]);
-        let both = [(legit, "dev-l"), (ex_member, "dev-x")];
-        let legit_only = [(legit, "dev-l")];
+        let both = [
+            (legit, "00000000-0000-4000-8000-0000000000d1"),
+            (ex_member, "00000000-0000-4000-8000-0000000000d5"),
+        ];
+        let legit_only = [(legit, "00000000-0000-4000-8000-0000000000d1")];
 
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.ratchet(NOW + 1); // a short entitlement → prunable soon
@@ -1433,7 +1501,10 @@ mod tests {
         let root = MeshRoot::generate();
         let idv = ids(2);
         let (a, b) = (idv[0], idv[1]);
-        let members = [(a, "dev-a"), (b, "dev-b")];
+        let members = [
+            (a, "00000000-0000-4000-8000-0000000000da"),
+            (b, "00000000-0000-4000-8000-0000000000db"),
+        ];
 
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.ratchet(NOW + 1);
@@ -1464,7 +1535,12 @@ mod tests {
         // is now installed: a second epoch-7 publish is not newer.
         assert!(matches!(
             recreated.install(
-                &snapshot_bytes(&root, 7, &[(a, "dev-a")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    7,
+                    &[(a, "00000000-0000-4000-8000-0000000000da")],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::RollbackRefused {
@@ -1485,7 +1561,12 @@ mod tests {
         assert!(reg.any_admits(&stranger, NOW));
         // After fill + window lapse, admits only the member.
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         assert!(reg.any_admits(&member, NOW + WARMING));
@@ -1508,7 +1589,15 @@ mod tests {
         slot.ratchet(NOW + 1);
         assert!(matches!(
             slot.install(
-                &snapshot_bytes(&root, 9, &[(a, "dev-a"), (b, "dev-b")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    9,
+                    &[
+                        (a, "00000000-0000-4000-8000-0000000000da"),
+                        (b, "00000000-0000-4000-8000-0000000000db")
+                    ],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::Installed { epoch: 9, .. }
@@ -1520,7 +1609,12 @@ mod tests {
         let recreated = reg.get_or_create(&root.root_public_sec1(), later);
         assert!(matches!(
             recreated.install(
-                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    8,
+                    &[(a, "00000000-0000-4000-8000-0000000000da")],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::RollbackRefused {
@@ -1533,7 +1627,12 @@ mod tests {
         assert_eq!(reg.clear_epoch_floors(), 1, "one root was remembered");
         assert!(matches!(
             recreated.install(
-                &snapshot_bytes(&root, 8, &[(a, "dev-a")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    8,
+                    &[(a, "00000000-0000-4000-8000-0000000000da")],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::Installed { epoch: 8, .. }
@@ -1560,7 +1659,12 @@ mod tests {
         let member = ids(1)[0];
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
 
@@ -1603,7 +1707,12 @@ mod tests {
         let member = ids(1)[0];
         let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
         slot.install(
-            &snapshot_bytes(&root, 1, &[(member, "dev-m")], &[]),
+            &snapshot_bytes(
+                &root,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
             IngestSource::Publish,
         );
         slot.ratchet(NOW + 10 * SLACK);
@@ -1671,7 +1780,12 @@ mod tests {
         // root gates on, out of a membership set nothing sweeps.
         assert!(matches!(
             orphan.install(
-                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    5,
+                    &[(a, "00000000-0000-4000-8000-0000000000da")],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::Invalid { .. }
@@ -1685,7 +1799,12 @@ mod tests {
         assert!(reg.record_live(&fresh, a, conn(a)));
         assert!(matches!(
             fresh.install(
-                &snapshot_bytes(&root, 5, &[(a, "dev-a")], &[]),
+                &snapshot_bytes(
+                    &root,
+                    5,
+                    &[(a, "00000000-0000-4000-8000-0000000000da")],
+                    &[]
+                ),
                 IngestSource::Publish
             ),
             InstallOutcome::Installed { epoch: 5, .. }

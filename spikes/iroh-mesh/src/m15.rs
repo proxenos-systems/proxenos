@@ -11,8 +11,8 @@
 use anyhow::Context;
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CERT_DOMAIN_LABEL, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
-    SNAPSHOT_DOMAIN_LABEL, SignedSnapshot, SnapshotPayload, VerifierPolicy,
+    AuthorizedSet, CERT_DOMAIN_LABEL_V3, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
+    SNAPSHOT_DOMAIN_LABEL_V3, SignedSnapshot, SnapshotPayload, VerifierPolicy,
     external_cert_signing_bytes, external_snapshot_signing_bytes, verify_cert,
 };
 use serde::Deserialize;
@@ -183,7 +183,8 @@ pub fn verify_parts(
 
         // The H6 comparison, live: rebuild the expected signing bytes with
         // the production builder and byte-compare the payload underneath
-        // (the v2 signing bytes are LABEL || payload).
+        // (signing bytes are LABEL || payload; the label tracks the live
+        // format — v3 since gortyn/1.1).
         let rebuilt = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: p.endpoint_id.clone(),
@@ -203,7 +204,7 @@ pub fn verify_parts(
             ExternalKeyCustody::SecureEnclave,
             root_pub,
         )?;
-        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL) == Some(cert.payload.as_slice());
+        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL_V3) == Some(cert.payload.as_slice());
         payload_identity &= identical;
         details.push(format!(
             "member {}: payload_format_identity={identical} not_after={}",
@@ -218,7 +219,7 @@ pub fn verify_parts(
         &payload.relays,
         root_pub,
     )?
-    .strip_prefix(SNAPSHOT_DOMAIN_LABEL)
+    .strip_prefix(SNAPSHOT_DOMAIN_LABEL_V3)
         == Some(snap.payload.as_slice());
 
     Ok(VerifyOutcome {
@@ -241,6 +242,12 @@ mod tests {
     };
 
     const NOW: u64 = 1_800_000_000;
+
+    // Canonical device UUIDs (the v3 grammar, ADR 0030) — synthetic
+    // patterned literals, mnemonic ASCII tails (the pre-v3 fixtures were
+    // the bare names "a"/"b"). Real allocation is the phone's CSPRNG.
+    const DEV_A: &str = "00000000-0000-4000-8000-000000000061";
+    const DEV_B: &str = "00000000-0000-4000-8000-000000000062";
 
     fn request(members: &[(&str, [u8; 32])]) -> ProvisionRequest {
         ProvisionRequest {
@@ -306,7 +313,7 @@ mod tests {
     #[test]
     fn phone_like_external_artifacts_pass() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
-        let members = [("a", [1u8; 32]), ("b", [2u8; 32])];
+        let members = [(DEV_A, [1u8; 32]), (DEV_B, [2u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 1);
         let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
         assert!(out.all_ok(), "expected all-ok, got {out:?}");
@@ -317,7 +324,7 @@ mod tests {
         // The m24 shape: an epoch-2 re-mint verifies at expected_epoch 2 and
         // FAILS admitted at 1 (the epoch is a claim the verifier pins).
         let signer = SigningKey::random(&mut rand_core::OsRng);
-        let members = [("a", [1u8; 32]), ("b", [2u8; 32])];
+        let members = [(DEV_A, [1u8; 32]), (DEV_B, [2u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 2);
         let out = verify_parts(&root_pub, &snap, &request(&members), 2, NOW).unwrap();
         assert!(out.all_ok(), "expected all-ok at epoch 2, got {out:?}");
@@ -331,12 +338,15 @@ mod tests {
         // snapshot over the same members — admitted must be false (the
         // individually-invalid certs drop; empty membership).
         let root = MeshRoot::generate();
-        let members = [("a", [1u8; 32]), ("b", [2u8; 32])];
+        let members = [(DEV_A, [1u8; 32]), (DEV_B, [2u8; 32])];
         let certs: Vec<_> = members
             .iter()
             .map(|(name, id)| root.mint(phone_like_fields(name, *id, "member")).unwrap())
             .collect();
-        let snap = root.sign_snapshot(1, &certs, &[]).encode_to_vec();
+        let snap = root
+            .sign_snapshot(1, &certs, &[])
+            .expect("sign snapshot")
+            .encode_to_vec();
         let out =
             verify_parts(&root.root_public_sec1(), &snap, &request(&members), 1, NOW).unwrap();
         assert!(!out.admitted && !out.provenance_all_se && !out.all_ok());
@@ -347,7 +357,7 @@ mod tests {
         // A validly-signed external cert whose role differs from the app
         // default: fields flag AND the byte-identity rebuild both catch it.
         let signer = SigningKey::random(&mut rand_core::OsRng);
-        let members = [("a", [1u8; 32])];
+        let members = [(DEV_A, [1u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "admin", 1);
         let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
         assert!(out.admitted, "an se cert with an odd role still admits");

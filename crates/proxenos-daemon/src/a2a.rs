@@ -533,7 +533,9 @@ mod tests {
             .iter()
             .map(|p| root.mint(p.clone()).unwrap())
             .collect();
-        root.sign_snapshot(epoch, &certs, &[]).encode_to_vec()
+        root.sign_snapshot(epoch, &certs, &[])
+            .expect("sign snapshot")
+            .encode_to_vec()
     }
 
     fn set_from(bytes: &[u8], root_pub: &[u8]) -> proxenos_mesh::AuthorizedSet {
@@ -824,15 +826,35 @@ mod tests {
         let a_capability_pub = CapabilityKey::from_seed(&a_seed).public_bytes().to_vec();
         let b_capability_pub = CapabilityKey::from_seed(&b_seed).public_bytes().to_vec();
         let members_epoch1 = vec![
-            member_payload(id_a, "dev-a", a_capability_pub.clone()),
-            member_payload(id_b, "dev-b", b_capability_pub.clone()),
-            member_payload(id_c, "dev-c", vec![]),
-            member_payload(id_e, "dev-e", e_capability.public_bytes().to_vec()),
+            member_payload(
+                id_a,
+                "00000000-0000-4000-8000-0000000000da",
+                a_capability_pub.clone(),
+            ),
+            member_payload(
+                id_b,
+                "00000000-0000-4000-8000-0000000000db",
+                b_capability_pub.clone(),
+            ),
+            member_payload(id_c, "00000000-0000-4000-8000-0000000000dc", vec![]),
+            member_payload(
+                id_e,
+                "00000000-0000-4000-8000-0000000000de",
+                e_capability.public_bytes().to_vec(),
+            ),
         ];
         let members_epoch2 = vec![
-            member_payload(id_a, "dev-a", a_capability_pub),
-            member_payload(id_b, "dev-b", b_capability_pub),
-            member_payload(id_c, "dev-c", vec![]),
+            member_payload(
+                id_a,
+                "00000000-0000-4000-8000-0000000000da",
+                a_capability_pub,
+            ),
+            member_payload(
+                id_b,
+                "00000000-0000-4000-8000-0000000000db",
+                b_capability_pub,
+            ),
+            member_payload(id_c, "00000000-0000-4000-8000-0000000000dc", vec![]),
         ];
         let snap1 = snapshot_bytes(&root, 1, &members_epoch1);
         let snap2 = snapshot_bytes(&root, 2, &members_epoch2);
@@ -880,7 +902,7 @@ mod tests {
         let reply = tokio::time::timeout(
             PATIENCE,
             a.dialer.query_peer_audit(
-                "dev-b".to_string(),
+                "00000000-0000-4000-8000-0000000000db".to_string(),
                 grant.clone(),
                 on_behalf_of.clone(),
                 0,
@@ -891,7 +913,10 @@ mod tests {
         .await
         .expect("outbound a2a timed out")
         .expect("the two-member happy path must serve");
-        assert_eq!(reply.origin_device_uuid, "dev-b");
+        assert_eq!(
+            reply.origin_device_uuid,
+            "00000000-0000-4000-8000-0000000000db"
+        );
         assert!(
             reply
                 .entries
@@ -914,7 +939,10 @@ mod tests {
             "None BY DESIGN"
         );
         let payload = audit_proto::MeshA2aServedPayload::decode(e.payload.as_slice()).unwrap();
-        assert_eq!(payload.issuer_device_uuid, "dev-a");
+        assert_eq!(
+            payload.issuer_device_uuid,
+            "00000000-0000-4000-8000-0000000000da"
+        );
         assert_eq!(payload.issuer_endpoint_id, hex(&a.local_id));
         assert_eq!(payload.on_behalf_of_session, on_behalf_of);
         assert_eq!(payload.op, "query_audit");
@@ -1033,13 +1061,19 @@ mod tests {
         let nil_session = uuid::Uuid::nil().to_string();
         let pools_reply = tokio::time::timeout(
             PATIENCE,
-            a.client
-                .query_peer_pools("dev-b".to_string(), pool_grant.clone(), nil_session.clone()),
+            a.client.query_peer_pools(
+                "00000000-0000-4000-8000-0000000000db".to_string(),
+                pool_grant.clone(),
+                nil_session.clone(),
+            ),
         )
         .await
         .expect("outbound query_pools timed out")
         .expect("B serves inference; the pull must succeed");
-        assert_eq!(pools_reply.origin_device_uuid, "dev-b");
+        assert_eq!(
+            pools_reply.origin_device_uuid,
+            "00000000-0000-4000-8000-0000000000db"
+        );
         // The allowlist projection: the Local backend + its pool cross; the
         // hosted pair is excluded STRUCTURALLY (cross_node_view() -> None,
         // and CrossNodeBackendViewProto has no endpoint_url field to leak
@@ -1055,8 +1089,11 @@ mod tests {
         // audit is coalesced per (peer, boot).
         let second = tokio::time::timeout(
             PATIENCE,
-            a.client
-                .query_peer_pools("dev-b".to_string(), pool_grant.clone(), nil_session.clone()),
+            a.client.query_peer_pools(
+                "00000000-0000-4000-8000-0000000000db".to_string(),
+                pool_grant.clone(),
+                nil_session.clone(),
+            ),
         )
         .await
         .unwrap()
@@ -1074,7 +1111,10 @@ mod tests {
             1,
             "exactly ONE mesh.a2a_served{{op=query_pools}} per (peer, boot)"
         );
-        assert_eq!(pools_served[0].issuer_device_uuid, "dev-a");
+        assert_eq!(
+            pools_served[0].issuer_device_uuid,
+            "00000000-0000-4000-8000-0000000000da"
+        );
         assert_eq!(pools_served[0].on_behalf_of_session, nil_session);
         assert_eq!(pools_served[0].entries_returned, 0);
         assert_eq!(pools_served[0].views_returned, 1);
@@ -1135,8 +1175,8 @@ mod tests {
         // audience-mismatch: minted for dev-a, presented to B.
         let env = mint(
             &a_key,
-            "dev-a",
-            "dev-a",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000da",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1147,8 +1187,8 @@ mod tests {
         // expired: a window entirely in the past.
         let env = mint(
             &a_key,
-            "dev-a",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 7200,
             now - 3600,
@@ -1159,8 +1199,8 @@ mod tests {
         // keyless issuer: dev-c's cert has an empty capability slot.
         let env = mint(
             &a_key,
-            "dev-c",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000dc",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1171,8 +1211,8 @@ mod tests {
         // bad signature: a valid envelope with a tampered sig.
         let mut env = mint(
             &a_key,
-            "dev-a",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1183,7 +1223,14 @@ mod tests {
 
         // clause 5, insufficient: cross-variant grants never dominate.
         let other = encode_delegated_grant(&CapabilityGrant::TaskManage).unwrap();
-        let env = mint(&a_key, "dev-a", "dev-b", other, now - 60, now + 3600);
+        let env = mint(
+            &a_key,
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
+            other,
+            now - 60,
+            now + 3600,
+        );
         let resp = present(&c_conn, Some(env), query_op()).await;
         assert_eq!(refused_reason(&resp), "insufficient_grant");
 
@@ -1191,15 +1238,22 @@ mod tests {
         // (bypassing encode_delegated_grant) dies at the serving side.
         let smuggled =
             proxenos_capabilities::codec::encode_grant(&CapabilityGrant::CapabilityIssue);
-        let env = mint(&a_key, "dev-a", "dev-b", smuggled, now - 60, now + 3600);
+        let env = mint(
+            &a_key,
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
+            smuggled,
+            now - 60,
+            now + 3600,
+        );
         let resp = present(&c_conn, Some(env), query_op()).await;
         assert_eq!(refused_reason(&resp), "refused_grant_kind");
 
         // unexpected op: a valid envelope with no operation.
         let env = mint(
             &a_key,
-            "dev-a",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1217,8 +1271,8 @@ mod tests {
         let short_ttl = proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS;
         let env = mint(
             &a_key,
-            "dev-a",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
             encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap(),
             now - short_ttl - 60,
             now - 60,
@@ -1230,8 +1284,8 @@ mod tests {
         // op never dominates PoolManage.
         let env = mint(
             &a_key,
-            "dev-a",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000da",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1254,8 +1308,8 @@ mod tests {
         let b_key = CapabilityKey::from_seed(&b_seed);
         let env = mint(
             &b_key,
-            "dev-b",
-            "dev-a",
+            "00000000-0000-4000-8000-0000000000db",
+            "00000000-0000-4000-8000-0000000000da",
             encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap(),
             now - 60,
             now + 3600,
@@ -1269,9 +1323,8 @@ mod tests {
             .map(|e| audit_proto::MeshEnvelopeDeniedPayload::decode(e.payload.as_slice()).unwrap())
             .collect();
         assert!(
-            a_denied
-                .iter()
-                .any(|d| d.reason == "unexpected_op" && d.issuer_device_uuid == "dev-b"),
+            a_denied.iter().any(|d| d.reason == "unexpected_op"
+                && d.issuer_device_uuid == "00000000-0000-4000-8000-0000000000db"),
             "the unserving seat audits the pools-op denial"
         );
 
@@ -1280,8 +1333,8 @@ mod tests {
         // moment B installs epoch 2 — no new machinery, the same lookup.
         let e_env = mint(
             &e_capability,
-            "dev-e",
-            "dev-b",
+            "00000000-0000-4000-8000-0000000000de",
+            "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,
             now + 3600,
@@ -1395,7 +1448,7 @@ mod tests {
         // sees an `inference` directory flag — drive the pass core with a
         // fabricated status row (the recorded pass/pass_over split).
         let b_status = proxenos_mesh::PeerStatus {
-            device_uuid: "dev-b".to_string(),
+            device_uuid: "00000000-0000-4000-8000-0000000000db".to_string(),
             endpoint_id: b.local_id,
             present: true,
             rtt_ms: Some(5.2),
@@ -1405,7 +1458,10 @@ mod tests {
         puller.pass_over(vec![b_status.clone()]).await;
         let slices = fleet_view.read(time::OffsetDateTime::now_utc());
         assert_eq!(slices.len(), 1, "the pull landed a slice");
-        assert_eq!(slices[0].device_uuid, "dev-b");
+        assert_eq!(
+            slices[0].device_uuid,
+            "00000000-0000-4000-8000-0000000000db"
+        );
         assert!(slices[0].present);
         assert_eq!(slices[0].rtt_ms, Some(5));
         assert_eq!(slices[0].views.len(), 1, "the Local backend crossed");
@@ -1466,7 +1522,7 @@ mod tests {
             panic!("expected Decided over the merged fleet view, got {out:?}");
         };
         let origin = d.chain[0].origin.as_ref().expect("remote origin stamped");
-        assert_eq!(origin.device_uuid, "dev-b");
+        assert_eq!(origin.device_uuid, "00000000-0000-4000-8000-0000000000db");
 
         // Presence loss: B goes down; A's status surface loses dev-b; the
         // REAL pass() syncs the loss into the view; the merged dry-run
@@ -1476,7 +1532,9 @@ mod tests {
         let deadline = std::time::Instant::now() + PATIENCE;
         loop {
             let peers = a.status.peers().await.unwrap();
-            let b_present = peers.iter().any(|p| p.device_uuid == "dev-b" && p.present);
+            let b_present = peers
+                .iter()
+                .any(|p| p.device_uuid == "00000000-0000-4000-8000-0000000000db" && p.present);
             if !b_present {
                 break;
             }

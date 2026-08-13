@@ -449,6 +449,13 @@ message QueryMeshStatusResponse {
   MeshRelaysProto relays = 6;
   repeated MeshPeerProto peers = 7;  // non-self members ∪ live registry
   MeshCoordinatorProto coordinator = 8;
+  // The seat's LIVE capability public key (Ed25519, 32 bytes) — the key the
+  // supervisor actually loaded from the keyfile, NOT the installed
+  // snapshot's copy; empty = no capability key enrolled. Present so the
+  // key-binding confirmation words can render the live binding beside the
+  // snapshot's — a pending rotation shows as divergence (gortyn/1.1).
+  // RAM-only advisory like the rest of this message.
+  bytes local_capability_pubkey = 9;
 }
 
 message AuditEntry {

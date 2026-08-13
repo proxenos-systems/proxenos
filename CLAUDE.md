@@ -100,10 +100,10 @@ in the PRD milestone sections, capstone evidence in
   agora gate, `ee/` goes live (`proxenos-entitlementd`), the StoreKit rail;
   fsn1 flipped 2026-08-06.
 
-**Open: gortyn phases 1–3** (generation Γ — the factor-grant plane + fleet
-SSH; track opened 2026-08-08, deliberately open-ended — later phases append).
-PRDs in `docs/prds/gortyn/`; ADR 0029 (factor-signed grant records) is
-Proposed, Accepted at spike close. Nothing shipped yet.
+**Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
+open-ended). PRDs in `docs/prds/gortyn/`; ADR 0029 flips Accepted at
+spike close. 1.1 B1–B4 shipped; fleet re-enrolled under UUIDs at epoch
+18 (ADR 0030 Accepted; `results/M1.1-b4.jsonl`).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -198,13 +198,11 @@ Full text + the phase↔version history table:
 
 ## Prerequisites
 
-- Rust toolchain pinned in `rust-toolchain.toml` (currently `stable`);
-  workspace MSRV is **1.91**.
+- Rust toolchain pinned in `rust-toolchain.toml`; workspace MSRV **1.91**.
 - Two system packages beyond the toolchain: `protoc` (prost codegen) and system
   `libz3` (`proxenos-prover` links the system solver; the `z3` crate's
   `bundled` feature is deliberately off). Per-distro install matrix:
-  **README.md → "Building from source"**. With those two present,
-  `cargo build --workspace` needs no further setup.
+  **README.md → "Building from source"**.
 
 ## Acceptance gate
 
@@ -505,8 +503,10 @@ back into this file.
   `[mesh]`-table-gated); admission is the `after_handshake` membership gate,
   applied symmetrically (dial-side too); relays are self-hosted (n0 never a
   production path).
-- Cert/snapshot formats are v2 (ADR 0019): per-type domain labels, the signed
-  authorized-relay set, strict v2-only verifiers; the byzantion/1.2 freeze
+- Cert/snapshot formats are v3 (ADRs 0019/0030): per-type domain labels, the
+  signed relay set, the canonical device-UUID grammar at mint AND verify,
+  duplicate endpoint/capability bindings refuse the snapshot; strict v3-only
+  verifiers (v1/v2 retained refusal fixtures); the byzantion/1.2 freeze
   discipline stands; verifier policy is strictness-only.
 - The mesh supervisor tears down revoked live connections on epoch advance
   (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =
@@ -524,8 +524,10 @@ back into this file.
 - Proxenos Root's egress is BOUNDED (exactly two origins) and the eight
   ceremony/signing files stay byte-unchanged — asserted by
   `ios/tools/assert-bounded-egress.sh` (runbook-invoked; no iOS CI lane).
-- The ceremony request schema is v3: `capability_pubkey` REQUIRED per member,
-  `relays` REQUIRED-may-be-empty; Proxenos Root accepts v3 ONLY.
+- The ceremony request schema is v4 (ADR 0030): the structural
+  `existing`/`new` split — a `new` member never carries a uuid; the phone
+  allocates — REQUIRED `installed_epoch` (refuse-never-skip-ahead floor);
+  Proxenos Root accepts v4 ONLY.
 - The relay ceiling is enforced seat-side: effective = authorized ∩
   `relay_selection` (never widens); config `relay_urls` is bootstrap-only
   (epoch 0); out-of-ceiling dial hints STRIP, never refuse; de-authorized
@@ -559,16 +561,29 @@ back into this file.
   through the encrypted mesh; a non-loopback `endpoint_url` on a local backend
   refuses `bad_request` (dev hatch `PROXENOS_ALLOW_NONLOCAL_BACKENDS`, never a
   shipped posture).
+- A `device_uuid` is permanently bound to its first enrollment — re-enrolling
+  means a NEW identity, never a retired one (a reused one silently revives
+  every grant scoped to it); ADR 0030 (Accepted) returned it to ADR 0011's
+  phone-minted UUID at cert/snapshot v3 (epoch-18; tombstones detect
+  reuse).
 - Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
   per cert `format_version` (the sole migration hook); three keys kept
   distinct (root · transport · capability). v1.0.0 ships NO device cert.
+- A cert's Ed25519 key slots are validated by the validator, not by their
+  consumers: a non-empty `capability_pubkey` is 32 bytes, canonical, and
+  **exactly prime order** (mint AND `verify_cert`); `endpoint_id` is 32 bytes
+  at `verify_cert`; envelope clause 3 uses `verify_strict`. A low-order slot
+  admits a forgery needing no private key.
 
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first** and
   wait for explicit greenlight before writing code. Call out: scope, normative
   specs touched, dep additions, decisions worth vetoing, and the acceptance
-  criteria you'll verify against.
+  criteria you'll verify against. The skeleton and its **hard-requirement**
+  blocks — data inventory · custody table · approval surface (any signed format
+  or human authorization) · disclosure — are
+  [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
 - After implementation, run the acceptance gate locally before claiming ready.
 - **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
   close without a per-item close-text line:** what shipped, how it differs from

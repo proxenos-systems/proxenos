@@ -1,0 +1,33 @@
+{
+  "construction": "SHA-256(domain_label || endpoint_id || capability_pubkey); the first 8 digest bytes each index the shared 256-word list; hyphen-joined",
+  "domain_label": "proxenos-confirmation-words-keybinding-v1\u0000",
+  "input": "endpoint_id then capability_pubkey, each raw 32 bytes (both Ed25519 public keys; fixed width, so no length framing) - hex-encoded in the vectors for transport only, the digest input is the raw bytes",
+  "words_source": "the shared version-independent 256-word list committed once in confirmation-words-v1.json - deliberately not restated here; a rendering family is a new label reusing that list",
+  "vectors": [
+    {
+      "endpoint_id_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "capability_pubkey_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "words": "diet-sad-friend-red-mobile-south-six-sierra"
+    },
+    {
+      "endpoint_id_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "capability_pubkey_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "words": "september-autumn-uniform-freddie-arkansas-island-paris-illinois"
+    },
+    {
+      "endpoint_id_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "capability_pubkey_hex": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100",
+      "words": "lemon-iowa-iowa-colorado-pasta-nuts-solar-helium"
+    },
+    {
+      "endpoint_id_hex": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100",
+      "capability_pubkey_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "words": "saturn-oscar-kansas-snake-six-maryland-violet-missouri"
+    },
+    {
+      "endpoint_id_hex": "4dd8b599abace22f75b0ae35f02b916c617bd53c26e861189e04dd1e6298d7a8",
+      "capability_pubkey_hex": "69c9e625e81ed8e96f24bf27b6288bf2119b3950aa333c490e35c01417081da6",
+      "words": "carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten"
+    }
+  ]
+}

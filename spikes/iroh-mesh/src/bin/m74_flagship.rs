@@ -44,9 +44,7 @@ impl Flags {
             let key = k
                 .strip_prefix("--")
                 .ok_or_else(|| anyhow!("expected --flag, got {k:?}"))?;
-            let v = it
-                .next()
-                .ok_or_else(|| anyhow!("--{key} needs a value"))?;
+            let v = it.next().ok_or_else(|| anyhow!("--{key} needs a value"))?;
             map.insert(key.to_string(), v.clone());
         }
         Ok(Self(map))
@@ -266,7 +264,10 @@ async fn run(flags: &Flags) -> anyhow::Result<()> {
         !launched.exec_capability_id.is_empty() && !launched.lifecycle_capability_id.is_empty(),
         "launch did not pre-issue the exec + lifecycle capabilities"
     );
-    eprintln!("m74-flagship: sandbox {sandbox_id} (kind {})", launched.kind);
+    eprintln!(
+        "m74-flagship: sandbox {sandbox_id} (kind {})",
+        launched.kind
+    );
 
     if !launched.setup_report_payload.is_empty() {
         let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])

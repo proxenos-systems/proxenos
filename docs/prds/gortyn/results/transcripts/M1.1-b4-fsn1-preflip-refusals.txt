@@ -1,0 +1,10 @@
+Aug 10 21:59:10 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:10.600172Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:15 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:15.595894Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:20 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:20.590741Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:25 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:25.592680Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:30 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:30.593133Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:35 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:35.593888Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:40 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:40.591710Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+Aug 10 21:59:45 proxenos-relay-1 proxenos-agora[652833]: 2026-08-10T21:59:45.593980Z  WARN agora: snapshot_rejected source=publish reason=verify: unsupported snapshot format_version
+── current slot state
+52
