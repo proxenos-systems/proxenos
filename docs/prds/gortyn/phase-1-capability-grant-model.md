@@ -404,21 +404,28 @@ phase of its own); any snapshot format change.
 
 ## Open decisions (owned)
 
-- **Whether the A3 matrix gains canonical-encoding refusal stems** — owner: the
-  A3-cut session, **before** the cut rather than after, because it changes what
-  the manifest freezes. The 27 committed files are structurally blind to
-  §"The canonical wire language": every one is produced by an already-canonical
-  encoder, so an implementation emitting reordered fields, a duplicated tag, or
-  a non-minimal varint would agree with all of them and still be
-  non-conforming. Closing that means adding at least a non-minimal-varint stem
-  and a duplicated-tag stem to the frozen set. The shape to copy is one crate
-  over — `binding_refusal_vectors_are_executable` in `proxenos-grants`, which
-  asserts prost *accepts* each hostile file (pinning the hazard), then asserts
-  the production path refuses it, and re-derives each file from the committed
-  acceptance bytes with a byte-compare first so a deliberate regeneration fails
-  loudly instead of silently re-cutting a refusal fixture. Deciding not to add
-  them is a legitimate answer; deciding by omission is not, since the gap is
-  invisible in a green gate.
+- ~~Whether the A3 matrix gains canonical-encoding refusal stems~~ —
+  **RESOLVED 2026-08-13 (operator-ratified at the A3-cut plan review)**: the
+  frozen set gains THREE stems — one more than this entry's minimum two —
+  covering rules 1/4/5 and all three failure granularities in the
+  version-refusal family's mould:
+  `grant-ssh-admission-v1-nonminimal-varint-refused` (rule 1, record-level
+  hard refusal), `grant-set-v1-reordered-fields-refused` (rule 4 — the
+  deliberate dialect a protobuf-spec-derived implementation accepts by
+  default, the one stem acceptance coverage can never replace; set-level hard
+  refusal), and `grant-set-v1-with-duplicated-tag-record` (rule 5 inside a
+  valid set, pinning the drop granularity: mutant dropped,
+  `dropped_unverifiable = 1`, revocations still install). All three carry
+  VALID RFC-6979 signatures over their mutated payloads, so each required
+  result is provably the wire scan's — after signature verification — never a
+  signature error. Frozen, never regenerated; validated under the
+  `binding_refusal_vectors_are_executable` regime this entry named (re-derived
+  from committed acceptance bytes, byte-compared before the refusal/drop
+  assert, prost-accepts pinned beside the production refusal). Exact
+  constructions and required results: the manifest's §"Frozen
+  canonical-encoding artifacts"
+  (`crates/proxenos-mesh-cert/tests/vectors/README.md`); the cut totals
+  become twelve stems / 36 files.
 - Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
   inventory) — owner: the spike/build session, with the consumer PRDs.
 - Final latency/size targets — set after first spike baselines (house rule).

@@ -55,10 +55,12 @@ record signature covers its class-specific domain label followed by the
 received payload bytes; a set signature covers
 `proxenos-grant-set-v1\0 || payload`. The label is never stored in a
 `*-payload.bin` file. Both full wrappers encode their payload at tag 1 and
-their signature at tag 2, in that order. The cut contains exactly nine stems
-and 27 files: six live/unknown-field stems and three frozen max-version stems.
-The already-committed `root-pub.sec1` is reused and is not one of those 27.
-Every stem has exactly this three-file shape:
+their signature at tag 2, in that order. The cut contains exactly twelve stems
+and 36 files: six live/unknown-field stems, three frozen max-version stems,
+and three frozen canonical-encoding stems (the 2026-08-13 matrix resolution —
+the phase-1 PRD's first open decision). The already-committed `root-pub.sec1`
+is reused and is not one of those 36. Every stem has exactly this three-file
+shape:
 
 | Suffix | Contents |
 |---|---|
@@ -189,11 +191,55 @@ Neither reading of an ambiguous wrapper is honoured, including the one a
 last-wins parser produces.
 
 Every acceptance vector is produced by an already-canonical encoder, so **the
-vectors alone cannot prove conformance to this section** — an implementation
-that emitted, say, reordered fields would agree with every committed vector and
-still be non-conforming. Cutting refusal stems for a non-minimal varint and a
-duplicated tag is the way to close that, and is A3-cut planning rather than a
-prerequisite of it.
+acceptance vectors alone cannot prove conformance to this section** — an
+implementation that emitted, say, reordered fields would agree with every one
+of them and still be non-conforming. The frozen canonical-encoding artifacts
+below close that gap (ratified 2026-08-13; the phase-1 PRD's resolved matrix
+decision): committed hostile encodings a conforming implementation must refuse
+or drop exactly as specified.
+
+### Frozen canonical-encoding artifacts
+
+The committed counterpart of §"The canonical wire language" (ratified
+2026-08-13). These three stems have the same three-file shape, are cut once,
+frozen, and excluded from every regeneration path, like the max-version
+family below. Unlike that family, every `-sig.bin` here is a **valid**
+RFC 6979 signature over the class or set label followed by the mutated
+payload — validity is load-bearing: it proves the required result comes from
+the wire scan, which runs after signature verification, never from a
+signature error.
+
+| Stem | Exact construction | Required result |
+|---|---|---|
+| `grant-ssh-admission-v1-nonminimal-varint-refused` | The exact `grant-ssh-admission-v1` payload with the field-1 value varint re-spelled, so the field's bytes read `08 81 00` where the canonical spelling is `08 01` (rule 1) — a pure one-mutation derivative, same `grant_id`; re-signed under the SSH-admission v1 label | Record verification returns `NonCanonicalWire` after signature verification; a bare prost decode accepts the bytes with known-field semantics equal to `grant-ssh-admission-v1` |
+| `grant-set-v1-reordered-fields-refused` | The exact `grant-set-v1` payload with the whole tag-3 field emitted before the whole tag-2 field, all field bytes otherwise unchanged (tag order 1, 3, 2, 4, 4, 4, 5, 6, 7 — rule 4); re-signed under the set v1 label | Set verification returns `NonCanonicalWire` after signature verification; the whole set refuses and nothing installs |
+| `grant-set-v1-with-duplicated-tag-record` | A validly signed v1 outer set with the same non-record fields as `grant-set-v1`; its records are exactly `grant-ssh-admission-v1.bin`, then a mutant record whose payload otherwise follows the admission manifest but has `grant_id = "vector-grant-ssh-admission-duplicated-tag"` and appends the four bytes `50 00 50 01` after the tag-8 field (tag 10 twice, `false` then `true` — rule 5), validly re-signed under the admission v1 label | The set is accepted with the v1 record retained, the mutant dropped, and `dropped_unverifiable = 1`; prost alone reads the mutant last-wins as `human_in_loop = true` where a first-wins reader sees `false` |
+
+Rule 4's stem is the load-bearing one: it is the deliberate dialect an
+implementation derived from the protobuf specification alone will get wrong
+(see above), and no acceptance vector can catch it. The duplicated-tag stem
+deliberately sits inside a valid set, pinning the drop granularity: a fault
+inside a wrapper body drops exactly that record while the set — and its
+revocations — still install. Its mutant carries a distinct `grant_id` for the
+same reason the mixed-version set's records do: reusing the v1 id would
+exercise the duplicate-id rule and drop both copies. The appended `50 00` is
+a wire-explicit default — legal under the scan, which polices spelling, not
+default elision; the repeat alone is what refuses.
+
+Provenance mirrors the binding refusal trio
+(`binding_refusal_vectors_are_executable` in `proxenos-grants`), not the
+max-version family: each stem is re-derived from the committed acceptance
+artifacts — a byte splice for the two refusal stems, the specified mutant
+construction for the mixed set — and byte-compared BEFORE the exact verifier
+result is asserted, in both the handwritten reference derivation and the
+default freeze gate. A deliberate regeneration of the acceptance vectors
+therefore fails these derivations loudly, forcing a conscious re-cut instead
+of silent drift. No regeneration path writes them. The production mint seams
+cannot produce the two refusal stems (their encoders are canonical by
+construction); the mixed set's outer wrapper is deliberately the one hostile
+artifact the production set seams CAN produce end-to-end — the mutant's
+payload-level fault is invisible to wrapper-level mint checks, which is
+itself part of the hazard being pinned.
 
 ### Frozen evergreen version-refusal artifacts
 
@@ -223,10 +269,11 @@ under different ids, because independently spendable counted records can double
 the intended budget. Mixed profiles are permitted only for genuinely distinct
 authorizations.
 
-Every refusal and mixed-version `-payload.bin` is the exact payload carried by
-its matching full `.bin`. For the two version-refusal stems, that means the
-zero signature remains outside the payload as wrapper tag 2; it is not part of
-the signed payload bytes.
+Every version-refusal and mixed-version `-payload.bin` is the exact payload
+carried by its matching full `.bin`. For the two version-refusal stems, that
+means the zero signature remains outside the payload as wrapper tag 2; it is
+not part of the signed payload bytes. (The canonical-encoding stems above
+state their own `-sig.bin` rule: theirs are valid signatures.)
 
 The max-version refusal payloads are intentionally constructed by the
 independent handwritten reference encoder, not by
@@ -235,9 +282,11 @@ mint seams correctly stamp the selected mint-current profile and must not gain
 a test-only version override. An accepted historical profile returns
 `ProfileNotMintCurrent` (`profile_not_mint_current`); the fixture path must
 never weaken that production guard merely to manufacture a negative artifact.
-The default Rust gate decodes the committed refusal wrappers and exercises the
-production verifier to the exact result above; it does not re-mint those frozen
-negative inputs.
+The default Rust gate decodes the committed **version-refusal** wrappers and
+exercises the production verifier to the exact result above; it does not
+re-mint those frozen negative inputs. (The canonical-encoding stems run under
+the opposite, re-derivation regime specified in their own section — their
+hazard is drift, and the version stems' is a weakened production guard.)
 
 A3 commits no v2 grant bytes and assigns no v2 binding encoding, signature
 label, or set semantics. In-code tests may construct private synthetic v2
@@ -309,9 +358,11 @@ above while their profiles are mint-current. A later profile cut freezes the
 affected old stems as described above and adds only that cut's named current
 stems. No regeneration path may mint an accepted historical profile. It MUST
 NOT write `grant-ssh-admission-version-max-refused`,
-`grant-set-version-max-refused`, or
-`grant-set-v1-with-version-max-record`; those are executable frozen history,
-like the retained cert refusal families.
+`grant-set-version-max-refused`, `grant-set-v1-with-version-max-record`,
+`grant-ssh-admission-v1-nonminimal-varint-refused`,
+`grant-set-v1-reordered-fields-refused`, or
+`grant-set-v1-with-duplicated-tag-record`; those six are executable frozen
+history, like the retained cert refusal families.
 
 ## The confirmation-words fixture (gortyn/1.1, ADR 0030 decision 4 as amended)
 
@@ -446,9 +497,12 @@ via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
 vector change. Today this writes only the v3 + envelope + voucher +
-subscribe-bind families; the future A3 implementation adds only the six
-launch-v1 grant stems permitted by the manifest above, never its three frozen
-max-version stems:
+subscribe-bind families; the A3 implementation adds a **separate**
+`regenerate_grant_vectors` runner in the same test binary, writing only the
+six launch-v1 grant stems permitted by the manifest above — never any of the
+six frozen stems (three max-version + three canonical-encoding). The split is
+deliberate: a grant re-cut must not silently rewrite the other four families,
+and vice versa:
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \
