@@ -43,9 +43,14 @@ Regenerate only on a deliberate encoding change:
 cargo test -p proxenos-grants -- --ignored regenerate_binding_vectors
 ```
 
-Then confirm no *other* vector moved. Once A3 cuts the grant-record vectors in
-`proxenos-mesh-cert`, those pin these same bytes inside signed records and
-must be re-checked here too.
+Then confirm no *other* vector moved. **A3 has cut the grant-record vectors in
+`proxenos-mesh-cert` (2026-08-13), and the six live grant stems there embed
+these acceptance bytes inside SIGNED records** — regenerating a binding
+acceptance vector therefore invalidates those signatures, and the mesh-cert
+freeze gate (`grant_golden_vectors_pin_the_a3_encoding` and the independent
+`grant_vector_reference` derivation) fails loudly until the live grant stems
+are consciously re-cut with `regenerate_grant_vectors`. That failure means
+"this change forces an A3 live-stem re-cut", never a mystery.
 
 ## Refusal vectors (frozen — never regenerated)
 
@@ -74,15 +79,16 @@ because the signing device renders every field it signs. Committed artifacts
 on both sides make that two-regime asymmetry executable for a second
 implementation, not just for this crate's tests.
 
-## Required of the A3 cut
+## Required of the A3 cut (satisfied 2026-08-13; normative for any re-cut)
 
 The canonical file names, exact field values, record order, unknown-field
 suffix, refusal artifacts, and provenance requirements live in the
 [`proxenos-mesh-cert` A3 grant-vector manifest](../../../proxenos-mesh-cert/tests/vectors/README.md#a3-grant-vector-manifest).
 This file owns the binding inputs; that manifest owns the signed artifact cut.
-The cut is exactly nine stems / 27 files: six live or unknown-field stems and
-three evergreen `u32::MAX` version-refusal stems. It deliberately freezes no
-v2 binding bytes. A future per-class profile owns its new binding semantics,
+The cut is exactly twelve stems / 36 files: six live or unknown-field stems,
+three evergreen `u32::MAX` version-refusal stems, and three frozen
+canonical-encoding stems (the 2026-08-13 matrix resolution). It deliberately
+freezes no v2 binding bytes. A future per-class profile owns its new binding semantics,
 label, vectors, and reader-first rollout; private synthetic v2 profiles used by
 in-code ordering and transition rehearsals are not binding contracts.
 

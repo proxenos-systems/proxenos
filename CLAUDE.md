@@ -103,7 +103,8 @@ in the PRD milestone sections, capstone evidence in
 **Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
 open-ended). PRDs in `docs/prds/gortyn/`; ADR 0029 flips Accepted at
 spike close. 1.1 B1–B4 shipped; fleet re-enrolled under UUIDs at epoch
-18 (ADR 0030 Accepted; `results/M1.1-b4.jsonl`).
+18 (ADR 0030 Accepted; `results/M1.1-b4.jsonl`); A3 vectors cut
+2026-08-13 (12 stems, two-judge gate).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to

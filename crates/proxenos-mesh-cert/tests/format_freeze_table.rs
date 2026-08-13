@@ -33,7 +33,8 @@ use proxenos_mesh_cert::{
     GRANT_PRIVILEGED_COMMAND_PROFILE_V1, GRANT_SET_DOMAIN_LABEL_V1, GRANT_SET_FORMAT_VERSION_V1,
     GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ, GRANT_SET_PROFILE_V1,
     GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
-    GRANT_SSH_SIGNING_DOMAIN_LABEL_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantSignatureSuite,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantError, GrantProfile,
+    GrantRecord, GrantRecordPayload, GrantSet, GrantSetPayload, GrantSignatureSuite,
     INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX,
     MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_ROLE_RELAY,
@@ -43,10 +44,11 @@ use proxenos_mesh_cert::{
     SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
     VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
     VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
-    assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes, confirmation_words,
-    external_cert_signing_bytes, external_snapshot_signing_bytes, key_binding_confirmation_words,
-    mint_envelope, mint_voucher, subscribe_bind_signing_bytes, verify_cert, verify_envelope,
-    verify_voucher,
+    assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
+    assemble_snapshot_from_signing_bytes, confirmation_words, external_cert_signing_bytes,
+    external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
+    key_binding_confirmation_words, mint_envelope, mint_voucher, subscribe_bind_signing_bytes,
+    verify_cert, verify_envelope, verify_grant_record, verify_grant_set, verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -1791,4 +1793,653 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("subscribe-bind-root-pub.sec1"), &bind_root).unwrap();
     std::fs::write(dir.join("subscribe-bind-signing-bytes.bin"), &bind_bytes).unwrap();
     std::fs::write(dir.join("subscribe-bind-sig.bin"), &bind_sig).unwrap();
+}
+
+// =============================================================================
+// The A3 grant golden vectors (gortyn/1.1) — the PRODUCTION half of the
+// two-judge contract (tests/vectors/README.md §"A3 grant-vector manifest").
+// The independent half is tests/grant_vector_reference.rs, which re-derives
+// every committed byte from the manifest tables with no prost and no project
+// code; this half rebuilds the live stems through the production API,
+// reconstructs the RFC-6979 signatures, verifies every accepted artifact,
+// checks every required refusal/drop result, and byte-compares the contract.
+//
+// Grant-stem files are read at RUNTIME (`grant_stem_file`), not via the other
+// families' `include_bytes!` idiom, for two load-bearing reasons: the first
+// cut must compile BEFORE the files exist so `regenerate_grant_vectors` can
+// write them at all, and the `PROXENOS_GRANT_VECTOR_DIR` override lets the
+// pre-cut reconciliation validate staged candidates OUTSIDE the repo.
+// =============================================================================
+
+/// The manifest's exact grant-vector identities.
+const GRANT_VECTOR_SUBJECT: &str = "abcdef01-2345-4678-9abc-def012345678";
+const GRANT_VECTOR_SEAT: &str = "00000000-0000-4000-8000-0000000000da";
+/// The manifest seat's neighbour — required to refuse with exactly
+/// `ScopeMismatch`.
+const GRANT_VECTOR_WRONG_SEAT: &str = "00000000-0000-4000-8000-0000000000db";
+const GRANT_VECTOR_SET_SEQ: u64 = 23;
+const GRANT_VECTOR_SET_ISSUED_AT: u64 = 1_800_000_123;
+const GRANT_VECTOR_SET_REFRESH_SECS: u64 = 86_400;
+/// Field 1000, wire type 2, three-byte body — appended by both unknown-field
+/// stems (the in-code arms' exact bytes, committed to files at A3).
+const GRANT_UNKNOWN_PAYLOAD_FIELD: [u8; 6] = [0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC];
+/// Tag 10 twice, `false` then `true` — the duplicated-tag mutant's appended
+/// bytes (rule 5; first-wins and last-wins parsers disagree).
+const GRANT_DUPLICATED_TAG_SUFFIX: [u8; 4] = [0x50, 0x00, 0x50, 0x01];
+/// The exact field-1 bytes of both max-version payloads: tag 1 followed by
+/// canonical protobuf `u32::MAX`.
+const GRANT_VERSION_MAX_FIELD1: [u8; 6] = [0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+
+/// Where the grant stems live: `PROXENOS_GRANT_VECTOR_DIR` overrides the
+/// committed default (staged-candidate validation); a leaked override fails
+/// loudly on the first missing file, never silently.
+fn grant_stem_dir() -> std::path::PathBuf {
+    match std::env::var_os("PROXENOS_GRANT_VECTOR_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors"),
+    }
+}
+
+fn grant_stem_file(name: &str) -> Vec<u8> {
+    let path = grant_stem_dir().join(name);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// A committed `proxenos-grants` binding vector, read as opaque bytes — the
+/// manifest's rule: the byte-for-byte content of the named file, never a
+/// re-encoding performed inside the generator (and no Cargo edge — mesh-cert
+/// must not depend on the crate that owns what a binding means).
+fn grant_binding(file: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../proxenos-grants/tests/vectors")
+        .join(file);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// A record payload carrying the manifest's shared field values. The version
+/// is stamped by the mint seam, never here.
+fn grant_vector_record_payload(
+    profile: GrantProfile,
+    grant_id: &str,
+    binding: Vec<u8>,
+    use_count: Option<u32>,
+    human_in_loop: bool,
+) -> GrantRecordPayload {
+    GrantRecordPayload {
+        format_version: 0,
+        grant_id: grant_id.to_string(),
+        subject_user: GRANT_VECTOR_SUBJECT.to_string(),
+        seat_device_uuid: GRANT_VECTOR_SEAT.to_string(),
+        class: profile.class(),
+        binding,
+        not_before_unix: NOW,
+        expires_at_unix: NOW + 3_600,
+        use_count,
+        human_in_loop,
+    }
+}
+
+fn mint_grant_vector_record(profile: GrantProfile, payload: GrantRecordPayload) -> GrantRecord {
+    let signer = vector_signer();
+    let bytes = grant_record_signing_bytes(profile, payload).unwrap();
+    let sig: Signature = signer.sign(&bytes);
+    assemble_grant_record(profile, bytes, sig.to_bytes().to_vec()).unwrap()
+}
+
+/// A set with the manifest's exact non-record fields, over the given records,
+/// through the production set seams.
+fn sign_grant_vector_set(records: Vec<GrantRecord>) -> GrantSet {
+    let signer = vector_signer();
+    let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+    let bytes = grant_set_signing_bytes(
+        GRANT_SET_PROFILE_V1,
+        GRANT_VECTOR_SET_SEQ,
+        GRANT_VECTOR_SET_ISSUED_AT,
+        Some(GRANT_VECTOR_SEAT),
+        Some(GRANT_VECTOR_SET_REFRESH_SECS),
+        records,
+        &issuer,
+    )
+    .unwrap();
+    let sig: Signature = signer.sign(&bytes);
+    assemble_grant_set(GRANT_SET_PROFILE_V1, bytes, sig.to_bytes().to_vec()).unwrap()
+}
+
+struct GrantVectorArtifacts {
+    admission: GrantRecord,
+    signing: GrantRecord,
+    egress: GrantRecord,
+    set: GrantSet,
+    admission_unknown: GrantRecord,
+    set_unknown: GrantSet,
+}
+
+/// Deterministically rebuild the six LIVE grant stems through the production
+/// API. The six frozen stems are deliberately absent: the max-version trio
+/// cannot be minted here (the seams stamp the mint-current profile and refuse
+/// overrides at `ProfileNotMintCurrent` — a guard this table must never
+/// weaken), and the canonical trio is re-derived by byte splice in its own
+/// test below.
+fn build_grant_vector_artifacts() -> GrantVectorArtifacts {
+    let signer = vector_signer();
+    let admission = mint_grant_vector_record(
+        GRANT_SSH_ADMISSION_PROFILE_V1,
+        grant_vector_record_payload(
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            "vector-grant-ssh-admission",
+            grant_binding("binding-ssh-admission.bin"),
+            None,
+            false,
+        ),
+    );
+    let signing = mint_grant_vector_record(
+        GRANT_SSH_SIGNING_PROFILE_V1,
+        grant_vector_record_payload(
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            "vector-grant-ssh-signing",
+            grant_binding("binding-ssh-signing-wildcards.bin"),
+            None,
+            true,
+        ),
+    );
+    let egress = mint_grant_vector_record(
+        GRANT_INFERENCE_EGRESS_PROFILE_V1,
+        grant_vector_record_payload(
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            "vector-grant-inference-egress",
+            grant_binding("binding-inference-egress-any.bin"),
+            Some(7),
+            false,
+        ),
+    );
+    let set = sign_grant_vector_set(vec![admission.clone(), signing.clone(), egress.clone()]);
+
+    // The unknown-field admission record: the exact live payload plus the
+    // suffix INSIDE the signed bytes, re-signed under the same label.
+    let mut appended = admission.payload.clone();
+    appended.extend_from_slice(&GRANT_UNKNOWN_PAYLOAD_FIELD);
+    let sig: Signature = signer.sign(&labeled(GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &appended));
+    let admission_unknown = GrantRecord {
+        payload: appended,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+
+    // The unknown-field set: the unknown-field record nested FIRST, then the
+    // ordinary signing and inference records; the same suffix appended to the
+    // OUTER signed payload; re-signed under the set label.
+    let inner = sign_grant_vector_set(vec![
+        admission_unknown.clone(),
+        signing.clone(),
+        egress.clone(),
+    ]);
+    let mut set_appended = inner.payload.clone();
+    set_appended.extend_from_slice(&GRANT_UNKNOWN_PAYLOAD_FIELD);
+    let sig: Signature = signer.sign(&labeled(GRANT_SET_DOMAIN_LABEL_V1, &set_appended));
+    let set_unknown = GrantSet {
+        payload: set_appended,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+
+    GrantVectorArtifacts {
+        admission,
+        signing,
+        egress,
+        set,
+        admission_unknown,
+        set_unknown,
+    }
+}
+
+#[test]
+fn grant_golden_vectors_pin_the_a3_encoding() {
+    let artifacts = build_grant_vector_artifacts();
+    let issuer = vector_signer().verifying_key().to_sec1_bytes().to_vec();
+
+    // Byte-identity against the committed contract, all six live stems.
+    let live: [(&str, &GrantRecord); 3] = [
+        ("grant-ssh-admission-v1", &artifacts.admission),
+        ("grant-ssh-signing-v1", &artifacts.signing),
+        ("grant-inference-egress-v1", &artifacts.egress),
+    ];
+    for (stem, record) in live {
+        assert_eq!(
+            record.payload,
+            grant_stem_file(&format!("{stem}-payload.bin")),
+            "{stem}-payload.bin"
+        );
+        assert_eq!(
+            record.root_sig,
+            grant_stem_file(&format!("{stem}-sig.bin")),
+            "{stem}-sig.bin"
+        );
+        assert_eq!(
+            record.encode_to_vec(),
+            grant_stem_file(&format!("{stem}.bin")),
+            "{stem}.bin"
+        );
+    }
+    let unknown_record = (
+        "grant-ssh-admission-v1-unknown-field",
+        &artifacts.admission_unknown,
+    );
+    assert_eq!(
+        unknown_record.1.payload,
+        grant_stem_file(&format!("{}-payload.bin", unknown_record.0))
+    );
+    assert_eq!(
+        unknown_record.1.root_sig,
+        grant_stem_file(&format!("{}-sig.bin", unknown_record.0))
+    );
+    assert_eq!(
+        unknown_record.1.encode_to_vec(),
+        grant_stem_file(&format!("{}.bin", unknown_record.0))
+    );
+    let sets: [(&str, &GrantSet); 2] = [
+        ("grant-set-v1", &artifacts.set),
+        ("grant-set-v1-unknown-field", &artifacts.set_unknown),
+    ];
+    for (stem, set) in sets {
+        assert_eq!(
+            set.payload,
+            grant_stem_file(&format!("{stem}-payload.bin")),
+            "{stem}-payload.bin"
+        );
+        assert_eq!(
+            set.root_sig,
+            grant_stem_file(&format!("{stem}-sig.bin")),
+            "{stem}-sig.bin"
+        );
+        assert_eq!(
+            set.encode_to_vec(),
+            grant_stem_file(&format!("{stem}.bin")),
+            "{stem}.bin"
+        );
+    }
+
+    // The committed records verify — decoded from the files, not the rebuild
+    // — with the manifest's exact field values.
+    let admission =
+        GrantRecord::decode(grant_stem_file("grant-ssh-admission-v1.bin").as_slice()).unwrap();
+    let verified = verify_grant_record(&admission, &issuer).unwrap();
+    assert_eq!(verified.profile(), GRANT_SSH_ADMISSION_PROFILE_V1);
+    assert_eq!(verified.grant_id(), "vector-grant-ssh-admission");
+    assert_eq!(verified.subject_user(), GRANT_VECTOR_SUBJECT);
+    assert_eq!(verified.seat_device_uuid(), GRANT_VECTOR_SEAT);
+    assert_eq!(verified.class(), GRANT_CLASS_SSH_ADMISSION);
+    assert_eq!(verified.use_count(), None);
+    assert!(!verified.human_in_loop());
+    // The vector window's lower bound IS the fixed test clock, on an
+    // inclusive bound — a knife-edge, so it is pinned from BOTH sides here:
+    // a drift of either constant fails loudly instead of silently turning
+    // the binding assertion into a `None`.
+    assert_eq!(verified.not_before_unix(), NOW);
+    assert_eq!(verified.expires_at_unix(), NOW + 3_600);
+    assert!(verified.valid_at(NOW - 1).is_none());
+    assert!(verified.valid_at(verified.expires_at_unix()).is_none());
+    let current = verified.valid_at(NOW).unwrap();
+    assert_eq!(
+        current.binding(),
+        grant_binding("binding-ssh-admission.bin").as_slice()
+    );
+
+    let signing =
+        GrantRecord::decode(grant_stem_file("grant-ssh-signing-v1.bin").as_slice()).unwrap();
+    let verified = verify_grant_record(&signing, &issuer).unwrap();
+    assert_eq!(verified.grant_id(), "vector-grant-ssh-signing");
+    assert_eq!(verified.class(), GRANT_CLASS_SSH_SIGNING);
+    assert_eq!(verified.use_count(), None);
+    assert!(verified.human_in_loop(), "the manifest's one true mark");
+    assert_eq!(
+        verified.valid_at(NOW).unwrap().binding(),
+        grant_binding("binding-ssh-signing-wildcards.bin").as_slice()
+    );
+
+    let egress =
+        GrantRecord::decode(grant_stem_file("grant-inference-egress-v1.bin").as_slice()).unwrap();
+    let verified = verify_grant_record(&egress, &issuer).unwrap();
+    assert_eq!(verified.grant_id(), "vector-grant-inference-egress");
+    assert_eq!(verified.class(), GRANT_CLASS_INFERENCE_EGRESS);
+    assert_eq!(
+        verified.use_count(),
+        Some(7),
+        "the manifest's counted budget"
+    );
+    assert!(!verified.human_in_loop());
+    assert_eq!(
+        verified.valid_at(NOW).unwrap().binding(),
+        grant_binding("binding-inference-egress-any.bin").as_slice()
+    );
+
+    // The committed set verifies for the manifest seat, field for field, and
+    // refuses the neighbouring seat with exactly ScopeMismatch.
+    let set = GrantSet::decode(grant_stem_file("grant-set-v1.bin").as_slice()).unwrap();
+    let verified = verify_grant_set(&set, &issuer, GRANT_VECTOR_SEAT).unwrap();
+    assert_eq!(verified.seq(), GRANT_VECTOR_SET_SEQ);
+    assert_eq!(verified.issued_at_unix(), GRANT_VECTOR_SET_ISSUED_AT);
+    assert_eq!(
+        verified.refresh_interval_secs(),
+        Some(GRANT_VECTOR_SET_REFRESH_SECS)
+    );
+    assert_eq!(verified.scope_device_uuid(), Some(GRANT_VECTOR_SEAT));
+    assert_eq!(verified.dropped_unverifiable(), 0);
+    assert!(verified.dropped_duplicate_ids().is_empty());
+    assert_eq!(
+        verified
+            .records()
+            .iter()
+            .map(|r| r.grant_id())
+            .collect::<Vec<_>>(),
+        [
+            "vector-grant-ssh-admission",
+            "vector-grant-ssh-signing",
+            "vector-grant-inference-egress"
+        ],
+        "three records, canonical order"
+    );
+    assert_eq!(
+        verify_grant_set(&set, &issuer, GRANT_VECTOR_WRONG_SEAT).unwrap_err(),
+        GrantError::ScopeMismatch
+    );
+
+    // The unknown-field record stem: accepting it is REQUIRED, and its
+    // known-field semantics must equal the clean stem's.
+    let unknown =
+        GrantRecord::decode(grant_stem_file("grant-ssh-admission-v1-unknown-field.bin").as_slice())
+            .unwrap();
+    let verified = verify_grant_record(&unknown, &issuer)
+        .expect("a signature-covered unknown payload field must verify");
+    assert_eq!(verified.grant_id(), "vector-grant-ssh-admission");
+    assert_eq!(
+        GrantRecordPayload::decode(unknown.payload.as_slice()).unwrap(),
+        GrantRecordPayload::decode(admission.payload.as_slice()).unwrap(),
+        "known-field semantics equal the clean stem"
+    );
+
+    // The unknown-field set stem: all three records retained, zero
+    // unverifiable, known-field set semantics equal to grant-set-v1.
+    let unknown_set =
+        GrantSet::decode(grant_stem_file("grant-set-v1-unknown-field.bin").as_slice()).unwrap();
+    let verified = verify_grant_set(&unknown_set, &issuer, GRANT_VECTOR_SEAT)
+        .expect("a signature-covered unknown set-payload field must verify");
+    assert_eq!(verified.records().len(), 3, "all three records retained");
+    assert_eq!(verified.dropped_unverifiable(), 0);
+    assert_eq!(verified.seq(), GRANT_VECTOR_SET_SEQ);
+    assert_eq!(verified.issued_at_unix(), GRANT_VECTOR_SET_ISSUED_AT);
+    assert_eq!(
+        verified.refresh_interval_secs(),
+        Some(GRANT_VECTOR_SET_REFRESH_SECS)
+    );
+    assert_eq!(verified.scope_device_uuid(), Some(GRANT_VECTOR_SEAT));
+}
+
+/// The three frozen max-version stems, decode + production verify ONLY (the
+/// manifest's regime for this family: their payloads were constructed by the
+/// independent reference encoder, and the production mint seams must never
+/// gain a version override merely to manufacture negative artifacts).
+#[test]
+fn grant_version_max_stems_are_executable_refusal_fixtures() {
+    let issuer = vector_signer().verifying_key().to_sec1_bytes().to_vec();
+
+    let record = GrantRecord::decode(
+        grant_stem_file("grant-ssh-admission-version-max-refused.bin").as_slice(),
+    )
+    .unwrap();
+    assert_eq!(
+        &record.payload[..6],
+        &GRANT_VERSION_MAX_FIELD1[..],
+        "field 1 is the exact canonical u32::MAX bytes"
+    );
+    assert_eq!(
+        record.root_sig,
+        vec![0u8; 64],
+        "the zero signature — refusal must precede signature parsing"
+    );
+    assert_eq!(
+        verify_grant_record(&record, &issuer).unwrap_err(),
+        GrantError::UnsupportedVersion
+    );
+
+    let set =
+        GrantSet::decode(grant_stem_file("grant-set-version-max-refused.bin").as_slice()).unwrap();
+    assert_eq!(&set.payload[..6], &GRANT_VERSION_MAX_FIELD1[..]);
+    assert_eq!(set.root_sig, vec![0u8; 64]);
+    assert_eq!(
+        verify_grant_set(&set, &issuer, GRANT_VECTOR_SEAT).unwrap_err(),
+        GrantError::UnsupportedVersion
+    );
+
+    // The mixed set: a valid v1 outer set carrying one v1 record and the
+    // distinctly-identified max-version record — accepted, v1 retained,
+    // max-version dropped, exactly one dropped.
+    let mixed =
+        GrantSet::decode(grant_stem_file("grant-set-v1-with-version-max-record.bin").as_slice())
+            .unwrap();
+    let verified = verify_grant_set(&mixed, &issuer, GRANT_VECTOR_SEAT).unwrap();
+    assert_eq!(
+        verified
+            .records()
+            .iter()
+            .map(|r| r.grant_id())
+            .collect::<Vec<_>>(),
+        ["vector-grant-ssh-admission"]
+    );
+    assert_eq!(verified.dropped_unverifiable(), 1);
+    assert!(verified.dropped_duplicate_ids().is_empty());
+}
+
+/// The three frozen canonical-encoding stems, under their own regime: each is
+/// RE-DERIVED from the committed acceptance artifacts (a byte splice, or the
+/// manifest's mutant construction) and byte-compared BEFORE the exact
+/// verifier result is asserted — so a deliberate regeneration of the
+/// acceptance vectors fails loudly here, forcing a conscious re-cut. Each
+/// refusal/drop is asserted beside its prost-decode-accepts hazard pin: a
+/// bare prost decode is exactly the permissive second implementation these
+/// files exist to catch.
+#[test]
+fn grant_canonical_encoding_stems_are_executable() {
+    let signer = vector_signer();
+    let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+
+    // Rule 1 — the admission payload's field-1 value varint re-spelled
+    // `08 81 00`: a pure one-mutation splice of the committed acceptance
+    // payload, re-signed.
+    let clean = grant_stem_file("grant-ssh-admission-v1-payload.bin");
+    assert_eq!(&clean[..2], &[0x08, 0x01], "the canonical field-1 spelling");
+    let mut nonminimal = vec![0x08, 0x81, 0x00];
+    nonminimal.extend_from_slice(&clean[2..]);
+    assert_eq!(
+        nonminimal,
+        grant_stem_file("grant-ssh-admission-v1-nonminimal-varint-refused-payload.bin"),
+        "the committed refusal payload IS the splice of the committed acceptance payload"
+    );
+    let sig: Signature = signer.sign(&labeled(GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &nonminimal));
+    let rebuilt = GrantRecord {
+        payload: nonminimal,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+    assert_eq!(
+        rebuilt.root_sig,
+        grant_stem_file("grant-ssh-admission-v1-nonminimal-varint-refused-sig.bin"),
+        "a VALID signature — the refusal must come from the scan, not the signature"
+    );
+    assert_eq!(
+        rebuilt.encode_to_vec(),
+        grant_stem_file("grant-ssh-admission-v1-nonminimal-varint-refused.bin")
+    );
+    // The hazard: prost's reader accepts the overlong varint and decodes
+    // semantics EQUAL to the clean record.
+    assert_eq!(
+        GrantRecordPayload::decode(rebuilt.payload.as_slice()).unwrap(),
+        GrantRecordPayload::decode(clean.as_slice()).unwrap(),
+        "a bare prost decode accepts the hostile bytes"
+    );
+    assert_eq!(
+        verify_grant_record(&rebuilt, &issuer).unwrap_err(),
+        GrantError::NonCanonicalWire
+    );
+
+    // Rule 4 — the set payload with the whole tag-3 field emitted before the
+    // whole tag-2 field: the deliberate dialect. Splice of the committed
+    // acceptance set payload, re-signed; the WHOLE set hard-refuses.
+    let clean_set = grant_stem_file("grant-set-v1-payload.bin");
+    assert_eq!(&clean_set[..2], &[0x08, 0x01]);
+    assert_eq!(clean_set[2], 0x10, "tag-2 key where the splice expects it");
+    assert_eq!(clean_set[4], 0x1A, "tag-3 key where the splice expects it");
+    assert_eq!(clean_set[5], 0x41, "the 65-byte authority-key length");
+    let mut reordered = clean_set[..2].to_vec();
+    reordered.extend_from_slice(&clean_set[4..71]);
+    reordered.extend_from_slice(&clean_set[2..4]);
+    reordered.extend_from_slice(&clean_set[71..]);
+    assert_eq!(
+        reordered,
+        grant_stem_file("grant-set-v1-reordered-fields-refused-payload.bin"),
+        "the committed refusal payload IS the splice of the committed acceptance payload"
+    );
+    let sig: Signature = signer.sign(&labeled(GRANT_SET_DOMAIN_LABEL_V1, &reordered));
+    let rebuilt_set = GrantSet {
+        payload: reordered,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+    assert_eq!(
+        rebuilt_set.root_sig,
+        grant_stem_file("grant-set-v1-reordered-fields-refused-sig.bin")
+    );
+    assert_eq!(
+        rebuilt_set.encode_to_vec(),
+        grant_stem_file("grant-set-v1-reordered-fields-refused.bin")
+    );
+    // The hazard: prost decodes the reordered payload to semantics equal to
+    // the clean set — protobuf itself does not require ascending order.
+    assert_eq!(
+        GrantSetPayload::decode(rebuilt_set.payload.as_slice()).unwrap(),
+        GrantSetPayload::decode(clean_set.as_slice()).unwrap(),
+        "a bare prost decode accepts the reordered bytes"
+    );
+    assert_eq!(
+        verify_grant_set(&rebuilt_set, &issuer, GRANT_VECTOR_SEAT).unwrap_err(),
+        GrantError::NonCanonicalWire
+    );
+
+    // Rule 5 at drop granularity — a valid v1 set carrying the clean
+    // admission record plus a distinct-id mutant whose payload appends tag 10
+    // twice. The outer set is deliberately built through the PRODUCTION set
+    // seams: the mutant's payload-level fault is invisible to wrapper-level
+    // mint checks, which is itself part of the hazard being pinned — and it
+    // makes this the one hostile stem both encoders produce end-to-end.
+    let admission =
+        GrantRecord::decode(grant_stem_file("grant-ssh-admission-v1.bin").as_slice()).unwrap();
+    let mut mutant_payload = GrantRecordPayload {
+        format_version: GRANT_FORMAT_VERSION_V1,
+        grant_id: "vector-grant-ssh-admission-duplicated-tag".to_string(),
+        subject_user: GRANT_VECTOR_SUBJECT.to_string(),
+        seat_device_uuid: GRANT_VECTOR_SEAT.to_string(),
+        class: GRANT_CLASS_SSH_ADMISSION,
+        binding: grant_binding("binding-ssh-admission.bin"),
+        not_before_unix: NOW,
+        expires_at_unix: NOW + 3_600,
+        use_count: None,
+        human_in_loop: false,
+    }
+    .encode_to_vec();
+    mutant_payload.extend_from_slice(&GRANT_DUPLICATED_TAG_SUFFIX);
+    // The hazard: prost reads the duplicate last-wins as human_in_loop=true
+    // where a first-wins reader sees false — two readers, two grants.
+    assert!(
+        GrantRecordPayload::decode(mutant_payload.as_slice())
+            .unwrap()
+            .human_in_loop,
+        "prost's last-wins reading of the duplicated tag"
+    );
+    let sig: Signature = signer.sign(&labeled(
+        GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
+        &mutant_payload,
+    ));
+    let mutant = GrantRecord {
+        payload: mutant_payload,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+    let mixed = sign_grant_vector_set(vec![admission, mutant]);
+    assert_eq!(
+        mixed.payload,
+        grant_stem_file("grant-set-v1-with-duplicated-tag-record-payload.bin")
+    );
+    assert_eq!(
+        mixed.root_sig,
+        grant_stem_file("grant-set-v1-with-duplicated-tag-record-sig.bin")
+    );
+    assert_eq!(
+        mixed.encode_to_vec(),
+        grant_stem_file("grant-set-v1-with-duplicated-tag-record.bin")
+    );
+    let verified = verify_grant_set(&mixed, &issuer, GRANT_VECTOR_SEAT).unwrap();
+    assert_eq!(
+        verified
+            .records()
+            .iter()
+            .map(|r| r.grant_id())
+            .collect::<Vec<_>>(),
+        ["vector-grant-ssh-admission"],
+        "the clean record survives"
+    );
+    assert_eq!(verified.dropped_unverifiable(), 1, "the mutant drops");
+    assert!(verified.dropped_duplicate_ids().is_empty());
+}
+
+/// Regenerate ONLY the six LIVE grant stems — a SEPARATE runner from
+/// `regenerate_golden_vectors`, deliberately: a grant re-cut must not
+/// silently rewrite the other four families (and vice versa), and the six
+/// frozen grant stems (three max-version + three canonical-encoding) have no
+/// writer here at all — they are executable frozen history, written once by
+/// the reference binary's one-shot writer.
+///
+/// `PROXENOS_GRANT_VECTOR_DIR` overrides the target directory so the pre-cut
+/// reconciliation can stage candidates OUTSIDE the repo and validate them
+/// with the independent derivation before any repo byte exists.
+#[test]
+#[ignore = "regenerates the six LIVE grant stems in tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
+fn regenerate_grant_vectors() {
+    let dir = grant_stem_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let artifacts = build_grant_vector_artifacts();
+    let write = |stem: &str, payload: &[u8], sig: &[u8], full: Vec<u8>| {
+        std::fs::write(dir.join(format!("{stem}-payload.bin")), payload).unwrap();
+        std::fs::write(dir.join(format!("{stem}-sig.bin")), sig).unwrap();
+        std::fs::write(dir.join(format!("{stem}.bin")), full).unwrap();
+    };
+    write(
+        "grant-ssh-admission-v1",
+        &artifacts.admission.payload,
+        &artifacts.admission.root_sig,
+        artifacts.admission.encode_to_vec(),
+    );
+    write(
+        "grant-ssh-signing-v1",
+        &artifacts.signing.payload,
+        &artifacts.signing.root_sig,
+        artifacts.signing.encode_to_vec(),
+    );
+    write(
+        "grant-inference-egress-v1",
+        &artifacts.egress.payload,
+        &artifacts.egress.root_sig,
+        artifacts.egress.encode_to_vec(),
+    );
+    write(
+        "grant-set-v1",
+        &artifacts.set.payload,
+        &artifacts.set.root_sig,
+        artifacts.set.encode_to_vec(),
+    );
+    write(
+        "grant-ssh-admission-v1-unknown-field",
+        &artifacts.admission_unknown.payload,
+        &artifacts.admission_unknown.root_sig,
+        artifacts.admission_unknown.encode_to_vec(),
+    );
+    write(
+        "grant-set-v1-unknown-field",
+        &artifacts.set_unknown.payload,
+        &artifacts.set_unknown.root_sig,
+        artifacts.set_unknown.encode_to_vec(),
+    );
 }

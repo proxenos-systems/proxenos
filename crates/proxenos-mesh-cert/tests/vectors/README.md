@@ -1,4 +1,4 @@
-# Golden vectors (byzantion/1.5; envelope family byzantion/3.1; v2 family byzantion/5.1; voucher family byzantion/10.1; v3 family gortyn/1.1)
+# Golden vectors (byzantion/1.5; envelope family byzantion/3.1; v2 family byzantion/5.1; voucher family byzantion/10.1; v3 family gortyn/1.1; grant family gortyn/1.1 A3)
 
 The repo's first committed cross-language conformance contract: fixed-key,
 `se`-stamped artifacts assembled via the external-signer mint API and signed
@@ -41,11 +41,13 @@ mnemonics (`…ec0a` / `…ec0b`).
 
 ## A3 grant-vector manifest
 
-This is the canonical, decision-complete contract for the **future A3 cut** of
-grant-record and grant-set vectors. The files named in this section do not
-exist yet and this section does not authorize an early binary cut. A3 is
-complete only when the committed artifacts, the default Rust gate, and the
-independent derivation described below all agree byte-for-byte.
+This is the canonical, decision-complete contract for the A3 cut of
+grant-record and grant-set vectors — **executed 2026-08-13**: the committed
+artifacts, the default Rust gate (`../format_freeze_table.rs`'s grant rows),
+and the independent derivation (`../grant_vector_reference.rs`) agree
+byte-for-byte, with the derivation↔encoder reconciliation run out-of-repo
+before any byte was committed. The section remains the normative recipe any
+re-cut must satisfy.
 
 All valid grant signatures use the existing test-only `VECTOR_SIGNING_SCALAR`, whose
 exact bytes are `01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13
@@ -496,17 +498,20 @@ it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change. Today this writes only the v3 + envelope + voucher +
-subscribe-bind families; the A3 implementation adds a **separate**
-`regenerate_grant_vectors` runner in the same test binary, writing only the
-six launch-v1 grant stems permitted by the manifest above — never any of the
-six frozen stems (three max-version + three canonical-encoding). The split is
-deliberate: a grant re-cut must not silently rewrite the other four families,
-and vice versa:
+vector change. This writes only the v3 + envelope + voucher + subscribe-bind
+families; the grant family has its own **separate** `regenerate_grant_vectors`
+runner in the same test binary, writing only the six launch-v1 grant stems
+permitted by the manifest above — never any of the six frozen stems (three
+max-version + three canonical-encoding; those are written once by the
+reference binary's refuse-if-exists `write_frozen_grant_stems_once`). The
+split is deliberate: a grant re-cut must not silently rewrite the other four
+families, and vice versa:
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \
   regenerate_golden_vectors -- --ignored
+cargo test -p proxenos-mesh-cert --test format_freeze_table \
+  regenerate_grant_vectors -- --ignored
 ```
 
 The signing scalar is test-only and deliberately public.

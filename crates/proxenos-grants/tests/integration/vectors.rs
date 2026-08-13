@@ -254,6 +254,12 @@ fn regenerate_binding_vectors() {
     // Writes ONLY the acceptance vectors in `vector_bindings()`. The refusal
     // files are frozen — `encode_binding` cannot produce them — and are
     // re-derived executably by `binding_refusal_vectors_are_executable`.
+    //
+    // DOWNSTREAM COUPLING (A3, 2026-08-13): the six live grant stems in
+    // `proxenos-mesh-cert/tests/vectors/` embed three of these acceptance
+    // files inside SIGNED records, so regenerating them invalidates those
+    // signatures — the mesh-cert freeze gate fails loudly until the grant
+    // live stems are consciously re-cut (`regenerate_grant_vectors`).
     for (name, binding) in vector_bindings() {
         std::fs::write(dir.join(name), encode_binding(&binding).expect("legal")).unwrap();
     }

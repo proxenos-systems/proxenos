@@ -1,10 +1,12 @@
 # gortyn/1.1 A3 cut review — independent pre-freeze pass
 
-> **Status: REVIEW COMPLETE — TWO BUCKET-B FINDINGS FIXED; A3 VECTORS NOT YET
-> CUT.** The independent review ran against the stated HEAD. Its tag-5/tag-6 and
-> version-ordering fixes and focused tests land with this record. The separate A3
-> artifact cut, including independent provenance and committed acceptance/refusal
-> files, is still required; no grant record/set vector is cut by this document.
+> **Status: REVIEW COMPLETE — TWO BUCKET-B FINDINGS FIXED; A3 VECTORS CUT
+> 2026-08-13.** The independent review ran against the stated HEAD. Its
+> tag-5/tag-6 and version-ordering fixes and focused tests landed with this
+> record. The separate A3 artifact cut has since been executed
+> (operator-gated, derivation-first): A3-02 and A3-03 are CLOSED — per-finding
+> close texts below — and the cut totals twelve stems / 36 files under the
+> amended manifest (the resolved canonical-encoding matrix decision).
 >
 > **Run from:** `gortyn/1.1-grant-plane` at `14f79d2` (2026-08-12).
 > **Instructions:**
@@ -446,6 +448,29 @@ on the enlistment convention documented beside `ALL_DOMAIN_LABELS`.
   explicit gate on the separate A3 cut; this review-only change claims no
   independent derivation.
 - **Confidence:** 10/10.
+- **CLOSED (2026-08-13, the A3 cut):**
+  `crates/proxenos-mesh-cert/tests/grant_vector_reference.rs` — a separate
+  test binary (structural isolation) deriving every committed payload,
+  signature, and wrapper from the manifest's tables with handwritten varint
+  writing AND reading, no prost, no project types, `p256` only to
+  sign/verify; it also implements the full eight-rule scan with per-rule
+  attribution and the drop-vs-refuse granularity, and re-derives all six
+  frozen stems from committed acceptance bytes. The derivation↔encoder
+  reconciliation ran out-of-repo (`PROXENOS_GRANT_VECTOR_DIR` staging) before
+  any byte was committed: zero disagreements. Deviation from the finding's
+  sketch: none material — the "small spec-derived encoder/verifier" landed as
+  specified, plus the scan half the amended manifest added. Pinned by
+  `the_derivation_matches_every_committed_stem_byte_for_byte` +
+  `every_signature_is_carried_verbatim_and_verifies_independently`
+  (reference side) and `grant_golden_vectors_pin_the_a3_encoding` (production
+  side). Discrimination proved: (S1) one flipped committed vector byte fails
+  the reference byte-compare naming the stem; (S3a) splicing the ordering
+  arm out of `walk_grant_wire` fails
+  `grant_canonical_encoding_stems_are_executable` on the committed
+  reordered-fields stem; (S3b) splicing the value-minimality arm out fails
+  the same test on the committed nonminimal-varint stem — each beside a
+  prost-decode-accepts hazard pin proving a bare prost reader accepts what
+  the committed artifact refuses. All splices restored; tree clean.
 
 ### A3-03 — The unknown-version fail-closed rule has no committed artifact
 
@@ -478,6 +503,24 @@ on the enlistment convention documented beside `ALL_DOMAIN_LABELS`.
   claiming v2 golden bytes; no grant record/set artifact exists yet, as expected
   before the cut.
 - **Confidence:** 10/10.
+- **CLOSED (2026-08-13, the A3 cut):** the three max-version artifacts are
+  committed exactly as the manifest specifies —
+  `grant-ssh-admission-version-max-refused` and
+  `grant-set-version-max-refused` (both with the literal `08 FF FF FF FF 0F`
+  field 1 and the 64-zero-byte signature), plus the validly-signed
+  `grant-set-v1-with-version-max-record` mixed set. Deviation: none. Pinned
+  by `grant_version_max_stems_are_executable_refusal_fixtures` (decode +
+  production verify only; the mint seams' `ProfileNotMintCurrent` guard
+  untouched — the frozen payloads came from the reference encoder's one-shot
+  writer) and, reference-side, by the scan-ACCEPT arm proving both
+  max-version payloads are canonically encoded, so their refusal is purely
+  the version gate's. Discrimination proved from the committed artifacts:
+  splicing a signature-parse ahead of the version gate in both verify paths
+  (the signature-first second implementation this finding names) made the
+  freeze row fail with `BadSignatureEncoding` where the committed artifact
+  requires `UnsupportedVersion`; restored, green. The mixed set's required
+  result (accepted, v1 retained, `dropped_unverifiable = 1`) executes the
+  drop-not-refuse compatibility contract from files.
 
 ## Evidence and operational closure
 
@@ -515,4 +558,6 @@ change; disclosure is this review and the Gortyn index.
 
 No vector should be cut until the manifest's independent derivation, committed
 acceptance files, and committed max-version refusal/mixed files exist and pass
-the default gate.
+the default gate. *(Satisfied at the 2026-08-13 cut, in that order —
+derivation first, reconciliation out-of-repo, operator greenlight, then the
+files; see the A3-02/A3-03 close texts.)*
