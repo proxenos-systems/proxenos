@@ -16,11 +16,11 @@ delete `tools/fleet/` and nothing else breaks.
    cp tools/fleet/fleet.env.example tools/fleet/fleet.env
    ```
    Set `FLEET_LINUX_HOST` to the devbox's SSH alias / DNS name. Defaults cover the
-   rest. When the devbox role moves (Aurora → Bazzite), flip that one line.
+   rest. When the devbox role moves to another box, flip that one line.
 
 2. **SSH.** Add the host to `~/.ssh/config` (auth via your existing agent; keep
    `ForwardAgent no`). Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
-   DNS make `bazzite.idealsolenoid.com` resolve and route unchanged.
+   DNS make `odin.idealsolenoid.com` resolve and route unchanged.
 
 3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
    on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;
