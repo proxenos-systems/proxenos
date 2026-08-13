@@ -66,25 +66,32 @@ const VERSION_MAX_FIELD1: [u8; 6] = [0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
 /// parsers disagree).
 const DUPLICATED_TAG_SUFFIX: [u8; 4] = [0x50, 0x00, 0x50, 0x01];
 
+/// The undecodable-record stem's wrapper body: well-framed at set tag 4, but
+/// inside it wrapper tag 1's length prefix claims five bytes with one present
+/// — the exact truncation an eager recursive container decode fails on.
+const UNDECODABLE_WRAPPER_BODY: [u8; 3] = [0x0A, 0x05, 0x78];
+
 // ---------------------------------------------------------------------------
 // File locations.
 // ---------------------------------------------------------------------------
 
-/// Where the GRANT stems live. `PROXENOS_GRANT_VECTOR_DIR` overrides the
-/// committed default so the pre-cut reconciliation can validate staged
-/// candidates outside the repo; a leaked override fails loudly on the first
-/// missing file, never silently.
-fn grant_stem_dir() -> PathBuf {
-    match std::env::var_os("PROXENOS_GRANT_VECTOR_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => committed_vectors_dir(),
-    }
-}
-
-/// The committed mesh-cert vector directory — `root-pub.sec1` always comes
-/// from here (it predates the grant stems and is never staged).
+/// The committed mesh-cert vector directory. The DEFAULT tests read from
+/// here unconditionally — no environment variable can redirect the default
+/// gate away from the committed contract (the Sol review's hardening).
+/// `PROXENOS_GRANT_VECTOR_DIR` is honoured only by the two `#[ignore]`d
+/// arms: the one-shot frozen writer's target, and
+/// `reconcile_staged_candidates`, the staging validation entry point.
 fn committed_vectors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
+}
+
+/// The staged-candidate directory — `PROXENOS_GRANT_VECTOR_DIR`, REQUIRED
+/// (staging against the committed directory would be a tautology).
+fn staged_dir() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("PROXENOS_GRANT_VECTOR_DIR")
+            .expect("PROXENOS_GRANT_VECTOR_DIR must point at the staged candidates"),
+    )
 }
 
 /// A committed `proxenos-grants` binding vector, read as opaque bytes.
@@ -96,7 +103,11 @@ fn binding_bytes(file: &str) -> Vec<u8> {
 }
 
 fn stem_file(name: &str) -> Vec<u8> {
-    let path = grant_stem_dir().join(name);
+    stem_file_in(&committed_vectors_dir(), name)
+}
+
+fn stem_file_in(dir: &std::path::Path, name: &str) -> Vec<u8> {
+    let path = dir.join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -162,7 +173,9 @@ enum Violation {
     RepeatedKnownTag,
     /// Rule 6: a known tag carrying the wrong wire type.
     WrongWireType,
-    /// Rule 8: truncated/overrun frame, or a varint longer than ten bytes.
+    /// Rule 8: truncated/overrun frame, a varint longer than ten bytes, or a
+    /// field key above the wire grammar's ceiling (a key varint above
+    /// `u32::MAX` — a tag above 2^29 − 1, protobuf's own field-number bound).
     Frame,
 }
 
@@ -691,6 +704,27 @@ fn derive_all() -> Derivation {
         sign(SET_LABEL, &duplicated_tag_set),
     );
 
+    // The decode-granularity stem (the Sol post-cut review's finding 1): a
+    // valid v1 set whose MIDDLE record wrapper is well-framed at tag 4 but
+    // truncated INSIDE (inner tag 1 claims five bytes, one present) — between
+    // two valid records, so index bookkeeping is proven to resume across the
+    // drop. An eager recursive container decode fails outright on these
+    // bytes; a conforming verifier judges record bytes per-record and
+    // installs the set with exactly that record dropped.
+    let undecodable_set = set_payload(
+        &CANONICAL_V1_FIELD1,
+        &[
+            &admission_stem.full,
+            &UNDECODABLE_WRAPPER_BODY[..],
+            &signing_stem.full,
+        ],
+    );
+    let undecodable_stem = stem(
+        "grant-set-v1-with-undecodable-record",
+        undecodable_set.clone(),
+        sign(SET_LABEL, &undecodable_set),
+    );
+
     Derivation {
         live: vec![
             admission_stem,
@@ -707,6 +741,7 @@ fn derive_all() -> Derivation {
             nonminimal_stem,
             reordered_stem,
             duplicated_tag_stem,
+            undecodable_stem,
         ],
     }
 }
@@ -726,23 +761,27 @@ fn all_stems(derived: &Derivation) -> Vec<&DerivedStem> {
 /// stems).
 #[test]
 fn the_derivation_matches_every_committed_stem_byte_for_byte() {
+    derivation_matches_every_stem_in(&committed_vectors_dir());
+}
+
+fn derivation_matches_every_stem_in(dir: &std::path::Path) {
     let derived = derive_all();
     for stem in all_stems(&derived) {
         assert_eq!(
             stem.payload,
-            stem_file(&format!("{}-payload.bin", stem.name)),
+            stem_file_in(dir, &format!("{}-payload.bin", stem.name)),
             "{}-payload.bin differs from the manifest derivation",
             stem.name
         );
         assert_eq!(
             stem.sig,
-            stem_file(&format!("{}-sig.bin", stem.name)),
+            stem_file_in(dir, &format!("{}-sig.bin", stem.name)),
             "{}-sig.bin differs from the reconstructed signature",
             stem.name
         );
         assert_eq!(
             stem.full,
-            stem_file(&format!("{}.bin", stem.name)),
+            stem_file_in(dir, &format!("{}.bin", stem.name)),
             "{}.bin differs from the derived wrapper",
             stem.name
         );
@@ -755,6 +794,10 @@ fn the_derivation_matches_every_committed_stem_byte_for_byte() {
 /// preimage against the committed `root-pub.sec1`.
 #[test]
 fn every_signature_is_carried_verbatim_and_verifies_independently() {
+    signatures_carried_and_verify_in(&committed_vectors_dir());
+}
+
+fn signatures_carried_and_verify_in(dir: &std::path::Path) {
     let root_pub = committed_root_pub();
     assert_eq!(
         root_pub,
@@ -783,12 +826,13 @@ fn every_signature_is_carried_verbatim_and_verifies_independently() {
         ),
         ("grant-set-v1-reordered-fields-refused", Some(SET_LABEL)),
         ("grant-set-v1-with-duplicated-tag-record", Some(SET_LABEL)),
+        ("grant-set-v1-with-undecodable-record", Some(SET_LABEL)),
     ];
     assert_eq!(labels.len(), all_stems(&derived).len());
     for (name, label) in labels {
-        let full = stem_file(&format!("{name}.bin"));
-        let payload = stem_file(&format!("{name}-payload.bin"));
-        let sig = stem_file(&format!("{name}-sig.bin"));
+        let full = stem_file_in(dir, &format!("{name}.bin"));
+        let payload = stem_file_in(dir, &format!("{name}-payload.bin"));
+        let sig = stem_file_in(dir, &format!("{name}-sig.bin"));
         let (wrapped_payload, wrapped_sig) = parse_wrapper(&full);
         assert_eq!(
             wrapped_payload, payload,
@@ -884,6 +928,47 @@ fn the_scan_refuses_each_canonical_stem_at_its_exact_rule() {
         scan_flat(&nested[1], RECORD_FIELDS),
         Err(Violation::RepeatedKnownTag),
         "rule 5 — the mutant drops"
+    );
+    // The decode-granularity stem: the outer container is clean, and the
+    // one-level wrapper walk names exactly the MIDDLE record (index 1, the
+    // truncated body) for dropping — indices resume correctly across it.
+    let undecodable = stem_file("grant-set-v1-with-undecodable-record-payload.bin");
+    assert_eq!(
+        scan_set(&undecodable),
+        Ok(vec![1]),
+        "the truncated wrapper body names record 1 to drop; the set installs"
+    );
+}
+
+/// The committed corpus is EXACTLY the manifest's stems — every expected file
+/// present, no stragglers. Without this, an obsolete corpus (say, a
+/// twelve-stem one after a thirteen-stem manifest) keeps passing by only
+/// checking the files it knows about.
+#[test]
+fn the_committed_grant_corpus_is_exactly_the_manifest_stems() {
+    let derived = derive_all();
+    let mut expected: Vec<String> = all_stems(&derived)
+        .iter()
+        .flat_map(|stem| {
+            [
+                format!("{}-payload.bin", stem.name),
+                format!("{}-sig.bin", stem.name),
+                format!("{}.bin", stem.name),
+            ]
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(expected.len(), 39, "thirteen stems, three files each");
+    let mut actual: Vec<String> = std::fs::read_dir(committed_vectors_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("grant-") && name.ends_with(".bin"))
+        .collect();
+    actual.sort();
+    assert_eq!(
+        actual, expected,
+        "the committed grant-*.bin corpus and the manifest stems must be \
+         exactly the same set"
     );
 }
 
@@ -1054,15 +1139,21 @@ fn the_reference_imports_neither_prost_nor_project_code() {
 // The one-shot frozen-stem writer.
 // ---------------------------------------------------------------------------
 
-/// Writes the six frozen stems (three max-version + three canonical-encoding)
-/// ONCE, at the cut. All target paths are checked first and the writer
+/// Writes the seven frozen stems (three max-version + three
+/// canonical-encoding + the decode-granularity stem) ONCE, at their cuts. All target paths are checked first and the writer
 /// refuses if ANY exists — frozen history is re-cut by deliberate deletion,
 /// never overwritten; the ordinary regeneration path has no code for these
 /// files at all.
 #[test]
-#[ignore = "writes the six FROZEN grant stems — run once at the A3 cut; refuses if any target exists"]
+#[ignore = "writes the seven FROZEN grant stems — run once per cut; refuses if any target exists"]
 fn write_frozen_grant_stems_once() {
-    let dir = grant_stem_dir();
+    // The one place besides `reconcile_staged_candidates` that honours the
+    // staging override; unset, it targets the committed directory (the real
+    // cut), where refuse-if-exists makes it inert.
+    let dir = match std::env::var_os("PROXENOS_GRANT_VECTOR_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => committed_vectors_dir(),
+    };
     std::fs::create_dir_all(&dir).unwrap();
     let derived = derive_all();
     let existing: Vec<String> = derived
@@ -1091,4 +1182,19 @@ fn write_frozen_grant_stems_once() {
         std::fs::write(dir.join(format!("{}-sig.bin", stem.name)), &stem.sig).unwrap();
         std::fs::write(dir.join(format!("{}.bin", stem.name)), &stem.full).unwrap();
     }
+}
+
+/// The staging-reconciliation entry point (the pre-cut/re-cut gate): validate
+/// candidates in `$PROXENOS_GRANT_VECTOR_DIR` — production-written live stems
+/// plus reference-written frozen stems — against the handwritten derivation,
+/// byte-for-byte with independent signature reconstruction. `#[ignore]`d and
+/// env-REQUIRED, deliberately: the default tests above always judge the
+/// committed contract and cannot be redirected, so a leaked environment
+/// variable can never make the default gate green against non-repo bytes.
+#[test]
+#[ignore = "staging reconciliation — validates $PROXENOS_GRANT_VECTOR_DIR candidates; the default tests always judge the committed contract"]
+fn reconcile_staged_candidates() {
+    let dir = staged_dir();
+    derivation_matches_every_stem_in(&dir);
+    signatures_carried_and_verify_in(&dir);
 }

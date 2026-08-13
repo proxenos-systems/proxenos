@@ -57,12 +57,14 @@ record signature covers its class-specific domain label followed by the
 received payload bytes; a set signature covers
 `proxenos-grant-set-v1\0 || payload`. The label is never stored in a
 `*-payload.bin` file. Both full wrappers encode their payload at tag 1 and
-their signature at tag 2, in that order. The cut contains exactly twelve stems
-and 36 files: six live/unknown-field stems, three frozen max-version stems,
-and three frozen canonical-encoding stems (the 2026-08-13 matrix resolution —
-the phase-1 PRD's first open decision). The already-committed `root-pub.sec1`
-is reused and is not one of those 36. Every stem has exactly this three-file
-shape:
+their signature at tag 2, in that order. The cut contains exactly thirteen
+stems and 39 files: six live/unknown-field stems, three frozen max-version
+stems, three frozen canonical-encoding stems (the 2026-08-13 matrix
+resolution — the phase-1 PRD's first open decision), and one frozen
+decode-granularity stem (the same-day additive completion, closing the Sol
+post-cut review's finding 1 — an addition, never a recut: the other 36 files
+are byte-unchanged). The already-committed `root-pub.sec1` is reused and is
+not one of those 39. Every stem has exactly this three-file shape:
 
 | Suffix | Contents |
 |---|---|
@@ -196,7 +198,15 @@ set that cannot install cannot deliver revocations, and refusing outright would
 strand a seat on its previous set with the grant an operator was revoking still
 live. Dropping is fail-closed — a dropped record is more revoked, never less.
 Neither reading of an ambiguous wrapper is honoured, including the one a
-last-wins parser produces.
+last-wins parser produces. The drop granularity covers the DECODE layer too
+(clarified 2026-08-13, the Sol post-cut review's finding 1): a wrapper body
+the record decoder cannot decode drops exactly the same way, so a conforming
+verifier reads the container with tag-4 bodies OPAQUE and decodes each
+record individually — never with an eager recursive container decode, which
+converts a wrapper-body fault into a whole-set refusal (prost's
+nested-message decoding is exactly such an eager decode; the
+`grant-set-v1-with-undecodable-record` artifact below pins this from
+committed bytes).
 
 Every acceptance vector is produced by an already-canonical encoder, so **the
 acceptance vectors alone cannot prove conformance to this section** — an
@@ -248,6 +258,25 @@ construction); the mixed set's outer wrapper is deliberately the one hostile
 artifact the production set seams CAN produce end-to-end — the mutant's
 payload-level fault is invisible to wrapper-level mint checks, which is
 itself part of the hazard being pinned.
+
+### The frozen decode-granularity artifact
+
+One stem (added 2026-08-13, closing the Sol post-cut review's finding 1),
+same three-file shape, cut once, frozen, excluded from every regeneration
+path — under the canonical-encoding stems' re-derivation regime, with a
+**valid** signature (the drop must come from the decode layer, never a
+signature error):
+
+| Stem | Exact construction | Required result |
+|---|---|---|
+| `grant-set-v1-with-undecodable-record` | A validly signed v1 outer set with the same non-record fields as `grant-set-v1`; its records are exactly `grant-ssh-admission-v1.bin`, then the three-byte wrapper body `0A 05 78` (well-framed at set tag 4; inside it, wrapper tag 1's length prefix claims five bytes with one present — an exact inner truncation), then `grant-ssh-signing-v1.bin` | The set is accepted with BOTH valid records retained in order and `dropped_unverifiable = 1`. An eager recursive container decode fails outright on these bytes — the hazard pin — proving a conforming verifier judges record bytes per-record |
+
+The malformed wrapper sits BETWEEN the two valid records deliberately:
+accepting the set is not enough — parsing must resume after the fault with
+index bookkeeping intact, or the second valid record silently vanishes. The
+truncated body also cannot carry a `grant_id`, so the artifact
+simultaneously pins that a malformed wrapper never participates in
+duplicate-id handling ("drops exactly that record" means exactly that).
 
 ### Frozen evergreen version-refusal artifacts
 
@@ -368,8 +397,9 @@ stems. No regeneration path may mint an accepted historical profile. It MUST
 NOT write `grant-ssh-admission-version-max-refused`,
 `grant-set-version-max-refused`, `grant-set-v1-with-version-max-record`,
 `grant-ssh-admission-v1-nonminimal-varint-refused`,
-`grant-set-v1-reordered-fields-refused`, or
-`grant-set-v1-with-duplicated-tag-record`; those six are executable frozen
+`grant-set-v1-reordered-fields-refused`,
+`grant-set-v1-with-duplicated-tag-record`, or
+`grant-set-v1-with-undecodable-record`; those seven are executable frozen
 history, like the retained cert refusal families.
 
 ## The confirmation-words fixture (gortyn/1.1, ADR 0030 decision 4 as amended)
@@ -507,9 +537,10 @@ via CryptoKit against `root-pub.sec1`.
 vector change. This writes only the v3 + envelope + voucher + subscribe-bind
 families; the grant family has its own **separate** `regenerate_grant_vectors`
 runner in the same test binary, writing only the six launch-v1 grant stems
-permitted by the manifest above — never any of the six frozen stems (three
-max-version + three canonical-encoding; those are written once by the
-reference binary's refuse-if-exists `write_frozen_grant_stems_once`). The
+permitted by the manifest above — never any of the seven frozen stems
+(three max-version + three canonical-encoding + the decode-granularity stem;
+those are written once by the reference binary's refuse-if-exists
+`write_frozen_grant_stems_once`). The
 split is deliberate: a grant re-cut must not silently rewrite the other four
 families, and vice versa:
 

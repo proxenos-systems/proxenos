@@ -576,6 +576,42 @@ pub struct GrantSet {
     pub root_sig: Vec<u8>,
 }
 
+/// The v1 set profile's VERIFY-side wire view of [`GrantSetPayload`]:
+/// tag-for-tag identical, except `records` (tag 4) stays **opaque bytes**, so
+/// one undecodable record wrapper cannot fail the whole container decode.
+/// prost decodes nested messages eagerly, which would turn a wrapper-body
+/// fault into a whole-set `Malformed` — the opposite of the drop granularity
+/// the vectors manifest freezes ("a fault INSIDE a wrapper body drops exactly
+/// that record"; the Sol post-cut review's finding 1). Verification decodes
+/// through this view and decodes each record individually; mint and encoding
+/// keep using [`GrantSetPayload`] unchanged.
+///
+/// **Profile-specific by design** — this is the `GRANT_SET_PROFILE_V1` wire
+/// view, not an unversioned parallel schema: a future set profile defines its
+/// own view in its own cut, and
+/// `the_wire_view_stays_in_lockstep_with_the_set_payload` pins tag/type
+/// agreement with the canonical struct. Until per-profile dispatch exists,
+/// `a_second_set_profile_requires_wire_view_dispatch` pins the accepted set
+/// registry to exactly v1, so this view cannot silently mis-decode a future
+/// layout.
+#[derive(Clone, PartialEq, Message)]
+struct GrantSetPayloadWireV1 {
+    #[prost(uint32, tag = "1")]
+    format_version: u32,
+    #[prost(uint64, tag = "2")]
+    seq: u64,
+    #[prost(bytes = "vec", tag = "3")]
+    authority_key_sec1: Vec<u8>,
+    #[prost(bytes = "vec", repeated, tag = "4")]
+    records: Vec<Vec<u8>>,
+    #[prost(string, optional, tag = "5")]
+    scope_device_uuid: Option<String>,
+    #[prost(uint64, tag = "6")]
+    issued_at_unix: u64,
+    #[prost(uint64, optional, tag = "7")]
+    refresh_interval_secs: Option<u64>,
+}
+
 /// Why a grant record or set failed mint-time validation or verification.
 /// Variants map **1:1 onto the append-only reason strings**
 /// ([`GrantError::reason`]) that `proxenos-grants` folds into its deny
@@ -813,7 +849,7 @@ pub const fn mint_current_grant_set_profile() -> GrantSetProfile {
 /// duplicated id is dropped at verify: the id is the ledger key, so honouring
 /// either copy would make a budget mean whichever record the decoder happened to
 /// see first.
-fn duplicated_ids(records: &[GrantRecord]) -> BTreeSet<String> {
+fn duplicated_ids<'a>(records: impl IntoIterator<Item = &'a GrantRecord>) -> BTreeSet<String> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut duplicated: BTreeSet<String> = BTreeSet::new();
     for record in records {
@@ -1049,7 +1085,12 @@ const GRANT_SET_WIRE_FIELDS: &[GrantWireField] = &[
 /// 7. unknown tags are accepted, may repeat, and may carry any of the four
 ///    legal wire types — rules 1, 3, 4 and 8 still apply to them;
 /// 8. the walk ends exactly at the buffer end — no partial key, partial varint,
-///    length running past the end, or trailing bytes.
+///    length running past the end, or trailing bytes — and no field key above
+///    the wire grammar's ceiling: a key varint above `u32::MAX` (equivalently
+///    a tag above 2^29 − 1, protobuf's own field-number bound) refuses.
+///    `prost::encoding::decode_key` enforces the ceiling structurally; it is
+///    stated here so a second implementation cannot miss it (the post-cut
+///    review's F1).
 ///
 /// Rules 4 and 5 together give repeated-run contiguity for free: a split run
 /// puts a different tag between two occurrences, which violates rule 4 in one
@@ -1088,8 +1129,9 @@ fn scan_canonical_grant_wire(bytes: &[u8], known: &[GrantWireField]) -> Result<(
 ///
 /// The set's OWN framing still hard-errors: a fault in the set payload's tags,
 /// or in a tag-4 field's length prefix, is a property of the bytes the root
-/// signed as a container, the [`GrantError::SeqExceedsMax`] category. Only
-/// faults INSIDE a wrapper body are per-record.
+/// signed as a container — a [`GrantError::NonCanonicalWire`] hard error,
+/// beside the container's other shape refusals. Only faults INSIDE a wrapper
+/// body are per-record.
 ///
 /// Index N is `payload.records[N]`: prost appends repeated fields in encounter
 /// order, so the Nth tag-4 occurrence is the Nth decoded record.
@@ -1992,14 +2034,16 @@ fn verify_grant_record_with_profiles(
 ///
 /// Hard `Err` — the consumer MUST keep its currently-installed set, since
 /// installing empty on tamper would hand a tamperer a fleet-wide
-/// authorization-DoS lever — on: an undecodable payload, a non-canonical
-/// encoding of the SET's own bytes, an unknown
-/// `format_version`, an authority claim that does not match the pinned key
-/// byte-equal, a scope naming another seat, a bad outer signature, a `seq`
-/// outside `1..=`[`GRANT_SET_MAX_SEQ`], a record count over the ceiling, or a
+/// authorization-DoS lever — on: an undecodable CONTAINER (the set's own
+/// fields; decoded through the wire view, so a nested record's bytes are
+/// never what fails this), a non-canonical encoding of the SET's own bytes,
+/// an unknown `format_version`, an authority claim that does not match the
+/// pinned key byte-equal, a scope naming another seat, a bad outer signature,
+/// a `seq` outside `1..=`[`GRANT_SET_MAX_SEQ`], a record count over the
+/// ceiling (counted from the raw tag-4 occurrences, BEFORE any drop), or a
 /// present-and-zero [`GrantSetPayload::refresh_interval_secs`].
 ///
-/// **Records drop rather than failing the set**, in three cases, because a set
+/// **Records drop rather than failing the set**, in four cases, because a set
 /// that cannot install is a set that cannot deliver revocations:
 /// - individually-invalid records drop (the
 ///   [`crate::AuthorizedSet::from_snapshot`] cert discipline) — one
@@ -2009,10 +2053,18 @@ fn verify_grant_record_with_profiles(
 ///   seat on its previous set with the very grant the operator was revoking
 ///   still live — fail-open in the one direction that matters, since revocation
 ///   is by omission;
+/// - a record whose wrapper body does not DECODE drops — same rationale, at
+///   the decode layer. This is why verification reads the container through
+///   `GrantSetPayloadWireV1` (private, this module) instead of prost's eager
+///   recursive decode (the Sol post-cut review's finding 1; pinned by the
+///   committed `grant-set-v1-with-undecodable-record` stem);
 /// - **every copy** of a duplicated `grant_id` drops, since the id is the
 ///   ledger key and honouring either copy would make a budget ambiguous. Mint
 ///   refuses duplicates outright, so reaching this state means a signer bug;
 ///   the counts are reported for the installer to audit rather than swallowed.
+///   Duplicate detection runs over the DECODED records only — a malformed
+///   wrapper carries no id, so it can never drag a clean sibling down with it
+///   ("drops exactly that record" means exactly that).
 ///
 /// Rollback resistance is the **caller's** cross-set check on
 /// [`VerifiedGrantSet::seq`]: install iff
@@ -2046,8 +2098,11 @@ fn verify_grant_set_with_profiles(
         .filter(|_| valid_pub_sec1(root_pub_sec1))
         .ok_or(GrantError::BadAuthorityKey)?;
 
+    // The v1 wire view: tag 4 stays opaque here, so only the CONTAINER's own
+    // fields can fail this decode — a nested record's bytes are judged
+    // per-record below, at drop granularity.
     let payload =
-        GrantSetPayload::decode(set.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+        GrantSetPayloadWireV1::decode(set.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
     let profile = resolve_grant_set_profile_in(set_profiles, payload.format_version)?;
     if payload.authority_key_sec1.as_slice() != root_pub_sec1 {
         return Err(GrantError::AuthorityMismatch);
@@ -2098,17 +2153,33 @@ fn verify_grant_set_with_profiles(
         return Err(GrantError::ZeroRefreshInterval);
     }
 
-    let duplicated = duplicated_ids(&payload.records);
+    // Per-record decode, AFTER every container gate (the ceiling above judged
+    // the raw tag-4 count, before any drop). An ambiguous wrapper joins the
+    // individually-unverifiable records — the bytes do not name one record,
+    // so no reading of them is trustworthy, including the one prost happened
+    // to produce — and an UNDECODABLE wrapper body drops the same way, which
+    // is the reason for the wire-view decode above.
+    let decoded: Vec<Option<GrantRecord>> = payload
+        .records
+        .iter()
+        .enumerate()
+        .map(|(index, bytes)| {
+            if malformed_wrappers.contains(&index) {
+                return None;
+            }
+            GrantRecord::decode(bytes.as_slice()).ok()
+        })
+        .collect();
+    // Duplicate ids are judged over the DECODED records only: a malformed
+    // wrapper carries no id, so it cannot drag a clean sibling down with it.
+    let duplicated = duplicated_ids(decoded.iter().flatten());
     let mut dropped_unverifiable = 0usize;
-    let mut records = Vec::with_capacity(payload.records.len());
-    for (index, record) in payload.records.iter().enumerate() {
-        // An ambiguous wrapper joins the individually-unverifiable records: the
-        // bytes do not name one record, so no reading of them is trustworthy —
-        // including the one prost happened to produce.
-        if malformed_wrappers.contains(&index) {
+    let mut records = Vec::with_capacity(decoded.len());
+    for record in &decoded {
+        let Some(record) = record else {
             dropped_unverifiable += 1;
             continue;
-        }
+        };
         match verify_grant_record_with_profiles(record, root_pub_sec1, record_profiles) {
             Ok(verified) if duplicated.contains(verified.grant_id()) => {}
             Ok(verified) => records.push(verified),
@@ -3304,6 +3375,160 @@ mod tests {
         assert_eq!(
             GrantSetPayload::decode(resigned.payload.as_slice()).expect("decode"),
             GrantSetPayload::decode(set.payload.as_slice()).expect("decode"),
+        );
+    }
+
+    #[test]
+    fn the_wire_view_stays_in_lockstep_with_the_set_payload() {
+        // GrantSetPayloadWireV1 is the v1 profile's verify-side wire view of
+        // GrantSetPayload — tag-for-tag identical, records opaque. If the two
+        // ever disagree on a tag, type, or optionality, this round trip
+        // breaks: the canonical encode must decode through the view and
+        // re-encode byte-identically, field for field.
+        let root = MeshRoot::generate();
+        let record = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        let canonical = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
+            seq: 7,
+            authority_key_sec1: root.root_public_sec1(),
+            records: vec![record.clone()],
+            scope_device_uuid: Some(SEAT_A.to_string()),
+            issued_at_unix: NOW,
+            refresh_interval_secs: Some(300),
+        };
+        let bytes = encoded_grant_set_payload(&canonical);
+        let view = GrantSetPayloadWireV1::decode(bytes.as_slice()).expect("view decode");
+        assert_eq!(
+            view.encode_to_vec(),
+            bytes,
+            "the view re-encodes byte-identically"
+        );
+        assert_eq!(view.format_version, canonical.format_version);
+        assert_eq!(view.seq, canonical.seq);
+        assert_eq!(view.authority_key_sec1, canonical.authority_key_sec1);
+        assert_eq!(view.records, vec![record.encode_to_vec()]);
+        assert_eq!(view.scope_device_uuid, canonical.scope_device_uuid);
+        assert_eq!(view.issued_at_unix, canonical.issued_at_unix);
+        assert_eq!(view.refresh_interval_secs, canonical.refresh_interval_secs);
+    }
+
+    #[test]
+    fn an_undecodable_record_wrapper_drops_without_failing_the_set() {
+        // The Sol post-cut review's finding 1, in-code: prost decodes nested
+        // messages eagerly, so a verifier decoding the container through
+        // GrantSetPayload fails a WHOLE validly-signed set as Malformed when
+        // one well-framed tag-4 field carries a truncated record body — the
+        // opposite of the manifest's drop granularity, and a revocation-
+        // delivery failure (the set that cannot install cannot revoke). The
+        // wire-view decode makes that record drop instead. The committed
+        // grant-set-v1-with-undecodable-record stem executes the same
+        // contract from frozen artifacts, malformed wrapper BETWEEN two
+        // valid records so index bookkeeping is proven to resume.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let a = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        let mut second = payload(GRANT_CLASS_SSH_SIGNING);
+        second.grant_id = "grant-0002".into();
+        let b = mint(&root, second).expect("mint");
+
+        // A well-framed wrapper whose BODY is truncated: inner tag 1 claims
+        // five bytes, one present.
+        let bad_wrapper = vec![0x0A, 0x05, 0x78];
+        let wire = GrantSetPayloadWireV1 {
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: vec![a.encode_to_vec(), bad_wrapper, b.encode_to_vec()],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let bytes = wire.encode_to_vec();
+
+        // The hazard the wire view escapes: the eager recursive decode fails
+        // the whole payload.
+        assert!(
+            GrantSetPayload::decode(bytes.as_slice()).is_err(),
+            "prost's recursive decode fails the whole container"
+        );
+
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
+            payload: bytes,
+        };
+        let verified = verify_grant_set(&set, &pk, SEAT_A).expect("the set installs");
+        assert_eq!(
+            verified
+                .records()
+                .iter()
+                .map(|r| r.grant_id())
+                .collect::<Vec<_>>(),
+            ["grant-0001", "grant-0002"],
+            "both valid siblings retained, order preserved across the drop"
+        );
+        assert_eq!(
+            verified.dropped_unverifiable(),
+            1,
+            "the undecodable wrapper drops"
+        );
+        assert!(
+            verified.dropped_duplicate_ids().is_empty(),
+            "a malformed wrapper carries no id and poisons nothing"
+        );
+    }
+
+    #[test]
+    fn a_second_set_profile_requires_wire_view_dispatch() {
+        // THE TRIPWIRE (the Sol post-cut review, round 2): verification
+        // decodes EVERY accepted set profile through GrantSetPayloadWireV1 —
+        // the v1 wire view — before profile resolution, and the set scan
+        // always walks the v1 field table. That is sound while v1 is the
+        // only accepted set profile (an unknown version still refuses at
+        // resolution before any mis-mapped field is used), and WRONG the day
+        // a second profile with a different layout registers. Registering
+        // one therefore requires wire-view/scan-table dispatch by profile
+        // first; this test is what makes that duty structural instead of
+        // remembered. Synthetic v2 profiles in sibling tests deliberately
+        // retain the v1 layout and rehearse registry/signature evolution
+        // only.
+        assert_eq!(
+            SUPPORTED_GRANT_SET_PROFILES,
+            &[GRANT_SET_PROFILE_V1],
+            "a second accepted set profile needs per-profile wire-view and \
+             scan-table dispatch in verify_grant_set_with_profiles before it \
+             may register — see GrantSetPayloadWireV1's docs"
+        );
+        assert_eq!(MINT_CURRENT_GRANT_SET_PROFILE, GRANT_SET_PROFILE_V1);
+    }
+
+    #[test]
+    fn the_record_ceiling_judges_the_raw_count_before_any_drop() {
+        // The newly load-bearing ordering (the Sol post-cut review, round
+        // 2): the record-count ceiling fires on the RAW tag-4 count, before
+        // malformed wrappers are dropped — a set over the ceiling refuses
+        // TooManyRecords even when dropping its malformed wrappers would
+        // bring it back under. The reverse order would let an oversized,
+        // mostly-garbage set install.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let wire = GrantSetPayloadWireV1 {
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
+            seq: 1,
+            authority_key_sec1: pk.clone(),
+            records: vec![vec![0x0A, 0x05, 0x78]; GRANT_SET_MAX_RECORDS + 1],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let bytes = wire.encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A).unwrap_err(),
+            GrantError::TooManyRecords,
+            "the raw count refuses before any malformed wrapper is dropped"
         );
     }
 
@@ -4896,6 +5121,11 @@ mod tests {
 
     #[test]
     fn set_profiles_evolve_independently_of_record_profiles() {
+        // This synthetic v2 rehearses REGISTRY and SIGNATURE-LABEL evolution
+        // only: its payload deliberately retains the v1 wire layout, so
+        // decoding it through the v1 wire view is sound here. A REAL second
+        // set profile must bring wire-view dispatch first —
+        // `a_second_set_profile_requires_wire_view_dispatch` is the tripwire.
         const SET_V2_LABEL: &[u8] = b"proxenos-grant-set-v2\0";
         const SET_V2: GrantSetProfile = GrantSetProfile {
             format_version: 2,

@@ -1,0 +1,6 @@
+# Golden vectors and key material are raw bytes: never EOL-converted (a
+# core.autocrlf checkout must not rewrite committed contract bytes — several
+# protobuf payloads contain no NUL and would otherwise sniff as text), never
+# whitespace-checked, always shown as binary diffs.
+*.bin binary
+*.sec1 binary

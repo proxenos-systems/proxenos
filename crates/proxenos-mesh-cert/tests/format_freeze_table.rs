@@ -1805,10 +1805,13 @@ fn regenerate_golden_vectors() {
 // checks every required refusal/drop result, and byte-compares the contract.
 //
 // Grant-stem files are read at RUNTIME (`grant_stem_file`), not via the other
-// families' `include_bytes!` idiom, for two load-bearing reasons: the first
-// cut must compile BEFORE the files exist so `regenerate_grant_vectors` can
-// write them at all, and the `PROXENOS_GRANT_VECTOR_DIR` override lets the
-// pre-cut reconciliation validate staged candidates OUTSIDE the repo.
+// families' `include_bytes!` idiom, so the first cut compiles BEFORE the
+// files exist and `regenerate_grant_vectors` can write them at all. The
+// default tests read the COMMITTED directory unconditionally — no environment
+// variable redirects the default gate (the Sol review's hardening);
+// `PROXENOS_GRANT_VECTOR_DIR` is honoured only by the `#[ignore]`d
+// `regenerate_grant_vectors` (staging candidates out-of-repo, validated by
+// the reference binary's `reconcile_staged_candidates`).
 // =============================================================================
 
 /// The manifest's exact grant-vector identities.
@@ -1830,14 +1833,12 @@ const GRANT_DUPLICATED_TAG_SUFFIX: [u8; 4] = [0x50, 0x00, 0x50, 0x01];
 /// canonical protobuf `u32::MAX`.
 const GRANT_VERSION_MAX_FIELD1: [u8; 6] = [0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
 
-/// Where the grant stems live: `PROXENOS_GRANT_VECTOR_DIR` overrides the
-/// committed default (staged-candidate validation); a leaked override fails
-/// loudly on the first missing file, never silently.
+/// The committed grant-stem directory. Default tests read from here
+/// unconditionally — the staging override lives only in
+/// `regenerate_grant_vectors`, so a leaked environment variable can never
+/// point the default gate at non-repo bytes.
 fn grant_stem_dir() -> std::path::PathBuf {
-    match std::env::var_os("PROXENOS_GRANT_VECTOR_DIR") {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors"),
-    }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
 }
 
 fn grant_stem_file(name: &str) -> Vec<u8> {
@@ -1915,7 +1916,7 @@ struct GrantVectorArtifacts {
 }
 
 /// Deterministically rebuild the six LIVE grant stems through the production
-/// API. The six frozen stems are deliberately absent: the max-version trio
+/// API. The seven frozen stems are deliberately absent: the max-version trio
 /// cannot be minted here (the seams stamp the mint-current profile and refuse
 /// overrides at `ProfileNotMintCurrent` — a guard this table must never
 /// weaken), and the canonical trio is re-derived by byte splice in its own
@@ -2385,12 +2386,108 @@ fn grant_canonical_encoding_stems_are_executable() {
     assert!(verified.dropped_duplicate_ids().is_empty());
 }
 
+/// The frozen decode-granularity stem (the Sol post-cut review's finding 1),
+/// under the canonical stems' re-derivation regime: rebuilt from the
+/// committed acceptance artifacts — the non-record fields spliced from
+/// `grant-set-v1-payload.bin`, the two valid records embedded byte-for-byte,
+/// the truncated wrapper body a three-byte literal — byte-compared, then
+/// executed against the production verifier. The hazard pin is the eager
+/// recursive container decode itself: `GrantSetPayload::decode` fails
+/// outright on these validly-signed bytes, which is exactly why
+/// `verify_grant_set` reads the container through the wire view.
+#[test]
+fn grant_undecodable_record_stem_is_executable() {
+    let signer = vector_signer();
+    let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+
+    // Hand-rolled tag-4 framing (deliberately prost-free: this row
+    // re-derives a frozen stem from committed bytes).
+    fn tag4(body: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x22];
+        let mut len = body.len();
+        loop {
+            let byte = (len & 0x7F) as u8;
+            len >>= 7;
+            if len == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    // Non-record fields spliced from the committed acceptance set payload:
+    // fields 1–3 are the 71-byte prefix; fields 5–7 are the 48-byte suffix
+    // (scope 38, issued-at 6, refresh 4).
+    let clean_set = grant_stem_file("grant-set-v1-payload.bin");
+    assert_eq!(clean_set[2], 0x10, "tag-2 key where the splice expects it");
+    assert_eq!(clean_set[4], 0x1A, "tag-3 key where the splice expects it");
+    let suffix = &clean_set[clean_set.len() - 48..];
+    assert_eq!(suffix[0], 0x2A, "the scope field heads the suffix");
+    let admission = grant_stem_file("grant-ssh-admission-v1.bin");
+    let signing = grant_stem_file("grant-ssh-signing-v1.bin");
+    let mut rebuilt = clean_set[..71].to_vec();
+    rebuilt.extend_from_slice(&tag4(&admission));
+    rebuilt.extend_from_slice(&tag4(&[0x0A, 0x05, 0x78]));
+    rebuilt.extend_from_slice(&tag4(&signing));
+    rebuilt.extend_from_slice(suffix);
+    assert_eq!(
+        rebuilt,
+        grant_stem_file("grant-set-v1-with-undecodable-record-payload.bin"),
+        "the committed payload IS the splice of the committed acceptance artifacts"
+    );
+
+    // The hazard: prost's eager recursive decode fails the WHOLE container
+    // on a truncated wrapper body.
+    assert!(
+        GrantSetPayload::decode(rebuilt.as_slice()).is_err(),
+        "the recursive container decode fails outright"
+    );
+
+    let sig: Signature = signer.sign(&labeled(GRANT_SET_DOMAIN_LABEL_V1, &rebuilt));
+    let set = GrantSet {
+        payload: rebuilt,
+        root_sig: sig.to_bytes().to_vec(),
+    };
+    assert_eq!(
+        set.root_sig,
+        grant_stem_file("grant-set-v1-with-undecodable-record-sig.bin"),
+        "a VALID signature — the drop must come from the decode layer, not the signature"
+    );
+    assert_eq!(
+        set.encode_to_vec(),
+        grant_stem_file("grant-set-v1-with-undecodable-record.bin")
+    );
+
+    let verified = verify_grant_set(&set, &issuer, GRANT_VECTOR_SEAT).unwrap();
+    assert_eq!(
+        verified
+            .records()
+            .iter()
+            .map(|r| r.grant_id())
+            .collect::<Vec<_>>(),
+        ["vector-grant-ssh-admission", "vector-grant-ssh-signing"],
+        "BOTH valid siblings retained, in order, across the middle drop"
+    );
+    assert_eq!(
+        verified.dropped_unverifiable(),
+        1,
+        "the undecodable wrapper drops"
+    );
+    assert!(
+        verified.dropped_duplicate_ids().is_empty(),
+        "a malformed wrapper carries no id and poisons nothing"
+    );
+}
+
 /// Regenerate ONLY the six LIVE grant stems — a SEPARATE runner from
 /// `regenerate_golden_vectors`, deliberately: a grant re-cut must not
-/// silently rewrite the other four families (and vice versa), and the six
-/// frozen grant stems (three max-version + three canonical-encoding) have no
-/// writer here at all — they are executable frozen history, written once by
-/// the reference binary's one-shot writer.
+/// silently rewrite the other four families (and vice versa), and the seven
+/// frozen grant stems (three max-version + three canonical-encoding + the
+/// decode-granularity stem) have no writer here at all — they are executable
+/// frozen history, written once by the reference binary's one-shot writer.
 ///
 /// `PROXENOS_GRANT_VECTOR_DIR` overrides the target directory so the pre-cut
 /// reconciliation can stage candidates OUTSIDE the repo and validate them
@@ -2398,7 +2495,11 @@ fn grant_canonical_encoding_stems_are_executable() {
 #[test]
 #[ignore = "regenerates the six LIVE grant stems in tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_grant_vectors() {
-    let dir = grant_stem_dir();
+    // The one place in this binary that honours the staging override.
+    let dir = match std::env::var_os("PROXENOS_GRANT_VECTOR_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => grant_stem_dir(),
+    };
     std::fs::create_dir_all(&dir).unwrap();
     let artifacts = build_grant_vector_artifacts();
     let write = |stem: &str, payload: &[u8], sig: &[u8], full: Vec<u8>| {

@@ -425,7 +425,9 @@ phase of its own); any snapshot format change.
   constructions and required results: the manifest's §"Frozen
   canonical-encoding artifacts"
   (`crates/proxenos-mesh-cert/tests/vectors/README.md`); the cut totals
-  become twelve stems / 36 files.
+  became twelve stems / 36 files, then thirteen / 39 with the same-day
+  decode-granularity completion stem (`grant-set-v1-with-undecodable-record`,
+  the Sol post-cut review's finding 1 — additive, never a recut).
 - Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
   inventory) — owner: the spike/build session, with the consumer PRDs.
 - Final latency/size targets — set after first spike baselines (house rule).

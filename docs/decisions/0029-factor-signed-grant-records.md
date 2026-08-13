@@ -155,7 +155,12 @@ file-based ceremony I/O as a load-bearing isolation property.
      type; group wire types refused; non-decreasing tag order; no repeat of a
      known non-repeated tag; a known tag carries its declared wire type; unknown
      tags accepted, repeatable, and free to carry any of the four legal wire
-     types; and exact termination with no trailing or truncated bytes. Scoping
+     types; and exact termination with no trailing or truncated bytes and no
+     field key above the wire grammar's ceiling — a key varint above
+     `u32::MAX`, equivalently a tag above 2^29 − 1, protobuf's own
+     field-number bound (the ceiling clause added 2026-08-13 with the
+     post-cut review's F1 fix, so this recital and the manifest state the
+     same eight rules). Scoping
      the no-repeat rule to *known* tags is what preserves this decision's
      evolution path: a future additive field may legitimately be `repeated`, and
      a v1 verifier cannot know which unknown tags are plural.
@@ -179,7 +184,14 @@ file-based ceremony I/O as a load-bearing isolation property.
      still live — fail-open in the one direction that matters, since a set that
      cannot install cannot deliver revocations. Dropping is fail-closed, and
      neither reading of an ambiguous wrapper is honoured, including the one a
-     last-wins parser produces.
+     last-wins parser produces. The same granularity covers the DECODE layer
+     (refined 2026-08-13, the Sol post-cut review): a wrapper body the record
+     decoder cannot decode drops the same way, which obliges a conforming
+     verifier to keep tag-4 bodies OPAQUE during container decoding and decode
+     each record individually — an eager recursive container decode converts a
+     wrapper-body fault into a whole-set refusal, exactly the stranding this
+     clause forbids (the `grant-set-v1-with-undecodable-record` golden vector
+     pins it from committed bytes).
      The unsigned outer envelope is deliberately NOT scanned: a courier could
      hand over a different file regardless, so there is no "the signer approved
      exactly this" claim for its framing to violate.

@@ -5,8 +5,9 @@
 > tag-5/tag-6 and version-ordering fixes and focused tests landed with this
 > record. The separate A3 artifact cut has since been executed
 > (operator-gated, derivation-first): A3-02 and A3-03 are CLOSED — per-finding
-> close texts below — and the cut totals twelve stems / 36 files under the
-> amended manifest (the resolved canonical-encoding matrix decision).
+> close texts below — and the cut totals thirteen stems / 39 files under the
+> amended manifest (the resolved canonical-encoding matrix decision, plus the
+> decode-granularity completion stem from the second post-cut review).
 >
 > **Run from:** `gortyn/1.1-grant-plane` at `14f79d2` (2026-08-12).
 > **Instructions:**
@@ -603,3 +604,79 @@ as unknown, one past refused). Text + reference-test only — no committed
 byte moved. Discrimination: the new boundary arms fail on the pre-fix
 reader by construction (the ceiling check is the only refusal on that
 path).
+
+## Second post-cut review (GPT-5.6 Sol, 2026-08-13, pre-push)
+
+An independent second-model review of the cut at `0aa3d62` confirmed the
+vector bytes (12 stems / 36 files, all fields/bindings/orderings/signatures
+matched; the reference genuinely prost-free; full gate + tracker green;
+worktree clean) and held the push for two contract-consistency findings,
+both closed the same day. Its verdict: "approve the existing vector bytes
+without a recut."
+
+- **Sol-1 (medium) — nested-wrapper failure behavior contradicted the
+  frozen contract.** Production decoded the whole set through prost's eager
+  recursive `GrantSetPayload::decode` BEFORE the wrapper scan, so a
+  correctly-framed tag-4 field with an UNDECODABLE record body (an inner
+  truncation) hard-refused the entire set as `Malformed` — while the
+  manifest's granularity paragraph promises that record drops and the rest
+  installs, and the independent reader implements the drop. Empirically
+  reproduced before any change. **Resolved as the manifest-conforming fix,
+  operator-ratified** (freezing prost's incidental recursion into the
+  contract would have weakened the explicitly chosen revocation-delivery
+  behavior): verification now decodes the container through
+  `GrantSetPayloadWireV1` — the v1 set profile's verify-side wire view,
+  tag-for-tag identical with `records` opaque, lockstep-pinned by
+  `the_wire_view_stays_in_lockstep_with_the_set_payload` — and decodes each
+  record individually; an undecodable wrapper joins `dropped_unverifiable`.
+  The record-count ceiling judges the raw tag-4 count before any drop;
+  duplicate-id detection runs over decoded records only, so a malformed
+  wrapper poisons nothing; outer-container faults remain hard errors; mint
+  and encoding are untouched. Pinned in-code by
+  `an_undecodable_record_wrapper_drops_without_failing_the_set` (with the
+  recursive-decode hazard asserted beside the drop) and from committed
+  artifacts by the additive **thirteenth stem**
+  `grant-set-v1-with-undecodable-record` — a validly signed set with the
+  truncated wrapper BETWEEN two valid records (parsing provably resumes;
+  indices hold), independently derived, freeze-row re-derived by splice
+  from committed acceptance bytes, excluded from every regeneration path.
+  The manifest moves to thirteen stems / 39 files; the original 36 files
+  are byte-unchanged (an addition, never a recut). Discrimination: with the
+  pre-fix eager decode spliced back in, both the in-code test and the
+  committed-stem freeze row fail (`Malformed` where install-with-drop is
+  required); restored, green.
+- **Sol-2 (medium) — the F1 ceiling was stated in the manifest but missing
+  from the other complete rule recitals.** ADR 0029's eight-rule recital,
+  the production scanner's rustdoc, and the reference's `Frame` description
+  now all carry the key ceiling, so no rule list contradicts another.
+- **Nonblocking hardening, all applied:** the default vector tests can no
+  longer be redirected by `PROXENOS_GRANT_VECTOR_DIR` (committed-dir reads
+  unconditionally; the override survives only in the `#[ignore]`d writers
+  and the new `reconcile_staged_candidates` staging entry point — proven by
+  running the default suites with the variable pointed at a nonexistent
+  directory); a root `.gitattributes` marks `*.bin`/`*.sec1` as binary
+  (several vector payloads contain no NUL and would otherwise sniff as
+  text under `core.autocrlf`; `git diff --check` is clean); the
+  `scan_canonical_grant_set_wire` rustdoc's mistaken `SeqExceedsMax` cite
+  is corrected to `NonCanonicalWire`; and
+  `the_committed_grant_corpus_is_exactly_the_manifest_stems` asserts the
+  committed `grant-*.bin` inventory equals the manifest's 39 files exactly
+  (an obsolete corpus can no longer pass by checking only the files it
+  knows about — proven to fire on a stray file).
+
+Sol's second pass over the fix confirmed the 13th stem's construction and
+signature, the frozen/live writer boundaries, and the override isolation,
+and added three refinements, all applied: (1) the wire view is decoded for
+EVERY accepted set profile before resolution, which is sound only while v1
+is the sole accepted profile — resolved as a registry tripwire
+(`a_second_set_profile_requires_wire_view_dispatch` pins
+`SUPPORTED_GRANT_SET_PROFILES` to exactly v1 until per-profile wire-view and
+scan-table dispatch exists; dispatch machinery deliberately deferred — no
+second implementer, no abstraction), with the synthetic set-v2 test
+annotated as registry/signature rehearsal that deliberately retains the v1
+layout; (2) the ceiling ordering the fix made load-bearing is regression-
+pinned (`the_record_ceiling_judges_the_raw_count_before_any_drop`:
+`GRANT_SET_MAX_RECORDS + 1` malformed wrappers refuse `TooManyRecords`
+before any drop); (3) ADR 0029's failure-granularity clause now records the
+decode-layer half — undecodable wrapper bodies drop, tag-4 bodies stay
+opaque during container decoding.
