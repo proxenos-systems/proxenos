@@ -84,8 +84,17 @@ pub const REQUEST_CLASSES: &[&str] = &["small", "mid", "large", "frontier"];
 /// The launch service vocabulary for [`SshAdmissionBinding::target_services`].
 /// Exactly one entry today — the bridge fronts one loopback sshd — but the
 /// dimension is present in v1 on purpose: a *checked* field meeting an unknown
-/// value denies, whereas a field appended once a second service exists would be
-/// dropped by every v1 verifier and fail open.
+/// value denies, whereas the same dimension appended once a second service
+/// exists cannot be added in place at all.
+///
+/// Note the direction, because the record plane's rule is the opposite one and
+/// borrowing it here reads backwards: a binding append does **not** fail open.
+/// [`decode_binding`]'s re-encode byte-compare refuses a non-default append
+/// outright ([`GrantsError::NonCanonicalBinding`]), and an all-default append
+/// encodes byte-identically to v1 and is therefore invisible rather than
+/// permissive. So the choice is the dimension in v1 or an admission-v2 label —
+/// which is rule 2 in the module header: binding evolution is unconditionally
+/// a new per-class label.
 pub const TARGET_SERVICES: &[&str] = &["ssh"];
 
 /// Which seats may open an SSH stream to the seat this grant scopes.

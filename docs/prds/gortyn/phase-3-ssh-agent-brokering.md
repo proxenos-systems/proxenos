@@ -219,8 +219,10 @@ fact: both channels or neither). *Amended gortyn/1.1:* rate limiting is
 denial-of-service control rather than a statement of authorization scope, so
 it does not belong in a human-approved, phone-signed, fleet-distributed
 artifact — and putting it there would be irreversible, since a limit appended
-to the binding after the format freezes is dropped by every v1 verifier and
-fails open. Signature oracle: locked decision 3. Cross-sandbox confused deputy:
+to the binding after the format freezes cannot be added in place at all: a
+non-default binding append is **refused** by every v1 verifier
+(`NonCanonicalBinding`, from `decode_binding`'s re-encode byte-compare), so it
+would cost a `ssh-signing`-v2 label rather than a field. Signature oracle: locked decision 3. Cross-sandbox confused deputy:
 locked decision 6. Prompt-fatigue DoS: G8 (with increment 3). Replay:
 userauth signatures bind session-id and SSHSIG binds message hash —
 server-side concern; noted, not mitigated here. Related prior record: the

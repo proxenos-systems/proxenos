@@ -210,9 +210,13 @@ qualify today. Consequences, stated rather than implied:
   on grant-set install (phase-2 G4). *Amended gortyn/1.1:* the service
   dimension is **present in v1 and pinned to `["ssh"]`** rather than deferred
   — phase-2's deferral was of the second service, not of the field. A checked
-  field admitting an unknown value denies (fail-closed); a field appended once
-  a second service exists would be dropped by every v1 verifier and fail
-  **open**, so the dimension is v1 or an admission-v2 reissue.
+  field admitting an unknown value denies (fail-closed); the same dimension
+  appended once a second service exists cannot be added in place at all,
+  because a binding append does **not** behave the way a record-payload append
+  does — `decode_binding`'s re-encode byte-compare **refuses** a non-default
+  append (`NonCanonicalBinding`), and an all-default one is byte-identical to
+  v1 and so invisible. The dimension is therefore v1 or an admission-v2
+  reissue.
 - **`ssh-signing`** ([phase-3](phase-3-ssh-agent-brokering.md)): binding =
   requester × key-fingerprint set × message kind × parsed context. Enforced
   per SIGN_REQUEST at the seat holding the upstream agent; the prompt class is
