@@ -15,7 +15,9 @@
 //! the other is checked against it.
 
 use prost::Message;
-use proxenos_grants::binding::SshAdmissionBinding;
+use proxenos_grants::binding::{
+    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding, SshSigningBinding,
+};
 use proxenos_grants::{Binding, GrantClass, GrantsError, decode_binding, encode_binding};
 
 use crate::fixtures::*;
@@ -52,6 +54,70 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
                 ],
                 any_request_class: false,
                 request_classes: vec!["large".into()],
+            }),
+        ),
+        // The three vectors above leave every affirmative wildcard bit in the
+        // signing class, the whole SSHSIG arm, and the requester set at their
+        // absent-on-the-wire defaults, which pins nothing about them — the same
+        // argument the record plane makes for `human_in_loop` and `use_count`.
+        // The two signing vectors below carry them, and carry the destination
+        // pair with DIFFERENT values on purpose: `any_destination` and
+        // `allow_unbound_destination` are both bare bools, so a second
+        // implementation that transposes their field numbers encodes
+        // identically whenever the two agree. Only a vector where they differ
+        // catches it, and the widening direction (unbound reading as "any") is
+        // the one that matters.
+        (
+            "binding-ssh-signing-wildcards.bin",
+            GrantClass::SshSigning,
+            Binding::SshSigning(SshSigningBinding {
+                allow_self_requester: true,
+                requester_device_uuids: vec![],
+                key_fingerprints: vec![KEY_FP.into()],
+                // Both kinds: the only shape in which the SSHSIG vocabulary
+                // value and the namespace set appear at all.
+                kinds: sorted(&[SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH]),
+                any_user: true,
+                users: vec![],
+                any_destination: true,
+                dest_hostkey_fingerprints: vec![],
+                allow_unbound_destination: false,
+                sshsig_namespaces: sorted(&["file", "git"]),
+            }),
+        ),
+        (
+            "binding-ssh-signing-unbound.bin",
+            GrantClass::SshSigning,
+            Binding::SshSigning(SshSigningBinding {
+                // The requester dimension satisfied by the SET rather than by
+                // the self bit — the shape in which requester_device_uuids has
+                // any bytes, and in which the self bit's false case is load
+                // bearing rather than merely default.
+                allow_self_requester: false,
+                requester_device_uuids: sorted(&[PEER, OTHER]),
+                key_fingerprints: vec![KEY_FP.into()],
+                kinds: vec![SIGN_KIND_USERAUTH.into()],
+                any_user: false,
+                users: vec!["git".into()],
+                // Identified destinations AND unbound ones — the inverse of the
+                // vector above on both bits.
+                any_destination: false,
+                dest_hostkey_fingerprints: vec![HOST_FP.into()],
+                allow_unbound_destination: true,
+                sshsig_namespaces: vec![],
+            }),
+        ),
+        (
+            // The egress class's two remaining wildcard bits. The multi-scope
+            // vector above pins `any_endpoint_host` in both states but every one
+            // of its scopes names models and its request class is explicit, so
+            // `any_model` and `any_request_class` freeze unpinned without this.
+            "binding-inference-egress-any.bin",
+            GrantClass::InferenceEgress,
+            Binding::InferenceEgress(proxenos_grants::InferenceEgressBinding {
+                provider_scopes: vec![provider_scope("anthropic", Some("api.anthropic.com"), &[])],
+                any_request_class: true,
+                request_classes: vec![],
             }),
         ),
     ]

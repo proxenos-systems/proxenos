@@ -15,6 +15,22 @@ something the fleet did not enforce.
 | `binding-ssh-admission.bin` | Two dialer `device_uuid`s (the canonical-UUID fixture values `PEER`/`OTHER` — regenerated at the gortyn/1.1 v3 identity cut, ADR 0030) × the `ssh` service |
 | `binding-ssh-signing.bin` | Self-requester, one key fingerprint, userauth only, user `git`, one destination host key |
 | `binding-inference-egress.bin` | Three provider scopes — (`anthropic`, any endpoint, `claude-x`), (`openai_compatible`, `api.groq.com`, `gpt-oss`), (`openai_compatible`, any endpoint, `llama`) — × request class `large`; the mixed `any_endpoint_host` bits pin that bit's place in the canonical order |
+| `binding-ssh-signing-wildcards.bin` | Self-requester, BOTH kinds, `any_user`, `any_destination`, namespaces `file`/`git` — the only vector in which the SSHSIG vocabulary value and the namespace set appear at all |
+| `binding-ssh-signing-unbound.bin` | The requester dimension carried by the SET (`allow_self_requester = false` + two uuids), userauth only, user `git`, one destination host key AND `allow_unbound_destination` — the inverse of the vector above on both destination bits |
+| `binding-inference-egress-any.bin` | One endpoint-pinned `anthropic` scope with `any_model`, × `any_request_class` — the class's two remaining wildcard bits |
+
+The last three exist because the first three leave every affirmative wildcard
+bit in the signing class, the whole SSHSIG arm, and the requester set at a
+default that is **absent on the wire** — the same argument the record plane
+makes for `human_in_loop` and `use_count`. Note especially that the two
+destination bits are carried with *different* values across the pair:
+`any_destination` (tag 7) and `allow_unbound_destination` (tag 9) are bare
+bools, so an implementation that transposes their field numbers encodes
+identically wherever the two agree, and only a vector where they differ can
+catch it. Verified rather than assumed: transposing the two tags leaves
+`binding-ssh-admission.bin`, `binding-ssh-signing.bin` and
+`binding-inference-egress.bin` byte-identical — all three still pass — and
+fails on `binding-ssh-signing-wildcards.bin`.
 
 Each is checked three ways by `golden_vectors_pin_the_binding_encoding`: the
 encoder still produces exactly these bytes; the bytes still decode **from the
