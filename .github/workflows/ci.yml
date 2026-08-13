@@ -175,9 +175,14 @@ jobs:
         # (3) the graph is asserted iroh-free — compile success alone cannot
         #     detect the opt-out silently regaining iroh via a new dep edge.
         run: |
+          set -euo pipefail
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
-          if cargo tree -p proxenos-daemon --no-default-features -e normal | grep -q ' iroh'; then
+          # Capture, then grep: `if cargo tree | grep` reads grep's status, so
+          # a FAILED cargo tree (empty output) would pass the guard silently —
+          # the assignment aborts the step under `set -e` instead.
+          graph="$(cargo tree -p proxenos-daemon --no-default-features -e normal)"
+          if grep -q ' iroh' <<<"$graph"; then
             echo "::error::the no-mesh proxd graph contains iroh — the opt-out silently regained the mesh stack"; exit 1
           fi
           echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
@@ -587,8 +592,13 @@ jobs:
         # diff; this step pins it mechanically. --edges normal: the guard is
         # about the shipped graph, not dev-deps.
         run: |
+          set -euo pipefail
+          # Capture, then grep: `if cargo tree | grep` reads grep's status, so
+          # a FAILED cargo tree (empty output) would pass the guard silently —
+          # the assignment aborts the step under `set -e` instead.
           for crate in proxenos-mesh proxenos-agora; do
-            if cargo tree -p "$crate" --features mesh --edges normal | grep -E 'proxenos-(store|audit) '; then
+            deps="$(cargo tree -p "$crate" --features mesh --edges normal)"
+            if grep -E 'proxenos-(store|audit) ' <<<"$deps"; then
               echo "::error::$crate has a durable-state dependency edge (ZDR guard, ADR 0020)"; exit 1
             fi
           done
