@@ -73,6 +73,17 @@ gap the in-code tests cannot:
 - **The record vector SHOULD carry `human_in_loop = true`**, for the same
   reason: a false-valued bool is absent on the wire under prost, so a vector
   built from the default pins nothing about tag 10.
+- **The record vector MUST carry a present `use_count` (`n ≥ 1`).** The third
+  field with that property and the widest-failing of the three: `None` on the
+  wire does not mean "no opinion", it means **unbounded uses within the
+  window**, so a verifier that drops tag 9 reads every counted grant — the
+  inference-egress budget, the count-of-1 admission grant — as a standing one
+  and never consults the ledger at all (`verify.rs`'s `None` arm returns
+  `Allow` without a `try_spend`; `mint_compare` already calls `(None,
+  Some(_))` a `BudgetWiden`). Both in-code fixtures mint `use_count: None`, so
+  a vector cut from them would pin nothing here. One record may carry this and
+  the `human_in_loop` mark together. In-code pin:
+  `the_use_budget_is_pinned_to_field_9_on_the_wire`.
 - **The cut MUST carry an unknown-payload-field ACCEPTANCE fixture**: payload
   bytes bearing a deliberately-high unknown tag (the in-code pin uses field
   1000, wire-type 2 — high so legitimate format growth never claims it),

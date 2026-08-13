@@ -1935,6 +1935,68 @@ mod tests {
     }
 
     #[test]
+    fn the_use_budget_is_pinned_to_field_9_on_the_wire() {
+        // The third field with this blind spot, and the one the A3 required
+        // list had missed. `use_count` fails OPEN in the widest sense of the
+        // three: a verifier that does not recognise it decodes `None`, and
+        // `None` means "unbounded uses within the window", so a renumbering
+        // turns every counted grant — the inference-egress budget, the
+        // count-of-1 admission grant — into a standing one, with the
+        // seat-local ledger never consulted at all.
+        //
+        // prost key byte for field 9, varint wire type: (9 << 3) | 0 = 0x48.
+        const TAG9_VARINT_KEY: u8 = 0x48;
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        // Writing: 3 must appear as 0x48 || varint(3).
+        let mut counted = payload(GRANT_CLASS_SSH_ADMISSION);
+        counted.use_count = Some(3);
+        let record = root.mint_grant_record(counted).expect("mint");
+        assert!(
+            record
+                .payload
+                .windows(2)
+                .any(|w| w == [TAG9_VARINT_KEY, 0x03]),
+            "the budget must encode at field 9; payload = {:02x?}",
+            record.payload
+        );
+        assert_eq!(
+            verify_grant_record(&record, &pk)
+                .expect("verify")
+                .use_count(),
+            Some(3)
+        );
+
+        // Reading: bytes that spell field 9 = 0 must hit the zero-budget
+        // refusal. If the field moved, prost would tolerate these as an
+        // unknown field and the record would verify as UNBOUNDED — which is
+        // exactly what makes this arm discriminate.
+        let unbounded = root
+            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .expect("mint");
+        let mut bytes = unbounded.payload.clone();
+        bytes.extend_from_slice(&[TAG9_VARINT_KEY, 0x00]);
+        let spliced = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&spliced, &pk).unwrap_err(),
+            GrantError::ZeroUseCount
+        );
+
+        // And an absent budget is genuinely absent from the wire — the reason
+        // the A3 record vector must be minted with a PRESENT `use_count`. A
+        // vector built from the `None` default pins nothing here, exactly as a
+        // false-valued `human_in_loop` pins nothing at field 10.
+        assert!(
+            !unbounded.payload.contains(&TAG9_VARINT_KEY),
+            "an absent budget must not appear on the wire"
+        );
+    }
+
+    #[test]
     fn unknown_outer_tags_are_tolerated_not_refused() {
         // Forward compatibility is a property of the OUTER envelope only, and
         // it holds for a structural reason worth stating: the signature covers
