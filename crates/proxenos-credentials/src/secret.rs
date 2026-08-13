@@ -11,15 +11,19 @@
 //! Reviewer warning: do not add `Display`, `Serialize`, `PartialEq`,
 //! or any public field access to this type. Doing so breaks the only
 //! guarantee the type provides. Four `compile_fail` doctests below
-//! enforce these prohibitions; if any of them ever starts compiling,
-//! a regression has landed.
+//! document these prohibitions, and `assert_not_impl_any!` in the test
+//! module enforces the three trait halves on the stable toolchain
+//! (rustdoc checks a fence's pinned error code only under nightly, so
+//! a doctest alone stays green whenever its block fails to compile
+//! for ANY reason — an API rename could mask a regressed impl).
 
 use zeroize::Zeroizing;
 
 /// In-memory secret bytes. Zeroized on drop. Implements `Debug` with
 /// redaction; deliberately does **not** implement `Display`,
 /// `Serialize`, or `PartialEq` — see the four `compile_fail` doctests
-/// below for the enforcement.
+/// below for the documented prohibitions (the test module's
+/// `assert_not_impl_any!` is the stable-channel enforcement).
 ///
 /// The inner `Zeroizing<Vec<u8>>` is private. The only public accessor
 /// is [`Secret::as_bytes`] which returns `&[u8]`; callers that need a
@@ -28,10 +32,11 @@ use zeroize::Zeroizing;
 /// Reviewer warning: do not add a public constructor that bypasses
 /// `Secret::new`, do not add a `From<String>` impl that consumes the
 /// string without zeroizing it, and do not add `Display` /
-/// `Serialize` / `PartialEq` impls. The compile_fail doctests catch
-/// the most common regressions.
+/// `Serialize` / `PartialEq` impls. The compile_fail doctests document
+/// the most common regressions; the test module's `assert_not_impl_any!`
+/// is what fails the build on the stable toolchain.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// // External code must not be able to format a Secret via Display.
 /// // If this doctest ever starts compiling, `Secret` has gained a
 /// // `Display` impl and the redaction guarantee is broken.
@@ -40,7 +45,7 @@ use zeroize::Zeroizing;
 /// let _formatted = format!("{}", s);
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// // External code must not be able to serialize a Secret via serde.
 /// // If this doctest ever starts compiling, `Secret` has gained a
 /// // `Serialize` impl and the secret bytes can leak through any
@@ -50,7 +55,7 @@ use zeroize::Zeroizing;
 /// let _json = serde_json::to_string(&s).unwrap();
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0369
 /// // External code must not be able to compare two Secrets for
 /// // equality. If this doctest ever starts compiling, `Secret` has
 /// // gained a `PartialEq` impl and timing side channels become a
@@ -61,7 +66,7 @@ use zeroize::Zeroizing;
 /// let _ = a == b;
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0616
 /// // External code must not be able to read the inner Zeroizing
 /// // field. If this doctest ever starts compiling, the inner field
 /// // has been made `pub` and the redaction story is incomplete.
@@ -142,6 +147,16 @@ impl std::fmt::Debug for Secret {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The stable-channel halves of the doctest prohibitions above: rustdoc
+    // enforces a `compile_fail` fence's pinned error code only under nightly,
+    // so on the pinned stable toolchain those fences pass whenever the block
+    // fails to compile for ANY reason (an import rot would mask a regressed
+    // impl). This assertion fails `cargo test -p proxenos-credentials` the
+    // moment one of the three forbidden impls appears, for exactly that
+    // reason. The fourth prohibition (no public field access) has no trait
+    // to assert on and stays doctest-only (E0616).
+    static_assertions::assert_not_impl_any!(Secret: std::fmt::Display, serde::Serialize, PartialEq);
 
     #[test]
     fn debug_redacts_bytes() {

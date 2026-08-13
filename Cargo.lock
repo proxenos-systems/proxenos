@@ -5509,6 +5509,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "static_assertions",
  "tempfile",
  "thiserror 2.0.18",
  "time",

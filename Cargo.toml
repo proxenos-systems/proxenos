@@ -136,6 +136,14 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
+# N7 follow-through (threat-review main findings, dev-only): compile-time
+# negative-impl assertions (`assert_not_impl_any!`) beside the `compile_fail`
+# doctests they harden — rustdoc enforces a fence's pinned error code only
+# under nightly, so on the stable toolchain those fences pass whenever the
+# block fails to compile for ANY reason; the static assertion fails the build
+# for exactly the intended one. Already in the lock transitively (iroh et
+# al.); compile-time only, zero runtime code. MIT/Apache-2.0.
+static_assertions = "1.1"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
 # fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the

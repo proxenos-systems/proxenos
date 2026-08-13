@@ -29,6 +29,10 @@ zeroize.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+# The stable-channel half of the Secret prohibition guards: fails the test
+# build the moment a forbidden impl appears (the compile_fail doctests alone
+# pass on stable whenever the block fails to compile for ANY reason).
+static_assertions.workspace = true
 
 [features]
 # Enabled in unit and e2e tests so the broker can use an in-process

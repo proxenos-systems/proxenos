@@ -362,7 +362,7 @@ impl IrohTransport {
     /// The signature is the real guard; this doctest documents it and
     /// catches an `Option`/default creeping back:
     ///
-    /// ```compile_fail
+    /// ```compile_fail,E0308
     /// # async fn hookless() {
     /// // `None` (the pre-byzantion/1.2 Option shape) is not an
     /// // AdmissionHook: a hookless bind does not typecheck.
