@@ -178,15 +178,63 @@ these doc comments are the normative prose a second implementation reads:
 *the enforcement layer, not `verify()`, applies this today*. Recorded so
 whoever writes the first enforcement point does not inherit the trap.
 
+## The A3 freeze-gate review — same day, different question
+
+Run immediately after the above, on the reasoning that "nothing is exploitable
+today" and "nothing is wrong in the bytes about to become permanent" are
+different claims and only the first had been tested. Eight assessors sorted
+every observation into: **(A)** frozen at A3, **(B)** fails open if deferred —
+absent from the format and silently ignored in the *permissive* direction if
+appended later, the `refresh_interval_secs` precedent — or **(C)** revisable
+after, since verifier policy is strictness-only. Fourteen candidates were
+adjudicated by a skeptic and a freeze adjudicator whose only question was
+whether the post-freeze fix is genuinely more expensive. Six were rejected.
+
+**The blocker — `use_count` (record tag 9).** Four assessors found it
+independently. The repo had correctly identified two fields whose proto3
+default is wire-absent and whose omission widens — `refresh_interval_secs`
+(set tag 7) and `human_in_loop` (record tag 10) — and given each a literal
+wire-byte pin plus a place in the A3 required-vector list. `use_count` has the
+identical property and had neither, while failing open the hardest of the
+three: `None` means *unbounded uses within the window*, `verify.rs`'s `None`
+arm returns `Allow` without reaching `try_spend`, and `mint_compare` already
+classifies `(None, Some(_))` as a `BudgetWiden`. The polarity was recorded in
+two places and pinned in none.
+
+Established by experiment rather than by reading, in both directions:
+renumbering `use_count` 9 → 13 ran **246/246 green** — mint and verify share
+`GrantRecordPayload`, so every round-trip test moves with the renumbering — 
+while the same splice against tag 10 fails loudly on its own pin, which is
+what showed the gap was specific rather than a gap in the mechanism. Compounding
+it, both fixtures that would seed the A3 record vector mint `use_count: None`,
+so the frozen vector would have pinned nothing: a second implementation could
+byte-match every committed vector, implement no budget field, and pass.
+
+**All four items landed before the cut** — `cc294c4` (the tag-9 pin + the
+required-vector bullet), `1e04290` (the grant family's five domain labels, two
+version constants, four class discriminants and five ceilings, which alone
+among the signed families had no literal-value pin), `def1c53` (three passages
+stating the binding-append rule backwards — they had the *record* plane's
+accept-and-ignore rule applied to the *binding* plane, which refuses), and
+`688331c` (three binding vectors carrying the wildcard bits, the SSHSIG arm and
+the requester set, with the `any_destination`/`allow_unbound_destination` pair
+deliberately differing so a tag transposition cannot encode identically).
+
+Each new pin was proved to discriminate by splicing the defect back in and
+watching it fail — including the demonstration that under a 7↔9 transposition
+the three pre-existing binding vectors stay byte-identical and pass, and only
+the new one fails.
+
 ## Standing caveats
 
 1. **The staleness gap becomes live the moment any enforcement point is wired
    to `verify()`.** It is inert only because nothing calls it. G6's seat-side
    half must land with the first consumer, not after it.
-2. **This review does not cover the A3 freeze gate.** "Nothing is exploitable
-   today" and "nothing is wrong in the bytes about to become permanent" are
-   different claims; the second is reviewed separately, against the
-   *permanence* question rather than the exploitability one.
+2. **The A3 required-vector list is now four items, and the cut must honour
+   all four.** A record vector minted from either in-tree fixture still carries
+   `use_count: None` and `human_in_loop: false`; the list exists precisely
+   because the defaults pin nothing, so the cut has to build the vector
+   deliberately rather than from the fixtures as they stand.
 3. **Re-review the fix diff, not just the finding.** Standing repo practice —
    a null result here does not exempt whatever lands next.
 
