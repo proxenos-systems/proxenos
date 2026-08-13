@@ -210,6 +210,32 @@ links here rather than carrying the detail inline.
   `steps.claude.outputs.conclusion == 'success'` — a review that never
   executed now reports RED instead of passing for a clean one. `review`
   is not a required check, so the guard never blocks a merge.
+  **2026-08-13 (second) — the async-subagent abandonment mode**: a THIRD
+  way to go green having reviewed nothing, and the first two guards miss
+  it because the session really did end cleanly. The orchestrator fans
+  out its bug agents asynchronously, then ends its turn to wait for them
+  (`result`: *"The final bug agent is still working. I'll wait for its
+  notification…"*, `terminal_reason: completed`, action exits 0). That is
+  correct interactive behaviour — the user's next turn resumes the
+  session — but in CI there is no next turn, so the review is discarded
+  before the plugin's validate/post steps. Seen on #62 (2026-07-09) and
+  #210 (2026-08-13), both ~4 min and ~$0.8 rather than the usual ~$5.5,
+  because it quits before the finalize phase. Intermittent, not a
+  regression: #197 and #198 posted normally the same evening. Response:
+  the `--append-system-prompt` now states that the run is
+  non-interactive and that subagents must be synchronous, plus a second
+  guard step asserting a `claude[bot]` comment exists on the PR — a
+  review that finishes ALWAYS posts (step 7 posts "No issues found" even
+  when clean), so zero comments means it did not finish. **A rerun is
+  worth exactly one try, not more**: it re-passes the plugin's
+  already-commented gate (nothing was posted), and that recovered #62 in
+  July — but on #210 two consecutive attempts hit the same wall (247s
+  then 137s, the second ending *"The review agents are running in the
+  background… Waiting for those results before proceeding to
+  validation"*), so on some PRs the mode is reproducible rather than a
+  coin flip. The prompt change is the actual lever. **Fastest diagnostic
+  for any silent review: the `result` field**, not the check colour —
+  `gh run view <id> --log | grep -A3 '"result":'`.
 - **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
   the `preflight` job skips the redundant CI run on the post-merge push to `main`
   when the merge introduced nothing beyond the already-tested PR head
