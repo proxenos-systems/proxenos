@@ -24,15 +24,18 @@ use proxenos_mesh_cert::{
     CONFIRMATION_WORDS_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
     CertError, CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
     ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
-    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION,
-    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
-    GRANT_SET_DOMAIN_LABEL, GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL,
-    INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
-    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, REVOCATION_DOMAIN_LABEL_V3, RelayEntry,
-    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3,
-    SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot,
-    SubscribeBindError, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, GRANT_CLASS_INFERENCE_EGRESS,
+    GRANT_CLASS_PRIVILEGED_COMMAND, GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING,
+    GRANT_FORMAT_VERSION, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_MAX_BINDING_BYTES,
+    GRANT_MAX_ID_BYTES, GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+    GRANT_SET_DOMAIN_LABEL, GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, INFERENCE_ENVELOPE_TTL_SECS,
+    KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
+    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError,
+    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy,
     VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
     confirmation_words, external_cert_signing_bytes, external_snapshot_signing_bytes,
@@ -129,6 +132,58 @@ fn v3_domain_labels_and_version_constants_are_pinned() {
     assert_eq!(FORMAT_VERSION, 3);
     assert_eq!(SNAPSHOT_FORMAT_VERSION, 3);
     assert_eq!(RELAY_ROLE_RELAY, 1);
+}
+
+/// Pin the grant family's frozen values — the same discipline the cert,
+/// snapshot, envelope and voucher families already get, applied to the family
+/// A3 is about to freeze. The labels are the signing preimage's prefix and the
+/// class discriminants select which one, so a typo in either is a silent
+/// cross-language divergence rather than a failure: a second implementation
+/// that spells a label differently produces signatures this crate refuses, and
+/// one that numbers a class differently verifies the wrong binding grammar
+/// against the right signature.
+///
+/// The `ALL_DOMAIN_LABELS` distinctness guard cannot substitute for this — it
+/// proves the labels differ from each other, not that any of them is the value
+/// the ceremony, the phone, and the committed vectors agree on. A v2 appends
+/// NEW constants (`grant_class_label` is keyed on `(class, format_version)`),
+/// never edits these.
+#[test]
+fn grant_domain_labels_and_constants_are_pinned() {
+    assert_eq!(
+        GRANT_SSH_ADMISSION_DOMAIN_LABEL,
+        b"proxenos-grant-ssh-admission-v1\0"
+    );
+    assert_eq!(
+        GRANT_SSH_SIGNING_DOMAIN_LABEL,
+        b"proxenos-grant-ssh-signing-v1\0"
+    );
+    assert_eq!(
+        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
+        b"proxenos-grant-inference-egress-v1\0"
+    );
+    assert_eq!(
+        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+        b"proxenos-grant-privileged-command-v1\0"
+    );
+    assert_eq!(GRANT_SET_DOMAIN_LABEL, b"proxenos-grant-set-v1\0");
+
+    assert_eq!(GRANT_FORMAT_VERSION, 1);
+    assert_eq!(GRANT_SET_FORMAT_VERSION, 1);
+
+    // The discriminants are inside the signed payload and select the label, so
+    // they are format, not enum ergonomics.
+    assert_eq!(GRANT_CLASS_SSH_ADMISSION, 1);
+    assert_eq!(GRANT_CLASS_SSH_SIGNING, 2);
+    assert_eq!(GRANT_CLASS_INFERENCE_EGRESS, 3);
+    assert_eq!(GRANT_CLASS_PRIVILEGED_COMMAND, 4);
+
+    // The ceilings a second implementation must refuse at, not merely tolerate.
+    assert_eq!(GRANT_MAX_VALIDITY_SECS, 365 * 24 * 3600);
+    assert_eq!(GRANT_MAX_BINDING_BYTES, 4096);
+    assert_eq!(GRANT_MAX_ID_BYTES, 128);
+    assert_eq!(GRANT_SET_MAX_RECORDS, 1024);
+    assert_eq!(GRANT_SET_MAX_SEQ, (1 << 53) - 1);
 }
 
 // =============================================================================
