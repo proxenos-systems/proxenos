@@ -610,6 +610,12 @@ jobs:
         run: |
           cargo install cargo-deny --locked
           cargo deny check licenses sources
+      - name: third-party vendored-tree drift check
+        # Each third_party/<crate> must equal (crates.io tarball at the pinned
+        # version) + (the committed sibling .patch) — the .patch files stay
+        # the diff-of-record, and a stray vendored edit cannot ride along
+        # unreviewed. Needs network, so it lives here and not in gate.sh.
+        run: scripts/check-third-party-drift.sh
 
   ee:
     # byzantion/10.3 (ADR 0010): the commercial tier's OWN workspace — not a
