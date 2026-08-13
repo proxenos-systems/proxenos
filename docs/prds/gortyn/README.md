@@ -71,7 +71,10 @@ against a seat-local ledger. Launch classes: `ssh-admission`, `ssh-signing`,
 architecture decisions. The gortyn/1.1 B4
 [transition-ceremony runbook](phase-1-transition-ceremony-runbook.md)
 (ADR 0030) is the operator document for the fleet's one-time move to
-phone-allocated UUID identity.
+phone-allocated UUID identity. Two reviews bracket the phase's format work:
+the design-level [threat-model review](threat-model-review.md) (2026-08-09,
+pre-format) and the code-complete
+[code security review](phase-1-code-security-review.md) (2026-08-12, pre-A3).
 
 ### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
 
