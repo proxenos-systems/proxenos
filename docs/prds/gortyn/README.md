@@ -75,6 +75,9 @@ phone-allocated UUID identity. Two reviews bracket the phase's format work:
 the design-level [threat-model review](threat-model-review.md) (2026-08-09,
 pre-format) and the code-complete
 [code security review](phase-1-code-security-review.md) (2026-08-12, pre-A3).
+The [A3 cut review brief](phase-1-a3-cut-review-brief.md) is the
+self-contained instruction set for the independent pre-freeze pass, to be run
+immediately before the golden vectors are cut.
 
 ### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
 
