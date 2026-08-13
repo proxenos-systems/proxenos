@@ -85,11 +85,15 @@ jobs:
           # agents) is deliberately untouched.
           # --append-system-prompt: counters the step-1 "automated PR" skip;
           # the plugin command's own "Still review Claude generated PR's" note
-          # was evidently not surviving into the gate agent's prompt.
+          # was evidently not surviving into the gate agent's prompt. Its second
+          # half counters the async-subagent abandonment mode (see the "posted
+          # nothing" guard below): interactively, ending a turn to wait on a
+          # background agent is fine because the user's next turn resumes the
+          # session — in CI there is no next turn, so it discards the review.
           claude_args: |
             --model claude-opus-4-8
             --allowedTools "Bash(gh:*),Bash(git:*),Read,Grep,Glob,Task,TodoWrite,mcp__github_inline_comment__create_inline_comment"
-            --append-system-prompt "PRs in this repository are substantive, human-directed changes authored with Claude Code assistance. The 'Generated with Claude Code' footer and Claude co-author trailers do NOT make a PR an 'automated PR' or exempt it from review. Never skip the review for that reason."
+            --append-system-prompt "PRs in this repository are substantive, human-directed changes authored with Claude Code assistance. The 'Generated with Claude Code' footer and Claude co-author trailers do NOT make a PR an 'automated PR' or exempt it from review. Never skip the review for that reason. You are also running non-interactively: there is no user turn after yours, so ending your turn ends the session and discards all work. Never end a turn while a subagent is still running — launch subagents synchronously (run_in_background: false) and wait for every result before finalizing. Reach the posting step in the same turn; a review that is not posted did not happen."
       # This action has two documented ways to exit GREEN having reviewed
       # nothing — the plugin's draft gate and the workflow-validation skip
       # (both above), each of which reads as a clean review. `conclusion` is
@@ -106,3 +110,29 @@ jobs:
         run: |
           echo "::error::Claude review did not execute (conclusion='${CONCLUSION}'). Most likely this workflow file differs from the copy on main — see the note at the top of this file."
           exit 1
+      # A THIRD mode, which the guard above cannot see: the run completes with
+      # conclusion=success but posts nothing, because the orchestrator ended
+      # its turn while an async bug agent was still outstanding — the SDK then
+      # reports terminal_reason=completed and the action exits 0. Seen on #62
+      # (2026-07-09) and #210 (2026-08-13), both ~4min, both with a final
+      # `result` saying it was still waiting on an agent.
+      #
+      # A review that FINISHES always posts: the plugin's step 7 posts a "No
+      # issues found" summary even on a clean diff. So zero claude[bot]
+      # comments means it did not finish. A re-run after a successful review
+      # self-skips at step 1 and still passes — the earlier comment is there.
+      # Drafts are excluded: the draft gate legitimately exits without posting.
+      - name: Fail if the review posted nothing
+        if: steps.claude.outputs.conclusion == 'success' && github.event.pull_request.draft == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          n=$(gh api "repos/${REPO}/issues/${PR}/comments" --jq '[.[] | select(.user.login == "claude[bot]")] | length')
+          m=$(gh api "repos/${REPO}/pulls/${PR}/comments"  --jq '[.[] | select(.user.login == "claude[bot]")] | length')
+          echo "claude[bot] comments on #${PR}: summary=${n} inline=${m}"
+          if [ "$((n + m))" -eq 0 ]; then
+            echo "::error::The review ran but posted nothing — most likely it ended its turn with a subagent still outstanding. Check the run's result field, then re-run this workflow: nothing was posted, so the plugin's already-commented gate still passes."
+            exit 1
+          fi
