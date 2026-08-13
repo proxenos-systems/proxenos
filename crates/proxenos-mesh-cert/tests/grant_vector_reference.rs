@@ -947,17 +947,7 @@ fn the_scan_refuses_each_canonical_stem_at_its_exact_rule() {
 #[test]
 fn the_committed_grant_corpus_is_exactly_the_manifest_stems() {
     let derived = derive_all();
-    let mut expected: Vec<String> = all_stems(&derived)
-        .iter()
-        .flat_map(|stem| {
-            [
-                format!("{}-payload.bin", stem.name),
-                format!("{}-sig.bin", stem.name),
-                format!("{}.bin", stem.name),
-            ]
-        })
-        .collect();
-    expected.sort();
+    let expected = expected_stem_files(&derived);
     assert_eq!(expected.len(), 39, "thirteen stems, three files each");
     let mut actual: Vec<String> = std::fs::read_dir(committed_vectors_dir())
         .unwrap()
@@ -970,6 +960,23 @@ fn the_committed_grant_corpus_is_exactly_the_manifest_stems() {
         "the committed grant-*.bin corpus and the manifest stems must be \
          exactly the same set"
     );
+}
+
+/// Every file the manifest's stems imply, sorted — the shared inventory for
+/// the corpus check (committed dir) and the staging reconciliation.
+fn expected_stem_files(derived: &Derivation) -> Vec<String> {
+    let mut expected: Vec<String> = all_stems(derived)
+        .iter()
+        .flat_map(|stem| {
+            [
+                format!("{}-payload.bin", stem.name),
+                format!("{}-sig.bin", stem.name),
+                format!("{}.bin", stem.name),
+            ]
+        })
+        .collect();
+    expected.sort();
+    expected
 }
 
 /// Extract each nested record wrapper's tag-1 payload from a set payload,
@@ -1140,10 +1147,14 @@ fn the_reference_imports_neither_prost_nor_project_code() {
 // ---------------------------------------------------------------------------
 
 /// Writes the seven frozen stems (three max-version + three
-/// canonical-encoding + the decode-granularity stem) ONCE, at their cuts. All target paths are checked first and the writer
-/// refuses if ANY exists — frozen history is re-cut by deliberate deletion,
-/// never overwritten; the ordinary regeneration path has no code for these
-/// files at all.
+/// canonical-encoding + the decode-granularity stem) ONCE. All target paths
+/// are checked first and the writer refuses if ANY exists — this arm serves
+/// a FROM-SCRATCH cut (an empty target) and the out-of-repo staging half of
+/// the re-cut ceremony only. Changing a frozen stem never deletes-and-
+/// rewrites in place: stage everything, pass `reconcile_staged_candidates`,
+/// then copy the affected stem's reconciled files from the stage (the
+/// manifest's §regeneration ceremony). The ordinary regeneration path has
+/// no code for these files at all.
 #[test]
 #[ignore = "writes the seven FROZEN grant stems — run once per cut; refuses if any target exists"]
 fn write_frozen_grant_stems_once() {
@@ -1171,7 +1182,10 @@ fn write_frozen_grant_stems_once() {
     assert!(
         existing.is_empty(),
         "refusing to overwrite frozen stems: {existing:?} already exist(s) — \
-         delete them deliberately (git rm) before a conscious re-cut"
+         this writer serves a from-scratch cut or an out-of-repo stage; a \
+         frozen-stem change promotes by COPYING the affected stem's \
+         reconciled files from the stage (the manifest's re-cut ceremony), \
+         never by deleting and rewriting in place"
     );
     for stem in &derived.frozen {
         std::fs::write(
@@ -1195,6 +1209,33 @@ fn write_frozen_grant_stems_once() {
 #[ignore = "staging reconciliation — validates $PROXENOS_GRANT_VECTOR_DIR candidates; the default tests always judge the committed contract"]
 fn reconcile_staged_candidates() {
     let dir = staged_dir();
+    // Refuse the committed directory outright: reconciling it against
+    // itself would be a tautology dressed as validation.
+    let staged = std::fs::canonicalize(&dir)
+        .unwrap_or_else(|e| panic!("canonicalize {}: {e}", dir.display()));
+    let committed = std::fs::canonicalize(committed_vectors_dir()).expect("committed dir");
+    assert_ne!(
+        staged, committed,
+        "PROXENOS_GRANT_VECTOR_DIR points at the committed vectors — stage \
+         candidates in an out-of-repo directory instead"
+    );
+    // The staging directory must contain EXACTLY the manifest's files: a
+    // stray file means the stage is polluted (wrong dir, leftover cut), and
+    // a missing one means a writer did not run — either way the
+    // reconciliation would be judging the wrong corpus.
+    let derived = derive_all();
+    let expected = expected_stem_files(&derived);
+    let mut actual: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    actual.sort();
+    assert_eq!(
+        actual, expected,
+        "the staging directory must hold exactly the manifest's stem files \
+         (run BOTH stagers into a fresh directory: regenerate_grant_vectors \
+         and write_frozen_grant_stems_once)"
+    );
     derivation_matches_every_stem_in(&dir);
     signatures_carried_and_verify_in(&dir);
 }

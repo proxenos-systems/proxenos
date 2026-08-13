@@ -186,8 +186,11 @@ the framing pinned above — payload at tag 1, signature at tag 2, in that order
 is enforced, not merely documented. It does NOT descend into a record's
 `binding` bytes (record tag 6): `proxenos-grants` owns that plane under a
 strictly stronger rule. It does NOT scan the unsigned outer `GrantRecord` /
-`GrantSet` envelope, which is why the unknown-outer-tag artifacts above still
-verify.
+`GrantSet` envelope — a courier could substitute the whole file regardless,
+so that framing carries no signer intent for a scan to defend. (The committed
+unknown-field artifacts are a different case, not an example of this: their
+unknown fields sit INSIDE the signed payloads, and rule 7's unknown-tag
+latitude is what admits them.)
 
 **Failure granularity is part of the contract.** A fault in the set payload's
 own bytes — its tags, or a tag-4 field's length prefix — is a hard error and the
@@ -542,14 +545,56 @@ permitted by the manifest above — never any of the seven frozen stems
 those are written once by the reference binary's refuse-if-exists
 `write_frozen_grant_stems_once`). The
 split is deliberate: a grant re-cut must not silently rewrite the other four
-families, and vice versa:
+families, and vice versa.
+
+The four non-grant families regenerate in place:
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \
   regenerate_golden_vectors -- --ignored
+```
+
+**A grant re-cut is a CEREMONY, never an in-place write** — the provenance
+section requires the independent derivation to agree with the encoder BEFORE
+committed bytes move, so candidates are staged out-of-repo and reconciled
+first (the discipline the original cut ran):
+
+```
+# 1. STAGE — a fresh, empty, out-of-repo directory. Run BOTH stagers: the
+#    reconciliation judges the full corpus, so the frozen stems are staged
+#    too even when only the live stems are being re-cut.
+export PROXENOS_GRANT_VECTOR_DIR=/tmp/grant-stage
+cargo test -p proxenos-mesh-cert --test format_freeze_table \
+  regenerate_grant_vectors -- --ignored
+cargo test -p proxenos-mesh-cert --test grant_vector_reference \
+  write_frozen_grant_stems_once -- --ignored
+
+# 2. RECONCILE — REQUIRED before promotion. The handwritten derivation must
+#    match every staged candidate byte-for-byte; the runner refuses the
+#    committed directory (a tautology) and any stray or missing file.
+cargo test -p proxenos-mesh-cert --test grant_vector_reference \
+  reconcile_staged_candidates -- --ignored
+
+# 3. PROMOTE — only after 2 passes: unset the override and write the live
+#    stems at their default path, then confirm the promotion against the
+#    stage and run the default gates.
+unset PROXENOS_GRANT_VECTOR_DIR
 cargo test -p proxenos-mesh-cert --test format_freeze_table \
   regenerate_grant_vectors -- --ignored
 ```
+
+A frozen-stem change is rarer and stricter: it exists only as a deliberate
+manifest amendment, and it promotes **from the stage** — after step 2
+passes, byte-compare the UNAFFECTED frozen files in the stage against the
+committed tree (RFC 6979 determinism means any difference is a finding, not
+noise), then copy only the affected stem's three reconciled files from the
+staging directory into `tests/vectors/`. That is exactly how the
+decode-granularity stem landed. `write_frozen_grant_stems_once` at the
+default path serves only a from-scratch cut: it checks ALL frozen targets
+and refuses while ANY exists, so it never writes into a populated
+directory — selective promotion is the copy, never the writer. After any
+promotion, the default gates — both judges plus the corpus-inventory check
+— are the acceptance bar.
 
 The signing scalar is test-only and deliberately public.
 

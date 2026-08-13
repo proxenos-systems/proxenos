@@ -1102,10 +1102,17 @@ const GRANT_SET_WIRE_FIELDS: &[GrantWireField] = &[
 ///
 /// **Grant plane only.** `mod grant` is private (`lib.rs` re-exports
 /// selectively), so this function is mechanically unreachable from the cert,
-/// revocation, snapshot, envelope and voucher paths. That is deliberate and is
-/// the enforcement: those five formats are frozen with committed vectors and
-/// live fleet artifacts, and the strictness-only verifier-policy rule does not
-/// license invalidating bytes seats already hold.
+/// revocation, snapshot, envelope and voucher paths. That is deliberate and
+/// is the enforcement — but NOT because a scan would invalidate bytes seats
+/// already hold: ADR 0029's scope correction retired that first rationale
+/// (every live artifact on those planes came from our own canonical encoder,
+/// so the scan would be a pure acceptance narrowing there too). The standing
+/// reasons: encoding latitude becomes divergence only when a second
+/// implementation reads a plane, and only the grant plane has one (the A3
+/// independent derivation); and enabling a new refusal path on planes with
+/// live fleet artifacts is a rollout to sequence deliberately — scan the
+/// live bytes first, then enforce (`future/0070`'s voucher trigger) — never
+/// a silent flip.
 fn scan_canonical_grant_wire(bytes: &[u8], known: &[GrantWireField]) -> Result<(), GrantError> {
     let mut nested = Vec::new();
     walk_grant_wire(bytes, known, &mut nested)?;
@@ -1605,10 +1612,12 @@ pub fn assemble_grant_record(
 // Deliberately does NOT run `scan_canonical_grant_wire`: these are bytes OUR
 // signing-bytes seam produced and the device merely signed, so a scan here could
 // only fire if the device corrupted them — in which case the signature fails at
-// the first verify anyway. REVISIT when the Swift side CONSTRUCTS signing bytes
-// independently rather than echoing ours (post-A3, per the vectors manifest's
-// independent-derivation plan): assemble then becomes the first point a foreign
-// encoder's output enters, and should gain the scan.
+// the first verify anyway. REVISIT when a FOREIGN encoder's output first
+// enters this seam — a Swift/phone assembler CONSTRUCTING signing bytes
+// rather than echoing ours (the A3 reference derivation exists, but it is
+// test-side and never assembles through here): at that point assemble becomes
+// the first ingress for a second implementation's bytes, and should gain the
+// scan.
 fn assemble_grant_record_with_profiles(
     profile: GrantProfile,
     signing_bytes: Vec<u8>,
@@ -1936,17 +1945,20 @@ impl VerifiedGrantSet {
     }
 
     /// The records that verified. Records that failed their own signature or
-    /// shape are absent: they dropped, exactly as an invalid cert inside a
-    /// valid snapshot does.
+    /// shape are absent — as are records whose wrapper was ambiguously
+    /// encoded or whose wrapper body did not decode: they dropped, exactly
+    /// as an invalid cert inside a valid snapshot does.
     pub fn records(&self) -> &[VerifiedGrantRecord] {
         &self.records
     }
 
     /// How many records were dropped for failing their own signature or shape,
-    /// or for arriving in an ambiguously encoded [`GrantRecord`] wrapper.
-    /// Dropping keeps one bad record from denying the whole fleet, but silence
-    /// would leave an operator with a grant that never works and no signal —
-    /// so the installer audits this rather than ignoring it.
+    /// or for arriving in an ambiguously encoded [`GrantRecord`] wrapper, or
+    /// in one whose body did not decode at all (the wire-view drop
+    /// granularity). Dropping keeps one bad record from denying the whole
+    /// fleet, but silence would leave an operator with a grant that never
+    /// works and no signal — so the installer audits this rather than
+    /// ignoring it.
     pub fn dropped_unverifiable(&self) -> usize {
         self.dropped_unverifiable
     }

@@ -680,3 +680,27 @@ pinned (`the_record_ceiling_judges_the_raw_count_before_any_drop`:
 before any drop); (3) ADR 0029's failure-granularity clause now records the
 decode-layer half — undecodable wrapper bodies drop, tag-4 bodies stay
 opaque during container decoding.
+
+Sol's final pass approved the implementation and corpus and asked for the
+re-cut ceremony to be documented; applied with its cleanups: the manifest's
+regeneration section now spells the three-step ceremony (stage BOTH writer
+outputs out-of-repo → `reconcile_staged_candidates` REQUIRED → promote:
+live stems via the regenerator at default paths, frozen changes by copying
+the affected stem's reconciled files from the stage — see below), and
+`reconcile_staged_candidates` now refuses the committed
+directory (a tautology dressed as validation) and any stray or missing
+staged file (exact inventory equality against the manifest's 39 — both
+guards proven to fire). The `VerifiedGrantSet` accessor docs carry the
+undecodable-wrapper drop case, and the manifest's mislabeled
+"unknown-outer-tag artifacts" sentence now states what the unknown-field
+artifacts actually are: unknown fields INSIDE the signed payloads, admitted
+by rule 7, distinct from the unscanned outer envelope. Its recheck caught
+the first ceremony draft's frozen-promotion recipe contradicting the
+writer's refuse-if-any-exists check — corrected to promote-from-stage (copy
+the affected stem's reconciled files; the writer serves only a from-scratch
+cut), which is how the 13th stem actually landed — and retired two stale
+grant.rs comments: the scan's grant-plane-only rustdoc now carries ADR
+0029's corrected scope rationale instead of the falsified
+would-invalidate-held-bytes one, and the `assemble_grant_record` REVISIT
+now names its real trigger (a foreign encoder's output entering the
+assembly seam, not "post-A3").
