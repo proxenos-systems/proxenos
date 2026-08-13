@@ -2,10 +2,11 @@
 
 > **Status:** Proposed
 > **Date:** 2026-08-08
-> **Amended:** 2026-08-12 — version-profile, rollout, and retirement discipline
-> in decision 10; 2026-08-11 — typed-principal addenda on decisions 1, 2, and
-> 8 (the subject stays untyped; the acting principal is a post-A3 binding-plane
-> dimension).
+> **Amended:** 2026-08-13 — the canonical wire language on decision 1 (unknown
+> tags stay accepted; ambiguous encodings do not); 2026-08-12 — version-profile,
+> rollout, and retirement discipline in decision 10; 2026-08-11 —
+> typed-principal addenda on decisions 1, 2, and 8 (the subject stays untyped;
+> the acting principal is a post-A3 binding-plane dimension).
 
 Proposed at the gortyn track opening; flips to Accepted when the
 gortyn/phase-1 increment-0 spike passes its gates (G1–G5) — the model is
@@ -129,6 +130,49 @@ file-based ceremony I/O as a load-bearing isolation property.
      theater: agent requests are indistinguishable from the human's and
      simply ride the human's grant. Schedule and duties: the phase-1 PRD's
      resolved open-decision entry (the phase-3 increment-2 window).
+   - *Amended 2026-08-13 (the canonical wire language, operator-ratified).*
+     **Unknown TAGS stay accepted; ambiguous ENCODINGS do not.** The append-only
+     rule above is about *tags* — which additive facts a v1 verifier may
+     correctly ignore — and it is unchanged. It says nothing about how a given
+     field set may be spelled in bytes, and prost's acceptance there is wide:
+     non-minimal varints in keys, length prefixes and values; a repeated
+     occurrence of a non-repeated tag (last-wins, so two `seat_device_uuid`
+     fields make one signature name two seats); a `uint32` varint that silently
+     truncates (`class = 0x1_0000_0001` decodes as `1` and resolves the
+     ssh-admission label); `bool` spelled by any of 2⁶⁴−1 nonzero values inside
+     a human-approved artifact; and proto3 group wire types, which the language
+     does not have. Each is a distinct byte string mapping to a message a
+     conforming second implementation could map differently — and the A3 golden
+     vectors cannot see any of it, because every vector is produced by our own
+     encoder and is therefore already canonical.
+     Grant-plane payload bytes are therefore **wire-scanned at verify**, after
+     the signature and before the shape guards, under eight rules: minimal
+     varints in all three positions; a varint on a known tag fits its declared
+     type; group wire types refused; non-decreasing tag order; no repeat of a
+     known non-repeated tag; a known tag carries its declared wire type; unknown
+     tags accepted, repeatable, and free to carry any of the four legal wire
+     types; and exact termination with no trailing or truncated bytes. Scoping
+     the no-repeat rule to *known* tags is what preserves this decision's
+     evolution path: a future additive field may legitimately be `repeated`, and
+     a v1 verifier cannot know which unknown tags are plural.
+     Two consequences are deliberate. **The rule set is stricter than protobuf
+     requires** — non-decreasing order in particular is a dialect, chosen because
+     the direction is cheap to reverse (loosening a verifier is an acceptance
+     widening under the usual reader-first rollout) while the opposite is not:
+     adding a constraint post-freeze arrives as a new profile per class, by this
+     very decision. **And the scan descends one level into the `GrantRecord`
+     wrapper** nested in a set, because a wrapper body spelling
+     `payload_A, payload_B, sig_A, sig_B` is tag order 1,1,2,2 — legal under the
+     ordering rule, caught only by the no-repeat rule — and yields two coherent,
+     validly root-signed records to two readers, letting one signed set install a
+     record on one implementation that revocation-by-omission removed on another.
+     The unsigned outer envelope is deliberately NOT scanned: a courier could
+     hand over a different file regardless, so there is no "the signer approved
+     exactly this" claim for its framing to violate.
+     Scope is the grant plane alone. The cert, revocation, snapshot, envelope
+     and voucher formats are frozen with committed vectors and live fleet
+     artifacts; narrowing them retroactively would invalidate bytes seats already
+     hold, which the strictness-only verifier-policy rule does not license.
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never
