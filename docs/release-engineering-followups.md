@@ -196,6 +196,20 @@ links here rather than carrying the detail inline.
   enumeration — the repo is private today, but **turn `show_full_output`
   OFF (or accept public transcripts) at go-public**. Validation = the
   first substantive PR run after the fix lands.
+  **2026-08-13 — the workflow-validation trap, now fail-loud**: the
+  parenthetical above ("the action skips/401s PRs that touch it") is a
+  hard rule, not an aside. An edit to the trigger committed on a feature
+  branch (`e8ef198`) put that branch's copy of the workflow out of sync
+  with `main`, and the action's anti-tampering gate — *"the workflow file
+  must … have identical content to the version on the repository's
+  default branch"* — then skips the run **by exiting green**. **NEVER
+  carry an edit to `claude-code-review.yml` inside a PR you want
+  reviewed**; it can only take effect from `main`. Response: the trigger
+  fix (`ready_for_review`, so a draft marked ready is actually reviewed)
+  landed on `main` on its own, plus a guard step asserting
+  `steps.claude.outputs.conclusion == 'success'` — a review that never
+  executed now reports RED instead of passing for a clean one. `review`
+  is not a required check, so the guard never blocks a merge.
 - **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
   the `preflight` job skips the redundant CI run on the post-merge push to `main`
   when the merge introduced nothing beyond the already-tested PR head
