@@ -76,40 +76,43 @@ implementation, not just for this crate's tests.
 
 ## Required of the A3 cut
 
-Carry these into the grant golden vectors when A3 freezes them; each closes a
-gap the in-code tests cannot:
+The canonical file names, exact field values, record order, unknown-field
+suffix, refusal artifacts, and provenance requirements live in the
+[`proxenos-mesh-cert` A3 grant-vector manifest](../../../proxenos-mesh-cert/tests/vectors/README.md#a3-grant-vector-manifest).
+This file owns the binding inputs; that manifest owns the signed artifact cut.
 
-- **The set vector MUST carry a nonzero `refresh_interval_secs`.** An absent
-  cadence is indistinguishable from a dropped one, so a vector without it pins
-  nothing about tag 7 — and this is the field that fails OPEN when ignored (a
-  pre-field verifier silently falls back to local config alone). The in-code
-  literal-byte arms (`the_refresh_cadence_is_pinned_to_field_7_on_the_wire`)
-  pin the field number today; the committed bytes are what make a second
-  implementation conform.
-- **The record vector SHOULD carry `human_in_loop = true`**, for the same
-  reason: a false-valued bool is absent on the wire under prost, so a vector
-  built from the default pins nothing about tag 10.
-- **The record vector MUST carry a present `use_count` (`n ≥ 1`).** The third
-  field with that property and the widest-failing of the three: `None` on the
-  wire does not mean "no opinion", it means **unbounded uses within the
-  window**, so a verifier that drops tag 9 reads every counted grant — the
-  inference-egress budget, the count-of-1 admission grant — as a standing one
-  and never consults the ledger at all (`verify.rs`'s `None` arm returns
-  `Allow` without a `try_spend`; `mint_compare` already calls `(None,
-  Some(_))` a `BudgetWiden`). Both in-code fixtures mint `use_count: None`, so
-  a vector cut from them would pin nothing here. One record may carry this and
-  the `human_in_loop` mark together. In-code pin:
+The cut MUST satisfy all of these non-default coverage requirements:
+
+- **Set scope is mandatory:** `scope_device_uuid` MUST be present and equal the
+  canonical manifest's seat UUID. An absent option emits no field and therefore
+  pins neither the tag nor scoped-set semantics.
+- **Set issue time is mandatory:** `issued_at_unix` MUST be the manifest's
+  nonzero value. Zero is protobuf's wire-absent default and pins nothing about
+  tag 6 or the issue-time field used by staleness policy.
+- **Set cadence is mandatory:** `refresh_interval_secs` MUST be present and
+  nonzero. An absent cadence is indistinguishable from a dropped one and pins
+  nothing about tag 7; ignoring a declared cadence fails open by falling back
+  to local configuration alone. In-code pin:
+  `the_refresh_cadence_is_pinned_to_field_7_on_the_wire`.
+- **A true human mark is mandatory:** one record MUST carry
+  `human_in_loop = true`. False is absent on the prost wire, so an all-false
+  family pins nothing about tag 10. This is a MUST, not an optional coverage
+  suggestion.
+- **A counted grant is mandatory:** one record MUST carry a present
+  `use_count` (`n ≥ 1`). `None` means unbounded uses within the window, so a
+  verifier that drops tag 9 never consults the ledger. In-code pin:
   `the_use_budget_is_pinned_to_field_9_on_the_wire`.
-- **The cut MUST carry an unknown-payload-field ACCEPTANCE fixture**: payload
-  bytes bearing a deliberately-high unknown tag (the in-code pin uses field
-  1000, wire-type 2 — high so legitimate format growth never claims it),
-  correctly RE-SIGNED over the new bytes, that every verifier MUST accept
-  with semantics equal to the known-field decode. This is the one rule a
-  round-trip vector cannot pin: a canonicalizing or strict-refusing second
-  implementation passes every mint-produced vector and fails only on bytes
-  its own encoder would not emit. In-code pin:
-  `a_resigned_unknown_payload_field_verifies_with_known_field_semantics`
-  (record and set arms, nested-record drop covered).
-- Cut the set vector at the record ceiling only if it stays reviewable —
-  boundary behaviour is already covered in-code by
+- **Re-signed unknown-field acceptance is mandatory at both levels:** the
+  record payload and the outer set payload MUST carry the canonical manifest's
+  exact field-1000 suffix and remain accepted with equal known-field semantics.
+  This is the rule a round-trip vector cannot pin. In-code pin:
+  `a_resigned_unknown_payload_field_verifies_with_known_field_semantics`.
+
+The manifest assigns these marks across distinct launch-class records and
+defines the set's exact record order; do not substitute the crate's default
+fixtures or consolidate the requirements onto different records.
+
+- Do not cut the set vector at the record ceiling: the canonical manifest
+  requires exactly three records in a fixed order. Boundary behaviour remains
+  covered in-code by
   `the_set_record_ceiling_holds_at_both_edges_at_mint_and_at_verify`.

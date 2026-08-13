@@ -77,7 +77,9 @@ pre-format) and the code-complete
 [code security review](phase-1-code-security-review.md) (2026-08-12, pre-A3).
 The [A3 cut review brief](phase-1-a3-cut-review-brief.md) is the
 self-contained instruction set for the independent pre-freeze pass, to be run
-immediately before the golden vectors are cut.
+immediately before the golden vectors are cut. The resulting independent
+[A3 cut review](phase-1-a3-cut-review.md) records the exhaustive polarity audit,
+splice evidence and freeze findings.
 
 ### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
 

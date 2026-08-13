@@ -119,9 +119,15 @@ or version swap changes the preimage and fails.
 caller-supplied string. `candidates()` is private with exactly two callers,
 both strictly after the proof, so there is no third path to a binding.
 
-**Affirmative bits (df8a5b5).** Every defaultable field in the signed grant
-formats denies when absent; no widening is expressible as a deletion. Empty
-binding bytes refuse in all three launch classes.
+**Affirmative bits (df8a5b5).** Every binding wildcard is an affirmative bit,
+and every otherwise-defaultable binding dimension denies or narrows when
+absent; no binding widening is expressible as a deletion. Record/set constraint
+fields deliberately differ: `scope_device_uuid`, `issued_at_unix`,
+`use_count`, `human_in_loop` and `refresh_interval_secs` fail open to a
+verifier that predates them. The latter three landed before this review with
+literal wire pins; the independent A3 pass identified and closed the same gap
+for set scope and issue time before the cut. Empty binding bytes refuse in all
+three launch classes.
 
 **The restore witness (1aea189 / f27b473).** The witness is a keychain item at
 `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` — the class Apple excludes

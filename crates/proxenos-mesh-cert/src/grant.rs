@@ -1310,6 +1310,31 @@ mod tests {
     }
 
     #[test]
+    fn set_version_gate_precedes_the_signature() {
+        // The set gate has the same ordering contract as the record gate. The
+        // all-zero signature is not a valid P-256 signature, so reaching either
+        // signature parsing or verification would return a different error.
+        let root = MeshRoot::generate();
+        let payload = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION + 1,
+            seq: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let set = GrantSet {
+            payload: payload.encode_to_vec(),
+            root_sig: vec![0; 64],
+        };
+        assert_eq!(
+            verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).unwrap_err(),
+            GrantError::UnsupportedVersion
+        );
+    }
+
+    #[test]
     fn class_cannot_be_swapped_after_signing() {
         // The class lives inside the signed payload, so re-labelling a record
         // as another class invalidates the signature. Cross-class replay is
@@ -1833,8 +1858,123 @@ mod tests {
         );
     }
 
+    /// prost key byte for field 5, length-delimited wire type: `(5 << 3) | 2`.
+    const TAG5_LEN_KEY: u8 = 0x2A;
+
+    /// A canonical device UUID's exact byte length.
+    const DEVICE_UUID_WIRE_LEN: u8 = 0x24;
+
+    /// prost key byte for field 6, varint wire type: `(6 << 3) | 0`.
+    const TAG6_VARINT_KEY: u8 = 0x30;
+
     /// prost key byte for field 7, varint wire type: `(7 << 3) | 0`.
     const TAG7_VARINT_KEY: u8 = 0x38;
+
+    #[test]
+    fn the_set_scope_is_pinned_to_field_5_on_the_wire() {
+        // Scope is a constraint, not merely distribution metadata. A set
+        // scoped to A may still carry a valid record for B; B must refuse the
+        // set at the outer scope gate rather than install and use that record.
+        // If scope moved off tag 5, the literal read arm below would be dropped
+        // as unknown, decode as fleet-wide, and the set would verify on B.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let mut for_b = payload(GRANT_CLASS_SSH_ADMISSION);
+        for_b.seat_device_uuid = SEAT_B.into();
+        let record_for_b = root.mint_grant_record(for_b).expect("mint");
+
+        let mut scope_wire = vec![TAG5_LEN_KEY, DEVICE_UUID_WIRE_LEN];
+        scope_wire.extend_from_slice(SEAT_A.as_bytes());
+        assert_eq!(SEAT_A.len(), usize::from(DEVICE_UUID_WIRE_LEN));
+
+        // Writing: the scoped-set builder must emit tag 5, length 0x24, then
+        // the exact canonical UUID. issued_at=0 is omitted, making scope the
+        // final field and the byte assertion unambiguous.
+        let set = root
+            .sign_grant_set(1, 0, Some(SEAT_A), None, vec![record_for_b.clone()])
+            .expect("mint");
+        assert!(
+            set.payload.ends_with(&scope_wire),
+            "the scope must encode at field 5; payload = {:02x?}",
+            set.payload
+        );
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_B).unwrap_err(),
+            GrantError::ScopeMismatch
+        );
+
+        // Reading: append literal tag-5 bytes to an otherwise fleet-wide set
+        // and re-sign the received bytes. This arm is independent of the
+        // struct's field annotation, so a renumbering cannot move both ends.
+        let base = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 2,
+            authority_key_sec1: pk.clone(),
+            records: vec![record_for_b],
+            scope_device_uuid: None,
+            issued_at_unix: 0,
+            refresh_interval_secs: None,
+        };
+        let mut bytes = base.encode_to_vec();
+        bytes.extend_from_slice(&scope_wire);
+        let literal = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&literal, &pk, SEAT_B).unwrap_err(),
+            GrantError::ScopeMismatch
+        );
+    }
+
+    #[test]
+    fn the_set_issue_time_is_pinned_to_field_6_on_the_wire() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        const ISSUED_AT_300: [u8; 3] = [TAG6_VARINT_KEY, 0xAC, 0x02];
+
+        // Writing: 300 must appear as tag 6 followed by varint(300). With no
+        // later non-default fields, these are the payload's final three bytes.
+        let set = root
+            .sign_grant_set(1, 300, None, None, vec![])
+            .expect("mint");
+        assert!(
+            set.payload.ends_with(&ISSUED_AT_300),
+            "issued_at must encode at field 6; payload = {:02x?}",
+            set.payload
+        );
+        assert_eq!(
+            verify_grant_set(&set, &pk, SEAT_A)
+                .expect("verify")
+                .issued_at_unix(),
+            300
+        );
+
+        // Reading: start from the absent/default value and append literal
+        // field-6 bytes. If the field moved, prost would discard these bytes
+        // and the accessor would return zero instead of 300.
+        let base = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION,
+            seq: 2,
+            authority_key_sec1: pk.clone(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: 0,
+            refresh_interval_secs: None,
+        };
+        let mut bytes = base.encode_to_vec();
+        bytes.extend_from_slice(&ISSUED_AT_300);
+        let literal = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_set(&literal, &pk, SEAT_A)
+                .expect("literal field 6 must decode")
+                .issued_at_unix(),
+            300
+        );
+    }
 
     #[test]
     fn the_refresh_cadence_is_pinned_to_field_7_on_the_wire() {

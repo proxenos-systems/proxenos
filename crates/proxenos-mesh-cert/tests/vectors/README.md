@@ -39,6 +39,155 @@ mnemonics (`…ec0a` / `…ec0b`).
 | `swift-v3-cert-cap-signing-bytes.bin` / `swift-v3-cert-cap-sig.bin` | gortyn/1.1 session B, layer 2 — the capability-slot-bearing v3 fixture (tail "swiftc") |
 | `swift-v3-snapshot-2.bin` | gortyn/1.1 session B, layer 2 — the epoch-2 relay-bearing v3 snapshot (`swift_v3_*_is_byte_identical_and_production_valid` byte-compares + Production-verifies these) |
 
+## A3 grant-vector manifest
+
+This is the canonical, decision-complete contract for the **future A3 cut** of
+grant-record and grant-set vectors. The files named in this section do not
+exist yet and this section does not authorize an early binary cut. A3 is
+complete only when the committed artifacts, the default Rust gate, and the
+independent derivation described below all agree byte-for-byte.
+
+All valid grant signatures use the existing test-only `VECTOR_SIGNING_SCALAR`, whose
+exact bytes are `01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13
+14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20`, its already-committed
+`root-pub.sec1`, and deterministic RFC 6979 P-256 ECDSA. A
+record signature covers its class-specific domain label followed by the
+received payload bytes; a set signature covers
+`proxenos-grant-set-v1\0 || payload`. The label is never stored in a
+`*-payload.bin` file. Both full wrappers encode their payload at tag 1 and
+their signature at tag 2, in that order. Every stem has exactly this
+three-file shape:
+
+| Suffix | Contents |
+|---|---|
+| `-payload.bin` | The bare protobuf payload bytes that follow the domain label in the signed message |
+| `-sig.bin` | The 64-byte raw `r\|\|s` signature |
+| `.bin` | The full protobuf `GrantRecord` or `GrantSet`, containing those exact payload and signature bytes |
+
+### Live acceptance artifacts
+
+The A3 live family has these four stems, each with all three files above:
+
+| Stem | Domain label | Artifact |
+|---|---|---|
+| `grant-ssh-admission-v1` | `proxenos-grant-ssh-admission-v1\0` | One v1 SSH-admission record |
+| `grant-ssh-signing-v1` | `proxenos-grant-ssh-signing-v1\0` | One v1 SSH-signing record |
+| `grant-inference-egress-v1` | `proxenos-grant-inference-egress-v1\0` | One v1 inference-egress record |
+| `grant-set-v1` | `proxenos-grant-set-v1\0` | One v1 set containing those three exact full records |
+
+The three record payloads use the following exact manifest. A binding value is
+the byte-for-byte content of the named file in
+`../../../proxenos-grants/tests/vectors/`, not a re-encoding performed inside
+the grant-vector generator.
+
+| Field | `grant-ssh-admission-v1` | `grant-ssh-signing-v1` | `grant-inference-egress-v1` |
+|---|---|---|---|
+| `format_version` (tag 1) | `1` | `1` | `1` |
+| `grant_id` (tag 2) | `vector-grant-ssh-admission` | `vector-grant-ssh-signing` | `vector-grant-inference-egress` |
+| `subject_user` (tag 3) | `abcdef01-2345-4678-9abc-def012345678` | same | same |
+| `seat_device_uuid` (tag 4) | `00000000-0000-4000-8000-0000000000da` | same | same |
+| `class` (tag 5) | `ssh-admission` (`1`) | `ssh-signing` (`2`) | `inference-egress` (`3`) |
+| `binding` (tag 6) | `binding-ssh-admission.bin` | `binding-ssh-signing-wildcards.bin` | `binding-inference-egress-any.bin` |
+| `not_before_unix` (tag 7) | `1_800_000_000` | same | same |
+| `expires_at_unix` (tag 8) | `1_800_003_600` | same | same |
+| `use_count` (optional tag 9) | `None` (absent) | `None` (absent) | `Some(7)` |
+| `human_in_loop` (tag 10) | `false` | `true` | `false` |
+
+`grant-set-v1` has this exact payload manifest:
+
+| Field | Value |
+|---|---|
+| `format_version` (tag 1) | `1` |
+| `seq` (tag 2) | `23` |
+| `authority_key_sec1` (tag 3) | The exact bytes of `root-pub.sec1` |
+| `records` (repeated tag 4) | The exact full records `grant-ssh-admission-v1.bin`, `grant-ssh-signing-v1.bin`, `grant-inference-egress-v1.bin`, in that order |
+| `scope_device_uuid` (optional tag 5) | `Some("00000000-0000-4000-8000-0000000000da")` |
+| `issued_at_unix` (tag 6) | `1_800_000_123` |
+| `refresh_interval_secs` (optional tag 7) | `Some(86_400)` |
+
+The affirmative/non-default values are load-bearing. In particular, A3 MUST
+not replace the present set scope, nonzero issue time, present refresh cadence,
+true `human_in_loop`, or present `use_count` with their wire-absent defaults.
+The default gate MUST verify `grant-set-v1` successfully for the manifest seat
+and require exact `ScopeMismatch` for
+`00000000-0000-4000-8000-0000000000db`, then assert every exposed set field
+and all three records field-for-field.
+
+### Unknown-field acceptance artifacts
+
+The record/set plane verifies signatures over the received bytes and accepts
+unknown payload fields. A3 therefore also commits these two live acceptance
+stems, again with `-payload.bin`, `-sig.bin`, and `.bin`:
+
+- `grant-ssh-admission-v1-unknown-field` starts with the exact
+  `grant-ssh-admission-v1` payload, appends the six bytes
+  `C2 3E 03 AA BB CC` (field 1000, length-delimited, three-byte body), and is
+  re-signed under the SSH-admission v1 label. Its known-field semantics MUST
+  equal `grant-ssh-admission-v1`; accepting it is required.
+- `grant-set-v1-unknown-field` uses the exact non-record set fields from
+  `grant-set-v1`, contains the unknown-field admission record above followed
+  by the ordinary signing and inference records in the canonical three-record
+  order, appends the same six bytes to the **outer set payload**, and is
+  re-signed under the set v1 label. Verification MUST retain all three records,
+  report zero unverifiable records, and expose known-field set semantics equal
+  to `grant-set-v1`.
+
+The suffix must appear inside the nested admission record's signed payload and
+again at the end of the outer set's signed payload. A strict/canonicalizing
+decoder that refuses either occurrence is non-conforming.
+
+### Frozen refusal and mixed-version artifacts
+
+These three stems also have the same three-file shape. They are cut once,
+frozen, and excluded from every regeneration path after A3:
+
+| Stem | Exact construction | Required result |
+|---|---|---|
+| `grant-ssh-admission-v2-refused` | Otherwise follows the admission manifest above, but has `format_version = 2`, `grant_id = "vector-grant-ssh-admission-v2-refused"`, and a `-sig.bin` of exactly 64 zero bytes | Record verification returns `UnsupportedVersion` before signature parsing or verification |
+| `grant-set-v2-refused` | Matches the non-version fields of `grant-set-v1` and embeds the exact three full v1 record files named there, in the same order, but has set `format_version = 2` and a `-sig.bin` of exactly 64 zero bytes | Set verification returns `UnsupportedVersion` before signature parsing or verification |
+| `grant-set-v1-with-v2-record` | A validly RFC-6979-signed v1 outer set with the same non-record fields as `grant-set-v1`; its record order is exactly `grant-ssh-admission-v1.bin`, then `grant-ssh-admission-v2-refused.bin` | The set is accepted with the v1 record retained, the v2 record dropped, and `dropped_unverifiable = 1` |
+
+The v1 and v2 records in the mixed set deliberately have distinct `grant_id`s.
+Reusing the v1 id would exercise the duplicate-id rule, which drops every copy,
+instead of proving the compatibility contract that an unsupported nested
+record drops without blocking set installation.
+
+Every refusal and mixed-version `-payload.bin` is the exact payload carried by
+its matching full `.bin`. For the two version-refusal stems, that means the
+zero signature remains outside the payload as wrapper tag 2; it is not part of
+the signed payload bytes.
+
+The v2 refusal payloads are intentionally constructed by the independent
+handwritten reference encoder, not by `grant_record_signing_bytes` or
+`grant_set_signing_bytes`: those production mint seams correctly stamp v1 and
+must not gain a test-only version override. The default Rust gate decodes the
+committed refusal wrappers and exercises the production verifier to the exact
+error above; it does not re-mint those frozen negative inputs.
+
+### Provenance and regeneration boundary
+
+Before A3 commits any bytes, the default integration test
+`../grant_vector_reference.rs` MUST derive the protobuf wire encoding manually
+from this manifest and compare every `*-payload.bin` and full `.bin`
+byte-for-byte. Its reference builder uses handwritten key, varint, and
+length-delimited construction and literal domain labels/scalars: it MUST NOT
+import `prost`, a generated schema, a project message type, or a project codec.
+It may use the existing `p256` dev dependency only to sign/verify bytes already
+derived independently. It also checks that each `*-sig.bin` is exactly the
+signature carried by its full artifact.
+
+The default `format_freeze_table` gate separately rebuilds all live semantic
+inputs through the production Rust API, reconstructs the RFC-6979 signatures,
+cryptographically verifies every accepted artifact, checks every expected
+refusal/result above, and compares all committed bytes. Thus the implementation
+that produces the vectors is not the only implementation judging its encoding.
+
+Once implemented, the ordinary regeneration path may write only the four live
+acceptance stems and the two unknown-field acceptance stems named above. It
+MUST NOT write the two v2 refusal stems or
+`grant-set-v1-with-v2-record`; those are executable frozen history, like the
+retained cert refusal families.
+
 ## The confirmation-words fixture (gortyn/1.1, ADR 0030 decision 4 as amended)
 
 `confirmation-words-v1.json` — the cross-language contract for the
@@ -130,8 +279,10 @@ it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change (writes ONLY the v3 + envelope + voucher + subscribe-bind
-families):
+vector change. Today this writes only the v3 + envelope + voucher +
+subscribe-bind families; the future A3 implementation adds only the six live
+grant stems permitted by the manifest above, never its frozen refusal or
+mixed-version stems:
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \
