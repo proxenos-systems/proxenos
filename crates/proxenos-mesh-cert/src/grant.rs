@@ -227,6 +227,26 @@ pub const MINT_CURRENT_GRANT_PROFILES: &[GrantProfile] = &[
     GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
 ];
 
+// "Exactly one mint-current profile per class" is a COMPILE error to violate,
+// not a test to remember: a second entry for one class would otherwise be
+// resolved by list position, silently deciding which version new records are
+// signed under. The runtime resolver refuses the same ambiguity for the
+// synthetic tables tests build; this covers the production one.
+const _: () = {
+    let mut i = 0;
+    while i < MINT_CURRENT_GRANT_PROFILES.len() {
+        let mut j = i + 1;
+        while j < MINT_CURRENT_GRANT_PROFILES.len() {
+            assert!(
+                MINT_CURRENT_GRANT_PROFILES[i].class != MINT_CURRENT_GRANT_PROFILES[j].class,
+                "MINT_CURRENT_GRANT_PROFILES must hold exactly one profile per class"
+            );
+            j += 1;
+        }
+        i += 1;
+    }
+};
+
 /// One accepted grant-set wire profile. Set evolution is intentionally
 /// independent of the record profiles carried inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -739,11 +759,16 @@ fn resolve_mint_current_grant_profile_in(
     if !is_known_grant_class(class) {
         return Err(GrantError::UnknownClass);
     }
-    profiles
-        .iter()
-        .copied()
-        .find(|profile| profile.class == class)
-        .ok_or(GrantError::ProfileNotMintCurrent)
+    let mut matching = profiles.iter().copied().filter(|p| p.class == class);
+    let current = matching.next().ok_or(GrantError::ProfileNotMintCurrent)?;
+    if matching.next().is_some() {
+        // Two mint-current profiles for one class. A `find()` here would pick
+        // by LIST POSITION, choosing which version new records are signed under
+        // by accident of ordering — a legacy-format downgrade that no error
+        // surface would ever mention. Refuse the ambiguity instead.
+        return Err(GrantError::ProfileMismatch);
+    }
+    Ok(current)
 }
 
 /// Resolve the one profile new records of `class` may be minted under now.
@@ -4440,6 +4465,47 @@ mod tests {
         assert_eq!(
             resolve_grant_profile(GRANT_CLASS_SSH_ADMISSION, 0),
             Err(GrantError::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn two_mint_current_profiles_for_one_class_refuse_rather_than_pick_by_position() {
+        // The production table cannot reach this state — a duplicate class is a
+        // COMPILE error (the const block beside MINT_CURRENT_GRANT_PROFILES).
+        // This covers the other half: any table, including the synthetic ones
+        // these tests build, must refuse the ambiguity rather than resolve it by
+        // list position, which would silently choose which version new records
+        // are signed under.
+        const V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_ADMISSION,
+            format_version: 2,
+            domain_label: b"nonnormative-test-ssh-admission-v2\0",
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const AMBIGUOUS: &[GrantProfile] = &[GRANT_SSH_ADMISSION_PROFILE_V1, V2];
+
+        assert_eq!(
+            resolve_mint_current_grant_profile_in(AMBIGUOUS, GRANT_CLASS_SSH_ADMISSION),
+            Err(GrantError::ProfileMismatch)
+        );
+        // Order-independent: reversing the table must not change the verdict,
+        // which is exactly what `find()` could not promise.
+        const REVERSED: &[GrantProfile] = &[V2, GRANT_SSH_ADMISSION_PROFILE_V1];
+        assert_eq!(
+            resolve_mint_current_grant_profile_in(REVERSED, GRANT_CLASS_SSH_ADMISSION),
+            Err(GrantError::ProfileMismatch)
+        );
+        // An unrelated class in the same table still resolves.
+        assert_eq!(
+            resolve_mint_current_grant_profile_in(
+                &[
+                    GRANT_SSH_ADMISSION_PROFILE_V1,
+                    V2,
+                    GRANT_SSH_SIGNING_PROFILE_V1
+                ],
+                GRANT_CLASS_SSH_SIGNING,
+            ),
+            Ok(GRANT_SSH_SIGNING_PROFILE_V1)
         );
     }
 

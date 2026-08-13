@@ -597,6 +597,21 @@ async fn an_unclassified_model_cannot_satisfy_a_class_constrained_grant() {
 }
 
 #[test]
+fn the_staleness_constants_are_pinned() {
+    // The literal-value pin its siblings already carry
+    // (`ENVELOPE_FORWARD_SKEW_SECS` = 120 and `VOUCHER_FORWARD_SKEW_SECS` = 300
+    // in mesh-cert's freeze table). Behavioural coverage exists —
+    // `a_future_dated_set_is_refused_rather_than_read_as_eternally_fresh` uses
+    // its own literal — but nothing pinned the value, so a widened skew would
+    // silently enlarge the window in which a forward-dated set reads as fresh.
+    assert_eq!(proxenos_grants::GRANT_SET_FORWARD_SKEW_SECS, 300);
+    assert_eq!(
+        proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+        90 * 24 * 3600
+    );
+}
+
+#[test]
 fn deny_reason_strings_are_the_frozen_vocabulary() {
     for reason in [
         DenyReason::NoGrantSet,
