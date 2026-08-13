@@ -162,7 +162,13 @@ guards, and a conforming implementation refuses on:
 6. a known tag carrying the wrong wire type for its declared type;
 7. — (unknown tags are exempt from 2, 5 and 6: they are accepted, may repeat,
    and may carry any of the four legal wire types);
-8. a truncated or overrun frame, or trailing bytes after the last field.
+8. a truncated or overrun frame, trailing bytes after the last field, or a
+   field key above the wire grammar's ceiling — a key varint above
+   `u32::MAX`, equivalently a tag above 2^29 − 1, protobuf's own
+   field-number ceiling. (Added 2026-08-13, the post-cut review's F1: the
+   production reader is structurally bounded there, so a second
+   implementation without the bound reads signed bytes every Rust seat
+   refuses.)
 
 **Rule 4 is a deliberate dialect, and must be implemented rather than
 inferred.** Protobuf does not require ascending field order, so an

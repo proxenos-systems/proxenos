@@ -561,3 +561,45 @@ acceptance files, and committed max-version refusal/mixed files exist and pass
 the default gate. *(Satisfied at the 2026-08-13 cut, in that order —
 derivation first, reconciliation out-of-repo, operator greenlight, then the
 files; see the A3-02/A3-03 close texts.)*
+
+## Post-cut verification (2026-08-13, independent)
+
+A fresh reviewer with no prior session context verified the executed cut at
+`236ac94` against the amended manifest, per the adapted brief (the pre-cut
+polarity audit was not re-run — it is this document's earlier half). Method:
+full-file reads; an independent hand-rolled python wire decoder plus a
+pure-python P-256 verifier, trusting no Rust test's own assertions.
+
+- **Byte conformance:** 213 independent checks across all 12 stems, zero
+  failures — every payload field value, tag sequence, minimal encoding,
+  three-file shape, embedded record ordering, binding byte-equality against
+  the `proxenos-grants` files, and the `root-pub.sec1` = scalar×G identity;
+  all ten non-zero signatures verify over `label || payload`, and exactly
+  the two named version-refusal signatures are 64 zero bytes.
+- **Isolation:** the reference binary imports only `p256::ecdsa` and
+  `std::path` — no prost, no project types, no production-source reads;
+  varint reading is hand-rolled with consumed-length minimality.
+- **Splices:** one byte flipped per family (live acceptance, frozen
+  version-refusal, frozen canonical) — in every case both judges failed
+  naming the stem, including the frozen stems' re-derivation coupling
+  firing on the acceptance-byte splice; each restored, tree clean.
+- **Writer orphanhood:** `regenerate_grant_vectors` writes exactly the six
+  live stems; `regenerate_golden_vectors` and `regenerate_binding_vectors`
+  write no grant stem; `write_frozen_grant_stems_once`, run against the
+  committed tree, REFUSED listing all 18 frozen files and wrote nothing.
+- **Scan position/results and doc-tree consistency:** verified as the close
+  texts state.
+
+**F1 (bucket A, low, confidence 9) — the rule list stated no field-number
+ceiling.** prost's `decode_key` refuses any key varint above `u32::MAX`, so
+the production scan is structurally bounded at tag 2^29 − 1, while the
+reference reader (and the manifest text) accepted unknown tags up to
+2^32 − 1: the two judges disagreed on a signer-only-reachable input, and a
+manifest-derived second implementation would read signed bytes every Rust
+seat refuses. **Fixed same day, before push:** rule 8 now names the key
+ceiling; the reference's `read_field` refuses a key above `u32::MAX`; the
+synthetic-rules test pins both sides of the boundary (tag 2^29 − 1 accepted
+as unknown, one past refused). Text + reference-test only — no committed
+byte moved. Discrimination: the new boundary arms fail on the pre-fix
+reader by construction (the ceiling check is the only refusal on that
+path).

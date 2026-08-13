@@ -257,7 +257,15 @@ struct Field {
 /// are the walker's, because they need the known-field table and tag history.
 fn read_field(bytes: &[u8], pos: &mut usize) -> Result<Field, Violation> {
     let key = read_varint(bytes, pos)?;
-    let tag = u32::try_from(key >> 3).map_err(|_| Violation::Frame)?;
+    // Rule 8's key ceiling (the post-cut review's F1): a key varint above
+    // `u32::MAX` — equivalently a tag above 2^29 − 1, protobuf's own
+    // field-number ceiling — refuses. The production reader is structurally
+    // bounded there, so accepting more here would make the two judges
+    // disagree on signed bytes.
+    if key > u64::from(u32::MAX) {
+        return Err(Violation::Frame);
+    }
+    let tag = (key >> 3) as u32;
     if tag == 0 {
         return Err(Violation::Frame);
     }
@@ -980,6 +988,18 @@ fn every_scan_rule_and_exemption_fires_on_synthetic_messages() {
     unknown_ok.extend_from_slice(&[0xDD, 0x3E]); // tag 1003, fixed32
     unknown_ok.extend_from_slice(&[0u8; 4]);
     assert_eq!(scan_flat(&unknown_ok, RECORD_FIELDS), Ok(()));
+    // Rule 8's key ceiling (the post-cut review's F1): the LAST legal field
+    // number (2^29 − 1) is accepted as an unknown tag; one past it — a key
+    // varint above u32::MAX — refuses, matching the production reader's
+    // structural bound.
+    let at_ceiling = field_varint((1 << 29) - 1, 1);
+    assert_eq!(scan_flat(&at_ceiling, RECORD_FIELDS), Ok(()));
+    let mut above_ceiling = varint(1u64 << 32); // the key for tag 2^29, wire 0
+    above_ceiling.push(0x01);
+    assert_eq!(
+        scan_flat(&above_ceiling, RECORD_FIELDS),
+        Err(Violation::Frame)
+    );
     // Rule 8 — truncated value, length overrun, oversized varint.
     assert_eq!(scan_flat(&[0x08], RECORD_FIELDS), Err(Violation::Frame));
     assert_eq!(
