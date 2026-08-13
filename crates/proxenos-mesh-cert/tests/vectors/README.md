@@ -55,8 +55,10 @@ record signature covers its class-specific domain label followed by the
 received payload bytes; a set signature covers
 `proxenos-grant-set-v1\0 || payload`. The label is never stored in a
 `*-payload.bin` file. Both full wrappers encode their payload at tag 1 and
-their signature at tag 2, in that order. Every stem has exactly this
-three-file shape:
+their signature at tag 2, in that order. The cut contains exactly nine stems
+and 27 files: six live/unknown-field stems and three frozen max-version stems.
+The already-committed `root-pub.sec1` is reused and is not one of those 27.
+Every stem has exactly this three-file shape:
 
 | Suffix | Contents |
 |---|---|
@@ -64,9 +66,11 @@ three-file shape:
 | `-sig.bin` | The 64-byte raw `r\|\|s` signature |
 | `.bin` | The full protobuf `GrantRecord` or `GrantSet`, containing those exact payload and signature bytes |
 
-### Live acceptance artifacts
+### Launch-v1 acceptance artifacts
 
-The A3 live family has these four stems, each with all three files above:
+The A3 launch family has these four stems, each with all three files above.
+"Acceptance" is a reader property, not a promise that v1 remains mint-current
+or reader-supported forever:
 
 | Stem | Domain label | Artifact |
 |---|---|---|
@@ -136,33 +140,58 @@ The suffix must appear inside the nested admission record's signed payload and
 again at the end of the outer set's signed payload. A strict/canonicalizing
 decoder that refuses either occurrence is non-conforming.
 
-### Frozen refusal and mixed-version artifacts
+### Frozen evergreen version-refusal artifacts
 
 These three stems also have the same three-file shape. They are cut once,
 frozen, and excluded from every regeneration path after A3:
 
 | Stem | Exact construction | Required result |
 |---|---|---|
-| `grant-ssh-admission-v2-refused` | Otherwise follows the admission manifest above, but has `format_version = 2`, `grant_id = "vector-grant-ssh-admission-v2-refused"`, and a `-sig.bin` of exactly 64 zero bytes | Record verification returns `UnsupportedVersion` before signature parsing or verification |
-| `grant-set-v2-refused` | Matches the non-version fields of `grant-set-v1` and embeds the exact three full v1 record files named there, in the same order, but has set `format_version = 2` and a `-sig.bin` of exactly 64 zero bytes | Set verification returns `UnsupportedVersion` before signature parsing or verification |
-| `grant-set-v1-with-v2-record` | A validly RFC-6979-signed v1 outer set with the same non-record fields as `grant-set-v1`; its record order is exactly `grant-ssh-admission-v1.bin`, then `grant-ssh-admission-v2-refused.bin` | The set is accepted with the v1 record retained, the v2 record dropped, and `dropped_unverifiable = 1` |
+| `grant-ssh-admission-version-max-refused` | Otherwise follows the admission manifest above, but has `format_version = 4_294_967_295` (`u32::MAX`), `grant_id = "vector-grant-ssh-admission-version-max-refused"`, and a `-sig.bin` of exactly 64 zero bytes | Record verification returns `UnsupportedVersion` before signature parsing or verification |
+| `grant-set-version-max-refused` | Matches the non-version fields of `grant-set-v1` and embeds the exact three full v1 record files named there, in the same order, but has set `format_version = 4_294_967_295` and a `-sig.bin` of exactly 64 zero bytes | Set verification returns `UnsupportedVersion` before signature parsing or verification |
+| `grant-set-v1-with-version-max-record` | A validly RFC-6979-signed v1 outer set with the same non-record fields as `grant-set-v1`; its record order is exactly `grant-ssh-admission-v1.bin`, then `grant-ssh-admission-version-max-refused.bin` | The set is accepted with the v1 record retained, the max-version record dropped, and `dropped_unverifiable = 1` |
 
-The v1 and v2 records in the mixed set deliberately have distinct `grant_id`s.
-Reusing the v1 id would exercise the duplicate-id rule, which drops every copy,
-instead of proving the compatibility contract that an unsupported nested
-record drops without blocking set installation.
+Version `0` (protobuf's absent/default scalar) and `u32::MAX` are permanently
+unassignable in both the record and grant-set version namespaces. The max value
+therefore gives the current production verifier an evergreen unsupported input;
+unlike a v2 refusal fixture, its required result cannot become stale when one
+class later adopts v2. In both max-version payloads, field 1 is the exact six
+bytes `08 FF FF FF FF 0F` (tag 1 followed by canonical protobuf `u32::MAX`).
+The v1 and max-version records in the mixed set
+deliberately have distinct `grant_id`s. Reusing the v1 id would exercise the
+duplicate-id rule, which drops every copy, instead of proving the compatibility
+contract that an unsupported nested record drops without blocking set
+installation. Real migrations are stricter: after readers land, one later set
+atomically omits the old record and inserts the new-profile replacement under
+a distinct id. Semantically equivalent old/new records MUST NOT overlap even
+under different ids, because independently spendable counted records can double
+the intended budget. Mixed profiles are permitted only for genuinely distinct
+authorizations.
 
 Every refusal and mixed-version `-payload.bin` is the exact payload carried by
 its matching full `.bin`. For the two version-refusal stems, that means the
 zero signature remains outside the payload as wrapper tag 2; it is not part of
 the signed payload bytes.
 
-The v2 refusal payloads are intentionally constructed by the independent
-handwritten reference encoder, not by `grant_record_signing_bytes` or
-`grant_set_signing_bytes`: those production mint seams correctly stamp v1 and
-must not gain a test-only version override. The default Rust gate decodes the
-committed refusal wrappers and exercises the production verifier to the exact
-error above; it does not re-mint those frozen negative inputs.
+The max-version refusal payloads are intentionally constructed by the
+independent handwritten reference encoder, not by
+`grant_record_signing_bytes` or `grant_set_signing_bytes`: those production
+mint seams correctly stamp the selected mint-current profile and must not gain
+a test-only version override. An accepted historical profile returns
+`ProfileNotMintCurrent` (`profile_not_mint_current`); the fixture path must
+never weaken that production guard merely to manufacture a negative artifact.
+The default Rust gate decodes the committed refusal wrappers and exercises the
+production verifier to the exact result above; it does not re-mint those frozen
+negative inputs.
+
+A3 commits no v2 grant bytes and assigns no v2 binding encoding, signature
+label, or set semantics. In-code tests may construct private synthetic v2
+profiles and labels to rehearse launch-v1 `UnsupportedVersion`, nested-record
+dropping, and transition/retirement mechanics, but those values are
+nonnormative, test-only, and never golden vectors. A real per-class v2 cut
+defines its label, binding semantics, acceptance artifacts, and reader-first
+rollout together. A set v2, if ever needed, is a separate decision and cut;
+record-profile growth does not imply it.
 
 ### Provenance and regeneration boundary
 
@@ -176,17 +205,42 @@ It may use the existing `p256` dev dependency only to sign/verify bytes already
 derived independently. It also checks that each `*-sig.bin` is exactly the
 signature carried by its full artifact.
 
-The default `format_freeze_table` gate separately rebuilds all live semantic
-inputs through the production Rust API, reconstructs the RFC-6979 signatures,
-cryptographically verifies every accepted artifact, checks every expected
-refusal/result above, and compares all committed bytes. Thus the implementation
-that produces the vectors is not the only implementation judging its encoding.
+At the A3 cut, the default `format_freeze_table` gate separately rebuilds all
+launch-v1 semantic inputs through the production Rust API, reconstructs the
+RFC-6979 signatures, cryptographically verifies every accepted artifact,
+checks every expected refusal/result above, and compares all committed bytes.
+Thus the implementation that produces the vectors is not the only
+implementation judging its encoding.
 
-Once implemented, the ordinary regeneration path may write only the four live
-acceptance stems and the two unknown-field acceptance stems named above. It
-MUST NOT write the two v2 refusal stems or
-`grant-set-v1-with-v2-record`; those are executable frozen history, like the
-retained cert refusal families.
+When a class later advances its mint-current profile, the same change MUST move
+that class's v1 stems out of the production-mint rebuild/write path before the
+current-profile switch. During the compatibility interval, their committed
+bytes remain reader-acceptance fixtures and continue through the handwritten
+byte derivation plus production verifier; they are never re-minted through a
+historical-profile bypass. The new profile adds its own semantics, label,
+acceptance artifacts, and current-profile mint rebuild in that deliberate cut.
+A set-profile transition follows the same rule independently.
+
+At an eventual reader-retirement cut, the old bytes remain frozen and the
+handwritten derivation/signature checks remain. The current-production result
+is deliberately changed to refusal after the old entry leaves `SUPPORTED_*`;
+a record's exact result follows the resolver (`UnsupportedProfile` while its
+version remains known for another class, otherwise `UnsupportedVersion`), and
+an old set version returns `UnsupportedVersion`. A test-local historical
+profile table may retain executable compatibility evidence, but production
+assembly, verification, minting, and regeneration must not regain the retired
+entry. This two-step migration preserves old-reader coverage without making an
+old profile mintable forever.
+
+Once implemented, the ordinary regeneration path may write only the four
+launch-v1 acceptance stems and the two unknown-field acceptance stems named
+above while their profiles are mint-current. A later profile cut freezes the
+affected old stems as described above and adds only that cut's named current
+stems. No regeneration path may mint an accepted historical profile. It MUST
+NOT write `grant-ssh-admission-version-max-refused`,
+`grant-set-version-max-refused`, or
+`grant-set-v1-with-version-max-record`; those are executable frozen history,
+like the retained cert refusal families.
 
 ## The confirmation-words fixture (gortyn/1.1, ADR 0030 decision 4 as amended)
 
@@ -280,9 +334,9 @@ via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
 vector change. Today this writes only the v3 + envelope + voucher +
-subscribe-bind families; the future A3 implementation adds only the six live
-grant stems permitted by the manifest above, never its frozen refusal or
-mixed-version stems:
+subscribe-bind families; the future A3 implementation adds only the six
+launch-v1 grant stems permitted by the manifest above, never its three frozen
+max-version stems:
 
 ```
 cargo test -p proxenos-mesh-cert --test format_freeze_table \

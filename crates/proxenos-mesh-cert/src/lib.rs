@@ -132,15 +132,21 @@ pub use envelope::{
     INFERENCE_ENVELOPE_TTL_SECS, VerifiedEnvelope, mint_envelope, verify_envelope,
 };
 pub use grant::{
-    CurrentGrantRecord, GRANT_CLASS_INFERENCE_EGRESS, GRANT_CLASS_PRIVILEGED_COMMAND,
-    GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING, GRANT_FORMAT_VERSION,
-    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_MAX_BINDING_BYTES, GRANT_MAX_ID_BYTES,
-    GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL, GRANT_SET_DOMAIN_LABEL,
-    GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ,
-    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, GrantError, GrantRecord,
-    GrantRecordPayload, GrantSet, GrantSetPayload, VerifiedGrantRecord, VerifiedGrantSet,
-    assemble_grant_record, assemble_grant_set, grant_class_label, grant_record_signing_bytes,
-    grant_set_signing_bytes, verify_grant_record, verify_grant_set,
+    ALL_GRANT_PROFILES, ALL_GRANT_SET_PROFILES, CurrentGrantRecord, GRANT_CLASS_INFERENCE_EGRESS,
+    GRANT_CLASS_PRIVILEGED_COMMAND, GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING,
+    GRANT_FORMAT_VERSION_V1, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,
+    GRANT_INFERENCE_EGRESS_PROFILE_V1, GRANT_MAX_BINDING_BYTES, GRANT_MAX_ID_BYTES,
+    GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1,
+    GRANT_PRIVILEGED_COMMAND_PROFILE_V1, GRANT_SET_DOMAIN_LABEL_V1, GRANT_SET_FORMAT_VERSION_V1,
+    GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ, GRANT_SET_PROFILE_V1,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantError, GrantProfile,
+    GrantRecord, GrantRecordPayload, GrantSet, GrantSetPayload, GrantSetProfile,
+    GrantSignatureSuite, MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE,
+    SUPPORTED_GRANT_PROFILES, SUPPORTED_GRANT_SET_PROFILES, VerifiedGrantRecord, VerifiedGrantSet,
+    assemble_grant_record, assemble_grant_set, grant_record_signing_bytes, grant_set_signing_bytes,
+    mint_current_grant_set_profile, resolve_grant_profile, resolve_grant_set_profile,
+    resolve_mint_current_grant_profile, verify_grant_record, verify_grant_set,
 };
 pub use subscribe_bind::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
@@ -724,9 +730,12 @@ pub fn key_binding_confirmation_words(
 /// **Append a label here in the same commit that introduces it.** Be precise
 /// about what the length pin buys: it catches a new *family* whose author never
 /// touched this list, because the asserted count then disagrees — but nothing
-/// mechanically proves that every `*_DOMAIN_LABEL` constant in the crate
-/// appears here. Enlisting is a convention this doc records, not one the
-/// compiler enforces.
+/// mechanically proves that every arbitrary `*_DOMAIN_LABEL` constant in the
+/// crate appears here. Grant profiles are the deliberate exception: the freeze
+/// table derives membership from the append-only `ALL_GRANT_*_PROFILES`
+/// registries, so a new or retired grant label cannot escape this list without
+/// failing the default gate. Other families still rely on the convention this
+/// doc records.
 pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     CERT_DOMAIN_LABEL,
     CERT_DOMAIN_LABEL_V3,
@@ -737,11 +746,11 @@ pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     ENVELOPE_DOMAIN_LABEL,
     VOUCHER_DOMAIN_LABEL,
     SUBSCRIBE_BIND_DOMAIN_LABEL,
-    GRANT_SSH_ADMISSION_DOMAIN_LABEL,
-    GRANT_SSH_SIGNING_DOMAIN_LABEL,
-    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
-    GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
-    GRANT_SET_DOMAIN_LABEL,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL_V1,
+    GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,
+    GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1,
+    GRANT_SET_DOMAIN_LABEL_V1,
     CONFIRMATION_WORDS_DOMAIN_LABEL,
     KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
 ];

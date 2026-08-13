@@ -45,6 +45,10 @@
 use std::collections::BTreeSet;
 
 use prost::Message;
+use proxenos_mesh_cert::{
+    GRANT_INFERENCE_EGRESS_PROFILE_V1, GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+    GRANT_SSH_ADMISSION_PROFILE_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantProfile,
+};
 
 use crate::{GrantClass, GrantsError};
 
@@ -81,7 +85,7 @@ pub const SIGN_KINDS: &[&str] = &[SIGN_KIND_USERAUTH, SIGN_KIND_SSHSIG];
 /// dependency on the verify path.
 pub const REQUEST_CLASSES: &[&str] = &["small", "mid", "large", "frontier"];
 
-/// The launch service vocabulary for [`SshAdmissionBinding::target_services`].
+/// The launch service vocabulary for [`SshAdmissionBindingV1::target_services`].
 /// Exactly one entry today — the bridge fronts one loopback sshd — but the
 /// dimension is present in v1 on purpose: a *checked* field meeting an unknown
 /// value denies, whereas the same dimension appended once a second service
@@ -103,7 +107,7 @@ pub const TARGET_SERVICES: &[&str] = &["ssh"];
 /// restates it: two places naming the target could disagree, and the enforcing
 /// seat already knows which seat it is.
 #[derive(Clone, PartialEq, Message)]
-pub struct SshAdmissionBinding {
+pub struct SshAdmissionBindingV1 {
     /// The `device_uuid`s permitted to dial. Required non-empty — "any dialer"
     /// is deliberately inexpressible, so widening always means naming the seat
     /// that was added, on a line the approver reads.
@@ -120,7 +124,7 @@ pub struct SshAdmissionBinding {
 /// The dimensions split along the two questions a signature answers: *who asked*
 /// (requester) and *what it authorizes* (key, kind, destination).
 #[derive(Clone, PartialEq, Message)]
-pub struct SshSigningBinding {
+pub struct SshSigningBindingV1 {
     /// Whether the enforcing seat may request signatures for itself. A
     /// structural bit rather than a reserved `"self"` string — chosen when
     /// members were operator-typed names any sentinel could collide with.
@@ -178,7 +182,7 @@ pub struct SshSigningBinding {
 
 /// One provider and the models it covers.
 #[derive(Clone, PartialEq, Message)]
-pub struct ProviderScope {
+pub struct ProviderScopeV1 {
     /// The backend-kind discriminant (`anthropic`, `openai`, `openai_compatible`,
     /// …). Equality-matched and deliberately **open** vocabulary — a new backend
     /// kind must not require a grant format bump, and an unknown value simply
@@ -216,7 +220,7 @@ pub struct ProviderScope {
 /// Which hosted inference this seat may spend on. The request budget is the
 /// record's `use_count`, at one use per dispatched request.
 #[derive(Clone, PartialEq, Message)]
-pub struct InferenceEgressBinding {
+pub struct InferenceEgressBindingV1 {
     /// The providers covered, each carrying its own model set. Required
     /// non-empty.
     ///
@@ -226,7 +230,7 @@ pub struct InferenceEgressBinding {
     /// {claude-x}` would permit reaching a Claude model *through an
     /// aggregator*, which is not what the screen appeared to say.
     #[prost(message, repeated, tag = "1")]
-    pub provider_scopes: Vec<ProviderScope>,
+    pub provider_scopes: Vec<ProviderScopeV1>,
     /// Any request class.
     #[prost(bool, tag = "2")]
     pub any_request_class: bool,
@@ -247,12 +251,12 @@ pub struct InferenceEgressBinding {
 /// no enforcement point consumes it, so a minted one authorizes nothing.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Binding {
-    /// See [`SshAdmissionBinding`].
-    SshAdmission(SshAdmissionBinding),
-    /// See [`SshSigningBinding`].
-    SshSigning(SshSigningBinding),
-    /// See [`InferenceEgressBinding`].
-    InferenceEgress(InferenceEgressBinding),
+    /// See [`SshAdmissionBindingV1`].
+    SshAdmissionV1(SshAdmissionBindingV1),
+    /// See [`SshSigningBindingV1`].
+    SshSigningV1(SshSigningBindingV1),
+    /// See [`InferenceEgressBindingV1`].
+    InferenceEgressV1(InferenceEgressBindingV1),
 }
 
 /// Reject codepoints that make a rendered approval line lie about itself:
@@ -293,8 +297,8 @@ fn check_set(set: &[String], required: bool) -> Result<(), GrantsError> {
     Ok(())
 }
 
-/// The device-uuid dimensions ([`SshAdmissionBinding::dialer_device_uuids`],
-/// [`SshSigningBinding::requester_device_uuids`]) carry ADR 0030 decision 10's
+/// The device-uuid dimensions ([`SshAdmissionBindingV1::dialer_device_uuids`],
+/// [`SshSigningBindingV1::requester_device_uuids`]) carry ADR 0030 decision 10's
 /// canonical UUID grammar per element, on top of the shared set rules — which
 /// stay exactly as they are for every other string dimension (decision 11:
 /// the frozen scalar rule's duty shrinks here, the rule itself is untouched).
@@ -364,7 +368,7 @@ fn check_vocabulary(values: &[String], vocabulary: &[&str]) -> Result<(), Grants
     Ok(())
 }
 
-impl SshAdmissionBinding {
+impl SshAdmissionBindingV1 {
     fn validate(&self) -> Result<(), GrantsError> {
         check_uuid_set(&self.dialer_device_uuids, true)?;
         check_set(&self.target_services, true)?;
@@ -372,7 +376,7 @@ impl SshAdmissionBinding {
     }
 }
 
-impl SshSigningBinding {
+impl SshSigningBindingV1 {
     fn validate(&self) -> Result<(), GrantsError> {
         // The requester dimension: at least one source, never "anyone".
         if !self.allow_self_requester && self.requester_device_uuids.is_empty() {
@@ -439,7 +443,7 @@ impl SshSigningBinding {
     }
 }
 
-impl InferenceEgressBinding {
+impl InferenceEgressBindingV1 {
     fn validate(&self) -> Result<(), GrantsError> {
         if self.provider_scopes.is_empty() {
             return Err(GrantsError::EmptyRequiredDimension);
@@ -503,14 +507,15 @@ impl InferenceEgressBinding {
     }
 }
 
-/// Decode and validate a class's binding bytes.
+/// Decode and validate one record profile's binding bytes.
 ///
+/// Dispatch is by the inseparable class/version profile, never by class alone.
 /// The decode is **canonical**: the decoded message is re-encoded and compared
 /// byte-for-byte with the input, so unknown tags, unsorted sets, and
 /// non-minimal varints all refuse. See the module docs for why that matters
 /// more than it looks — prost drops unknown tags silently, and the bytes are
 /// covered by a human-approved signature.
-pub fn decode_binding(class: GrantClass, bytes: &[u8]) -> Result<Binding, GrantsError> {
+pub fn decode_binding(profile: GrantProfile, bytes: &[u8]) -> Result<Binding, GrantsError> {
     fn canonical<M: Message + Default>(bytes: &[u8]) -> Result<M, GrantsError> {
         let decoded = M::decode(bytes).map_err(|_| GrantsError::MalformedBinding)?;
         if decoded.encode_to_vec() != bytes {
@@ -518,25 +523,26 @@ pub fn decode_binding(class: GrantClass, bytes: &[u8]) -> Result<Binding, Grants
         }
         Ok(decoded)
     }
-    match class {
-        GrantClass::SshAdmission => {
-            let b: SshAdmissionBinding = canonical(bytes)?;
+    match profile {
+        GRANT_SSH_ADMISSION_PROFILE_V1 => {
+            let b: SshAdmissionBindingV1 = canonical(bytes)?;
             b.validate()?;
-            Ok(Binding::SshAdmission(b))
+            Ok(Binding::SshAdmissionV1(b))
         }
-        GrantClass::SshSigning => {
-            let b: SshSigningBinding = canonical(bytes)?;
+        GRANT_SSH_SIGNING_PROFILE_V1 => {
+            let b: SshSigningBindingV1 = canonical(bytes)?;
             b.validate()?;
-            Ok(Binding::SshSigning(b))
+            Ok(Binding::SshSigningV1(b))
         }
-        GrantClass::InferenceEgress => {
-            let b: InferenceEgressBinding = canonical(bytes)?;
+        GRANT_INFERENCE_EGRESS_PROFILE_V1 => {
+            let b: InferenceEgressBindingV1 = canonical(bytes)?;
             b.validate()?;
-            Ok(Binding::InferenceEgress(b))
+            Ok(Binding::InferenceEgressV1(b))
         }
         // Registered, designed-only: no codec exists, so nothing can decode a
         // binding for it and no enforcement point can act on one.
-        GrantClass::PrivilegedCommand => Err(GrantsError::ClassHasNoCodec),
+        GRANT_PRIVILEGED_COMMAND_PROFILE_V1 => Err(GrantsError::ClassHasNoCodec),
+        _ => Err(GrantsError::UnsupportedProfile),
     }
 }
 
@@ -555,12 +561,12 @@ pub fn encode_binding(binding: &Binding) -> Result<Vec<u8>, GrantsError> {
     let canonical = binding.canonicalized();
     canonical.validate()?;
     let bytes = match &canonical {
-        Binding::SshAdmission(b) => b.encode_to_vec(),
-        Binding::SshSigning(b) => b.encode_to_vec(),
-        Binding::InferenceEgress(b) => b.encode_to_vec(),
+        Binding::SshAdmissionV1(b) => b.encode_to_vec(),
+        Binding::SshSigningV1(b) => b.encode_to_vec(),
+        Binding::InferenceEgressV1(b) => b.encode_to_vec(),
     };
     debug_assert!(
-        decode_binding(canonical.class(), &bytes).is_ok(),
+        decode_binding(canonical.profile(), &bytes).is_ok(),
         "encode_binding must never emit bytes decode_binding refuses"
     );
     Ok(bytes)
@@ -592,16 +598,25 @@ fn set_leq(child: &[String], parent: &[String]) -> bool {
 }
 
 impl Binding {
+    /// The exact record profile whose binding grammar this value implements.
+    pub fn profile(&self) -> GrantProfile {
+        match self {
+            Binding::SshAdmissionV1(_) => GRANT_SSH_ADMISSION_PROFILE_V1,
+            Binding::SshSigningV1(_) => GRANT_SSH_SIGNING_PROFILE_V1,
+            Binding::InferenceEgressV1(_) => GRANT_INFERENCE_EGRESS_PROFILE_V1,
+        }
+    }
+
     /// The same value with every set sorted and deduplicated — the canonical
     /// form. Callers assemble sets in whatever order suits them (a UI list, a
     /// config file); the canonical form is what gets signed.
     pub fn canonicalized(&self) -> Binding {
         match self {
-            Binding::SshAdmission(b) => Binding::SshAdmission(SshAdmissionBinding {
+            Binding::SshAdmissionV1(b) => Binding::SshAdmissionV1(SshAdmissionBindingV1 {
                 dialer_device_uuids: sorted_dedup(&b.dialer_device_uuids),
                 target_services: sorted_dedup(&b.target_services),
             }),
-            Binding::SshSigning(b) => Binding::SshSigning(SshSigningBinding {
+            Binding::SshSigningV1(b) => Binding::SshSigningV1(SshSigningBindingV1 {
                 requester_device_uuids: sorted_dedup(&b.requester_device_uuids),
                 key_fingerprints: sorted_dedup(&b.key_fingerprints),
                 kinds: sorted_dedup(&b.kinds),
@@ -610,11 +625,11 @@ impl Binding {
                 sshsig_namespaces: sorted_dedup(&b.sshsig_namespaces),
                 ..b.clone()
             }),
-            Binding::InferenceEgress(b) => {
-                let mut scopes: Vec<ProviderScope> = b
+            Binding::InferenceEgressV1(b) => {
+                let mut scopes: Vec<ProviderScopeV1> = b
                     .provider_scopes
                     .iter()
-                    .map(|s| ProviderScope {
+                    .map(|s| ProviderScopeV1 {
                         models: sorted_dedup(&s.models),
                         ..s.clone()
                     })
@@ -626,7 +641,7 @@ impl Binding {
                         &y.endpoint_host,
                     ))
                 });
-                Binding::InferenceEgress(InferenceEgressBinding {
+                Binding::InferenceEgressV1(InferenceEgressBindingV1 {
                     provider_scopes: scopes,
                     request_classes: sorted_dedup(&b.request_classes),
                     ..b.clone()
@@ -638,18 +653,18 @@ impl Binding {
     /// The same shape rules [`decode_binding`] enforces, callable before signing.
     pub fn validate(&self) -> Result<(), GrantsError> {
         match self {
-            Binding::SshAdmission(b) => b.validate(),
-            Binding::SshSigning(b) => b.validate(),
-            Binding::InferenceEgress(b) => b.validate(),
+            Binding::SshAdmissionV1(b) => b.validate(),
+            Binding::SshSigningV1(b) => b.validate(),
+            Binding::InferenceEgressV1(b) => b.validate(),
         }
     }
 
     /// The class this binding belongs to.
     pub fn class(&self) -> GrantClass {
         match self {
-            Binding::SshAdmission(_) => GrantClass::SshAdmission,
-            Binding::SshSigning(_) => GrantClass::SshSigning,
-            Binding::InferenceEgress(_) => GrantClass::InferenceEgress,
+            Binding::SshAdmissionV1(_) => GrantClass::SshAdmission,
+            Binding::SshSigningV1(_) => GrantClass::SshSigning,
+            Binding::InferenceEgressV1(_) => GrantClass::InferenceEgress,
         }
     }
 
@@ -661,73 +676,81 @@ impl Binding {
     /// in one direction specifically: it may refuse a narrowing, but it must
     /// never admit a widening.
     pub fn is_at_most_as_permissive_as(&self, parent: &Self) -> bool {
-        match (self, parent) {
-            (Binding::SshAdmission(c), Binding::SshAdmission(p)) => {
-                set_leq(&c.dialer_device_uuids, &p.dialer_device_uuids)
-                    && set_leq(&c.target_services, &p.target_services)
-            }
-            (Binding::SshSigning(c), Binding::SshSigning(p)) => {
-                // Requester is PLAIN SUBSET, never a wildcard dimension.
-                // Treating an empty requester set as "any" would admit child
-                // {self:false, requesters:{A}} under parent {self:true,
-                // requesters:{}} — a child authorizing a peer the parent does
-                // not, passing as an attenuation.
-                if !(c.allow_self_requester <= p.allow_self_requester
-                    && set_leq(&c.requester_device_uuids, &p.requester_device_uuids)
-                    && set_leq(&c.key_fingerprints, &p.key_fingerprints)
-                    && set_leq(&c.kinds, &p.kinds))
-                {
-                    return false;
+        match self {
+            Binding::SshAdmissionV1(c) => match parent {
+                Binding::SshAdmissionV1(p) => {
+                    set_leq(&c.dialer_device_uuids, &p.dialer_device_uuids)
+                        && set_leq(&c.target_services, &p.target_services)
                 }
-                // Kind-scoped dimensions need NO special case, and that is a
-                // consequence of the encoding rather than luck. Validation pins
-                // every dimension governed by an uncovered kind to its bottom
-                // value (flag false, set empty), and bottom is ≤ everything
-                // under plain subset — so dropping a kind, the cheapest and
-                // most natural attenuation there is, stays a legal narrowing on
-                // its own.
-                //
-                // This is only true because wildcards are affirmative bits. Under
-                // an empty-means-any encoding the same child would read as
-                // "empty under a non-empty parent" and be REFUSED, which would
-                // make narrowing expensive and push operators toward broad,
-                // long-lived grants — the pressure the whole model is trying to
-                // avoid.
-                if !(dim_leq(c.any_user, &c.users, p.any_user, &p.users)
-                    && dim_leq(
-                        c.any_destination,
-                        &c.dest_hostkey_fingerprints,
-                        p.any_destination,
-                        &p.dest_hostkey_fingerprints,
-                    )
-                    && c.allow_unbound_destination <= p.allow_unbound_destination
-                    && set_leq(&c.sshsig_namespaces, &p.sshsig_namespaces))
-                {
-                    return false;
+                Binding::SshSigningV1(_) | Binding::InferenceEgressV1(_) => false,
+            },
+            Binding::SshSigningV1(c) => match parent {
+                Binding::SshSigningV1(p) => {
+                    // Requester is PLAIN SUBSET, never a wildcard dimension.
+                    // Treating an empty requester set as "any" would admit child
+                    // {self:false, requesters:{A}} under parent {self:true,
+                    // requesters:{}} — a child authorizing a peer the parent does
+                    // not, passing as an attenuation.
+                    if !(c.allow_self_requester <= p.allow_self_requester
+                        && set_leq(&c.requester_device_uuids, &p.requester_device_uuids)
+                        && set_leq(&c.key_fingerprints, &p.key_fingerprints)
+                        && set_leq(&c.kinds, &p.kinds))
+                    {
+                        return false;
+                    }
+                    // Kind-scoped dimensions need NO special case, and that is a
+                    // consequence of the encoding rather than luck. Validation pins
+                    // every dimension governed by an uncovered kind to its bottom
+                    // value (flag false, set empty), and bottom is ≤ everything
+                    // under plain subset — so dropping a kind, the cheapest and
+                    // most natural attenuation there is, stays a legal narrowing on
+                    // its own.
+                    //
+                    // This is only true because wildcards are affirmative bits. Under
+                    // an empty-means-any encoding the same child would read as
+                    // "empty under a non-empty parent" and be REFUSED, which would
+                    // make narrowing expensive and push operators toward broad,
+                    // long-lived grants — the pressure the whole model is trying to
+                    // avoid.
+                    if !(dim_leq(c.any_user, &c.users, p.any_user, &p.users)
+                        && dim_leq(
+                            c.any_destination,
+                            &c.dest_hostkey_fingerprints,
+                            p.any_destination,
+                            &p.dest_hostkey_fingerprints,
+                        )
+                        && c.allow_unbound_destination <= p.allow_unbound_destination
+                        && set_leq(&c.sshsig_namespaces, &p.sshsig_namespaces))
+                    {
+                        return false;
+                    }
+                    true
                 }
-                true
-            }
-            (Binding::InferenceEgress(c), Binding::InferenceEgress(p)) => {
-                let scopes_leq = c.provider_scopes.iter().all(|cs| {
-                    p.provider_scopes.iter().any(|ps| {
-                        ps.provider == cs.provider
-                            // A parent scoped to "any endpoint of this kind"
-                            // covers a child that named one; the reverse widens.
-                            && (ps.any_endpoint_host
-                                || (!cs.any_endpoint_host
-                                    && ps.endpoint_host == cs.endpoint_host))
-                            && dim_leq(cs.any_model, &cs.models, ps.any_model, &ps.models)
-                    })
-                });
-                scopes_leq
-                    && dim_leq(
-                        c.any_request_class,
-                        &c.request_classes,
-                        p.any_request_class,
-                        &p.request_classes,
-                    )
-            }
-            _ => false,
+                Binding::SshAdmissionV1(_) | Binding::InferenceEgressV1(_) => false,
+            },
+            Binding::InferenceEgressV1(c) => match parent {
+                Binding::InferenceEgressV1(p) => {
+                    let scopes_leq = c.provider_scopes.iter().all(|cs| {
+                        p.provider_scopes.iter().any(|ps| {
+                            ps.provider == cs.provider
+                                // A parent scoped to "any endpoint of this kind"
+                                // covers a child that named one; the reverse widens.
+                                && (ps.any_endpoint_host
+                                    || (!cs.any_endpoint_host
+                                        && ps.endpoint_host == cs.endpoint_host))
+                                && dim_leq(cs.any_model, &cs.models, ps.any_model, &ps.models)
+                        })
+                    });
+                    scopes_leq
+                        && dim_leq(
+                            c.any_request_class,
+                            &c.request_classes,
+                            p.any_request_class,
+                            &p.request_classes,
+                        )
+                }
+                Binding::SshAdmissionV1(_) | Binding::SshSigningV1(_) => false,
+            },
         }
     }
 }

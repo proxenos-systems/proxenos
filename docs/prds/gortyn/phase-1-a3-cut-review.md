@@ -39,12 +39,12 @@ more permissive: `scope_device_uuid`, `issued_at_unix`, `use_count`,
 `human_in_loop`, and `refresh_interval_secs`. The latter three were already
 known, have literal wire-tag tests, and appear in the A3 required-vector list
 (`proxenos-mesh-cert/src/grant.rs:1980-2137`;
-`proxenos-grants/tests/vectors/README.md:92-104`).
+`proxenos-grants/tests/vectors/README.md:97-109`).
 
 Both bucket-B code pins landed in this change, and the bucket-A recipe ambiguity
 is closed by an exact manifest. The separate artifact cut still has two
 bucket-A deliverables: implement the independent derivation, and commit the
-specified acceptance, v2-refusal, and mixed-version artifacts so the
+specified acceptance and evergreen max-version refusal/mixed artifacts so the
 cross-language gate can execute them.
 
 The binding plane remains deliberately opposite to the record/set plane:
@@ -57,6 +57,37 @@ The missing seat-side `min(signer_declared, locally_configured)` cadence
 enforcement is not a finding. It is a ratified bucket-C descope, and it gates the
 first production consumer rather than the A3 format cut
 (`phase-1-capability-grant-model.md:382-413`; commit `9291402`).
+
+## Version-hardening addendum (2026-08-12)
+
+The first review draft proposed committed v2 refusal files. The follow-up
+versioning pass found that expectation had an expiry date: once an adopting
+class legitimately accepts v2, the current verifier must advance past
+`UnsupportedVersion`, so a golden file requiring that result would become
+wrong. Pre-cut, the manifest now reserves `0` and `u32::MAX` permanently in
+both version namespaces and uses `u32::MAX` for the record refusal, set refusal,
+and mixed-set drop artifacts. Those three stems remain executable against every
+future current verifier.
+
+No grant v2 or set v2 bytes are frozen at A3. The in-code private synthetic v2
+profiles and labels rehearse launch-v1 error ordering plus transition and
+retirement architecture; they are nonnormative and define no future label,
+binding, algorithm, or set semantics. A real record v2 is cut per adopting
+class after its readers land; the grant-set version remains independent.
+The hardened API records reader acceptance in `SUPPORTED_GRANT_PROFILES` and
+`SUPPORTED_GRANT_SET_PROFILES`, separately from exactly-one mint state in
+`MINT_CURRENT_GRANT_PROFILES` and `MINT_CURRENT_GRANT_SET_PROFILE`. Record
+resolution returns `UnsupportedVersion`, `UnknownClass`, then
+`UnsupportedProfile` for the three observable failure stages before signature
+parsing; while registered, an accepted historical profile remains
+verifiable/assemblable but new mint or signing-byte construction returns
+`ProfileNotMintCurrent`
+(`profile_not_mint_current`). The rollout/retirement rules, atomic distinct-id
+replacement rule, and rejection of generic critical extensions or a
+payload-selected algorithm live in ADR 0029 decision 10 and the phase-1 PRD's
+matching locked decision. In particular, a semantic old/new replacement never
+overlaps: the same id drops both as a duplicate, while distinct counted ids
+could double the intended budget.
 
 ## Method and polarity key
 
@@ -94,8 +125,8 @@ not described as wire-pinned merely because a round-trip test exists.
 | `binding` | 6 / `bytes` | empty bytes | Closed | Mesh-cert treats it as opaque, but every launch codec rejects its default message and `privileged-command` has no codec (`proxenos-grants/src/binding.rs:367-503,521-539`). No enforcement path can authorize through empty bytes. | The exact A3 manifest selects a committed, non-empty binding for each implemented class. | Self-protecting class validation; no literal record-tag pin claim. |
 | `not_before_unix` | 7 / `uint64` | `0` | Closed for any currently usable grant | With a contemporary `expires_at_unix`, dropping the lower bound makes the window exceed the 365-day format ceiling; a tiny epoch-era window is already expired at use time (`proxenos-mesh-cert/src/grant.rs:570-579,863-866`). | A stable vector should carry an explicit nonzero instant; no bucket-B pin required. | Self-protecting window ceiling plus use-time expiry; no literal wire-pin claim. |
 | `expires_at_unix` | 8 / `uint64` | `0` | Closed | `checked_sub(not_before)` rejects underflow, and a zero/zero window is rejected explicitly (`proxenos-mesh-cert/src/grant.rs:570-579`). | A valid record necessarily carries a nonzero exclusive upper bound. | Self-protecting checked subtraction/zero-window refusal; no literal wire-pin claim. |
-| `use_count` | 9 / optional `uint32` | `None` = unbounded uses inside the window | **Open** | The uncounted arm returns `Allow` without consulting the ledger (`proxenos-grants/src/verify.rs:503-545`); mint attenuation also names `(None, Some(_))` as `BudgetWiden` (`proxenos-grants/src/lib.rs:233-238`). | Literal field-9 read/write pin exists (`proxenos-mesh-cert/src/grant.rs:2078-2137`); the A3 list requires a present value (`proxenos-grants/tests/vectors/README.md:101-104`). | Renumbering tag 9 to 13 made `the_use_budget_is_pinned_to_field_9_on_the_wire` fail; the pin discriminates. |
-| `human_in_loop` | 10 / `bool` | `false` = ordinary standing grant | **Open** | Dropping `true` removes the prompt requirement; the verdict then proceeds to uncounted/count spending instead of `PromptUnavailable` (`proxenos-grants/src/verify.rs:510-545`). | Literal field-10 write/absence pin exists (`proxenos-mesh-cert/src/grant.rs:2037-2075`); the A3 list now requires one true mark (`proxenos-grants/tests/vectors/README.md:97-100`). | Renumbering tag 10 to 13 made `the_human_in_loop_mark_is_pinned_to_field_10_on_the_wire` fail; the pin discriminates. |
+| `use_count` | 9 / optional `uint32` | `None` = unbounded uses inside the window | **Open** | The uncounted arm returns `Allow` without consulting the ledger (`proxenos-grants/src/verify.rs:503-545`); mint attenuation also names `(None, Some(_))` as `BudgetWiden` (`proxenos-grants/src/lib.rs:233-238`). | Literal field-9 read/write pin exists (`proxenos-mesh-cert/src/grant.rs:2078-2137`); the A3 list requires a present value (`proxenos-grants/tests/vectors/README.md:106-109`). | Renumbering tag 9 to 13 made `the_use_budget_is_pinned_to_field_9_on_the_wire` fail; the pin discriminates. |
+| `human_in_loop` | 10 / `bool` | `false` = ordinary standing grant | **Open** | Dropping `true` removes the prompt requirement; the verdict then proceeds to uncounted/count spending instead of `PromptUnavailable` (`proxenos-grants/src/verify.rs:510-545`). | Literal field-10 write/absence pin exists (`proxenos-mesh-cert/src/grant.rs:2037-2075`); the A3 list now requires one true mark (`proxenos-grants/tests/vectors/README.md:102-105`). | Renumbering tag 10 to 13 made `the_human_in_loop_mark_is_pinned_to_field_10_on_the_wire` fail; the pin discriminates. |
 
 Result: the record has two open fields, both already present. Their tag pins are
 structurally appropriate, and the canonical A3 manifest makes both non-default;
@@ -111,9 +142,9 @@ only production and commitment of those specified bytes remain pending.
 | `seq` | 2 / `uint64` | `0` | Closed | Zero is malformed and values above the JSON-safe ceiling refuse (`proxenos-mesh-cert/src/grant.rs:1145-1152`). | A valid set necessarily carries a nonzero value. | Self-protecting range refusal; no literal wire-pin claim. |
 | `authority_key_sec1` | 3 / `bytes` | empty bytes | Closed | The signed claim must byte-match the pinned root, so empty returns `AuthorityMismatch` (`proxenos-mesh-cert/src/grant.rs:1122-1124`). | A valid set necessarily carries the 65-byte key. | Self-protecting pinned-anchor comparison; no literal wire-pin claim. |
 | `records` | 4 / repeated message | empty list | Closed | An empty installed set yields no candidates and therefore no authorization (`proxenos-grants/src/verify.rs:392-435,493-501`). | The exact manifest requires three nested records in fixed order, so the cut must emit tag 4. | Self-protecting authorization-empty result; the actual cut must still carry tag 4. |
-| `scope_device_uuid` | 5 / optional string | `None` = fleet-wide completeness | **Open** | A present scope is checked after signature and again against the snapshot-proved local seat (`proxenos-mesh-cert/src/grant.rs:1130-1144`; `proxenos-grants/src/verify.rs:352-370,484-489`). The set builder does not require every nested record to name the outer scope (`proxenos-mesh-cert/src/grant.rs:638-657`), so a set scoped to A may carry a valid B record. If B drops tag 5, the outer gate disappears and that record can authorize on B. | At reviewed HEAD there was no literal field-5 pin or required present scope. This change adds the exact tag-5 test (`proxenos-mesh-cert/src/grant.rs:1874-1928`) and requirement (`proxenos-grants/tests/vectors/README.md:86-88`). | Pre-fix tag 5 to 11 ran the full targeted nextest selection 248/248 green. With the pin added, the same move fails that exact test: literal tag-5 bytes are dropped, the set decodes fleet-wide, and B accepts. The restored focused selection passed 48/48. |
-| `issued_at_unix` | 6 / `uint64` | `0` = Unix epoch | **Open** | A tag-6-aware verifier can reject frozen delivery using the signed timestamp (`proxenos-grants/src/verify.rs:472-482`). A verifier predating the field has neither the timestamp/accessor nor the staleness comparison, so appending it later leaves that old verifier permissive; current-decoder default-zero behavior is not the relevant compatibility experiment. | At reviewed HEAD there was no literal field-6 pin or required nonzero issue time. This change adds the exact tag-6 test (`proxenos-mesh-cert/src/grant.rs:1931-1977`) and requirement (`proxenos-grants/tests/vectors/README.md:89-91`). | Pre-fix tag 6 to 12 ran the full targeted nextest selection 248/248 green. With the pin added, the same move fails that exact test: literal tag-6 bytes decode as unknown and the accessor returns zero instead of 300. The restored focused selection passed 48/48. |
-| `refresh_interval_secs` | 7 / optional `uint64` | `None` = no signer declaration; local configuration alone | **Open** | Ignoring a present cadence discards a signer-imposed tightening. Present zero is refused through the shared helper at mint and verify (`proxenos-mesh-cert/src/grant.rs:680-717,1154-1156`). | Literal field-7 read/write pin exists (`proxenos-mesh-cert/src/grant.rs:1980-2034`); the A3 list requires a nonzero value (`proxenos-grants/tests/vectors/README.md:92-96`). | Renumbering tag 7 to 11 made `the_refresh_cadence_is_pinned_to_field_7_on_the_wire` fail; the pin discriminates. |
+| `scope_device_uuid` | 5 / optional string | `None` = fleet-wide completeness | **Open** | A present scope is checked after signature and again against the snapshot-proved local seat (`proxenos-mesh-cert/src/grant.rs:1130-1144`; `proxenos-grants/src/verify.rs:352-370,484-489`). The set builder does not require every nested record to name the outer scope (`proxenos-mesh-cert/src/grant.rs:638-657`), so a set scoped to A may carry a valid B record. If B drops tag 5, the outer gate disappears and that record can authorize on B. | At reviewed HEAD there was no literal field-5 pin or required present scope. This change adds the exact tag-5 test (`proxenos-mesh-cert/src/grant.rs:1874-1928`) and requirement (`proxenos-grants/tests/vectors/README.md:91-93`). | Pre-fix tag 5 to 11 ran the full targeted nextest selection 248/248 green. With the pin added, the same move fails that exact test: literal tag-5 bytes are dropped, the set decodes fleet-wide, and B accepts. The restored focused selection passed 48/48. |
+| `issued_at_unix` | 6 / `uint64` | `0` = Unix epoch | **Open** | A tag-6-aware verifier can reject frozen delivery using the signed timestamp (`proxenos-grants/src/verify.rs:472-482`). A verifier predating the field has neither the timestamp/accessor nor the staleness comparison, so appending it later leaves that old verifier permissive; current-decoder default-zero behavior is not the relevant compatibility experiment. | At reviewed HEAD there was no literal field-6 pin or required nonzero issue time. This change adds the exact tag-6 test (`proxenos-mesh-cert/src/grant.rs:1931-1977`) and requirement (`proxenos-grants/tests/vectors/README.md:94-96`). | Pre-fix tag 6 to 12 ran the full targeted nextest selection 248/248 green. With the pin added, the same move fails that exact test: literal tag-6 bytes decode as unknown and the accessor returns zero instead of 300. The restored focused selection passed 48/48. |
+| `refresh_interval_secs` | 7 / optional `uint64` | `None` = no signer declaration; local configuration alone | **Open** | Ignoring a present cadence discards a signer-imposed tightening. Present zero is refused through the shared helper at mint and verify (`proxenos-mesh-cert/src/grant.rs:680-717,1154-1156`). | Literal field-7 read/write pin exists (`proxenos-mesh-cert/src/grant.rs:1980-2034`); the A3 list requires a nonzero value (`proxenos-grants/tests/vectors/README.md:97-101`). | Renumbering tag 7 to 11 made `the_refresh_cadence_is_pinned_to_field_7_on_the_wire` fail; the pin discriminates. |
 
 Result: the set has three open fields. Refresh cadence was already pinned and
 listed; scope and issue time were not. Their literal pins land with this review,
@@ -139,19 +170,20 @@ unknown-tag fixture returned `Ok` instead of `NonCanonicalBinding`; the
 unmodified exact test passed after restoration. Conversely,
 `a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so`
 passed: an all-default append emitted identical bytes and was invisible. A
-7/9 transpose in `SshSigningBinding` also made
+7/9 transpose in the then-named `SshSigningBinding` (now
+`SshSigningBindingV1`) also made
 `golden_vectors_pin_the_binding_encoding` fail on
 `binding-ssh-signing-wildcards.bin`. These are the load-bearing experimental
 claims; each row's polarity otherwise follows the cited validation predicate.
 
-### `SshAdmissionBinding`
+### `SshAdmissionBinding` (now `SshAdmissionBindingV1`)
 
 | Field | Tag / type | Default semantics | Polarity | Deciding validation | Existing vector coverage |
 |---|---|---|---|---|---|
 | `dialer_device_uuids` | 1 / repeated string | empty = no named dialer | Closed | Required non-empty canonical UUID set (`proxenos-grants/src/binding.rs:304-311,367-372`). | `binding-ssh-admission.bin` carries two UUIDs (`proxenos-grants/tests/integration/vectors.rs:25-32`). |
 | `target_services` | 2 / repeated string | empty = no service | Closed | Required non-empty and restricted to the launch vocabulary (`proxenos-grants/src/binding.rs:367-372`). | `binding-ssh-admission.bin` carries `ssh` (`proxenos-grants/tests/vectors/README.md:13-16`). |
 
-### `SshSigningBinding`
+### `SshSigningBinding` (now `SshSigningBindingV1`)
 
 | Field | Tag / type | Default semantics | Polarity | Deciding validation | Existing vector coverage |
 |---|---|---|---|---|---|
@@ -166,7 +198,7 @@ claims; each row's polarity otherwise follows the cited validation predicate.
 | `allow_unbound_destination` | 9 / bool | false = unproved destinations forbidden | Closed | It is an affirmative permission and participates in the non-empty destination check (`proxenos-grants/src/binding.rs:394-414`). | False while tag 7 is true, and true while tag 7 is false, so the observed 7/9 transpose is caught (`proxenos-grants/tests/integration/vectors.rs:63-108`). |
 | `sshsig_namespaces` | 10 / repeated string | empty = no SSHSIG namespace | Closed/inert | Required non-empty when SSHSIG is covered and forbidden otherwise (`proxenos-grants/src/binding.rs:420-424`). | Wildcard vector is the committed SSHSIG/namespace arm (`proxenos-grants/tests/integration/vectors.rs:70-86`). |
 
-### `ProviderScope`
+### `ProviderScope` (now `ProviderScopeV1`)
 
 | Field | Tag / type | Default semantics | Polarity | Deciding validation | Existing vector coverage |
 |---|---|---|---|---|---|
@@ -176,7 +208,7 @@ claims; each row's polarity otherwise follows the cited validation predicate.
 | `any_model` | 4 / bool | false = models must be explicit | Closed | Governed with `models` by the jointly-exhaustive wildcard check (`proxenos-grants/src/binding.rs:314-326,486`). | True in `binding-inference-egress-any.bin`, false with explicit models in the multi-scope vector (`proxenos-grants/tests/integration/vectors.rs:39-57,110-121`). |
 | `models` | 5 / repeated string | empty = valid only when `any_model=true` | Closed/inert | False plus empty refuses; true plus members is ambiguous/refused (`proxenos-grants/src/binding.rs:314-326,486`). | Wildcard and explicit-model shapes are both committed (`proxenos-grants/tests/integration/vectors.rs:39-57,110-121`). |
 
-### `InferenceEgressBinding`
+### `InferenceEgressBinding` (now `InferenceEgressBindingV1`)
 
 | Field | Tag / type | Default semantics | Polarity | Deciding validation | Existing vector coverage |
 |---|---|---|---|---|---|
@@ -215,8 +247,9 @@ legal authorization.
 The two vector READMEs now close this finding with one canonical manifest:
 exact stems and three-file shapes, fixed scalar and semantic values, three
 implemented classes with committed binding inputs, fixed record order, all five
-open fields present somewhere, exact unknown-field bytes/nesting, and exact v2
-refusal/mixed-set constructions. The binaries remain future-cut work.
+open fields present somewhere, exact unknown-field bytes/nesting, and exact
+permanently-reserved max-version refusal/mixed-set constructions. The binaries
+remain future-cut work.
 
 ### Provenance and deterministic signing
 
@@ -251,18 +284,19 @@ alone could not establish any of those refusals.
 
 Record/set payloads are intentionally permissive, so they do not need binding-
 style canonicality refusals. They do need the complementary unknown-field
-**acceptance** artifacts, plus a version refusal. The in-code record test already
-requires `format_version=2` to return `UnsupportedVersion` before signature
-processing (`proxenos-mesh-cert/src/grant.rs:1295-1309`), but no committed file
-makes that contract executable outside Rust. This matters because the ratified
-typed-principal evolution depends on v1 verifiers dropping v2 records from a
-mixed set by that exact named refusal while still installing the set
-(`phase-1-capability-grant-model.md:419-456`).
+**acceptance** artifacts, plus an evergreen version refusal. The in-code record
+test uses synthetic `format_version=2` to require `UnsupportedVersion` before
+signature processing (`proxenos-mesh-cert/src/grant.rs:1295-1309`), but v2 is a
+planned per-class profile and cannot carry that expected result forever. It is
+therefore rehearsal evidence, not a future wire contract.
 
-The manifest therefore requires a full v2 record refusal, a set-v2 twin, and a
-valid v1 mixed set that retains one v1 record while dropping the distinctly
-identified v2 record. Their exact signatures, order, results, and exclusion
-from regeneration are fixed before any bytes are cut.
+The amended manifest uses the permanently unassignable `u32::MAX` instead: one
+full record refusal, one independent outer-set refusal, and a valid v1 mixed set
+that retains a v1 record while dropping the distinctly identified max-version
+record. The mixed records cannot share a `grant_id`, because that would exercise
+the duplicate-id rule and drop both instead of proving compatible set install.
+There is no set-v2 fixture and no fake record-v2 schema; each real version cut
+owns its semantics and acceptance vectors.
 
 ### Domain-label space
 
@@ -280,21 +314,32 @@ admission and signing labels equal failed both the local
 the other became its strict prefix failed both guards as well. Each mutation
 was restored and the two guard tests passed again.
 
-The API can accommodate the planned growth. `grant_class_label(class, version)`
-already takes both keys; a per-class v2 changes its internal global-v1 gate into
-an append-only pair match without changing callers
-(`proxenos-mesh-cert/src/grant.rs:480-503`). A new class appends a discriminant,
-label, pair, registry member, and literal/member pins. The predeclared
+At the reviewed HEAD, `grant_class_label(class, version)` already took both keys
+but its implementation still had a launch-only global-v1 gate
+(`proxenos-mesh-cert/src/grant.rs:480-503`). The post-review hardening contract
+replaces that convenience with separate `SUPPORTED_GRANT_PROFILES` and
+`MINT_CURRENT_GRANT_PROFILES` registries before any class adopts v2. Record
+resolution is observably version, then
+closed class vocabulary, then exact pair: it returns `UnsupportedVersion`,
+`UnknownClass`, or `UnsupportedProfile`, respectively, before parsing a
+signature. Each class has exactly one mint-current profile, and, while it
+remains registered for migration, an accepted historical profile is assembly-
+and verification-capable but refuses new
+mint/signing-byte construction at `ProfileNotMintCurrent`. The independently
+versioned set uses `SUPPORTED_GRANT_SET_PROFILES` and
+`MINT_CURRENT_GRANT_SET_PROFILE` for the same split but has no class-resolution
+step. A new class appends a discriminant, label, pair, registry member, and
+literal/member pins. The predeclared
 `proxenos/agent/1` name is an ALPN identifier, not a signature-domain label
 (`phase-3-ssh-agent-brokering.md:174-180`), so it occupies no slot in
 `ALL_DOMAIN_LABELS` and cannot collide in a signing preimage.
 
-One future-process caveat is explicit in the implementation: no compiler rule
-proves every new `*_DOMAIN_LABEL` constant was enlisted in `ALL_DOMAIN_LABELS`
-(`proxenos-mesh-cert/src/lib.rs:724-729`). That is not a defect in the current A3
-space because all current grant labels have an explicit membership test. Every
-future per-class v2 or class cut must add its own membership assertion rather
-than relying on the registry length alone.
+The append-only `ALL_GRANT_PROFILES` and `ALL_GRANT_SET_PROFILES` registries now
+retain even retired grant labels, and the default freeze test derives
+`ALL_DOMAIN_LABELS` membership from every entry. A future profile therefore
+cannot omit its label from crate-wide equality/prefix collision review without
+failing the gate. Arbitrary non-grant `*_DOMAIN_LABEL` constants still depend
+on the enlistment convention documented beside `ALL_DOMAIN_LABELS`.
 
 ## Findings
 
@@ -302,7 +347,7 @@ than relying on the registry length alone.
 
 - **Location:** reviewed field at `proxenos-mesh-cert/src/grant.rs:312-325`;
   fixed pin at `proxenos-mesh-cert/src/grant.rs:1874-1928` and cut requirement at
-  `crates/proxenos-grants/tests/vectors/README.md:86-88`
+  `crates/proxenos-grants/tests/vectors/README.md:91-93`
 - **Bucket:** B — fails open if deferred
 - **Severity:** high
 - **After-freeze failure:** A v1 implementation that omitted or renumbered tag 5
@@ -315,7 +360,7 @@ than relying on the registry length alone.
   set scoped to A and carrying a valid B record; B must return `ScopeMismatch`.
   The exact A3 fixture matrix now makes a present canonical scope mandatory;
   its default gate must run the same wrong-seat check against the committed live
-  set (`crates/proxenos-mesh-cert/tests/vectors/README.md:108-114`). No separate
+  set (`crates/proxenos-mesh-cert/tests/vectors/README.md:110-116`). No separate
   scope-refusal artifact is required.
 - **Cost:** Before A3, hours for the literal pin, exact scoped fixture rule, and
   splice proof. After A3, a correctly behaving implementation can adopt an added
@@ -332,7 +377,7 @@ than relying on the registry length alone.
 
 - **Location:** reviewed field at `proxenos-mesh-cert/src/grant.rs:326-339`;
   fixed pin at `proxenos-mesh-cert/src/grant.rs:1931-1977` and cut requirement at
-  `crates/proxenos-grants/tests/vectors/README.md:89-91`
+  `crates/proxenos-grants/tests/vectors/README.md:94-96`
 - **Bucket:** B — fails open if deferred
 - **Severity:** high
 - **After-freeze failure:** A verifier shipped before the signed issue time has
@@ -355,7 +400,7 @@ than relying on the registry length alone.
 ### A3-01 — The reviewed required-vector list was not a reproducible cut recipe (fixed)
 
 - **Location:** reviewed `crates/proxenos-grants/tests/vectors/README.md:77-115`;
-  fixed contract at `crates/proxenos-mesh-cert/tests/vectors/README.md:42-178`
+  fixed contract at `crates/proxenos-mesh-cert/tests/vectors/README.md:42-213`
 - **Bucket:** A — frozen at A3
 - **Severity:** high
 - **After-freeze failure:** Two conforming implementers can choose different
@@ -402,24 +447,24 @@ than relying on the registry length alone.
   independent derivation.
 - **Confidence:** 10/10.
 
-### A3-03 — The v2 fail-closed rule has no committed refusal artifact
+### A3-03 — The unknown-version fail-closed rule has no committed artifact
 
 - **Location:** record/set gates at
   `proxenos-mesh-cert/src/grant.rs:1057-1068,1117-1123`; in-code order pins at
   `proxenos-mesh-cert/src/grant.rs:1295-1335`; future artifact contract at
-  `crates/proxenos-mesh-cert/tests/vectors/README.md:140-170`
+  `crates/proxenos-mesh-cert/tests/vectors/README.md:141-188`
 - **Bucket:** A — frozen at A3
 - **Severity:** high
 - **After-freeze failure:** A second implementation can pass every v1 acceptance
-  vector yet accept a v2 record under v1 semantics, or check the signature first
-  and report only `BadSignature`. When the planned principal-bearing v2 arrives,
-  that verifier silently ignores the new binding restriction instead of dropping
-  the record by name—the exact fail-open path the version bump is meant to close.
-- **Fix:** The manifest now requires record-v2 and set-v2 refusal artifacts plus
-  a mixed v1 set carrying one v1 and one distinctly identified v2 record. The
-  separate cut must commit those files, enforce exact `UnsupportedVersion`
-  before signature processing, and prove the nested refusal does not prevent
-  the set and its revocations from installing.
+  vector yet accept an unknown record version under known semantics, or check
+  the signature first and report only `BadSignature`. A second implementation
+  can likewise reject an entire otherwise-valid set because one nested record
+  has an unsupported profile, preventing the set's revocations from installing.
+- **Fix:** The manifest now requires max-version record and set refusal artifacts
+  plus a v1 mixed set carrying one v1 and one distinctly identified max-version
+  record. Because `u32::MAX` is permanently reserved, the production verifier's
+  exact `UnsupportedVersion` expectation never becomes stale. No v2 or set-v2
+  semantics are fabricated before their own decisions and cuts.
 - **Cost:** Before A3, less than a day once the exact vector matrix and independent
   derivation exist. After A3, adding the fixture is cheap only if every shipped
   verifier already behaves correctly; repairing a permissive verifier must
@@ -429,7 +474,9 @@ than relying on the registry length alone.
   new set gate below signature parsing made
   `set_version_gate_precedes_the_signature` return
   `BadSignatureEncoding` instead of `UnsupportedVersion`. Both passed after
-  restoration; no grant-v2 artifact exists yet, as expected before the cut.
+  restoration. Those synthetic v2 mutations prove launch-v1 ordering without
+  claiming v2 golden bytes; no grant record/set artifact exists yet, as expected
+  before the cut.
 - **Confidence:** 10/10.
 
 ## Evidence and operational closure
@@ -467,5 +514,5 @@ time, and cadence using approver-side names. There is no user-visible behavior
 change; disclosure is this review and the Gortyn index.
 
 No vector should be cut until the manifest's independent derivation, committed
-acceptance files, and committed refusal/mixed-version files exist and pass the
-default gate.
+acceptance files, and committed max-version refusal/mixed files exist and pass
+the default gate.

@@ -9,8 +9,8 @@
 //! authority, which is the whole thing the mint gate exists to prevent).
 
 use proptest::prelude::*;
-use proxenos_grants::binding::{SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding};
-use proxenos_grants::{Binding, SshSigningBinding};
+use proxenos_grants::binding::{SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1};
+use proxenos_grants::{Binding, SshSigningBindingV1};
 
 use crate::fixtures::*;
 
@@ -51,7 +51,7 @@ fn admission(dialers: Vec<String>) -> Option<Binding> {
     if dialers.is_empty() {
         return None;
     }
-    Some(Binding::SshAdmission(SshAdmissionBinding {
+    Some(Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: dialers,
         target_services: vec!["ssh".into()],
     }))
@@ -59,7 +59,7 @@ fn admission(dialers: Vec<String>) -> Option<Binding> {
 
 fn admission_covers(b: &Binding, dialer: &str, service: &str) -> bool {
     match b {
-        Binding::SshAdmission(a) => {
+        Binding::SshAdmissionV1(a) => {
             a.dialer_device_uuids.iter().any(|d| d == dialer)
                 && a.target_services.iter().any(|s| s == service)
         }
@@ -131,7 +131,7 @@ proptest! {
 }
 
 fn signing(any_user: bool, users: Vec<String>) -> Binding {
-    Binding::SshSigning(SshSigningBinding {
+    Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -147,7 +147,7 @@ fn signing(any_user: bool, users: Vec<String>) -> Binding {
 
 fn signing_covers_user(b: &Binding, user: &str) -> bool {
     match b {
-        Binding::SshSigning(s) => s.any_user || s.users.iter().any(|u| u == user),
+        Binding::SshSigningV1(s) => s.any_user || s.users.iter().any(|u| u == user),
         _ => false,
     }
 }
@@ -160,7 +160,7 @@ fn the_requester_dimension_is_plain_subset_not_a_wildcard() {
     //   requesters:  parent empty        => true (under a wildcard reading)
     // …while the child authorizes a peer the parent never named. That is an
     // attenuation that WIDENS — precisely what the mint gate exists to refuse.
-    let child = Binding::SshSigning(SshSigningBinding {
+    let child = Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: false,
         requester_device_uuids: vec![PEER.into()],
         key_fingerprints: vec![KEY_FP.into()],
@@ -172,7 +172,7 @@ fn the_requester_dimension_is_plain_subset_not_a_wildcard() {
         allow_unbound_destination: false,
         sshsig_namespaces: vec![],
     });
-    let parent = Binding::SshSigning(SshSigningBinding {
+    let parent = Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -200,7 +200,7 @@ fn dropping_a_kind_is_a_legal_narrowing() {
     // attenuation illegal and pushing operators toward broad, long-lived
     // grants. Under affirmative wildcard bits, empty is bottom and the
     // narrowing is legal — with no special case in the order.
-    let parent = Binding::SshSigning(SshSigningBinding {
+    let parent = Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -241,7 +241,7 @@ fn unbound_destination_is_not_implied_by_any_destination() {
     // "any host" and "a host I cannot identify" are different authorizations,
     // so a child permitting unbound requests is NOT under a parent that merely
     // permits any identified host.
-    let child = Binding::SshSigning(SshSigningBinding {
+    let child = Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -253,10 +253,10 @@ fn unbound_destination_is_not_implied_by_any_destination() {
         allow_unbound_destination: true,
         sshsig_namespaces: vec![],
     });
-    let parent = Binding::SshSigning(SshSigningBinding {
+    let parent = Binding::SshSigningV1(SshSigningBindingV1 {
         allow_unbound_destination: false,
         ..match child.clone() {
-            Binding::SshSigning(s) => s,
+            Binding::SshSigningV1(s) => s,
             _ => unreachable!(),
         }
     });
@@ -316,14 +316,17 @@ fn clearing_an_endpoint_host_is_inexpressible_not_a_silent_widening() {
     // The composer's deletion attack, byte-for-byte: take the pinned scope and
     // clear only the host, exactly as clearing a field on the wire would.
     let mut cleared = match pinned.clone() {
-        Binding::InferenceEgress(b) => b,
+        Binding::InferenceEgressV1(b) => b,
         _ => unreachable!(),
     };
     cleared.provider_scopes[0].endpoint_host = String::new();
     let bytes = prost::Message::encode_to_vec(&cleared);
     assert_eq!(
-        proxenos_grants::decode_binding(proxenos_grants::GrantClass::InferenceEgress, &bytes)
-            .unwrap_err(),
+        proxenos_grants::decode_binding(
+            profile(proxenos_grants::GrantClass::InferenceEgress),
+            &bytes
+        )
+        .unwrap_err(),
         proxenos_grants::GrantsError::EmptyRequiredDimension,
         "a cleared host must REFUSE, never decode as \"any endpoint\""
     );
@@ -334,11 +337,11 @@ fn the_target_service_dimension_orders_independently_of_dialers() {
     // The admission proptest pins target_services to ["ssh"] on both sides, so
     // half the admission order was unobservable: deleting the services subset
     // clause survived it.
-    let ssh = Binding::SshAdmission(SshAdmissionBinding {
+    let ssh = Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["ssh".into()],
     });
-    let sftp = Binding::SshAdmission(SshAdmissionBinding {
+    let sftp = Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["sftp".into()],
     });

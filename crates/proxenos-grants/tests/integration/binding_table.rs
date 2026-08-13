@@ -7,13 +7,15 @@
 use prost::Message;
 use proxenos_grants::binding::{
     BINDING_MAX_SET_LEN, BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH,
-    SshAdmissionBinding,
+    SshAdmissionBindingV1,
 };
 use proxenos_grants::{
-    Binding, GrantClass, GrantsError, InferenceEgressBinding, ProviderScope, SshSigningBinding,
-    decode_binding, encode_binding,
+    Binding, GrantClass, GrantsError, InferenceEgressBindingV1, ProviderScopeV1,
+    SshSigningBindingV1, decode_binding, encode_binding,
 };
-use proxenos_mesh_cert::{GRANT_MAX_BINDING_BYTES, grant_v1_string_has_allowed_scalars};
+use proxenos_mesh_cert::{
+    GRANT_MAX_BINDING_BYTES, SUPPORTED_GRANT_PROFILES, grant_v1_string_has_allowed_scalars,
+};
 
 use crate::fixtures::*;
 
@@ -26,7 +28,7 @@ fn every_launch_class_round_trips_canonically() {
         egress_binding("anthropic", &["claude-x"], &["large"]),
     ] {
         let bytes = encode_binding(&binding).expect("legal binding");
-        let decoded = decode_binding(binding.class(), &bytes).expect("decode");
+        let decoded = decode_binding(binding.profile(), &bytes).expect("decode");
         assert_eq!(decoded, binding);
         // Encoding is a function of the value, not of how it was built.
         assert_eq!(encode_binding(&decoded).expect("round trip"), bytes);
@@ -48,11 +50,11 @@ fn an_appended_unknown_tag_is_refused() {
     bytes.extend_from_slice(&[0xC2, 0x3E, 3, b'x', b'y', b'z']);
 
     // prost itself accepts it — which is exactly the hazard.
-    let permissive = SshAdmissionBinding::decode(bytes.as_slice()).expect("prost accepts");
+    let permissive = SshAdmissionBindingV1::decode(bytes.as_slice()).expect("prost accepts");
     assert_eq!(permissive.dialer_device_uuids, vec![PEER.to_string()]);
 
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &bytes).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &bytes).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -62,24 +64,24 @@ fn an_unsorted_set_is_refused() {
     // Set order is part of the canonical form: the same authorization must
     // have exactly one byte encoding, or the committed vectors mean nothing
     // and a composer gains a channel the approval screen cannot show.
-    let unsorted = SshAdmissionBinding {
+    let unsorted = SshAdmissionBindingV1 {
         dialer_device_uuids: vec!["zzz".into(), "aaa".into()],
         target_services: vec!["ssh".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &unsorted.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &unsorted.encode_to_vec()).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
 
 #[test]
 fn a_duplicate_member_is_refused() {
-    let dup = SshAdmissionBinding {
+    let dup = SshAdmissionBindingV1 {
         dialer_device_uuids: vec!["aaa".into(), "aaa".into()],
         target_services: vec!["ssh".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &dup.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &dup.encode_to_vec()).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -95,7 +97,7 @@ fn empty_bytes_are_refused_by_every_launch_class() {
         GrantClass::InferenceEgress,
     ] {
         assert_eq!(
-            decode_binding(class, &[]).unwrap_err(),
+            decode_binding(profile(class), &[]).unwrap_err(),
             GrantsError::EmptyRequiredDimension,
             "{class:?} must refuse an empty binding"
         );
@@ -105,16 +107,25 @@ fn empty_bytes_are_refused_by_every_launch_class() {
 #[test]
 fn the_designed_only_class_has_no_codec() {
     assert_eq!(
-        decode_binding(GrantClass::PrivilegedCommand, &[]).unwrap_err(),
+        decode_binding(profile(GrantClass::PrivilegedCommand), &[]).unwrap_err(),
         GrantsError::ClassHasNoCodec
     );
+}
+
+#[test]
+fn every_supported_record_profile_has_explicit_binding_dispatch() {
+    for supported in SUPPORTED_GRANT_PROFILES {
+        if decode_binding(*supported, &[]) == Err(GrantsError::UnsupportedProfile) {
+            panic!("{supported:?} was added to mesh-cert without binding dispatch");
+        }
+    }
 }
 
 #[test]
 fn a_wildcard_bit_and_a_set_cannot_both_be_present() {
     // Ambiguity in the widening direction: the members would read as a limit
     // on the approval screen while the bit authorizes everything.
-    let both = SshSigningBinding {
+    let both = SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -127,13 +138,13 @@ fn a_wildcard_bit_and_a_set_cannot_both_be_present() {
         sshsig_namespaces: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &both.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &both.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
 
     // The DESTINATION dimension has its own hand-rolled exclusion, which the
     // users case above does not reach.
-    let both_dest = SshSigningBinding {
+    let both_dest = SshSigningBindingV1 {
         any_user: true,
         users: vec![],
         any_destination: true,
@@ -141,14 +152,14 @@ fn a_wildcard_bit_and_a_set_cannot_both_be_present() {
         ..both
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &both_dest.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &both_dest.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
 }
 
 #[test]
 fn a_dimension_that_is_neither_any_nor_named_is_refused() {
-    let neither = SshSigningBinding {
+    let neither = SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -161,7 +172,7 @@ fn a_dimension_that_is_neither_any_nor_named_is_refused() {
         sshsig_namespaces: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &neither.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &neither.encode_to_vec()).unwrap_err(),
         GrantsError::EmptyRequiredDimension
     );
 }
@@ -170,7 +181,7 @@ fn a_dimension_that_is_neither_any_nor_named_is_refused() {
 fn the_requester_dimension_is_mandatory() {
     // G3: with the agent reachable by any fleet seat, membership alone would
     // otherwise be the requester scope.
-    let anyone = SshSigningBinding {
+    let anyone = SshSigningBindingV1 {
         allow_self_requester: false,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -183,7 +194,7 @@ fn the_requester_dimension_is_mandatory() {
         sshsig_namespaces: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &anyone.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &anyone.encode_to_vec()).unwrap_err(),
         GrantsError::EmptyRequiredDimension
     );
 }
@@ -198,7 +209,7 @@ fn a_malformed_fingerprint_is_refused() {
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     ] {
-        let b = SshSigningBinding {
+        let b = SshSigningBindingV1 {
             allow_self_requester: true,
             requester_device_uuids: vec![],
             key_fingerprints: vec![bad.into()],
@@ -211,7 +222,7 @@ fn a_malformed_fingerprint_is_refused() {
             sshsig_namespaces: vec!["git".into()],
         };
         assert_eq!(
-            decode_binding(GrantClass::SshSigning, &b.encode_to_vec()).unwrap_err(),
+            decode_binding(profile(GrantClass::SshSigning), &b.encode_to_vec()).unwrap_err(),
             GrantsError::MalformedFingerprint,
             "{bad} must be refused"
         );
@@ -227,7 +238,7 @@ fn sha256_fingerprint_pad_bits_have_one_canonical_spelling() {
     let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     for (value, tail) in alphabet.chars().enumerate() {
         let fingerprint = format!("SHA256:{}{tail}", "A".repeat(42));
-        let b = SshSigningBinding {
+        let b = SshSigningBindingV1 {
             allow_self_requester: true,
             requester_device_uuids: vec![],
             key_fingerprints: vec![fingerprint.clone()],
@@ -239,7 +250,7 @@ fn sha256_fingerprint_pad_bits_have_one_canonical_spelling() {
             allow_unbound_destination: false,
             sshsig_namespaces: vec!["git".into()],
         };
-        let result = decode_binding(GrantClass::SshSigning, &b.encode_to_vec());
+        let result = decode_binding(profile(GrantClass::SshSigning), &b.encode_to_vec());
         if value % 4 == 0 {
             result.unwrap_or_else(|e| panic!("canonical tail {tail} was refused: {e}"));
         } else {
@@ -256,7 +267,7 @@ fn sha256_fingerprint_pad_bits_have_one_canonical_spelling() {
 fn kind_scoped_dimensions_must_not_be_set_for_uncovered_kinds() {
     // A userauth dimension on an sshsig-only grant renders as a constraint
     // that constrains nothing.
-    let stray = SshSigningBinding {
+    let stray = SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -269,14 +280,14 @@ fn kind_scoped_dimensions_must_not_be_set_for_uncovered_kinds() {
         sshsig_namespaces: vec!["git".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &stray.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &stray.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
 }
 
 #[test]
 fn closed_vocabularies_refuse_unknown_values() {
-    let bad_kind = SshSigningBinding {
+    let bad_kind = SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -289,21 +300,25 @@ fn closed_vocabularies_refuse_unknown_values() {
         sshsig_namespaces: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &bad_kind.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &bad_kind.encode_to_vec()).unwrap_err(),
         GrantsError::UnknownVocabularyValue
     );
 
-    let bad_service = SshAdmissionBinding {
+    let bad_service = SshAdmissionBindingV1 {
         dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["rdp".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &bad_service.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::SshAdmission),
+            &bad_service.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::UnknownVocabularyValue
     );
 
-    let bad_class = InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
+    let bad_class = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
             provider: "anthropic".into(),
             any_endpoint_host: true,
             endpoint_host: String::new(),
@@ -314,7 +329,11 @@ fn closed_vocabularies_refuse_unknown_values() {
         request_classes: vec!["gigantic".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &bad_class.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &bad_class.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::UnknownVocabularyValue
     );
 }
@@ -323,8 +342,8 @@ fn closed_vocabularies_refuse_unknown_values() {
 fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
     // A new backend kind must not need a grant format bump; an unknown
     // provider simply matches nothing.
-    let novel = InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
+    let novel = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
             provider: "some-future-backend".into(),
             any_endpoint_host: true,
             endpoint_host: String::new(),
@@ -334,18 +353,19 @@ fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
         any_request_class: true,
         request_classes: vec![],
     };
-    decode_binding(GrantClass::InferenceEgress, &novel.encode_to_vec()).expect("open vocabulary");
+    decode_binding(profile(GrantClass::InferenceEgress), &novel.encode_to_vec())
+        .expect("open vocabulary");
 
-    let unsorted = InferenceEgressBinding {
+    let unsorted = InferenceEgressBindingV1 {
         provider_scopes: vec![
-            ProviderScope {
+            ProviderScopeV1 {
                 provider: "zeta".into(),
                 any_endpoint_host: true,
                 endpoint_host: String::new(),
                 any_model: true,
                 models: vec![],
             },
-            ProviderScope {
+            ProviderScopeV1 {
                 provider: "alpha".into(),
                 any_endpoint_host: true,
                 endpoint_host: String::new(),
@@ -357,7 +377,11 @@ fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &unsorted.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &unsorted.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -365,39 +389,39 @@ fn provider_is_open_vocabulary_but_scopes_stay_canonical() {
 #[test]
 fn oversize_sets_and_strings_are_refused() {
     let many: Vec<String> = (0..100).map(|i| format!("dev-{i:04}")).collect();
-    let big = SshAdmissionBinding {
+    let big = SshAdmissionBindingV1 {
         dialer_device_uuids: many,
         target_services: vec!["ssh".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &big.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &big.encode_to_vec()).unwrap_err(),
         GrantsError::SetTooLarge
     );
 
-    let long = SshAdmissionBinding {
+    let long = SshAdmissionBindingV1 {
         dialer_device_uuids: vec!["x".repeat(129)],
         target_services: vec!["ssh".into()],
     };
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &long.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &long.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
 }
 
 #[test]
-fn a_binding_never_decodes_under_the_wrong_class() {
+fn a_binding_never_decodes_under_the_wrong_profile() {
     // Cross-class confusion is already impossible at the signature layer (the
     // class picks the domain label); this is the codec-layer echo of it.
     let bytes = encode_binding(&admission_binding(&[PEER])).expect("legal");
-    assert!(decode_binding(GrantClass::InferenceEgress, &bytes).is_err());
+    assert!(decode_binding(profile(GrantClass::InferenceEgress), &bytes).is_err());
 }
 
 #[test]
 fn the_endpoint_host_bit_and_the_host_are_mutually_exclusive() {
     // Same rule the set-valued dimensions get, applied to the one scalar
     // wildcard in the family.
-    let both = InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
+    let both = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
             provider: "openai_compatible".into(),
             any_endpoint_host: true,
             endpoint_host: "api.groq.com".into(),
@@ -408,12 +432,12 @@ fn the_endpoint_host_bit_and_the_host_are_mutually_exclusive() {
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &both.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::InferenceEgress), &both.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding
     );
 
-    let neither = InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
+    let neither = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
             provider: "openai_compatible".into(),
             any_endpoint_host: false,
             endpoint_host: String::new(),
@@ -424,7 +448,11 @@ fn the_endpoint_host_bit_and_the_host_are_mutually_exclusive() {
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &neither.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &neither.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::EmptyRequiredDimension,
         "an absent host must not silently mean ANY host"
     );
@@ -435,7 +463,7 @@ fn a_multi_scope_binding_round_trips_and_pins_its_canonical_order() {
     // The review found the scope comparator unpinned at the moment it freezes:
     // no test accepted a multi-scope binding at all, so mutating the sort key
     // — or refusing every multi-scope binding outright — was invisible.
-    let sorted_scopes = InferenceEgressBinding {
+    let sorted_scopes = InferenceEgressBindingV1 {
         provider_scopes: vec![
             provider_scope("anthropic", None, &["claude-x"]),
             provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
@@ -446,11 +474,11 @@ fn a_multi_scope_binding_round_trips_and_pins_its_canonical_order() {
     };
     let bytes = sorted_scopes.encode_to_vec();
     let decoded =
-        decode_binding(GrantClass::InferenceEgress, &bytes).expect("multi-scope is legal");
+        decode_binding(profile(GrantClass::InferenceEgress), &bytes).expect("multi-scope is legal");
     assert_eq!(encode_binding(&decoded).expect("round trip"), bytes);
 
     // Same provider, hosts out of order.
-    let swapped = InferenceEgressBinding {
+    let swapped = InferenceEgressBindingV1 {
         provider_scopes: vec![
             provider_scope("openai_compatible", Some("api.together.xyz"), &["llama"]),
             provider_scope("openai_compatible", Some("api.groq.com"), &["gpt-oss"]),
@@ -459,12 +487,16 @@ fn a_multi_scope_binding_round_trips_and_pins_its_canonical_order() {
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &swapped.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &swapped.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 
     // A duplicated scope is ambiguous about which model set governs.
-    let dup = InferenceEgressBinding {
+    let dup = InferenceEgressBindingV1 {
         provider_scopes: vec![
             provider_scope("anthropic", None, &["a"]),
             provider_scope("anthropic", None, &["b"]),
@@ -473,7 +505,7 @@ fn a_multi_scope_binding_round_trips_and_pins_its_canonical_order() {
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &dup.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::InferenceEgress), &dup.encode_to_vec()).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -487,20 +519,20 @@ fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
     // non-canonical. The test it backed asserted a denial and got one, for
     // entirely the wrong reason, and a splice of the guard it named stayed
     // green.
-    let unsorted = SshAdmissionBinding {
+    let unsorted = SshAdmissionBindingV1 {
         dialer_device_uuids: vec![OTHER.into(), PEER.into(), PEER.into()],
         target_services: vec!["ssh".into()],
     };
     // Encoding the struct DIRECTLY produces bytes the verifier refuses…
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &unsorted.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &unsorted.encode_to_vec()).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
     // …while encode_binding canonicalizes, so its output always round-trips.
-    let bytes = encode_binding(&Binding::SshAdmission(unsorted)).expect("legal once canonical");
-    let decoded = decode_binding(GrantClass::SshAdmission, &bytes).expect("must decode");
+    let bytes = encode_binding(&Binding::SshAdmissionV1(unsorted)).expect("legal once canonical");
+    let decoded = decode_binding(profile(GrantClass::SshAdmission), &bytes).expect("must decode");
     match &decoded {
-        Binding::SshAdmission(b) => {
+        Binding::SshAdmissionV1(b) => {
             assert_eq!(b.dialer_device_uuids, vec![PEER, OTHER], "sorted + deduped");
         }
         _ => unreachable!(),
@@ -508,7 +540,7 @@ fn encode_binding_never_emits_bytes_decode_binding_would_refuse() {
 
     // An ILLEGAL binding must return an error rather than unusable bytes: the
     // signer should learn at compose time, not the fleet at enforcement time.
-    let illegal = Binding::SshAdmission(SshAdmissionBinding {
+    let illegal = Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: vec![],
         target_services: vec!["ssh".into()],
     });
@@ -529,28 +561,32 @@ fn the_any_endpoint_bit_is_the_scope_orderings_tie_breaker() {
     let anyhost = provider_scope("openai_compatible", None, &["llama"]);
 
     // false < true, so the host-pinned scope sorts BEFORE the any-host scope.
-    let correct = InferenceEgressBinding {
+    let correct = InferenceEgressBindingV1 {
         provider_scopes: vec![pinned.clone(), anyhost.clone()],
         any_request_class: true,
         request_classes: vec![],
     };
     let bytes = correct.encode_to_vec();
-    decode_binding(GrantClass::InferenceEgress, &bytes).expect("canonical order");
+    decode_binding(profile(GrantClass::InferenceEgress), &bytes).expect("canonical order");
 
-    let reversed = InferenceEgressBinding {
+    let reversed = InferenceEgressBindingV1 {
         provider_scopes: vec![anyhost, pinned],
         any_request_class: true,
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &reversed.encode_to_vec()).unwrap_err(),
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &reversed.encode_to_vec()
+        )
+        .unwrap_err(),
         GrantsError::NonCanonicalBinding,
         "the bit orders scopes that share a provider"
     );
 
     // encode_binding's sort must agree with the validator's, or a legal binding
     // becomes unencodable (or an illegal one encodable).
-    let encoded = encode_binding(&Binding::InferenceEgress(reversed)).expect("canonicalizes");
+    let encoded = encode_binding(&Binding::InferenceEgressV1(reversed)).expect("canonicalizes");
     assert_eq!(
         encoded, bytes,
         "encode's sort must match the validator's order"
@@ -566,7 +602,7 @@ fn a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so() {
     // the module doc previously claimed the reverse, and an author trusting
     // that claim would ship a v2 binding without a new domain label believing
     // old seats fail closed. They do not.
-    let v1 = SshAdmissionBinding {
+    let v1 = SshAdmissionBindingV1 {
         dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["ssh".into()],
     };
@@ -576,14 +612,14 @@ fn a_default_valued_appended_tag_is_v1_compatible_and_the_docs_must_say_so() {
     // at their defaults — which prost omits entirely.
     let v2_at_defaults = v1_bytes.clone();
     assert_eq!(v2_at_defaults, v1_bytes);
-    decode_binding(GrantClass::SshAdmission, &v2_at_defaults)
+    decode_binding(profile(GrantClass::SshAdmission), &v2_at_defaults)
         .expect("a default-valued v2 append is INDISTINGUISHABLE from v1 and is accepted");
 
     // A non-default append does refuse — that half of the claim holds.
     let mut with_value = v1_bytes.clone();
     with_value.extend_from_slice(&[(3 << 3), 1]); // tag 3, varint, value 1
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &with_value).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &with_value).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -593,7 +629,7 @@ fn the_destination_fingerprint_grammar_is_enforced_too() {
     // The existing grammar test only reached `key_fingerprints`; the
     // destination set has its own check and a very tempting wrong value.
     for bad in ["github.com", "SHA256:short", "MD5:aa:bb"] {
-        let b = SshSigningBinding {
+        let b = SshSigningBindingV1 {
             allow_self_requester: true,
             requester_device_uuids: vec![],
             key_fingerprints: vec![KEY_FP.into()],
@@ -606,7 +642,7 @@ fn the_destination_fingerprint_grammar_is_enforced_too() {
             sshsig_namespaces: vec![],
         };
         assert_eq!(
-            decode_binding(GrantClass::SshSigning, &b.encode_to_vec()).unwrap_err(),
+            decode_binding(profile(GrantClass::SshSigning), &b.encode_to_vec()).unwrap_err(),
             GrantsError::MalformedFingerprint,
             "{bad} is not a host-key fingerprint"
         );
@@ -624,22 +660,22 @@ fn device_uuid_dimensions_refuse_a_scalar_legal_name_shaped_member() {
     // own gate. Every other string dimension keeps the scalar rule
     // (decision 11); the sibling record positions are pinned in
     // proxenos-mesh-cert's grant tests.
-    let dialer = SshAdmissionBinding {
+    let dialer = SshAdmissionBindingV1 {
         dialer_device_uuids: vec!["odin-dev".into()],
         target_services: vec!["ssh".into()],
     };
     assert_eq!(
-        encode_binding(&Binding::SshAdmission(dialer.clone())).unwrap_err(),
+        encode_binding(&Binding::SshAdmissionV1(dialer.clone())).unwrap_err(),
         GrantsError::MalformedBinding,
         "dialer: refused at encode"
     );
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &dialer.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &dialer.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding,
         "dialer: refused at decode"
     );
 
-    let requester = SshSigningBinding {
+    let requester = SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec!["odin-dev".into()],
         key_fingerprints: vec![KEY_FP.into()],
@@ -652,26 +688,26 @@ fn device_uuid_dimensions_refuse_a_scalar_legal_name_shaped_member() {
         sshsig_namespaces: vec![],
     };
     assert_eq!(
-        encode_binding(&Binding::SshSigning(requester.clone())).unwrap_err(),
+        encode_binding(&Binding::SshSigningV1(requester.clone())).unwrap_err(),
         GrantsError::MalformedBinding,
         "requester: refused at encode"
     );
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &requester.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &requester.encode_to_vec()).unwrap_err(),
         GrantsError::MalformedBinding,
         "requester: refused at decode"
     );
 
     // The canonical spelling of a seat passes both dimensions — the grammar
     // is the only thing that changed.
-    let canonical_dialer = SshAdmissionBinding {
+    let canonical_dialer = SshAdmissionBindingV1 {
         dialer_device_uuids: vec![PEER.into()],
         target_services: vec!["ssh".into()],
     };
-    encode_binding(&Binding::SshAdmission(canonical_dialer)).expect("canonical dialer");
+    encode_binding(&Binding::SshAdmissionV1(canonical_dialer)).expect("canonical dialer");
     let mut canonical_requester = requester;
     canonical_requester.requester_device_uuids = vec![PEER.into()];
-    encode_binding(&Binding::SshSigning(canonical_requester)).expect("canonical requester");
+    encode_binding(&Binding::SshSigningV1(canonical_requester)).expect("canonical requester");
 }
 
 #[test]
@@ -700,12 +736,12 @@ fn unrenderable_codepoints_are_refused() {
         "mac\ndev",
         "mac\u{2028}dev",
     ] {
-        let b = SshAdmissionBinding {
+        let b = SshAdmissionBindingV1 {
             dialer_device_uuids: vec![bad.into()],
             target_services: vec!["ssh".into()],
         };
         assert_eq!(
-            decode_binding(GrantClass::SshAdmission, &b.encode_to_vec()).unwrap_err(),
+            decode_binding(profile(GrantClass::SshAdmission), &b.encode_to_vec()).unwrap_err(),
             GrantsError::MalformedBinding,
             "{bad:?} must not reach an approval line"
         );
@@ -722,8 +758,8 @@ fn unrenderable_codepoints_are_refused() {
 /// stopped qualifying when ADR 0030 decision 10 put the UUID grammar on them).
 #[test]
 fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
-    let egress = |models: Vec<String>| InferenceEgressBinding {
-        provider_scopes: vec![ProviderScope {
+    let egress = |models: Vec<String>| InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
             provider: "prov".into(),
             any_endpoint_host: true,
             endpoint_host: String::new(),
@@ -745,7 +781,7 @@ fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
         } else {
             assert_eq!(
                 decode_binding(
-                    GrantClass::InferenceEgress,
+                    profile(GrantClass::InferenceEgress),
                     &egress(vec![s]).encode_to_vec()
                 )
                 .unwrap_err(),
@@ -758,7 +794,7 @@ fn the_binding_codec_agrees_with_the_owning_table_on_every_scalar() {
     // increasing in UTF-8 byte order, so each chunk is already canonical.
     for chunk in accepted.chunks(BINDING_MAX_SET_LEN) {
         let b = egress(chunk.to_vec());
-        if let Err(e) = decode_binding(GrantClass::InferenceEgress, &b.encode_to_vec()) {
+        if let Err(e) = decode_binding(profile(GrantClass::InferenceEgress), &b.encode_to_vec()) {
             let first = chunk[0].chars().next().expect("non-empty") as u32;
             panic!("chunk starting at U+{first:04X} must be accepted, got {e:?}");
         }
@@ -776,13 +812,13 @@ fn a_binding_that_would_flood_the_approval_screen_is_refused() {
             provider_scope(&format!("prov-{i:02}"), None, &refs)
         })
         .collect();
-    let fat = InferenceEgressBinding {
+    let fat = InferenceEgressBindingV1 {
         provider_scopes: scopes,
         any_request_class: true,
         request_classes: vec![],
     };
     assert_eq!(
-        decode_binding(GrantClass::InferenceEgress, &fat.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::InferenceEgress), &fat.encode_to_vec()).unwrap_err(),
         GrantsError::SetTooLarge
     );
 }
@@ -813,8 +849,8 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
             .collect()
     }
 
-    fn dense_binding(namespace_rows: usize) -> SshSigningBinding {
-        SshSigningBinding {
+    fn dense_binding(namespace_rows: usize) -> SshSigningBindingV1 {
+        SshSigningBindingV1 {
             allow_self_requester: false,
             requester_device_uuids: requester_uuids(),
             key_fingerprints: fingerprints(),
@@ -851,11 +887,11 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
         "if this class's 256-row point fits in a record again, restore the \
          record-layer observability claim this comment describes"
     );
-    decode_binding(GrantClass::SshSigning, &exact_bytes).expect("256 rows are legal");
+    decode_binding(profile(GrantClass::SshSigning), &exact_bytes).expect("256 rows are legal");
 
     let over = dense_binding(62);
     assert_eq!(
-        decode_binding(GrantClass::SshSigning, &over.encode_to_vec()).unwrap_err(),
+        decode_binding(profile(GrantClass::SshSigning), &over.encode_to_vec()).unwrap_err(),
         GrantsError::SetTooLarge,
         "257 rows must not reach the approval screen"
     );

@@ -17,7 +17,7 @@
 //! crate stays pure, offline, and vectored.
 //!
 //! **Two labels deep, and why.** A grant record is signed under a **per-class**
-//! label ([`grant_class_label`]) and a grant set under [`GRANT_SET_DOMAIN_LABEL`]
+//! profile ([`GrantProfile`]) and a grant set under [`GrantSetProfile`]
 //! — the ADR 0019 `LABEL || payload` discipline, with the voucher (ADR 0028
 //! decision 3) as the precedent for adding a parallel family without a format
 //! break. The class is inside the signed payload, so cross-class confusion is
@@ -57,16 +57,16 @@ use prost::Message;
 use crate::MeshRoot;
 use crate::voucher::valid_pub_sec1;
 
-/// The grant-record format version this crate mints and validates. Trust-
-/// affecting evolution is a new version WITH new per-class labels — unknown
-/// versions are refused BY NAME, never silently ignored (the
-/// [`crate::FORMAT_VERSION`] discipline).
-pub const GRANT_FORMAT_VERSION: u32 = 1;
+/// Grant-record format version 1. Trust-affecting evolution adds a new
+/// per-class [`GrantProfile`]; accepted and mint-current profiles are tracked
+/// separately so old artifacts may remain verifiable without remaining
+/// mintable.
+pub const GRANT_FORMAT_VERSION_V1: u32 = 1;
 
-/// The grant-set format version. Versioned independently of the records it
-/// carries: the container may evolve without reissuing every record, and a
+/// Grant-set format version 1. Sets are versioned independently of the records
+/// they carry: the container may evolve without reissuing every record, and a
 /// record may evolve without a new container.
-pub const GRANT_SET_FORMAT_VERSION: u32 = 1;
+pub const GRANT_SET_FORMAT_VERSION_V1: u32 = 1;
 
 // NOTE: grant domain labels are per-CLASS, per-version, NUL-terminated, and
 // APPEND-ONLY-VERSIONED (the CERT_DOMAIN_LABEL precedent): a v2 of any class
@@ -75,26 +75,27 @@ pub const GRANT_SET_FORMAT_VERSION: u32 = 1;
 
 /// Domain label for [`GRANT_CLASS_SSH_ADMISSION`] records (gortyn/phase-2):
 /// may this dialer seat reach the SSH ALPN on this target seat.
-pub const GRANT_SSH_ADMISSION_DOMAIN_LABEL: &[u8] = b"proxenos-grant-ssh-admission-v1\0";
+pub const GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1: &[u8] = b"proxenos-grant-ssh-admission-v1\0";
 
 /// Domain label for [`GRANT_CLASS_SSH_SIGNING`] records (gortyn/phase-3): may
 /// this key sign for this destination.
-pub const GRANT_SSH_SIGNING_DOMAIN_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v1\0";
+pub const GRANT_SSH_SIGNING_DOMAIN_LABEL_V1: &[u8] = b"proxenos-grant-ssh-signing-v1\0";
 
 /// Domain label for [`GRANT_CLASS_INFERENCE_EGRESS`] records: may this seat
 /// spend hosted inference, and how much.
-pub const GRANT_INFERENCE_EGRESS_DOMAIN_LABEL: &[u8] = b"proxenos-grant-inference-egress-v1\0";
+pub const GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1: &[u8] = b"proxenos-grant-inference-egress-v1\0";
 
 /// Domain label for [`GRANT_CLASS_PRIVILEGED_COMMAND`] records — the
 /// designed-not-implemented class (ADR 0029 decision 8). The label and
 /// discriminant exist so the class is a citizen of the model from birth and its
 /// eventual arrival is not a format change; **no enforcement point consumes
 /// it**, so a minted one authorizes nothing today.
-pub const GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL: &[u8] = b"proxenos-grant-privileged-command-v1\0";
+pub const GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1: &[u8] =
+    b"proxenos-grant-privileged-command-v1\0";
 
 /// Domain label for [`GrantSetPayload`] signatures — the container, separate
 /// from every record label it carries.
-pub const GRANT_SET_DOMAIN_LABEL: &[u8] = b"proxenos-grant-set-v1\0";
+pub const GRANT_SET_DOMAIN_LABEL_V1: &[u8] = b"proxenos-grant-set-v1\0";
 
 /// [`GrantRecordPayload::class`] discriminant: SSH stream admission
 /// (gortyn/phase-2), binding = dialer seat → target seat.
@@ -110,8 +111,169 @@ pub const GRANT_CLASS_SSH_SIGNING: u32 = 2;
 pub const GRANT_CLASS_INFERENCE_EGRESS: u32 = 3;
 
 /// [`GrantRecordPayload::class`] discriminant: privileged-command approval —
-/// designed only; see [`GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL`].
+/// designed only; see [`GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1`].
 pub const GRANT_CLASS_PRIVILEGED_COMMAND: u32 = 4;
+
+/// One accepted grant-record wire profile: the inseparable class, version, and
+/// cryptographic-meaning tuple.
+///
+/// The fields are private so callers cannot manufacture a tuple the registry
+/// does not recognize. New profiles are appended as named constants; existing
+/// tuples are immutable once artifacts have been signed under them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GrantProfile {
+    class: u32,
+    format_version: u32,
+    domain_label: &'static [u8],
+    signature_suite: GrantSignatureSuite,
+}
+
+impl GrantProfile {
+    /// The grant class discriminant carried by this profile.
+    pub const fn class(self) -> u32 {
+        self.class
+    }
+
+    /// The record format version carried by this profile.
+    pub const fn format_version(self) -> u32 {
+        self.format_version
+    }
+
+    /// The signature-domain label for this exact class/version pair.
+    pub const fn domain_label(self) -> &'static [u8] {
+        self.domain_label
+    }
+
+    /// The signature suite for this exact class/version pair.
+    pub const fn signature_suite(self) -> GrantSignatureSuite {
+        self.signature_suite
+    }
+}
+
+/// The closed signature-suite registry selected by grant profiles.
+///
+/// The suite is never carried in attacker-controlled payload bytes. Changing
+/// it requires a new record profile or set version, whose registry entry binds
+/// the suite together with its domain label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GrantSignatureSuite {
+    /// P-256 ECDSA with SHA-256 and a fixed 64-byte `r || s` signature.
+    P256EcdsaSha256Fixed64,
+}
+
+/// The SSH-admission v1 record profile.
+pub const GRANT_SSH_ADMISSION_PROFILE_V1: GrantProfile = GrantProfile {
+    class: GRANT_CLASS_SSH_ADMISSION,
+    format_version: GRANT_FORMAT_VERSION_V1,
+    domain_label: GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
+    signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+};
+
+/// The SSH-signing v1 record profile.
+pub const GRANT_SSH_SIGNING_PROFILE_V1: GrantProfile = GrantProfile {
+    class: GRANT_CLASS_SSH_SIGNING,
+    format_version: GRANT_FORMAT_VERSION_V1,
+    domain_label: GRANT_SSH_SIGNING_DOMAIN_LABEL_V1,
+    signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+};
+
+/// The inference-egress v1 record profile.
+pub const GRANT_INFERENCE_EGRESS_PROFILE_V1: GrantProfile = GrantProfile {
+    class: GRANT_CLASS_INFERENCE_EGRESS,
+    format_version: GRANT_FORMAT_VERSION_V1,
+    domain_label: GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,
+    signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+};
+
+/// The designed-only privileged-command v1 record profile.
+pub const GRANT_PRIVILEGED_COMMAND_PROFILE_V1: GrantProfile = GrantProfile {
+    class: GRANT_CLASS_PRIVILEGED_COMMAND,
+    format_version: GRANT_FORMAT_VERSION_V1,
+    domain_label: GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1,
+    signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+};
+
+/// Every grant-record profile identity ever assigned by this implementation.
+///
+/// Append-only: retirement removes an entry from [`SUPPORTED_GRANT_PROFILES`],
+/// never from this registry. Keeping historical identities here preserves the
+/// crate-wide domain-label collision guard after their reader support ends.
+pub const ALL_GRANT_PROFILES: &[GrantProfile] = &[
+    GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_PROFILE_V1,
+    GRANT_INFERENCE_EGRESS_PROFILE_V1,
+    GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+];
+
+/// Every grant-record profile accepted by the production verifier.
+///
+/// This active acceptance table grows reader-first and may remove an old pair
+/// only after its explicit retirement. Every entry must also remain in
+/// [`ALL_GRANT_PROFILES`]; adding one per-class v2 entry does not make v2 legal
+/// for any other class.
+pub const SUPPORTED_GRANT_PROFILES: &[GrantProfile] = ALL_GRANT_PROFILES;
+
+/// The one profile each known class may mint now.
+///
+/// This contains exactly one accepted profile per class. When a class advances
+/// to v2, its v1 profile remains in [`SUPPORTED_GRANT_PROFILES`] for verification
+/// while this table moves that class to v2, closing the legacy-mint downgrade.
+pub const MINT_CURRENT_GRANT_PROFILES: &[GrantProfile] = &[
+    GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_PROFILE_V1,
+    GRANT_INFERENCE_EGRESS_PROFILE_V1,
+    GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+];
+
+/// One accepted grant-set wire profile. Set evolution is intentionally
+/// independent of the record profiles carried inside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GrantSetProfile {
+    format_version: u32,
+    domain_label: &'static [u8],
+    signature_suite: GrantSignatureSuite,
+}
+
+impl GrantSetProfile {
+    /// The set format version carried by this profile.
+    pub const fn format_version(self) -> u32 {
+        self.format_version
+    }
+
+    /// The signature-domain label for this set version.
+    pub const fn domain_label(self) -> &'static [u8] {
+        self.domain_label
+    }
+
+    /// The signature suite for this set version.
+    pub const fn signature_suite(self) -> GrantSignatureSuite {
+        self.signature_suite
+    }
+}
+
+/// The v1 grant-set profile.
+pub const GRANT_SET_PROFILE_V1: GrantSetProfile = GrantSetProfile {
+    format_version: GRANT_SET_FORMAT_VERSION_V1,
+    domain_label: GRANT_SET_DOMAIN_LABEL_V1,
+    signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+};
+
+/// Every grant-set profile identity ever assigned by this implementation.
+///
+/// Append-only for the same collision-history reason as
+/// [`ALL_GRANT_PROFILES`].
+pub const ALL_GRANT_SET_PROFILES: &[GrantSetProfile] = &[GRANT_SET_PROFILE_V1];
+
+/// Every grant-set profile accepted by the production verifier. This active
+/// table may remove an old set version only after its fleet-wide retirement
+/// gate; every entry remains in [`ALL_GRANT_SET_PROFILES`] forever.
+pub const SUPPORTED_GRANT_SET_PROFILES: &[GrantSetProfile] = ALL_GRANT_SET_PROFILES;
+
+/// The grant-set profile new sets may be signed under now.
+///
+/// An older set profile remains accepted during a reader-first migration but
+/// is no longer eligible for new signatures once this constant advances.
+pub const MINT_CURRENT_GRANT_SET_PROFILE: GrantSetProfile = GRANT_SET_PROFILE_V1;
 
 /// The hard maximum validity window (365 days) — a FORMAT ceiling enforced at
 /// mint and re-enforced at verify, not an operational policy. Standing
@@ -165,8 +327,8 @@ pub const GRANT_MAX_ID_BYTES: usize = 128;
 /// may correctly *ignore* — an additive fact, never a constraint. Anything a
 /// verifier must not ignore fails **open** if appended: old verifiers would drop
 /// the new restriction and allow exactly what it was added to forbid. Such a
-/// change is a new [`GRANT_FORMAT_VERSION`] with new per-class labels, which
-/// refuses by name on every verifier that predates it (the fail-closed
+/// change is a new per-class [`GrantProfile`] with its own version and label,
+/// which refuses by name on every verifier that predates it (the fail-closed
 /// direction). `human_in_loop` is the worked example — it is here in v1 rather
 /// than appended later for precisely this reason.
 ///
@@ -179,7 +341,8 @@ pub const GRANT_MAX_ID_BYTES: usize = 128;
 /// rule extends out here.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantRecordPayload {
-    /// See [`GRANT_FORMAT_VERSION`]. Stamped by the mint, never the caller.
+    /// The selected [`GrantProfile::format_version`]. Stamped by the mint,
+    /// never the caller.
     #[prost(uint32, tag = "1")]
     pub format_version: u32,
     /// The grant's identity — the ledger key and the revocation reference. An
@@ -261,9 +424,10 @@ pub struct GrantRecordPayload {
     pub human_in_loop: bool,
 }
 
-/// A grant record = canonical [`GrantRecordPayload`] bytes + the P-256 root
-/// signature over `class_label || payload` (the [`crate::DeviceCert`]
-/// container idiom).
+/// A grant record = canonical [`GrantRecordPayload`] bytes + the root signature
+/// under its resolved [`GrantProfile`]. For every v1 profile that is P-256 over
+/// `profile.domain_label() || payload` (the [`crate::DeviceCert`] container
+/// idiom).
 ///
 /// No authority claim rides here, unlike [`GrantSetPayload::authority_key_sec1`]:
 /// a record is verified against the pinned root directly, so a record signed by
@@ -275,7 +439,8 @@ pub struct GrantRecord {
     /// message; the signature covers the class domain label too).
     #[prost(bytes = "vec", tag = "1")]
     pub payload: Vec<u8>,
-    /// The 64-byte `r||s` P-256/ECDSA signature by the mesh root.
+    /// The mesh-root signature in the encoding selected by the record profile.
+    /// Every v1 profile uses a 64-byte `r||s` P-256/ECDSA signature.
     #[prost(bytes = "vec", tag = "2")]
     pub root_sig: Vec<u8>,
 }
@@ -286,7 +451,8 @@ pub struct GrantRecord {
 /// install-iff-greater rule.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantSetPayload {
-    /// See [`GRANT_SET_FORMAT_VERSION`]. Stamped by the mint, never the caller.
+    /// The selected [`GrantSetProfile::format_version`]. Stamped by the signer,
+    /// never the caller.
     #[prost(uint32, tag = "1")]
     pub format_version: u32,
     /// The authority-scoped monotonic sequence. The consumer's
@@ -358,16 +524,18 @@ pub struct GrantSetPayload {
     pub refresh_interval_secs: Option<u64>,
 }
 
-/// A grant set = canonical [`GrantSetPayload`] bytes + the P-256 root signature
-/// over [`GRANT_SET_DOMAIN_LABEL`]` || payload`. **The signature IS the
-/// atomicity**: which grants are current is one signed statement, never a
-/// merge of independently-signed pieces.
+/// A grant set = canonical [`GrantSetPayload`] bytes + the root signature under
+/// its resolved [`GrantSetProfile`]. For v1 that is P-256 over
+/// [`GRANT_SET_DOMAIN_LABEL_V1`]` || payload`. **The signature IS the atomicity**:
+/// which grants are current is one signed statement, never a merge of
+/// independently-signed pieces.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantSet {
     /// Canonical [`GrantSetPayload`] bytes (the exact signed message body).
     #[prost(bytes = "vec", tag = "1")]
     pub payload: Vec<u8>,
-    /// The 64-byte `r||s` P-256/ECDSA signature by the mesh root.
+    /// The mesh-root signature in the encoding selected by the set profile.
+    /// The v1 profile uses a 64-byte `r||s` P-256/ECDSA signature.
     #[prost(bytes = "vec", tag = "2")]
     pub root_sig: Vec<u8>,
 }
@@ -384,6 +552,11 @@ pub enum GrantError {
     /// wrong version never surfaces as a bad signature).
     #[error("unsupported grant format_version")]
     UnsupportedVersion,
+    /// The version and class are each known, but this exact pair is not an
+    /// accepted profile. Per-class evolution must never make the same version
+    /// legal for every class accidentally.
+    #[error("unsupported grant class/version profile")]
+    UnsupportedProfile,
     /// The payload bytes do not decode, an identifier is non-canonical, a
     /// required field is empty, an identifier/binding exceeds its ceiling, a
     /// set sequence is zero, or the validity window is empty or inverted. A
@@ -395,6 +568,14 @@ pub enum GrantError {
     /// signature would be checked under.
     #[error("unknown grant class")]
     UnknownClass,
+    /// A caller supplied a profile that does not match the payload class or
+    /// version carried by the signing bytes.
+    #[error("grant profile does not match the payload")]
+    ProfileMismatch,
+    /// The profile remains accepted for old artifacts but is no longer the
+    /// profile this signer may use for new records or sets.
+    #[error("grant profile is not current for minting")]
+    ProfileNotMintCurrent,
     /// A caller-supplied root public key does not parse as a full 65-byte SEC1
     /// P-256 point.
     #[error("bad grant authority key")]
@@ -408,8 +589,9 @@ pub enum GrantError {
     /// composed for someone else would read as "all my grants were revoked".
     #[error("grant set is scoped to a different seat")]
     ScopeMismatch,
-    /// The signature bytes are not a well-formed 64-byte `r||s` — distinct from
-    /// [`Self::BadSignature`] (well-formed but non-verifying).
+    /// The signature bytes are not well-formed for the resolved profile's
+    /// signature suite — distinct from [`Self::BadSignature`] (well-formed but
+    /// non-verifying). Every v1 profile expects a 64-byte `r||s` value.
     #[error("bad grant signature encoding")]
     BadSignatureEncoding,
     /// The signature did not verify under the pinned root — a wrong signer or a
@@ -457,8 +639,11 @@ impl GrantError {
     pub fn reason(&self) -> &'static str {
         match self {
             Self::UnsupportedVersion => "unsupported_version",
+            Self::UnsupportedProfile => "unsupported_profile",
             Self::Malformed => "malformed",
             Self::UnknownClass => "unknown_class",
+            Self::ProfileMismatch => "profile_mismatch",
+            Self::ProfileNotMintCurrent => "profile_not_mint_current",
             Self::BadAuthorityKey => "bad_authority_key",
             Self::AuthorityMismatch => "authority_mismatch",
             Self::ScopeMismatch => "scope_mismatch",
@@ -475,31 +660,99 @@ impl GrantError {
     }
 }
 
-/// The domain label a record of `class` at `format_version` is signed under, or
-/// `None` if either is unknown to this validator.
-///
-/// The mapping is keyed on **both** because the labels are per-class *and*
-/// per-version: a class that needs to change its binding encoding gets a
-/// `…-v2\0` label of its own while every other class stays put. Keying on class
-/// alone would have made that first per-class bump an API break on top of a
-/// format event.
-///
-/// The map is **append-only**: a new class or version appends a pairing, and an
-/// existing one is never changed — doing so would invalidate every grant already
-/// signed under it. Callers should gate on the version first so an unknown
-/// version reports as [`GrantError::UnsupportedVersion`] rather than collapsing
-/// into [`GrantError::UnknownClass`].
-pub fn grant_class_label(class: u32, format_version: u32) -> Option<&'static [u8]> {
-    if format_version != GRANT_FORMAT_VERSION {
-        return None;
+const fn is_known_grant_class(class: u32) -> bool {
+    matches!(
+        class,
+        GRANT_CLASS_SSH_ADMISSION
+            | GRANT_CLASS_SSH_SIGNING
+            | GRANT_CLASS_INFERENCE_EGRESS
+            | GRANT_CLASS_PRIVILEGED_COMMAND
+    )
+}
+
+fn resolve_grant_profile_in(
+    profiles: &[GrantProfile],
+    class: u32,
+    format_version: u32,
+) -> Result<GrantProfile, GrantError> {
+    if format_version == 0
+        || format_version == u32::MAX
+        || !profiles
+            .iter()
+            .any(|profile| profile.format_version == format_version)
+    {
+        return Err(GrantError::UnsupportedVersion);
     }
-    match class {
-        GRANT_CLASS_SSH_ADMISSION => Some(GRANT_SSH_ADMISSION_DOMAIN_LABEL),
-        GRANT_CLASS_SSH_SIGNING => Some(GRANT_SSH_SIGNING_DOMAIN_LABEL),
-        GRANT_CLASS_INFERENCE_EGRESS => Some(GRANT_INFERENCE_EGRESS_DOMAIN_LABEL),
-        GRANT_CLASS_PRIVILEGED_COMMAND => Some(GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL),
-        _ => None,
+    if !is_known_grant_class(class) {
+        return Err(GrantError::UnknownClass);
     }
+    profiles
+        .iter()
+        .copied()
+        .find(|profile| profile.class == class && profile.format_version == format_version)
+        .ok_or(GrantError::UnsupportedProfile)
+}
+
+/// Resolve an accepted grant-record profile by its complete wire identity.
+///
+/// Resolution is version-first, then class, then pair: a wholly unknown
+/// version returns [`GrantError::UnsupportedVersion`], a wholly unknown class
+/// returns [`GrantError::UnknownClass`], and a known class at a known version
+/// whose pair is absent returns [`GrantError::UnsupportedProfile`].
+pub fn resolve_grant_profile(class: u32, format_version: u32) -> Result<GrantProfile, GrantError> {
+    resolve_grant_profile_in(SUPPORTED_GRANT_PROFILES, class, format_version)
+}
+
+fn resolve_mint_current_grant_profile_in(
+    profiles: &[GrantProfile],
+    class: u32,
+) -> Result<GrantProfile, GrantError> {
+    if !is_known_grant_class(class) {
+        return Err(GrantError::UnknownClass);
+    }
+    profiles
+        .iter()
+        .copied()
+        .find(|profile| profile.class == class)
+        .ok_or(GrantError::ProfileNotMintCurrent)
+}
+
+/// Resolve the one profile new records of `class` may be minted under now.
+///
+/// Older profiles can remain in [`SUPPORTED_GRANT_PROFILES`] so their artifacts
+/// verify, but they are deliberately absent from this mint-current resolver.
+pub fn resolve_mint_current_grant_profile(class: u32) -> Result<GrantProfile, GrantError> {
+    let current = resolve_mint_current_grant_profile_in(MINT_CURRENT_GRANT_PROFILES, class)?;
+    let accepted = resolve_grant_profile(current.class, current.format_version)?;
+    if accepted != current {
+        return Err(GrantError::ProfileMismatch);
+    }
+    Ok(current)
+}
+
+fn resolve_grant_set_profile_in(
+    profiles: &[GrantSetProfile],
+    format_version: u32,
+) -> Result<GrantSetProfile, GrantError> {
+    if format_version == 0 || format_version == u32::MAX {
+        return Err(GrantError::UnsupportedVersion);
+    }
+    profiles
+        .iter()
+        .copied()
+        .find(|profile| profile.format_version == format_version)
+        .ok_or(GrantError::UnsupportedVersion)
+}
+
+/// Resolve an accepted grant-set profile by its independently-versioned wire
+/// identity.
+pub fn resolve_grant_set_profile(format_version: u32) -> Result<GrantSetProfile, GrantError> {
+    resolve_grant_set_profile_in(SUPPORTED_GRANT_SET_PROFILES, format_version)
+}
+
+/// Return the one grant-set profile new sets may be signed under now.
+pub const fn mint_current_grant_set_profile() -> GrantSetProfile {
+    MINT_CURRENT_GRANT_SET_PROFILE
 }
 
 /// The grant ids that appear more than once among `records`. Every copy of a
@@ -580,20 +833,87 @@ fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
     Ok(())
 }
 
-/// Stamp and validate a record payload, returning the label its signature must
-/// be made under. The one place mint and the external seam agree on what gets
-/// signed.
-fn prepare_record(payload: &mut GrantRecordPayload) -> Result<&'static [u8], GrantError> {
-    payload.format_version = GRANT_FORMAT_VERSION;
-    let label =
-        grant_class_label(payload.class, payload.format_version).ok_or(GrantError::UnknownClass)?;
+fn grant_signing_message(
+    suite: GrantSignatureSuite,
+    domain_label: &[u8],
+    payload: &[u8],
+) -> Vec<u8> {
+    match suite {
+        GrantSignatureSuite::P256EcdsaSha256Fixed64 => crate::labeled(domain_label, payload),
+    }
+}
+
+fn sign_grant_message(
+    root: &MeshRoot,
+    suite: GrantSignatureSuite,
+    domain_label: &[u8],
+    payload: &[u8],
+) -> Vec<u8> {
+    let message = grant_signing_message(suite, domain_label, payload);
+    match suite {
+        GrantSignatureSuite::P256EcdsaSha256Fixed64 => {
+            let signature: Signature = root.signing.sign(&message);
+            signature.to_bytes().to_vec()
+        }
+    }
+}
+
+fn verify_grant_signature(
+    suite: GrantSignatureSuite,
+    domain_label: &[u8],
+    payload: &[u8],
+    signature: &[u8],
+    root: &VerifyingKey,
+) -> Result<(), GrantError> {
+    match suite {
+        GrantSignatureSuite::P256EcdsaSha256Fixed64 => {
+            let signature =
+                Signature::from_slice(signature).map_err(|_| GrantError::BadSignatureEncoding)?;
+            root.verify(
+                &grant_signing_message(suite, domain_label, payload),
+                &signature,
+            )
+            .map_err(|_| GrantError::BadSignature)
+        }
+    }
+}
+
+fn prepare_record_with_profiles(
+    profile: GrantProfile,
+    payload: &mut GrantRecordPayload,
+    supported: &[GrantProfile],
+    mint_current: &[GrantProfile],
+) -> Result<(), GrantError> {
+    let accepted = resolve_grant_profile_in(supported, profile.class, profile.format_version)?;
+    if accepted != profile || payload.class != profile.class {
+        return Err(GrantError::ProfileMismatch);
+    }
+    if resolve_mint_current_grant_profile_in(mint_current, profile.class)? != profile {
+        return Err(GrantError::ProfileNotMintCurrent);
+    }
+    payload.format_version = profile.format_version;
     check_record_shape(payload)?;
-    Ok(label)
+    Ok(())
+}
+
+fn ensure_mint_current_grant_set_profile_in(
+    profile: GrantSetProfile,
+    supported: &[GrantSetProfile],
+    mint_current: GrantSetProfile,
+) -> Result<(), GrantError> {
+    if resolve_grant_set_profile_in(supported, profile.format_version)? != profile {
+        return Err(GrantError::ProfileMismatch);
+    }
+    if profile != mint_current {
+        return Err(GrantError::ProfileNotMintCurrent);
+    }
+    Ok(())
 }
 
 impl MeshRoot {
-    /// Mint a grant record: stamp [`GRANT_FORMAT_VERSION`], validate what a
-    /// well-behaved signer never emits, and sign `class_label || payload`.
+    /// Mint a grant record under `profile`: stamp its format version, validate
+    /// what a well-behaved signer never emits, and sign the profile-selected
+    /// message using the profile-selected signature suite.
     ///
     /// Timestamps are the caller's — this crate stays clock-free, which is what
     /// makes the golden vectors byte-stable.
@@ -603,21 +923,22 @@ impl MeshRoot {
     /// [`grant_record_signing_bytes`] / [`assemble_grant_record`].
     pub fn mint_grant_record(
         &self,
-        mut payload: GrantRecordPayload,
+        profile: GrantProfile,
+        payload: GrantRecordPayload,
     ) -> Result<GrantRecord, GrantError> {
-        let label = prepare_record(&mut payload)?;
-        let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&crate::labeled(label, &bytes));
-        Ok(GrantRecord {
-            payload: bytes,
-            root_sig: sig.to_bytes().to_vec(),
-        })
+        mint_grant_record_with_profiles(
+            self,
+            profile,
+            payload,
+            SUPPORTED_GRANT_PROFILES,
+            MINT_CURRENT_GRANT_PROFILES,
+        )
     }
 
-    /// Sign a grant set over `records` at `seq`: stamp
-    /// [`GRANT_SET_FORMAT_VERSION`] and the authority claim (this root's own
-    /// SEC1 key), enforce the sequence and record ceilings and grant-id
-    /// uniqueness, and sign [`GRANT_SET_DOMAIN_LABEL`]` || payload`.
+    /// Sign a grant set under `profile` over `records` at `seq`: stamp the
+    /// profile's format version and the authority claim (this root's own SEC1
+    /// key), enforce the sequence and record ceilings and grant-id uniqueness,
+    /// and sign `profile.domain_label() || payload`.
     ///
     /// **Sequence discipline is the signer's: publish monotonically from 1** —
     /// the [`MeshRoot::sign_snapshot`] epoch rule, applied to the grant plane
@@ -639,31 +960,72 @@ impl MeshRoot {
     /// and this signature binds *which* records are current at this `seq`.
     pub fn sign_grant_set(
         &self,
+        profile: GrantSetProfile,
         seq: u64,
         issued_at_unix: u64,
         scope: Option<&str>,
         refresh_interval_secs: Option<u64>,
         records: Vec<GrantRecord>,
     ) -> Result<GrantSet, GrantError> {
-        let payload = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+        sign_grant_set_with_profiles(
+            self,
+            profile,
             seq,
-            authority_key_sec1: self.root_public_sec1(),
-            records,
-            scope_device_uuid: scope.map(str::to_owned),
             issued_at_unix,
+            scope,
             refresh_interval_secs,
-        };
-        check_set_shape(&payload)?;
-        let bytes = payload.encode_to_vec();
-        let sig: Signature = self
-            .signing
-            .sign(&crate::labeled(GRANT_SET_DOMAIN_LABEL, &bytes));
-        Ok(GrantSet {
-            payload: bytes,
-            root_sig: sig.to_bytes().to_vec(),
-        })
+            records,
+            SUPPORTED_GRANT_SET_PROFILES,
+            MINT_CURRENT_GRANT_SET_PROFILE,
+        )
     }
+}
+
+fn mint_grant_record_with_profiles(
+    root: &MeshRoot,
+    profile: GrantProfile,
+    mut payload: GrantRecordPayload,
+    supported: &[GrantProfile],
+    mint_current: &[GrantProfile],
+) -> Result<GrantRecord, GrantError> {
+    prepare_record_with_profiles(profile, &mut payload, supported, mint_current)?;
+    let bytes = payload.encode_to_vec();
+    let root_sig = sign_grant_message(root, profile.signature_suite, profile.domain_label, &bytes);
+    Ok(GrantRecord {
+        payload: bytes,
+        root_sig,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sign_grant_set_with_profiles(
+    root: &MeshRoot,
+    profile: GrantSetProfile,
+    seq: u64,
+    issued_at_unix: u64,
+    scope: Option<&str>,
+    refresh_interval_secs: Option<u64>,
+    records: Vec<GrantRecord>,
+    supported: &[GrantSetProfile],
+    mint_current: GrantSetProfile,
+) -> Result<GrantSet, GrantError> {
+    ensure_mint_current_grant_set_profile_in(profile, supported, mint_current)?;
+    let payload = GrantSetPayload {
+        format_version: profile.format_version,
+        seq,
+        authority_key_sec1: root.root_public_sec1(),
+        records,
+        scope_device_uuid: scope.map(str::to_owned),
+        issued_at_unix,
+        refresh_interval_secs,
+    };
+    check_set_shape(&payload)?;
+    let bytes = payload.encode_to_vec();
+    let root_sig = sign_grant_message(root, profile.signature_suite, profile.domain_label, &bytes);
+    Ok(GrantSet {
+        payload: bytes,
+        root_sig,
+    })
 }
 
 /// A set scope names a seat, so it carries the same canonical device-UUID
@@ -728,35 +1090,72 @@ fn check_set_shape(payload: &GrantSetPayload) -> Result<(), GrantError> {
 /// stays here and only the signature happens on the device (the
 /// [`crate::external_cert_signing_bytes`] idiom).
 ///
-/// Returns `class_label || payload_bytes` — the exact message to sign
-/// (P-256/ECDSA, 64-byte `r||s`); reattach with [`assemble_grant_record`]. Over
-/// the same payload this and [`MeshRoot::mint_grant_record`] produce
+/// Returns the profile suite's exact message to sign; for every v1 profile this
+/// is `domain_label || payload_bytes` for P-256/ECDSA with a 64-byte `r||s`
+/// signature. Reattach with [`assemble_grant_record`]. Over the same payload
+/// this and [`MeshRoot::mint_grant_record`] produce
 /// **byte-identical** signing bytes — the load-bearing cross-language contract
 /// the committed vectors pin.
-pub fn grant_record_signing_bytes(mut payload: GrantRecordPayload) -> Result<Vec<u8>, GrantError> {
-    let label = prepare_record(&mut payload)?;
-    Ok(crate::labeled(label, &payload.encode_to_vec()))
+pub fn grant_record_signing_bytes(
+    profile: GrantProfile,
+    payload: GrantRecordPayload,
+) -> Result<Vec<u8>, GrantError> {
+    grant_record_signing_bytes_with_profiles(
+        profile,
+        payload,
+        SUPPORTED_GRANT_PROFILES,
+        MINT_CURRENT_GRANT_PROFILES,
+    )
+}
+
+fn grant_record_signing_bytes_with_profiles(
+    profile: GrantProfile,
+    mut payload: GrantRecordPayload,
+    supported: &[GrantProfile],
+    mint_current: &[GrantProfile],
+) -> Result<Vec<u8>, GrantError> {
+    prepare_record_with_profiles(profile, &mut payload, supported, mint_current)?;
+    Ok(grant_signing_message(
+        profile.signature_suite,
+        profile.domain_label,
+        &payload.encode_to_vec(),
+    ))
 }
 
 /// Assemble a [`GrantRecord`] from externally-produced parts: the exact bytes
 /// [`grant_record_signing_bytes`] returned and the device's 64-byte `r||s`
 /// signature over them.
 ///
-/// Marshaling, not trust: the label is validated and stripped (a mismatch means
-/// a stale or cross-typed signer output) and the bare payload stored. Because
-/// the label is per-class, the class must be supplied — passing the wrong one
-/// is caught here rather than surfacing later as an unexplained bad signature.
-/// Every trust decision stays in [`verify_grant_record`].
+/// Marshaling, not signature verification: the accepted profile's label is
+/// stripped and its class/version are checked against the decoded payload so a
+/// stale or cross-typed signer output fails here. Cryptographic and semantic
+/// trust decisions remain in [`verify_grant_record`].
 pub fn assemble_grant_record(
-    class: u32,
+    profile: GrantProfile,
     signing_bytes: Vec<u8>,
     sig64: Vec<u8>,
 ) -> Result<GrantRecord, GrantError> {
-    let label = grant_class_label(class, GRANT_FORMAT_VERSION).ok_or(GrantError::UnknownClass)?;
+    assemble_grant_record_with_profiles(profile, signing_bytes, sig64, SUPPORTED_GRANT_PROFILES)
+}
+
+fn assemble_grant_record_with_profiles(
+    profile: GrantProfile,
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+    supported: &[GrantProfile],
+) -> Result<GrantRecord, GrantError> {
+    if resolve_grant_profile_in(supported, profile.class, profile.format_version)? != profile {
+        return Err(GrantError::ProfileMismatch);
+    }
     let payload = signing_bytes
-        .strip_prefix(label)
+        .strip_prefix(profile.domain_label)
         .ok_or(GrantError::SigningBytesLabelMismatch)?
         .to_vec();
+    let decoded =
+        GrantRecordPayload::decode(payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+    if decoded.class != profile.class || decoded.format_version != profile.format_version {
+        return Err(GrantError::ProfileMismatch);
+    }
     Ok(GrantRecord {
         payload,
         root_sig: sig64,
@@ -776,6 +1175,7 @@ pub fn assemble_grant_record(
 /// verify. The finite range is serialization hardening, not a substitute for
 /// the stateful signer rule.
 pub fn grant_set_signing_bytes(
+    profile: GrantSetProfile,
     seq: u64,
     issued_at_unix: u64,
     scope: Option<&str>,
@@ -783,11 +1183,37 @@ pub fn grant_set_signing_bytes(
     records: Vec<GrantRecord>,
     root_pub_sec1: &[u8],
 ) -> Result<Vec<u8>, GrantError> {
+    grant_set_signing_bytes_with_profiles(
+        profile,
+        seq,
+        issued_at_unix,
+        scope,
+        refresh_interval_secs,
+        records,
+        root_pub_sec1,
+        SUPPORTED_GRANT_SET_PROFILES,
+        MINT_CURRENT_GRANT_SET_PROFILE,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn grant_set_signing_bytes_with_profiles(
+    profile: GrantSetProfile,
+    seq: u64,
+    issued_at_unix: u64,
+    scope: Option<&str>,
+    refresh_interval_secs: Option<u64>,
+    records: Vec<GrantRecord>,
+    root_pub_sec1: &[u8],
+    supported: &[GrantSetProfile],
+    mint_current: GrantSetProfile,
+) -> Result<Vec<u8>, GrantError> {
+    ensure_mint_current_grant_set_profile_in(profile, supported, mint_current)?;
     if !valid_pub_sec1(root_pub_sec1) {
         return Err(GrantError::BadAuthorityKey);
     }
     let payload = GrantSetPayload {
-        format_version: GRANT_SET_FORMAT_VERSION,
+        format_version: profile.format_version,
         seq,
         authority_key_sec1: root_pub_sec1.to_vec(),
         records,
@@ -796,19 +1222,40 @@ pub fn grant_set_signing_bytes(
         refresh_interval_secs,
     };
     check_set_shape(&payload)?;
-    Ok(crate::labeled(
-        GRANT_SET_DOMAIN_LABEL,
+    Ok(grant_signing_message(
+        profile.signature_suite,
+        profile.domain_label,
         &payload.encode_to_vec(),
     ))
 }
 
 /// Assemble a [`GrantSet`] from externally-produced parts — the
 /// [`assemble_grant_record`] contract, for the container.
-pub fn assemble_grant_set(signing_bytes: Vec<u8>, sig64: Vec<u8>) -> Result<GrantSet, GrantError> {
+pub fn assemble_grant_set(
+    profile: GrantSetProfile,
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+) -> Result<GrantSet, GrantError> {
+    assemble_grant_set_with_profiles(profile, signing_bytes, sig64, SUPPORTED_GRANT_SET_PROFILES)
+}
+
+fn assemble_grant_set_with_profiles(
+    profile: GrantSetProfile,
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+    supported: &[GrantSetProfile],
+) -> Result<GrantSet, GrantError> {
+    if resolve_grant_set_profile_in(supported, profile.format_version)? != profile {
+        return Err(GrantError::ProfileMismatch);
+    }
     let payload = signing_bytes
-        .strip_prefix(GRANT_SET_DOMAIN_LABEL)
+        .strip_prefix(profile.domain_label)
         .ok_or(GrantError::SigningBytesLabelMismatch)?
         .to_vec();
+    let decoded = GrantSetPayload::decode(payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+    if decoded.format_version != profile.format_version {
+        return Err(GrantError::ProfileMismatch);
+    }
     Ok(GrantSet {
         payload,
         root_sig: sig64,
@@ -825,10 +1272,16 @@ pub fn assemble_grant_set(signing_bytes: Vec<u8>, sig64: Vec<u8>) -> Result<Gran
 /// the class binding are `proxenos-grants`' questions, asked at use time.
 #[derive(Debug, Clone)]
 pub struct VerifiedGrantRecord {
+    profile: GrantProfile,
     payload: GrantRecordPayload,
 }
 
 impl VerifiedGrantRecord {
+    /// The exact accepted class/version/signature-domain profile.
+    pub fn profile(&self) -> GrantProfile {
+        self.profile
+    }
+
     /// The ledger key and revocation reference.
     pub fn grant_id(&self) -> &str {
         &self.payload.grant_id
@@ -907,6 +1360,11 @@ pub struct CurrentGrantRecord<'a> {
 }
 
 impl CurrentGrantRecord<'_> {
+    /// The exact accepted class/version/signature-domain profile.
+    pub fn profile(&self) -> GrantProfile {
+        self.record.profile
+    }
+
     /// The class-specific binding bytes, for `proxenos-grants` to decode
     /// against its per-class codec.
     pub fn binding(&self) -> &[u8] {
@@ -964,6 +1422,7 @@ impl CurrentGrantRecord<'_> {
 /// records that individually verified. **No public constructor.**
 #[derive(Debug, Clone)]
 pub struct VerifiedGrantSet {
+    profile: GrantSetProfile,
     seq: u64,
     issued_at_unix: u64,
     refresh_interval_secs: Option<u64>,
@@ -974,6 +1433,11 @@ pub struct VerifiedGrantSet {
 }
 
 impl VerifiedGrantSet {
+    /// The exact accepted set-version/signature-domain profile.
+    pub fn profile(&self) -> GrantSetProfile {
+        self.profile
+    }
+
     /// The authority-scoped monotonic sequence — what the consumer's
     /// install-iff-greater check keys on.
     pub fn seq(&self) -> u64 {
@@ -1028,15 +1492,14 @@ impl VerifiedGrantSet {
 /// Verify one grant record against the pinned `root_pub_sec1`, offline and
 /// clock-free, in order:
 ///
-/// 1. the payload decodes ([`GrantError::Malformed`]) and its `format_version`
-///    is known ([`GrantError::UnsupportedVersion`]);
-/// 2. its `class` is known ([`GrantError::UnknownClass`]) — this must precede
-///    the signature check, because the class *selects* the label the signature
-///    is verified under; an unknown class would otherwise surface as a bad
-///    signature;
-/// 3. the signature is well-formed and verifies under the pinned root over
-///    `class_label || payload`;
-/// 4. the shape guards pass on the now-authenticated payload.
+/// 1. the pinned authority key parses ([`GrantError::BadAuthorityKey`]);
+/// 2. the payload decodes ([`GrantError::Malformed`]);
+/// 3. its version is known ([`GrantError::UnsupportedVersion`]), then its class
+///    is known ([`GrantError::UnknownClass`]), then that exact pair is accepted
+///    ([`GrantError::UnsupportedProfile`]); these gates precede signature
+///    processing because the profile selects both label and signature suite;
+/// 4. the signature is well-formed and verifies under that resolved profile;
+/// 5. the shape guards pass on the now-authenticated payload.
 ///
 /// The signature is checked over the RECEIVED payload bytes exactly as carried
 /// — never over a re-encoding of the decode — so an unknown payload field a
@@ -1049,6 +1512,14 @@ pub fn verify_grant_record(
     record: &GrantRecord,
     root_pub_sec1: &[u8],
 ) -> Result<VerifiedGrantRecord, GrantError> {
+    verify_grant_record_with_profiles(record, root_pub_sec1, SUPPORTED_GRANT_PROFILES)
+}
+
+fn verify_grant_record_with_profiles(
+    record: &GrantRecord,
+    root_pub_sec1: &[u8],
+    profiles: &[GrantProfile],
+) -> Result<VerifiedGrantRecord, GrantError> {
     let root = VerifyingKey::from_sec1_bytes(root_pub_sec1)
         .ok()
         .filter(|_| valid_pub_sec1(root_pub_sec1))
@@ -1056,19 +1527,18 @@ pub fn verify_grant_record(
 
     let payload =
         GrantRecordPayload::decode(record.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
-    if payload.format_version != GRANT_FORMAT_VERSION {
-        return Err(GrantError::UnsupportedVersion);
-    }
-    let label =
-        grant_class_label(payload.class, payload.format_version).ok_or(GrantError::UnknownClass)?;
+    let profile = resolve_grant_profile_in(profiles, payload.class, payload.format_version)?;
 
-    let sig =
-        Signature::from_slice(&record.root_sig).map_err(|_| GrantError::BadSignatureEncoding)?;
-    root.verify(&crate::labeled(label, &record.payload), &sig)
-        .map_err(|_| GrantError::BadSignature)?;
+    verify_grant_signature(
+        profile.signature_suite,
+        profile.domain_label,
+        &record.payload,
+        &record.root_sig,
+        &root,
+    )?;
 
     check_record_shape(&payload)?;
-    Ok(VerifiedGrantRecord { payload })
+    Ok(VerifiedGrantRecord { profile, payload })
 }
 
 /// Verify a grant set against the pinned `root_pub_sec1`, offline and
@@ -1109,6 +1579,22 @@ pub fn verify_grant_set(
     root_pub_sec1: &[u8],
     seat_device_uuid: &str,
 ) -> Result<VerifiedGrantSet, GrantError> {
+    verify_grant_set_with_profiles(
+        set,
+        root_pub_sec1,
+        seat_device_uuid,
+        SUPPORTED_GRANT_SET_PROFILES,
+        SUPPORTED_GRANT_PROFILES,
+    )
+}
+
+fn verify_grant_set_with_profiles(
+    set: &GrantSet,
+    root_pub_sec1: &[u8],
+    seat_device_uuid: &str,
+    set_profiles: &[GrantSetProfile],
+    record_profiles: &[GrantProfile],
+) -> Result<VerifiedGrantSet, GrantError> {
     let root = VerifyingKey::from_sec1_bytes(root_pub_sec1)
         .ok()
         .filter(|_| valid_pub_sec1(root_pub_sec1))
@@ -1116,16 +1602,18 @@ pub fn verify_grant_set(
 
     let payload =
         GrantSetPayload::decode(set.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
-    if payload.format_version != GRANT_SET_FORMAT_VERSION {
-        return Err(GrantError::UnsupportedVersion);
-    }
+    let profile = resolve_grant_set_profile_in(set_profiles, payload.format_version)?;
     if payload.authority_key_sec1.as_slice() != root_pub_sec1 {
         return Err(GrantError::AuthorityMismatch);
     }
 
-    let sig = Signature::from_slice(&set.root_sig).map_err(|_| GrantError::BadSignatureEncoding)?;
-    root.verify(&crate::labeled(GRANT_SET_DOMAIN_LABEL, &set.payload), &sig)
-        .map_err(|_| GrantError::BadSignature)?;
+    verify_grant_signature(
+        profile.signature_suite,
+        profile.domain_label,
+        &set.payload,
+        &set.root_sig,
+        &root,
+    )?;
 
     // The scope gate sits AFTER the signature: an unsigned artifact should not
     // be able to steer which error a seat reports, and the scope is only
@@ -1159,7 +1647,7 @@ pub fn verify_grant_set(
     let mut dropped_unverifiable = 0usize;
     let mut records = Vec::with_capacity(payload.records.len());
     for record in &payload.records {
-        match verify_grant_record(record, root_pub_sec1) {
+        match verify_grant_record_with_profiles(record, root_pub_sec1, record_profiles) {
             Ok(verified) if duplicated.contains(verified.grant_id()) => {}
             Ok(verified) => records.push(verified),
             Err(_) => dropped_unverifiable += 1,
@@ -1167,6 +1655,7 @@ pub fn verify_grant_set(
     }
 
     Ok(VerifiedGrantSet {
+        profile,
         seq: payload.seq,
         issued_at_unix: payload.issued_at_unix,
         refresh_interval_secs: payload.refresh_interval_secs,
@@ -1206,6 +1695,25 @@ mod tests {
         }
     }
 
+    fn profile_for_class(class: u32) -> GrantProfile {
+        resolve_grant_profile(class, GRANT_FORMAT_VERSION_V1).unwrap_or(GrantProfile {
+            class,
+            format_version: GRANT_FORMAT_VERSION_V1,
+            domain_label: GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        })
+    }
+
+    fn mint(root: &MeshRoot, payload: GrantRecordPayload) -> Result<GrantRecord, GrantError> {
+        let profile = profile_for_class(payload.class);
+        root.mint_grant_record(profile, payload)
+    }
+
+    fn record_signing_bytes(payload: GrantRecordPayload) -> Result<Vec<u8>, GrantError> {
+        let profile = profile_for_class(payload.class);
+        super::grant_record_signing_bytes(profile, payload)
+    }
+
     /// Sign arbitrary payload bytes under an arbitrary label, bypassing the
     /// mint's stamping — the only way to build the malformed artifacts the
     /// refusal matrix needs.
@@ -1224,7 +1732,7 @@ mod tests {
             GRANT_CLASS_INFERENCE_EGRESS,
             GRANT_CLASS_PRIVILEGED_COMMAND,
         ] {
-            let record = root.mint_grant_record(payload(class)).expect("mint");
+            let record = mint(&root, payload(class)).expect("mint");
             let verified = verify_grant_record(&record, &pk).expect("verify");
             assert_eq!(verified.class(), class);
             assert_eq!(verified.grant_id(), "grant-0001");
@@ -1243,8 +1751,14 @@ mod tests {
         // pairing is never renamed (the audit/deny vocabulary depends on it).
         for (err, reason) in [
             (GrantError::UnsupportedVersion, "unsupported_version"),
+            (GrantError::UnsupportedProfile, "unsupported_profile"),
             (GrantError::Malformed, "malformed"),
             (GrantError::UnknownClass, "unknown_class"),
+            (GrantError::ProfileMismatch, "profile_mismatch"),
+            (
+                GrantError::ProfileNotMintCurrent,
+                "profile_not_mint_current",
+            ),
             (GrantError::BadAuthorityKey, "bad_authority_key"),
             (GrantError::AuthorityMismatch, "authority_mismatch"),
             (GrantError::ScopeMismatch, "scope_mismatch"),
@@ -1277,10 +1791,13 @@ mod tests {
         // implementation would answer BadSignature and fail this test.
         let root = MeshRoot::generate();
         let real = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut unknown = payload(GRANT_CLASS_SSH_ADMISSION);
-        unknown.format_version = GRANT_FORMAT_VERSION;
+        unknown.format_version = GRANT_FORMAT_VERSION_V1;
         unknown.class = 99;
         let record = GrantRecord {
             payload: unknown.encode_to_vec(),
@@ -1297,10 +1814,10 @@ mod tests {
         // A correctly-signed record of an unknown version must refuse BY NAME.
         let root = MeshRoot::generate();
         let mut future = payload(GRANT_CLASS_SSH_ADMISSION);
-        future.format_version = GRANT_FORMAT_VERSION + 1;
+        future.format_version = GRANT_FORMAT_VERSION_V1 + 1;
         let bytes = future.encode_to_vec();
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1316,7 +1833,7 @@ mod tests {
         // signature parsing or verification would return a different error.
         let root = MeshRoot::generate();
         let payload = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION + 1,
+            format_version: GRANT_SET_FORMAT_VERSION_V1 + 1,
             seq: 1,
             authority_key_sec1: root.root_public_sec1(),
             records: vec![],
@@ -1341,7 +1858,10 @@ mod tests {
         // impossible even before the per-class labels are considered.
         let root = MeshRoot::generate();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut decoded = GrantRecordPayload::decode(record.payload.as_slice()).expect("decode");
         decoded.class = GRANT_CLASS_SSH_SIGNING;
@@ -1361,10 +1881,10 @@ mod tests {
         // ssh-signing payload under the ssh-admission label and it must fail.
         let root = MeshRoot::generate();
         let mut p = payload(GRANT_CLASS_SSH_SIGNING);
-        p.format_version = GRANT_FORMAT_VERSION;
+        p.format_version = GRANT_FORMAT_VERSION_V1;
         let bytes = p.encode_to_vec();
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1378,7 +1898,10 @@ mod tests {
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         assert_eq!(
             verify_grant_record(&record, &other.root_public_sec1()).unwrap_err(),
@@ -1408,42 +1931,30 @@ mod tests {
 
         let mut unknown_class = payload(GRANT_CLASS_SSH_ADMISSION);
         unknown_class.class = 77;
-        assert_eq!(
-            root.mint_grant_record(unknown_class),
-            Err(GrantError::UnknownClass)
-        );
+        assert_eq!(mint(&root, unknown_class), Err(GrantError::UnknownClass));
 
         let mut zero_uses = payload(GRANT_CLASS_SSH_ADMISSION);
         zero_uses.use_count = Some(0);
-        assert_eq!(
-            root.mint_grant_record(zero_uses),
-            Err(GrantError::ZeroUseCount)
-        );
+        assert_eq!(mint(&root, zero_uses), Err(GrantError::ZeroUseCount));
 
         let mut inverted = payload(GRANT_CLASS_SSH_ADMISSION);
         inverted.expires_at_unix = inverted.not_before_unix - 1;
-        assert_eq!(root.mint_grant_record(inverted), Err(GrantError::Malformed));
+        assert_eq!(mint(&root, inverted), Err(GrantError::Malformed));
 
         let mut empty_window = payload(GRANT_CLASS_SSH_ADMISSION);
         empty_window.expires_at_unix = empty_window.not_before_unix;
-        assert_eq!(
-            root.mint_grant_record(empty_window),
-            Err(GrantError::Malformed)
-        );
+        assert_eq!(mint(&root, empty_window), Err(GrantError::Malformed));
 
         let mut too_long = payload(GRANT_CLASS_SSH_ADMISSION);
         too_long.expires_at_unix = too_long.not_before_unix + GRANT_MAX_VALIDITY_SECS + 1;
         assert_eq!(
-            root.mint_grant_record(too_long),
+            mint(&root, too_long),
             Err(GrantError::ValidityWindowExceedsMax)
         );
 
         let mut fat_binding = payload(GRANT_CLASS_SSH_ADMISSION);
         fat_binding.binding = vec![0u8; GRANT_MAX_BINDING_BYTES + 1];
-        assert_eq!(
-            root.mint_grant_record(fat_binding),
-            Err(GrantError::Malformed)
-        );
+        assert_eq!(mint(&root, fat_binding), Err(GrantError::Malformed));
 
         for mutate in [
             (|p: &mut GrantRecordPayload| p.grant_id = String::new())
@@ -1454,7 +1965,7 @@ mod tests {
         ] {
             let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
             mutate(&mut bad);
-            assert_eq!(root.mint_grant_record(bad), Err(GrantError::Malformed));
+            assert_eq!(mint(&root, bad), Err(GrantError::Malformed));
         }
     }
 
@@ -1474,7 +1985,7 @@ mod tests {
             let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
             bad.grant_id = invalid.into();
             assert_eq!(
-                root.mint_grant_record(bad),
+                mint(&root, bad),
                 Err(GrantError::Malformed),
                 "grant id {invalid:?} must be refused"
             );
@@ -1485,7 +1996,7 @@ mod tests {
         for valid in ["g".to_owned(), "x".repeat(GRANT_MAX_ID_BYTES)] {
             let mut good = payload(GRANT_CLASS_SSH_ADMISSION);
             good.grant_id = valid;
-            root.mint_grant_record(good).expect("canonical grant id");
+            mint(&root, good).expect("canonical grant id");
         }
 
         for invalid in [
@@ -1498,7 +2009,7 @@ mod tests {
             let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
             bad.subject_user = invalid.into();
             assert_eq!(
-                root.mint_grant_record(bad),
+                mint(&root, bad),
                 Err(GrantError::Malformed),
                 "subject user {invalid:?} must be refused"
             );
@@ -1517,7 +2028,7 @@ mod tests {
             let mut bad = payload(GRANT_CLASS_SSH_ADMISSION);
             bad.seat_device_uuid = invalid.into();
             assert_eq!(
-                root.mint_grant_record(bad),
+                mint(&root, bad),
                 Err(GrantError::Malformed),
                 "seat {invalid:?} must be refused"
             );
@@ -1553,7 +2064,7 @@ mod tests {
             let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
             p.seat_device_uuid = bad.into();
             assert_eq!(
-                root.mint_grant_record(p),
+                mint(&root, p),
                 Err(GrantError::Malformed),
                 "seat {bad:?} must be refused at mint"
             );
@@ -1561,11 +2072,11 @@ mod tests {
             // (b) … and independently at VERIFY, from raw root-signed bytes that
             // never passed the mint guard — the external-signer path.
             let mut raw = payload(GRANT_CLASS_SSH_ADMISSION);
-            raw.format_version = GRANT_FORMAT_VERSION;
+            raw.format_version = GRANT_FORMAT_VERSION_V1;
             raw.seat_device_uuid = bad.into();
             let bytes = raw.encode_to_vec();
             let record = GrantRecord {
-                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
                 payload: bytes,
             };
             assert_eq!(
@@ -1576,7 +2087,7 @@ mod tests {
 
             // (c) the set scope carries the same rule, at mint …
             assert_eq!(
-                root.sign_grant_set(1, NOW, Some(bad), None, vec![]),
+                root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, Some(bad), None, vec![]),
                 Err(GrantError::Malformed),
                 "scope {bad:?} must be refused at mint"
             );
@@ -1585,7 +2096,7 @@ mod tests {
             // must mirror it explicitly. Reported as Malformed rather than
             // ScopeMismatch: the fault is that no seat could be named this.
             let payload_bytes = GrantSetPayload {
-                format_version: GRANT_SET_FORMAT_VERSION,
+                format_version: GRANT_SET_FORMAT_VERSION_V1,
                 seq: 1,
                 authority_key_sec1: pk.clone(),
                 records: vec![],
@@ -1595,7 +2106,7 @@ mod tests {
             }
             .encode_to_vec();
             let set = GrantSet {
-                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
                 payload: payload_bytes,
             };
             // The local seat is a DIFFERENT, valid name on purpose. Passing
@@ -1634,12 +2145,12 @@ mod tests {
             let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
             p.seat_device_uuid = confusable.into();
             assert_eq!(
-                root.mint_grant_record(p),
+                mint(&root, p),
                 Err(GrantError::Malformed),
                 "seat {confusable:?} must refuse on shape"
             );
             assert_eq!(
-                root.sign_grant_set(1, NOW, Some(confusable), None, vec![]),
+                root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, Some(confusable), None, vec![]),
                 Err(GrantError::Malformed),
                 "scope {confusable:?} must refuse on shape"
             );
@@ -1662,15 +2173,15 @@ mod tests {
         // Seat, at mint …
         let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
         p.seat_device_uuid = retired.into();
-        assert_eq!(root.mint_grant_record(p), Err(GrantError::Malformed));
+        assert_eq!(mint(&root, p), Err(GrantError::Malformed));
 
         // … and at verify, from raw root-signed bytes that never saw the mint.
         let mut raw = payload(GRANT_CLASS_SSH_ADMISSION);
-        raw.format_version = GRANT_FORMAT_VERSION;
+        raw.format_version = GRANT_FORMAT_VERSION_V1;
         raw.seat_device_uuid = retired.into();
         let bytes = raw.encode_to_vec();
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1680,13 +2191,13 @@ mod tests {
 
         // Scope, at mint …
         assert_eq!(
-            root.sign_grant_set(1, NOW, Some(retired), None, vec![]),
+            root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, Some(retired), None, vec![]),
             Err(GrantError::Malformed)
         );
 
         // … and at verify — the inline mirror, not check_set_shape.
         let payload_bytes = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 1,
             authority_key_sec1: pk.clone(),
             records: vec![],
@@ -1696,7 +2207,7 @@ mod tests {
         }
         .encode_to_vec();
         let set = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
             payload: payload_bytes,
         };
         assert_eq!(
@@ -1711,11 +2222,11 @@ mod tests {
         // buggy signer) must not get a shape past the verifier.
         let root = MeshRoot::generate();
         let mut zero_uses = payload(GRANT_CLASS_SSH_ADMISSION);
-        zero_uses.format_version = GRANT_FORMAT_VERSION;
+        zero_uses.format_version = GRANT_FORMAT_VERSION_V1;
         zero_uses.use_count = Some(0);
         let bytes = zero_uses.encode_to_vec();
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1731,11 +2242,11 @@ mod tests {
             },
         ] {
             let mut malformed = payload(GRANT_CLASS_SSH_ADMISSION);
-            malformed.format_version = GRANT_FORMAT_VERSION;
+            malformed.format_version = GRANT_FORMAT_VERSION_V1;
             mutate(&mut malformed);
             let bytes = malformed.encode_to_vec();
             let record = GrantRecord {
-                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+                root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
                 payload: bytes,
             };
             assert_eq!(
@@ -1755,7 +2266,7 @@ mod tests {
         let mut ancient = payload(GRANT_CLASS_SSH_ADMISSION);
         ancient.not_before_unix = 1;
         ancient.expires_at_unix = 2;
-        let record = root.mint_grant_record(ancient).expect("mint");
+        let record = mint(&root, ancient).expect("mint");
         let verified = verify_grant_record(&record, &root.root_public_sec1()).expect("verify");
         assert_eq!(verified.not_before_unix(), 1);
         assert_eq!(verified.expires_at_unix(), 2);
@@ -1765,7 +2276,10 @@ mod tests {
     fn a_bad_authority_key_is_refused_before_anything_else() {
         let root = MeshRoot::generate();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         assert_eq!(
             verify_grant_record(&record, b"not-a-key").unwrap_err(),
@@ -1778,15 +2292,18 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let a = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut second = payload(GRANT_CLASS_INFERENCE_EGRESS);
         second.grant_id = "grant-0002".into();
         second.use_count = Some(5);
-        let b = root.mint_grant_record(second).expect("mint");
+        let b = mint(&root, second).expect("mint");
 
         let set = root
-            .sign_grant_set(7, NOW, None, None, vec![a, b])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 7, NOW, None, None, vec![a, b])
             .expect("sign set");
         let verified = verify_grant_set(&set, &pk, SEAT_A).expect("verify set");
         assert_eq!(verified.seq(), 7);
@@ -1799,7 +2316,7 @@ mod tests {
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
         let set = root
-            .sign_grant_set(1, NOW, None, None, vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![])
             .expect("sign set");
         // Signed by `root`, verified against `other`: the authority claim is
         // checked byte-equal first, so this refuses by name rather than as a
@@ -1826,14 +2343,24 @@ mod tests {
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
         let good = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut foreign_payload = payload(GRANT_CLASS_SSH_ADMISSION);
         foreign_payload.grant_id = "grant-foreign".into();
-        let foreign = other.mint_grant_record(foreign_payload).expect("mint");
+        let foreign = mint(&other, foreign_payload).expect("mint");
 
         let set = root
-            .sign_grant_set(1, NOW, None, None, vec![good, foreign])
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                NOW,
+                None,
+                None,
+                vec![good, foreign],
+            )
             .expect("sign set");
         let verified =
             verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
@@ -1847,13 +2374,19 @@ mod tests {
         // budget mean whichever record the decoder happened to see first.
         let root = MeshRoot::generate();
         let a = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let b = root
-            .mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
+            .mint_grant_record(
+                GRANT_INFERENCE_EGRESS_PROFILE_V1,
+                payload(GRANT_CLASS_INFERENCE_EGRESS),
+            )
             .expect("mint");
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, None, vec![a, b]),
+            root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![a, b]),
             Err(GrantError::DuplicateGrantId)
         );
     }
@@ -1881,7 +2414,7 @@ mod tests {
         let pk = root.root_public_sec1();
         let mut for_b = payload(GRANT_CLASS_SSH_ADMISSION);
         for_b.seat_device_uuid = SEAT_B.into();
-        let record_for_b = root.mint_grant_record(for_b).expect("mint");
+        let record_for_b = mint(&root, for_b).expect("mint");
 
         let mut scope_wire = vec![TAG5_LEN_KEY, DEVICE_UUID_WIRE_LEN];
         scope_wire.extend_from_slice(SEAT_A.as_bytes());
@@ -1891,7 +2424,14 @@ mod tests {
         // the exact canonical UUID. issued_at=0 is omitted, making scope the
         // final field and the byte assertion unambiguous.
         let set = root
-            .sign_grant_set(1, 0, Some(SEAT_A), None, vec![record_for_b.clone()])
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                0,
+                Some(SEAT_A),
+                None,
+                vec![record_for_b.clone()],
+            )
             .expect("mint");
         assert!(
             set.payload.ends_with(&scope_wire),
@@ -1907,7 +2447,7 @@ mod tests {
         // and re-sign the received bytes. This arm is independent of the
         // struct's field annotation, so a renumbering cannot move both ends.
         let base = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 2,
             authority_key_sec1: pk.clone(),
             records: vec![record_for_b],
@@ -1918,7 +2458,7 @@ mod tests {
         let mut bytes = base.encode_to_vec();
         bytes.extend_from_slice(&scope_wire);
         let literal = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1936,7 +2476,7 @@ mod tests {
         // Writing: 300 must appear as tag 6 followed by varint(300). With no
         // later non-default fields, these are the payload's final three bytes.
         let set = root
-            .sign_grant_set(1, 300, None, None, vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, 300, None, None, vec![])
             .expect("mint");
         assert!(
             set.payload.ends_with(&ISSUED_AT_300),
@@ -1954,7 +2494,7 @@ mod tests {
         // field-6 bytes. If the field moved, prost would discard these bytes
         // and the accessor would return zero instead of 300.
         let base = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 2,
             authority_key_sec1: pk.clone(),
             records: vec![],
@@ -1965,7 +2505,7 @@ mod tests {
         let mut bytes = base.encode_to_vec();
         bytes.extend_from_slice(&ISSUED_AT_300);
         let literal = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -1992,7 +2532,7 @@ mod tests {
 
         // Writing: 300 must appear as 0x38 || varint(300) = 0x38 0xAC 0x02.
         let set = root
-            .sign_grant_set(1, NOW, None, Some(300), vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, Some(300), vec![])
             .expect("mint");
         assert!(
             set.payload
@@ -2013,7 +2553,7 @@ mod tests {
         // unknown field and the set would VERIFY — which is exactly what
         // makes this arm discriminate.
         let base = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 1,
             authority_key_sec1: pk.clone(),
             records: vec![],
@@ -2024,7 +2564,7 @@ mod tests {
         let mut bytes = base.encode_to_vec();
         bytes.extend_from_slice(&[TAG7_VARINT_KEY, 0x00]);
         let set = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -2048,7 +2588,7 @@ mod tests {
 
         let mut marked = payload(GRANT_CLASS_PRIVILEGED_COMMAND);
         marked.human_in_loop = true;
-        let record = root.mint_grant_record(marked).expect("mint");
+        let record = mint(&root, marked).expect("mint");
         assert!(
             record
                 .payload
@@ -2066,7 +2606,10 @@ mod tests {
         // And the default is genuinely absent from the wire — which is why a
         // golden vector built with the mark unset would pin nothing here.
         let unmarked = root
-            .mint_grant_record(payload(GRANT_CLASS_PRIVILEGED_COMMAND))
+            .mint_grant_record(
+                GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+                payload(GRANT_CLASS_PRIVILEGED_COMMAND),
+            )
             .expect("mint");
         assert!(
             !unmarked.payload.contains(&TAG10_VARINT_KEY),
@@ -2092,7 +2635,7 @@ mod tests {
         // Writing: 3 must appear as 0x48 || varint(3).
         let mut counted = payload(GRANT_CLASS_SSH_ADMISSION);
         counted.use_count = Some(3);
-        let record = root.mint_grant_record(counted).expect("mint");
+        let record = mint(&root, counted).expect("mint");
         assert!(
             record
                 .payload
@@ -2113,12 +2656,15 @@ mod tests {
         // unknown field and the record would verify as UNBOUNDED — which is
         // exactly what makes this arm discriminate.
         let unbounded = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut bytes = unbounded.payload.clone();
         bytes.extend_from_slice(&[TAG9_VARINT_KEY, 0x00]);
         let spliced = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -2151,7 +2697,10 @@ mod tests {
         const UNKNOWN_TAG: [u8; 2] = [0x78, 0x01];
 
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut record_bytes = record.encode_to_vec();
         record_bytes.extend_from_slice(&UNKNOWN_TAG);
@@ -2164,7 +2713,7 @@ mod tests {
         );
 
         let set = root
-            .sign_grant_set(1, NOW, None, None, vec![record])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![record])
             .expect("mint");
         let mut set_bytes = set.encode_to_vec();
         set_bytes.extend_from_slice(&UNKNOWN_TAG);
@@ -2214,12 +2763,15 @@ mod tests {
         const UNKNOWN_PAYLOAD_FIELD: [u8; 6] = [0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC];
 
         let original = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut appended = original.payload.clone();
         appended.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &appended),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &appended),
             payload: appended,
         };
 
@@ -2239,12 +2791,12 @@ mod tests {
         // why the installs-and-counts assertion lives here beside the loud
         // record arm above.
         let set = root
-            .sign_grant_set(1, NOW, None, Some(300), vec![record])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, Some(300), vec![record])
             .expect("mint");
         let mut set_appended = set.payload.clone();
         set_appended.extend_from_slice(&UNKNOWN_PAYLOAD_FIELD);
         let resigned = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &set_appended),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &set_appended),
             payload: set_appended,
         };
 
@@ -2274,13 +2826,13 @@ mod tests {
             .map(|i| {
                 let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
                 p.grant_id = format!("grant-{i:05}");
-                root.mint_grant_record(p).expect("mint")
+                mint(&root, p).expect("mint")
             })
             .collect();
 
         let at_ceiling = records[..GRANT_SET_MAX_RECORDS].to_vec();
         let set = root
-            .sign_grant_set(1, NOW, None, None, at_ceiling)
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, at_ceiling)
             .expect("the ceiling itself is legal at mint");
         assert_eq!(
             verify_grant_set(&set, &pk, SEAT_A)
@@ -2290,7 +2842,7 @@ mod tests {
             GRANT_SET_MAX_RECORDS
         );
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, None, records.clone()),
+            root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, records.clone()),
             Err(GrantError::TooManyRecords)
         );
 
@@ -2300,7 +2852,7 @@ mod tests {
         // without paying for 1025 more signatures.
         let over = vec![records[0].clone(); GRANT_SET_MAX_RECORDS + 1];
         let raw = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 1,
             authority_key_sec1: pk.clone(),
             records: over,
@@ -2310,7 +2862,7 @@ mod tests {
         };
         let bytes = raw.encode_to_vec();
         let set = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -2327,7 +2879,7 @@ mod tests {
         let mut at_ceiling = payload(GRANT_CLASS_SSH_ADMISSION);
         at_ceiling.binding = vec![0xAB; GRANT_MAX_BINDING_BYTES];
         let record = root
-            .mint_grant_record(at_ceiling)
+            .mint_grant_record(GRANT_SSH_ADMISSION_PROFILE_V1, at_ceiling)
             .expect("the ceiling itself is legal at mint");
         assert_eq!(
             verify_grant_record(&record, &pk)
@@ -2341,16 +2893,13 @@ mod tests {
 
         let mut over = payload(GRANT_CLASS_SSH_ADMISSION);
         over.binding = vec![0xAB; GRANT_MAX_BINDING_BYTES + 1];
-        assert_eq!(
-            root.mint_grant_record(over.clone()),
-            Err(GrantError::Malformed)
-        );
+        assert_eq!(mint(&root, over.clone()), Err(GrantError::Malformed));
 
         // The verify-side mirror on a root-signed payload the mint refused.
-        over.format_version = GRANT_FORMAT_VERSION;
+        over.format_version = GRANT_FORMAT_VERSION_V1;
         let bytes = over.encode_to_vec();
         let record = GrantRecord {
-            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL, &bytes),
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
             payload: bytes,
         };
         assert_eq!(
@@ -2365,17 +2914,20 @@ mod tests {
         // the device signs are exactly the bytes the software mint signs.
         let root = MeshRoot::generate();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let signing_bytes =
-            grant_record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("signing bytes");
+            record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("signing bytes");
         assert_eq!(
             signing_bytes,
-            crate::labeled(GRANT_SSH_ADMISSION_DOMAIN_LABEL, &record.payload)
+            crate::labeled(GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &record.payload)
         );
 
         let reassembled = assemble_grant_record(
-            GRANT_CLASS_SSH_ADMISSION,
+            GRANT_SSH_ADMISSION_PROFILE_V1,
             signing_bytes,
             record.root_sig.clone(),
         )
@@ -2389,20 +2941,32 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
-        let signing_bytes = grant_set_signing_bytes(3, NOW, None, None, vec![record.clone()], &pk)
-            .expect("signing bytes");
+        let signing_bytes = grant_set_signing_bytes(
+            GRANT_SET_PROFILE_V1,
+            3,
+            NOW,
+            None,
+            None,
+            vec![record.clone()],
+            &pk,
+        )
+        .expect("signing bytes");
         let native = root
-            .sign_grant_set(3, NOW, None, None, vec![record])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 3, NOW, None, None, vec![record])
             .expect("sign set");
         assert_eq!(
             signing_bytes,
-            crate::labeled(GRANT_SET_DOMAIN_LABEL, &native.payload)
+            crate::labeled(GRANT_SET_DOMAIN_LABEL_V1, &native.payload)
         );
 
         let assembled =
-            assemble_grant_set(signing_bytes, native.root_sig.clone()).expect("assemble");
+            assemble_grant_set(GRANT_SET_PROFILE_V1, signing_bytes, native.root_sig.clone())
+                .expect("assemble");
         assert_eq!(assembled, native);
         assert_eq!(
             verify_grant_set(&assembled, &pk, SEAT_A)
@@ -2415,28 +2979,86 @@ mod tests {
     #[test]
     fn assemble_rejects_a_stale_or_cross_typed_signer_output() {
         let root = MeshRoot::generate();
-        let bytes = grant_record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("bytes");
+        let bytes = record_signing_bytes(payload(GRANT_CLASS_SSH_ADMISSION)).expect("bytes");
+
+        assert_eq!(
+            root.mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            ),
+            Err(GrantError::ProfileMismatch),
+            "an explicit profile cannot stamp a payload of another class"
+        );
+        assert_eq!(
+            grant_record_signing_bytes(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            ),
+            Err(GrantError::ProfileMismatch)
+        );
+        let mut wrong_inner = payload(GRANT_CLASS_SSH_SIGNING);
+        wrong_inner.format_version = GRANT_FORMAT_VERSION_V1;
+        assert_eq!(
+            assemble_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                crate::labeled(
+                    GRANT_SSH_ADMISSION_PROFILE_V1.domain_label(),
+                    &wrong_inner.encode_to_vec(),
+                ),
+                vec![0; 64],
+            ),
+            Err(GrantError::ProfileMismatch),
+            "a matching label cannot conceal mismatched inner profile fields"
+        );
 
         // Right bytes, wrong class: caught here rather than surfacing later as
         // an unexplained bad signature.
         assert_eq!(
-            assemble_grant_record(GRANT_CLASS_SSH_SIGNING, bytes.clone(), vec![0; 64]),
+            assemble_grant_record(GRANT_SSH_SIGNING_PROFILE_V1, bytes.clone(), vec![0; 64]),
             Err(GrantError::SigningBytesLabelMismatch)
         );
         assert_eq!(
-            assemble_grant_record(404, bytes.clone(), vec![0; 64]),
+            assemble_grant_record(profile_for_class(404), bytes.clone(), vec![0; 64]),
             Err(GrantError::UnknownClass)
         );
         assert_eq!(
-            assemble_grant_set(bytes, vec![0; 64]),
+            assemble_grant_set(GRANT_SET_PROFILE_V1, bytes, vec![0; 64]),
             Err(GrantError::SigningBytesLabelMismatch)
         );
 
-        let set_bytes =
-            grant_set_signing_bytes(1, NOW, None, None, vec![], &root.root_public_sec1())
-                .expect("bytes");
+        let v2_payload = GrantSetPayload {
+            format_version: 2,
+            seq: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            records: vec![],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
         assert_eq!(
-            assemble_grant_record(GRANT_CLASS_SSH_ADMISSION, set_bytes, vec![0; 64]),
+            assemble_grant_set(
+                GRANT_SET_PROFILE_V1,
+                crate::labeled(
+                    GRANT_SET_PROFILE_V1.domain_label(),
+                    &v2_payload.encode_to_vec(),
+                ),
+                vec![0; 64],
+            ),
+            Err(GrantError::ProfileMismatch)
+        );
+
+        let set_bytes = grant_set_signing_bytes(
+            GRANT_SET_PROFILE_V1,
+            1,
+            NOW,
+            None,
+            None,
+            vec![],
+            &root.root_public_sec1(),
+        )
+        .expect("bytes");
+        assert_eq!(
+            assemble_grant_record(GRANT_SSH_ADMISSION_PROFILE_V1, set_bytes, vec![0; 64]),
             Err(GrantError::SigningBytesLabelMismatch)
         );
     }
@@ -2444,25 +3066,24 @@ mod tests {
     #[test]
     fn the_external_set_seam_requires_a_full_sec1_authority_key() {
         assert_eq!(
-            grant_set_signing_bytes(1, NOW, None, None, vec![], b"short"),
+            grant_set_signing_bytes(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![], b"short"),
             Err(GrantError::BadAuthorityKey)
         );
     }
 
     #[test]
-    fn every_class_has_a_distinct_non_prefixing_label() {
+    fn every_registered_profile_has_a_distinct_non_prefixing_label() {
         // The same guard the crate-wide freeze table applies, kept local so a
-        // new class cannot be added without tripping it here first.
-        let labels: Vec<&[u8]> = [
-            GRANT_CLASS_SSH_ADMISSION,
-            GRANT_CLASS_SSH_SIGNING,
-            GRANT_CLASS_INFERENCE_EGRESS,
-            GRANT_CLASS_PRIVILEGED_COMMAND,
-        ]
-        .iter()
-        .map(|c| grant_class_label(*c, GRANT_FORMAT_VERSION).expect("known class"))
-        .chain(std::iter::once(GRANT_SET_DOMAIN_LABEL))
-        .collect();
+        // new or retired profile cannot escape collision review.
+        let labels: Vec<&[u8]> = ALL_GRANT_PROFILES
+            .iter()
+            .map(|profile| profile.domain_label())
+            .chain(
+                ALL_GRANT_SET_PROFILES
+                    .iter()
+                    .map(|profile| profile.domain_label()),
+            )
+            .collect();
         for (i, a) in labels.iter().enumerate() {
             assert_eq!(a.last(), Some(&0u8), "labels are NUL-terminated");
             for (j, b) in labels.iter().enumerate() {
@@ -2471,8 +3092,14 @@ mod tests {
                 }
             }
         }
-        assert_eq!(grant_class_label(0, GRANT_FORMAT_VERSION), None);
-        assert_eq!(grant_class_label(u32::MAX, GRANT_FORMAT_VERSION), None);
+        assert_eq!(
+            resolve_grant_profile(0, GRANT_FORMAT_VERSION_V1),
+            Err(GrantError::UnknownClass)
+        );
+        assert_eq!(
+            resolve_grant_profile(u32::MAX, GRANT_FORMAT_VERSION_V1),
+            Err(GrantError::UnknownClass)
+        );
     }
 
     #[test]
@@ -2481,7 +3108,10 @@ mod tests {
         // crate uses. The binding is unreachable outside it.
         let root = MeshRoot::generate();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let verified = verify_grant_record(&record, &root.root_public_sec1()).expect("verify");
         assert!(verified.valid_at(NOW - 1).is_none(), "before not_before");
@@ -2499,7 +3129,7 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let set = root
-            .sign_grant_set(1, NOW, None, None, vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![])
             .expect("sign set");
         for seat in [SEAT_A, SEAT_B, SEAT_Z] {
             let verified = verify_grant_set(&set, &pk, seat).expect("fleet-wide set verifies");
@@ -2516,10 +3146,20 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let record = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let set = root
-            .sign_grant_set(1, NOW, Some(SEAT_A), None, vec![record])
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                NOW,
+                Some(SEAT_A),
+                None,
+                vec![record],
+            )
             .expect("sign set");
 
         let mine = verify_grant_set(&set, &pk, SEAT_A).expect("the named seat accepts");
@@ -2541,18 +3181,31 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let dup_a = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let dup_b = root
-            .mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
+            .mint_grant_record(
+                GRANT_INFERENCE_EGRESS_PROFILE_V1,
+                payload(GRANT_CLASS_INFERENCE_EGRESS),
+            )
             .expect("mint");
         let mut unique_payload = payload(GRANT_CLASS_SSH_SIGNING);
         unique_payload.grant_id = "grant-unique".into();
-        let unique = root.mint_grant_record(unique_payload).expect("mint");
+        let unique = mint(&root, unique_payload).expect("mint");
 
         // Assemble past the mint guard, the way a buggy external signer would.
-        let signing_bytes =
-            grant_set_signing_bytes(9, NOW, None, None, vec![dup_a, dup_b, unique], &pk);
+        let signing_bytes = grant_set_signing_bytes(
+            GRANT_SET_PROFILE_V1,
+            9,
+            NOW,
+            None,
+            None,
+            vec![dup_a, dup_b, unique],
+            &pk,
+        );
         assert_eq!(
             signing_bytes.as_ref().unwrap_err(),
             &GrantError::DuplicateGrantId,
@@ -2560,18 +3213,16 @@ mod tests {
         );
 
         let payload_bytes = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 9,
             authority_key_sec1: pk.clone(),
             records: vec![
-                root.mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
-                    .expect("mint"),
-                root.mint_grant_record(payload(GRANT_CLASS_INFERENCE_EGRESS))
-                    .expect("mint"),
+                mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint"),
+                mint(&root, payload(GRANT_CLASS_INFERENCE_EGRESS)).expect("mint"),
                 {
                     let mut p = payload(GRANT_CLASS_SSH_SIGNING);
                     p.grant_id = "grant-unique".into();
-                    root.mint_grant_record(p).expect("mint")
+                    mint(&root, p).expect("mint")
                 },
             ],
             scope_device_uuid: None,
@@ -2580,7 +3231,7 @@ mod tests {
         }
         .encode_to_vec();
         let set = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
             payload: payload_bytes,
         };
 
@@ -2597,13 +3248,23 @@ mod tests {
         let root = MeshRoot::generate();
         let other = MeshRoot::generate();
         let good = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let mut foreign_payload = payload(GRANT_CLASS_SSH_ADMISSION);
         foreign_payload.grant_id = "grant-foreign".into();
-        let foreign = other.mint_grant_record(foreign_payload).expect("mint");
+        let foreign = mint(&other, foreign_payload).expect("mint");
         let set = root
-            .sign_grant_set(1, NOW, None, None, vec![good, foreign])
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                NOW,
+                None,
+                None,
+                vec![good, foreign],
+            )
             .expect("sign set");
         let verified =
             verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).expect("verify set");
@@ -2618,30 +3279,44 @@ mod tests {
         let pk = root.root_public_sec1();
 
         assert_eq!(
-            root.sign_grant_set(0, NOW, None, None, vec![]),
+            root.sign_grant_set(GRANT_SET_PROFILE_V1, 0, NOW, None, None, vec![]),
             Err(GrantError::Malformed)
         );
         assert_eq!(
-            grant_set_signing_bytes(0, NOW, None, None, vec![], &pk),
+            grant_set_signing_bytes(GRANT_SET_PROFILE_V1, 0, NOW, None, None, vec![], &pk),
             Err(GrantError::Malformed)
         );
         assert_eq!(
-            root.sign_grant_set(GRANT_SET_MAX_SEQ + 1, NOW, None, None, vec![]),
+            root.sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                GRANT_SET_MAX_SEQ + 1,
+                NOW,
+                None,
+                None,
+                vec![]
+            ),
             Err(GrantError::SeqExceedsMax)
         );
         assert_eq!(
-            grant_set_signing_bytes(u64::MAX, NOW, None, None, vec![], &pk),
+            grant_set_signing_bytes(GRANT_SET_PROFILE_V1, u64::MAX, NOW, None, None, vec![], &pk),
             Err(GrantError::SeqExceedsMax)
         );
-        root.sign_grant_set(1, NOW, None, None, vec![])
+        root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![])
             .expect("the initial sequence is legal");
 
         // The ceiling itself is admissible, and therefore terminal under
         // install-iff-greater. This boundary test is deliberately honest about
         // the finite range: signer-owned +1 sequencing, not the ceiling, makes
         // the value unreachable over the product's lifetime.
-        root.sign_grant_set(GRANT_SET_MAX_SEQ, NOW, None, None, vec![])
-            .expect("the ceiling value is legal");
+        root.sign_grant_set(
+            GRANT_SET_PROFILE_V1,
+            GRANT_SET_MAX_SEQ,
+            NOW,
+            None,
+            None,
+            vec![],
+        )
+        .expect("the ceiling value is legal");
 
         // Assemble past the mint guard, the way an external signer that
         // skipped it would. Both ends are independently re-enforced at verify.
@@ -2650,7 +3325,7 @@ mod tests {
             (u64::MAX, GrantError::SeqExceedsMax),
         ] {
             let payload_bytes = GrantSetPayload {
-                format_version: GRANT_SET_FORMAT_VERSION,
+                format_version: GRANT_SET_FORMAT_VERSION_V1,
                 seq,
                 authority_key_sec1: pk.clone(),
                 records: vec![],
@@ -2660,7 +3335,7 @@ mod tests {
             }
             .encode_to_vec();
             let poisoned = GrantSet {
-                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+                root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
                 payload: payload_bytes,
             };
             assert_eq!(
@@ -2678,18 +3353,26 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let set = root
-            .sign_grant_set(4, NOW, None, Some(86_400), vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 4, NOW, None, Some(86_400), vec![])
             .expect("sign set");
         let verified = verify_grant_set(&set, &pk, SEAT_A).expect("verify");
         assert_eq!(verified.refresh_interval_secs(), Some(86_400));
 
         // The external seam carries it byte-identically — the phone's
         // cross-language contract, field included.
-        let signing_bytes =
-            grant_set_signing_bytes(4, NOW, None, Some(86_400), vec![], &pk).expect("bytes");
+        let signing_bytes = grant_set_signing_bytes(
+            GRANT_SET_PROFILE_V1,
+            4,
+            NOW,
+            None,
+            Some(86_400),
+            vec![],
+            &pk,
+        )
+        .expect("bytes");
         assert_eq!(
             signing_bytes,
-            crate::labeled(GRANT_SET_DOMAIN_LABEL, &set.payload)
+            crate::labeled(GRANT_SET_DOMAIN_LABEL_V1, &set.payload)
         );
     }
 
@@ -2700,7 +3383,7 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let set = root
-            .sign_grant_set(5, NOW, None, None, vec![])
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 5, NOW, None, None, vec![])
             .expect("sign set");
         let decoded = GrantSetPayload::decode(set.payload.as_slice()).expect("decode");
         assert_eq!(decoded.refresh_interval_secs, None);
@@ -2719,7 +3402,7 @@ mod tests {
         // shipped as a puzzle.
         let root = MeshRoot::generate();
         assert_eq!(
-            root.sign_grant_set(1, NOW, None, Some(0), vec![]),
+            root.sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, Some(0), vec![]),
             Err(GrantError::ZeroRefreshInterval)
         );
     }
@@ -2728,7 +3411,15 @@ mod tests {
     fn a_zero_refresh_interval_is_refused_at_the_external_seam() {
         let root = MeshRoot::generate();
         assert_eq!(
-            grant_set_signing_bytes(1, NOW, None, Some(0), vec![], &root.root_public_sec1()),
+            grant_set_signing_bytes(
+                GRANT_SET_PROFILE_V1,
+                1,
+                NOW,
+                None,
+                Some(0),
+                vec![],
+                &root.root_public_sec1()
+            ),
             Err(GrantError::ZeroRefreshInterval)
         );
     }
@@ -2741,7 +3432,7 @@ mod tests {
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
         let payload_bytes = GrantSetPayload {
-            format_version: GRANT_SET_FORMAT_VERSION,
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
             seq: 1,
             authority_key_sec1: pk.clone(),
             records: vec![],
@@ -2751,7 +3442,7 @@ mod tests {
         }
         .encode_to_vec();
         let poisoned = GrantSet {
-            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL, &payload_bytes),
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
             payload: payload_bytes,
         };
         assert_eq!(
@@ -2769,7 +3460,10 @@ mod tests {
         let pk = root.root_public_sec1();
 
         let unmarked = root
-            .mint_grant_record(payload(GRANT_CLASS_SSH_ADMISSION))
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
             .expect("mint");
         let verified = verify_grant_record(&unmarked, &pk).expect("verify");
         assert!(!verified.human_in_loop(), "absent on the wire ⇒ false");
@@ -2777,7 +3471,7 @@ mod tests {
 
         let mut marked_payload = payload(GRANT_CLASS_SSH_SIGNING);
         marked_payload.human_in_loop = true;
-        let marked = root.mint_grant_record(marked_payload).expect("mint");
+        let marked = mint(&root, marked_payload).expect("mint");
         let verified = verify_grant_record(&marked, &pk).expect("verify");
         assert!(verified.human_in_loop());
         assert!(verified.valid_at(NOW).expect("live").human_in_loop());
@@ -2792,7 +3486,7 @@ mod tests {
         let root = MeshRoot::generate();
         let mut marked_payload = payload(GRANT_CLASS_SSH_SIGNING);
         marked_payload.human_in_loop = true;
-        let record = root.mint_grant_record(marked_payload).expect("mint");
+        let record = mint(&root, marked_payload).expect("mint");
 
         let mut decoded = GrantRecordPayload::decode(record.payload.as_slice()).expect("decode");
         decoded.human_in_loop = false;
@@ -2807,17 +3501,554 @@ mod tests {
     }
 
     #[test]
-    fn the_class_label_map_is_keyed_on_class_and_version() {
-        // A future per-class v2 gets its own label without disturbing the
-        // others; an unknown version has no label at all.
+    fn the_profile_registry_is_keyed_on_class_and_version() {
         assert_eq!(
-            grant_class_label(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION),
-            Some(GRANT_SSH_ADMISSION_DOMAIN_LABEL)
+            resolve_grant_profile(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION_V1),
+            Ok(GRANT_SSH_ADMISSION_PROFILE_V1)
         );
         assert_eq!(
-            grant_class_label(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION + 1),
-            None
+            resolve_grant_profile(GRANT_CLASS_SSH_ADMISSION, GRANT_FORMAT_VERSION_V1 + 1),
+            Err(GrantError::UnsupportedVersion)
         );
-        assert_eq!(grant_class_label(GRANT_CLASS_SSH_ADMISSION, 0), None);
+        assert_eq!(
+            resolve_grant_profile(GRANT_CLASS_SSH_ADMISSION, 0),
+            Err(GrantError::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn production_profile_registries_are_coherent() {
+        let mut registered_keys = BTreeSet::new();
+        for profile in ALL_GRANT_PROFILES {
+            assert!(is_known_grant_class(profile.class()));
+            assert!(!matches!(profile.class(), 0 | u32::MAX));
+            assert!(!matches!(profile.format_version(), 0 | u32::MAX));
+            assert!(
+                registered_keys.insert((profile.class(), profile.format_version())),
+                "registered record-profile identities must be unique"
+            );
+            assert_eq!(
+                profile.signature_suite(),
+                GrantSignatureSuite::P256EcdsaSha256Fixed64
+            );
+        }
+
+        let mut accepted_keys = BTreeSet::new();
+        for profile in SUPPORTED_GRANT_PROFILES {
+            assert!(
+                ALL_GRANT_PROFILES.contains(profile),
+                "reader-supported profiles must have an immutable registered identity"
+            );
+            assert!(
+                accepted_keys.insert((profile.class(), profile.format_version())),
+                "duplicate accepted record-profile key"
+            );
+            assert_eq!(
+                resolve_grant_profile(profile.class(), profile.format_version()),
+                Ok(*profile),
+                "every accepted entry must resolve to itself"
+            );
+        }
+
+        let known_classes = [
+            GRANT_CLASS_SSH_ADMISSION,
+            GRANT_CLASS_SSH_SIGNING,
+            GRANT_CLASS_INFERENCE_EGRESS,
+            GRANT_CLASS_PRIVILEGED_COMMAND,
+        ];
+        assert_eq!(MINT_CURRENT_GRANT_PROFILES.len(), known_classes.len());
+        let mut current_classes = BTreeSet::new();
+        for profile in MINT_CURRENT_GRANT_PROFILES {
+            assert!(
+                current_classes.insert(profile.class()),
+                "each class has exactly one mint-current profile"
+            );
+            assert!(
+                SUPPORTED_GRANT_PROFILES.contains(profile),
+                "mint-current must be reader-supported"
+            );
+            assert_eq!(
+                resolve_mint_current_grant_profile(profile.class()),
+                Ok(*profile)
+            );
+        }
+        assert_eq!(
+            current_classes,
+            known_classes.into_iter().collect(),
+            "every known class has one mint-current profile"
+        );
+
+        let mut registered_set_versions = BTreeSet::new();
+        for profile in ALL_GRANT_SET_PROFILES {
+            assert!(!matches!(profile.format_version(), 0 | u32::MAX));
+            assert!(
+                registered_set_versions.insert(profile.format_version()),
+                "registered set-profile identities must be unique"
+            );
+            assert_eq!(
+                profile.signature_suite(),
+                GrantSignatureSuite::P256EcdsaSha256Fixed64
+            );
+        }
+
+        let mut set_versions = BTreeSet::new();
+        for profile in SUPPORTED_GRANT_SET_PROFILES {
+            assert!(
+                ALL_GRANT_SET_PROFILES.contains(profile),
+                "reader-supported set profiles must have an immutable registered identity"
+            );
+            assert!(
+                set_versions.insert(profile.format_version()),
+                "duplicate accepted set-profile version"
+            );
+            assert_eq!(
+                resolve_grant_set_profile(profile.format_version()),
+                Ok(*profile),
+                "every accepted set entry must resolve to itself"
+            );
+        }
+        assert!(
+            SUPPORTED_GRANT_SET_PROFILES.contains(&MINT_CURRENT_GRANT_SET_PROFILE),
+            "mint-current set profile must be reader-supported"
+        );
+        assert_eq!(
+            mint_current_grant_set_profile(),
+            MINT_CURRENT_GRANT_SET_PROFILE
+        );
+    }
+
+    #[test]
+    fn a_per_class_v2_transition_does_not_enable_v2_for_other_classes() {
+        const SSH_SIGNING_V2_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v2\0";
+        const SSH_SIGNING_V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_SIGNING,
+            format_version: 2,
+            domain_label: SSH_SIGNING_V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const TRANSITION: &[GrantProfile] = &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+            SSH_SIGNING_V2,
+        ];
+        const RETIRED: &[GrantProfile] = &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+            SSH_SIGNING_V2,
+        ];
+        const NO_SSH_SIGNING: &[GrantProfile] = &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+        ];
+
+        assert_eq!(
+            resolve_grant_profile_in(TRANSITION, GRANT_CLASS_SSH_SIGNING, 2),
+            Ok(SSH_SIGNING_V2)
+        );
+        assert_eq!(
+            resolve_grant_profile_in(TRANSITION, GRANT_CLASS_SSH_ADMISSION, 2),
+            Err(GrantError::UnsupportedProfile)
+        );
+        assert_eq!(
+            resolve_grant_profile_in(TRANSITION, 404, 2),
+            Err(GrantError::UnknownClass)
+        );
+        assert_eq!(
+            resolve_grant_profile_in(TRANSITION, GRANT_CLASS_SSH_SIGNING, 3),
+            Err(GrantError::UnsupportedVersion)
+        );
+        assert_eq!(
+            resolve_grant_profile_in(RETIRED, GRANT_CLASS_SSH_SIGNING, 1),
+            Err(GrantError::UnsupportedProfile),
+            "retiring one pair must not retire v1 for other classes"
+        );
+        assert_eq!(
+            resolve_grant_profile_in(RETIRED, GRANT_CLASS_SSH_ADMISSION, 1),
+            Ok(GRANT_SSH_ADMISSION_PROFILE_V1)
+        );
+        assert_eq!(
+            resolve_grant_profile_in(NO_SSH_SIGNING, GRANT_CLASS_SSH_SIGNING, 1),
+            Err(GrantError::UnsupportedProfile),
+            "class knowledge is independent of which pairs remain accepted"
+        );
+
+        let root = MeshRoot::generate();
+        for (class, version, expected) in [
+            (GRANT_CLASS_SSH_ADMISSION, 2, GrantError::UnsupportedProfile),
+            (404, 2, GrantError::UnknownClass),
+            (GRANT_CLASS_SSH_SIGNING, 3, GrantError::UnsupportedVersion),
+        ] {
+            let mut payload = payload(class);
+            payload.format_version = version;
+            let record = GrantRecord {
+                payload: payload.encode_to_vec(),
+                root_sig: vec![],
+            };
+            assert_eq!(
+                verify_grant_record_with_profiles(&record, &root.root_public_sec1(), TRANSITION,)
+                    .unwrap_err(),
+                expected,
+                "profile resolution must precede signature parsing"
+            );
+        }
+    }
+
+    #[test]
+    fn accepted_record_profiles_can_outlive_their_mint_window() {
+        const V2_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v2\0";
+        const V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_SIGNING,
+            format_version: 2,
+            domain_label: V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const ACCEPTED: &[GrantProfile] = &[GRANT_SSH_SIGNING_PROFILE_V1, V2];
+        const CURRENT: &[GrantProfile] = &[V2];
+
+        let root = MeshRoot::generate();
+        let v1_payload = payload(GRANT_CLASS_SSH_SIGNING);
+        let v1 = root
+            .mint_grant_record(GRANT_SSH_SIGNING_PROFILE_V1, v1_payload.clone())
+            .expect("production launch profile mints");
+        assert_eq!(
+            verify_grant_record_with_profiles(&v1, &root.root_public_sec1(), ACCEPTED)
+                .expect("legacy record stays accepted")
+                .profile(),
+            GRANT_SSH_SIGNING_PROFILE_V1
+        );
+        let v1_signing_bytes = grant_signing_message(
+            GRANT_SSH_SIGNING_PROFILE_V1.signature_suite(),
+            GRANT_SSH_SIGNING_PROFILE_V1.domain_label(),
+            &v1.payload,
+        );
+        assert_eq!(
+            assemble_grant_record_with_profiles(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                v1_signing_bytes,
+                v1.root_sig,
+                ACCEPTED,
+            )
+            .expect("assembly accepts every reader-supported profile")
+            .payload,
+            v1.payload
+        );
+
+        assert_eq!(
+            mint_grant_record_with_profiles(
+                &root,
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                v1_payload.clone(),
+                ACCEPTED,
+                CURRENT,
+            ),
+            Err(GrantError::ProfileNotMintCurrent)
+        );
+        assert_eq!(
+            grant_record_signing_bytes_with_profiles(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                v1_payload,
+                ACCEPTED,
+                CURRENT,
+            ),
+            Err(GrantError::ProfileNotMintCurrent)
+        );
+
+        let v2 = mint_grant_record_with_profiles(
+            &root,
+            V2,
+            payload(GRANT_CLASS_SSH_SIGNING),
+            ACCEPTED,
+            CURRENT,
+        )
+        .expect("the new current profile mints");
+        assert_eq!(
+            verify_grant_record_with_profiles(&v2, &root.root_public_sec1(), ACCEPTED)
+                .expect("new profile verifies")
+                .profile(),
+            V2
+        );
+    }
+
+    #[test]
+    fn zero_and_max_are_permanently_reserved_profile_identifiers() {
+        const FORBIDDEN_RECORD: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_ADMISSION,
+            format_version: u32::MAX,
+            domain_label: b"forbidden\0",
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const FORBIDDEN_SET: GrantSetProfile = GrantSetProfile {
+            format_version: u32::MAX,
+            domain_label: b"forbidden-set\0",
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        for version in [0, u32::MAX] {
+            assert_eq!(
+                resolve_grant_profile(GRANT_CLASS_SSH_ADMISSION, version),
+                Err(GrantError::UnsupportedVersion)
+            );
+            assert_eq!(
+                resolve_grant_set_profile(version),
+                Err(GrantError::UnsupportedVersion)
+            );
+        }
+        assert_eq!(
+            resolve_grant_profile_in(
+                &[GRANT_SSH_ADMISSION_PROFILE_V1, FORBIDDEN_RECORD],
+                GRANT_CLASS_SSH_ADMISSION,
+                u32::MAX,
+            ),
+            Err(GrantError::UnsupportedVersion),
+            "even an erroneous table entry cannot unreserve max"
+        );
+        assert_eq!(
+            resolve_grant_set_profile_in(&[GRANT_SET_PROFILE_V1, FORBIDDEN_SET], u32::MAX),
+            Err(GrantError::UnsupportedVersion)
+        );
+        for class in [0, u32::MAX] {
+            assert_eq!(
+                resolve_grant_profile(class, GRANT_FORMAT_VERSION_V1),
+                Err(GrantError::UnknownClass)
+            );
+        }
+    }
+
+    #[test]
+    fn synthetic_v2_verification_carries_the_resolved_profile() {
+        const V2_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v2\0";
+        const V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_SIGNING,
+            format_version: 2,
+            domain_label: V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const TRANSITION: &[GrantProfile] = &[GRANT_SSH_SIGNING_PROFILE_V1, V2];
+
+        let root = MeshRoot::generate();
+        let mut payload = payload(GRANT_CLASS_SSH_SIGNING);
+        payload.format_version = 2;
+        let bytes = payload.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, V2_LABEL, &bytes),
+            payload: bytes,
+        };
+
+        assert_eq!(
+            verify_grant_record(&record, &root.root_public_sec1()).unwrap_err(),
+            GrantError::UnsupportedVersion,
+            "production remains v1-only"
+        );
+        let verified =
+            verify_grant_record_with_profiles(&record, &root.root_public_sec1(), TRANSITION)
+                .expect("transition registry accepts the one v2 pair");
+        assert_eq!(verified.profile(), V2);
+        assert_eq!(verified.valid_at(NOW).unwrap().profile(), V2);
+    }
+
+    #[test]
+    fn mixed_set_behavior_changes_only_with_the_record_profile_registry() {
+        const V2_LABEL: &[u8] = b"proxenos-grant-ssh-signing-v2\0";
+        const V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_SIGNING,
+            format_version: 2,
+            domain_label: V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const TRANSITION: &[GrantProfile] = &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            V2,
+        ];
+
+        let root = MeshRoot::generate();
+        let v1 = root
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
+            .expect("mint v1");
+        let mut v2_payload = payload(GRANT_CLASS_SSH_SIGNING);
+        v2_payload.format_version = 2;
+        v2_payload.grant_id = "grant-v2".into();
+        let v2_bytes = v2_payload.encode_to_vec();
+        let v2 = GrantRecord {
+            root_sig: sign_raw(&root, V2_LABEL, &v2_bytes),
+            payload: v2_bytes,
+        };
+        let set = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![v1, v2])
+            .expect("sign mixed set");
+
+        let production = verify_grant_set(&set, &root.root_public_sec1(), SEAT_A)
+            .expect("unsupported nested records drop, not poison the set");
+        assert_eq!(production.records().len(), 1);
+        assert_eq!(production.dropped_unverifiable(), 1);
+        assert_eq!(production.profile(), GRANT_SET_PROFILE_V1);
+
+        let transition = verify_grant_set_with_profiles(
+            &set,
+            &root.root_public_sec1(),
+            SEAT_A,
+            SUPPORTED_GRANT_SET_PROFILES,
+            TRANSITION,
+        )
+        .expect("the same v1 set accepts its newly supported nested pair");
+        assert_eq!(transition.records().len(), 2);
+        assert_eq!(transition.dropped_unverifiable(), 0);
+        assert_eq!(transition.records()[1].profile(), V2);
+    }
+
+    #[test]
+    fn set_profiles_evolve_independently_of_record_profiles() {
+        const SET_V2_LABEL: &[u8] = b"proxenos-grant-set-v2\0";
+        const SET_V2: GrantSetProfile = GrantSetProfile {
+            format_version: 2,
+            domain_label: SET_V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const SET_TRANSITION: &[GrantSetProfile] = &[GRANT_SET_PROFILE_V1, SET_V2];
+
+        let root = MeshRoot::generate();
+        let record = root
+            .mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                payload(GRANT_CLASS_SSH_ADMISSION),
+            )
+            .expect("mint v1 record");
+        let payload = GrantSetPayload {
+            format_version: 2,
+            seq: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            records: vec![record],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        };
+        let bytes = payload.encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, SET_V2_LABEL, &bytes),
+            payload: bytes,
+        };
+
+        assert_eq!(
+            verify_grant_set(&set, &root.root_public_sec1(), SEAT_A).unwrap_err(),
+            GrantError::UnsupportedVersion,
+            "production remains set-v1-only"
+        );
+        let verified = verify_grant_set_with_profiles(
+            &set,
+            &root.root_public_sec1(),
+            SEAT_A,
+            SET_TRANSITION,
+            SUPPORTED_GRANT_PROFILES,
+        )
+        .expect("transition set registry accepts v2 without changing record support");
+        assert_eq!(verified.profile(), SET_V2);
+        assert_eq!(verified.records().len(), 1);
+        assert_eq!(
+            verified.records()[0].profile(),
+            GRANT_SSH_ADMISSION_PROFILE_V1
+        );
+    }
+
+    #[test]
+    fn accepted_set_profiles_can_outlive_their_mint_window() {
+        const SET_V2_LABEL: &[u8] = b"proxenos-grant-set-v2\0";
+        const SET_V2: GrantSetProfile = GrantSetProfile {
+            format_version: 2,
+            domain_label: SET_V2_LABEL,
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const ACCEPTED: &[GrantSetProfile] = &[GRANT_SET_PROFILE_V1, SET_V2];
+
+        let root = MeshRoot::generate();
+        let v1 = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![])
+            .expect("production launch profile signs");
+        assert_eq!(
+            verify_grant_set_with_profiles(
+                &v1,
+                &root.root_public_sec1(),
+                SEAT_A,
+                ACCEPTED,
+                SUPPORTED_GRANT_PROFILES,
+            )
+            .expect("legacy set stays accepted")
+            .profile(),
+            GRANT_SET_PROFILE_V1
+        );
+        let v1_signing_bytes = grant_signing_message(
+            GRANT_SET_PROFILE_V1.signature_suite(),
+            GRANT_SET_PROFILE_V1.domain_label(),
+            &v1.payload,
+        );
+        assert_eq!(
+            assemble_grant_set_with_profiles(
+                GRANT_SET_PROFILE_V1,
+                v1_signing_bytes,
+                v1.root_sig,
+                ACCEPTED,
+            )
+            .expect("assembly accepts every reader-supported set profile")
+            .payload,
+            v1.payload
+        );
+
+        assert_eq!(
+            sign_grant_set_with_profiles(
+                &root,
+                GRANT_SET_PROFILE_V1,
+                2,
+                NOW,
+                None,
+                None,
+                vec![],
+                ACCEPTED,
+                SET_V2,
+            ),
+            Err(GrantError::ProfileNotMintCurrent)
+        );
+        assert_eq!(
+            grant_set_signing_bytes_with_profiles(
+                GRANT_SET_PROFILE_V1,
+                2,
+                NOW,
+                None,
+                None,
+                vec![],
+                &root.root_public_sec1(),
+                ACCEPTED,
+                SET_V2,
+            ),
+            Err(GrantError::ProfileNotMintCurrent)
+        );
+
+        let v2 = sign_grant_set_with_profiles(
+            &root,
+            SET_V2,
+            2,
+            NOW,
+            None,
+            None,
+            vec![],
+            ACCEPTED,
+            SET_V2,
+        )
+        .expect("new current set profile signs");
+        assert_eq!(
+            verify_grant_set_with_profiles(
+                &v2,
+                &root.root_public_sec1(),
+                SEAT_A,
+                ACCEPTED,
+                SUPPORTED_GRANT_PROFILES,
+            )
+            .expect("new set profile verifies")
+            .profile(),
+            SET_V2
+        );
     }
 }

@@ -240,100 +240,100 @@ fn specificity(reason: DenyReason) -> u8 {
 /// Does `binding` cover `op`? Pure set membership — no clock, no ledger, no
 /// snapshot.
 fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid: &str) -> bool {
-    match (binding, op) {
-        (
-            Binding::SshAdmission(b),
+    match binding {
+        Binding::SshAdmissionV1(b) => match op {
             ClassOperation::SshAdmission {
                 dialer,
                 target_service,
-            },
-        ) => {
-            b.dialer_device_uuids.iter().any(|d| d == dialer)
-                && b.target_services.iter().any(|s| s == target_service)
-        }
-        (
-            Binding::SshSigning(b),
+            } => {
+                b.dialer_device_uuids.iter().any(|d| d == dialer)
+                    && b.target_services.iter().any(|s| s == target_service)
+            }
+            ClassOperation::SshSigning { .. } | ClassOperation::InferenceEgress { .. } => false,
+        },
+        Binding::SshSigningV1(b) => match op {
             ClassOperation::SshSigning {
                 key_fp,
                 requester,
                 kind,
-            },
-        ) => {
-            let requester_ok = match requester {
-                Requester::SelfSeat => b.allow_self_requester,
-                Requester::Peer(uuid) => {
-                    // A peer naming this seat's own device_uuid is the self
-                    // case arriving over the wire; it must not borrow the peer
-                    // list's authority.
-                    if *uuid == local_device_uuid {
-                        b.allow_self_requester
-                    } else {
-                        b.requester_device_uuids.iter().any(|r| r == uuid)
-                    }
-                }
-            };
-            if !requester_ok || !b.key_fingerprints.iter().any(|k| k == key_fp) {
-                return false;
-            }
-            match kind {
-                SignKind::Userauth {
-                    user,
-                    dest_hostkey_fp,
-                } => {
-                    if !b.kinds.iter().any(|k| k == SIGN_KIND_USERAUTH) {
-                        return false;
-                    }
-                    let user_ok = b.any_user || b.users.iter().any(|u| u == user);
-                    let dest_ok = match dest_hostkey_fp {
-                        Some(fp) => {
-                            b.any_destination || b.dest_hostkey_fingerprints.iter().any(|d| d == fp)
+            } => {
+                let requester_ok = match requester {
+                    Requester::SelfSeat => b.allow_self_requester,
+                    Requester::Peer(uuid) => {
+                        // A peer naming this seat's own device_uuid is the self
+                        // case arriving over the wire; it must not borrow the peer
+                        // list's authority.
+                        if *uuid == local_device_uuid {
+                            b.allow_self_requester
+                        } else {
+                            b.requester_device_uuids.iter().any(|r| r == uuid)
                         }
-                        // No destination was proved. `any_destination` does NOT
-                        // cover this: "any host" and "a host I cannot identify"
-                        // are different authorizations, and conflating them
-                        // would silently admit every pre-8.9 client under a
-                        // grant that meant "anywhere, but I want to know where".
-                        None => b.allow_unbound_destination,
-                    };
-                    user_ok && dest_ok
+                    }
+                };
+                if !requester_ok || !b.key_fingerprints.iter().any(|k| k == key_fp) {
+                    return false;
                 }
-                SignKind::Sshsig { namespace } => {
-                    b.kinds.iter().any(|k| k == SIGN_KIND_SSHSIG)
-                        && b.sshsig_namespaces.iter().any(|n| n == namespace)
+                match kind {
+                    SignKind::Userauth {
+                        user,
+                        dest_hostkey_fp,
+                    } => {
+                        if !b.kinds.iter().any(|k| k == SIGN_KIND_USERAUTH) {
+                            return false;
+                        }
+                        let user_ok = b.any_user || b.users.iter().any(|u| u == user);
+                        let dest_ok = match dest_hostkey_fp {
+                            Some(fp) => {
+                                b.any_destination
+                                    || b.dest_hostkey_fingerprints.iter().any(|d| d == fp)
+                            }
+                            // No destination was proved. `any_destination` does NOT
+                            // cover this: "any host" and "a host I cannot identify"
+                            // are different authorizations, and conflating them
+                            // would silently admit every pre-8.9 client under a
+                            // grant that meant "anywhere, but I want to know where".
+                            None => b.allow_unbound_destination,
+                        };
+                        user_ok && dest_ok
+                    }
+                    SignKind::Sshsig { namespace } => {
+                        b.kinds.iter().any(|k| k == SIGN_KIND_SSHSIG)
+                            && b.sshsig_namespaces.iter().any(|n| n == namespace)
+                    }
                 }
             }
-        }
-        (
-            Binding::InferenceEgress(b),
+            ClassOperation::SshAdmission { .. } | ClassOperation::InferenceEgress { .. } => false,
+        },
+        Binding::InferenceEgressV1(b) => match op {
             ClassOperation::InferenceEgress {
                 provider,
                 endpoint_host,
                 model,
                 request_class,
-            },
-        ) => {
-            let scope_ok = b.provider_scopes.iter().any(|s| {
-                s.provider == *provider
-                    && (s.any_endpoint_host || s.endpoint_host == *endpoint_host)
-                    && (s.any_model || s.models.iter().any(|m| m == model))
-            });
-            // Class semantics are dynamic by ratified decision (phase-1 PRD,
-            // 2026-08-10): `request_class` is the seat's CURRENT label for the
-            // model, so a relabel re-points class-scoped coverage — bounded by
-            // the model dimension above, which a relabel can never widen.
-            let class_ok = if b.any_request_class {
-                true
-            } else {
-                // An unclassified model cannot satisfy a class-constrained
-                // grant: fail closed rather than treating "unknown" as "fine".
-                match request_class {
-                    Some(c) => b.request_classes.iter().any(|rc| rc == c),
-                    None => false,
-                }
-            };
-            scope_ok && class_ok
-        }
-        _ => false,
+            } => {
+                let scope_ok = b.provider_scopes.iter().any(|s| {
+                    s.provider == *provider
+                        && (s.any_endpoint_host || s.endpoint_host == *endpoint_host)
+                        && (s.any_model || s.models.iter().any(|m| m == model))
+                });
+                // Class semantics are dynamic by ratified decision (phase-1 PRD,
+                // 2026-08-10): `request_class` is the seat's CURRENT label for the
+                // model, so a relabel re-points class-scoped coverage — bounded by
+                // the model dimension above, which a relabel can never widen.
+                let class_ok = if b.any_request_class {
+                    true
+                } else {
+                    // An unclassified model cannot satisfy a class-constrained
+                    // grant: fail closed rather than treating "unknown" as "fine".
+                    match request_class {
+                        Some(c) => b.request_classes.iter().any(|rc| rc == c),
+                        None => false,
+                    }
+                };
+                scope_ok && class_ok
+            }
+            ClassOperation::SshAdmission { .. } | ClassOperation::SshSigning { .. } => false,
+        },
     }
 }
 
@@ -401,7 +401,8 @@ fn candidates<'s>(
     let mut expired_covering = false;
     let mut out = Vec::new();
     for record in set.records() {
-        if record.class() != class.discriminant()
+        let profile = record.profile();
+        if profile.class() != class.discriminant()
             || record.seat_device_uuid() != local_device_uuid
             || record.subject_user() != ctx.subject_user
         {
@@ -420,14 +421,14 @@ fn candidates<'s>(
             // worse — the old `out.is_empty()` guard SUPPRESSED it whenever any
             // unrelated grant was live.
             if let Some(at_start) = record.valid_at(record.not_before_unix())
-                && let Ok(b) = decode_binding(class, at_start.binding())
+                && let Ok(b) = decode_binding(profile, at_start.binding())
                 && binding_covers(&b, op, local_device_uuid)
             {
                 expired_covering = true;
             }
             continue;
         };
-        let Ok(binding) = decode_binding(class, current.binding()) else {
+        let Ok(binding) = decode_binding(profile, current.binding()) else {
             continue;
         };
         out.push((current, binding));

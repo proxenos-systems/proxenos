@@ -521,7 +521,7 @@ async fn an_unproved_destination_needs_the_unbound_bit_not_any_destination() {
     let root = MeshRoot::generate();
     let snap = snapshot_with(&root, &[SEAT]);
     let mut any_dest = signing_binding_userauth(&[], &[HOST_FP]);
-    if let proxenos_grants::Binding::SshSigning(ref mut b) = any_dest {
+    if let proxenos_grants::Binding::SshSigningV1(ref mut b) = any_dest {
         b.any_destination = true;
         b.dest_hostkey_fingerprints = vec![];
     }
@@ -632,19 +632,26 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
 
 #[test]
 fn mint_compare_refuses_every_widening_axis() {
+    let admission_profile = profile(GrantClass::SshAdmission);
     let parent = record_payload("p", GrantClass::SshAdmission, &admission_binding(&[PEER]));
 
     // A legal narrowing first, so the refusals below mean something.
     let mut narrower = parent.clone();
     narrower.expires_at_unix = parent.expires_at_unix - 60;
     narrower.use_count = Some(3);
-    mint_compare(&narrower, &parent).expect("a narrowing must pass");
+    mint_compare(admission_profile, &narrower, admission_profile, &parent)
+        .expect("a narrowing must pass");
 
     let mut wider_binding = parent.clone();
     wider_binding.binding =
         proxenos_grants::encode_binding(&admission_binding(&[PEER, OTHER])).expect("legal");
     assert_eq!(
-        mint_compare(&wider_binding, &parent),
+        mint_compare(
+            admission_profile,
+            &wider_binding,
+            admission_profile,
+            &parent
+        ),
         Err(MintCompareError::BindingWiden)
     );
 
@@ -652,21 +659,26 @@ fn mint_compare_refuses_every_widening_axis() {
     let mut other_seat = parent.clone();
     other_seat.seat_device_uuid = OTHER.into();
     assert_eq!(
-        mint_compare(&other_seat, &parent),
+        mint_compare(admission_profile, &other_seat, admission_profile, &parent),
         Err(MintCompareError::IdentityMismatch)
     );
 
     let mut other_subject = parent.clone();
     other_subject.subject_user = "00000000-0000-0000-0000-000000000002".into();
     assert_eq!(
-        mint_compare(&other_subject, &parent),
+        mint_compare(
+            admission_profile,
+            &other_subject,
+            admission_profile,
+            &parent
+        ),
         Err(MintCompareError::IdentityMismatch)
     );
 
     let mut longer = parent.clone();
     longer.expires_at_unix = parent.expires_at_unix + 1;
     assert_eq!(
-        mint_compare(&longer, &parent),
+        mint_compare(admission_profile, &longer, admission_profile, &parent),
         Err(MintCompareError::WindowWiden)
     );
 
@@ -675,20 +687,30 @@ fn mint_compare_refuses_every_widening_axis() {
     let mut unbounded_child = parent.clone();
     unbounded_child.use_count = None;
     assert_eq!(
-        mint_compare(&unbounded_child, &counted_parent),
+        mint_compare(
+            admission_profile,
+            &unbounded_child,
+            admission_profile,
+            &counted_parent,
+        ),
         Err(MintCompareError::BudgetWiden)
     );
     let mut bigger = parent.clone();
     bigger.use_count = Some(3);
     assert_eq!(
-        mint_compare(&bigger, &counted_parent),
+        mint_compare(
+            admission_profile,
+            &bigger,
+            admission_profile,
+            &counted_parent
+        ),
         Err(MintCompareError::BudgetWiden)
     );
 
     let mut earlier = parent.clone();
     earlier.not_before_unix = parent.not_before_unix - 1;
     assert_eq!(
-        mint_compare(&earlier, &parent),
+        mint_compare(admission_profile, &earlier, admission_profile, &parent),
         Err(MintCompareError::WindowWiden),
         "starting earlier widens the window too"
     );
@@ -696,14 +718,27 @@ fn mint_compare_refuses_every_widening_axis() {
     let mut cross_class = parent.clone();
     cross_class.class = GrantClass::SshSigning.discriminant();
     assert_eq!(
-        mint_compare(&cross_class, &parent),
-        Err(MintCompareError::IdentityMismatch)
+        mint_compare(admission_profile, &cross_class, admission_profile, &parent),
+        Err(MintCompareError::ProfileMismatch),
+        "a profile/payload mismatch is a caller error, not attenuation"
+    );
+    let signing_profile = profile(GrantClass::SshSigning);
+    cross_class.format_version = signing_profile.format_version();
+    assert_eq!(
+        mint_compare(signing_profile, &cross_class, admission_profile, &parent),
+        Err(MintCompareError::IncomparableProfiles),
+        "well-described records from different profiles have no shared order"
     );
 
     let mut marked_parent = parent.clone();
     marked_parent.human_in_loop = true;
     assert_eq!(
-        mint_compare(&parent, &marked_parent),
+        mint_compare(
+            admission_profile,
+            &parent,
+            admission_profile,
+            &marked_parent
+        ),
         Err(MintCompareError::PromptWiden),
         "dropping a review requirement is a widening"
     );
@@ -752,7 +787,7 @@ async fn a_peer_requester_must_be_a_current_member() {
     // deleting the SshSigning arm of peer_is_member survived the whole suite.
     let root = MeshRoot::generate();
     let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
-    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+    if let proxenos_grants::Binding::SshSigningV1(ref mut b) = binding {
         b.allow_self_requester = false;
         b.requester_device_uuids = vec![PEER.into()];
     }
@@ -794,7 +829,7 @@ async fn a_peer_naming_this_seat_does_not_borrow_the_peer_lists_authority() {
     let root = MeshRoot::generate();
     let snap = snapshot_with(&root, &[SEAT, PEER]);
     let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
-    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+    if let proxenos_grants::Binding::SshSigningV1(ref mut b) = binding {
         b.allow_self_requester = false;
         b.requester_device_uuids = sorted(&[SEAT, PEER]);
     }
@@ -828,7 +863,7 @@ async fn a_peer_outside_the_grants_requester_set_is_refused() {
     let root = MeshRoot::generate();
     let snap = snapshot_with(&root, &[SEAT, PEER, OTHER]);
     let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
-    if let proxenos_grants::Binding::SshSigning(ref mut b) = binding {
+    if let proxenos_grants::Binding::SshSigningV1(ref mut b) = binding {
         b.allow_self_requester = false;
         b.requester_device_uuids = vec![PEER.into()];
     }
@@ -986,15 +1021,21 @@ async fn covered_also_answers_no_for_prompt_marked_and_over_ceiling_grants() {
 /// own name) — the shape the verify-time re-check exists to catch.
 fn set_scoped_to(root: &MeshRoot, scope: &str) -> proxenos_mesh_cert::VerifiedGrantSet {
     let minted = vec![
-        root.mint_grant_record(record_payload(
-            "g-1",
-            GrantClass::SshAdmission,
-            &admission_binding(&[PEER]),
-        ))
+        root.mint_grant_record(
+            profile(GrantClass::SshAdmission),
+            record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER])),
+        )
         .expect("mint"),
     ];
     let set = root
-        .sign_grant_set(1, NOW, Some(scope), None, minted)
+        .sign_grant_set(
+            proxenos_mesh_cert::GRANT_SET_PROFILE_V1,
+            1,
+            NOW,
+            Some(scope),
+            None,
+            minted,
+        )
         .expect("sign set");
     let verified = proxenos_mesh_cert::verify_grant_set(&set, &root.root_public_sec1(), scope)
         .expect("verifies under the name it was scoped to");

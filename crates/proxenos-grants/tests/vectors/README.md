@@ -80,6 +80,11 @@ The canonical file names, exact field values, record order, unknown-field
 suffix, refusal artifacts, and provenance requirements live in the
 [`proxenos-mesh-cert` A3 grant-vector manifest](../../../proxenos-mesh-cert/tests/vectors/README.md#a3-grant-vector-manifest).
 This file owns the binding inputs; that manifest owns the signed artifact cut.
+The cut is exactly nine stems / 27 files: six live or unknown-field stems and
+three evergreen `u32::MAX` version-refusal stems. It deliberately freezes no
+v2 binding bytes. A future per-class profile owns its new binding semantics,
+label, vectors, and reader-first rollout; private synthetic v2 profiles used by
+in-code ordering and transition rehearsals are not binding contracts.
 
 The cut MUST satisfy all of these non-default coverage requirements:
 

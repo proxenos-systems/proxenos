@@ -20,27 +20,33 @@ use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::grant_v1_string_has_allowed_scalars;
 use proxenos_mesh_cert::{
-    ALL_DOMAIN_LABELS, AuthorizedSet, CERT_DOMAIN_LABEL, CERT_DOMAIN_LABEL_V3, CONFIRMATION_WORDS,
-    CONFIRMATION_WORDS_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
-    CertError, CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
-    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
-    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, GRANT_CLASS_INFERENCE_EGRESS,
+    ALL_DOMAIN_LABELS, ALL_GRANT_PROFILES, ALL_GRANT_SET_PROFILES, AuthorizedSet,
+    CERT_DOMAIN_LABEL, CERT_DOMAIN_LABEL_V3, CONFIRMATION_WORDS, CONFIRMATION_WORDS_DOMAIN_LABEL,
+    CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError, CertPayload,
+    DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION,
+    ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, ExternalKeyCustody,
+    FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, GRANT_CLASS_INFERENCE_EGRESS,
     GRANT_CLASS_PRIVILEGED_COMMAND, GRANT_CLASS_SSH_ADMISSION, GRANT_CLASS_SSH_SIGNING,
-    GRANT_FORMAT_VERSION, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL, GRANT_MAX_BINDING_BYTES,
-    GRANT_MAX_ID_BYTES, GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
-    GRANT_SET_DOMAIN_LABEL, GRANT_SET_FORMAT_VERSION, GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ,
-    GRANT_SSH_ADMISSION_DOMAIN_LABEL, GRANT_SSH_SIGNING_DOMAIN_LABEL, INFERENCE_ENVELOPE_TTL_SECS,
-    KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
-    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
-    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
-    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SignedSnapshot, SubscribeBindError,
-    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
-    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy,
-    VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
-    confirmation_words, external_cert_signing_bytes, external_snapshot_signing_bytes,
-    key_binding_confirmation_words, mint_envelope, mint_voucher, subscribe_bind_signing_bytes,
-    verify_cert, verify_envelope, verify_voucher,
+    GRANT_FORMAT_VERSION_V1, GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,
+    GRANT_INFERENCE_EGRESS_PROFILE_V1, GRANT_MAX_BINDING_BYTES, GRANT_MAX_ID_BYTES,
+    GRANT_MAX_VALIDITY_SECS, GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1,
+    GRANT_PRIVILEGED_COMMAND_PROFILE_V1, GRANT_SET_DOMAIN_LABEL_V1, GRANT_SET_FORMAT_VERSION_V1,
+    GRANT_SET_MAX_RECORDS, GRANT_SET_MAX_SEQ, GRANT_SET_PROFILE_V1,
+    GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_DOMAIN_LABEL_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantSignatureSuite,
+    INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
+    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX,
+    MINT_CURRENT_GRANT_PROFILES, MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_ROLE_RELAY,
+    REVOCATION_DOMAIN_LABEL, REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher,
+    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
+    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SUPPORTED_GRANT_PROFILES,
+    SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
+    VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PAID, VerifierPolicy, VoucherIssuerKey,
+    assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes, confirmation_words,
+    external_cert_signing_bytes, external_snapshot_signing_bytes, key_binding_confirmation_words,
+    mint_envelope, mint_voucher, subscribe_bind_signing_bytes, verify_cert, verify_envelope,
+    verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -146,30 +152,106 @@ fn v3_domain_labels_and_version_constants_are_pinned() {
 /// The `ALL_DOMAIN_LABELS` distinctness guard cannot substitute for this — it
 /// proves the labels differ from each other, not that any of them is the value
 /// the ceremony, the phone, and the committed vectors agree on. A v2 appends
-/// NEW constants (`grant_class_label` is keyed on `(class, format_version)`),
+/// NEW profile constants keyed on `(class, format_version)`,
 /// never edits these.
 #[test]
 fn grant_domain_labels_and_constants_are_pinned() {
     assert_eq!(
-        GRANT_SSH_ADMISSION_DOMAIN_LABEL,
+        GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
         b"proxenos-grant-ssh-admission-v1\0"
     );
     assert_eq!(
-        GRANT_SSH_SIGNING_DOMAIN_LABEL,
+        GRANT_SSH_SIGNING_DOMAIN_LABEL_V1,
         b"proxenos-grant-ssh-signing-v1\0"
     );
     assert_eq!(
-        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
+        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,
         b"proxenos-grant-inference-egress-v1\0"
     );
     assert_eq!(
-        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
+        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1,
         b"proxenos-grant-privileged-command-v1\0"
     );
-    assert_eq!(GRANT_SET_DOMAIN_LABEL, b"proxenos-grant-set-v1\0");
+    assert_eq!(GRANT_SET_DOMAIN_LABEL_V1, b"proxenos-grant-set-v1\0");
 
-    assert_eq!(GRANT_FORMAT_VERSION, 1);
-    assert_eq!(GRANT_SET_FORMAT_VERSION, 1);
+    assert_eq!(GRANT_FORMAT_VERSION_V1, 1);
+    assert_eq!(GRANT_SET_FORMAT_VERSION_V1, 1);
+
+    assert_eq!(GRANT_SSH_ADMISSION_PROFILE_V1.class(), 1);
+    assert_eq!(GRANT_SSH_ADMISSION_PROFILE_V1.format_version(), 1);
+    assert_eq!(
+        GRANT_SSH_ADMISSION_PROFILE_V1.domain_label(),
+        GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1
+    );
+    assert_eq!(GRANT_SSH_SIGNING_PROFILE_V1.class(), 2);
+    assert_eq!(GRANT_SSH_SIGNING_PROFILE_V1.format_version(), 1);
+    assert_eq!(
+        GRANT_SSH_SIGNING_PROFILE_V1.domain_label(),
+        GRANT_SSH_SIGNING_DOMAIN_LABEL_V1
+    );
+    assert_eq!(GRANT_INFERENCE_EGRESS_PROFILE_V1.class(), 3);
+    assert_eq!(GRANT_INFERENCE_EGRESS_PROFILE_V1.format_version(), 1);
+    assert_eq!(
+        GRANT_INFERENCE_EGRESS_PROFILE_V1.domain_label(),
+        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1
+    );
+    assert_eq!(GRANT_PRIVILEGED_COMMAND_PROFILE_V1.class(), 4);
+    assert_eq!(GRANT_PRIVILEGED_COMMAND_PROFILE_V1.format_version(), 1);
+    assert_eq!(
+        GRANT_PRIVILEGED_COMMAND_PROFILE_V1.domain_label(),
+        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL_V1
+    );
+    assert_eq!(GRANT_SET_PROFILE_V1.format_version(), 1);
+    assert_eq!(
+        GRANT_SET_PROFILE_V1.domain_label(),
+        GRANT_SET_DOMAIN_LABEL_V1
+    );
+    for profile in [
+        GRANT_SSH_ADMISSION_PROFILE_V1,
+        GRANT_SSH_SIGNING_PROFILE_V1,
+        GRANT_INFERENCE_EGRESS_PROFILE_V1,
+        GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+    ] {
+        assert_eq!(
+            profile.signature_suite(),
+            GrantSignatureSuite::P256EcdsaSha256Fixed64
+        );
+    }
+    assert_eq!(
+        GRANT_SET_PROFILE_V1.signature_suite(),
+        GrantSignatureSuite::P256EcdsaSha256Fixed64
+    );
+
+    assert_eq!(
+        ALL_GRANT_PROFILES,
+        &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+        ]
+    );
+    assert_eq!(ALL_GRANT_SET_PROFILES, &[GRANT_SET_PROFILE_V1]);
+    assert_eq!(
+        SUPPORTED_GRANT_PROFILES,
+        &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+        ]
+    );
+    assert_eq!(SUPPORTED_GRANT_SET_PROFILES, &[GRANT_SET_PROFILE_V1]);
+    assert_eq!(
+        MINT_CURRENT_GRANT_PROFILES,
+        &[
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            GRANT_INFERENCE_EGRESS_PROFILE_V1,
+            GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+        ]
+    );
+    assert_eq!(MINT_CURRENT_GRANT_SET_PROFILE, GRANT_SET_PROFILE_V1);
 
     // The discriminants are inside the signed payload and select the label, so
     // they are format, not enum ergonomics.
@@ -1363,18 +1445,21 @@ fn every_domain_label_is_distinct_and_non_prefixing() {
     }
 }
 
-/// The grant family's five labels are members of the crate-wide registry — the
-/// membership half of the guard above, which otherwise only proves that
-/// whatever *is* in the registry is mutually distinct.
+/// Every assigned grant profile's label, including retired profiles, is a
+/// member of the crate-wide registry. Literal v1 values are pinned separately;
+/// deriving this membership half from the append-only profile registries keeps
+/// a future profile from escaping collision review by omission.
 #[test]
 fn the_grant_family_labels_are_in_the_registry() {
-    for label in [
-        GRANT_SSH_ADMISSION_DOMAIN_LABEL,
-        GRANT_SSH_SIGNING_DOMAIN_LABEL,
-        GRANT_INFERENCE_EGRESS_DOMAIN_LABEL,
-        GRANT_PRIVILEGED_COMMAND_DOMAIN_LABEL,
-        GRANT_SET_DOMAIN_LABEL,
-    ] {
+    for label in ALL_GRANT_PROFILES
+        .iter()
+        .map(|profile| profile.domain_label())
+        .chain(
+            ALL_GRANT_SET_PROFILES
+                .iter()
+                .map(|profile| profile.domain_label()),
+        )
+    {
         assert!(
             ALL_DOMAIN_LABELS.contains(&label),
             "{} is not enlisted in ALL_DOMAIN_LABELS",

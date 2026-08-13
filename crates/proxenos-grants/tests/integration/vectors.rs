@@ -16,23 +16,21 @@
 
 use prost::Message;
 use proxenos_grants::binding::{
-    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding, SshSigningBinding,
+    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
 };
 use proxenos_grants::{Binding, GrantClass, GrantsError, decode_binding, encode_binding};
 
 use crate::fixtures::*;
 
-/// The vectored bindings — one per launch class, deterministic and stable.
-fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
+/// The vectored bindings — one per launch profile, deterministic and stable.
+fn vector_bindings() -> Vec<(&'static str, Binding)> {
     vec![
         (
             "binding-ssh-admission.bin",
-            GrantClass::SshAdmission,
             admission_binding(&[PEER, OTHER]),
         ),
         (
             "binding-ssh-signing.bin",
-            GrantClass::SshSigning,
             signing_binding_userauth(&["git"], &[HOST_FP]),
         ),
         (
@@ -41,8 +39,7 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
             // affirmative any_endpoint_host bit. A single any-endpoint scope —
             // what this vector used to be — pinned neither.
             "binding-inference-egress.bin",
-            GrantClass::InferenceEgress,
-            Binding::InferenceEgress(proxenos_grants::InferenceEgressBinding {
+            Binding::InferenceEgressV1(proxenos_grants::InferenceEgressBindingV1 {
                 // Two scopes SHARING a provider and differing only in the
                 // any_endpoint_host bit — the one shape in which that bit is
                 // the ordering key's tie-breaker. Without it the bit's role in
@@ -69,8 +66,7 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
         // the one that matters.
         (
             "binding-ssh-signing-wildcards.bin",
-            GrantClass::SshSigning,
-            Binding::SshSigning(SshSigningBinding {
+            Binding::SshSigningV1(SshSigningBindingV1 {
                 allow_self_requester: true,
                 requester_device_uuids: vec![],
                 key_fingerprints: vec![KEY_FP.into()],
@@ -87,8 +83,7 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
         ),
         (
             "binding-ssh-signing-unbound.bin",
-            GrantClass::SshSigning,
-            Binding::SshSigning(SshSigningBinding {
+            Binding::SshSigningV1(SshSigningBindingV1 {
                 // The requester dimension satisfied by the SET rather than by
                 // the self bit — the shape in which requester_device_uuids has
                 // any bytes, and in which the self bit's false case is load
@@ -113,8 +108,7 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
             // of its scopes names models and its request class is explicit, so
             // `any_model` and `any_request_class` freeze unpinned without this.
             "binding-inference-egress-any.bin",
-            GrantClass::InferenceEgress,
-            Binding::InferenceEgress(proxenos_grants::InferenceEgressBinding {
+            Binding::InferenceEgressV1(proxenos_grants::InferenceEgressBindingV1 {
                 provider_scopes: vec![provider_scope("anthropic", Some("api.anthropic.com"), &[])],
                 any_request_class: true,
                 request_classes: vec![],
@@ -126,7 +120,7 @@ fn vector_bindings() -> Vec<(&'static str, GrantClass, Binding)> {
 #[test]
 fn golden_vectors_pin_the_binding_encoding() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
-    for (name, class, binding) in vector_bindings() {
+    for (name, binding) in vector_bindings() {
         let committed = std::fs::read(dir.join(name))
             .unwrap_or_else(|e| panic!("{name} must be committed: {e}"));
 
@@ -139,8 +133,8 @@ fn golden_vectors_pin_the_binding_encoding() {
 
         // 2. The committed bytes still decode, from the FILE rather than the
         //    rebuild, and still mean the same thing.
-        let decoded =
-            decode_binding(class, &committed).unwrap_or_else(|e| panic!("{name} must decode: {e}"));
+        let decoded = decode_binding(binding.profile(), &committed)
+            .unwrap_or_else(|e| panic!("{name} must decode: {e}"));
         assert_eq!(
             decoded, binding,
             "{name}: the committed bytes changed meaning"
@@ -191,9 +185,9 @@ fn binding_refusal_vectors_are_executable() {
         unknown, expected,
         "unknown-tag file must be the acceptance bytes + the field-1000 idiom"
     );
-    SshAdmissionBinding::decode(unknown.as_slice()).expect("prost accepts — the hazard");
+    SshAdmissionBindingV1::decode(unknown.as_slice()).expect("prost accepts — the hazard");
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &unknown).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &unknown).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 
@@ -204,7 +198,7 @@ fn binding_refusal_vectors_are_executable() {
     //    `check_set`'s strictly-increasing arm. An implementation that skips
     //    that check would fully ACCEPT this file.
     let unsorted = read("binding-ssh-admission-unsorted-set.bin");
-    let expected = SshAdmissionBinding {
+    let expected = SshAdmissionBindingV1 {
         dialer_device_uuids: vec![OTHER.into(), PEER.into()],
         target_services: vec!["ssh".into()],
     }
@@ -213,14 +207,14 @@ fn binding_refusal_vectors_are_executable() {
         unsorted, expected,
         "unsorted-set file must be the swapped-order raw encoding"
     );
-    let permissive = SshAdmissionBinding::decode(unsorted.as_slice()).expect("valid message");
+    let permissive = SshAdmissionBindingV1::decode(unsorted.as_slice()).expect("valid message");
     assert_eq!(
         permissive.encode_to_vec(),
         unsorted,
         "passes the byte-compare — the refusal is the order check, nothing else"
     );
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &unsorted).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &unsorted).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 
@@ -239,7 +233,7 @@ fn binding_refusal_vectors_are_executable() {
         varint, expected,
         "nonminimal-varint file must be the acceptance bytes with the length re-spelled"
     );
-    let permissive = SshAdmissionBinding::decode(varint.as_slice())
+    let permissive = SshAdmissionBindingV1::decode(varint.as_slice())
         .expect("prost accepts non-minimal varints — the hazard");
     assert_eq!(
         permissive.encode_to_vec(),
@@ -247,7 +241,7 @@ fn binding_refusal_vectors_are_executable() {
         "decodes to the acceptance value; only the varint spelling differs"
     );
     assert_eq!(
-        decode_binding(GrantClass::SshAdmission, &varint).unwrap_err(),
+        decode_binding(profile(GrantClass::SshAdmission), &varint).unwrap_err(),
         GrantsError::NonCanonicalBinding
     );
 }
@@ -260,7 +254,7 @@ fn regenerate_binding_vectors() {
     // Writes ONLY the acceptance vectors in `vector_bindings()`. The refusal
     // files are frozen — `encode_binding` cannot produce them — and are
     // re-derived executably by `binding_refusal_vectors_are_executable`.
-    for (name, _, binding) in vector_bindings() {
+    for (name, binding) in vector_bindings() {
         std::fs::write(dir.join(name), encode_binding(&binding).expect("legal")).unwrap();
     }
 }

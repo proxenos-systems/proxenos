@@ -5,12 +5,16 @@
 //! matching membership snapshot.
 
 use proxenos_grants::binding::{
-    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBinding, SshSigningBinding,
+    SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
 };
-use proxenos_grants::{Binding, GrantClass, InferenceEgressBinding, ProviderScope, encode_binding};
+use proxenos_grants::{
+    Binding, GrantClass, InferenceEgressBindingV1, ProviderScopeV1, encode_binding,
+};
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertPayload, GrantRecord, GrantRecordPayload, MeshRoot, VerifiedGrantSet,
-    VerifierPolicy, verify_grant_set,
+    AuthorizedSet, CertPayload, GRANT_INFERENCE_EGRESS_PROFILE_V1,
+    GRANT_PRIVILEGED_COMMAND_PROFILE_V1, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_PROFILE_V1, GrantProfile, GrantRecord, GrantRecordPayload, MeshRoot,
+    VerifiedGrantSet, VerifierPolicy, verify_grant_set,
 };
 
 pub const NOW: u64 = 1_800_000_000;
@@ -28,8 +32,21 @@ pub const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 pub const KEY_FP: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 pub const HOST_FP: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
 
+pub fn profile(class: GrantClass) -> GrantProfile {
+    match class {
+        GrantClass::SshAdmission => GRANT_SSH_ADMISSION_PROFILE_V1,
+        GrantClass::SshSigning => GRANT_SSH_SIGNING_PROFILE_V1,
+        GrantClass::InferenceEgress => GRANT_INFERENCE_EGRESS_PROFILE_V1,
+        GrantClass::PrivilegedCommand => GRANT_PRIVILEGED_COMMAND_PROFILE_V1,
+    }
+}
+
+pub fn payload_profile(payload: &GrantRecordPayload) -> GrantProfile {
+    profile(GrantClass::from_discriminant(payload.class).expect("fixture class"))
+}
+
 pub fn admission_binding(dialers: &[&str]) -> Binding {
-    Binding::SshAdmission(SshAdmissionBinding {
+    Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: sorted(dialers),
         target_services: vec!["ssh".into()],
     })
@@ -37,7 +54,7 @@ pub fn admission_binding(dialers: &[&str]) -> Binding {
 
 /// A userauth-only signing binding pinned to one destination host key.
 pub fn signing_binding_userauth(users: &[&str], hosts: &[&str]) -> Binding {
-    Binding::SshSigning(SshSigningBinding {
+    Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -52,7 +69,7 @@ pub fn signing_binding_userauth(users: &[&str], hosts: &[&str]) -> Binding {
 }
 
 pub fn signing_binding_sshsig(namespaces: &[&str]) -> Binding {
-    Binding::SshSigning(SshSigningBinding {
+    Binding::SshSigningV1(SshSigningBindingV1 {
         allow_self_requester: true,
         requester_device_uuids: vec![],
         key_fingerprints: vec![KEY_FP.into()],
@@ -79,15 +96,15 @@ pub fn egress_binding_scoped(
     models: &[&str],
     classes: &[&str],
 ) -> Binding {
-    Binding::InferenceEgress(InferenceEgressBinding {
+    Binding::InferenceEgressV1(InferenceEgressBindingV1 {
         provider_scopes: vec![provider_scope(provider, host, models)],
         any_request_class: classes.is_empty(),
         request_classes: sorted(classes),
     })
 }
 
-pub fn provider_scope(provider: &str, host: Option<&str>, models: &[&str]) -> ProviderScope {
-    ProviderScope {
+pub fn provider_scope(provider: &str, host: Option<&str>, models: &[&str]) -> ProviderScopeV1 {
+    ProviderScopeV1 {
         provider: provider.into(),
         any_endpoint_host: host.is_none(),
         endpoint_host: host.unwrap_or("").to_owned(),
@@ -106,7 +123,7 @@ pub fn sorted(v: &[&str]) -> Vec<String> {
 /// A grant record payload with the fixture defaults; callers mutate one field.
 pub fn record_payload(id: &str, class: GrantClass, binding: &Binding) -> GrantRecordPayload {
     GrantRecordPayload {
-        format_version: 0, // the mint stamps it
+        format_version: profile(class).format_version(),
         grant_id: id.into(),
         subject_user: USER.into(),
         seat_device_uuid: SEAT.into(),
@@ -132,10 +149,13 @@ pub fn signed_set_at(
 ) -> VerifiedGrantSet {
     let records: Vec<GrantRecord> = payloads
         .into_iter()
-        .map(|p| root.mint_grant_record(p).expect("mint"))
+        .map(|p| {
+            root.mint_grant_record(payload_profile(&p), p)
+                .expect("mint")
+        })
         .collect();
     let set = root
-        .sign_grant_set(1, issued_at, None, None, records)
+        .sign_grant_set(GRANT_SET_PROFILE_V1, 1, issued_at, None, None, records)
         .expect("sign set");
     verify_grant_set(&set, &root.root_public_sec1(), SEAT).expect("verify set")
 }

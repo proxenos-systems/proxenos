@@ -34,7 +34,7 @@ pub mod ledger;
 pub mod verify;
 
 pub use binding::{
-    Binding, InferenceEgressBinding, ProviderScope, SshAdmissionBinding, SshSigningBinding,
+    Binding, InferenceEgressBindingV1, ProviderScopeV1, SshAdmissionBindingV1, SshSigningBindingV1,
     decode_binding, encode_binding,
 };
 pub use ledger::{GrantLedger, LedgerError};
@@ -45,7 +45,7 @@ pub use verify::{
 
 use proxenos_mesh_cert::{
     GRANT_CLASS_INFERENCE_EGRESS, GRANT_CLASS_PRIVILEGED_COMMAND, GRANT_CLASS_SSH_ADMISSION,
-    GRANT_CLASS_SSH_SIGNING, GrantRecordPayload,
+    GRANT_CLASS_SSH_SIGNING, GrantProfile, GrantRecordPayload,
 };
 
 /// Why a binding failed to decode or validate.
@@ -78,6 +78,10 @@ pub enum GrantsError {
     /// The class is registered but has no binding codec (`privileged-command`).
     #[error("grant class has no binding codec")]
     ClassHasNoCodec,
+    /// The mesh-cert layer recognizes the record profile, but this version of
+    /// the policy layer has not explicitly assigned it a binding codec.
+    #[error("grant profile has no binding dispatch")]
+    UnsupportedProfile,
     /// The class discriminant is not one this crate knows.
     #[error("unknown grant class")]
     UnknownClass,
@@ -181,9 +185,18 @@ pub const DEFAULT_MAX_SET_STALENESS_SECS: u64 = 90 * 24 * 3600;
 /// Why a proposed narrowing was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MintCompareError {
-    /// The two records are not the same class, subject, or seat — dimensions
-    /// that must match exactly, because a "narrower" binding scoped to a
-    /// different seat or user is a widening the binding order cannot see.
+    /// A caller paired a payload with a profile whose class or format version
+    /// does not describe that payload.
+    #[error("grant payload does not match its supplied profile")]
+    ProfileMismatch,
+    /// The records use different binding profiles, whose partial orders are
+    /// intentionally unrelated even when they represent versions of one class.
+    #[error("grant profiles are not comparable")]
+    IncomparableProfiles,
+    /// The two records are not for the same subject or seat — dimensions that
+    /// must match exactly, because a "narrower" binding scoped to a different
+    /// seat or user is a widening the binding order cannot see. Profile/class
+    /// comparability is checked separately first.
     #[error("grant identity fields differ")]
     IdentityMismatch,
     /// The child's validity window is not inside the parent's.
@@ -211,16 +224,30 @@ pub enum MintCompareError {
 /// "derivation" at launch means the root minting something narrower — enforced
 /// here, with no chain and therefore no depth to bound.
 ///
-/// The identity fields must match **exactly**. The binding order alone cannot
-/// see a cross-seat or cross-subject move, so a binding that is a strict subset
-/// while the seat scope changed would otherwise pass as an attenuation while
-/// authorizing a machine the parent never named.
+/// Each payload must first match the profile supplied beside it, and the two
+/// profiles must be identical: distinct profile grammars have no implicit
+/// cross-version order. Within one profile, the identity fields must match
+/// **exactly**. The binding order alone cannot see a cross-seat or cross-subject
+/// move, so a binding that is a strict subset while the seat scope changed would
+/// otherwise pass as an attenuation while authorizing a machine the parent
+/// never named.
 pub fn mint_compare(
+    child_profile: GrantProfile,
     child: &GrantRecordPayload,
+    parent_profile: GrantProfile,
     parent: &GrantRecordPayload,
 ) -> Result<(), MintCompareError> {
-    if child.class != parent.class
-        || child.subject_user != parent.subject_user
+    if child.class != child_profile.class()
+        || child.format_version != child_profile.format_version()
+        || parent.class != parent_profile.class()
+        || parent.format_version != parent_profile.format_version()
+    {
+        return Err(MintCompareError::ProfileMismatch);
+    }
+    if child_profile != parent_profile {
+        return Err(MintCompareError::IncomparableProfiles);
+    }
+    if child.subject_user != parent.subject_user
         || child.seat_device_uuid != parent.seat_device_uuid
     {
         return Err(MintCompareError::IdentityMismatch);
@@ -240,9 +267,8 @@ pub fn mint_compare(
     if parent.human_in_loop && !child.human_in_loop {
         return Err(MintCompareError::PromptWiden);
     }
-    let class = GrantClass::from_discriminant(child.class)?;
-    let child_binding = decode_binding(class, &child.binding)?;
-    let parent_binding = decode_binding(class, &parent.binding)?;
+    let child_binding = decode_binding(child_profile, &child.binding)?;
+    let parent_binding = decode_binding(parent_profile, &parent.binding)?;
     if !child_binding.is_at_most_as_permissive_as(&parent_binding) {
         return Err(MintCompareError::BindingWiden);
     }

@@ -174,6 +174,55 @@ enforcement points that warrant one.
    inside grant records — structural incapacity extends into the grant
    plane. A leaked grant-set is an authorization-metadata leak, never a
    credential leak.
+10. **Version evolution is profile-based and reader-first.** Launch is
+    uniformly v1, but record compatibility is keyed on the exact
+    `(class, format_version)` pair. Profile identities and meanings are
+    append-only and never reused. `ALL_GRANT_PROFILES` and
+    `ALL_GRANT_SET_PROFILES` retain those identities and labels after
+    retirement so cross-family collision coverage cannot shrink. The
+    reader-first active registry
+    (`SUPPORTED_GRANT_PROFILES`) may remove an old pair only at the retirement
+    gate below; a separate mint-current registry
+    (`MINT_CURRENT_GRANT_PROFILES`) has exactly one profile per class. The
+    grant-set has its own `SUPPORTED_GRANT_SET_PROFILES` active registry,
+    `MINT_CURRENT_GRANT_SET_PROFILE`, version namespace, and label, independent
+    of every nested record profile. Version `0` and `u32::MAX` are permanently
+    reserved in both namespaces.
+    - Record resolution is version first, then the closed class vocabulary,
+      then the exact pair. A reserved or wholly absent version returns
+      `UnsupportedVersion`; a known version plus unknown class returns
+      `UnknownClass`; a known version and class whose pair is absent returns
+      `UnsupportedProfile`. All precede signature parsing. The set has no
+      class dimension and returns `UnsupportedVersion` for a reserved or
+      absent version. Verification and assembly accept historical registered
+      profiles, but minting and external signing-byte construction require the
+      exact current entry and return `ProfileNotMintCurrent`
+      (`profile_not_mint_current`) for an accepted noncurrent profile before
+      serialization or signing. New composition resolves the current record
+      profile with `resolve_mint_current_grant_profile(class)` and the current
+      set profile with `mint_current_grant_set_profile()`; callers do not pin
+      launch-v1 profile constants.
+    - For a new record profile, upgrade every reader for that class before the
+      phone mints it. Then publish one atomic replacement set: omit the old
+      record and insert the new profile under a distinct `grant_id`. Never
+      overlap semantically equivalent old/new records. The same id makes the
+      duplicate rule drop both; distinct ids can double a counted budget.
+      Mixed profiles in one set are allowed only for genuinely distinct
+      authorizations. Retire old-profile reads only after the replacement set
+      has reached every affected seat and the final old validity window has
+      elapsed.
+    - For a new set version, upgrade readers fleet-wide before first mint. An
+      old reader refuses the whole unknown container, including its
+      revocations; retire the old set reader only after every seat has
+      installed the new version.
+    - The profile/version registry selects the domain label and signature
+      suite. The payload never selects an `alg`, and there is no generic
+      `critical_extensions` mechanism: semantics an old reader must understand
+      require a new profile or set version. Private synthetic v2 profiles and
+      labels in launch-v1 tests are nonnormative architecture rehearsals for
+      unknown-version refusal and reader-first transition/retirement; the
+      future adopting class defines and vectors its real v2 label, binding,
+      and semantics together.
 
 ## Launch factor reality (root-only)
 
@@ -430,10 +479,16 @@ phase of its own); any snapshot format change.
   "any principal" vs "unattested principal" are distinct authorizations (the
   `allow_unbound_destination` precedent, one dimension over). It lands per
   adopting class as `format_version = 2` records under that class's `…-v2\0`
-  label — the designed evolution path: old verifiers refuse v2 records by
-  name at `UnsupportedVersion` before any signature check, and within a mixed
-  set v2 records drop individually while the set — and its revocations —
-  still install. Scheduled to the **phase-3 increment-2 window** (cross-seat
+  label — the designed evolution path: a launch-v1 verifier refuses at
+  `UnsupportedVersion`; a reader that knows version 2 for another class but
+  lacks this exact pair refuses at `UnsupportedProfile`. Both results precede
+  signature checking, and within a mixed set the record drops individually
+  while the set — and its revocations — still install. Rollout follows locked
+  decision 10: readers first, atomic
+  replacement with a distinct id and no semantically equivalent overlap, and
+  no v2 bytes treated as normative until the adopting class defines and vectors
+  its real binding semantics. Scheduled to the
+  **phase-3 increment-2 window** (cross-seat
   brokering): a shipped-scope repair of that phase's collapsed per-sandbox
   grant tables, not an unscheduled someday. v1 semantics stays "any principal
   of `subject_user`," knowingly — that is what the approver approves, and

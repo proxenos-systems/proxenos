@@ -2,8 +2,9 @@
 
 > **Status:** Proposed
 > **Date:** 2026-08-08
-> **Amended:** 2026-08-11 — typed-principal addenda on decisions 1, 2, and 8
-> (the subject stays untyped; the acting principal is a post-A3 binding-plane
+> **Amended:** 2026-08-12 — version-profile, rollout, and retirement discipline
+> in decision 10; 2026-08-11 — typed-principal addenda on decisions 1, 2, and
+> 8 (the subject stays untyped; the acting principal is a post-A3 binding-plane
 > dimension).
 
 Proposed at the gortyn track opening; flips to Accepted when the
@@ -45,8 +46,8 @@ file-based ceremony I/O as a load-bearing isolation property.
    a v1 verifier may correctly *ignore*. Anything a verifier must not ignore
    fails **open** when appended — old verifiers drop the new restriction and
    allow exactly what it was added to forbid. A constraint therefore arrives
-   as a new `GRANT_FORMAT_VERSION` with new per-class labels, which refuses
-   by name on every verifier that predates it. It is the
+   as a new `(class, format_version)` record profile with its own per-class
+   label, which refuses by name on every verifier that predates it. It is the
    next parallel `LABEL || payload` artifact family in the ADR 0019
    discipline, with **per-class, per-version domain labels** (append-only
    constants, never edits; the voucher precedent). Seat scope is
@@ -276,10 +277,15 @@ file-based ceremony I/O as a load-bearing isolation property.
      `…-v2\0` label path is the sanctioned mechanism for the acting-principal
      dimension: the label map is keyed on class AND version precisely so an
      adopting class gets a v2 label of its own while every other class stays
-     put, and an unknown version refuses by name before the signature check.
-     The v2 cut converts the label resolver's global `format_version` guard
-     into label-map-driven per-(class, version) acceptance, keeping
-     version-before-class error ordering. Parallel *agent classes* were
+     put. A launch-v1 reader refuses such a record at `UnsupportedVersion`;
+     once that reader knows version 2 for some other class but not this exact
+     pair, it refuses at `UnsupportedProfile`. Both results precede the
+     signature check.
+     The pre-A3 version-hardening pass converts the label resolver's global
+     `format_version` guard into registry-driven per-(class, version)
+     acceptance while every entry is still v1, keeping version-before-class
+     error ordering. The later v2 cut appends one profile rather than changing
+     the dispatch architecture. Parallel *agent classes* were
      considered and rejected: cross-class bindings are never comparable, so
      attenuating a human grant into its agent sibling would be inexpressible
      at the mint comparison — the same label machinery, minus the coherence.
@@ -290,6 +296,70 @@ file-based ceremony I/O as a load-bearing isolation property.
    restart (a restart-reset would re-arm spent budgets — a named defect
    class); the ledger's honest floor is that of every host-resident
    control: the local root can reset it, auditable but not preventable.
+10. **Record profiles evolve per class; the set evolves independently.** The
+    launch registry is deliberately uniform: every launch class accepts and
+    mints `(class, 1)`. That launch convenience is not a global-version rule.
+    After launch, record-profile identities are append-only, immutable exact
+    `(class, format_version)` definitions: a retired pair is never reassigned.
+    The append-only identity registries (`ALL_GRANT_PROFILES` and
+    `ALL_GRANT_SET_PROFILES`) retain even retired labels so crate-wide domain
+    separation remains mechanically checked forever.
+    A reader's active acceptance registry (`SUPPORTED_GRANT_PROFILES`) grows
+    reader-first, then may remove an old entry only through the retirement gate
+    below. A separate mint-current registry (`MINT_CURRENT_GRANT_PROFILES`)
+    contains exactly one profile for each class. The independently-versioned
+    set has the same accepted-versus-one-current split
+    (`SUPPORTED_GRANT_SET_PROFILES` and `MINT_CURRENT_GRANT_SET_PROFILE`).
+    Adding v2 for one class neither enables v2 for another class nor requires a
+    new grant-set format.
+    Conversely, a new grant-set version changes only the container and does
+    not relabel or reinterpret nested records. Version `0` (the protobuf
+    absent/default value) and `u32::MAX` are permanently unassignable in both
+    the record and grant-set version namespaces.
+    - *Resolution order is observable protocol.* A record reader first rejects
+      a reserved version or a version absent from the accepted registry as
+      `UnsupportedVersion`; with a known version it rejects a class outside the
+      closed class vocabulary as `UnknownClass`; with a known version and known
+      class whose exact pair is absent it returns `UnsupportedProfile`. Only a
+      resolved exact profile selects the label and reaches signature parsing.
+      A set has no class dimension, so its accepted-version resolver returns
+      `UnsupportedVersion` for a reserved or absent version. Assembly accepts
+      any reader-accepted profile because it may be completing an already
+      approved old-format ceremony. Software minting and external signing-byte
+      construction additionally require the exact mint-current profile;
+      supplying an accepted but historical profile returns
+      `ProfileNotMintCurrent` (`profile_not_mint_current`) before serialization
+      or signing. New-record composers obtain that entry through
+      `resolve_mint_current_grant_profile(class)`; set composers use
+      `mint_current_grant_set_profile()` rather than pinning a launch constant.
+    - *Rollout is reader-first.* For a record profile, every enforcement point
+      for the adopting class accepts the new pair before the phone may mint it.
+      Once confirmed, one later set atomically omits the old record and inserts
+      its new-profile replacement under a distinct `grant_id`. The signer MUST
+      NOT dual-publish a semantic replacement beside its predecessor: reusing
+      one id invokes the duplicate-id rule and drops both, while distinct ids
+      can make two counted records independently spendable and double the
+      intended budget. A mixed-profile set is valid only when its records are
+      genuinely distinct authorizations, not migration twins. Retire
+      old-profile reader support only after the replacement/omission set has
+      reached every affected seat and the last old-profile validity window has
+      ended.
+      A set-version rollout is stricter and fleet-wide: all readers must accept
+      the new container before the signer emits it, because an old reader
+      refuses the entire set and would miss its revocations. Retire the old set
+      reader only after every seat has installed a newer-version set.
+    - *One registry owns cryptographic meaning.* Each exact record profile, and
+      each set version, selects its domain label and signature suite. There is
+      no payload-selected `alg` field. A semantics-critical extension is a new
+      profile/version, not a generic `critical_extensions` escape hatch; such a
+      hatch would create a second version registry with its own canonicality,
+      rendering, attenuation, and downgrade rules.
+    - *Future bytes are cut with their future semantics.* Pre-v2 tests may use
+      private, test-local synthetic v2 profiles and labels to rehearse the
+      launch-v1 unknown-version path and the transition/retirement mechanics.
+      Those values are nonnormative and reserve no v2 binding encoding, label,
+      or acceptance fixture. The adopting class's actual v2 decision and cut
+      define those together, after its reader-first gate is satisfied.
 
 ## Consequences
 
