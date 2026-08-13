@@ -3,7 +3,9 @@
 > **Status:** Proposed
 > **Date:** 2026-08-08
 > **Amended:** 2026-08-13 — the canonical wire language on decision 1 (unknown
-> tags stay accepted; ambiguous encodings do not); 2026-08-12 — version-profile,
+> tags stay accepted; ambiguous encodings do not), refined in the implementing
+> commit with the failure-granularity clause: an ambiguous nested wrapper drops
+> its record rather than refusing the set; 2026-08-12 — version-profile,
 > rollout, and retirement discipline in decision 10; 2026-08-11 —
 > typed-principal addenda on decisions 1, 2, and 8 (the subject stays untyped;
 > the acting principal is a post-A3 binding-plane dimension).
@@ -166,6 +168,16 @@ file-based ceremony I/O as a load-bearing isolation property.
      ordering rule, caught only by the no-repeat rule — and yields two coherent,
      validly root-signed records to two readers, letting one signed set install a
      record on one implementation that revocation-by-omission removed on another.
+     *Failure granularity was settled during implementation, not at ratification
+     — the clause below is the refined one.* It follows the existing
+     drop-don't-fail rule rather than the container's: the set's OWN framing
+     hard-errors, but an ambiguous wrapper DROPS that record and installs the
+     rest. Refusing the set outright would
+     strand the seat on its previous set with the grant the operator was revoking
+     still live — fail-open in the one direction that matters, since a set that
+     cannot install cannot deliver revocations. Dropping is fail-closed, and
+     neither reading of an ambiguous wrapper is honoured, including the one a
+     last-wins parser produces.
      The unsigned outer envelope is deliberately NOT scanned: a courier could
      hand over a different file regardless, so there is no "the signer approved
      exactly this" claim for its framing to violate.

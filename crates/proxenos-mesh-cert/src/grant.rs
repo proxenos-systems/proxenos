@@ -53,6 +53,8 @@ use std::collections::BTreeSet;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, VerifyingKey};
 use prost::Message;
+use prost::bytes::Buf;
+use prost::encoding::{WireType, decode_key, decode_varint, encoded_len_varint};
 
 use crate::MeshRoot;
 use crate::voucher::valid_pub_sec1;
@@ -334,11 +336,19 @@ pub const GRANT_MAX_ID_BYTES: usize = 128;
 ///
 /// Note the deliberate asymmetry with the BINDING inside: `proxenos-grants`
 /// decodes a binding canonically (decode, re-encode, byte-compare) and refuses
-/// any non-default appended tag there, whereas this record is decoded
-/// permissively and stays append-able. That is intentional — the record's
+/// any non-default appended tag there, whereas this record stays append-able —
+/// an unknown TAG is accepted and inert. That is intentional: the record's
 /// fields are this crate's to evolve, while a binding's bytes are rendered to a
-/// human before signing — but a reader must not assume the binding's stricter
-/// rule extends out here.
+/// human before signing. A reader must not assume the binding's stricter rule
+/// extends out here.
+///
+/// Permissive about unknown *tags* is not permissive about *encodings*. Since
+/// the ADR 0029 decision-1 amendment (2026-08-13) these bytes are
+/// wire-scanned at verify (`scan_canonical_grant_wire`): one field set has one
+/// legal spelling, so a non-minimal varint, a repeated or out-of-order known
+/// tag, a `uint32` that would silently truncate, a `bool` outside {0,1}, or a
+/// group wire type all refuse — while an unknown tag keeps every latitude,
+/// including repeating. The two rules answer different questions and both hold.
 #[derive(Clone, PartialEq, Message)]
 pub struct GrantRecordPayload {
     /// The selected [`GrantProfile::format_version`]. Stamped by the mint,
@@ -631,6 +641,18 @@ pub enum GrantError {
     /// reasoning, applied to the set's one declared-cadence field).
     #[error("grant set refresh_interval_secs is zero")]
     ZeroRefreshInterval,
+    /// The signed payload bytes decode, but not unambiguously: a non-minimal
+    /// varint, a group wire type, a repeated or out-of-order known tag, a
+    /// varint outside its declared type, or a truncated/overrun frame. A
+    /// well-behaved signer never emits any of these, and a second
+    /// implementation may legitimately read them differently — which is the
+    /// reason they are refused rather than tolerated (ADR 0029 decision 1, the
+    /// 2026-08-13 amendment). Distinct from [`Self::Malformed`], whose doc
+    /// enumerates *semantic* faults: at the A3 cross-language gate, "the
+    /// encoder emitted an overlong length prefix" and "the grant_id has an
+    /// underscore" are different bugs with different owners.
+    #[error("non-canonical grant wire encoding")]
+    NonCanonicalWire,
 }
 
 impl GrantError {
@@ -656,6 +678,7 @@ impl GrantError {
             Self::SigningBytesLabelMismatch => "signing_bytes_label_mismatch",
             Self::SeqExceedsMax => "seq_exceeds_max",
             Self::ZeroRefreshInterval => "zero_refresh_interval",
+            Self::NonCanonicalWire => "non_canonical_wire",
         }
     }
 }
@@ -833,6 +856,374 @@ fn check_record_shape(payload: &GrantRecordPayload) -> Result<(), GrantError> {
     Ok(())
 }
 
+/// The value domain one KNOWN grant-plane field's wire bytes may carry.
+#[derive(Clone, Copy)]
+enum GrantWireKind {
+    /// prost `uint32` / `optional uint32`: a varint that must fit `u32`.
+    VarintU32,
+    /// prost `uint64` / `optional uint64`: a varint over the whole `u64` range.
+    VarintU64,
+    /// prost `bool`: a varint that must be exactly 0 or 1.
+    VarintBool,
+    /// prost `string` / `bytes`: a length-delimited body, NOT descended into.
+    Bytes,
+    /// A nested message, descended once under the given table.
+    Nested(&'static [GrantWireField]),
+}
+
+/// One row of a message's wire spec — the table [`scan_canonical_grant_wire`]
+/// reads. A tag absent from the table is an UNKNOWN tag, which stays legal.
+struct GrantWireField {
+    tag: u32,
+    kind: GrantWireKind,
+    /// True for exactly one field in the grant plane: [`GrantSetPayload::records`].
+    repeated: bool,
+}
+
+/// [`GrantRecordPayload`]'s wire spec. Tags 1–10, none repeated.
+///
+/// Tag 6 (`binding`) is [`GrantWireKind::Bytes`] and deliberately NOT descended:
+/// `proxenos-grants` owns that plane under a strictly stronger rule (decode,
+/// re-encode, byte-compare), and the two regimes stay separate.
+const GRANT_RECORD_WIRE_FIELDS: &[GrantWireField] = &[
+    GrantWireField {
+        tag: 1,
+        kind: GrantWireKind::VarintU32,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 2,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 3,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 4,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 5,
+        kind: GrantWireKind::VarintU32,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 6,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 7,
+        kind: GrantWireKind::VarintU64,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 8,
+        kind: GrantWireKind::VarintU64,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 9,
+        kind: GrantWireKind::VarintU32,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 10,
+        kind: GrantWireKind::VarintBool,
+        repeated: false,
+    },
+];
+
+/// The [`GrantRecord`] WRAPPER's wire spec — payload at tag 1, signature at tag
+/// 2, the framing `tests/vectors/README.md` already freezes normatively.
+///
+/// Reached only as the nested table of [`GrantSetPayload::records`]. Tag 1 is
+/// [`GrantWireKind::Bytes`], not descended: those bytes need the RECORD table,
+/// and they get it at their own call site in [`verify_grant_record`].
+const GRANT_RECORD_CONTAINER_WIRE_FIELDS: &[GrantWireField] = &[
+    GrantWireField {
+        tag: 1,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 2,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+];
+
+/// [`GrantSetPayload`]'s wire spec. Tag 4 is the one repeated field in the
+/// whole grant plane, and the one nested descent.
+const GRANT_SET_WIRE_FIELDS: &[GrantWireField] = &[
+    GrantWireField {
+        tag: 1,
+        kind: GrantWireKind::VarintU32,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 2,
+        kind: GrantWireKind::VarintU64,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 3,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 4,
+        kind: GrantWireKind::Nested(GRANT_RECORD_CONTAINER_WIRE_FIELDS),
+        repeated: true,
+    },
+    GrantWireField {
+        tag: 5,
+        kind: GrantWireKind::Bytes,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 6,
+        kind: GrantWireKind::VarintU64,
+        repeated: false,
+    },
+    GrantWireField {
+        tag: 7,
+        kind: GrantWireKind::VarintU64,
+        repeated: false,
+    },
+];
+
+/// Refuse encoding ambiguity in grant-plane payload bytes, while still accepting
+/// the unknown TAGS ADR 0029 decision 1 ratifies (amended 2026-08-13).
+///
+/// prost decodes permissively, so one authorization has many legal spellings: a
+/// non-minimal varint, a `uint32` that silently truncates, a `bool` spelled by
+/// any nonzero value, a repeated non-repeated tag (last-wins), a split repeated
+/// run (concatenates), or a proto3 group. Each is a distinct byte string a
+/// second implementation could read differently — and the golden vectors cannot
+/// see any of it, because every vector is produced by our own already-canonical
+/// encoder.
+///
+/// The eight rules, in the order this walk applies them:
+/// 1. varint keys, length prefixes, and values are all MINIMALLY encoded;
+/// 2. a varint on a KNOWN tag fits its declared type;
+/// 3. group wire types (3/4) refuse — proto3 has none;
+/// 4. tags appear in NON-DECREASING order;
+/// 5. a known, non-repeated tag never repeats;
+/// 6. a known tag carries the wire type its declared type implies;
+/// 7. unknown tags are accepted, may repeat, and may carry any of the four
+///    legal wire types — rules 1, 3, 4 and 8 still apply to them;
+/// 8. the walk ends exactly at the buffer end — no partial key, partial varint,
+///    length running past the end, or trailing bytes.
+///
+/// Rules 4 and 5 together give repeated-run contiguity for free: a split run
+/// puts a different tag between two occurrences, which violates rule 4 in one
+/// direction or the other.
+///
+/// Rule 7's scoping to KNOWN tags is what preserves the append-only evolution
+/// path — a future additive field may legitimately be `repeated`, and a v1
+/// verifier cannot know which unknown tags are plural.
+///
+/// **Grant plane only.** `mod grant` is private (`lib.rs` re-exports
+/// selectively), so this function is mechanically unreachable from the cert,
+/// revocation, snapshot, envelope and voucher paths. That is deliberate and is
+/// the enforcement: those five formats are frozen with committed vectors and
+/// live fleet artifacts, and the strictness-only verifier-policy rule does not
+/// license invalidating bytes seats already hold.
+fn scan_canonical_grant_wire(bytes: &[u8], known: &[GrantWireField]) -> Result<(), GrantError> {
+    let mut nested = Vec::new();
+    walk_grant_wire(bytes, known, &mut nested)?;
+    // Both tables reached this way — the record payload and the record wrapper
+    // — declare no nested field, so nothing can land here.
+    debug_assert!(nested.is_empty());
+    Ok(())
+}
+
+/// [`scan_canonical_grant_wire`] for a [`GrantSetPayload`], returning the
+/// wire-order indices of [`GrantSetPayload::records`] whose [`GrantRecord`]
+/// WRAPPER is ambiguously encoded.
+///
+/// Those indices DROP rather than failing the set, joining the individually
+/// unverifiable records — because revocation is by omission, and a set that
+/// cannot install is a set that cannot deliver revocations. Failing the whole
+/// set here would leave the seat on its previous set with the very grant the
+/// operator was revoking still live: fail-open in the one direction that
+/// matters. Dropping is fail-closed — a dropped record is more revoked, never
+/// less — at the cost of a bystander grant going dark until the next set.
+///
+/// The set's OWN framing still hard-errors: a fault in the set payload's tags,
+/// or in a tag-4 field's length prefix, is a property of the bytes the root
+/// signed as a container, the [`GrantError::SeqExceedsMax`] category. Only
+/// faults INSIDE a wrapper body are per-record.
+///
+/// Index N is `payload.records[N]`: prost appends repeated fields in encounter
+/// order, so the Nth tag-4 occurrence is the Nth decoded record.
+fn scan_canonical_grant_set_wire(bytes: &[u8]) -> Result<Vec<usize>, GrantError> {
+    let mut nested = Vec::new();
+    walk_grant_wire(bytes, GRANT_SET_WIRE_FIELDS, &mut nested)?;
+    Ok(nested)
+}
+
+/// The shared walk. A failure inside a nested field's body pushes that field's
+/// occurrence index to `nested_failures` instead of returning `Err`; every other
+/// fault is an `Err`.
+fn walk_grant_wire(
+    bytes: &[u8],
+    known: &[GrantWireField],
+    nested_failures: &mut Vec<usize>,
+) -> Result<(), GrantError> {
+    let mut buf: &[u8] = bytes;
+    let mut last_tag: Option<u32> = None;
+    let mut nested_index = 0usize;
+
+    while buf.has_remaining() {
+        let before = buf.remaining();
+        let (tag, wire_type) = decode_key(&mut buf).map_err(|_| GrantError::NonCanonicalWire)?;
+        // Rule 1, the key. `decode_key` rejects tag 0 and wire types >= 6 but
+        // NOT an overlong key varint, so `[0x88, 0x00]` would otherwise be an
+        // accepted second spelling of tag 1 — and the channel by which a second
+        // occurrence of a tag sneaks past anything matching on literal key bytes.
+        let key = (u64::from(tag) << 3) | wire_type as u64;
+        if before - buf.remaining() != encoded_len_varint(key) {
+            return Err(GrantError::NonCanonicalWire);
+        }
+
+        let field = known.iter().find(|f| f.tag == tag);
+
+        if let Some(previous) = last_tag {
+            // Rule 4.
+            if tag < previous {
+                return Err(GrantError::NonCanonicalWire);
+            }
+            // Rule 5 — under rule 4 a repeat is exactly `tag == previous`. An
+            // unknown tag defaults to repeatable: rule 7.
+            if tag == previous && !field.is_none_or(|f| f.repeated) {
+                return Err(GrantError::NonCanonicalWire);
+            }
+        }
+        last_tag = Some(tag);
+
+        // Rule 6.
+        if let Some(f) = field {
+            let expected = match f.kind {
+                GrantWireKind::VarintU32 | GrantWireKind::VarintU64 | GrantWireKind::VarintBool => {
+                    WireType::Varint
+                }
+                GrantWireKind::Bytes | GrantWireKind::Nested(_) => WireType::LengthDelimited,
+            };
+            if wire_type != expected {
+                return Err(GrantError::NonCanonicalWire);
+            }
+        }
+
+        match wire_type {
+            WireType::Varint => {
+                let before = buf.remaining();
+                let value = decode_varint(&mut buf).map_err(|_| GrantError::NonCanonicalWire)?;
+                // Rule 1, the value.
+                if before - buf.remaining() != encoded_len_varint(value) {
+                    return Err(GrantError::NonCanonicalWire);
+                }
+                // Rule 2. prost's `uint32` arm is `value as u32`, so without
+                // this a MINIMAL 5-byte varint of 0x1_0000_0001 in `class`
+                // truncates to 1 and resolves the ssh-admission label; `bool`
+                // is `value != 0`, so `true` would have 2^64-1 spellings inside
+                // an artifact a human approved.
+                if let Some(f) = field {
+                    let in_range = match f.kind {
+                        GrantWireKind::VarintU32 => value <= u64::from(u32::MAX),
+                        GrantWireKind::VarintBool => value <= 1,
+                        // `VarintU64` spans the type; `Bytes`/`Nested` are
+                        // unreachable here — rule 6 already required Varint.
+                        _ => true,
+                    };
+                    if !in_range {
+                        return Err(GrantError::NonCanonicalWire);
+                    }
+                }
+            }
+            WireType::LengthDelimited => {
+                let before = buf.remaining();
+                let len = decode_varint(&mut buf).map_err(|_| GrantError::NonCanonicalWire)?;
+                // Rule 1, the length prefix.
+                if before - buf.remaining() != encoded_len_varint(len) {
+                    return Err(GrantError::NonCanonicalWire);
+                }
+                let len = usize::try_from(len).map_err(|_| GrantError::NonCanonicalWire)?;
+                // Rule 8 — a checked refusal, never a slice panic.
+                if buf.remaining() < len {
+                    return Err(GrantError::NonCanonicalWire);
+                }
+                let (body, rest) = buf.split_at(len);
+                buf = rest;
+                if let Some(GrantWireField {
+                    kind: GrantWireKind::Nested(child),
+                    ..
+                }) = field
+                {
+                    // Per-record, not per-set — see `scan_canonical_grant_set_wire`
+                    // for why a malformed wrapper must not deny the whole set.
+                    if walk_grant_wire(body, child, &mut Vec::new()).is_err() {
+                        nested_failures.push(nested_index);
+                    }
+                    nested_index += 1;
+                }
+            }
+            WireType::SixtyFourBit => {
+                if buf.remaining() < 8 {
+                    return Err(GrantError::NonCanonicalWire);
+                }
+                buf.advance(8);
+            }
+            WireType::ThirtyTwoBit => {
+                if buf.remaining() < 4 {
+                    return Err(GrantError::NonCanonicalWire);
+                }
+                buf.advance(4);
+            }
+            // Rule 3. prost's `skip_field` implements the whole group grammar
+            // for unknown tags; proto3 does not have groups, so the frozen wire
+            // grammar has exactly four wire types and a second implementation
+            // never writes a second framing layer for fields it will ignore.
+            WireType::StartGroup | WireType::EndGroup => {
+                return Err(GrantError::NonCanonicalWire);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// [`GrantRecordPayload`]'s canonical bytes, asserting the mint never emits what
+/// [`scan_canonical_grant_wire`] would refuse (the `encode_binding` idiom).
+///
+/// `debug_assert!` rather than a checked error: the property cannot vary with
+/// input — prost's encoder is canonical for all inputs or for none — so tests
+/// catch a regression categorically, and a real error arm would be an
+/// unreachable one meaning "prost broke".
+fn encoded_grant_record_payload(payload: &GrantRecordPayload) -> Vec<u8> {
+    let bytes = payload.encode_to_vec();
+    debug_assert!(
+        scan_canonical_grant_wire(&bytes, GRANT_RECORD_WIRE_FIELDS).is_ok(),
+        "the grant record mint must never emit bytes the wire scan refuses"
+    );
+    bytes
+}
+
+/// The [`GrantSetPayload`] twin of [`encoded_grant_record_payload`].
+fn encoded_grant_set_payload(payload: &GrantSetPayload) -> Vec<u8> {
+    let bytes = payload.encode_to_vec();
+    debug_assert!(
+        scan_canonical_grant_wire(&bytes, GRANT_SET_WIRE_FIELDS).is_ok(),
+        "the grant set mint must never emit bytes the wire scan refuses"
+    );
+    bytes
+}
+
 fn grant_signing_message(
     suite: GrantSignatureSuite,
     domain_label: &[u8],
@@ -989,7 +1380,7 @@ fn mint_grant_record_with_profiles(
     mint_current: &[GrantProfile],
 ) -> Result<GrantRecord, GrantError> {
     prepare_record_with_profiles(profile, &mut payload, supported, mint_current)?;
-    let bytes = payload.encode_to_vec();
+    let bytes = encoded_grant_record_payload(&payload);
     let root_sig = sign_grant_message(root, profile.signature_suite, profile.domain_label, &bytes);
     Ok(GrantRecord {
         payload: bytes,
@@ -1020,7 +1411,7 @@ fn sign_grant_set_with_profiles(
         refresh_interval_secs,
     };
     check_set_shape(&payload)?;
-    let bytes = payload.encode_to_vec();
+    let bytes = encoded_grant_set_payload(&payload);
     let root_sig = sign_grant_message(root, profile.signature_suite, profile.domain_label, &bytes);
     Ok(GrantSet {
         payload: bytes,
@@ -1118,7 +1509,7 @@ fn grant_record_signing_bytes_with_profiles(
     Ok(grant_signing_message(
         profile.signature_suite,
         profile.domain_label,
-        &payload.encode_to_vec(),
+        &encoded_grant_record_payload(&payload),
     ))
 }
 
@@ -1138,6 +1529,13 @@ pub fn assemble_grant_record(
     assemble_grant_record_with_profiles(profile, signing_bytes, sig64, SUPPORTED_GRANT_PROFILES)
 }
 
+// Deliberately does NOT run `scan_canonical_grant_wire`: these are bytes OUR
+// signing-bytes seam produced and the device merely signed, so a scan here could
+// only fire if the device corrupted them — in which case the signature fails at
+// the first verify anyway. REVISIT when the Swift side CONSTRUCTS signing bytes
+// independently rather than echoing ours (post-A3, per the vectors manifest's
+// independent-derivation plan): assemble then becomes the first point a foreign
+// encoder's output enters, and should gain the scan.
 fn assemble_grant_record_with_profiles(
     profile: GrantProfile,
     signing_bytes: Vec<u8>,
@@ -1225,7 +1623,7 @@ fn grant_set_signing_bytes_with_profiles(
     Ok(grant_signing_message(
         profile.signature_suite,
         profile.domain_label,
-        &payload.encode_to_vec(),
+        &encoded_grant_set_payload(&payload),
     ))
 }
 
@@ -1471,7 +1869,8 @@ impl VerifiedGrantSet {
         &self.records
     }
 
-    /// How many records failed their own signature or shape and were dropped.
+    /// How many records were dropped for failing their own signature or shape,
+    /// or for arriving in an ambiguously encoded [`GrantRecord`] wrapper.
     /// Dropping keeps one bad record from denying the whole fleet, but silence
     /// would leave an operator with a grant that never works and no signal —
     /// so the installer audits this rather than ignoring it.
@@ -1499,13 +1898,17 @@ impl VerifiedGrantSet {
 ///    ([`GrantError::UnsupportedProfile`]); these gates precede signature
 ///    processing because the profile selects both label and signature suite;
 /// 4. the signature is well-formed and verifies under that resolved profile;
-/// 5. the shape guards pass on the now-authenticated payload.
+/// 5. the payload bytes are canonically encoded
+///    ([`GrantError::NonCanonicalWire`], via `scan_canonical_grant_wire`);
+/// 6. the shape guards pass on the now-authenticated payload.
 ///
 /// The signature is checked over the RECEIVED payload bytes exactly as carried
 /// — never over a re-encoding of the decode — so an unknown payload field a
 /// future signer signed verifies here and is semantically inert (see
-/// [`GrantRecordPayload`]'s append-only rules; the binding plane's stricter
-/// canonical-decode regime deliberately does NOT extend to this layer).
+/// [`GrantRecordPayload`]'s append-only rules). The binding plane's
+/// re-encode-and-byte-compare regime still does NOT extend to this layer: step 5
+/// refuses ambiguous *encodings* without refusing unknown *tags*, which is the
+/// narrower rule that keeps the append-only path open.
 ///
 /// The time window is deliberately NOT checked here — see the module docs.
 pub fn verify_grant_record(
@@ -1537,6 +1940,12 @@ fn verify_grant_record_with_profiles(
         &root,
     )?;
 
+    // AFTER the signature, for the reason the scope gate in `verify_grant_set`
+    // gives: an unsigned artifact must not steer which error a seat reports.
+    // The profile gates precede the signature only because the profile SELECTS
+    // the label it is checked under — a structural dependency this scan lacks.
+    scan_canonical_grant_wire(&record.payload, GRANT_RECORD_WIRE_FIELDS)?;
+
     check_record_shape(&payload)?;
     Ok(VerifiedGrantRecord { profile, payload })
 }
@@ -1552,17 +1961,23 @@ fn verify_grant_record_with_profiles(
 ///
 /// Hard `Err` — the consumer MUST keep its currently-installed set, since
 /// installing empty on tamper would hand a tamperer a fleet-wide
-/// authorization-DoS lever — on: an undecodable payload, an unknown
+/// authorization-DoS lever — on: an undecodable payload, a non-canonical
+/// encoding of the SET's own bytes, an unknown
 /// `format_version`, an authority claim that does not match the pinned key
 /// byte-equal, a scope naming another seat, a bad outer signature, a `seq`
 /// outside `1..=`[`GRANT_SET_MAX_SEQ`], a record count over the ceiling, or a
 /// present-and-zero [`GrantSetPayload::refresh_interval_secs`].
 ///
-/// **Records drop rather than failing the set**, in two cases, because a set
+/// **Records drop rather than failing the set**, in three cases, because a set
 /// that cannot install is a set that cannot deliver revocations:
 /// - individually-invalid records drop (the
 ///   [`crate::AuthorizedSet::from_snapshot`] cert discipline) — one
 ///   unverifiable record must not deny every other grant in the fleet;
+/// - a record whose [`GrantRecord`] WRAPPER is ambiguously encoded drops (see
+///   `scan_canonical_grant_set_wire`). Failing the set instead would strand the
+///   seat on its previous set with the very grant the operator was revoking
+///   still live — fail-open in the one direction that matters, since revocation
+///   is by omission;
 /// - **every copy** of a duplicated `grant_id` drops, since the id is the
 ///   ledger key and honouring either copy would make a budget ambiguous. Mint
 ///   refuses duplicates outright, so reaching this state means a signer bug;
@@ -1615,6 +2030,15 @@ fn verify_grant_set_with_profiles(
         &root,
     )?;
 
+    // The SET's own framing hard-errors; an ambiguous nested wrapper does not —
+    // it names a record to DROP below. A wrapper body spelling
+    // `payload_A, payload_B, sig_A, sig_B` is tag order 1,1,2,2 (legal under the
+    // ordering rule, caught only by the no-repeat rule) and hands two coherent,
+    // validly root-signed records to two readers. Refusing the whole set over it
+    // would leave the seat on its previous set — with the very grant the
+    // operator was revoking still live, since revocation is by omission.
+    let malformed_wrappers = scan_canonical_grant_set_wire(&set.payload)?;
+
     // The scope gate sits AFTER the signature: an unsigned artifact should not
     // be able to steer which error a seat reports, and the scope is only
     // meaningful once it is known to be the root's own statement.
@@ -1646,7 +2070,14 @@ fn verify_grant_set_with_profiles(
     let duplicated = duplicated_ids(&payload.records);
     let mut dropped_unverifiable = 0usize;
     let mut records = Vec::with_capacity(payload.records.len());
-    for record in &payload.records {
+    for (index, record) in payload.records.iter().enumerate() {
+        // An ambiguous wrapper joins the individually-unverifiable records: the
+        // bytes do not name one record, so no reading of them is trustworthy —
+        // including the one prost happened to produce.
+        if malformed_wrappers.contains(&index) {
+            dropped_unverifiable += 1;
+            continue;
+        }
         match verify_grant_record_with_profiles(record, root_pub_sec1, record_profiles) {
             Ok(verified) if duplicated.contains(verified.grant_id()) => {}
             Ok(verified) => records.push(verified),
@@ -1749,36 +2180,58 @@ mod tests {
     fn reason_strings_are_the_frozen_vocabulary() {
         // Append-only: a new failure mode adds a variant + string; an existing
         // pairing is never renamed (the audit/deny vocabulary depends on it).
-        for (err, reason) in [
-            (GrantError::UnsupportedVersion, "unsupported_version"),
-            (GrantError::UnsupportedProfile, "unsupported_profile"),
-            (GrantError::Malformed, "malformed"),
-            (GrantError::UnknownClass, "unknown_class"),
-            (GrantError::ProfileMismatch, "profile_mismatch"),
-            (
-                GrantError::ProfileNotMintCurrent,
-                "profile_not_mint_current",
-            ),
-            (GrantError::BadAuthorityKey, "bad_authority_key"),
-            (GrantError::AuthorityMismatch, "authority_mismatch"),
-            (GrantError::ScopeMismatch, "scope_mismatch"),
-            (GrantError::BadSignatureEncoding, "bad_signature_encoding"),
-            (GrantError::BadSignature, "bad_signature"),
-            (GrantError::ZeroUseCount, "zero_use_count"),
-            (
-                GrantError::ValidityWindowExceedsMax,
-                "validity_window_exceeds_max",
-            ),
-            (GrantError::TooManyRecords, "too_many_records"),
-            (GrantError::DuplicateGrantId, "duplicate_grant_id"),
-            (
-                GrantError::SigningBytesLabelMismatch,
-                "signing_bytes_label_mismatch",
-            ),
-            (GrantError::SeqExceedsMax, "seq_exceeds_max"),
-            (GrantError::ZeroRefreshInterval, "zero_refresh_interval"),
+        //
+        // Exhaustive BY CONSTRUCTION: the inner match has no wildcard, so a new
+        // variant fails to compile until it is pinned here. The previous
+        // pair-list shape could not do that — it asserted only about the
+        // variants somebody remembered to list, which is exactly the defect
+        // `proxenos-grants`'s twin (`deny_reason_strings_are_the_frozen_vocabulary`)
+        // already fixed after one shipped unpinned.
+        let pinned = |err: &GrantError| -> &'static str {
+            match err {
+                GrantError::UnsupportedVersion => "unsupported_version",
+                GrantError::UnsupportedProfile => "unsupported_profile",
+                GrantError::Malformed => "malformed",
+                GrantError::UnknownClass => "unknown_class",
+                GrantError::ProfileMismatch => "profile_mismatch",
+                GrantError::ProfileNotMintCurrent => "profile_not_mint_current",
+                GrantError::BadAuthorityKey => "bad_authority_key",
+                GrantError::AuthorityMismatch => "authority_mismatch",
+                GrantError::ScopeMismatch => "scope_mismatch",
+                GrantError::BadSignatureEncoding => "bad_signature_encoding",
+                GrantError::BadSignature => "bad_signature",
+                GrantError::ZeroUseCount => "zero_use_count",
+                GrantError::ValidityWindowExceedsMax => "validity_window_exceeds_max",
+                GrantError::TooManyRecords => "too_many_records",
+                GrantError::DuplicateGrantId => "duplicate_grant_id",
+                GrantError::SigningBytesLabelMismatch => "signing_bytes_label_mismatch",
+                GrantError::SeqExceedsMax => "seq_exceeds_max",
+                GrantError::ZeroRefreshInterval => "zero_refresh_interval",
+                GrantError::NonCanonicalWire => "non_canonical_wire",
+            }
+        };
+        for err in [
+            GrantError::UnsupportedVersion,
+            GrantError::UnsupportedProfile,
+            GrantError::Malformed,
+            GrantError::UnknownClass,
+            GrantError::ProfileMismatch,
+            GrantError::ProfileNotMintCurrent,
+            GrantError::BadAuthorityKey,
+            GrantError::AuthorityMismatch,
+            GrantError::ScopeMismatch,
+            GrantError::BadSignatureEncoding,
+            GrantError::BadSignature,
+            GrantError::ZeroUseCount,
+            GrantError::ValidityWindowExceedsMax,
+            GrantError::TooManyRecords,
+            GrantError::DuplicateGrantId,
+            GrantError::SigningBytesLabelMismatch,
+            GrantError::SeqExceedsMax,
+            GrantError::ZeroRefreshInterval,
+            GrantError::NonCanonicalWire,
         ] {
-            assert_eq!(err.reason(), reason);
+            assert_eq!(err.reason(), pinned(&err));
         }
     }
 
@@ -2750,9 +3203,17 @@ mod tests {
         // test stays green: a verifier that re-encodes the decoded payload and
         // checks the signature over its own canonicalization (which also
         // silently ACCEPTS the unsigned in-payload append the contrast arm
-        // above refuses), and a verifier that refuses non-canonical received
-        // bytes (the binding plane's deliberate rule, which must NOT extend
-        // out here).
+        // above refuses), and a verifier that refuses received bytes carrying
+        // an unknown TAG (the binding plane's deliberate rule, which must NOT
+        // extend out here).
+        //
+        // The wire scan added at the ADR 0029 decision-1 amendment
+        // (2026-08-13) is deliberately NOT either of those. It refuses
+        // ambiguous ENCODINGS — non-minimal varints, repeated or out-of-order
+        // known tags, groups — while leaving unknown tags every latitude,
+        // including repeating. This test is its upper bound, and
+        // `unknown_tags_keep_every_latitude_the_adr_ratified` is the tripwire
+        // that turns red if the no-repeat rule is ever widened to unknown tags.
         let root = MeshRoot::generate();
         let pk = root.root_public_sec1();
 
@@ -2812,6 +3273,466 @@ mod tests {
         assert_eq!(
             GrantSetPayload::decode(resigned.payload.as_slice()).expect("decode"),
             GrantSetPayload::decode(set.payload.as_slice()).expect("decode"),
+        );
+    }
+
+    // ---- the canonical wire scan -------------------------------------------
+    //
+    // Every arm RE-SIGNS after mutating, or it would pass for the wrong reason
+    // (`BadSignature`), and asserts the DIVERGENCE it refuses — prost's reading
+    // of the hostile bytes, beside the refusal — so the test documents why the
+    // encoding is ambiguous rather than merely that we say no.
+
+    /// A minimal varint, for building hostile fields by hand.
+    fn varint_bytes(mut value: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        while value >= 0x80 {
+            out.push((value as u8) | 0x80);
+            value >>= 7;
+        }
+        out.push(value as u8);
+        out
+    }
+
+    /// A length-delimited field: key, minimal length, body.
+    fn len_delim(tag: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = varint_bytes((u64::from(tag) << 3) | 2);
+        out.extend_from_slice(&varint_bytes(body.len() as u64));
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// `(tag, start, end)` per field of a CANONICAL payload, so a splice can be
+    /// placed at an exact boundary without hard-coding offsets. Test-only; the
+    /// production walker is [`scan_canonical_grant_wire`].
+    fn field_spans(bytes: &[u8]) -> Vec<(u32, usize, usize)> {
+        let mut out = Vec::new();
+        let mut buf: &[u8] = bytes;
+        while buf.has_remaining() {
+            let start = bytes.len() - buf.remaining();
+            let (tag, wire_type) = decode_key(&mut buf).expect("canonical test input");
+            match wire_type {
+                WireType::Varint => {
+                    decode_varint(&mut buf).expect("varint");
+                }
+                WireType::LengthDelimited => {
+                    let len = decode_varint(&mut buf).expect("length") as usize;
+                    buf.advance(len);
+                }
+                WireType::SixtyFourBit => buf.advance(8),
+                WireType::ThirtyTwoBit => buf.advance(4),
+                WireType::StartGroup | WireType::EndGroup => panic!("no groups in test input"),
+            }
+            out.push((tag, start, bytes.len() - buf.remaining()));
+        }
+        out
+    }
+
+    fn span_of(bytes: &[u8], tag: u32) -> (usize, usize) {
+        let (_, start, end) = *field_spans(bytes)
+            .iter()
+            .find(|(t, _, _)| *t == tag)
+            .unwrap_or_else(|| panic!("tag {tag} must be present"));
+        (start, end)
+    }
+
+    /// Re-sign mutated record bytes and verify them.
+    fn verify_mutated_record(
+        root: &MeshRoot,
+        bytes: Vec<u8>,
+    ) -> Result<VerifiedGrantRecord, GrantError> {
+        let record = GrantRecord {
+            root_sig: sign_raw(root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
+            payload: bytes,
+        };
+        verify_grant_record(&record, &root.root_public_sec1())
+    }
+
+    #[test]
+    fn a_duplicated_non_repeated_tag_refuses_because_two_readers_disagree() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // A second tag-4 (`seat_device_uuid`) naming SEAT_B, spliced IN-STREAM
+        // right after the first, so tag order stays 4,4,5 — non-decreasing.
+        // Only the no-repeat rule can fire here; the ordering rule cannot.
+        let (_, end) = span_of(&original.payload, 4);
+        let mut bytes = original.payload.clone();
+        bytes.splice(end..end, len_delim(4, SEAT_B.as_bytes()));
+
+        // The divergence, exactly: prost's string merge REPLACES, so these bytes
+        // authorize SEAT_B while plainly containing SEAT_A first. A first-wins
+        // reader authorizes SEAT_A. One signature, two seats.
+        assert_eq!(
+            GrantRecordPayload::decode(bytes.as_slice())
+                .expect("decode")
+                .seat_device_uuid,
+            SEAT_B
+        );
+
+        assert_eq!(
+            verify_mutated_record(&root, bytes).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+    }
+
+    #[test]
+    fn non_minimal_varints_refuse_in_every_position() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        let canonical = GrantRecordPayload::decode(original.payload.as_slice()).expect("decode");
+
+        // The key: `08` (tag 1, varint) spelled as the overlong `88 00`.
+        let mut key = original.payload.clone();
+        key.splice(0..1, [0x88, 0x00]);
+        assert_eq!(
+            GrantRecordPayload::decode(key.as_slice()).expect("prost accepts — the hazard"),
+            canonical,
+            "an overlong key is a second spelling of the same message"
+        );
+        assert_eq!(
+            verify_mutated_record(&root, key).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+
+        // The length prefix: tag 6's `0D` (13 binding bytes) as `8D 00`.
+        let (start, _) = span_of(&original.payload, 6);
+        let mut length = original.payload.clone();
+        length.splice(start + 1..start + 2, [0x8D, 0x00]);
+        assert_eq!(
+            GrantRecordPayload::decode(length.as_slice()).expect("prost accepts — the hazard"),
+            canonical
+        );
+        assert_eq!(
+            verify_mutated_record(&root, length).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+
+        // The value: tag 1's `01` as `81 00`.
+        let mut value = original.payload.clone();
+        value.splice(1..2, [0x81, 0x00]);
+        let decoded = GrantRecordPayload::decode(value.as_slice()).expect("prost accepts");
+        assert_eq!(decoded.format_version, GRANT_FORMAT_VERSION_V1);
+        assert_eq!(
+            verify_mutated_record(&root, value).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+    }
+
+    #[test]
+    fn a_varint_outside_its_declared_type_refuses() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // `class` as 0x1_0000_0001 — a MINIMAL five-byte varint, so the
+        // minimality rule cannot catch it. prost's `uint32` arm is `value as
+        // u32`, which truncates it to 1 and resolves the ssh-admission label
+        // from bits no encoder intended.
+        let (start, end) = span_of(&original.payload, 5);
+        let mut class = original.payload.clone();
+        // Key for tag 5, wire type 0 (varint).
+        let mut field = varint_bytes(5 << 3);
+        field.extend_from_slice(&varint_bytes(0x1_0000_0001));
+        assert_eq!(field, [0x28, 0x81, 0x80, 0x80, 0x80, 0x10]);
+        class.splice(start..end, field);
+        assert_eq!(
+            GrantRecordPayload::decode(class.as_slice())
+                .expect("prost accepts — the hazard")
+                .class,
+            GRANT_CLASS_SSH_ADMISSION,
+            "prost truncates the high bits away"
+        );
+        assert_eq!(
+            verify_mutated_record(&root, class).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+
+        // `human_in_loop` as 2. prost's `bool` arm is `value != 0`, so `true`
+        // would have 2^64-1 spellings inside an artifact a human approved.
+        // Tag 10 is absent from the base payload (false is the default), and
+        // appending after tag 8 keeps the order non-decreasing.
+        let mut mark = original.payload.clone();
+        mark.extend_from_slice(&[0x50, 0x02]);
+        assert!(
+            GrantRecordPayload::decode(mark.as_slice())
+                .expect("prost accepts — the hazard")
+                .human_in_loop
+        );
+        assert_eq!(
+            verify_mutated_record(&root, mark).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+    }
+
+    #[test]
+    fn groups_are_not_a_grant_wire_grammar() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // A well-formed empty group on unknown tag 15. prost's `skip_field`
+        // implements the whole group grammar and silently drops it.
+        let mut grouped = original.payload.clone();
+        grouped.extend_from_slice(&[0x7B, 0x7C]);
+        GrantRecordPayload::decode(grouped.as_slice()).expect("prost accepts — the hazard");
+        assert_eq!(
+            verify_mutated_record(&root, grouped).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+
+        // The contrast arm: a lone EndGroup is refused by prost itself, so it
+        // never reaches the scan and surfaces as Malformed.
+        let mut orphan = original.payload.clone();
+        orphan.extend_from_slice(&[0x7C]);
+        assert_eq!(
+            verify_mutated_record(&root, orphan).unwrap_err(),
+            GrantError::Malformed
+        );
+    }
+
+    #[test]
+    fn truncation_and_frame_overrun_refuse_without_panicking() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // Each of these is caught by prost's own decode first, so the
+        // production path reports Malformed. The scan is called DIRECTLY as
+        // well, because its bounds checks are what keep a hostile length from
+        // panicking a slice — and only the direct call proves they fire.
+        let truncated = original.payload[..original.payload.len() - 1].to_vec();
+        let mut overrun = original.payload.clone();
+        let (start, _) = span_of(&original.payload, 6);
+        overrun[start + 1] = 0x7F; // 127 binding bytes that are not there
+        let mut partial_key = original.payload.clone();
+        partial_key.push(0xC2); // a continuation byte with no successor
+
+        for hostile in [truncated, overrun, partial_key] {
+            assert_eq!(
+                verify_mutated_record(&root, hostile.clone()).unwrap_err(),
+                GrantError::Malformed,
+                "prost's decode catches these before the scan"
+            );
+            assert_eq!(
+                scan_canonical_grant_wire(&hostile, GRANT_RECORD_WIRE_FIELDS),
+                Err(GrantError::NonCanonicalWire),
+                "the scan refuses rather than panicking"
+            );
+        }
+
+        // A known tag carrying the wrong wire type: tag 1 as length-delimited.
+        let mut mistyped = original.payload.clone();
+        mistyped.splice(0..2, [0x0A, 0x01, 0x01]);
+        assert_eq!(
+            scan_canonical_grant_wire(&mistyped, GRANT_RECORD_WIRE_FIELDS),
+            Err(GrantError::NonCanonicalWire)
+        );
+    }
+
+    #[test]
+    fn unknown_tags_keep_every_latitude_the_adr_ratified() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        let canonical = GrantRecordPayload::decode(original.payload.as_slice()).expect("decode");
+
+        // A future additive field may legitimately be `repeated`, and a v1
+        // verifier cannot know which unknown tags are plural — so an unknown
+        // tag must be allowed to repeat. This is the tripwire for ADR 0029
+        // decision 1: applying the no-repeat rule to unknown tags breaks the
+        // ratified evolution path, and turns this arm red.
+        let mut repeated = original.payload.clone();
+        for _ in 0..3 {
+            repeated.extend_from_slice(&[0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC]);
+        }
+        let verified = verify_mutated_record(&root, repeated.clone())
+            .expect("a repeated unknown tag must verify");
+        assert_eq!(verified.grant_id(), "grant-0001");
+        assert_eq!(
+            GrantRecordPayload::decode(repeated.as_slice()).expect("decode"),
+            canonical,
+            "and stay semantically inert"
+        );
+
+        // All four legal wire types, so appending a plain uint64 stays possible.
+        let mut typed = original.payload.clone();
+        typed.extend_from_slice(&[0xC0, 0x3E, 0x2A]); // varint
+        typed.extend_from_slice(&[0xC1, 0x3E, 1, 2, 3, 4, 5, 6, 7, 8]); // 64-bit
+        typed.extend_from_slice(&[0xC2, 0x3E, 0x00]); // empty length-delimited
+        typed.extend_from_slice(&[0xC5, 0x3E, 1, 2, 3, 4]); // 32-bit
+        verify_mutated_record(&root, typed).expect("every legal wire type must verify");
+    }
+
+    #[test]
+    fn the_ordering_rule_refuses_an_out_of_order_unknown_tag() {
+        // The honest cost of requiring non-decreasing tag order, as an
+        // executable fact rather than a footnote: an unknown tag appended out
+        // of position refuses, even though the same tag appended at the end
+        // verifies (the arm above). Chosen deliberately — loosening this later
+        // is an acceptance widening under the usual reader-first rollout, while
+        // adding it later would arrive as a new profile per class.
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        let (_, end) = span_of(&original.payload, 7);
+        let mut bytes = original.payload.clone();
+        bytes.splice(end..end, [0xC2, 0x3E, 0x03, 0xAA, 0xBB, 0xCC]);
+        GrantRecordPayload::decode(bytes.as_slice()).expect("prost accepts any order");
+        assert_eq!(
+            verify_mutated_record(&root, bytes).unwrap_err(),
+            GrantError::NonCanonicalWire
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_record_wrapper_drops_only_that_record() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let named = |id: &str| {
+            let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+            p.grant_id = id.into();
+            mint(&root, p).expect("mint")
+        };
+        let revoked = named("grant-revoked");
+        let current = named("grant-current");
+        let survivor = named("grant-survivor");
+
+        // The GrantRecord wrapper spelled `payload, payload, sig, sig` — tag
+        // order 1,1,2,2, which is non-decreasing and therefore LEGAL under the
+        // ordering rule. Only the no-repeat rule catches it, and it must: prost
+        // yields a coherent (current.payload, current.root_sig) while a
+        // first-wins reader yields an equally coherent, equally root-signed
+        // (revoked.payload, revoked.root_sig). The bytes do not name one record.
+        let mut ambiguous = len_delim(1, &revoked.payload);
+        ambiguous.extend_from_slice(&len_delim(1, &current.payload));
+        ambiguous.extend_from_slice(&len_delim(2, &revoked.root_sig));
+        ambiguous.extend_from_slice(&len_delim(2, &current.root_sig));
+
+        let mut well_formed = len_delim(1, &survivor.payload);
+        well_formed.extend_from_slice(&len_delim(2, &survivor.root_sig));
+
+        // Two contiguous tag-4 occurrences: the ambiguous one, then a good one.
+        let mut records_field = len_delim(4, &ambiguous);
+        records_field.extend_from_slice(&len_delim(4, &well_formed));
+
+        let set = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![revoked])
+            .expect("sign set");
+        let (start, end) = span_of(&set.payload, 4);
+        let mut bytes = set.payload.clone();
+        bytes.splice(start..end, records_field);
+
+        assert_eq!(
+            GrantSetPayload::decode(bytes.as_slice())
+                .expect("prost accepts — the hazard")
+                .records[0]
+                .payload,
+            current.payload,
+            "prost takes the last occurrence of each wrapper field"
+        );
+
+        let resigned = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &bytes),
+            payload: bytes,
+        };
+
+        // The set INSTALLS. Revocation is by omission, so refusing it outright
+        // would strand the seat on its previous set with the grant the operator
+        // was revoking still live — fail-open in the one direction that matters.
+        // Dropping is fail-closed: a dropped record is more revoked, never less.
+        let verified = verify_grant_set(&resigned, &pk, SEAT_A).expect("the set must install");
+        assert_eq!(verified.dropped_unverifiable(), 1);
+        assert_eq!(verified.records().len(), 1);
+        assert_eq!(
+            verified.records()[0].grant_id(),
+            "grant-survivor",
+            "the well-formed record must survive its ambiguous neighbour"
+        );
+        // Neither reading of the ambiguous wrapper is honoured — not even the
+        // one prost produced.
+        assert!(
+            !verified
+                .records()
+                .iter()
+                .any(|r| r.grant_id() == "grant-revoked" || r.grant_id() == "grant-current")
+        );
+    }
+
+    #[test]
+    fn the_scan_never_refuses_what_the_mint_emits() {
+        // Bounds the scan from ABOVE. Any over-strict rule — requiring every
+        // known tag present, say — turns this red while every refusal arm above
+        // stays green.
+        let root = MeshRoot::generate();
+        for class in [
+            GRANT_CLASS_SSH_ADMISSION,
+            GRANT_CLASS_SSH_SIGNING,
+            GRANT_CLASS_INFERENCE_EGRESS,
+            GRANT_CLASS_PRIVILEGED_COMMAND,
+        ] {
+            for use_count in [None, Some(1)] {
+                for human_in_loop in [false, true] {
+                    let mut p = payload(class);
+                    p.use_count = use_count;
+                    p.human_in_loop = human_in_loop;
+                    let record = mint(&root, p).expect("mint");
+                    assert_eq!(
+                        scan_canonical_grant_wire(&record.payload, GRANT_RECORD_WIRE_FIELDS),
+                        Ok(())
+                    );
+                }
+            }
+        }
+
+        let record = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        for scope in [None, Some(SEAT_A)] {
+            for refresh in [None, Some(86_400)] {
+                for records in [vec![], vec![record.clone()]] {
+                    let set = root
+                        .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, scope, refresh, records)
+                        .expect("sign set");
+                    assert_eq!(
+                        scan_canonical_grant_wire(&set.payload, GRANT_SET_WIRE_FIELDS),
+                        Ok(())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_wire_scan_sits_after_the_version_gate_and_the_signature() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // Both faults at once. The version gate wins, because the profile
+        // SELECTS the label the signature is checked under — moving the scan
+        // ahead of profile resolution would change what the frozen refusal
+        // vectors report.
+        let mut p = payload(GRANT_CLASS_SSH_ADMISSION);
+        p.format_version = 2;
+        let mut bytes = p.encode_to_vec();
+        let (start, _) = span_of(&bytes, 6);
+        bytes.splice(start + 1..start + 2, [0x8D, 0x00]);
+        assert_eq!(
+            verify_mutated_record(&root, bytes).unwrap_err(),
+            GrantError::UnsupportedVersion
+        );
+
+        // And the signature wins over the scan: an unsigned artifact must not
+        // steer which error a seat reports. The signature is WELL-FORMED but
+        // does not cover these bytes (it is the original mint's), so the
+        // refusal is BadSignature — the arm a scan-first verifier would
+        // preempt — rather than BadSignatureEncoding, which a zeroed 64 bytes
+        // would report without proving anything about ordering.
+        let mut unsigned = original.payload.clone();
+        unsigned.splice(0..1, [0x88, 0x00]);
+        let record = GrantRecord {
+            payload: unsigned,
+            root_sig: original.root_sig.clone(),
+        };
+        assert_eq!(
+            verify_grant_record(&record, &pk).unwrap_err(),
+            GrantError::BadSignature
         );
     }
 

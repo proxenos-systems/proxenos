@@ -140,6 +140,52 @@ The suffix must appear inside the nested admission record's signed payload and
 again at the end of the outer set's signed payload. A strict/canonicalizing
 decoder that refuses either occurrence is non-conforming.
 
+### The canonical wire language
+
+**Read this together with the clause immediately above, or a second
+implementation will get it backwards.** Unknown *tags* are accepted; ambiguous
+*encodings* are not (ADR 0029 decision 1, amended 2026-08-13). Record and set
+payload bytes are scanned at verify, after the signature and before the shape
+guards, and a conforming implementation refuses on:
+
+1. a non-minimal varint anywhere — key, length prefix, or value;
+2. a varint on a KNOWN tag outside its declared type (`uint32` above
+   `u32::MAX`, `bool` outside `{0, 1}`);
+3. a group wire type (3 or 4) — proto3 has none;
+4. tags in decreasing order (the sequence must be non-decreasing);
+5. a repeat of a known, non-repeated tag — `records` (set tag 4) is the only
+   repeated field in the grant plane;
+6. a known tag carrying the wrong wire type for its declared type;
+7. — (unknown tags are exempt from 2, 5 and 6: they are accepted, may repeat,
+   and may carry any of the four legal wire types);
+8. a truncated or overrun frame, or trailing bytes after the last field.
+
+The scan descends one level from set tag 4 into the `GrantRecord` wrapper, so
+the framing pinned above — payload at tag 1, signature at tag 2, in that order —
+is enforced, not merely documented. It does NOT descend into a record's
+`binding` bytes (record tag 6): `proxenos-grants` owns that plane under a
+strictly stronger rule. It does NOT scan the unsigned outer `GrantRecord` /
+`GrantSet` envelope, which is why the unknown-outer-tag artifacts above still
+verify.
+
+**Failure granularity is part of the contract.** A fault in the set payload's
+own bytes — its tags, or a tag-4 field's length prefix — is a hard error and the
+whole set refuses. A fault INSIDE a wrapper body drops exactly that record,
+joining the individually unverifiable ones in the dropped count, and the rest of
+the set installs. The asymmetry is deliberate: revocation is by omission, so a
+set that cannot install cannot deliver revocations, and refusing outright would
+strand a seat on its previous set with the grant an operator was revoking still
+live. Dropping is fail-closed — a dropped record is more revoked, never less.
+Neither reading of an ambiguous wrapper is honoured, including the one a
+last-wins parser produces.
+
+Every acceptance vector is produced by an already-canonical encoder, so **the
+vectors alone cannot prove conformance to this section** — an implementation
+that emitted, say, reordered fields would agree with every committed vector and
+still be non-conforming. Cutting refusal stems for a non-minimal varint and a
+duplicated tag is the way to close that, and is A3-cut planning rather than a
+prerequisite of it.
+
 ### Frozen evergreen version-refusal artifacts
 
 These three stems also have the same three-file shape. They are cut once,
