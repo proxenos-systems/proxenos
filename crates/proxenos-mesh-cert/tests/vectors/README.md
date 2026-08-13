@@ -340,6 +340,47 @@ vector); its SUBJECT is a DISTINCT fixed mesh root (`VECTOR_VOUCHER_ROOT_SCALAR`
 rebuild against these files and verifies the committed voucher against the
 committed issuer under the fixed clock.
 
+### The canonical wire language does NOT yet apply here — deliberately
+
+The grant plane is wire-scanned at verify (see "The canonical wire language"
+above): one field set, one legal spelling. The voucher plane is **not**, and a
+second implementation must not infer the rule from the grant section.
+
+The hazards are identical, because the format is the same shape in the same
+crate under the same decoder. `RelayVoucherPayload.tier` (tag 3, `uint32`) is
+the exact analogue of a grant record's `class`: `VOUCHER_TIER_PAID` is 1, and
+`verify_voucher` compares `tier != VOUCHER_TIER_PAID` against the *decoded*
+value, so a minimal five-byte varint of `0x1_0000_0001` truncates to 1 and reads
+as paid. Non-minimal varints, last-wins duplicate tags, and group wire types are
+all accepted here too. `RelayVoucher` is additionally decoded whole from
+attacker-controlled bytes (`decode_token` — the Bearer token a seat presents),
+which the grant containers are not.
+
+None of that is exploitable: minting requires the pinned issuer key, and
+container ambiguity buys a presenter nothing, since they already choose which
+token to present. The reason the rule is unenforced is that it would buy
+nothing today — there is exactly ONE implementation of voucher verification
+(`proxenos-agora`'s gate; `ee/` mints), and the Apple rail creates no second one
+because subscribe-bind is fixed-width concatenation with no protobuf at all.
+Encoding latitude only becomes divergence when a second implementation reads it.
+
+**Trigger to enforce:** a second implementation of voucher verification or
+minting — a non-Rust relay gate, an independent conformance derivation like the
+grant plane's, or a third party issuing/validating vouchers. At that point apply
+the eight rules above to `RelayVoucherPayload` and to the `RelayVoucher`
+container.
+
+Two facts that make this cheap to do later, recorded so the next reader does not
+have to re-derive them. First, it is a **pure acceptance narrowing**: every live
+voucher was produced by our own canonical encoder, so a scan refuses nothing
+that exists — the committed fixtures here included. Second, the ordering is not
+symmetric with the grant plane's: the voucher is the Bearer token every seat
+presents to a live relay, so enabling a new refusal path is a fleet-access risk
+where the grant plane had no production consumer at all. Scan the live vouchers
+first, then enable — not the reverse.
+
+Tracked as `docs/future/0070`.
+
 ## The v2 family (refusal fixtures — frozen, never regenerated)
 
 Superseded at gortyn/1.1 (ADR 0030): the v3 verifiers refuse every file

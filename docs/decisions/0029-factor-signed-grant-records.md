@@ -3,9 +3,11 @@
 > **Status:** Proposed
 > **Date:** 2026-08-08
 > **Amended:** 2026-08-13 — the canonical wire language on decision 1 (unknown
-> tags stay accepted; ambiguous encodings do not), refined in the implementing
-> commit with the failure-granularity clause: an ambiguous nested wrapper drops
-> its record rather than refusing the set; 2026-08-12 — version-profile,
+> tags stay accepted; ambiguous encodings do not), refined twice after
+> ratification: the failure-granularity clause (an ambiguous nested wrapper
+> drops its record rather than refusing the set) in the implementing commit,
+> and the scoping rationale corrected against the voucher plane
+> (`future/0070`) once it was checked; 2026-08-12 — version-profile,
 > rollout, and retirement discipline in decision 10; 2026-08-11 —
 > typed-principal addenda on decisions 1, 2, and 8 (the subject stays untyped;
 > the acting principal is a post-A3 binding-plane dimension).
@@ -181,10 +183,28 @@ file-based ceremony I/O as a load-bearing isolation property.
      The unsigned outer envelope is deliberately NOT scanned: a courier could
      hand over a different file regardless, so there is no "the signer approved
      exactly this" claim for its framing to violate.
-     Scope is the grant plane alone. The cert, revocation, snapshot, envelope
-     and voucher formats are frozen with committed vectors and live fleet
-     artifacts; narrowing them retroactively would invalidate bytes seats already
-     hold, which the strictness-only verifier-policy rule does not license.
+     Scope is the grant plane alone — though NOT for the reason this clause
+     first gave. It said narrowing the cert, revocation, snapshot, envelope and
+     voucher formats would invalidate bytes seats already hold. Checking
+     whether the rule transferred to the entitlement voucher (`future/0070`)
+     showed that is wrong, and the correction is kept here rather than quietly
+     dropped because the false version reads as a permanent bar where the true
+     one reads as a scheduling call. All five formats have ONE producer between
+     them — this crate's prost encoder — and the external-signer seams marshal
+     Rust-built signing bytes rather than encoding independently, so a scan
+     would refuse nothing any seat holds. What actually scopes it is three
+     things, none of them permanent. *Value:* encoding latitude becomes
+     divergence only when a SECOND implementation reads it, and only the grant
+     plane has one scheduled — A3-02's independent derivation, against a format
+     about to freeze — which is what made the rule now-or-never here.
+     *Blast radius:* `proxenos-grants` has no production consumer, so its scan
+     could break nothing, while the other four sit on live enforcement paths
+     (mesh admission, relay access) where a new refusal is an availability risk
+     before it is a security gain. *Frozen history:* the retained v1/v2 refusal
+     fixtures assert particular errors that a new refusal reason could change,
+     and those stems are cut once and never regenerated. The rule may therefore
+     extend to another plane later, at that point's cost — the shape
+     `future/0070` records for the voucher.
 2. **Courier-never-authority extends to the grant plane.** No daemon,
    relay, or seat component can mint, widen, or extend a grant; possession
    of every proxd private key yields denial of service, never
