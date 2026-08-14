@@ -222,6 +222,29 @@ pub async fn handle_connection(
         Err(e) => return Err(KernelError::from(e)),
     };
 
+    // 3b. gortyn/1.1 (ADR 0029): latch the grant plane's subject.
+    //
+    // HERE, and not at startup, because this is the one point where a local
+    // principal is established by peer-credential verification rather than
+    // guessed. `main` seeds the plane from `IdentityStore::seat_user()`, which
+    // on a seat that has never accepted a client is `None` — and without this
+    // call it stays `None` for the life of the process, so a `VerifyCtx` would
+    // carry no subject and every verdict would deny `subject_user_unknown`
+    // until a restart. That is fail-CLOSED, but it is a total outage shaped
+    // like a config error, and nothing in the enforcement PR would create the
+    // subject either.
+    //
+    // Deliberately not in the tag-99 read: an inspection surface that
+    // opportunistically repairs plane state is a read with a side effect, and
+    // the next person to add a caller would have no way to know.
+    //
+    // Idempotent, and a DIFFERENT later user is logged and ignored rather than
+    // adopted — see `GrantPlane::observe_subject`. Cheap on this path: one read
+    // lock and a compare once the subject is latched.
+    if let Some(grants) = &kernel.grants {
+        grants.observe_subject(user.id);
+    }
+
     // 4. Open the session (auto-emits session.opened).
     let client = ClientInfo {
         name: open_req.client_name,

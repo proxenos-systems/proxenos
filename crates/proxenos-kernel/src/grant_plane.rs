@@ -215,6 +215,13 @@ impl GrantPlane {
 
     /// Latch the seat subject the first time a local session resolves one.
     ///
+    /// Called from the dispatch handshake, immediately after
+    /// `get_or_create_local_user` — the one point where a local principal is
+    /// established by peer-credential verification rather than guessed. Without
+    /// that call a seat whose `users` table was empty at boot would carry no
+    /// subject for the life of the process, and every verdict would deny
+    /// `subject_user_unknown` until a restart.
+    ///
     /// Idempotent, and a DIFFERENT later user is ignored and logged rather than
     /// adopted: silently re-pointing the plane at a second human would retarget
     /// every grant on the seat, which is an authorization event, not a

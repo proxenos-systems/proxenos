@@ -40,6 +40,18 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_inner(false).await
+    }
+
+    /// The same harness with a live [`proxenos_kernel::GrantPlane`] installed,
+    /// seeded with NO subject — the state of a seat whose `users` table was
+    /// empty at boot, which is the only state in which the handshake's latch
+    /// is observable.
+    async fn start_with_grant_plane() -> Self {
+        Self::start_inner(true).await
+    }
+
+    async fn start_inner(with_grant_plane: bool) -> Self {
         let state = TempDir::new().unwrap();
         let store = Store::open(state.path()).await.unwrap();
         let audit: Arc<dyn AuditLog> =
@@ -65,6 +77,23 @@ impl Harness {
         ));
         let backend_adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> =
             Arc::from(Vec::new());
+        let grants = with_grant_plane.then(|| {
+            Arc::new(proxenos_kernel::GrantPlane::new(
+                Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+                    store.pool().clone(),
+                )),
+                Arc::new(std::sync::RwLock::new(
+                    proxenos_mesh_cert::AuthorizedSet::default(),
+                )),
+                [0u8; 32],
+                // The seat has no owner row yet — exactly what `main` reads out
+                // of `IdentityStore::seat_user()` on a daemon that has never
+                // accepted a client.
+                None,
+                proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+                proxenos_kernel::EnforcePosture::Off,
+            ))
+        });
         let kernel = Arc::new(Kernel::new(
             identity,
             audit,
@@ -80,7 +109,7 @@ impl Harness {
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
-            None, // grants: the plane's own arms build one per test
+            grants,
         ));
 
         let sock = TempDir::new().unwrap();
@@ -202,6 +231,51 @@ async fn first_frame_must_be_open_session() {
         }
         other => panic!("expected Error, got {other:?}"),
     }
+    h.shutdown().await;
+}
+
+/// gortyn/1.1 (ADR 0029): the handshake latches the grant plane's subject.
+///
+/// `main` seeds the plane from `IdentityStore::seat_user()`, which on a seat
+/// that has never accepted a client is `None`. If nothing latches it
+/// afterwards it stays `None` for the life of the process, a `VerifyCtx` would
+/// carry no subject, and every verdict would deny `subject_user_unknown` until
+/// a restart — fail-closed, but shaped like a total outage. This is the test
+/// that the latch is actually WIRED, not merely written: it drives a real
+/// handshake through `handle_connection` rather than calling `observe_subject`
+/// directly, which is precisely the gap that let an unwired method ship.
+#[tokio::test]
+async fn the_handshake_latches_the_grant_plane_subject() {
+    let h = Harness::start_with_grant_plane().await;
+    let plane = h.kernel.grants.clone().expect("the harness installed one");
+    assert_eq!(
+        plane.subject_user(),
+        None,
+        "a seat with no owner row starts with no subject"
+    );
+
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let resp = match frame.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => r,
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+
+    assert_eq!(
+        plane.subject_user().as_deref(),
+        Some(resp.user_id.as_str()),
+        "the plane's subject is the user peer-credential resolution produced"
+    );
+
+    // A second connection resolves the same OS user, so the latch is a no-op.
+    // (The different-user branch cannot be reached through a real listener —
+    // peer creds are this process's uid — and is covered at the plane.)
+    let mut second = h.connect().await;
+    second.send(&open_session_frame(1)).await.unwrap();
+    let _: proto::ServerFrame = second.recv().await.unwrap().unwrap();
+    assert_eq!(plane.subject_user().as_deref(), Some(resp.user_id.as_str()));
+
     h.shutdown().await;
 }
 

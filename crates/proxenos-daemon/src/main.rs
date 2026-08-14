@@ -1035,10 +1035,11 @@ async fn main() -> anyhow::Result<()> {
     //
     // The subject may legitimately be absent: a seat that has never accepted a
     // client has an empty `users` table, and the owner row is created by the
-    // first connection. `observe_subject` latches it there. Resolving it with
-    // `get_or_create_local_user` instead would be a trap — on a root-run daemon
-    // that call would claim the single-user slot for root and permanently
-    // AutoCreateRefuse the real operator.
+    // first connection. The dispatch handshake latches it there
+    // (`observe_subject`, right after peer-credential resolution). Resolving it
+    // with `get_or_create_local_user` HERE instead would be a trap — on a
+    // root-run daemon that call would claim the single-user slot for root and
+    // permanently AutoCreateRefuse the real operator.
     let grant_membership = Arc::new(std::sync::RwLock::new(
         proxenos_mesh_cert::AuthorizedSet::default(),
     ));
@@ -1085,8 +1086,9 @@ async fn main() -> anyhow::Result<()> {
                 max_set_staleness_secs: grant_settings.max_set_staleness_secs,
                 // "" here means "no owner row existed at this instant" — on a
                 // seat that has never accepted a client the users table is
-                // empty and `observe_subject` latches seconds later. It never
-                // means "this seat enforces against nobody".
+                // empty, and the dispatch handshake latches the subject when
+                // the first client connects. It never means "this seat
+                // enforces against nobody".
                 subject_user: grant_plane.subject_user().unwrap_or_default(),
             },
             None,
