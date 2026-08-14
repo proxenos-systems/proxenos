@@ -40,11 +40,19 @@ pub trait GrantLedger: Send + Sync {
     /// `now_unix` stamps the use for the accounting tail; it never decides the
     /// outcome, because the validity window was already checked before the
     /// ledger was consulted.
+    ///
+    /// `expires_at_unix` is the grant's expiry, stamped on the row as the
+    /// **prune key only** — it likewise never decides the outcome. Expiry
+    /// *enforcement* is the verify path's window check, upstream of the
+    /// ledger; carrying the expiry here is what lets a durable ledger prune
+    /// rows on the retention rule ("unexpired + an accounting tail") without
+    /// coupling spend correctness to any other component having run first.
     async fn try_spend(
         &self,
         grant_id: &str,
         limit: u32,
         now_unix: u64,
+        expires_at_unix: u64,
     ) -> Result<bool, LedgerError>;
 }
 
@@ -99,6 +107,7 @@ impl GrantLedger for MemoryLedger {
         grant_id: &str,
         limit: u32,
         _now_unix: u64,
+        _expires_at_unix: u64,
     ) -> Result<bool, LedgerError> {
         let mut spent = self.spent.lock().expect("ledger mutex");
         let used = spent.entry(grant_id.to_owned()).or_insert(0);

@@ -917,6 +917,7 @@ impl proxenos_grants::GrantLedger for FaultyLedger {
         _grant_id: &str,
         _limit: u32,
         _now_unix: u64,
+        _expires_at_unix: u64,
     ) -> Result<bool, proxenos_grants::LedgerError> {
         Err(proxenos_grants::LedgerError::Backend("disk on fire".into()))
     }

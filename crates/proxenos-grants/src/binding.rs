@@ -675,6 +675,11 @@ impl Binding {
     /// This is the predicate the mint comparison rests on, so it must be sound
     /// in one direction specifically: it may refuse a narrowing, but it must
     /// never admit a widening.
+    ///
+    /// The egress arm is a **preorder, not a partial order**: antisymmetry
+    /// fails when an any-host scope absorbs a pinned-host sibling of the same
+    /// provider (`A ≤ B ∧ B ≤ A` with `A ≠ B`). Never derive an equality
+    /// check from `≤ ∧ ≥`.
     pub fn is_at_most_as_permissive_as(&self, parent: &Self) -> bool {
         match self {
             Binding::SshAdmissionV1(c) => match parent {

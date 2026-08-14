@@ -540,7 +540,12 @@ pub async fn verify(
                 };
             }
             Some(limit) => match ledger
-                .try_spend(record.grant_id(), limit, ctx.now_unix)
+                .try_spend(
+                    record.grant_id(),
+                    limit,
+                    ctx.now_unix,
+                    record.expires_at_unix(),
+                )
                 .await
             {
                 Ok(true) => {
