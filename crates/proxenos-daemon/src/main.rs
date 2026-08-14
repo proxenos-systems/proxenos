@@ -1300,6 +1300,12 @@ async fn main() -> anyhow::Result<()> {
             cfg.relay_urls.clone(),
             state_dir.join("mesh"),
         );
+        // gortyn/1.1: the grant-set poller's inputs, captured for the same
+        // reason — `start` consumes the config. `poll_interval` is ONE knob for
+        // the snapshot and the grant set alike: a seat's two signed artifacts
+        // arrive by the same courier and there is no reason for an operator to
+        // tune two cadences.
+        let grant_set_inputs = (cfg.root_pub_path.clone(), cfg.poll_interval);
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1396,6 +1402,39 @@ async fn main() -> anyhow::Result<()> {
                 }
                 tracing::debug!(target: "mesh", "fleet puller stopped");
             });
+        }
+        // gortyn/1.1 (ADR 0029): the grant-set file poller.
+        //
+        // Spawned HERE rather than beside the plane itself because the
+        // INSTALLER needs two things the plane does not: the pinned root anchor
+        // to verify against, and a snapshot-bound seat identity to
+        // scope-verify with. A mesh-off seat has neither, so it keeps a plane
+        // that honestly answers "nothing installed" instead of a task that
+        // could only ever park. Install still runs in every ENFORCEMENT posture,
+        // `off` included — posture is not the gate, enrollment is.
+        {
+            let (root_pub_path, poll_interval) = grant_set_inputs;
+            match std::fs::read(&root_pub_path) {
+                Ok(root_pub_sec1) => {
+                    tasks.spawn(grants::grant_set_file_task(
+                        grant_plane.clone(),
+                        root_pub_sec1,
+                        grant_settings.set_path.clone(),
+                        poll_interval,
+                        shutdown.clone(),
+                    ));
+                }
+                // Unreachable in practice — `start` above already hard-failed
+                // on an unreadable pinned root. Handled rather than unwrapped
+                // so a future reordering degrades to "no grant sets install"
+                // instead of a panic (the entitlement task's posture).
+                Err(e) => tracing::warn!(
+                    target: "grants",
+                    error = %e,
+                    path = %root_pub_path.display(),
+                    "pinned root unreadable; no grant set can be verified on this seat"
+                ),
+            }
         }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));

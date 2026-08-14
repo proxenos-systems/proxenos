@@ -30,17 +30,19 @@ mesh = [
     "dep:proxenos-mesh",
     "proxenos-mesh/mesh",
     "dep:async-trait",
-    "dep:prost",
     "dep:futures-util",
     "dep:bytes",
 ]
 
 [dependencies]
 proxenos-mesh = { workspace = true, optional = true }
-# byzantion/3.2: the daemon's A2aHandler impl (async trait) + the unverified
-# issuer-claim decode on the denial path (prost::Message). Mesh-only.
+# byzantion/3.2: the daemon's A2aHandler impl (async trait). Mesh-only.
 async-trait = { workspace = true, optional = true }
-prost = { workspace = true, optional = true }
+# The unverified issuer-claim decode on the a2a denial path (byzantion/3.2,
+# mesh-only) AND the grant-set decode in the installer (gortyn/1.1), which is
+# unconditional — so this is no longer a mesh-feature dep. Graph-neutral in both
+# builds: prost already arrives through proxenos-proto.
+prost.workspace = true
 # byzantion/4.3: the mesh inference dialer adapts the frame pump's channel
 # into the endpoint's BoxStream response body; `bytes` names the serve-core
 # body type at the handler boundary. Mesh-only.
@@ -133,11 +135,14 @@ proxenos-hcs-helper.workspace = true
 # handle) and no longer needs an entry here. The memory credential backend
 # stays, for the in-process kernels.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+# gortyn/1.1: the grant-plane tests' `GrantLedger` double. Unconditional, unlike
+# the mesh-gated normal dep above — the no-mesh CI lane clippies `--all-targets`,
+# so a mesh-only dev-dep would break the opt-out build's test compile.
+async-trait.workspace = true
 # v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
 # calibrate job end-to-end through the daemon socket.
 wiremock = { workspace = true }
 anyhow.workspace = true
-prost.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

@@ -5,14 +5,25 @@
 //!
 //! Config resolution for the `[grants]` table lives here; the plane itself is
 //! `proxenos_kernel::GrantPlane`, constructed in `main` from these settings
-//! plus the store pool and the shared membership handle.
+//! plus the store pool and the shared membership handle. Grant-set install and
+//! its file poller are [`install`], gated on the `mesh` feature for the reason
+//! its module docs give.
 
 use std::path::{Path, PathBuf};
 
+// The mesh arm's `.context` — and only it; the mesh-less twin has nothing to
+// annotate, so the import is cfg'd rather than left to warn the opt-out build's
+// `-D warnings` clippy lane into failure.
+#[cfg(feature = "mesh")]
 use anyhow::Context as _;
 use proxenos_kernel::EnforcePosture;
 
 use crate::config::GrantsFileConfig;
+
+#[cfg(feature = "mesh")]
+mod install;
+#[cfg(feature = "mesh")]
+pub(crate) use install::grant_set_file_task;
 
 /// The `[grants]` table resolved against `<state_dir>` defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
