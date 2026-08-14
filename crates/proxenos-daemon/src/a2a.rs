@@ -148,6 +148,14 @@ impl A2aHandler for KernelA2aHandler {
         // op's envelope must dominate the SAME grant the local gate for
         // that read demands), so the op match precedes clause 5: the gate
         // keeps all five clauses, ordered 1–4 → op → 5.
+        //
+        // That rule has ONE fail-open coupling, and this match is where it
+        // would land (gortyn/1.1, ADR 0029): a grant-read op added here would
+        // inherit `SystemMetadata` from the local tag-99 gate, and every peer
+        // already holding a `query_audit` envelope would gain this seat's
+        // binding graph with no new authorization decision anywhere. Mint a
+        // narrower grant and move tag 99 onto it BEFORE adding such an op —
+        // see `a2a_request::Op`'s docs.
         let Some(op) = request.op else {
             return self
                 .deny(peer, verified.issuer_device_uuid(), "unexpected_op")

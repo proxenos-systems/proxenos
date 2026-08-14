@@ -280,7 +280,7 @@ back into this file.
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, 46–49 RESERVED (WASM, `future/0017`), network 60–61,
   pools 70–79, recipes 80–84, routing 85–90, PTY attach 91, async jobs 92–95,
-  mesh/fleet reads 96–98; grant variants 22–26 (tag 6 retained decode-only →
+  mesh/fleet reads 96–98, installed-grants read 99; grant variants 22–26 (tag 6 retained decode-only →
   the maximal tier set); message-field and sandbox-proto tags too. The full
   tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
@@ -574,6 +574,17 @@ back into this file.
   **exactly prime order** (mint AND `verify_cert`); `endpoint_id` is 32 bytes
   at `verify_cert`; envelope clause 3 uses `verify_strict`. A low-order slot
   admits a forgery needing no private key.
+
+### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
+- Enforcement is `off`/`audit`/`on`, default off (arming without `[mesh]`
+  refuses startup); install is iff-strictly-greater on `seq` and a park is not
+  a rejection; the seat names itself by SOLE binding (a tie resolves to none)
+  and an unownable seat authorizes nothing; ONE staleness predicate serves the
+  verdict and the read; the 3 `grant.*` kinds are append-only and
+  `set_installed` carries the anchor + the revoked ids; tag 99 is a local
+  `SystemMetadata` read that returns the whole set in signed order, never a
+  verdict — `GrantObserve` is the recorded split with two triggers, one of
+  which (an a2a grant-read op) fails open.
 
 ## Workflow conventions
 

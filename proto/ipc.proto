@@ -115,6 +115,16 @@ message ClientFrame {
     // the supervisor loop: RAM-only advisory, never dials, never mints. A
     // mesh-off daemon answers `enabled = false` — a state, not an error.
     QueryMeshStatusRequest query_mesh_status = 98;
+    // ---- gortyn/1.1 (the installed-grants read, ADR 0029) ----
+    // Session-gated on HOLDING SystemMetadata — the tag-13 QueryAudit twin,
+    // and the existing "read this seat's own security state" grant. A narrower
+    // `GrantObserve` is the recorded org-tier split, with two triggers; see the
+    // handler doc. Deliberately UNNUMBERED there — naming a capability tag this
+    // read does not mint would hold a slot nothing has reserved. LOCAL ONLY:
+    // absent from the a2a vocabulary, because the same-grant rule there would
+    // hand every peer holding a query_audit envelope this seat's whole binding
+    // graph with no new authorization decision anywhere.
+    QueryInstalledGrantsRequest query_installed_grants = 99;
   }
 }
 
@@ -188,6 +198,8 @@ message ServerFrame {
     QueryFleetViewResponse query_fleet_view = 97;
     // ---- byzantion/6.1 (the mesh-status read) ----
     QueryMeshStatusResponse query_mesh_status = 98;
+    // ---- gortyn/1.1 (the installed-grants read) ----
+    QueryInstalledGrantsResponse query_installed_grants = 99;
     Error error = 100;
     Event event = 101;
   }
@@ -456,6 +468,176 @@ message QueryMeshStatusResponse {
   // snapshot's — a pending rotation shows as divergence (gortyn/1.1).
   // RAM-only advisory like the rest of this message.
   bytes local_capability_pubkey = 9;
+}
+
+message QueryInstalledGrantsRequest {}
+
+// gortyn/1.1: the seat's factor-grant plane, RAM-only advisory and strictly
+// LOCAL (no dial, no mint, no `grant.*` audit kind — the tag-97/98 rule that
+// reads are not consequential operations). The capability gate still appends
+// its own `capability.checked` / `capability.denied`, as for every gated RPC.
+//
+// An ABSENT `installed_set` means no grant set is installed — never delivered,
+// parked for want of a membership snapshot, or every candidate refused. A
+// state, never an error (the QueryMeshStatusResponse idiom). The root fields
+// stay populated regardless: posture, ceiling and identity are facts about the
+// PLANE, which exists on every seat including a mesh-less one.
+//
+// A kernel with no plane at all answers `unavailable` rather than an empty
+// success (the pool-registry-absent shape): a daemon always builds one, so a
+// missing plane is a wiring fault, not a seat state.
+message QueryInstalledGrantsResponse {
+  // ONE clock sample for the entire response. Every read-time value below —
+  // age_secs, stale, within_validity_window, and whether `binding` is carried
+  // — derives from this instant. Sampling more than once would let fields in
+  // one response describe different instants: a record could report itself
+  // outside a window it was inside when the set's age was computed.
+  uint64 evaluated_at_unix = 1;
+  // off | audit | on (append-only). What this seat DOES with a verdict; `off`
+  // means nothing consults these records at all.
+  string posture = 2;
+  // The seat's own configured staleness ceiling, before signer narrowing. The
+  // signer's half is `installed_set.refresh_interval_secs` and the result is
+  // `installed_set.effective_staleness_secs`, so BOTH inputs to the min() and
+  // the effective result ride the wire; a client never has to guess which
+  // number bound.
+  uint64 configured_staleness_secs = 3;
+  // What THIS seat resolved ITSELF as, via `sole_device_uuid_of` against the
+  // installed membership snapshot; "" when that resolution finds ZERO bindings
+  // for this endpoint (not enrolled, or a mesh-less seat) OR MORE THAN ONE — a
+  // tie returns none by the same fail-closed rule, since picking either would
+  // let the seat claim a name the fleet did not uniquely give it. Distinct
+  // from each record's own signed `seat_device_uuid`, which is the phone's
+  // statement rather than this seat's live resolution — comparing the two is
+  // how a client tells "this record is for me" from "for somebody else".
+  string local_device_uuid = 4;
+  // The plane's latched subject user; "" = no sole seat owner is latched.
+  //
+  // "" is NOT a permissive default — it means the seat has no sole owner (an
+  // empty OR an ambiguous users table), which DENIES. Resolved from the
+  // identity store's sole-seat-user read and never from a connecting
+  // principal: seeded at startup if an owner row already existed, otherwise
+  // latched by the first handshake, which RE-READS that same source rather
+  // than trusting the peer it just authenticated.
+  string latched_subject_user = 5;
+  // Absent = nothing installed. Message presence rather than a bool, so "not
+  // installed" cannot coexist with a sequence or a record list.
+  InstalledGrantSetProto installed_set = 6;
+}
+
+// The installed set's own facts. Everything here exists only BECAUSE a set is
+// installed, which is why it nests rather than sitting beside the plane fields.
+message InstalledGrantSetProto {
+  // The authority-scoped monotonic sequence the install-iff-greater gate keys
+  // on.
+  uint64 seq = 1;
+  // The SET's format version, independent of any record's: ADR 0029 versions
+  // sets and record profiles separately, so one number cannot stand for both.
+  uint32 set_format_version = 2;
+  // When the authority composed the set — the staleness input `seq` cannot
+  // express.
+  uint64 issued_at_unix = 3;
+  // evaluated_at_unix - issued_at_unix, SATURATING. A forward-dated set
+  // reports 0, so age alone reads as maximally fresh: the verdict is `stale`,
+  // never a client's own subtraction.
+  uint64 age_secs = 4;
+  // The freshness verdict at `evaluated_at_unix`, from the SAME predicate the
+  // enforcement path uses (`proxenos_grants::set_freshness`) against the
+  // effective ceiling. Not a second implementation: a read that said "fresh"
+  // while enforcement denied would be a policy fork wearing a diagnostic's
+  // clothes. Note `age_secs = 0` with `stale = true` is the honest rendering
+  // of a set forward-dated beyond the skew allowance.
+  bool stale = 5;
+  // The signer-declared refresh cadence; 0 = none declared. Unambiguous
+  // because a zero cadence never verifies (ZeroRefreshInterval).
+  uint64 refresh_interval_secs = 6;
+  // min(signer-declared, locally-configured) — narrow-only. This is the
+  // ceiling `stale` was computed against; comparing it with
+  // `configured_staleness_secs` shows which half is binding, which is why no
+  // "from_signer" bool is carried (equality means both bind, so a bool could
+  // not answer it truthfully).
+  uint64 effective_staleness_secs = 7;
+  // The seat this set is complete FOR; "" = fleet-wide. Unambiguous because an
+  // empty scope never verifies (`is_valid_scope`).
+  string scope_device_uuid = 8;
+  // Records dropped at verify for a bad signature, a bad shape, or an
+  // ambiguous/undecodable wrapper. Nonzero means a grant the operator believes
+  // they issued will never be honoured here.
+  uint32 dropped_unverifiable = 9;
+  // Grant ids that appeared more than once; EVERY copy of each was dropped, so
+  // this lists IDS and not dropped records. A signer bug; normally empty.
+  repeated string dropped_duplicate_ids = 10;
+  // EVERY record that verified, in the SIGNED order, never sorted.
+  //
+  // This is an inventory of the installed set, NOT a list of what authorizes
+  // this seat. A fleet-wide set carries other seats' records — verification
+  // applies no per-seat filter — and they appear here verbatim. That is
+  // deliberate: filtering would hide exactly the mis-scoped and mis-subjected
+  // grants an operator inspects a set to find. Sorting is refused for the same
+  // family of reason: the signer's ordering is part of what was signed.
+  repeated InstalledGrantRecordProto records = 11;
+}
+
+// One verified record, as the root signed it plus two read-time observations.
+// Nothing here is an authorization answer: applicability additionally needs
+// seat, subject, class, membership, binding coverage, posture, freshness and
+// budget, and no field pretends to summarise that.
+message InstalledGrantRecordProto {
+  string grant_id = 1;
+  // The AUTHORITATIVE class/version pair. A consumer decoding `binding` must
+  // select its codec from these two, never from the display string.
+  uint32 class_discriminant = 2;
+  uint32 record_format_version = 3;
+  // Derived display text: ssh-admission | ssh-signing | inference-egress |
+  // privileged-command. Named `grant_class` rather than `class` because
+  // `class` is a Swift keyword, and a Swift reader of this message is a
+  // plausible near-term consumer even though none exists today.
+  string grant_class = 4;
+  // The SIGNED subject and seat — the phone's statement, not this seat's live
+  // resolution. Compare against the response's `latched_subject_user` and
+  // `local_device_uuid` to tell "for me" from "for somebody else".
+  string subject_user = 5;
+  string seat_device_uuid = 6;
+  uint64 not_before_unix = 7;
+  uint64 expires_at_unix = 8;
+  // The counted budget's limit; 0 = uncounted. Unambiguous because a zero
+  // use_count never verifies (ZeroUseCount). What has been SPENT is
+  // deliberately absent: reading it means widening the frozen GrantLedger seam
+  // with a method whose "verify must never call this" guarantee is
+  // load-bearing.
+  uint32 use_count = 9;
+  bool human_in_loop = 10;
+  // Whether `evaluated_at_unix` falls inside [not_before, expires_at). NOT
+  // "this grant authorizes something" — that is the trap this field is named
+  // to avoid.
+  bool within_validity_window = 11;
+  // The binding, verbatim, IFF `within_validity_window`; empty otherwise.
+  //
+  // Not a limitation worked around but a constraint respected:
+  // `VerifiedGrantRecord` exposes its binding only through
+  // `valid_at(now) -> Option<CurrentGrantRecord>`, which makes a forgotten
+  // expiry check a COMPILE-TIME failure for every enforcement caller. Adding a
+  // plain accessor to serve one display path would spend that guarantee. The
+  // honest cost: scheduled and expired records cannot be fully inspected.
+  //
+  // **`within_validity_window` is the discriminator, NOT emptiness.** An empty
+  // binding is legal at the mesh-cert layer, which cannot interpret one — the
+  // shape guard bounds its LENGTH and nothing more — so a signed-empty binding
+  // verifies here and fails later at per-class decoding, where every launch
+  // class refuses it (a wildcard is an affirmative bit, never an absence of
+  // bytes). Three cases a consumer must map distinctly:
+  //
+  //   within_validity_window=false, empty -> withheld; the record is outside
+  //                                          its window and says so
+  //   within_validity_window=true,  bytes -> the binding, decode it
+  //   within_validity_window=true,  empty -> a signed-empty binding: render
+  //                                          MALFORMED, never "no binding"
+  //
+  // These bytes are not operator-readable. A client decodes them against the
+  // (class_discriminant, record_format_version) pair above and must render a
+  // malformed or unsupported binding as exactly that — privileged-command has
+  // no codec at all.
+  bytes binding = 12;
 }
 
 message AuditEntry {

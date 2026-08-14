@@ -1084,11 +1084,13 @@ async fn main() -> anyhow::Result<()> {
             proxenos_proto::audit::GrantPostureResolvedPayload {
                 posture: grant_settings.posture.as_str().to_owned(),
                 max_set_staleness_secs: grant_settings.max_set_staleness_secs,
-                // "" here means "no owner row existed at this instant" — on a
-                // seat that has never accepted a client the users table is
-                // empty, and the dispatch handshake latches the subject when
-                // the first client connects. It never means "this seat
-                // enforces against nobody".
+                // "" here means "this seat had no SOLE owner at this instant",
+                // which covers two different situations: an empty users table
+                // (the usual one — a seat that has never accepted a client, and
+                // the dispatch handshake latches the subject when the first one
+                // connects), and an AMBIGUOUS table of two or more, which never
+                // latches at all and under an armed posture denies every
+                // request. Only the first is transient.
                 subject_user: grant_plane.subject_user().unwrap_or_default(),
             },
             None,

@@ -664,11 +664,16 @@ message MeshInferenceDeniedPayload {
 message GrantPostureResolvedPayload {
   string posture = 1;                 // off | audit | on (append-only)
   uint64 max_set_staleness_secs = 2;  // the seat's CONFIGURED ceiling, before signer narrowing (the signer's half rides GrantSetInstalledPayload.refresh_interval_secs, so the chain carries both inputs to the effective min())
-  // The latched seat owner, or "" when none was resolved AT BOOT. Read from
-  // the identity store's single-row seat user, which on a seat that has never
-  // accepted a client is empty — `GrantPlane::observe_subject` latches it when
-  // the first session resolves one, seconds later. So "" means "no owner row
-  // existed at this instant", NEVER "this seat enforces against nobody".
+  // The latched seat owner, or "" when this seat had no SOLE owner AT BOOT.
+  // Read from the identity store's sole-seat-user query, which answers none for
+  // an EMPTY users table and equally for an AMBIGUOUS one of two or more.
+  //
+  // The two cases differ in everything that matters. Empty is transient and
+  // ordinary: a seat that has never accepted a client, whose subject the
+  // dispatch handshake latches seconds later. Ambiguous never latches at all,
+  // and under an armed posture denies every request until the seat has one
+  // owner again. This row cannot tell them apart, so it is not evidence of
+  // either — the WARN/DEBUG pair at the latch site is.
   string subject_user = 3;
 }
 

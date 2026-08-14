@@ -62,6 +62,24 @@ pub struct A2aRequest {
 }
 
 /// The [`A2aRequest`] operation arms. Tags append-only.
+///
+/// **Before adding a GRANT-READ op here, mint a narrower grant for it.**
+/// (gortyn/1.1, ADR 0029 — the one fail-OPEN coupling in this vocabulary.)
+///
+/// Each op's envelope must dominate the SAME grant the local gate for that read
+/// demands, which is what keeps a delegated read from out-ranking its local
+/// twin. The local installed-grants read (IPC tag 99) is gated on
+/// `SystemMetadata`, because on a single-operator seat a narrower grant would
+/// protect nobody. Adding `QueryInstalledGrants` here under the domination rule
+/// would therefore hand it `SystemMetadata` too — and **every fleet peer
+/// already holding a `query_audit` envelope would gain the peer seat's binding
+/// graph** (which peers may dial SSH in, which providers and models are
+/// authorized, every grant's class, subject, window and budget) with no new
+/// authorization decision anywhere.
+///
+/// That is the whole failure: it is not a refusal to write, it is an existing
+/// credential silently widening. Mint the narrower grant FIRST, gate tag 99 on
+/// it, and only then add the op.
 pub mod a2a_request {
     /// One operation kind.
     #[derive(Clone, PartialEq, ::prost::Oneof)]

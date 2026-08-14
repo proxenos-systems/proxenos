@@ -29,6 +29,7 @@
 //! | 85, 87–90 | [`routing`] | routing engine + route aliases |
 //! | 92–95 | [`jobs`] | async jobs |
 //! | 96, 98 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
+//! | 99 | [`grants`] | the installed-grants read (gortyn/1.1) |
 //!
 //! **To add an RPC:** add the match arm in [`run_dispatch`] here, and the
 //! `handle_*` fn in the submodule for its tag range. Thread `Requestor`
@@ -82,6 +83,7 @@ use zeroize::Zeroizing;
 
 mod capabilities;
 mod credentials;
+mod grants;
 mod jobs;
 mod mesh;
 mod pools;
@@ -95,6 +97,7 @@ mod shared;
 // own `use super::*`) resolve unqualified — exactly as when this was one file.
 use capabilities::*;
 use credentials::*;
+use grants::*;
 use jobs::*;
 use mesh::*;
 use pools::*;
@@ -553,6 +556,9 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::QueryMeshStatus(_)) => {
                 handle_query_mesh_status(&mut ctx).await?;
+            }
+            Some(proto::client_frame::Body::QueryInstalledGrants(_)) => {
+                handle_query_installed_grants(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
