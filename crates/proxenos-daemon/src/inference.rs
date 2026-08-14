@@ -709,6 +709,7 @@ mod tests {
                     as Arc<dyn InferenceHandler>
             }),
             serve_coordinator: false,
+            authorized: None,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let client = supervisor.inference_client();

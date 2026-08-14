@@ -668,6 +668,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
+        authorized: None,
     })
     .await
     .unwrap();
@@ -916,6 +917,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
+        authorized: None,
     })
     .await
     .unwrap();
@@ -1012,6 +1014,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
+        authorized: None,
     })
     .await
     .unwrap();

@@ -280,6 +280,25 @@ pub struct MeshConfig {
     /// audit handle; the ADR 0020 wiring layer). Also self-publishes and
     /// consumes the `coord` directory flag (derived coordinator polling).
     pub serve_coordinator: bool,
+    /// The seat's LIVE membership set, optionally supplied by the caller
+    /// (gortyn/1.1). `Some` = the daemon owns the `Arc` and hands the
+    /// supervisor a clone, so consumers outside this crate — the grant plane's
+    /// seat resolution and its enforcement points — read the SAME installed set
+    /// the mesh serves against, with no round trip through the supervisor loop
+    /// on an authorization path. `None` = the supervisor creates its own, which
+    /// is what every pre-gortyn construction site keeps doing.
+    ///
+    /// **The supervisor stays the ONLY writer.** The install gate takes the
+    /// write lock; every other holder reads. Injection changes who allocates
+    /// the lock, never who mutates it.
+    ///
+    /// Sharing it costs no dependency edge, which is the whole reason this is a
+    /// field rather than an accessor: `AuthorizedSet` lives in
+    /// `proxenos-mesh-cert`, the pure offline trust crate, so a holder gains no
+    /// iroh and no transport vocabulary. An accessor would have forced every
+    /// consumer to be constructed AFTER `MeshSupervisor::start`, which on a
+    /// mesh-less seat means never.
+    pub authorized: Option<Arc<RwLock<AuthorizedSet>>>,
 }
 
 /// Why [`MeshSupervisor::start`] refused to bring the mesh up. All of these
@@ -2949,7 +2968,7 @@ impl MeshSupervisor {
     ///    set, and schedule the initial static-peer dials;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
     ///    startup line that names the resolved policy.
-    pub async fn start(cfg: MeshConfig) -> Result<Self, MeshStartError> {
+    pub async fn start(mut cfg: MeshConfig) -> Result<Self, MeshStartError> {
         let key = load_or_create_transport_key(&cfg.transport_key_path)?;
         let endpoint_id = key.endpoint_id();
         // byzantion/3.1: custody is enforced from birth (a present-but-open
@@ -2988,7 +3007,16 @@ impl MeshSupervisor {
                  chains are accepted (a dev/evidence posture, never production)"
             );
         }
-        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        // Caller-supplied when the daemon wants to read the live set from
+        // outside this crate (gortyn/1.1); its own otherwise. Either way the
+        // install gate below is the one writer, and it starts from whatever
+        // this holds — an injected handle is expected to be `default()` at
+        // startup, and a non-default one would simply be the state the boot
+        // install compares against.
+        let authorized = cfg
+            .authorized
+            .take()
+            .unwrap_or_else(|| Arc::new(RwLock::new(AuthorizedSet::default())));
         let installed = Arc::new(RwLock::new(InstalledSnapshot::default()));
         let ceiling = Arc::new(RwLock::new(RelayCeiling {
             epoch: 0,
@@ -3634,7 +3662,46 @@ mod tests {
             inference_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
+            authorized: None,
         }
+    }
+
+    #[tokio::test]
+    async fn an_injected_authorized_handle_is_the_one_the_install_gate_writes() {
+        // gortyn/1.1: the grant plane reads the live membership set from
+        // outside this crate, so the daemon allocates the handle and hands the
+        // supervisor a clone. The property that makes that safe is that
+        // injection changes who ALLOCATES the lock and never who mutates it —
+        // if the gate wrote to some other Arc, an outside reader would sit on a
+        // permanently-empty set and every grant verdict would deny
+        // subject_seat_not_member with nothing to point at.
+        //
+        // Asserted through the boot install, which runs synchronously inside
+        // `start()` before bind — no timers, no poll tick, no flake surface.
+        let dir = tempfile::tempdir().unwrap();
+        let root = MeshRoot::generate();
+        let member = ([1u8; 32], "00000000-0000-4000-8000-0000000000a1");
+        let paths = write_paths(dir.path(), &root, &snapshot_bytes(&root, 1, &[member], &[]));
+
+        let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
+        assert_eq!(shared.read().unwrap().epoch(), 0, "empty before start");
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.authorized = Some(shared.clone());
+        let _sup = MeshSupervisor::start(cfg).await.unwrap();
+
+        let installed = shared.read().unwrap();
+        assert_eq!(
+            installed.epoch(),
+            1,
+            "the gate wrote through the caller's Arc"
+        );
+        assert!(installed.contains(&member.0));
+        assert_eq!(
+            installed.sole_device_uuid_of(&member.0),
+            Some(member.1),
+            "and the seat resolution the grant plane depends on works off it"
+        );
     }
 
     #[tokio::test]
