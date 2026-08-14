@@ -648,3 +648,102 @@ message MeshInferenceDeniedPayload {
   string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
   string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
 }
+
+// AUDITED: kind = "grant.posture_resolved"
+// gortyn/1.1 (ADR 0029): the seat resolved its factor-grant enforcement
+// posture at startup. Emitted on EVERY boot, in every posture INCLUDING
+// "off" — this record is what buys back the off switch's quietness. A local
+// root can turn enforcement off exactly as it can reset the use ledger
+// (decision 9), and at that privilege it already holds strictly larger levers
+// (register a backend, rebind credentials, loosen verifier_policy); what the
+// switch would otherwise add is SILENCE, so an on→off flip leaves a permanent
+// mark on the hash-chained log instead. Posture is startup-only — there is no
+// reload — so one record per boot is the complete history.
+// `posture` is append-only: "off" | "audit" | "on".
+// Kernel-initiated (all-None actors — startup is kernel work).
+message GrantPostureResolvedPayload {
+  string posture = 1;                 // off | audit | on (append-only)
+  uint64 max_set_staleness_secs = 2;  // the seat's CONFIGURED ceiling, before signer narrowing (the signer's half rides GrantSetInstalledPayload.refresh_interval_secs, so the chain carries both inputs to the effective min())
+  // The latched seat owner, or "" when none was resolved AT BOOT. Read from
+  // the identity store's single-row seat user, which on a seat that has never
+  // accepted a client is empty — `GrantPlane::observe_subject` latches it when
+  // the first session resolves one, seconds later. So "" means "no owner row
+  // existed at this instant", NEVER "this seat enforces against nobody".
+  string subject_user = 3;
+}
+
+// AUDITED: kind = "grant.set_installed"
+// gortyn/1.1: a grant set passed the ONE install gate — verified against the
+// pinned root, scoped to this seat, and STRICTLY newer than the installed
+// sequence (decision 4). The seat's authorization state changed, possibly with
+// no operator action on-seat (the mesh.snapshot_installed situation, at the
+// grant plane). Kernel-initiated. `source` is append-only:
+// "file" | "coordinator" | "publish".
+//
+// Emitted AFTER the swap and fire-and-forget (append_or_log), unlike
+// mesh.inference_served's fail-closed discipline. The difference is that the
+// consequential act has already happened here, and refusing the install on an
+// audit-write failure would keep the OLDER set — which, because revocation is
+// by omission, means keeping strictly MORE authority, including grants the
+// operator was revoking. Fail-closed would be the wrong direction.
+message GrantSetInstalledPayload {
+  uint64 seq = 1;                       // the installed sequence
+  uint64 issued_at_unix = 2;            // when the authority composed it — the staleness input `seq` cannot express
+  uint32 records_verified = 3;          // records that verified and are now current
+  uint32 dropped_unverifiable = 4;      // records dropped for signature/shape/wrapper faults
+  // Grant ids that appeared more than once; EVERY copy of each was dropped,
+  // so this is a count of IDS and not of dropped records. Carried verbatim
+  // rather than as a count for exactly that reason — and because "which record
+  // did the signer duplicate" is the actionable fact. A signer bug, always
+  // empty in normal operation; bounded by GRANT_SET_MAX_RECORDS (1024) x
+  // GRANT_MAX_ID_BYTES (128), and only a root-signed set reaches here.
+  repeated string dropped_duplicate_ids = 5;
+  uint64 refresh_interval_secs = 6;     // the signer-declared cadence; 0 = none declared (a zero never verifies, so 0 is unambiguous)
+  string scope_device_uuid = 7;         // the seat this set is complete FOR; "" = fleet-wide
+  // What this seat resolved ITSELF as, via the sole endpoint binding in the
+  // installed snapshot. Not decoration: a change in this value across a seat's
+  // own history is the observable for the ADR 0030 re-enrollment hazard, where
+  // a reused device_uuid silently revives every grant scoped to it.
+  string seat_device_uuid = 8;
+  string authority_key_hex = 9;         // the pinned SEC1 anchor it verified against (hex) — the mesh.snapshot_installed field, for the same reason: a swapped root anchor is otherwise indistinguishable from a legitimate install
+  // Grant ids present in the PREVIOUS installed set and absent from this one:
+  // the revocations this install performed. Revocation is BY OMISSION
+  // (decision 4), so without this the chain records a record count going down
+  // and nothing else, and "when was g-xyz revoked?" has no answer. This is the
+  // mesh.peer_removed obligation, discharged as a field rather than a fourth
+  // kind — a grant set's signature IS its atomicity, so one signed statement
+  // stays one row. Empty on the first install of a daemon run (nothing to
+  // diff against), which is NOT the same as "nothing was revoked".
+  repeated string revoked_grant_ids = 10;
+  string source = 11;                   // file | coordinator | publish (append-only)
+}
+
+// AUDITED: kind = "grant.set_rejected"
+// gortyn/1.1: a delivered grant set was refused. `reason` is APPEND-ONLY FROM
+// BIRTH: the nineteen GrantError::reason() strings (unsupported_version,
+// unsupported_profile, malformed, unknown_class, profile_mismatch,
+// profile_not_mint_current, bad_authority_key, authority_mismatch,
+// scope_mismatch, bad_signature_encoding, bad_signature, zero_use_count,
+// validity_window_exceeds_max, too_many_records, duplicate_grant_id,
+// signing_bytes_label_mismatch, seq_exceeds_max, zero_refresh_interval,
+// non_canonical_wire) plus "decode" (bytes that never reached a GrantError at
+// all) and "rollback_refused" (the decision-4 gate). Kernel-initiated.
+//
+// A PARKED delivery emits NOTHING and is not a rejection: a seat whose
+// membership snapshot has not installed cannot scope-verify any set, so it has
+// judged nothing — auditing it would put a row on every unenrolled seat's every
+// poll tick. One row per DISTINCT delivered artifact rather than per tick; the
+// poller's unchanged-bytes memo is what bounds it, so a steady bad file is
+// recorded once.
+message GrantSetRejectedPayload {
+  string reason = 1;                    // the append-only refusal vocabulary above
+  string source = 2;                    // file | coordinator | publish (append-only)
+  // Both sequences are meaningful ONLY when reason = "rollback_refused", and
+  // are 0 on every other reason BY DESIGN. Elsewhere the candidate's payload
+  // is either undecodable or not yet authenticated, and copying a `seq` out of
+  // an unverified payload would put attacker-chosen data on the hash chain
+  // (the mesh `gate_reason` discipline: only signed fields decide, and only
+  // signed fields are recorded).
+  uint64 current_seq = 3;               // the sequence still installed; 0 = none
+  uint64 candidate_seq = 4;             // the refused candidate's sequence
+}

@@ -450,6 +450,23 @@ impl AuditPayload for proxenos_proto::audit::MeshInferenceDeniedPayload {
     const KIND: &'static str = "mesh.inference_denied";
 }
 
+// grant.*: the gortyn/1.1 factor-grant plane's SET-LIFECYCLE kinds (ADR 0029)
+// — the boot posture and the two install-gate dispositions. All three are
+// kernel-initiated (all-`None` actors) on the `mesh.snapshot_*` precedent: no
+// session drives them, and the grant plane's own subject rides
+// `GrantPostureResolvedPayload.subject_user` rather than the actor columns.
+// The VERDICT kinds (`grant.allowed`/`grant.denied`/`grant.set_aging`) land
+// with the enforcement points; nothing here can refuse anything.
+impl AuditPayload for proxenos_proto::audit::GrantPostureResolvedPayload {
+    const KIND: &'static str = "grant.posture_resolved";
+}
+impl AuditPayload for proxenos_proto::audit::GrantSetInstalledPayload {
+    const KIND: &'static str = "grant.set_installed";
+}
+impl AuditPayload for proxenos_proto::audit::GrantSetRejectedPayload {
+    const KIND: &'static str = "grant.set_rejected";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -506,6 +523,9 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshEnvelopeDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantPostureResolvedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantSetInstalledPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantSetRejectedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for
@@ -817,11 +837,28 @@ mod tests {
         let count = REGISTERED_AUDIT_KINDS.len();
         let claude = flatten_ws(&read_workspace_doc("CLAUDE.md"));
         let needle = format!("kinds total **{count}**");
+        // EVERY occurrence, not merely one. CLAUDE.md cites this count twice —
+        // the status snapshot and the Audit & identity invariant line — and a
+        // `contains` check passes as soon as either is current, so a half-done
+        // count bump used to ship a silently stale citation. Found by a splice
+        // that reverted one line and stayed green (gortyn/1.1).
+        let cited: Vec<&str> = claude
+            .match_indices("kinds total **")
+            .map(|(at, m)| {
+                let rest = &claude[at + m.len()..];
+                &rest[..rest.find("**").unwrap_or(rest.len())]
+            })
+            .collect();
         assert!(
-            claude.contains(&needle),
+            !cited.is_empty(),
             "CLAUDE.md must cite the registered-audit-kind count as `{needle}` \
-             (REGISTERED_AUDIT_KINDS.len() = {count}). Update the status snapshot and \
-             the Audit & identity invariant line when the count changes."
+             (REGISTERED_AUDIT_KINDS.len() = {count})."
+        );
+        assert!(
+            cited.iter().all(|n| *n == count.to_string()),
+            "every `kinds total **N**` citation in CLAUDE.md must read \
+             **{count}** (REGISTERED_AUDIT_KINDS.len()); found {cited:?}. Update the \
+             status snapshot AND the Audit & identity invariant line together."
         );
         let invariants = flatten_ws(&read_workspace_doc("docs/architecture/invariants.md"));
         let needle = format!("→ **{count}**");

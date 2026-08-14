@@ -43,7 +43,7 @@ mod node;
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
 use cli::BackendChoice;
-use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_audit::{AuditLog, AuditLogExt as _, SqliteAuditLog};
 use proxenos_backends::{
     AnthropicAdapter, BackendAdapter, LlamaCppAdapter, LmStudioAdapter, MlxAdapter,
     OpenAiCompatibleAdapter, VllmAdapter, reconcile_pools,
@@ -1069,6 +1069,32 @@ async fn main() -> anyhow::Result<()> {
         set_path = %grant_settings.set_path.display(),
         "grant plane resolved"
     );
+    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
+    // rotating text file. This is what buys back the off switch's quietness —
+    // a local root can disarm enforcement exactly as it can reset the ledger
+    // (ADR 0029 decision 9), and at that privilege it already holds strictly
+    // larger levers; what disarming would otherwise add is silence. Posture is
+    // startup-only, so one row per boot is the complete history.
+    //
+    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
+    // the chain records state transitions rather than config text.
+    audit
+        .append_or_log(proxenos_audit::build_event(
+            proxenos_proto::audit::GrantPostureResolvedPayload {
+                posture: grant_settings.posture.as_str().to_owned(),
+                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
+                // "" here means "no owner row existed at this instant" — on a
+                // seat that has never accepted a client the users table is
+                // empty and `observe_subject` latches seconds later. It never
+                // means "this seat enforces against nobody".
+                subject_user: grant_plane.subject_user().unwrap_or_default(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await;
 
     let kernel = Arc::new(Kernel::new(
         identity,
@@ -1432,6 +1458,7 @@ async fn main() -> anyhow::Result<()> {
                 Ok(root_pub_sec1) => {
                     tasks.spawn(grants::grant_set_file_task(
                         grant_plane.clone(),
+                        audit.clone(),
                         root_pub_sec1,
                         grant_settings.set_path.clone(),
                         poll_interval,

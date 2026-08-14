@@ -77,7 +77,25 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   per-event denial, whose reason vocabulary is the envelope strings + the
   four fast-rejects, append-only from birth; the requester side
   deliberately adds NO kind — `route.decided` already fires per request
-  with the remote attribution fields). New
+  with the remote attribution fields) → **54** (+3
+  `grant.posture_resolved`/`grant.set_installed`/`grant.set_rejected`,
+  gortyn/1.1 — the factor-grant plane's SET-LIFECYCLE kinds, all
+  kernel-initiated (all-`None` actors, the `mesh.snapshot_*` shape):
+  `grant.posture_resolved` fires EVERY boot in every posture including
+  `off`, which is what puts a disarm on the tamper-evident chain rather
+  than only in a rotating log; `grant.set_rejected`'s `reason` is
+  append-only from birth (the nineteen `GrantError::reason()` strings +
+  `decode` + `rollback_refused`) and its two sequence fields are populated
+  ONLY on `rollback_refused`, the one arm where the candidate is
+  authenticated; `grant.set_installed` carries the pinned
+  `authority_key_hex` it verified against and the `revoked_grant_ids` the
+  install omitted — revocation is BY OMISSION, so the diff is the
+  `mesh.peer_removed` obligation discharged as a field, keeping one signed
+  statement to one row; a PARKED delivery (no snapshot binds this seat yet)
+  emits nothing, and the poller's unchanged-bytes memo holds the chain to
+  one row per delivered artifact rather than one per tick;
+  `source ∈ {file, coordinator, publish}` append-only, the
+  `mesh.snapshot_*` vocabulary). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at

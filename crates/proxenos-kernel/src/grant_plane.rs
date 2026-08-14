@@ -75,7 +75,7 @@ pub enum EnforcePosture {
 
 impl EnforcePosture {
     /// The append-only discriminant string, for config parsing, the resolved
-    /// startup line, and the `grant.mode_resolved` audit payload.
+    /// startup line, and the `grant.posture_resolved` audit payload.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -95,12 +95,26 @@ impl EnforcePosture {
 
 /// What an install-iff-greater attempt did — the `InstallDisposition`
 /// vocabulary of the snapshot gate, at the grant set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantSetDisposition {
     /// Strictly newer than the installed set; now installed.
     Installed {
         /// The newly installed sequence.
         seq: u64,
+        /// Grant ids the PREVIOUS installed set carried and this one does not
+        /// — the revocations this install performed.
+        ///
+        /// Revocation is by omission (ADR 0029 decision 4), so a caller that
+        /// only sees a record count is told that something was revoked and
+        /// never what. The diff is computed here because this is the one place
+        /// both sets exist, and it is taken across the swap itself so it can
+        /// never describe a pair of sets that were never adjacent — the
+        /// `install_snapshot` `removed` computation, at the grant plane.
+        ///
+        /// Empty on the first install of a daemon run: there is no previous
+        /// set to diff against, which is NOT the same fact as "nothing was
+        /// revoked", and the consumer's audit comment says so.
+        revoked_grant_ids: Vec<String>,
     },
     /// Equal or lower sequence — refused, and the installed set stands.
     ///
@@ -264,22 +278,35 @@ impl GrantPlane {
     /// will need an `AlreadyCurrent` arm here; it is deliberately absent rather
     /// than present-and-unreachable.
     pub fn install_if_greater(&self, candidate: VerifiedGrantSet) -> GrantSetDisposition {
-        let mut slot = self
-            .installed
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let current = slot.as_ref().map_or(0, |s| s.seq());
-        if let Some(installed) = slot.as_ref()
-            && candidate.seq() <= installed.seq()
-        {
-            return GrantSetDisposition::RollbackRefused {
-                current,
-                candidate: candidate.seq(),
-            };
-        }
         let seq = candidate.seq();
-        *slot = Some(Arc::new(candidate));
-        GrantSetDisposition::Installed { seq }
+        let installed = Arc::new(candidate);
+        // The revocation diff is taken across the swap but computed OUTSIDE
+        // the lock: both `Arc`s are cloned under it (two refcount bumps), so
+        // the pair is exactly the pre- and post-install sets and no third
+        // install can interleave — while the write critical section stays as
+        // short as it is today. That matters because the verdict path takes
+        // this lock for READING on every gated request, so lengthening the
+        // writer's hold would tax the hot path's tail for a forensic field.
+        let previous = {
+            let mut slot = self
+                .installed
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let current = slot.as_ref().map_or(0, |s| s.seq());
+            if let Some(held) = slot.as_ref()
+                && seq <= held.seq()
+            {
+                return GrantSetDisposition::RollbackRefused {
+                    current,
+                    candidate: seq,
+                };
+            }
+            slot.replace(Arc::clone(&installed))
+        };
+        GrantSetDisposition::Installed {
+            seq,
+            revoked_grant_ids: revoked_ids(previous.as_deref(), &installed),
+        }
     }
 
     /// `min(signer_declared, locally_configured)` — the seat-side half of the
@@ -315,17 +342,41 @@ fn canonical_subject(user_id: UserId) -> String {
     user_id.0.to_string()
 }
 
+/// Grant ids in `previous` and not in `current` — what this install revoked.
+///
+/// `None` (no previous set) yields empty: a first install revokes nothing it
+/// can name. Duplicate ids cannot appear on either side — `verify_grant_set`
+/// drops every copy of a duplicated id — so a `HashSet` of the current ids is
+/// a faithful membership test rather than a lossy one.
+fn revoked_ids(previous: Option<&VerifiedGrantSet>, current: &VerifiedGrantSet) -> Vec<String> {
+    let Some(previous) = previous else {
+        return Vec::new();
+    };
+    let held: std::collections::HashSet<&str> =
+        current.records().iter().map(|r| r.grant_id()).collect();
+    previous
+        .records()
+        .iter()
+        .map(|r| r.grant_id())
+        .filter(|id| !held.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_grants::LedgerError;
+    use proxenos_grants::binding::SshAdmissionBindingV1;
+    use proxenos_grants::{Binding, GrantClass, LedgerError, encode_binding};
     use proxenos_mesh_cert::{
-        CertPayload, GRANT_SET_PROFILE_V1, MeshRoot, VerifierPolicy, verify_grant_set,
+        CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload,
+        MeshRoot, VerifierPolicy, verify_grant_set,
     };
 
     const NOW: u64 = 1_800_000_000;
     const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
     const PEER: &str = "00000000-0000-4000-8000-00000000bee2";
+    const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
     const DAY: u64 = 24 * 3600;
 
     /// A ledger that refuses every spend. These tests never reach the ledger —
@@ -383,9 +434,43 @@ mod tests {
         .expect("snapshot")
     }
 
-    /// A record-free grant set at `seq`. The plane's install gate keys on the
-    /// sequence alone, so records would only be noise here.
-    fn set_at(root: &MeshRoot, seq: u64, refresh: Option<u64>) -> VerifiedGrantSet {
+    /// A grant set at `seq` carrying one minimal admission record per id — the
+    /// cheapest legal record shape, since only the ids matter here.
+    fn set_with(root: &MeshRoot, seq: u64, ids: &[&str]) -> VerifiedGrantSet {
+        let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
+            dialer_device_uuids: vec![PEER.into()],
+            target_services: vec!["ssh".into()],
+        }))
+        .expect("fixture binding");
+        let records = ids
+            .iter()
+            .map(|id| {
+                root.mint_grant_record(
+                    GRANT_SSH_ADMISSION_PROFILE_V1,
+                    GrantRecordPayload {
+                        format_version: GRANT_SSH_ADMISSION_PROFILE_V1.format_version(),
+                        grant_id: (*id).to_owned(),
+                        subject_user: USER.into(),
+                        seat_device_uuid: SEAT.into(),
+                        class: GrantClass::SshAdmission.discriminant(),
+                        binding: binding.clone(),
+                        not_before_unix: NOW - 60,
+                        expires_at_unix: NOW + 3600,
+                        use_count: None,
+                        human_in_loop: false,
+                    },
+                )
+                .expect("mint record")
+            })
+            .collect();
+        let signed = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, NOW, None, None, records)
+            .expect("sign set");
+        verify_grant_set(&signed, &root.root_public_sec1(), SEAT).expect("verify set")
+    }
+
+    /// The refresh-cadence variant, which needs no records.
+    fn set_refresh(root: &MeshRoot, seq: u64, refresh: Option<u64>) -> VerifiedGrantSet {
         let signed = root
             .sign_grant_set(GRANT_SET_PROFILE_V1, seq, NOW, None, refresh, vec![])
             .expect("sign set");
@@ -441,13 +526,16 @@ mod tests {
         assert!(p.installed().is_none(), "nothing installed at boot");
 
         assert_eq!(
-            p.install_if_greater(set_at(&root, 2, None)),
-            GrantSetDisposition::Installed { seq: 2 }
+            p.install_if_greater(set_with(&root, 2, &[])),
+            GrantSetDisposition::Installed {
+                seq: 2,
+                revoked_grant_ids: vec![]
+            }
         );
         assert_eq!(p.installed().map(|s| s.seq()), Some(2));
 
         assert_eq!(
-            p.install_if_greater(set_at(&root, 1, None)),
+            p.install_if_greater(set_with(&root, 1, &[])),
             GrantSetDisposition::RollbackRefused {
                 current: 2,
                 candidate: 1
@@ -459,7 +547,7 @@ mod tests {
         // and honouring the second would undo a revocation without ever going
         // backwards.
         assert_eq!(
-            p.install_if_greater(set_at(&root, 2, None)),
+            p.install_if_greater(set_with(&root, 2, &[])),
             GrantSetDisposition::RollbackRefused {
                 current: 2,
                 candidate: 2
@@ -473,10 +561,63 @@ mod tests {
         );
 
         assert_eq!(
-            p.install_if_greater(set_at(&root, 3, None)),
-            GrantSetDisposition::Installed { seq: 3 }
+            p.install_if_greater(set_with(&root, 3, &[])),
+            GrantSetDisposition::Installed {
+                seq: 3,
+                revoked_grant_ids: vec![]
+            }
         );
         assert_eq!(p.installed().map(|s| s.seq()), Some(3));
+    }
+
+    /// Revocation is BY OMISSION, so the gate is the only place that can name
+    /// what an install revoked — the previous set is gone the instant the swap
+    /// lands. Without this diff the chain records a record count going down and
+    /// nothing else, and "when was g-beta revoked?" has no answer anywhere.
+    #[test]
+    fn an_install_names_the_grants_the_new_set_omits() {
+        let root = MeshRoot::generate();
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+
+        // A first install revokes nothing it can NAME: there is no previous set
+        // to diff against, which is a different fact from "nothing was revoked".
+        assert_eq!(
+            p.install_if_greater(set_with(&root, 1, &["g-alpha", "g-beta", "g-gamma"])),
+            GrantSetDisposition::Installed {
+                seq: 1,
+                revoked_grant_ids: vec![]
+            }
+        );
+
+        // Two omitted, one carried, one new — the diff is one-directional.
+        let GrantSetDisposition::Installed {
+            revoked_grant_ids, ..
+        } = p.install_if_greater(set_with(&root, 2, &["g-alpha", "g-delta"]))
+        else {
+            panic!("a strictly newer set installs");
+        };
+        let mut revoked = revoked_grant_ids;
+        revoked.sort();
+        assert_eq!(
+            revoked,
+            vec!["g-beta".to_owned(), "g-gamma".to_owned()],
+            "an added grant is not a revocation, and a carried one is not either"
+        );
+
+        // A refused candidate revokes nothing: the installed set never moved,
+        // so a rollback must not be reported as a mass revocation.
+        assert_eq!(
+            p.install_if_greater(set_with(&root, 2, &[])),
+            GrantSetDisposition::RollbackRefused {
+                current: 2,
+                candidate: 2
+            }
+        );
+        assert_eq!(
+            p.installed().map(|s| s.records().len()),
+            Some(2),
+            "and the refused candidate's records never landed"
+        );
     }
 
     #[test]
@@ -487,22 +628,22 @@ mod tests {
 
         // Narrow-only, in all four directions.
         assert_eq!(
-            p.effective_staleness_secs(&set_at(&root, 1, None)),
+            p.effective_staleness_secs(&set_refresh(&root, 1, None)),
             local,
             "no declaration hands the question wholly back to local config"
         );
         assert_eq!(
-            p.effective_staleness_secs(&set_at(&root, 1, Some(3600))),
+            p.effective_staleness_secs(&set_refresh(&root, 1, Some(3600))),
             3600,
             "a tighter signer cadence binds"
         );
         assert_eq!(
-            p.effective_staleness_secs(&set_at(&root, 1, Some(local + 1))),
+            p.effective_staleness_secs(&set_refresh(&root, 1, Some(local + 1))),
             local,
             "a looser signer cadence does NOT widen the seat"
         );
         assert_eq!(
-            p.effective_staleness_secs(&set_at(&root, 1, Some(local - 1))),
+            p.effective_staleness_secs(&set_refresh(&root, 1, Some(local - 1))),
             local - 1
         );
         assert_eq!(p.configured_staleness_secs(), local);
