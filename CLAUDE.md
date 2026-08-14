@@ -510,8 +510,9 @@ back into this file.
   discipline stands; verifier policy is strictness-only.
 - The mesh supervisor tears down revoked live connections on epoch advance
   (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =
-  Production; the ALPN registry is append-only; mDNS platform-default ON
-  except macOS.
+  Production; the ALPN registry is append-only (`proxenos/ssh/1` RESERVED but
+  NOT bound at gortyn/1.1 — its future sweep clause MUST be `ConnKind::Ssh`-scoped);
+  mDNS platform-default ON except macOS.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, caller-owned install-iff-greater, the
   directory advisory-only (no member IPs).

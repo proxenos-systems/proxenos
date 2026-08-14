@@ -2673,7 +2673,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
   chunked-symmetric framed streams with progress heartbeats; the stream
-  semantics stay a two-way door behind the ALPN version). The directory
+  semantics stay a two-way door behind the ALPN version);
+  `proxenos/ssh/1` (**RESERVED — not bound**, gortyn/1.1, ADR 0029 — the
+  fleet-SSH stream bridge's admission point. The name and the `SshHandler`
+  seam are reserved; NOTHING binds it: no `MeshConfig` field carries a
+  handler, `start` never offers the ALPN, and `register` closes it
+  `ssh-not-served` unconditionally on BOTH directions — so the reserved name
+  stays distinguishable from an unknown one while remaining unreachable. The
+  enforcement increment wires the handler, and its `sweep` clause MUST be
+  scoped to `ConnKind::Ssh`: an UNSCOPED grant-coverage clause added to the
+  existing `sweep` applies ssh admission policy to EVERY connection kind and
+  closes any connection lacking incidental ssh coverage — presence, a2a,
+  coord and inference are not grant-covered in the general case, so the
+  realistic blast radius is fleet-wide. The assertion that catches it is that
+  a NON-ssh connection SURVIVES the grant sweep, not that the ssh one is torn
+  down, which passes either way. Note also the predicate split: retention
+  asks `covered` (ledger and staleness skipped by design), admission asks
+  `verify` (a new operation — budget spent, staleness enforced). The Rust
+  seam (`SshHandler`) is NOT frozen by this reservation — only the ALPN
+  string is). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet

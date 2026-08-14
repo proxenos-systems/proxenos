@@ -21,8 +21,10 @@
 //!   byzantion/phase-4.
 //!
 //! Scope (byzantion/3.2 — `future/0022` discharged): supervised connections
-//! carry presence, and — on `proxenos/a2a/1` only — envelope-gated dispatch
-//! through the injected `A2aHandler` (bound IFF a handler is configured;
+//! carry presence, and — on the service ALPNs — envelope-gated dispatch:
+//! `proxenos/a2a/1` through the injected `A2aHandler` (byzantion/3.2) and,
+//! since byzantion/4.3, `proxenos/inference/1` through the injected
+//! `InferenceHandler` (each bound IFF its handler is configured;
 //! fail-closed). NO session is ever minted for a fleet peer; attribution is
 //! `Requestor::FleetPeer` via the signed envelope, threaded by the daemon's
 //! handler. Unexpected streams on the presence ALPN are still closed unread.
@@ -42,6 +44,7 @@
 //! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat) |
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
+//! | `proxenos/ssh/1` | **RESERVED — not bound** (gortyn/1.1, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge's admission point, gortyn/phase-2). The name and the `SshHandler` seam are reserved; NOTHING binds it: no `MeshConfig` field carries a handler, `start()` never offers it, and `register()` closes it `ssh-not-served` unconditionally. The enforcement increment wires the handler — and its sweep clause MUST be scoped to `ConnKind::Ssh`, an obligation whose discriminating test is NOT the obvious one (see the `ssh` module docs). The ALPN string is frozen; the Rust seam is not |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
 //!
@@ -129,6 +132,8 @@ pub mod presence;
 #[cfg(feature = "mesh")]
 mod relays;
 #[cfg(feature = "mesh")]
+pub mod ssh;
+#[cfg(feature = "mesh")]
 mod supervisor;
 
 #[cfg(feature = "mesh")]
@@ -157,6 +162,8 @@ pub use proxenos_mesh_cert::VerifierPolicy;
 pub use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
 };
+#[cfg(feature = "mesh")]
+pub use ssh::{SshAdmission, SshHandler, SshOpen};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshStatusClient,
@@ -195,6 +202,17 @@ pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
 /// directions).
 #[cfg(feature = "mesh")]
 pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
+
+/// The fleet-SSH admission ALPN (gortyn/1.1, ADR 0029; see the crate-level
+/// registry table) — **RESERVED, NOT BOUND.** No `MeshConfig` field carries
+/// an [`SshHandler`], so `MeshSupervisor::start` never offers this ALPN and
+/// no seat can accept on it; `register()` closes it `ssh-not-served`
+/// unconditionally. Reserved ahead of its consumer because the registry is
+/// append-only and the name is wire-visible forever. See the [`ssh`] module
+/// docs for what the enforcement increment adds — including the sweep clause
+/// that MUST be scoped to `ConnKind::Ssh`.
+#[cfg(feature = "mesh")]
+pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the
