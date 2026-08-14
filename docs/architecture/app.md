@@ -6,10 +6,12 @@
 The operator's desktop control plane: a **Tauri 2** app whose Rust core
 (`app/src-tauri/`, the `proxenos-app` workspace member) speaks the
 daemon's IPC frame protocol, and whose frontend (`app/src/`, **Svelte 5
-runes** + TypeScript + Vite) renders the launch surfaces. macOS-only in
-v1.0; the Linux fast-follow flips the `cfg` gates in
-`app/src-tauri/Cargo.toml`. The stack decision (a recorded deviation from
-the sketch's SwiftUI line) and the five surfaces are
+runes** + TypeScript + Vite) renders the launch surfaces. macOS-only at
+v1.0/8.x; the Linux fast-follow landed at v1.0/phase-10 as the AppImage.
+The runtime half is gated by the `desktop` cargo feature — OFF by default,
+so the workspace gate builds only the cross-platform DTO half and the
+ts-rs codegen check needs none of the system deps. The stack decision (a
+recorded deviation from the sketch's SwiftUI line) and the five surfaces are
 [`phase-8-design-notes.md`](../prds/v1.0/phase-8-design-notes.md)
 decisions 2 and 5; this deep-dive is the as-built.
 
@@ -36,10 +38,12 @@ boundary, so a future native shell is additive, not a rewrite.
 
 `types.rs` is **cross-platform** (the DTOs + their ts-rs export tests
 build on plain Linux CI with none of the macOS deps — that's where the
-drift check runs). Everything else in the Rust core is **macOS-gated**:
-`daemon.rs` (the session) and its sibling command modules — `pools`,
-`routing`, `credentials`, `recipes`, `jobs`, `audit`, `onboarding`,
-`settings`, `launchd`, and `attach`. `attach.rs` is the deliberate
+drift check runs). Everything else in the Rust core is behind the
+**`desktop` cargo feature** (OFF by default; macOS at 8.x, Linux from
+phase-10): `daemon.rs` (the session) and its sibling command modules —
+`pools`, `routing`, `credentials`, `recipes`, `jobs`, `audit`,
+`onboarding`, `settings`, `launchd`, `attach`, `fleet` (byzantion/6.2),
+and `grants` (gortyn/1.1). `attach.rs` is the deliberate
 exception to the one-session rule: each terminal rides its **own**
 connection + session (the tag-91 mode switch consumes one per attach)
 with a self-minted `SandboxExec`, streaming PTY bytes over a raw-payload
@@ -78,6 +82,21 @@ daemon never reads them.
 - **Settings** — connection/state-dir override + reconnect, the
   auto-refresh cadence, launch-at-login, software updates, and app/daemon
   facts (with a version-skew callout).
+
+Two read-only surfaces were added after the launch five, each an ordinary
+IPC client of one read and neither adding any authority:
+
+- **Fleet** (byzantion/6.2, over tag 98) — this seat's own mesh picture:
+  epoch and membership, peer presence with reason/RTT/path, the relay
+  ceiling, and coordinator serving. The 6.3 relay-selection editor later
+  made it the app's one config write surface.
+- **Grants** (gortyn/1.1, over tag 99) — the factor-signed grant plane:
+  posture, seat identity, the installed set's freshness and scope, and
+  every verified record in signed order with its binding **decoded**
+  using the enforcement codecs. It is an inventory of what is INSTALLED
+  (a fleet-wide set carries other seats' records) rather than a list of
+  what authorizes this seat, and it does not poll — see the invariants
+  file for the four rules that shape it.
 
 ## The daemon-side primitives the app rides
 

@@ -379,7 +379,7 @@ tampering an auditable act, not an impossible one.
 | Grant-set artifacts | Authorization records: ids, subjects, seat scopes, classes, bindings, validity, counts — no secrets | Phone → files/AirDrop → seat; optionally coordinator publish → member seats | `<state_dir>/mesh/` beside the snapshot; RAM installed set; phone keeps per-epoch exports | Until superseded by a higher-seq set or operator deletion; phone exports are operator-managed |
 | Seat-local use ledger | Grant id → remaining count, last-use timestamps | Local only (never leaves the seat) | `proxenos-store` SQLite (additive migration) | Rows live while the grant is unexpired + an accounting tail; pruned after expiry |
 | Audit rows (new `grant.*` kinds) | Install/verify/deny events with requestor attribution; grant ids, classes, reasons — never bindings' free text beyond bounded fields. **Fleet-readable** (threat-model N5): `audit_entries` is served to peers through `QueryAudit` under a `SystemMetadata` envelope, so these rows leave the seat by design | Local hash-chained audit log; readable by fleet peers holding that envelope | `audit_entries` | Indefinite (append-only chain — the standing audit posture) |
-| Installed-grants read (IPC tag 99, gortyn/1.1) | The installed set projected to a local IPC client: set metadata, drop diagnostics, and every verified record — ids, classes, signed subject/seat, windows, counts, `human_in_loop`, and binding bytes for records inside their validity window. A fleet-wide set means this includes OTHER seats' records | Local IPC only, on request — deliberately NOT on the a2a vocabulary; onward to the app pane when it lands | Not stored — projected from the RAM-only plane | Per request; nothing retained |
+| Installed-grants read (IPC tag 99, gortyn/1.1) | The installed set projected to a local IPC client: set metadata, drop diagnostics, and every verified record — ids, classes, signed subject/seat, windows, counts, `human_in_loop`, and binding bytes for records inside their validity window. A fleet-wide set means this includes OTHER seats' records | Local IPC only, on request — deliberately NOT on the a2a vocabulary; onward to the Grants pane — the first surface on which decoded binding FIELDS cross from the Tauri Rust core into WebView/JS memory (same machine throughout; nothing leaves the box) | RAM only, no disk: projected from the RAM-only plane, and the pane holds one response frame in the WebView's memory | Per request; the pane's frame lives until a successful refresh replaces it, or the session is replaced, the pane unmounts, or the app exits |
 
 ## Custody table
 
@@ -389,14 +389,19 @@ tampering an auditable act, not an impossible one.
 | Root public anchor | `root-pub.sec1` on each seat | Plaintext public key | Seat-local processes (public material) |
 | Grant records / grant-sets | Phone exports, seat state dir, RAM | Signed public material — no secrets by decision 9 | Anyone holding the files (authorization metadata only) |
 | Use ledger | Seat SQLite store | Plaintext rows (counts, ids — no secrets) | Local root (honesty statement above) |
+| Tag-99 response frame (gortyn/1.1) | The app's WebView process, RAM only — never written to disk | Decoded public authorization records, incl. binding contents | Whoever is at the running app; it dies with the pane, the session, or the process |
 
 **Disclosure:** the PRD landed docs-only; implementation increments disclose
 via their PRD close text + commit bodies. **As of gortyn/1.1 Chunk C the phase
 ships runtime behaviour**, all of it additive and none of it able to refuse a
 request: the `[grants]` table (default `off`), grant-set install and its
-poller, the ledger prune sweep, three `grant.*` audit kinds, and the tag-99
-read. The first shipped ENFORCEMENT point is what changes an outcome, and it
-adds a user-facing note in the phase close.
+poller, the ledger prune sweep, three `grant.*` audit kinds, the tag-99
+read, and the **Grants pane** that renders it — a new always-present entry
+in the app's nav, and the first surface on which decoded binding FIELDS
+cross from the Tauri Rust core into WebView/JS memory (same machine
+throughout; nothing leaves the box). The first shipped ENFORCEMENT point
+is what changes an outcome,
+and it adds a user-facing note in the phase close.
 
 ## Non-goals
 
@@ -602,10 +607,15 @@ evidence for G1–G6 under `results/`.
 
 The read surface is listed as a terminal artifact rather than left to the
 consumer phases because without it an operator cannot enumerate what is
-authorized on a seat — which is precisely what makes a mis-owned sequence
+INSTALLED on a seat — which is precisely what makes a mis-owned sequence
 (G2), a reused member name (G5), and a frozen grant-set (G6) undetectable in
-practice. It is an ordinary read in the Fleet-pane mould: no new authority,
-nothing retained, and it is where set freshness surfaces to a human.
+practice. (Installed, not authorized: a fleet-wide set carries other seats'
+records, and applicability additionally needs seat, subject, class,
+membership, binding coverage, posture, freshness and budget.) It is an
+ordinary read in the Fleet-pane mould: no new authority, RAM only and never
+written to disk, and it is where set freshness surfaces to a human. The pane
+does hold one response frame in the WebView's memory while it is open — see
+the data-inventory and custody rows.
 
 ## References
 

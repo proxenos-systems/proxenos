@@ -14,6 +14,7 @@ const ALL_PANES = [
   "Pools",
   "Routing",
   "Fleet",
+  "Grants",
   "Credentials",
   "Terminal",
   "Settings",

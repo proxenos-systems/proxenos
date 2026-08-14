@@ -1594,6 +1594,49 @@ Capabilities above; this section covers the app + the distribution build.)
   channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
   the friendly empty state (runtime nav insertion is rejected under no-CLS).
   Its DTOs are codegen'd like every other command's.
+- **The Grants pane (gortyn/1.1) is an ordinary read surface, and it DECODES.**
+  It rides the connected session's existing `system_metadata` — the gate is
+  any session HOLDING that grant, not the owner specifically (v1 is
+  single-operator, so today they coincide) — over the installed-grants read,
+  tag 99, the pane's only wire read, with no new
+  authority (Principle 17 verbatim), and is ALWAYS in the nav: a seat with
+  nothing installed renders the friendly empty state, which is the answer an
+  operator needs before delivering a set. Four rules are load-bearing, each
+  because a plausible alternative is wrong:
+  **(1)** Binding bytes are decoded with the SAME codecs the enforcement path
+  uses (`decode_binding` behind `resolve_grant_profile`, selecting on the
+  authoritative `(class_discriminant, record_format_version)` pair and never on
+  the display string). A display-side decoder would be a policy fork wearing a
+  diagnostic's clothes — the `set_freshness` defect class — and rendering the
+  bytes opaquely instead would review everything about a grant EXCEPT the field
+  naming what it authorizes.
+  **(2)** The inventory is rendered whole: signed order, never sorted, never
+  filtered in the projection. Any view filter is a visible control that states
+  what it hides, because a silent one would hide exactly the mis-scoped or
+  mis-subjected record the pane exists to find.
+  **(3)** Contradictions are REPRESENTED, not resolved. A flag disagreeing with
+  its own signed timestamps (either direction), or bytes carried on a record the
+  response says it withheld, renders as an explicit inconsistency — never as a
+  legitimate withholding or a decode. The byte rule is one-directional and must
+  stay so: bytes ride only when `within_validity_window`, but the converse does
+  NOT hold, because an in-window record with empty bytes is a signed-empty
+  binding that renders MALFORMED. `within_validity_window`, not emptiness, is
+  the discriminator; adding the reverse clause would silently reclassify every
+  signed-empty binding as a protocol fault.
+  **(4)** ONE clock per frame: every per-record time renders against the
+  response's own `evaluated_at_unix`, and only a single "read N ago" line
+  tracks the live clock. There is deliberately NO automatic poll (unlike
+  Fleet's fixed 2.5 s) — every read appends a `capability.checked` row to the
+  append-only chain, and the installed set changes rarely (an operator's
+  delivery, or a parked artifact installing once a snapshot arrives), so
+  polling would buy staleness insurance with indefinite audit growth. The
+  load effect is keyed on the session ID's VALUE, never on `daemon.status`
+  identity: a failed read truth-checks the session via `refresh()`, which
+  reassigns that object, so an identity-keyed effect would spin — re-reading
+  and appending a `capability.denied` row on every turn.
+  Its DTOs are codegen'd like every other command's, and carry unbounded `u64`s
+  as decimal strings (`seq` excepted, capped at `GRANT_SET_MAX_SEQ` = 2^53 - 1)
+  so a JSON number cannot round two distinct records into one.
 
 ---
 

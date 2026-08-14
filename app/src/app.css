@@ -162,6 +162,56 @@ table.data th {
   color: var(--warn);
 }
 
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
 .mono {
   font-family: ui-monospace, Menlo, monospace;
   font-size: 13px;

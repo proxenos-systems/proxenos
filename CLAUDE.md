@@ -440,8 +440,8 @@ back into this file.
   (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
   config write surface is KEY-SCOPED and enumerated: `http_listen` +
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
-- The Fleet pane is an ordinary READ surface over tag 98 — no new authority,
-  nothing retained.
+- The Fleet + Grants panes are ordinary READ surfaces (tags 98/99) — no new
+  authority, nothing persisted; Grants decodes with the enforcement codecs.
 - Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
   core; the daemon helper updates with the app (one bundle, one version); no
   Mac App Store.

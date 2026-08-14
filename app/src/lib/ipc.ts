@@ -28,6 +28,7 @@ import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
+import type { InstalledGrantsView } from "./bindings/InstalledGrantsView";
 import type { MeshStatusView } from "./bindings/MeshStatusView";
 import type { MeshMemberView } from "./bindings/MeshMemberView";
 import type { MeshRelaysView } from "./bindings/MeshRelaysView";
@@ -71,6 +72,7 @@ export type {
   ProxdRefreshState,
   EndpointListenStatus,
   FleetSelectionStatus,
+  InstalledGrantsView,
   MeshStatusView,
   MeshMemberView,
   MeshRelaysView,
@@ -322,6 +324,19 @@ export function routeDryRun(args: {
  * error. Rejects with `disconnected` when no session is open. */
 export function fleetStatus(): Promise<MeshStatusView> {
   return invoke<MeshStatusView>("fleet_status");
+}
+
+/** The seat's installed grant set (tag 99, RAM-only and strictly local).
+ *
+ * An absent `installed_set` means nothing is installed — never delivered,
+ * parked for want of a membership snapshot, or every candidate refused: a
+ * state, not an error. The records are an INVENTORY of what is installed,
+ * not a list of what authorizes this seat; a fleet-wide set carries other
+ * seats' records verbatim. Rejects with `permission_denied` when the
+ * session does not hold `SystemMetadata`, and `disconnected` when no
+ * session is open. */
+export function installedGrants(): Promise<InstalledGrantsView> {
+  return invoke<InstalledGrantsView>("installed_grants");
 }
 
 /** The `[mesh].relay_selection` posture of the CONNECTED daemon's

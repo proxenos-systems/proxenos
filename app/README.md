@@ -7,8 +7,9 @@ The desktop control plane for a Proxenos node (v1.0/phase-8): a Tauri 2
 shell whose Rust core (`src-tauri/`, the `proxenos-app` workspace member)
 speaks the daemon's IPC frame protocol, and whose frontend (`src/`,
 Svelte 5 runes + TypeScript + Vite) renders panes over typed commands.
-macOS-only in v1.0; the Linux fast-follow flips the cfg gates in
-`src-tauri/Cargo.toml`.
+macOS at v1.0/8.x, Linux from v1.0/phase-10 (the AppImage). The Rust
+runtime half is behind the `desktop` cargo feature, OFF by default, so a
+plain `--workspace` build compiles only the cross-platform DTO half.
 
 The app is an ordinary daemon client: socket discovery via the state
 dir's `socket-path` file, one long-lived session, every consequential
@@ -24,7 +25,8 @@ own, and no daemon code path knows the app is the caller (Principle 17).
 - `src-tauri/src/daemon.rs` — the session commands, thin wrappers over
   `proxenos-ipc::Connection`; sibling modules (`pools`, `routing`,
   `credentials`, `recipes`, `jobs`, `audit`, `onboarding`, `settings`,
-  `launchd`, `attach`) carry their panes' commands over the same
+  `launchd`, `attach`, `fleet`, `grants`) carry their panes' commands
+  over the same
   session. Two exceptions by design: `attach.rs` — each terminal rides
   its **own** connection + session (the tag-91 mode switch consumes one
   per attach) with a self-minted `SandboxExec`, streaming PTY bytes over
@@ -35,8 +37,10 @@ own, and no daemon code path knows the app is the caller (Principle 17).
   command strings.
 - `src/App.svelte` — the shell: sidebar nav + panes. All surfaces are
   live (Setup/onboarding · Status · Sandbox Recipes · Pools · Routing ·
-  Credentials · Terminal · Settings; 8.3–8.6); the Terminal pane stays
-  mounted across pane switches (a switch must never hang up a PTY).
+  Fleet · Grants · Credentials · Terminal · Settings; 8.3–8.6, plus the
+  read-only Fleet (byzantion/6.2) and Grants (gortyn/1.1) panes); the
+  Terminal pane stays mounted across pane switches (a switch must never
+  hang up a PTY).
 
 ## Conventions (pinned — see CLAUDE.md "App frontend")
 
@@ -72,15 +76,24 @@ keygen/manifest + clean-machine runbooks are
 cd app
 bun install           # deps (bun.lock committed)
 bun run dev           # vite dev server on :5173
-cargo run -p proxenos-app   # in another shell: the app, attaching to the dev server
+# In another shell: the app, attaching to the dev server. `--features
+# desktop` is REQUIRED — the runtime half is off by default, so without it
+# this builds only the DTO crate and no window appears.
+cargo run -p proxenos-app --features desktop
 ```
 
-Checks (all run in CI's `app` job):
+Checks. **Only the first three run in CI's `app` job** — it builds default
+features, so nothing under `--features desktop` is compiled there (the
+macOS `--workspace` gates and `linux-app-build` cover that half):
 
 ```sh
 cargo test -p proxenos-app --lib   # ts-rs codegen (+ unit tests); regenerate bindings
 bun run check                      # svelte-check + tsc
 bun run build                      # production bundle -> dist/
+
+# The runtime half — a green workspace gate says NOTHING about these:
+cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+cargo nextest run -p proxenos-app --features desktop
 ```
 
 `bun audit` (dependency advisories) runs in the scheduled advisories lane

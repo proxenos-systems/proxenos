@@ -1183,3 +1183,307 @@ pub struct CriticCandidate {
     pub label: String,
     pub text: String,
 }
+
+// ---------------------------------------------------------------------------
+// Grants pane (gortyn/1.1) — the installed-grants read (tag 99) projected.
+//
+// Two conventions here differ from the rest of this module, both deliberate:
+//
+// 1. **Unbounded `u64`s cross as DECIMAL STRINGS, not numbers.**
+//    `#[ts(type = "number")]` changes only the generated *declaration* — serde
+//    still emits a JSON number, and `JSON.parse` rounds past 2^53. Grant
+//    timestamps and staleness values are signer- or operator-supplied and have
+//    no such ceiling (`GRANT_MAX_VALIDITY_SECS` bounds a window's LENGTH, not
+//    its endpoints), so two distinct records could render identically. The one
+//    exception is `seq`, capped at `GRANT_SET_MAX_SEQ = 2^53 - 1` at mint AND
+//    at verify precisely so the ceremony rail's JSON survives losslessly.
+//    Every classification is computed in Rust against the `u64`s, so no
+//    comparison moves to JS; these strings are for display only.
+//
+// 2. **Nothing here is an authorization answer.** The read is an inventory of
+//    what is INSTALLED, not of what authorizes this seat: a fleet-wide set
+//    carries other seats' records verbatim. Fields are named for what they
+//    observe (`within_validity_window`, `seat_match`) rather than what an
+//    operator might wish they summarised.
+// ---------------------------------------------------------------------------
+
+/// Which half of the staleness `min()` is binding.
+///
+/// The wire carries both inputs rather than a "from_signer" bool, because
+/// equality means BOTH bind and a bool could not say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum CeilingBound {
+    /// The signer's declared cadence is tighter.
+    Signer,
+    /// This seat's configured ceiling is tighter, or the signer declared none.
+    Local,
+    /// They are equal — both bind.
+    Both,
+}
+
+/// Where `evaluated_at_unix` falls relative to a record's signed window.
+///
+/// Derived from the two signed timestamps, and therefore also the CROSS-CHECK
+/// against the wire's own `within_validity_window`: a disagreement is a
+/// protocol defect, surfaced as [`BindingView::Inconsistent`] rather than
+/// resolved in favour of either side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum WindowState {
+    /// `not_before` has not arrived yet.
+    Scheduled,
+    /// Inside `[not_before, expires_at)`.
+    InWindow,
+    /// At or past `expires_at`.
+    Expired,
+}
+
+/// How a record's signed identity compares with this seat's own resolution.
+///
+/// Tri-state, not a bool: `Different` and `LocalUnresolved` are different
+/// operator situations ("this grant names another machine" vs "this machine
+/// cannot say which machine it is"), and collapsing them would force the
+/// frontend to re-read a root sentinel to tell them apart.
+///
+/// A match is NOT applicability — that additionally needs class, membership,
+/// binding coverage, posture, freshness and budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityMatch {
+    /// The signed value equals this seat's resolved value.
+    Matches,
+    /// The signed value names something else.
+    Different,
+    /// This seat resolved no value, so nothing can be compared.
+    LocalUnresolved,
+}
+
+/// One provider scope inside an `inference-egress` binding.
+///
+/// The wildcard bits ride as explicit booleans. Collapsing "any" into an empty
+/// list would reintroduce the exact defect the binding format refuses:
+/// wildcards are affirmative bits, never an absence of members.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct ProviderScopeView {
+    /// Backend-kind discriminant (an OPEN vocabulary — an unknown provider
+    /// matches nothing rather than refusing).
+    pub provider: String,
+    /// Any endpoint host for this provider.
+    pub any_endpoint_host: bool,
+    /// The one authorized endpoint host; `None` iff `any_endpoint_host`.
+    pub endpoint_host: Option<String>,
+    /// Any model for this provider.
+    pub any_model: bool,
+    /// The authorized models; empty iff `any_model`.
+    pub models: Vec<String>,
+}
+
+/// A record's binding, interpreted.
+///
+/// Decoded with the SAME codecs the enforcement path uses
+/// (`proxenos_grants::decode_binding` behind
+/// `proxenos_mesh_cert::resolve_grant_profile`) — a display-side decoder would
+/// be a policy fork wearing a diagnostic's clothes.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum BindingView {
+    /// The response contradicts itself about this record. Never resolved in
+    /// favour of either side: a flag disagreeing with its own signed timestamps
+    /// (in either direction), or bytes carried on a record the response says it
+    /// withheld, is a protocol defect, and rendering it as a legitimate state
+    /// would hide exactly the class of fault this surface exists to expose.
+    ///
+    /// Note the asymmetry, which is deliberate: bytes ride only when
+    /// `within_validity_window`, but an in-window record with EMPTY bytes is
+    /// not a contradiction — it is a signed-empty binding, and it belongs in
+    /// [`BindingView::Malformed`].
+    Inconsistent { detail: String },
+    /// Outside its validity window, so the binding was not carried.
+    ///
+    /// `valid_at` is the only door to a binding, deliberately: it makes a
+    /// forgotten expiry check a compile-time failure for every enforcement
+    /// caller. The honest cost is that scheduled and expired records cannot be
+    /// fully inspected.
+    Withheld,
+    /// SSH stream admission. Note there are NO wildcard bits: "any dialer" is
+    /// deliberately inexpressible in this class.
+    SshAdmission {
+        dialer_device_uuids: Vec<String>,
+        target_services: Vec<String>,
+    },
+    /// ssh-agent signing.
+    SshSigning {
+        /// A distinct authorization, NOT a wildcard: the seat's own agent may
+        /// request signatures.
+        allow_self_requester: bool,
+        requester_device_uuids: Vec<String>,
+        key_fingerprints: Vec<String>,
+        /// Closed vocabulary (`userauth` | `sshsig`).
+        kinds: Vec<String>,
+        any_user: bool,
+        users: Vec<String>,
+        any_destination: bool,
+        dest_hostkey_fingerprints: Vec<String>,
+        /// A distinct authorization, NOT a wildcard: destinations whose host
+        /// key this seat cannot identify at all.
+        allow_unbound_destination: bool,
+        sshsig_namespaces: Vec<String>,
+    },
+    /// Hosted inference egress.
+    InferenceEgress {
+        scopes: Vec<ProviderScopeView>,
+        any_request_class: bool,
+        /// Closed vocabulary (`small` | `mid` | `large` | `frontier`),
+        /// resolved against the LIVE class table at request time.
+        request_classes: Vec<String>,
+    },
+    /// The class is registered but has no binding codec — and no consumer:
+    /// `privileged-command` has no `ClassOperation` variant, so no enforcement
+    /// path can reach it. Designed-only, not an error.
+    NoCodec,
+    /// The `(class, format_version)` pair is not one this build can interpret
+    /// — a newer signer than this app, not a malformed binding.
+    Unsupported { error: String },
+    /// The bytes are present and in-window but do not decode as this class's
+    /// binding. Includes a signed-EMPTY binding, which is legal at the cert
+    /// layer (which cannot interpret one) and refused by every launch class.
+    Malformed { error: String },
+}
+
+/// One verified record, as the root signed it plus this seat's read-time
+/// observations. Nothing here is an authorization answer.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct InstalledGrantRecordView {
+    pub grant_id: String,
+    /// The AUTHORITATIVE class identity; the codec is selected from this pair,
+    /// never from `grant_class`.
+    pub class_discriminant: u32,
+    pub record_format_version: u32,
+    /// Display text; `None` when the daemon could not resolve the discriminant
+    /// (it refuses to invent a name). Render the discriminant instead.
+    pub grant_class: Option<String>,
+    /// The SIGNED subject and seat — the signer's statement, not this seat's
+    /// live resolution.
+    pub subject_user: String,
+    pub seat_device_uuid: String,
+    /// How each compares with this seat's own resolved identity.
+    pub seat_match: IdentityMatch,
+    pub subject_match: IdentityMatch,
+    /// Unix seconds as decimal strings (see the module note).
+    pub not_before_unix: String,
+    pub expires_at_unix: String,
+    /// Where `evaluated_at_unix` falls in the signed window.
+    pub window_state: WindowState,
+    /// The wire's own window verdict, carried verbatim so a client can see the
+    /// input to the consistency cross-check rather than only its result.
+    pub within_validity_window: bool,
+    /// The counted budget's LIMIT; `None` = uncounted (unbounded within the
+    /// window), never exhausted. What has been SPENT is not on this wire and
+    /// cannot be: reading it would mean widening the frozen `GrantLedger` seam
+    /// with a method whose "verify must never call this" guarantee is
+    /// load-bearing.
+    pub use_limit: Option<u32>,
+    /// The grant requires a live human factor. There is no factor channel in
+    /// this tree, so `verify()` skips such records (`PromptUnavailable`) and
+    /// `covered()` excludes them: THIS record authorizes nothing today. A
+    /// sibling record may still authorize.
+    pub human_in_loop: bool,
+    /// The signed window is longer than this class will ever honour.
+    ///
+    /// `class_max_validity_secs` is checked at `verify`, NOT by the cert layer,
+    /// so such a record is legitimately signed, installed, current and
+    /// decodable while every enforcement attempt refuses it.
+    ///
+    /// `None` — no claim — in the two cases with nothing to compare against:
+    /// a class this build cannot resolve, and a class whose ceiling is ZERO
+    /// (`privileged-command`, which has no enforcement point at all, so
+    /// comparing arithmetically would flag every such record as over a limit
+    /// that no window could satisfy).
+    pub class_window_exceeded: Option<bool>,
+    /// The binding, interpreted.
+    pub binding: BindingView,
+}
+
+/// The installed set's own facts. Present only when a set is installed.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct InstalledGrantSetView {
+    /// The authority-scoped monotonic sequence the install gate keys on.
+    ///
+    /// The ONE numeric `u64` on this surface: `GRANT_SET_MAX_SEQ` is `2^53 - 1`,
+    /// enforced at mint AND at verify so the ceremony rail's JSON round-trips
+    /// losslessly — which makes it exactly the JS-safe range.
+    #[ts(type = "number")]
+    pub seq: u64,
+    /// The SET's format version, independent of any record's.
+    pub set_format_version: u32,
+    /// Unix seconds as a decimal string.
+    pub issued_at_unix: String,
+    /// `evaluated_at - issued_at`, saturating and server-computed. Never
+    /// recomputed client-side.
+    pub age_secs: String,
+    /// The freshness verdict from the SAME predicate enforcement uses.
+    pub stale: bool,
+    /// Forward-dated beyond `GRANT_SET_FORWARD_SKEW_SECS` — the honest reading
+    /// of `age_secs == 0` with `stale`. NOT "not forward-dated" when false:
+    /// forward-dating *within* the allowance is indistinguishable, by design,
+    /// from a set composed this second.
+    pub forward_dated_beyond_skew: bool,
+    /// The signer-declared refresh cadence; `None` = none declared.
+    pub refresh_interval_secs: Option<String>,
+    /// `min(signer-declared, locally-configured)` — the ceiling `stale` was
+    /// computed against.
+    pub effective_staleness_secs: String,
+    /// Which half of that `min()` binds.
+    pub ceiling_bound: CeilingBound,
+    /// The seat this set is complete FOR; `None` = fleet-wide.
+    pub scope_device_uuid: Option<String>,
+    /// Records dropped at verify for a bad signature, a bad shape, or an
+    /// ambiguous wrapper. Nonzero means a grant the operator believes they
+    /// issued will never be honoured here.
+    pub dropped_unverifiable: u32,
+    /// Grant ids that appeared more than once; EVERY copy of each was dropped.
+    pub dropped_duplicate_ids: Vec<String>,
+    /// EVERY record that verified, in the SIGNED order — never sorted, never
+    /// filtered. A fleet-wide set carries other seats' records and they appear
+    /// here verbatim.
+    pub records: Vec<InstalledGrantRecordView>,
+}
+
+/// The Grants pane's whole frame: the plane's own facts, plus the installed
+/// set if there is one.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct InstalledGrantsView {
+    /// The ONE clock sample the whole frame answers about, as a decimal
+    /// string. Every per-record time renders against THIS, not the client
+    /// clock — two clocks in one frame would let a row read "expired" beside a
+    /// decoded binding.
+    pub evaluated_at_unix: String,
+    /// `off` | `audit` | `on` (append-only). An unrecognized value renders
+    /// verbatim with no gloss.
+    pub posture: String,
+    /// This seat's configured staleness ceiling, before signer narrowing.
+    pub configured_staleness_secs: String,
+    /// What this seat resolved ITSELF as; `None` when ZERO bindings match this
+    /// endpoint OR more than one — a tie returns none by the same fail-closed
+    /// rule, since picking either would let the seat claim a name the fleet did
+    /// not uniquely give it. NOT simply "not enrolled".
+    pub local_device_uuid: Option<String>,
+    /// The plane's latched subject user; `None` = no SOLE seat owner (an empty
+    /// OR an ambiguous users table). Not a permissive default: an unownable
+    /// seat fails every subject check.
+    pub latched_subject_user: Option<String>,
+    /// `None` = nothing installed — never delivered, parked for want of a
+    /// membership snapshot, or every candidate refused. A state, never an
+    /// error; the fields above stay meaningful because they describe the
+    /// PLANE, which exists on every seat including a mesh-less one.
+    pub installed_set: Option<InstalledGrantSetView>,
+}

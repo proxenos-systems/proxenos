@@ -611,7 +611,10 @@ message InstalledGrantRecordProto {
   // "this grant authorizes something" — that is the trap this field is named
   // to avoid.
   bool within_validity_window = 11;
-  // The binding, verbatim, IFF `within_validity_window`; empty otherwise.
+  // The binding, verbatim, and ONLY when `within_validity_window`; empty
+  // otherwise. Not a biconditional — see the three cases below: an
+  // in-window record may legally carry empty bytes, and that is a
+  // signed-empty binding rather than an absent one.
   //
   // Not a limitation worked around but a constraint respected:
   // `VerifiedGrantRecord` exposes its binding only through
