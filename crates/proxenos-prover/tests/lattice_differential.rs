@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Differential test: the SMT encoding in `proxenos_prover::lattice_smt` is
-//! an independent second implementation of the host-pattern lattice, checked
-//! against the hand-written `HostPattern::is_subset_of` in
-//! `proxenos_capabilities::grant`.
+//! Differential tests: each SMT encoding in `proxenos-prover` is an
+//! independent second implementation of a hand-written order, checked
+//! against the Rust original on every generated input.
 //!
-//! For every generated `(child, parent)` pair we compare:
-//!   - the Rust verdict `child.is_subset_of(parent)` (a `bool`); against
-//!   - a one-step `host_leq` solve: assert the ground predicate, `check()`,
-//!     and read `Sat` as "subset holds".
+//! Two orders are covered (one test binary on purpose — macOS test-binary
+//! count is the dev-loop bottleneck, docs/future/0024):
 //!
-//! Agreement on every input means a bug in the Rust `match` and a bug in the
-//! SMT encoding cannot share a blind spot — the same spirit as the
-//! `compile_fail` doctests that pin `CapabilityCheckPass` / `Secret`.
+//! - the capability host-pattern lattice: `HostPattern::is_subset_of` vs
+//!   `lattice_smt::host_leq`;
+//! - the grant launch-class orders (gortyn/1.1; ADR 0029 decision 7):
+//!   `Binding::is_at_most_as_permissive_as` vs
+//!   `grant_lattice_smt::{admission_leq, signing_leq, egress_leq}`.
+//!
+//! For every generated `(child, parent)` pair we compare the Rust verdict (a
+//! `bool`) against a one-step ground solve: assert the predicate, `check()`,
+//! and read `Sat` as "the order holds". Agreement on every input means a bug
+//! in the Rust `match` and a bug in the SMT encoding cannot share a blind
+//! spot — the same spirit as the `compile_fail` doctests that pin
+//! `CapabilityCheckPass` / `Secret`.
+//!
+//! Grant strategies are deliberately UNFILTERED: both sides are total
+//! functions of the same fields (the Rust order never validates), so
+//! wire-inexpressible combinations still have to agree. The bridge
+//! functions below are the only place Rust binding types meet Z3 values.
 //!
 //! Sibling to `proxenos-capabilities/tests/attenuation_proptest.rs`, which
 //! checks the Rust impl against hand-written table expectations; this checks
@@ -22,9 +33,14 @@
 
 use proptest::prelude::*;
 use proxenos_capabilities::HostPattern;
+use proxenos_grants::binding::{SIGN_KIND_USERAUTH, SIGN_KINDS};
+use proxenos_grants::{Binding, SshAdmissionBindingV1, SshSigningBindingV1};
+use proxenos_prover::grant_lattice_smt::{
+    AdmissionSmt, SigningSmt, admission_leq, signing_leq, solver as grant_solver,
+};
 use proxenos_prover::lattice_smt::host_leq;
-use z3::ast::{Int, String as Z3String};
-use z3::{SatResult, Solver};
+use z3::ast::{Bool, Int, Set, String as Z3String};
+use z3::{SatResult, Solver, Sort};
 
 /// Default case count, matching the repo convention in
 /// `attenuation_proptest.rs`. Override via `PROPTEST_CASES`.
@@ -92,4 +108,216 @@ proptest! {
             smt_says
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Grant launch-class orders (gortyn/1.1; ADR 0029 decision 7).
+// ---------------------------------------------------------------------------
+
+/// Bounded alphabets, the `subset_of` idiom from grants'
+/// `order_proptest.rs` — duplicated on purpose (test helpers don't cross
+/// crates). The coverage that matters is the shape of the subset relation,
+/// not the variety of the strings.
+const DIALERS: &[&str] = &["a", "b", "c"];
+const SERVICES: &[&str] = &["ssh", "sftp"];
+const USERS: &[&str] = &["root", "git", "deploy"];
+const KEY_FPS: &[&str] = &["SHA256:kA", "SHA256:kB"];
+const HOST_FPS: &[&str] = &["SHA256:hA", "SHA256:hB"];
+const NAMESPACES: &[&str] = &["git", "file"];
+
+fn subset_of(alphabet: &'static [&'static str]) -> impl Strategy<Value = Vec<String>> {
+    proptest::collection::vec(0..alphabet.len(), 0..=alphabet.len()).prop_map(move |idxs| {
+        let mut v: Vec<String> = idxs.into_iter().map(|i| alphabet[i].to_owned()).collect();
+        v.sort();
+        v.dedup();
+        v
+    })
+}
+
+fn admission_strategy() -> impl Strategy<Value = SshAdmissionBindingV1> {
+    (subset_of(DIALERS), subset_of(SERVICES)).prop_map(|(dialers, services)| {
+        SshAdmissionBindingV1 {
+            dialer_device_uuids: dialers,
+            target_services: services,
+        }
+    })
+}
+
+fn signing_strategy() -> impl Strategy<Value = SshSigningBindingV1> {
+    (
+        any::<bool>(),
+        subset_of(DIALERS),
+        subset_of(KEY_FPS),
+        subset_of(SIGN_KINDS),
+        any::<bool>(),
+        subset_of(USERS),
+        any::<bool>(),
+        subset_of(HOST_FPS),
+        any::<bool>(),
+        subset_of(NAMESPACES),
+    )
+        .prop_map(
+            |(self_req, requesters, kfps, kinds, any_user, users, any_dest, dfps, unbound, ns)| {
+                SshSigningBindingV1 {
+                    allow_self_requester: self_req,
+                    requester_device_uuids: requesters,
+                    key_fingerprints: kfps,
+                    kinds,
+                    any_user,
+                    users,
+                    any_destination: any_dest,
+                    dest_hostkey_fingerprints: dfps,
+                    allow_unbound_destination: unbound,
+                    sshsig_namespaces: ns,
+                }
+            },
+        )
+}
+
+/// Ground bridge: a concrete string list as a ground Z3 `Set` term.
+fn ground_set(items: &[String]) -> Set {
+    let mut set = Set::empty(&Sort::string());
+    for item in items {
+        set = set.add(&Z3String::from(item.as_str()));
+    }
+    set
+}
+
+fn admission_to_smt(b: &SshAdmissionBindingV1) -> AdmissionSmt {
+    AdmissionSmt {
+        dialer_device_uuids: ground_set(&b.dialer_device_uuids),
+        target_services: ground_set(&b.target_services),
+    }
+}
+
+fn signing_to_smt(b: &SshSigningBindingV1) -> SigningSmt {
+    SigningSmt {
+        allow_self_requester: Bool::from_bool(b.allow_self_requester),
+        requester_device_uuids: ground_set(&b.requester_device_uuids),
+        key_fingerprints: ground_set(&b.key_fingerprints),
+        kinds: ground_set(&b.kinds),
+        any_user: Bool::from_bool(b.any_user),
+        users: ground_set(&b.users),
+        any_destination: Bool::from_bool(b.any_destination),
+        dest_hostkey_fingerprints: ground_set(&b.dest_hostkey_fingerprints),
+        allow_unbound_destination: Bool::from_bool(b.allow_unbound_destination),
+        sshsig_namespaces: ground_set(&b.sshsig_namespaces),
+    }
+}
+
+/// A ground grant-order predicate is satisfiable iff it folds to `true`.
+/// Runs on the module's pinned-tactic [`grant_solver`] — Z3 4.16's default
+/// tactic times out refuting ground subset conjunctions (see the module
+/// docs of `grant_lattice_smt`).
+fn grant_holds(pred: Bool) -> bool {
+    let solver = grant_solver();
+    solver.assert(pred);
+    matches!(solver.check(), SatResult::Sat)
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// The admission arm and its SMT model must agree on every pair.
+    #[test]
+    fn admission_leq_matches_is_at_most_as_permissive_as(
+        child in admission_strategy(),
+        parent in admission_strategy(),
+    ) {
+        let rust_says = Binding::SshAdmissionV1(child.clone())
+            .is_at_most_as_permissive_as(&Binding::SshAdmissionV1(parent.clone()));
+        let smt_says = grant_holds(admission_leq(
+            &admission_to_smt(&child),
+            &admission_to_smt(&parent),
+        ));
+        prop_assert_eq!(
+            rust_says,
+            smt_says,
+            "admission order disagreement: child={:?} parent={:?}",
+            child,
+            parent
+        );
+    }
+
+    /// The signing arm and its SMT model must agree on every pair.
+    #[test]
+    fn signing_leq_matches_is_at_most_as_permissive_as(
+        child in signing_strategy(),
+        parent in signing_strategy(),
+    ) {
+        let rust_says = Binding::SshSigningV1(child.clone())
+            .is_at_most_as_permissive_as(&Binding::SshSigningV1(parent.clone()));
+        let smt_says = grant_holds(signing_leq(
+            &signing_to_smt(&child),
+            &signing_to_smt(&parent),
+        ));
+        prop_assert_eq!(
+            rust_says,
+            smt_says,
+            "signing order disagreement: child={:?} parent={:?}",
+            child,
+            parent
+        );
+    }
+}
+
+/// Grants' decisive requester-widening counterexample (order_proptest.rs's
+/// `the_requester_dimension_is_plain_subset_not_a_wildcard`), re-run through
+/// the SMT side: a child naming a peer the parent never named must not be ≤
+/// it — a wildcard reading of the requester set would admit it.
+#[test]
+fn smt_refuses_the_requester_widening_counterexample() {
+    let child = SshSigningBindingV1 {
+        allow_self_requester: false,
+        requester_device_uuids: vec!["peer".into()],
+        key_fingerprints: vec!["SHA256:kA".into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: true,
+        users: vec![],
+        any_destination: true,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    };
+    let parent = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        ..child.clone()
+    };
+    assert!(!grant_holds(signing_leq(
+        &signing_to_smt(&child),
+        &signing_to_smt(&parent)
+    )));
+}
+
+/// Grants' second decisive counterexample
+/// (`unbound_destination_is_not_implied_by_any_destination`): "any
+/// identified host" does not imply "a host I cannot identify". The
+/// narrowing direction must still hold.
+#[test]
+fn smt_refuses_unbound_destination_under_any_destination() {
+    let child = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec!["SHA256:kA".into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: true,
+        users: vec![],
+        any_destination: true,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: true,
+        sshsig_namespaces: vec![],
+    };
+    let parent = SshSigningBindingV1 {
+        allow_unbound_destination: false,
+        ..child.clone()
+    };
+    assert!(!grant_holds(signing_leq(
+        &signing_to_smt(&child),
+        &signing_to_smt(&parent)
+    )));
+    assert!(grant_holds(signing_leq(
+        &signing_to_smt(&parent),
+        &signing_to_smt(&child)
+    )));
 }

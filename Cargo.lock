@@ -5805,6 +5805,7 @@ version = "0.22.0"
 dependencies = [
  "proptest",
  "proxenos-capabilities",
+ "proxenos-grants",
  "proxenos-types",
  "z3",
 ]

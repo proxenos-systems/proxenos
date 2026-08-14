@@ -46,6 +46,7 @@
 #![deny(missing_docs)]
 
 pub mod chain;
+pub mod grant_lattice_smt;
 pub mod lattice_smt;
 
 pub use chain::{ExfilQuery, HostScope, Reachability, check_exfil_recombination};

@@ -16,6 +16,10 @@ z3.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# gortyn/1.1 (grant plane): the differential test's Rust side. Dev-only ON
+# PURPOSE — prover src/ never touches grants types, which structurally
+# enforces the two-implementations independence rule.
+proxenos-grants.workspace = true
 
 [lints]
 workspace = true
