@@ -24,6 +24,13 @@ proxenos-routing.workspace = true
 # of which depends on the kernel — no cycle.
 proxenos-backends.workspace = true
 proxenos-sandbox.workspace = true
+# gortyn/1.1 (grant plane): the durable grant-use ledger. proxenos-grants
+# carries the GrantLedger seam SqliteGrantLedger implements; sqlx (promoted
+# from dev-deps) carries the pool the spend statement runs on. Kernel, not
+# daemon: the wired-ahead-of-consumer precedent (broker, pool_registry) —
+# the Kernel field lands with the enforcement path.
+proxenos-grants.workspace = true
+sqlx.workspace = true
 # byzantion/3.2: the PeerAuditDialer trait (the outbound a2a seam the daemon
 # implements over its mesh supervisor) is async — promoted from dev-deps.
 async-trait.workspace = true
@@ -40,7 +47,6 @@ zeroize.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
-sqlx.workspace = true
 
 [lints]
 workspace = true
