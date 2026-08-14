@@ -1,19 +1,26 @@
 # proxenos-prover
 
-A formal model of the Proxenos capability **attenuation lattice**, built on
-the [Z3](https://github.com/Z3Prover/z3) SMT solver. It reads the lattice
-from `proxenos-capabilities`; it persists nothing and changes no shipped code
-path.
+A formal model of the Proxenos capability **attenuation lattice** and the
+**grant launch-class orders**, built on the
+[Z3](https://github.com/Z3Prover/z3) SMT solver. It reads the lattice from
+`proxenos-capabilities` and the orders from `proxenos-grants` (dev-dependency
+only); it persists nothing and changes no shipped code path.
 
 Two jobs:
 
 1. **Differential checking** — `lattice_smt` transliterates each lattice
-   predicate into SMT. The differential test (`tests/lattice_differential.rs`)
-   asserts the hand-written `match` in `proxenos_capabilities::grant` and the
-   SMT encoding agree on every generated input, making the encoding an
-   independent *second* implementation of the lattice. Same spirit as the
-   `compile_fail` doctests pinning `CapabilityCheckPass` / `Secret`: a bug in
-   the `match` and a bug in the encoding can't share a blind spot.
+   predicate into SMT, and `grant_lattice_smt` does the same for the three
+   grant launch-class orders (admission / signing / egress arms of
+   `Binding::is_at_most_as_permissive_as`; ADR 0029 decision 7). The
+   differential test (`tests/lattice_differential.rs`) asserts the
+   hand-written `match` and the SMT encoding agree on every generated input,
+   making each encoding an independent *second* implementation. Same spirit
+   as the `compile_fail` doctests pinning `CapabilityCheckPass` / `Secret`: a
+   bug in the `match` and a bug in the encoding can't share a blind spot.
+   The grant module additionally proves the closure theorems (reflexivity +
+   transitivity per class — what makes the mint gate's one-step comparison
+   sufficient) with `Sat` vacuity guards and `Unsat`-asserted proofs, so an
+   `Unknown` verdict fails structurally.
 
 2. **Bounded reachability** — `chain` strings the one-step predicates into
    delegation chains whose narrowing choices are *free variables*, then asks
@@ -60,7 +67,20 @@ runnable `chain.smt2` model the design brief shipped with.
 
 Shipped: the host-pattern slice (`HostPattern` exact/suffix/any) — the
 component the reachability query exercises — plus the differential test over
-it. The reachability query (`check_exfil_recombination`) bounds the
+it.
+
+Shipped (gortyn/1.1): the grant-order models in `grant_lattice_smt` — ADR
+0029 decision 7 discharged per launch class. Admission and signing are
+modelled over **unbounded** string sets (Z3 `Set` sort, membership by
+equality only — a decidable fragment); the egress ∀∃ over provider scopes is
+grounded at `EGRESS_SCOPE_BOUND = 3` slots with presence bits, kept honest by
+the N-independent `scope_match_is_transitive` lemma (finding F2). The egress
+order is a **preorder** — antisymmetry deliberately not claimed, pinned by
+`egress_leq_is_not_antisymmetric` (finding F1). Cross-class incomparability
+stays Rust-side (finding F3; per-class predicates, no class-tag sort). All
+grant-order queries run on the module's pinned `smt`-tactic solver — Z3
+4.16.0's default tactic times out refuting ground set-subset conjunctions
+(reproduced on the CLI; see the module docs). The reachability query (`check_exfil_recombination`) bounds the
 host-pattern recombination shape **only**, not all exfiltration: it does not
 model L7-bypass / same-host-tunnel exfil (a policy-allowed binary tunnelling a
 credential out through a policy-allowed, in-scope host), which is a runtime

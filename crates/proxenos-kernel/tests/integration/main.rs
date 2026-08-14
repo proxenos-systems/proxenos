@@ -6,5 +6,6 @@
 //! artifact. Each former `tests/<name>.rs` is a module below (see
 //! docs/future/0024 for why test-binary count is the macOS dev-loop bottleneck).
 
+mod grant_ledger;
 mod handshake;
 mod recipe_launch;

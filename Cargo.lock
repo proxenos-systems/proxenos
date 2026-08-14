@@ -5710,6 +5710,7 @@ dependencies = [
  "proxenos-backends",
  "proxenos-capabilities",
  "proxenos-credentials",
+ "proxenos-grants",
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-pools",
@@ -5804,6 +5805,7 @@ version = "0.22.0"
 dependencies = [
  "proptest",
  "proxenos-capabilities",
+ "proxenos-grants",
  "proxenos-types",
  "z3",
 ]
