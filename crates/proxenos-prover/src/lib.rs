@@ -12,14 +12,17 @@
 //!
 //! Two complementary jobs:
 //!
-//! 1. **Differential checking** ([`lattice_smt`]). Each lattice predicate
-//!    is transliterated into an SMT formula. The differential test in
-//!    `tests/lattice_differential.rs` then asserts that the hand-written
-//!    `match` in `proxenos_capabilities::grant` and the SMT encoding here
+//! 1. **Differential checking** ([`lattice_smt`], [`grant_lattice_smt`]).
+//!    Each lattice predicate — and each grant launch-class order from
+//!    `proxenos-grants` (ADR 0029 decision 7) — is transliterated into an
+//!    SMT formula. The differential test in `tests/lattice_differential.rs`
+//!    then asserts that the hand-written `match` and the SMT encoding here
 //!    *agree* on every generated input. The SMT encoding is thus a second,
-//!    independent implementation of the lattice: a bug in the `match` and a
+//!    independent implementation of the order: a bug in the `match` and a
 //!    bug in the encoding cannot share a blind spot. Same spirit as the
 //!    `compile_fail` doctests pinning `CapabilityCheckPass` / `Secret`.
+//!    The grant module additionally proves per-class closure theorems
+//!    (reflexivity + transitivity) with vacuity-guarded `Unsat` assertions.
 //!
 //! 2. **Bounded reachability** ([`chain`]). Unlike a ground "is this child
 //!    ≤ this parent?" check, the chain builder leaves the *attenuation

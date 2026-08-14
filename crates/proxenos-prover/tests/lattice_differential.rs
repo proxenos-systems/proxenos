@@ -34,9 +34,12 @@
 use proptest::prelude::*;
 use proxenos_capabilities::HostPattern;
 use proxenos_grants::binding::{SIGN_KIND_USERAUTH, SIGN_KINDS};
-use proxenos_grants::{Binding, SshAdmissionBindingV1, SshSigningBindingV1};
+use proxenos_grants::{
+    Binding, InferenceEgressBindingV1, ProviderScopeV1, SshAdmissionBindingV1, SshSigningBindingV1,
+};
 use proxenos_prover::grant_lattice_smt::{
-    AdmissionSmt, SigningSmt, admission_leq, signing_leq, solver as grant_solver,
+    AdmissionSmt, EGRESS_SCOPE_BOUND, EgressSmt, ProviderScopeSmt, SigningSmt, admission_leq,
+    egress_leq, signing_leq, solver as grant_solver,
 };
 use proxenos_prover::lattice_smt::host_leq;
 use z3::ast::{Bool, Int, Set, String as Z3String};
@@ -174,6 +177,49 @@ fn signing_strategy() -> impl Strategy<Value = SshSigningBindingV1> {
         )
 }
 
+const PROVIDERS: &[&str] = &["openai_compatible", "anthropic"];
+const HOSTS: &[&str] = &["api.groq.com", "api.together.xyz"];
+const MODELS: &[&str] = &["m1", "m2"];
+const CLASSES: &[&str] = &["small", "mid"];
+
+/// Unfiltered like the rest: wire-invalid shapes (e.g. `any_endpoint_host`
+/// with a non-empty host) still have to agree, since both orders are total.
+fn scope_strategy() -> impl Strategy<Value = ProviderScopeV1> {
+    (
+        0..PROVIDERS.len(),
+        any::<bool>(),
+        0..HOSTS.len(),
+        any::<bool>(),
+        subset_of(MODELS),
+    )
+        .prop_map(
+            |(provider, any_host, host, any_model, models)| ProviderScopeV1 {
+                provider: PROVIDERS[provider].to_owned(),
+                any_endpoint_host: any_host,
+                endpoint_host: HOSTS[host].to_owned(),
+                any_model,
+                models,
+            },
+        )
+}
+
+/// Scope counts range over the FULL grounded slot space (0..=bound); the
+/// differential is exhaustive within the model bound by construction.
+fn egress_strategy() -> impl Strategy<Value = InferenceEgressBindingV1> {
+    (
+        proptest::collection::vec(scope_strategy(), 0..=EGRESS_SCOPE_BOUND),
+        any::<bool>(),
+        subset_of(CLASSES),
+    )
+        .prop_map(|(provider_scopes, any_request_class, request_classes)| {
+            InferenceEgressBindingV1 {
+                provider_scopes,
+                any_request_class,
+                request_classes,
+            }
+        })
+}
+
 /// Ground bridge: a concrete string list as a ground Z3 `Set` term.
 fn ground_set(items: &[String]) -> Set {
     let mut set = Set::empty(&Sort::string());
@@ -202,6 +248,27 @@ fn signing_to_smt(b: &SshSigningBindingV1) -> SigningSmt {
         dest_hostkey_fingerprints: ground_set(&b.dest_hostkey_fingerprints),
         allow_unbound_destination: Bool::from_bool(b.allow_unbound_destination),
         sshsig_namespaces: ground_set(&b.sshsig_namespaces),
+    }
+}
+
+fn scope_to_smt(s: &ProviderScopeV1) -> ProviderScopeSmt {
+    ProviderScopeSmt {
+        provider: Z3String::from(s.provider.as_str()),
+        any_endpoint_host: Bool::from_bool(s.any_endpoint_host),
+        endpoint_host: Z3String::from(s.endpoint_host.as_str()),
+        any_model: Bool::from_bool(s.any_model),
+        models: ground_set(&s.models),
+    }
+}
+
+fn egress_to_smt(b: &InferenceEgressBindingV1) -> EgressSmt {
+    EgressSmt {
+        scope_present: std::array::from_fn(|i| Bool::from_bool(i < b.provider_scopes.len())),
+        scopes: std::array::from_fn(|i| {
+            scope_to_smt(&b.provider_scopes.get(i).cloned().unwrap_or_default())
+        }),
+        any_request_class: Bool::from_bool(b.any_request_class),
+        request_classes: ground_set(&b.request_classes),
     }
 }
 
@@ -255,6 +322,28 @@ proptest! {
             rust_says,
             smt_says,
             "signing order disagreement: child={:?} parent={:?}",
+            child,
+            parent
+        );
+    }
+
+    /// The egress arm and its SMT model must agree on every pair (within
+    /// the grounded slot bound, which the strategy spans exhaustively).
+    #[test]
+    fn egress_leq_matches_is_at_most_as_permissive_as(
+        child in egress_strategy(),
+        parent in egress_strategy(),
+    ) {
+        let rust_says = Binding::InferenceEgressV1(child.clone())
+            .is_at_most_as_permissive_as(&Binding::InferenceEgressV1(parent.clone()));
+        let smt_says = grant_holds(egress_leq(
+            &egress_to_smt(&child),
+            &egress_to_smt(&parent),
+        ));
+        prop_assert_eq!(
+            rust_says,
+            smt_says,
+            "egress order disagreement: child={:?} parent={:?}",
             child,
             parent
         );
@@ -319,5 +408,43 @@ fn smt_refuses_unbound_destination_under_any_destination() {
     assert!(grant_holds(signing_leq(
         &signing_to_smt(&parent),
         &signing_to_smt(&child)
+    )));
+}
+
+/// Grants' third decisive counterexample (the endpoint clause in
+/// `an_endpoint_scoped_provider_is_under_an_endpoint_agnostic_one`): a
+/// DIFFERENT pinned host is a sideways move, refused in both directions —
+/// while pinning under an any-host parent is a legal narrowing.
+#[test]
+fn smt_refuses_the_endpoint_sideways_move() {
+    let scoped = |host: Option<&str>| InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
+            provider: "openai_compatible".into(),
+            any_endpoint_host: host.is_none(),
+            endpoint_host: host.unwrap_or("").into(),
+            any_model: false,
+            models: vec!["m".into()],
+        }],
+        any_request_class: false,
+        request_classes: vec!["mid".into()],
+    };
+    let narrow = scoped(Some("api.groq.com"));
+    let other = scoped(Some("api.together.xyz"));
+    let broad = scoped(None);
+    assert!(!grant_holds(egress_leq(
+        &egress_to_smt(&narrow),
+        &egress_to_smt(&other)
+    )));
+    assert!(!grant_holds(egress_leq(
+        &egress_to_smt(&other),
+        &egress_to_smt(&narrow)
+    )));
+    assert!(grant_holds(egress_leq(
+        &egress_to_smt(&narrow),
+        &egress_to_smt(&broad)
+    )));
+    assert!(!grant_holds(egress_leq(
+        &egress_to_smt(&broad),
+        &egress_to_smt(&narrow)
     )));
 }

@@ -20,6 +20,8 @@
 //! | `Vec<String>` set dimension | [`Set`] over the `String` sort, native subset |
 //! | wildcard dim (`any_*` bit + set) | `(Bool, Set)`; [`dim_leq`] = `p_any ∨ (¬c_any ∧ c ⊆ p)` |
 //! | bool grant bit (`allow_*`) | `c ⇒ p` |
+//! | scalar string (`provider`, `endpoint_host`) | `String` term, equality only |
+//! | egress `provider_scopes` (variable length) | [`EGRESS_SCOPE_BOUND`] fixed slots + presence bits |
 //!
 //! Membership is by equality only — the orders never inspect string
 //! structure (no `suffixof`, no concatenation) — so every query stays in a
@@ -37,6 +39,26 @@
 //! tactic decides the identical instance in milliseconds. Reproduced on the
 //! system CLI, so it is the solver default, not this crate's bindings.
 //!
+//! # Bounded egress grounding (finding F2)
+//!
+//! The egress arm's ∀∃ (every child scope admitted by some parent scope) is
+//! grounded at [`EGRESS_SCOPE_BOUND`] fixed slots with presence bits — no
+//! real quantifiers anywhere (a `forall_const` encoding risks `Unknown`,
+//! which the safety discipline forbids reading as success). The egress
+//! closure theorem is therefore BOUNDED, unlike the unbounded
+//! admission/signing ones — inherent to grounding a variable-length field —
+//! and is kept honest by the N-independent `scope_match_is_transitive`
+//! lemma plus the lift argument documented on it.
+//!
+//! # Preorder, not partial order (finding F1)
+//!
+//! The egress order is a PREORDER: antisymmetry fails when an any-host
+//! scope absorbs a pinned-host sibling of the same provider (`A ≤ B ∧
+//! B ≤ A` with `A ≠ B` — pinned by `egress_leq_is_not_antisymmetric`).
+//! Harmless for the mint gate (soundness + reflexivity + transitivity
+//! suffice); never build a "grants equal?" comparison from `≤ ∧ ≥`.
+//! Antisymmetry is deliberately NOT claimed for any class.
+//!
 //! # Model boundary (finding F3)
 //!
 //! Cross-class incomparability is deliberately OUTSIDE the model: the
@@ -44,7 +66,7 @@
 //! guard is `cross_class_bindings_are_never_comparable` in
 //! `proxenos-grants`' order tests.
 
-use z3::ast::{Bool, Set};
+use z3::ast::{Bool, Set, String as Z3String};
 use z3::{Solver, Sort, Tactic};
 
 /// A solver for grant-order queries — the plain `smt` tactic, pinned.
@@ -195,6 +217,124 @@ pub fn signing_leq(child: &SigningSmt, parent: &SigningSmt) -> Bool {
     ])
 }
 
+/// Fixed scope-slot count the egress ∀∃ is grounded at.
+///
+/// N=3 is where every alternation phenomenon first manifests: a child scope
+/// matching a NON-POSITIONAL parent slot, and a redundant pinned-host scope
+/// beside an any-host sibling. This is a MODEL bound, not the wire bound —
+/// the Rust-side scope cap is `BINDING_MAX_SET_LEN` (64); the
+/// `scope_match_is_transitive` lemma is what carries the closure argument
+/// to arbitrary N (see its docs).
+pub const EGRESS_SCOPE_BOUND: usize = 3;
+
+/// One `ProviderScopeV1` as SMT terms.
+pub struct ProviderScopeSmt {
+    /// `provider` — open vocabulary, equality-matched (a scalar, not a set).
+    pub provider: Z3String,
+    /// `any_endpoint_host` — the endpoint dimension's wildcard bit.
+    pub any_endpoint_host: Bool,
+    /// `endpoint_host` — equality-matched when pinned.
+    pub endpoint_host: Z3String,
+    /// `any_model` — the model dimension's wildcard bit.
+    pub any_model: Bool,
+    /// `models` — the model dimension's set half.
+    pub models: Set,
+}
+
+impl ProviderScopeSmt {
+    /// A fully symbolic scope; `prefix` keeps distinct scopes distinct.
+    pub fn fresh(prefix: &str) -> Self {
+        Self {
+            provider: Z3String::new_const(format!("{prefix}_provider")),
+            any_endpoint_host: Bool::new_const(format!("{prefix}_any_endpoint_host")),
+            endpoint_host: Z3String::new_const(format!("{prefix}_endpoint_host")),
+            any_model: Bool::new_const(format!("{prefix}_any_model")),
+            models: Set::new_const(format!("{prefix}_models"), &Sort::string()),
+        }
+    }
+}
+
+/// The egress-class binding as SMT terms: [`EGRESS_SCOPE_BOUND`] scope
+/// slots with presence bits (an absent slot's contents are irrelevant —
+/// every use is guarded by its presence bit) plus the request-class dim.
+pub struct EgressSmt {
+    /// Which slots hold a scope.
+    pub scope_present: [Bool; EGRESS_SCOPE_BOUND],
+    /// The slots themselves.
+    pub scopes: [ProviderScopeSmt; EGRESS_SCOPE_BOUND],
+    /// `any_request_class` — the request-class dimension's wildcard bit.
+    pub any_request_class: Bool,
+    /// `request_classes` — the request-class dimension's set half.
+    pub request_classes: Set,
+}
+
+impl EgressSmt {
+    /// A fully symbolic binding; `prefix` keeps distinct bindings distinct.
+    pub fn fresh(prefix: &str) -> Self {
+        Self {
+            scope_present: std::array::from_fn(|i| {
+                Bool::new_const(format!("{prefix}_scope{i}_present"))
+            }),
+            scopes: std::array::from_fn(|i| ProviderScopeSmt::fresh(&format!("{prefix}_scope{i}"))),
+            any_request_class: Bool::new_const(format!("{prefix}_any_request_class")),
+            request_classes: Set::new_const(format!("{prefix}_request_classes"), &Sort::string()),
+        }
+    }
+}
+
+/// One child scope admitted by one parent scope — the transliteration of
+/// the inline closure in the Rust egress arm: provider equal ∧
+/// (`p_any_host` ∨ (`¬c_any_host` ∧ hosts equal)) ∧ [`dim_leq`] on models.
+/// A parent scoped to "any endpoint of this provider" covers a child that
+/// named one; the reverse widens.
+pub fn scope_match(child: &ProviderScopeSmt, parent: &ProviderScopeSmt) -> Bool {
+    Bool::and(&[
+        child.provider.eq(parent.provider.clone()),
+        Bool::or(&[
+            parent.any_endpoint_host.clone(),
+            Bool::and(&[
+                child.any_endpoint_host.not(),
+                parent.endpoint_host.eq(child.endpoint_host.clone()),
+            ]),
+        ]),
+        dim_leq(
+            &child.any_model,
+            &child.models,
+            &parent.any_model,
+            &parent.models,
+        ),
+    ])
+}
+
+/// The egress arm of `is_at_most_as_permissive_as`: the ∀∃ over scopes —
+/// every PRESENT child slot admitted ([`scope_match`]) by some PRESENT
+/// parent slot — grounded at [`EGRESS_SCOPE_BOUND`], plus [`dim_leq`] on
+/// request classes. No quantifiers: the ∀ is a conjunction over child
+/// slots, the ∃ a disjunction over parent slots.
+pub fn egress_leq(child: &EgressSmt, parent: &EgressSmt) -> Bool {
+    let mut conjuncts: Vec<Bool> = Vec::with_capacity(EGRESS_SCOPE_BOUND + 1);
+    for i in 0..EGRESS_SCOPE_BOUND {
+        let admitted = Bool::or(
+            &(0..EGRESS_SCOPE_BOUND)
+                .map(|j| {
+                    Bool::and(&[
+                        parent.scope_present[j].clone(),
+                        scope_match(&child.scopes[i], &parent.scopes[j]),
+                    ])
+                })
+                .collect::<Vec<_>>(),
+        );
+        conjuncts.push(child.scope_present[i].implies(&admitted));
+    }
+    conjuncts.push(dim_leq(
+        &child.any_request_class,
+        &child.request_classes,
+        &parent.any_request_class,
+        &parent.request_classes,
+    ));
+    Bool::and(&conjuncts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +399,102 @@ mod tests {
         let c = SigningSmt::fresh("c");
         let antecedent = Bool::and(&[signing_leq(&a, &b), signing_leq(&b, &c)]);
         assert_proved(&antecedent, &signing_leq(&a, &c));
+    }
+
+    #[test]
+    fn egress_leq_is_reflexive() {
+        let a = EgressSmt::fresh("a");
+        let leq = egress_leq(&a, &a);
+        let vacuity = solver();
+        vacuity.assert(&leq);
+        assert_eq!(vacuity.check(), SatResult::Sat);
+        let proof = solver();
+        proof.assert(leq.not());
+        assert_eq!(proof.check(), SatResult::Unsat);
+    }
+
+    /// The BOUNDED (N = [`EGRESS_SCOPE_BOUND`]) egress closure theorem
+    /// (finding F2): transitivity over fully symbolic bindings within the
+    /// grounded slot count. [`scope_match_is_transitive`] is what carries
+    /// the argument to arbitrary N.
+    #[test]
+    fn egress_narrowing_composes() {
+        let a = EgressSmt::fresh("a");
+        let b = EgressSmt::fresh("b");
+        let c = EgressSmt::fresh("c");
+        let antecedent = Bool::and(&[egress_leq(&a, &b), egress_leq(&b, &c)]);
+        assert_proved(&antecedent, &egress_leq(&a, &c));
+    }
+
+    /// The N-independent lemma behind the bounded theorem — the ∀∃-lift:
+    /// for ANY scope counts, `egress_leq(A, B) ∧ egress_leq(B, C)` gives
+    /// every present A-scope some present B-scope admitting it (the ∃),
+    /// that B-scope some present C-scope admitting IT, and this lemma
+    /// composes the two matches — so every present A-scope is admitted by a
+    /// present C-scope. The request-class dimension composes by `dim_leq`
+    /// transitivity, which the bounded theorem already exercises
+    /// symbolically. Together they make the N=3 bound an honest proof
+    /// device rather than a hope.
+    #[test]
+    fn scope_match_is_transitive() {
+        let a = ProviderScopeSmt::fresh("a");
+        let b = ProviderScopeSmt::fresh("b");
+        let c = ProviderScopeSmt::fresh("c");
+        let antecedent = Bool::and(&[scope_match(&a, &b), scope_match(&b, &c)]);
+        assert_proved(&antecedent, &scope_match(&a, &c));
+    }
+
+    /// A ground predicate is satisfiable iff it folds to `true`.
+    fn holds(pred: &Bool) -> bool {
+        let s = solver();
+        s.assert(pred);
+        matches!(s.check(), SatResult::Sat)
+    }
+
+    fn ground_scope(provider: &str, any_host: bool, host: &str) -> ProviderScopeSmt {
+        ProviderScopeSmt {
+            provider: Z3String::from(provider),
+            any_endpoint_host: Bool::from_bool(any_host),
+            endpoint_host: Z3String::from(host),
+            any_model: Bool::from_bool(true),
+            models: Set::empty(&Sort::string()),
+        }
+    }
+
+    /// Finding F1, pinned executable: the egress order is a PREORDER —
+    /// `A ≤ B ∧ B ≤ A` with `A ≠ B` is reachable, because an any-host
+    /// scope absorbs a pinned-host sibling of the same provider. So no
+    /// future "grants equal?" comparison may be built from `≤ ∧ ≥`.
+    #[test]
+    fn egress_leq_is_not_antisymmetric() {
+        let absent = || ground_scope("", false, "");
+        // A: one any-host scope for the provider.
+        let a = EgressSmt {
+            scope_present: [true, false, false].map(Bool::from_bool),
+            scopes: [
+                ground_scope("openai_compatible", true, ""),
+                absent(),
+                absent(),
+            ],
+            any_request_class: Bool::from_bool(true),
+            request_classes: Set::empty(&Sort::string()),
+        };
+        // B: the same scope PLUS a pinned-host sibling the any-host scope
+        // absorbs. Structurally a different binding.
+        let b = EgressSmt {
+            scope_present: [true, true, false].map(Bool::from_bool),
+            scopes: [
+                ground_scope("openai_compatible", true, ""),
+                ground_scope("openai_compatible", false, "api.groq.com"),
+                absent(),
+            ],
+            any_request_class: Bool::from_bool(true),
+            request_classes: Set::empty(&Sort::string()),
+        };
+        assert!(holds(&egress_leq(&a, &b)), "A ≤ B must hold");
+        assert!(
+            holds(&egress_leq(&b, &a)),
+            "B ≤ A must hold too: a preorder"
+        );
     }
 }

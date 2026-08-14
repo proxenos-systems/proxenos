@@ -35,6 +35,24 @@ Exact/SuffixMatch/Any). The Z3 method `a.suffix(b)` is `str.suffixof(a, b)`
 the Rust code uses; `SuffixMatch` apex-exclusion rides on the leading dot in
 `val` rather than on a special-case arm.
 
+### `grant_lattice_smt` — the grant launch-class orders (gortyn/1.1)
+
+The same one-step-predicate discipline applied to the grant orders in
+`proxenos-grants` (`Binding::is_at_most_as_permissive_as`, one predicate per
+launch class): structs-of-ASTs (`AdmissionSmt`, `SigningSmt`, `EgressSmt`)
+with `fresh(prefix)` constructors, shared `set_leq` / `dim_leq` helpers, and
+in-module closure proofs — reflexivity and transitivity per class, each with
+a `Sat` vacuity guard before the `Unsat` assertion so a broken encoding can
+neither prove vacuously nor pass on `Unknown`. String sets use the Z3 `Set`
+sort with membership by equality only, so the admission/signing theorems hold
+over unbounded sets; the egress scope list is grounded at
+`EGRESS_SCOPE_BOUND` slots (no quantifiers — `forall_const` risks `Unknown`),
+with the `scope_match_is_transitive` lemma carrying the closure argument to
+arbitrary N. The module's pinned `smt`-tactic solver works around a Z3 4.16.0
+default-tactic pathology on ground set-subset conjunctions (documented in the
+module docs). The differential half lives in the same
+`tests/lattice_differential.rs` binary as the host-pattern test.
+
 ### `chain` — bounded reachability
 
 The reachability query allocates fresh Z3 constants for each delegation step
@@ -97,3 +115,7 @@ precomputed subset bits if performance ever demands it.
 `proxenos-capabilities` (the `HostPattern` / lattice it mirrors) and
 `proxenos-types`. It links the system `libz3` (see `README.md`). It pulls in
 no daemon/runtime crate and is reachable from nothing on the request path.
+`proxenos-grants` is a **dev-dependency only** — the differential's Rust
+side. `src/` never touches grants types, which structurally enforces the
+two-implementations independence rule (`grant_lattice_smt` cannot become a
+wrapper over the code it checks).
