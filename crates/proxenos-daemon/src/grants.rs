@@ -7,16 +7,21 @@
 //! `proxenos_kernel::GrantPlane`, constructed in `main` from these settings
 //! plus the store pool and the shared membership handle. Grant-set install and
 //! its file poller are [`install`], gated on the `mesh` feature for the reason
-//! its module docs give.
+//! its module docs give. The ledger's prune sweep lives here too, and is not
+//! gated: the use ledger is seat-local state that a seat can still be holding
+//! from a mesh-enabled run, so its cleanup must not depend on the mesh.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 // The mesh arm's `.context` — and only it; the mesh-less twin has nothing to
 // annotate, so the import is cfg'd rather than left to warn the opt-out build's
 // `-D warnings` clippy lane into failure.
 #[cfg(feature = "mesh")]
 use anyhow::Context as _;
-use proxenos_kernel::EnforcePosture;
+use proxenos_kernel::{EnforcePosture, SqliteGrantLedger};
+use tokio_util::sync::CancellationToken;
 
 use crate::config::GrantsFileConfig;
 
@@ -134,9 +139,150 @@ pub(crate) fn local_endpoint_id(_: &Path, _: bool) -> anyhow::Result<[u8; 32]> {
     Ok([0u8; 32])
 }
 
+/// How often the use ledger is swept.
+///
+/// **Six hours, deliberately not daily.** A row is only eligible once its grant
+/// has been expired for `GRANT_LEDGER_ACCOUNTING_TAIL_SECS` (30 days), so the
+/// sweep's LATENCY genuinely does not matter — what matters is that it fires at
+/// all. A daily tick on a laptop that is asleep 23 hours out of 24 may simply
+/// never come up at the moment it is due, and the ledger then grows without
+/// bound on exactly the machines least able to notice. Four chances a day costs
+/// four indexed `DELETE`s that usually match nothing.
+pub(crate) const GRANT_PRUNE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+/// Wall-clock unix seconds. The `a2a`/`inference` helper, restated rather than
+/// shared because both of those modules are mesh-gated and this one is not.
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Periodically delete ledger rows whose grants expired past the accounting
+/// tail (ADR 0029 decision 9's retention half).
+///
+/// A free function taking its handles rather than an inline closure in `main`,
+/// on the `entitlement::refresh_task` precedent: an inline background loop
+/// cannot be tested, which is precisely why the pool-probe block beside it has
+/// no tests at all.
+///
+/// The clock is read per pass and is the WALL clock. The row's prune key is the
+/// grant's own `expires_at_unix` — a real unix timestamp signed by the phone —
+/// so a monotonic or process-relative clock would compare two different time
+/// bases and either delete nothing forever or delete a live budget's row, which
+/// re-arms it (the decision-9 defect class).
+///
+/// A failed pass warns and waits for the next one. Prune is pure cleanup: the
+/// correct response to a locked or unavailable database is to try again in six
+/// hours, never to take the daemon down over it.
+pub(crate) async fn prune_task(
+    ledger: Arc<SqliteGrantLedger>,
+    interval: Duration,
+    shutdown: CancellationToken,
+) {
+    let mut ticker = tokio::time::interval(interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            _ = ticker.tick() => {
+                match ledger.prune_expired(now_unix()).await {
+                    // The steady state on every healthy seat, four times a day
+                    // forever. Silent by design.
+                    Ok(0) => {}
+                    Ok(rows) => tracing::info!(target: "grants", rows, "grant use-ledger pruned"),
+                    Err(e) => tracing::warn!(
+                        target: "grants",
+                        error = %e,
+                        "grant use-ledger prune failed; retrying next pass"
+                    ),
+                }
+            }
+        }
+    }
+    tracing::debug!(target: "grants", "grant use-ledger prune task stopped");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxenos_grants::GrantLedger as _;
+    use proxenos_kernel::grant_ledger::GRANT_LEDGER_ACCOUNTING_TAIL_SECS;
+    use proxenos_store::Store;
+
+    /// The prune task's three properties in one run, because they are one
+    /// behaviour: the first tick is immediate, the clock it hands the ledger is
+    /// the WALL clock (so the 30-day accounting tail means 30 real days), and
+    /// the shutdown arm exits.
+    ///
+    /// Deliberately NOT `start_paused`. The waits here are SQLite round trips,
+    /// not timers; a paused clock cannot make them deterministic, and it would
+    /// invite auto-advance to fire extra ticks while sqlx is off the runtime.
+    /// The cadence is set past any plausible test runtime instead, so exactly
+    /// one tick can fire and the assertions are about that tick.
+    #[tokio::test]
+    async fn the_prune_task_sweeps_on_its_immediate_first_tick_and_exits_on_shutdown() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let ledger = Arc::new(SqliteGrantLedger::new(store.pool().clone()));
+        let now = now_unix();
+
+        // Two rows on either side of the accounting tail. Both grants are long
+        // expired; only one is past the incident-review window.
+        ledger
+            .try_spend(
+                "g-ancient",
+                5,
+                now,
+                now - GRANT_LEDGER_ACCOUNTING_TAIL_SECS - 1,
+            )
+            .await
+            .unwrap();
+        ledger
+            .try_spend("g-recent", 5, now, now - 86_400)
+            .await
+            .unwrap();
+
+        let rows = async |id: &str| -> i64 {
+            sqlx::query_scalar("SELECT COUNT(*) FROM grant_use_ledger WHERE grant_id = ?1")
+                .bind(id)
+                .fetch_one(store.pool())
+                .await
+                .unwrap()
+        };
+        assert_eq!(rows("g-ancient").await, 1, "seeded");
+
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(prune_task(
+            ledger.clone(),
+            Duration::from_secs(3600),
+            shutdown.clone(),
+        ));
+        for _ in 0..1000 {
+            if rows("g-ancient").await == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(
+            rows("g-ancient").await,
+            0,
+            "the first tick is immediate, and it uses the wall clock"
+        );
+        assert_eq!(
+            rows("g-recent").await,
+            1,
+            "a grant expired a day ago keeps its row for the 30-day review window"
+        );
+
+        shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the prune task exits on shutdown rather than outliving the daemon")
+            .expect("the prune task does not panic");
+    }
 
     fn table(
         enforce: Option<&str>,

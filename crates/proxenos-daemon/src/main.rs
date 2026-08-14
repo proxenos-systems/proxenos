@@ -1042,10 +1042,14 @@ async fn main() -> anyhow::Result<()> {
     let grant_membership = Arc::new(std::sync::RwLock::new(
         proxenos_mesh_cert::AuthorizedSet::default(),
     ));
+    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
+    // inherent method, deliberately not on the `GrantLedger` trait, because that
+    // trait is the verify seam and verify never prunes.
+    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+        store.pool().clone(),
+    ));
     let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
-        Arc::new(proxenos_kernel::SqliteGrantLedger::new(
-            store.pool().clone(),
-        )),
+        grant_ledger.clone(),
         grant_membership.clone(),
         grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
         identity
@@ -1159,6 +1163,16 @@ async fn main() -> anyhow::Result<()> {
     let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
     #[cfg(windows)]
     let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
+
+    // gortyn/1.1 (ADR 0029): the grant use-ledger's prune sweep. Spawned on
+    // every seat, mesh or not — the ledger is seat-local durable state, and a
+    // seat that leaves the fleet still holds whatever rows it accumulated while
+    // it was in it.
+    tasks.spawn(grants::prune_task(
+        grant_ledger,
+        grants::GRANT_PRUNE_INTERVAL,
+        shutdown.clone(),
+    ));
 
     // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
     // first background task (cross-platform; plain HTTP, not a sandbox backend).
