@@ -625,6 +625,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
         DenyReason::LedgerUnavailable,
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
+        DenyReason::SubjectUserUnknown,
     ] {
         // Exhaustive by construction: a new variant fails to compile until it
         // is pinned here — the previous pair-list shape let one ship unpinned.
@@ -640,6 +641,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
             DenyReason::LedgerUnavailable => "ledger_unavailable",
             DenyReason::PromptUnavailable => "prompt_unavailable",
             DenyReason::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+            DenyReason::SubjectUserUnknown => "subject_user_unknown",
         };
         assert_eq!(reason.as_str(), expected);
     }

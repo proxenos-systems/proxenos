@@ -189,12 +189,25 @@ pub enum DenyReason {
     /// which calls for installing the right set, not for re-enrolling the
     /// seat.
     GrantSetScopeMismatch,
+    /// This seat has no resolvable owner user, so there is no subject for a
+    /// grant to name. A grant authorizes a *human* on a seat; a seat with no
+    /// human is not a seat with a permissive default.
+    ///
+    /// **The one variant [`verify`] never returns.** It is raised by the
+    /// enforcement layer *before* a [`VerifyCtx`] can be built at all, because
+    /// [`VerifyCtx::subject_user`] is a `&str` and cannot express absence — the
+    /// alternative, passing an empty subject no minted record can match, is
+    /// provably fail-closed but reports [`Self::NoMatchingGrant`] for a seat
+    /// that is simply unowned. The vocabulary is shared with the verdict path
+    /// on purpose: `grant.denied` has one reason set, not one per layer.
+    SubjectUserUnknown,
 }
 
 impl DenyReason {
     /// The append-only audit reason string.
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::SubjectUserUnknown => "subject_user_unknown",
             Self::NoGrantSet => "no_grant_set",
             Self::GrantSetStale => "grant_set_stale",
             Self::NoMatchingGrant => "no_matching_grant",
@@ -240,10 +253,14 @@ fn specificity(reason: DenyReason) -> u8 {
         // Ranked above an exhausted budget: a fault is strictly nearer the
         // truth than a policy answer we did not actually compute.
         DenyReason::LedgerUnavailable => 6,
-        // The set-level reasons are early returns that never enter the
-        // candidate accumulation, so their rank is cosmetic — but the match
-        // stays exhaustive so a new variant cannot ship unranked.
-        DenyReason::NoGrantSet | DenyReason::GrantSetStale | DenyReason::GrantSetScopeMismatch => 7,
+        // The set- and seat-level reasons are early returns that never enter
+        // the candidate accumulation (SubjectUserUnknown never even reaches
+        // `verify`), so their rank is cosmetic — but the match stays exhaustive
+        // so a new variant cannot ship unranked.
+        DenyReason::NoGrantSet
+        | DenyReason::GrantSetStale
+        | DenyReason::GrantSetScopeMismatch
+        | DenyReason::SubjectUserUnknown => 7,
     }
 }
 
@@ -350,10 +367,24 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid:
 /// Validate the enforcing seat's claimed stable name against its actual
 /// transport identity.
 ///
-/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup.
-/// More than one current device may present the same endpoint id, so reversing
-/// through [`AuthorizedSet::device_uuid_of`] would choose by randomized
-/// `HashMap` iteration and make grant scope nondeterministic.
+/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup:
+/// the caller supplies the name it claims, and the snapshot either binds that
+/// name to this process's actual transport identity or it does not. Reversing —
+/// asking the snapshot which name this endpoint has — would let the installed
+/// set CHOOSE the seat's identity instead of the seat proving one, so a caller
+/// could never be wrong and the check could never fail.
+///
+/// *The original justification here was narrower and is now stale, kept
+/// corrected rather than deleted because the correction changes what a reader
+/// may rely on.* It said a reverse lookup would be nondeterministic because two
+/// devices might share an endpoint id. At cert/snapshot v3 that cannot happen:
+/// `AuthorizedSet::from_snapshot` refuses a snapshot binding one `EndpointId`
+/// under two device UUIDs (ADR 0030 decision 8), so the reverse map is
+/// injective on any set that installs. Determinism is therefore no longer the
+/// reason — the proof obligation is, and it survives any future format change.
+/// A seat that needs to *find* its own name reverses through
+/// [`AuthorizedSet::sole_device_uuid_of`], which fails closed on a tie; this
+/// function is where that name is then *earned*.
 fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
     (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id))
         .then_some(ctx.local_device_uuid)
