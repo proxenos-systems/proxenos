@@ -16,6 +16,10 @@
 mod a2a;
 mod cli;
 mod config;
+// gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
+// the plane exists on every seat, mesh or not, and answers honestly on a
+// mesh-less one rather than being structurally absent.
+mod grants;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -103,6 +107,15 @@ async fn main() -> anyhow::Result<()> {
     let mesh_file = launch.mesh;
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+
+    // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
+    // honour — arming without enrollment, an unparseable posture, a zero
+    // staleness ceiling — fails startup before any state is touched. The
+    // `[mesh]` presence check is the enrollment precondition (ADR 0029 D3),
+    // and it covers the mesh-less BUILD for free: the table cannot be present
+    // there, so `mesh_present` is false and the same guard fires.
+    let grant_settings =
+        grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
 
     let store = Store::open(&state_dir)
         .await
@@ -1011,6 +1024,48 @@ async fn main() -> anyhow::Result<()> {
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 
+    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
+    //
+    // The membership handle is allocated HERE rather than inside the mesh
+    // supervisor because two consumers need it and only one of them is the
+    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
+    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
+    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
+    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
+    //
+    // The subject may legitimately be absent: a seat that has never accepted a
+    // client has an empty `users` table, and the owner row is created by the
+    // first connection. `observe_subject` latches it there. Resolving it with
+    // `get_or_create_local_user` instead would be a trap — on a root-run daemon
+    // that call would claim the single-user slot for root and permanently
+    // AutoCreateRefuse the real operator.
+    let grant_membership = Arc::new(std::sync::RwLock::new(
+        proxenos_mesh_cert::AuthorizedSet::default(),
+    ));
+    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
+        Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+            store.pool().clone(),
+        )),
+        grant_membership.clone(),
+        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
+        identity
+            .seat_user()
+            .await
+            .context("resolve the seat's owner user")?
+            .map(|u| u.id),
+        grant_settings.max_set_staleness_secs,
+        grant_settings.posture,
+    ));
+    tracing::info!(
+        target: "grants",
+        posture = grant_settings.posture.as_str(),
+        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
+        subject = grant_plane.subject_user().unwrap_or_default(),
+        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
+        set_path = %grant_settings.set_path.display(),
+        "grant plane resolved"
+    );
+
     let kernel = Arc::new(Kernel::new(
         identity,
         // Cloned (like the registries below) so the variables stay live for the
@@ -1029,12 +1084,7 @@ async fn main() -> anyhow::Result<()> {
         default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
-        // gortyn/1.1 Chunk C: the grant plane's own commit constructs it here,
-        // from the store pool + the daemon-owned membership handle + the
-        // resolved `[grants]` posture. Until then the type exists and nothing
-        // builds one — the wired-ahead-of-consumer shape `broker` and
-        // `pool_registry` already follow.
-        None,
+        Some(grant_plane.clone()),
     ));
     // byzantion/4.2: install the fleet view unconditionally (the peer_audit
     // OnceLock idiom) — tag 97 always answers; the dry-run merge is gated
@@ -1208,6 +1258,11 @@ async fn main() -> anyhow::Result<()> {
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         cfg.events = Some(events_tx);
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
+        // gortyn/1.1: hand the supervisor the SAME membership handle the grant
+        // plane holds, so the seat the plane resolves and the set the mesh
+        // serves against can never be two different things. The supervisor
+        // stays the one writer; the plane only reads.
+        cfg.authorized = Some(grant_membership.clone());
         // byzantion/3.2: the serving-side a2a handler — the a2a ALPN binds
         // IFF this is Some (fail-closed). The handler needs the seat's own
         // endpoint id for the clause-4 audience resolution; the transport

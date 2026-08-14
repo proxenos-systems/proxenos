@@ -79,6 +79,14 @@ proxenos-capabilities.workspace = true
 # Tracked under the Phase 3 close-out items in CLAUDE.md.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 proxenos-kernel.workspace = true
+# gortyn/1.1 (ADR 0029): the grant plane's daemon half. `proxenos-grants` for
+# the staleness default and (with the enforcement points) the verdict types;
+# `proxenos-mesh-cert` for AuthorizedSet — the membership handle this crate
+# allocates and shares with both the supervisor and the plane. Promoted from
+# dev-deps; both are already in the graph through proxenos-kernel, and both are
+# iroh-free, so the mesh-off dependency guard is unaffected.
+proxenos-grants.workspace = true
+proxenos-mesh-cert.workspace = true
 proxenos-pools.workspace = true
 # v1.0/phase-4 (4.3): the recipe registry the kernel's recipe_launch
 # resolves over.
@@ -120,10 +128,10 @@ proxenos-hcs-helper.workspace = true
 
 [dev-dependencies]
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
-# mesh feature) — cert/snapshot/capability-key fixtures (proxenos-mesh-cert
-# is always-built and iroh-free, so the default gate stays clean) + the
-# memory credential backend for the in-process kernels.
-proxenos-mesh-cert.workspace = true
+# mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
+# fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
+# handle) and no longer needs an entry here. The memory credential backend
+# stays, for the in-process kernels.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 # v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
 # calibrate job end-to-end through the daemon socket.
