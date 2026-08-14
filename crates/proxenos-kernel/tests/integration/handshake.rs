@@ -40,7 +40,7 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
-        Self::start_inner(false).await
+        Self::start_inner(false, None).await
     }
 
     /// The same harness with a live [`proxenos_kernel::GrantPlane`] installed,
@@ -48,11 +48,23 @@ impl Harness {
     /// empty at boot, which is the only state in which the handshake's latch
     /// is observable.
     async fn start_with_grant_plane() -> Self {
-        Self::start_inner(true).await
+        Self::start_inner(true, None).await
     }
 
-    async fn start_inner(with_grant_plane: bool) -> Self {
-        let state = TempDir::new().unwrap();
+    /// The same, over an EXISTING state dir — so a test can restart the daemon
+    /// against a `users` table it has arranged, which is the only way to reach
+    /// the ambiguous-seat case: a second row makes `get_or_create_local_user`
+    /// refuse outright unless the connecting uid's `auth_methods` row already
+    /// exists, and that row is only created by a prior real connection.
+    async fn start_with_grant_plane_at(state: TempDir) -> Self {
+        Self::start_inner(true, Some(state)).await
+    }
+
+    async fn start_inner(with_grant_plane: bool, reuse: Option<TempDir>) -> Self {
+        let state = match reuse {
+            Some(dir) => dir,
+            None => TempDir::new().unwrap(),
+        };
         let store = Store::open(state.path()).await.unwrap();
         let audit: Arc<dyn AuditLog> =
             Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
@@ -163,6 +175,17 @@ impl Harness {
         if let Some(store) = self.store.take() {
             store.close().await;
         }
+    }
+
+    /// Shut down and hand back the state dir, so a caller can arrange the
+    /// `users` table and restart against it.
+    async fn shutdown_keeping_state(mut self) -> TempDir {
+        self.shutdown.cancel();
+        let _ = self.listener_task.await;
+        if let Some(store) = self.store.take() {
+            store.close().await;
+        }
+        self._state
     }
 }
 
@@ -275,6 +298,71 @@ async fn the_handshake_latches_the_grant_plane_subject() {
     second.send(&open_session_frame(1)).await.unwrap();
     let _: proto::ServerFrame = second.recv().await.unwrap().unwrap();
     assert_eq!(plane.subject_user().as_deref(), Some(resp.user_id.as_str()));
+
+    h.shutdown().await;
+}
+
+/// The latch takes the seat's SOLE user, never the connecting one.
+///
+/// `seat_user()` answers `None` for an ambiguous `users` table exactly as it
+/// does for an empty one, and its contract says why: "picking one of them would
+/// silently bind every grant on the seat to whichever row sorted first."
+/// Latching the connecting user would reintroduce that defect through a
+/// different door — binding the plane to whoever dialled first — so an
+/// unownable seat must keep no subject and authorize nothing.
+///
+/// Reaching the two-row state takes a restart: a second row makes
+/// `get_or_create_local_user` refuse outright unless the connecting uid's
+/// `auth_methods` row already exists, and only a prior real connection creates
+/// that.
+#[tokio::test]
+async fn an_ambiguous_seat_latches_no_subject() {
+    // Run 1: an ordinary first connection, which creates this uid's user and
+    // its auth_methods row.
+    let first = Harness::start().await;
+    let mut conn = first.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => {}
+        other => panic!("expected OpenSession, got {other:?}"),
+    }
+    drop(conn);
+    let state = first.shutdown_keeping_state().await;
+
+    // A second human appears on the seat. Auto-create can never produce this —
+    // it is the state the `seat_user()` contract is defence in depth against.
+    let store = Store::open(state.path()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, 'second', 'Second Operator', 'active', \
+                 '2026-08-14T00:00:00Z', '2026-08-14T00:00:00Z')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .execute(store.pool())
+    .await
+    .unwrap();
+    store.close().await;
+
+    // Run 2: the same uid reconnects. `get_or_create_local_user` resolves it
+    // through the existing auth_methods row, so the handshake SUCCEEDS — and
+    // the latch must still decline, because the seat now has no sole owner.
+    let h = Harness::start_with_grant_plane_at(state).await;
+    let plane = h.kernel.grants.clone().expect("the harness installed one");
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => {}
+        other => panic!("the session must still open; only the latch declines: {other:?}"),
+    }
+
+    assert_eq!(
+        plane.subject_user(),
+        None,
+        "an ambiguous seat authorizes nobody — latching the connecting user \
+         would bind every grant on the seat to whoever dialled first"
+    );
 
     h.shutdown().await;
 }
