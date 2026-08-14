@@ -477,6 +477,69 @@ fn candidates<'s>(
     Ok((out, expired_covering))
 }
 
+/// How fresh an installed grant set is, at one instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetFreshness {
+    /// Seconds since the authority composed the set, **saturating**: a
+    /// forward-dated set reports `0` rather than an age that ran backwards.
+    ///
+    /// A `0` therefore means "composed now" OR "composed at any time in the
+    /// future", and [`Self::stale`] does not separate those either — it reports
+    /// whether the forward-dating exceeded the skew allowance, never whether
+    /// forward-dating happened at all. Nothing in this type distinguishes a
+    /// set composed this second from one composed a minute from now, and
+    /// nothing needs to: both are inside the tolerance a distributed clock
+    /// requires.
+    pub age_secs: u64,
+    /// Whether the set is past the ceiling, or forward-dated beyond the skew
+    /// allowance. [`verify`] denies `grant_set_stale` on exactly this.
+    pub stale: bool,
+}
+
+/// The staleness rule for an installed grant set — the ONE implementation.
+///
+/// Extracted so the enforcement path and any read surface cannot disagree about
+/// whether a seat's set is current. [`verify`] is this crate's anti-fork control
+/// for the verdict, and a second copy of this comparison in a diagnostic path
+/// would be a policy fork wearing a diagnostic's clothes: the read would report
+/// "fresh" while enforcement denied, or the reverse, and each would look
+/// locally correct.
+///
+/// Three rules, all load-bearing:
+///
+/// 1. **Age equal to the ceiling is FRESH**; the ceiling plus one second is
+///    stale. The comparison is `>`, matching the phase language "past the
+///    ceiling" — tightening it to `>=` would be a behavior change to a tested
+///    normative-adjacent path for no gain.
+/// 2. **Forward-dating past [`GRANT_SET_FORWARD_SKEW_SECS`] is stale.** A set
+///    dated in the future would make `now - issued_at` saturate to zero and
+///    read as eternally fresh, so a composer bug (JS milliseconds through the
+///    JSON ceremony rail) or a hostile signer could switch the staleness gate
+///    off permanently. Refused outright, the envelope/voucher skew idiom.
+/// 3. Consequently a set forward-dated **beyond** the allowance reports
+///    `age_secs = 0` **and** `stale = true`. That pair is not a contradiction;
+///    it is the only honest rendering of an artifact whose own timestamp is
+///    impossible. A set forward-dated *within* the allowance reports
+///    `age_secs = 0` and `stale = false` — indistinguishable, by design, from
+///    one composed this second.
+///
+/// `max_set_staleness_secs` is the caller's **effective** ceiling —
+/// `min(signer-declared, locally-configured)`, narrow-only. Passing the
+/// configured ceiling alone would ignore a signer asking for a tighter cadence,
+/// which is the widening direction.
+pub fn set_freshness(
+    issued_at_unix: u64,
+    now_unix: u64,
+    max_set_staleness_secs: u64,
+) -> SetFreshness {
+    let age_secs = now_unix.saturating_sub(issued_at_unix);
+    let forward_dated = issued_at_unix > now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS);
+    SetFreshness {
+        age_secs,
+        stale: forward_dated || age_secs > max_set_staleness_secs,
+    }
+}
+
 /// Decide whether `op` is authorized, spending a counted budget if one applies.
 ///
 /// Order, and why it is this order:
@@ -511,17 +574,15 @@ pub async fn verify(
     ctx: &VerifyCtx<'_>,
     ledger: &dyn GrantLedger,
 ) -> Verdict {
-    if let Some(set) = ctx.set {
-        // A set dated in the future would make `now - issued_at` saturate to
-        // zero and read as eternally fresh — so a composer bug (JS milliseconds
-        // through the JSON ceremony rail) or a hostile one could switch the
-        // staleness gate off permanently. Refuse forward-dating outright, the
-        // envelope/voucher skew idiom.
-        if set.issued_at_unix() > ctx.now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS)
-            || ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
-        {
-            return Verdict::Deny(DenyReason::GrantSetStale);
-        }
+    if let Some(set) = ctx.set
+        && set_freshness(
+            set.issued_at_unix(),
+            ctx.now_unix,
+            ctx.max_set_staleness_secs,
+        )
+        .stale
+    {
+        return Verdict::Deny(DenyReason::GrantSetStale);
     }
     let Some(local_device_uuid) = local_device_uuid(ctx) else {
         return Verdict::Deny(DenyReason::SubjectSeatNotMember);
