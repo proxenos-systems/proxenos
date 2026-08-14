@@ -81,7 +81,20 @@ prost = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 proxenos-capabilities = { workspace = true, optional = true }
 proxenos-credentials = { workspace = true, optional = true }
+# The Grants pane (gortyn/1.1) decodes each in-window grant binding with the
+# SAME codecs the enforcement path uses — a display-side decoder would be a
+# policy fork wearing a diagnostic's clothes. Decoding confers no authority
+# (Principle 17). Two edges rather than one because `decode_binding` takes a
+# `GrantProfile` whose fields are private by design, and grants re-exports
+# nothing from mesh-cert, so there is no grants-only path to one. Both are
+# leaf-light: no build.rs, no protoc, no tokio, no iroh, same prost pin.
+#
+# `desktop`-gated, and that gating is load-bearing: `types.rs` is compiled
+# unconditionally by the ubuntu ts-rs drift job, which has no protoc — so the
+# decode lives in `grants.rs` and `types.rs` never names these crates.
+proxenos-grants = { workspace = true, optional = true }
 proxenos-ipc = { workspace = true, optional = true }
+proxenos-mesh-cert = { workspace = true, optional = true }
 proxenos-pools = { workspace = true, optional = true }
 proxenos-proto = { workspace = true, optional = true }
 proxenos-recipes = { workspace = true, optional = true }
@@ -142,7 +155,9 @@ desktop = [
     "dep:reqwest",
     "dep:proxenos-capabilities",
     "dep:proxenos-credentials",
+    "dep:proxenos-grants",
     "dep:proxenos-ipc",
+    "dep:proxenos-mesh-cert",
     "dep:proxenos-pools",
     "dep:proxenos-proto",
     "dep:proxenos-recipes",

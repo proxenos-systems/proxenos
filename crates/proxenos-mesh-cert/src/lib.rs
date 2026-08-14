@@ -1975,6 +1975,36 @@ impl AuthorizedSet {
             .map(|(uuid, _)| uuid.as_str())
     }
 
+    /// The device UUID whose installed cert binds `endpoint_id`, **and only if
+    /// exactly one does** — otherwise `None`, on zero matches and on a tie
+    /// alike. Added at gortyn/1.1 for the grant plane, whose consumers must
+    /// name the seat a grant is scoped to without ever letting that name depend
+    /// on map iteration order.
+    ///
+    /// On any set this crate will build, the tie branch is unreachable: a v3
+    /// snapshot binding one `EndpointId` under two device UUIDs is refused
+    /// whole ([`CertError::DuplicateEndpointBinding`], ADR 0030 decision 8), and
+    /// v1/v2 snapshots no longer verify at all — so the reverse map is
+    /// injective by construction. This returns `None` on a tie anyway, so the
+    /// property is local to the lookup rather than inherited from a refusal
+    /// several hundred lines away, and a future `format_version` that relaxes
+    /// that refusal cannot silently make grant scope order-dependent. It fails
+    /// closed either way: an unresolvable seat authorizes nothing.
+    ///
+    /// This is a claim the caller still has to PROVE. The grant verifier takes
+    /// the resolved name and re-checks it forward through
+    /// [`endpoint_of`](Self::endpoint_of) against this process's actual
+    /// transport identity — see `proxenos_grants::verify`. Resolving backwards
+    /// is how a seat *finds* its name; resolving forwards is how it *earns* it.
+    pub fn sole_device_uuid_of(&self, endpoint_id: &[u8; 32]) -> Option<&str> {
+        let mut matches = self
+            .members
+            .iter()
+            .filter(|(_, m)| &m.endpoint_id == endpoint_id);
+        let (uuid, _) = matches.next()?;
+        matches.next().is_none().then_some(uuid.as_str())
+    }
+
     /// The cert-bound `EndpointId` for `device_uuid`, if it is an authorized
     /// member — public cert claims only. Added at byzantion/3.2 for the
     /// outbound a2a dial (the caller names a peer by its stable device UUID;
@@ -2175,6 +2205,89 @@ mod tests {
             "the loser's endpoint must not be admitted"
         );
         assert_eq!(set.device_uuid_of(&second), None);
+    }
+
+    #[test]
+    fn sole_device_uuid_of_resolves_the_one_bound_name_and_nothing_else() {
+        let root = MeshRoot::generate();
+        let (mine, theirs, stranger) = ([3u8; 32], [4u8; 32], [5u8; 32]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot_for(
+                &root,
+                1,
+                &[
+                    (mine, "00000000-0000-4000-8000-0000000000e1"),
+                    (theirs, "00000000-0000-4000-8000-0000000000e2"),
+                ],
+                &[],
+            ),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        assert_eq!(
+            set.sole_device_uuid_of(&mine),
+            Some("00000000-0000-4000-8000-0000000000e1")
+        );
+        assert_eq!(
+            set.sole_device_uuid_of(&theirs),
+            Some("00000000-0000-4000-8000-0000000000e2")
+        );
+        assert_eq!(
+            set.sole_device_uuid_of(&stranger),
+            None,
+            "an endpoint no cert binds resolves to no seat"
+        );
+        assert_eq!(
+            AuthorizedSet::default().sole_device_uuid_of(&mine),
+            None,
+            "the deny-all boot posture names no seat"
+        );
+    }
+
+    #[test]
+    fn sole_device_uuid_of_refuses_a_tie_where_device_uuid_of_would_pick_one() {
+        // Unreachable through `from_snapshot`: a v3 snapshot binding one
+        // EndpointId under two device UUIDs is refused whole
+        // (DuplicateEndpointBinding). The set is therefore built by hand — the
+        // point of the test is that the LOOKUP fails closed on its own, so a
+        // future format_version relaxing that refusal cannot silently make
+        // grant scope depend on HashMap iteration order. `device_uuid_of` is
+        // asserted alongside to show the two genuinely differ: it answers
+        // `Some(one_of_them)`, chosen by iteration.
+        let shared = [9u8; 32];
+        let mut members = HashMap::new();
+        for uuid in [
+            "00000000-0000-4000-8000-0000000000f1",
+            "00000000-0000-4000-8000-0000000000f2",
+        ] {
+            members.insert(
+                uuid.to_owned(),
+                MemberRecord {
+                    endpoint_id: shared,
+                    capability_pubkey: Vec::new(),
+                },
+            );
+        }
+        let set = AuthorizedSet {
+            ids: HashSet::from([shared]),
+            members,
+            epoch: 1,
+            relay_entries: Vec::new(),
+        };
+
+        assert_eq!(
+            set.sole_device_uuid_of(&shared),
+            None,
+            "a tie names no seat — never one picked by iteration order"
+        );
+        assert!(
+            set.device_uuid_of(&shared).is_some(),
+            "the unqualified reverse lookup DOES pick one; that is the \
+             difference this method exists for"
+        );
     }
 
     #[test]

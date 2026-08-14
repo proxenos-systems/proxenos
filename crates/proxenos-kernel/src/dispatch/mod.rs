@@ -29,6 +29,7 @@
 //! | 85, 87–90 | [`routing`] | routing engine + route aliases |
 //! | 92–95 | [`jobs`] | async jobs |
 //! | 96, 98 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
+//! | 99 | [`grants`] | the installed-grants read (gortyn/1.1) |
 //!
 //! **To add an RPC:** add the match arm in [`run_dispatch`] here, and the
 //! `handle_*` fn in the submodule for its tag range. Thread `Requestor`
@@ -82,6 +83,7 @@ use zeroize::Zeroizing;
 
 mod capabilities;
 mod credentials;
+mod grants;
 mod jobs;
 mod mesh;
 mod pools;
@@ -95,6 +97,7 @@ mod shared;
 // own `use super::*`) resolve unqualified — exactly as when this was one file.
 use capabilities::*;
 use credentials::*;
+use grants::*;
 use jobs::*;
 use mesh::*;
 use pools::*;
@@ -221,6 +224,63 @@ pub async fn handle_connection(
         }
         Err(e) => return Err(KernelError::from(e)),
     };
+
+    // 3b. gortyn/1.1 (ADR 0029): latch the grant plane's subject.
+    //
+    // HERE, and not at startup, because auto-create is a first-connection path:
+    // `main` seeds the plane from `IdentityStore::seat_user()`, which on a seat
+    // that has never accepted a client is `None`, and without a later latch it
+    // stays `None` for the life of the process — a `VerifyCtx` with no subject,
+    // and every verdict denying `subject_user_unknown` until a restart. That is
+    // fail-CLOSED, but it is a total outage shaped like a config error, and
+    // nothing in the enforcement PR would create the subject either.
+    //
+    // The value comes from a RE-READ of `seat_user()`, never from `user` above.
+    // The two differ in exactly the case that matters: `seat_user()` answers
+    // `None` for an ambiguous `users` table (two or more rows) as well as an
+    // empty one, and its own contract explains why — "picking one of them would
+    // silently bind every grant on the seat to whichever row sorted first".
+    // Latching the CONNECTING user would reintroduce that defect through a
+    // different door, binding the plane to whoever dialled first instead of to
+    // whichever row sorted first. Re-reading asks the only honest question —
+    // "does this seat have a sole owner, and who" — and an unownable seat keeps
+    // no subject and authorizes nothing.
+    //
+    // A read the handshake already pays for several times over; the write
+    // happens once per process.
+    //
+    // Deliberately not in the tag-99 read: an inspection surface that
+    // opportunistically repairs plane state is a read with a side effect, and
+    // the next person to add a caller would have no way to know.
+    if let Some(grants) = &kernel.grants {
+        match kernel.identity.seat_user().await {
+            // The equality guard is defence in depth: after
+            // `get_or_create_local_user` resolved `user`, a `Some` here can only
+            // be that same row. If it ever is not, the seat is in a state this
+            // path does not understand, and adopting either answer would be a
+            // guess about whose grants apply.
+            Ok(Some(seat)) if seat.id == user.id => grants.observe_subject(seat.id),
+            // "does not change the latched subject", never "keeps no subject":
+            // the plane may already hold one — seeded at startup from the same
+            // read, or latched by an earlier connection — and these arms
+            // decline to REVISE it rather than clearing it. Nothing here ever
+            // un-latches.
+            Ok(Some(seat)) => tracing::warn!(
+                seat_user = %seat.id.0,
+                connecting_user = %user.id.0,
+                "the seat's sole user is not the connecting user; \
+                 the grant plane does not change the latched subject"
+            ),
+            Ok(None) => tracing::debug!(
+                "no sole seat user (an empty or ambiguous users table); \
+                 the grant plane does not change the latched subject"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "seat-user read failed; the grant plane does not change the latched subject"
+            ),
+        }
+    }
 
     // 4. Open the session (auto-emits session.opened).
     let client = ClientInfo {
@@ -496,6 +556,9 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::QueryMeshStatus(_)) => {
                 handle_query_mesh_status(&mut ctx).await?;
+            }
+            Some(proto::client_frame::Body::QueryInstalledGrants(_)) => {
+                handle_query_installed_grants(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};

@@ -52,7 +52,7 @@ use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
 use crate::relays::{RelayCeiling, effective_relays};
-use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN};
+use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN, SSH_ALPN};
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
 
@@ -280,6 +280,25 @@ pub struct MeshConfig {
     /// audit handle; the ADR 0020 wiring layer). Also self-publishes and
     /// consumes the `coord` directory flag (derived coordinator polling).
     pub serve_coordinator: bool,
+    /// The seat's LIVE membership set, optionally supplied by the caller
+    /// (gortyn/1.1). `Some` = the daemon owns the `Arc` and hands the
+    /// supervisor a clone, so consumers outside this crate — the grant plane's
+    /// seat resolution and its enforcement points — read the SAME installed set
+    /// the mesh serves against, with no round trip through the supervisor loop
+    /// on an authorization path. `None` = the supervisor creates its own, which
+    /// is what every pre-gortyn construction site keeps doing.
+    ///
+    /// **The supervisor stays the ONLY writer.** The install gate takes the
+    /// write lock; every other holder reads. Injection changes who allocates
+    /// the lock, never who mutates it.
+    ///
+    /// Sharing it costs no dependency edge, which is the whole reason this is a
+    /// field rather than an accessor: `AuthorizedSet` lives in
+    /// `proxenos-mesh-cert`, the pure offline trust crate, so a holder gains no
+    /// iroh and no transport vocabulary. An accessor would have forced every
+    /// consumer to be constructed AFTER `MeshSupervisor::start`, which on a
+    /// mesh-less seat means never.
+    pub authorized: Option<Arc<RwLock<AuthorizedSet>>>,
 }
 
 /// Why [`MeshSupervisor::start`] refused to bring the mesh up. All of these
@@ -581,6 +600,12 @@ pub(crate) enum ConnKind {
     /// by the shared `coord_server::serve_conn`, registered so the epoch
     /// sweep covers it like everything else; no presence machinery.
     Coord,
+    /// A fleet-SSH admission connection (gortyn/1.1) — **RESERVED, never
+    /// constructed in practice**: nothing binds [`crate::SSH_ALPN`], so this
+    /// arm exists to keep the reserved name distinguishable from a genuinely
+    /// unknown one and to give the enforcement increment its routing point.
+    /// `register` closes it `ssh-not-served` unconditionally.
+    Ssh,
 }
 
 struct SupervisedConn {
@@ -1606,6 +1631,19 @@ impl SupervisorCore {
     /// set, then every survivor whose SELECTED path transits a relay outside
     /// the effective ceiling (byzantion/5.3). Runs EVERY tick (see the
     /// module docs); idempotent and cheap when nothing is revoked-live.
+    ///
+    /// Both clauses are deliberately KIND-AGNOSTIC — they sweep the whole
+    /// registry — which is why adding a grant-coverage clause here is a
+    /// landmine (gortyn/1.1): an UNSCOPED one applies ssh admission policy to
+    /// EVERY kind and closes any connection lacking incidental ssh coverage;
+    /// presence, a2a, coord and inference are not grant-covered in the
+    /// general case, so the realistic blast radius is fleet-wide. When the
+    /// `proxenos/ssh/1` handler lands, its clause MUST be scoped to
+    /// `ConnKind::Ssh`, and the test that proves it must assert a NON-ssh
+    /// connection SURVIVES the sweep — asserting only the ssh connection's
+    /// teardown passes either way. Retention asks
+    /// `proxenos_grants::covered`; admission asks `verify`. See the `ssh`
+    /// module docs.
     fn sweep(&mut self) {
         let kill: Vec<ConnKey> = {
             let set = self
@@ -1929,6 +1967,8 @@ impl SupervisorCore {
             ConnKind::Inference
         } else if alpn == COORD_ALPN {
             ConnKind::Coord
+        } else if alpn == SSH_ALPN {
+            ConnKind::Ssh
         } else {
             tracing::warn!(
                 target: "mesh",
@@ -1992,6 +2032,25 @@ impl SupervisorCore {
                     return;
                 }
             },
+            // gortyn/1.1: the ALPN is RESERVED and never offered, so this is
+            // unreachable in practice and unconditionally fail-closed. The
+            // enforcement increment turns it into a `match &self.ssh_handler`
+            // whose `None` leg is exactly this — and its sweep clause must be
+            // scoped to `ConnKind::Ssh` (an unscoped one applies ssh policy
+            // to EVERY kind, closing any connection lacking incidental ssh
+            // coverage — realistically the whole mesh). The test
+            // that catches THAT must assert a non-ssh connection SURVIVES the
+            // grant sweep; asserting only the ssh conn's own teardown passes
+            // either way. See the `ssh` module docs.
+            ConnKind::Ssh => {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&conn.peer_id()),
+                    "ssh connection on a reserved, unbound ALPN; closing"
+                );
+                conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
+                return;
+            }
         };
         let peer = conn.peer_id();
         let id = self.next_conn_id;
@@ -2944,12 +3003,14 @@ impl MeshSupervisor {
     ///    dropped loudly); epoch 0 ⇒ config `relay_urls` (the bootstrap
     ///    window — `RelayMode::Custom` via `RelayMap`, or `Disabled` when
     ///    none; never the n0 default);
-    /// 5. bind the endpoint on [`PRESENCE_ALPN`] only, with the
+    /// 5. bind the endpoint on [`PRESENCE_ALPN`] plus each service ALPN whose
+    ///    handler is configured (a2a, inference, coord — fail-closed; the
+    ///    RESERVED [`SSH_ALPN`] is never offered), with the
     ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared
     ///    set, and schedule the initial static-peer dials;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
     ///    startup line that names the resolved policy.
-    pub async fn start(cfg: MeshConfig) -> Result<Self, MeshStartError> {
+    pub async fn start(mut cfg: MeshConfig) -> Result<Self, MeshStartError> {
         let key = load_or_create_transport_key(&cfg.transport_key_path)?;
         let endpoint_id = key.endpoint_id();
         // byzantion/3.1: custody is enforced from birth (a present-but-open
@@ -2988,7 +3049,16 @@ impl MeshSupervisor {
                  chains are accepted (a dev/evidence posture, never production)"
             );
         }
-        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        // Caller-supplied when the daemon wants to read the live set from
+        // outside this crate (gortyn/1.1); its own otherwise. Either way the
+        // install gate below is the one writer, and it starts from whatever
+        // this holds — an injected handle is expected to be `default()` at
+        // startup, and a non-default one would simply be the state the boot
+        // install compares against.
+        let authorized = cfg
+            .authorized
+            .take()
+            .unwrap_or_else(|| Arc::new(RwLock::new(AuthorizedSet::default())));
         let installed = Arc::new(RwLock::new(InstalledSnapshot::default()));
         let ceiling = Arc::new(RwLock::new(RelayCeiling {
             epoch: 0,
@@ -3063,6 +3133,9 @@ impl MeshSupervisor {
         if coord.is_some() {
             alpns.push(COORD_ALPN.to_vec());
         }
+        // `proxenos/ssh/1` is deliberately absent: RESERVED, not bound
+        // (gortyn/1.1). The enforcement increment adds its conditional push
+        // beside these, gated on a configured handler like the rest.
 
         // The self-published directory services (byzantion/2.1 →
         // byzantion/5.4): `presence` always; `a2a` iff the handler is
@@ -3634,7 +3707,46 @@ mod tests {
             inference_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
+            authorized: None,
         }
+    }
+
+    #[tokio::test]
+    async fn an_injected_authorized_handle_is_the_one_the_install_gate_writes() {
+        // gortyn/1.1: the grant plane reads the live membership set from
+        // outside this crate, so the daemon allocates the handle and hands the
+        // supervisor a clone. The property that makes that safe is that
+        // injection changes who ALLOCATES the lock and never who mutates it —
+        // if the gate wrote to some other Arc, an outside reader would sit on a
+        // permanently-empty set and every grant verdict would deny
+        // subject_seat_not_member with nothing to point at.
+        //
+        // Asserted through the boot install, which runs synchronously inside
+        // `start()` before bind — no timers, no poll tick, no flake surface.
+        let dir = tempfile::tempdir().unwrap();
+        let root = MeshRoot::generate();
+        let member = ([1u8; 32], "00000000-0000-4000-8000-0000000000a1");
+        let paths = write_paths(dir.path(), &root, &snapshot_bytes(&root, 1, &[member], &[]));
+
+        let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
+        assert_eq!(shared.read().unwrap().epoch(), 0, "empty before start");
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.authorized = Some(shared.clone());
+        let _sup = MeshSupervisor::start(cfg).await.unwrap();
+
+        let installed = shared.read().unwrap();
+        assert_eq!(
+            installed.epoch(),
+            1,
+            "the gate wrote through the caller's Arc"
+        );
+        assert!(installed.contains(&member.0));
+        assert_eq!(
+            installed.sole_device_uuid_of(&member.0),
+            Some(member.1),
+            "and the seat resolution the grant plane depends on works off it"
+        );
     }
 
     #[tokio::test]
@@ -3852,6 +3964,126 @@ mod tests {
             "the a2a connection must register (sweep coverage)"
         );
         let _ = tap.try_recv();
+    }
+
+    /// The ALPN registry is APPEND-ONLY and every string in it is
+    /// wire-visible forever, so the LITERALS are pinned against the symbols
+    /// here. Every other test in this crate refers to an ALPN by its
+    /// constant and would therefore accept any value: a typo in a const
+    /// would ship green into a registry that can never be corrected, only
+    /// appended to. The doc-citation lint does not cover this — it compares
+    /// numeric constants only.
+    #[test]
+    fn alpn_registry_literals_are_frozen() {
+        assert_eq!(PRESENCE_ALPN, b"proxenos/presence/1".as_slice());
+        assert_eq!(A2A_ALPN, b"proxenos/a2a/1".as_slice());
+        assert_eq!(INFERENCE_ALPN, b"proxenos/inference/1".as_slice());
+        assert_eq!(COORD_ALPN, b"proxenos/coord/1".as_slice());
+        assert_eq!(SSH_ALPN, b"proxenos/ssh/1".as_slice());
+    }
+
+    /// Enough of an [`InferenceHandler`] to make the inference ALPN bind, so
+    /// the ssh test can turn every conditional service ON. Refusing needs no
+    /// body channel.
+    struct StubInference;
+
+    #[async_trait::async_trait]
+    impl InferenceHandler for StubInference {
+        async fn serve(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _header: crate::inference::InfHeader,
+            _body: Vec<u8>,
+        ) -> crate::inference::InferenceOutcome {
+            crate::inference::InferenceOutcome::Refused {
+                reason: "stub".into(),
+            }
+        }
+    }
+
+    /// gortyn/1.1: `proxenos/ssh/1` is RESERVED, not bound. Unlike
+    /// a2a/inference/coord — each of which has a serving-on leg — there is no
+    /// handler to configure, so a live supervisor must refuse the dial
+    /// ALWAYS. The outside-in twin of
+    /// `register_routes_ssh_fail_closed_and_never_registers`: this one proves
+    /// the ALPN never reaches `start()`'s offer list, that one proves the
+    /// routing arm refuses if a connection somehow arrives anyway.
+    #[tokio::test]
+    async fn ssh_alpn_never_offered_by_a_live_supervisor() {
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_p = random_secret();
+        let id_p = *sk_p.public().as_bytes();
+        let root = MeshRoot::generate();
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[
+                (id_s, "00000000-0000-4000-8000-0000000000d4"),
+                (id_p, "00000000-0000-4000-8000-0000000000d3"),
+            ],
+            &[],
+        );
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let p = Arc::new(
+            IrohTransport::bind_local(
+                sk_p,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(peer_set.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+
+        // Turn EVERY conditional service ON. Against an all-services-off
+        // supervisor this test would prove only "nothing but presence is
+        // bound", which a mis-conditioned ssh push also satisfies; with all
+        // three conditions true, a push mis-gated on ANY of them is caught.
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.a2a_handler = Some(StubHandler::new());
+        cfg.inference_handler = Some(Arc::new(StubInference));
+        cfg.serve_coordinator = true;
+        let (_tap, sup) = start_tapped(cfg).await;
+        let s_hints = sup.bound_sockets();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // Liveness FIRST, so a later refusal cannot be an accept loop that
+        // was not yet polled: presence is always bound...
+        let presence = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, PRESENCE_ALPN)).await;
+        assert!(
+            matches!(presence, Ok(Ok(_))),
+            "presence stays bound alongside the reserved name"
+        );
+        // ...and EVERY configured service binds, so refusal is not this
+        // supervisor's blanket answer to every dial, and no service
+        // condition can be the one an ssh push was wrongly gated on.
+        for (alpn, what) in [
+            (A2A_ALPN, "a2a"),
+            (INFERENCE_ALPN, "inference"),
+            (COORD_ALPN, "coord"),
+        ] {
+            let ok = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, alpn)).await;
+            assert!(
+                matches!(ok, Ok(Ok(_))),
+                "a configured {what} handler binds its ALPN — the offer list is non-trivial"
+            );
+        }
+
+        // dev-p is a MEMBER and the endpoint is demonstrably serving all four
+        // bound ALPNs, so this refusal is the unoffered ssh ALPN — not
+        // admission, not liveness, not a blanket refusal.
+        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, SSH_ALPN)).await;
+        assert!(
+            matches!(refused, Ok(Err(_))),
+            "the reserved ssh ALPN must never be offered"
+        );
+        token.cancel();
+        run.await.unwrap();
     }
 
     #[tokio::test]
@@ -7203,6 +7435,84 @@ mod tests {
         );
         core.on_tick(Some(snap2));
         assert_eq!(on.closes(), vec![(CLOSE_REVOKED, b"revoked".to_vec())]);
+        assert!(!core.registry.contains_key(&id_d));
+    }
+
+    /// register()'s ssh routing (gortyn/1.1) — the reserved-not-bound member
+    /// of the fail-closed family. There is no serving-on leg and therefore no
+    /// sweep clause to cover: nothing can register, so the honest pin is
+    /// "always refused, both directions, never in the registry". The
+    /// enforcement increment adds the serving-on and sweep halves HERE, and
+    /// its sweep clause must be scoped to `ConnKind::Ssh` — which this
+    /// family's shape does NOT prove on its own: the discriminating
+    /// assertion is that a non-ssh connection is still REGISTERED after the
+    /// grant sweep runs.
+    #[tokio::test]
+    async fn register_routes_ssh_fail_closed_and_never_registers() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snap1, SnapshotSource::File).installed(),
+            "the epoch-1 base install"
+        );
+
+        // NOTE: `register()` is called directly, so `AdmissionHook` never
+        // runs — this exercises the ROUTING arm alone. dev-d being a member
+        // keeps the fixture honest but proves nothing here; the admission
+        // half is `ssh_alpn_never_offered_by_a_live_supervisor`'s job.
+        let inbound = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
+        assert_eq!(
+            inbound.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"ssh-not-served".to_vec())]
+        );
+        assert!(!core.registry.contains_key(&id_d));
+
+        // Refused identically on the dial leg: there is no outbound
+        // exemption (inference's `Direction::WeDialed` leg has no ssh twin).
+        let outbound = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        assert_eq!(
+            outbound.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"ssh-not-served".to_vec())]
+        );
+        assert!(!core.registry.contains_key(&id_d));
+
+        // The RESERVED name stays distinguishable from a genuinely unknown
+        // one — that distinction is what the routing-chain arm buys, and the
+        // unknown-ALPN arm is unchanged.
+        let bogus = StubConn::with_alpn(id_d, b"proxenos/bogus/1");
+        core.register(Arc::new(bogus.clone()), Direction::TheyDialed);
+        assert_eq!(
+            bogus.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())]
+        );
         assert!(!core.registry.contains_key(&id_d));
     }
 

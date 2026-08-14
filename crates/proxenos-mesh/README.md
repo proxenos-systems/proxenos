@@ -18,9 +18,11 @@ transport seam deliberately does not own:
   RTT) surface as ADVISORY liveness only — never a state input, never a
   routing input until byzantion/phase-4.
 
-Scoped hard: M1.3 mesh connections carry the presence protocol and NOTHING
+Scoped hard: a PRESENCE connection carries the presence protocol and NOTHING
 else — no IPC dispatch, no session mint, no attribution over the mesh
 (`future/0022`); unexpected streams on the presence ALPN are closed unread.
+(Service ALPNs joined later — a2a at byzantion/3.2, inference at 4.3, coord
+at 5.4 — each on its own connection kind, carrying no presence machinery.)
 
 All code is behind the crate's `mesh` feature
 (`mesh = ["proxenos-ipc/mesh", …]`). The daemon wires it via its own `mesh`
@@ -31,15 +33,22 @@ still compiles the empty crate — pass `--features mesh` there. Enablement at
 runtime is the `[mesh]` table in `<state_dir>/config.toml` (table presence =
 mesh on).
 
-The supervisor binds exactly ONE ALPN — `proxenos/presence/1` — and mints the
-production ALPN namespace `proxenos/<service>/<version>` (registry
-append-only; `proxenos/a2a/1` and `proxenos/inference/1` are reserved names,
-no code). The transport secret is file-custodied at
+The supervisor mints the production ALPN namespace
+`proxenos/<service>/<version>` (registry append-only — the crate docs carry
+the table). It always binds `proxenos/presence/1`, and offers
+`proxenos/a2a/1`, `proxenos/inference/1` and `proxenos/coord/1` each IFF its
+handler (respectively `serve_coordinator`) is configured — fail-closed, so an
+unconfigured service is not merely refused but unreachable.
+`proxenos/ssh/1` is **reserved and NOT bound** (gortyn/1.1): the name and the
+`SshHandler` seam exist so the fleet-SSH increment is wiring, but nothing
+offers or accepts on it. The transport secret is file-custodied at
 `<state_dir>/mesh/transport.key` (0600 at creation, refused if
 group/world-accessible, `Zeroizing` in memory, never logged; the at-rest wrap
-rides `future/0036`). Observability is log-only structured tracing on target
-`mesh` (audit kinds stay 43) — the event list in the crate docs is the
-contract the m13 live-run harness parses.
+rides `future/0036`). Observability is structured tracing on target `mesh`
+plus, since byzantion/2.1, the OPTIONAL `MeshEvent` feed (`MeshConfig::events`)
+— this crate stays audit-free and appends no audit kinds of its own; the
+daemon's pump is what turns feed events into `mesh.*` audit rows. The event
+list in the crate docs is the contract the m13 live-run harness parses.
 
 Tests: the hermetic endpoint-pair matrix + the deterministic sweep-race test
 live in-lib; the presence machine's table/proptest pair is in `tests/`, gated

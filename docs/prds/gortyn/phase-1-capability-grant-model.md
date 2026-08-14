@@ -358,7 +358,7 @@ budget belongs to the live-factor-channel phase and is NOT a spike gate.
 
 The spike runs on a `dev_software` `MeshRoot` rig under the explicit
 `AllowDevSoftware` verifier policy (the standing spike idiom); G6 uses the
-real phone if the ceremony-v4 increment is ready, else records the simulated
+real phone if the ceremony-v5 increment is ready, else records the simulated
 gesture and says so.
 
 ## Threat model
@@ -378,7 +378,8 @@ tampering an auditable act, not an impossible one.
 |---|---|---|---|---|
 | Grant-set artifacts | Authorization records: ids, subjects, seat scopes, classes, bindings, validity, counts — no secrets | Phone → files/AirDrop → seat; optionally coordinator publish → member seats | `<state_dir>/mesh/` beside the snapshot; RAM installed set; phone keeps per-epoch exports | Until superseded by a higher-seq set or operator deletion; phone exports are operator-managed |
 | Seat-local use ledger | Grant id → remaining count, last-use timestamps | Local only (never leaves the seat) | `proxenos-store` SQLite (additive migration) | Rows live while the grant is unexpired + an accounting tail; pruned after expiry |
-| Audit rows (new `grant.*` kinds) | Install/verify/deny events with requestor attribution; grant ids, classes, reasons — never bindings' free text beyond bounded fields | Local hash-chained audit log | `audit_entries` | Indefinite (append-only chain — the standing audit posture) |
+| Audit rows (new `grant.*` kinds) | Install/verify/deny events with requestor attribution; grant ids, classes, reasons — never bindings' free text beyond bounded fields. **Fleet-readable** (threat-model N5): `audit_entries` is served to peers through `QueryAudit` under a `SystemMetadata` envelope, so these rows leave the seat by design | Local hash-chained audit log; readable by fleet peers holding that envelope | `audit_entries` | Indefinite (append-only chain — the standing audit posture) |
+| Installed-grants read (IPC tag 99, gortyn/1.1) | The installed set projected to a local IPC client: set metadata, drop diagnostics, and every verified record — ids, classes, signed subject/seat, windows, counts, `human_in_loop`, and binding bytes for records inside their validity window. A fleet-wide set means this includes OTHER seats' records | Local IPC only, on request — deliberately NOT on the a2a vocabulary; onward to the Grants pane — the first surface on which decoded binding FIELDS cross from the Tauri Rust core into WebView/JS memory (same machine throughout; nothing leaves the box) | RAM only, no disk: projected from the RAM-only plane, and the pane holds one response frame in the WebView's memory | Per request; the pane's frame lives until a successful refresh replaces it, or the session is replaced, the pane unmounts, or the app exits |
 
 ## Custody table
 
@@ -388,11 +389,19 @@ tampering an auditable act, not an impossible one.
 | Root public anchor | `root-pub.sec1` on each seat | Plaintext public key | Seat-local processes (public material) |
 | Grant records / grant-sets | Phone exports, seat state dir, RAM | Signed public material — no secrets by decision 9 | Anyone holding the files (authorization metadata only) |
 | Use ledger | Seat SQLite store | Plaintext rows (counts, ids — no secrets) | Local root (honesty statement above) |
+| Tag-99 response frame (gortyn/1.1) | The app's WebView process, RAM only — never written to disk | Decoded public authorization records, incl. binding contents | Whoever is at the running app; it dies with the pane, the session, or the process |
 
-**Disclosure:** no runtime behavior changes at landing (docs only). Each
-implementation increment discloses via its PRD close text + commit bodies;
-the first shipped enforcement point adds a user-facing note in the phase
-close.
+**Disclosure:** the PRD landed docs-only; implementation increments disclose
+via their PRD close text + commit bodies. **As of gortyn/1.1 Chunk C the phase
+ships runtime behaviour**, all of it additive and none of it able to refuse a
+request: the `[grants]` table (default `off`), grant-set install and its
+poller, the ledger prune sweep, three `grant.*` audit kinds, the tag-99
+read, and the **Grants pane** that renders it — a new always-present entry
+in the app's nav, and the first surface on which decoded binding FIELDS
+cross from the Tauri Rust core into WebView/JS memory (same machine
+throughout; nothing leaves the box). The first shipped ENFORCEMENT point
+is what changes an outcome,
+and it adds a user-facing note in the phase close.
 
 ## Non-goals
 
@@ -428,8 +437,49 @@ phase of its own); any snapshot format change.
   became twelve stems / 36 files, then thirteen / 39 with the same-day
   decode-granularity completion stem (`grant-set-v1-with-undecodable-record`,
   the Sol post-cut review's finding 1 — additive, never a recut).
-- Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
-  inventory) — owner: the spike/build session, with the consumer PRDs.
+- ~~Engine-plane grant shapes for the new doors (tags 27+ / IPC 99+ append-only
+  inventory)~~ — **DECIDED-WITH-TRIGGERS 2026-08-14 (gortyn/1.1 Chunk C)**:
+  IPC **99** is spent on `QueryInstalledGrants`, the seat's own factor-grant
+  plane — a LOCAL read, gated on the EXISTING `SystemMetadata` (the
+  `QueryAudit` twin at tag 13) behind a single `require_grant_read` wrapper,
+  and deliberately absent from the a2a vocabulary. The response shape was
+  operator-ratified at a schema checkpoint after two fresh-context external
+  review passes (Codex GPT-5.6 Sol).
+
+  **No capability tag is spent.** The narrower `GrantObserve` is recorded but
+  neither minted nor numbered — naming a tag this read does not mint would hold
+  a slot nothing has reserved. This SUPERSEDES the Chunk-C kickoff's provisional
+  "tag 27" reservation, on the reviewer's recommendation rather than by
+  independent operator decision; the mint takes whichever tag is free at the
+  time.
+
+  Two triggers mint it, and either one fires ⇒ mint BEFORE the change lands:
+  (1) a second local principal appears — today `get_or_create_local_user`
+  refuses one, so the boundary protects nobody, but the delta it would buy is
+  SUBSTANTIAL: the three set-lifecycle `grant.*` kinds carry only set metadata
+  plus the ids of revoked and duplicated grants, with no class, subject,
+  validity window, budget or per-operation denial reason, so tag 99 adds all of
+  those AND the bindings — naming which peer seats may dial SSH in and which
+  providers and models are authorized. It is the whole authorization graph;
+  (2) **anyone proposes a grant-read op on the a2a
+  vocabulary** — the sharper trigger, and it FAILS OPEN, because `a2a.rs`'s
+  rule that each op's envelope must dominate the same grant its local gate
+  demands would mechanically hand such an op `SystemMetadata`, handing every
+  peer already holding a `query_audit` envelope the peer seat's binding graph
+  with no new authorization decision anywhere.
+
+  The trigger text lives in three places besides this entry: the tag-99
+  handler's doc comment (the point where someone would add the a2a op), the
+  `## Factor-signed grant plane` section of `docs/architecture/invariants.md`,
+  and the CLAUDE.md checklist line pointing at it. The response shape is an
+  INVENTORY, never a verdict — see that invariants section for the full rules.
+- Whether the installed-grants read should carry a grant's SPENT count —
+  deferred at the same checkpoint, not rejected. The most useful fact for an
+  operator is "3 of 10 uses left", and only the ledger has it, but reading it
+  widens the Chunk-B-frozen `GrantLedger` seam with a method whose rustdoc
+  would have to carry a load-bearing "advisory only; `verify` must never call
+  this, because read-then-spend is precisely the race `try_spend` exists to
+  prevent". Revisit once the spike has exercised the seam.
 - Final latency/size targets — set after first spike baselines (house rule).
 - Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030
   renumbered it: the device-identity `existing`/`new` split takes v4 and lands
@@ -552,15 +602,20 @@ vectors and freeze-table rows; the `proxenos-grants` crate (registry, binding
 codecs, partial orders, verdict logic, ledger trait); the seat-local ledger
 migration; grant-set install + sweep wiring; prover model additions per
 class; **a read surface for installed grants** (an IPC read plus an app pane —
-added gortyn/1.1); the ceremony-v4 + phone assembler increment; spike JSONL
+added gortyn/1.1); the ceremony-v5 + phone assembler increment; spike JSONL
 evidence for G1–G6 under `results/`.
 
 The read surface is listed as a terminal artifact rather than left to the
 consumer phases because without it an operator cannot enumerate what is
-authorized on a seat — which is precisely what makes a mis-owned sequence
+INSTALLED on a seat — which is precisely what makes a mis-owned sequence
 (G2), a reused member name (G5), and a frozen grant-set (G6) undetectable in
-practice. It is an ordinary read in the Fleet-pane mould: no new authority,
-nothing retained, and it is where set freshness surfaces to a human.
+practice. (Installed, not authorized: a fleet-wide set carries other seats'
+records, and applicability additionally needs seat, subject, class,
+membership, binding coverage, posture, freshness and budget.) It is an
+ordinary read in the Fleet-pane mould: no new authority, RAM only and never
+written to disk, and it is where set freshness surfaces to a human. The pane
+does hold one response frame in the WebView's memory while it is open — see
+the data-inventory and custody rows.
 
 ## References
 

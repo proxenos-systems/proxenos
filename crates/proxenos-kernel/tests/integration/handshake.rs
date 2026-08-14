@@ -28,6 +28,10 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
+/// This harness's transport `EndpointId`. Non-zero so a snapshot binding it is
+/// distinguishable from an unset field.
+const GRANT_LOCAL_ENDPOINT: [u8; 32] = [0x5e; 32];
+
 struct Harness {
     _state: TempDir,
     _sock: TempDir,
@@ -36,11 +40,39 @@ struct Harness {
     kernel: Arc<Kernel>,
     store: Option<Store>,
     shutdown: CancellationToken,
+    /// The membership handle the grant plane reads, so a test can enrol the
+    /// seat the way the mesh supervisor's install gate would. `None` unless a
+    /// plane was installed.
+    grant_membership: Option<Arc<std::sync::RwLock<proxenos_mesh_cert::AuthorizedSet>>>,
 }
 
 impl Harness {
     async fn start() -> Self {
-        let state = TempDir::new().unwrap();
+        Self::start_inner(false, None).await
+    }
+
+    /// The same harness with a live [`proxenos_kernel::GrantPlane`] installed,
+    /// seeded with NO subject — the state of a seat whose `users` table was
+    /// empty at boot, which is the only state in which the handshake's latch
+    /// is observable.
+    async fn start_with_grant_plane() -> Self {
+        Self::start_inner(true, None).await
+    }
+
+    /// The same, over an EXISTING state dir — so a test can restart the daemon
+    /// against a `users` table it has arranged, which is the only way to reach
+    /// the ambiguous-seat case: a second row makes `get_or_create_local_user`
+    /// refuse outright unless the connecting uid's `auth_methods` row already
+    /// exists, and that row is only created by a prior real connection.
+    async fn start_with_grant_plane_at(state: TempDir) -> Self {
+        Self::start_inner(true, Some(state)).await
+    }
+
+    async fn start_inner(with_grant_plane: bool, reuse: Option<TempDir>) -> Self {
+        let state = match reuse {
+            Some(dir) => dir,
+            None => TempDir::new().unwrap(),
+        };
         let store = Store::open(state.path()).await.unwrap();
         let audit: Arc<dyn AuditLog> =
             Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
@@ -65,6 +97,26 @@ impl Harness {
         ));
         let backend_adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> =
             Arc::from(Vec::new());
+        let grant_membership = with_grant_plane.then(|| {
+            Arc::new(std::sync::RwLock::new(
+                proxenos_mesh_cert::AuthorizedSet::default(),
+            ))
+        });
+        let grants = grant_membership.clone().map(|membership| {
+            Arc::new(proxenos_kernel::GrantPlane::new(
+                Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+                    store.pool().clone(),
+                )),
+                membership,
+                GRANT_LOCAL_ENDPOINT,
+                // The seat has no owner row yet — exactly what `main` reads out
+                // of `IdentityStore::seat_user()` on a daemon that has never
+                // accepted a client.
+                None,
+                proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+                proxenos_kernel::EnforcePosture::Off,
+            ))
+        });
         let kernel = Arc::new(Kernel::new(
             identity,
             audit,
@@ -80,6 +132,7 @@ impl Harness {
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
+            grants,
         ));
 
         let sock = TempDir::new().unwrap();
@@ -120,6 +173,7 @@ impl Harness {
             kernel,
             store: Some(store),
             shutdown,
+            grant_membership,
         }
     }
 
@@ -133,6 +187,17 @@ impl Harness {
         if let Some(store) = self.store.take() {
             store.close().await;
         }
+    }
+
+    /// Shut down and hand back the state dir, so a caller can arrange the
+    /// `users` table and restart against it.
+    async fn shutdown_keeping_state(mut self) -> TempDir {
+        self.shutdown.cancel();
+        let _ = self.listener_task.await;
+        if let Some(store) = self.store.take() {
+            store.close().await;
+        }
+        self._state
     }
 }
 
@@ -201,6 +266,116 @@ async fn first_frame_must_be_open_session() {
         }
         other => panic!("expected Error, got {other:?}"),
     }
+    h.shutdown().await;
+}
+
+/// gortyn/1.1 (ADR 0029): the handshake latches the grant plane's subject.
+///
+/// `main` seeds the plane from `IdentityStore::seat_user()`, which on a seat
+/// that has never accepted a client is `None`. If nothing latches it
+/// afterwards it stays `None` for the life of the process, a `VerifyCtx` would
+/// carry no subject, and every verdict would deny `subject_user_unknown` until
+/// a restart — fail-closed, but shaped like a total outage. This is the test
+/// that the latch is actually WIRED, not merely written: it drives a real
+/// handshake through `handle_connection` rather than calling `observe_subject`
+/// directly, which is precisely the gap that let an unwired method ship.
+#[tokio::test]
+async fn the_handshake_latches_the_grant_plane_subject() {
+    let h = Harness::start_with_grant_plane().await;
+    let plane = h.kernel.grants.clone().expect("the harness installed one");
+    assert_eq!(
+        plane.subject_user(),
+        None,
+        "a seat with no owner row starts with no subject"
+    );
+
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let resp = match frame.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => r,
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+
+    assert_eq!(
+        plane.subject_user().as_deref(),
+        Some(resp.user_id.as_str()),
+        "the plane's subject is the user peer-credential resolution produced"
+    );
+
+    // A second connection resolves the same OS user, so the latch is a no-op.
+    // (The different-user branch cannot be reached through a real listener —
+    // peer creds are this process's uid — and is covered at the plane.)
+    let mut second = h.connect().await;
+    second.send(&open_session_frame(1)).await.unwrap();
+    let _: proto::ServerFrame = second.recv().await.unwrap().unwrap();
+    assert_eq!(plane.subject_user().as_deref(), Some(resp.user_id.as_str()));
+
+    h.shutdown().await;
+}
+
+/// The latch takes the seat's SOLE user, never the connecting one.
+///
+/// `seat_user()` answers `None` for an ambiguous `users` table exactly as it
+/// does for an empty one, and its contract says why: "picking one of them would
+/// silently bind every grant on the seat to whichever row sorted first."
+/// Latching the connecting user would reintroduce that defect through a
+/// different door — binding the plane to whoever dialled first — so an
+/// unownable seat must keep no subject and authorize nothing.
+///
+/// Reaching the two-row state takes a restart: a second row makes
+/// `get_or_create_local_user` refuse outright unless the connecting uid's
+/// `auth_methods` row already exists, and only a prior real connection creates
+/// that.
+#[tokio::test]
+async fn an_ambiguous_seat_latches_no_subject() {
+    // Run 1: an ordinary first connection, which creates this uid's user and
+    // its auth_methods row.
+    let first = Harness::start().await;
+    let mut conn = first.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => {}
+        other => panic!("expected OpenSession, got {other:?}"),
+    }
+    drop(conn);
+    let state = first.shutdown_keeping_state().await;
+
+    // A second human appears on the seat. Auto-create can never produce this —
+    // it is the state the `seat_user()` contract is defence in depth against.
+    let store = Store::open(state.path()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, 'second', 'Second Operator', 'active', \
+                 '2026-08-14T00:00:00Z', '2026-08-14T00:00:00Z')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .execute(store.pool())
+    .await
+    .unwrap();
+    store.close().await;
+
+    // Run 2: the same uid reconnects. `get_or_create_local_user` resolves it
+    // through the existing auth_methods row, so the handshake SUCCEEDS — and
+    // the latch must still decline, because the seat now has no sole owner.
+    let h = Harness::start_with_grant_plane_at(state).await;
+    let plane = h.kernel.grants.clone().expect("the harness installed one");
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => {}
+        other => panic!("the session must still open; only the latch declines: {other:?}"),
+    }
+
+    assert_eq!(
+        plane.subject_user(),
+        None,
+        "an ambiguous seat authorizes nobody — latching the connecting user \
+         would bind every grant on the seat to whoever dialled first"
+    );
+
     h.shutdown().await;
 }
 
@@ -944,6 +1119,413 @@ async fn query_mesh_status_gates_and_relays_the_report() {
     ));
     conn.send(&query_mesh_status_frame(7)).await.unwrap();
     expect_error(&mut conn, 7, error_codes::PERMISSION_DENIED).await;
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+// =============================================================================
+// gortyn/1.1: the installed-grants read (tag 99)
+// =============================================================================
+
+/// The seat named in each RECORD's signed `seat_device_uuid`.
+const GRANT_SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+/// What the SNAPSHOT binds this harness's endpoint to. Deliberately NOT
+/// [`GRANT_SEAT`]: the response's `local_device_uuid` (live resolution) and a
+/// record's `seat_device_uuid` (the phone's signed statement) are different
+/// facts, and a projection that conflated them would be indistinguishable from
+/// a correct one if the fixture used a single uuid for both.
+const GRANT_LOCAL_SEAT: &str = "00000000-0000-4000-8000-0000000010ca";
+const GRANT_PEER: &str = "00000000-0000-4000-8000-00000000bee2";
+const GRANT_USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+/// Wall-clock seconds. The fixtures anchor to the REAL clock rather than to a
+/// fixed constant, because the handler samples the real clock too — a frozen
+/// fixture `NOW` would put every record's window on the wrong side of the
+/// verdict the moment the constant drifted past the calendar.
+fn grant_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// Enrol the harness's endpoint as [`GRANT_LOCAL_SEAT`] — what the mesh
+/// supervisor's install gate does, so `sole_device_uuid_of` has something to
+/// resolve and `local_device_uuid` can be non-empty.
+fn enrol_harness_seat(h: &Harness, root: &proxenos_mesh_cert::MeshRoot, now: u64) {
+    let cert = root
+        .mint(proxenos_mesh_cert::CertPayload {
+            format_version: 0,
+            endpoint_id: GRANT_LOCAL_ENDPOINT.to_vec(),
+            device_uuid: GRANT_LOCAL_SEAT.to_owned(),
+            role: String::new(),
+            allowed_routes: vec![],
+            chain_depth: 1,
+            not_after_unix: now + 86_400,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: now - 86_400,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+            user_id: String::new(),
+        })
+        .expect("mint cert");
+    let snapshot = root.sign_snapshot(1, &[cert], &[]).expect("sign snapshot");
+    *h.grant_membership
+        .as_ref()
+        .expect("the harness installed a plane")
+        .write()
+        .unwrap() = proxenos_mesh_cert::AuthorizedSet::from_snapshot(
+        &snapshot,
+        &root.root_public_sec1(),
+        now,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("snapshot");
+}
+
+fn installed_grants_frame(req_id: u64) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::QueryInstalledGrants(
+            proto::QueryInstalledGrantsRequest {},
+        )),
+    }
+}
+
+/// Open a session and read tag 99 back over a real connection, asserting the
+/// plane's latched subject is the user that handshake resolved. Checked HERE,
+/// on every tag-99 test, because a projection that hardcoded the field empty
+/// would otherwise satisfy every other assertion in this file.
+async fn read_installed_grants(h: &Harness) -> proto::QueryInstalledGrantsResponse {
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let session_user = match frame.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => r.user_id,
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+    conn.send(&installed_grants_frame(2)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, 2);
+    let resp = match frame.body {
+        Some(proto::server_frame::Body::QueryInstalledGrants(r)) => r,
+        other => panic!("expected QueryInstalledGrants, got {other:?}"),
+    };
+    assert_eq!(
+        resp.latched_subject_user, session_user,
+        "the plane's latched subject is the seat's sole user, which this \
+         handshake just created and latched"
+    );
+    resp
+}
+
+/// One admission record. `empty_binding` exercises the signed-empty case the
+/// mesh-cert layer admits (it bounds the binding's LENGTH, never its emptiness
+/// — per-class decoding is what refuses it).
+fn grant_record(
+    root: &proxenos_mesh_cert::MeshRoot,
+    grant_id: &str,
+    window: (u64, u64),
+    empty_binding: bool,
+) -> proxenos_mesh_cert::GrantRecord {
+    let binding = if empty_binding {
+        Vec::new()
+    } else {
+        proxenos_grants::encode_binding(&proxenos_grants::Binding::SshAdmissionV1(
+            proxenos_grants::binding::SshAdmissionBindingV1 {
+                dialer_device_uuids: vec![GRANT_PEER.into()],
+                target_services: vec!["ssh".into()],
+            },
+        ))
+        .expect("fixture binding")
+    };
+    root.mint_grant_record(
+        proxenos_mesh_cert::GRANT_SSH_ADMISSION_PROFILE_V1,
+        proxenos_mesh_cert::GrantRecordPayload {
+            format_version: proxenos_mesh_cert::GRANT_SSH_ADMISSION_PROFILE_V1.format_version(),
+            grant_id: grant_id.to_owned(),
+            subject_user: GRANT_USER.into(),
+            seat_device_uuid: GRANT_SEAT.into(),
+            class: proxenos_grants::GrantClass::SshAdmission.discriminant(),
+            binding,
+            not_before_unix: window.0,
+            expires_at_unix: window.1,
+            use_count: None,
+            human_in_loop: false,
+        },
+    )
+    .expect("mint record")
+}
+
+/// A seat with a plane and NO set answers a SUCCESS, not an error — and its
+/// plane fields are populated anyway, because posture and ceiling are facts
+/// about the plane, which exists on every seat including a mesh-less one.
+#[tokio::test]
+async fn installed_grants_answers_a_state_when_nothing_is_installed() {
+    let h = Harness::start_with_grant_plane().await;
+    let resp = read_installed_grants(&h).await;
+
+    assert!(
+        resp.installed_set.is_none(),
+        "nothing installed is a STATE, carried by message absence rather than \
+         by a bool that could contradict a populated record list"
+    );
+    assert_eq!(resp.posture, "off");
+    assert_eq!(
+        resp.configured_staleness_secs,
+        proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS
+    );
+    assert_eq!(
+        resp.local_device_uuid, "",
+        "no snapshot binds this endpoint, so the seat names itself nothing"
+    );
+    assert!(resp.evaluated_at_unix > 0);
+    h.shutdown().await;
+}
+
+/// The read projects the WHOLE installed set — signed order, other seats'
+/// records included — and pairs each record's window with its binding.
+#[tokio::test]
+async fn installed_grants_projects_the_whole_set_in_signed_order() {
+    let h = Harness::start_with_grant_plane().await;
+    let plane = h.kernel.grants.clone().expect("the harness installed one");
+    let root = proxenos_mesh_cert::MeshRoot::generate();
+    let now = grant_now();
+    enrol_harness_seat(&h, &root, now);
+
+    // Composed TWO HOURS ago, against a signer cadence of one hour. That
+    // straddle is load-bearing: the set is stale under the signer's ceiling and
+    // fresh under the 90-day local one, so `stale` can only be true if the
+    // EFFECTIVE ceiling reached the predicate. A seconds-old fixture would be
+    // fresh under both and would pass even if `set_freshness` were called with
+    // the configured ceiling.
+    let issued_at = now - 7200;
+
+    // Three records, deliberately NOT in id order so "signed order" and
+    // "sorted" are distinguishable: one live, one already expired, one whose
+    // binding the signer left empty.
+    let signed = root
+        .sign_grant_set(
+            proxenos_mesh_cert::GRANT_SET_PROFILE_V1,
+            7,
+            issued_at,
+            None,
+            Some(3600),
+            vec![
+                grant_record(&root, "g-zulu", (now - 60, now + 86_400), false),
+                grant_record(&root, "g-alpha", (now - 7200, now - 3600), false),
+                grant_record(&root, "g-mike", (now - 60, now + 86_400), true),
+            ],
+        )
+        .expect("sign set");
+    let verified =
+        proxenos_mesh_cert::verify_grant_set(&signed, &root.root_public_sec1(), GRANT_SEAT)
+            .expect("verify set");
+    plane.install_if_greater(verified);
+
+    let resp = read_installed_grants(&h).await;
+    assert_eq!(
+        resp.local_device_uuid, GRANT_LOCAL_SEAT,
+        "the seat's LIVE resolution, from the snapshot binding this endpoint — \
+         NOT any record's signed seat"
+    );
+    let set = resp.installed_set.expect("a set is installed");
+    assert_eq!(set.seq, 7);
+    assert_eq!(
+        set.issued_at_unix, issued_at,
+        "the signed value, echoed verbatim"
+    );
+    // Derived from the response's OWN clock sample, not the test's: the point
+    // of a single `evaluated_at_unix` is that every read-time value agrees with
+    // it, and a tolerance assertion would let a second sample slip in unseen.
+    assert_eq!(
+        set.age_secs,
+        resp.evaluated_at_unix.saturating_sub(set.issued_at_unix),
+        "age is exactly the response's own instant minus issuance"
+    );
+    assert_eq!(set.refresh_interval_secs, 3600, "the signer's own cadence");
+    assert_eq!(
+        set.effective_staleness_secs, 3600,
+        "min(signer, configured): the signer is tighter than the 90-day default"
+    );
+    assert!(
+        set.stale,
+        "and the EFFECTIVE ceiling is what the PREDICATE received: two hours \
+         old is stale under the signer's hour and FRESH under the local 90 \
+         days, so this is false unless the min() actually reached set_freshness"
+    );
+    assert_eq!(set.scope_device_uuid, "", "absent scope = fleet-wide");
+    assert_eq!(set.dropped_unverifiable, 0);
+    assert!(set.dropped_duplicate_ids.is_empty());
+
+    assert_eq!(
+        set.records
+            .iter()
+            .map(|r| r.grant_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["g-zulu", "g-alpha", "g-mike"],
+        "the SIGNER's order, verbatim — sorting would destroy the signer's own \
+         ordering and make two seats render one artifact differently"
+    );
+
+    // The three binding cases, which `within_validity_window` — never
+    // emptiness — is what distinguishes.
+    let live = &set.records[0];
+    assert!(live.within_validity_window);
+    assert!(!live.binding.is_empty(), "current + bytes: decode it");
+    assert_eq!(live.grant_class, "ssh-admission");
+    assert_eq!(
+        live.class_discriminant,
+        proxenos_grants::GrantClass::SshAdmission.discriminant()
+    );
+    assert_eq!(live.subject_user, GRANT_USER, "the SIGNED subject");
+    assert_eq!(live.seat_device_uuid, GRANT_SEAT, "the SIGNED seat");
+    assert_eq!(live.use_count, 0, "absent use_count = uncounted");
+
+    let expired = &set.records[1];
+    assert!(!expired.within_validity_window);
+    assert!(
+        expired.binding.is_empty(),
+        "outside its window the binding is WITHHELD — `valid_at` is the only \
+         door to it, which is what makes a forgotten expiry check a \
+         compile-time failure for every enforcement caller"
+    );
+    assert_eq!(
+        expired.expires_at_unix,
+        now - 3600,
+        "and the window still renders, so a client can say WHY it is withheld"
+    );
+
+    let signed_empty = &set.records[2];
+    assert!(signed_empty.within_validity_window);
+    assert!(
+        signed_empty.binding.is_empty(),
+        "a signed-EMPTY binding verifies at the mesh-cert layer and fails only \
+         at per-class decoding, so current+empty must render MALFORMED — and it \
+         is distinguishable from `withheld` ONLY via within_validity_window"
+    );
+
+    h.shutdown().await;
+}
+
+/// The read is not a consequential operation, so it adds no `grant.*` kind —
+/// but it IS attributed, and the capability gate's own row is what does that.
+/// Both halves matter: a gate that silently stopped auditing would still pass
+/// a test that only asserted absence.
+#[tokio::test]
+async fn installed_grants_adds_no_grant_kind_but_is_still_attributed() {
+    let h = Harness::start_with_grant_plane().await;
+    let before = h
+        .kernel
+        .audit
+        .query(proxenos_audit::AuditQuery::default())
+        .await
+        .unwrap()
+        .len();
+
+    let _ = read_installed_grants(&h).await;
+
+    let after = h
+        .kernel
+        .audit
+        .query(proxenos_audit::AuditQuery::default())
+        .await
+        .unwrap();
+    let delta: Vec<&str> = after
+        .iter()
+        .skip(before)
+        .map(|e| e.event_kind.as_str())
+        .collect();
+    assert!(
+        !delta.iter().any(|k| k.starts_with("grant.")),
+        "a read is not a consequential operation: {delta:?}"
+    );
+    assert!(
+        delta.contains(&"capability.checked"),
+        "but it IS attributed — the gate records who read this seat's \
+         authorization graph: {delta:?}"
+    );
+    h.shutdown().await;
+}
+
+/// The gate is real, and it is `SystemMetadata` — the `QueryAudit` twin.
+/// Revoked through the wire, the tag-98 test's discipline.
+#[tokio::test]
+async fn installed_grants_refuses_a_session_without_system_metadata() {
+    let h = Harness::start_with_grant_plane().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    conn.send(&proto::ClientFrame {
+        request_id: 2,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let system_metadata_id = match frame.body {
+        Some(proto::server_frame::Body::ListCapabilities(l)) => l
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "system_metadata")
+            .expect("the owner session holds SystemMetadata")
+            .id
+            .clone(),
+        other => panic!("expected ListCapabilities, got {other:?}"),
+    };
+
+    // Held: the read answers.
+    conn.send(&installed_grants_frame(3)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::QueryInstalledGrants(_))
+    ));
+
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: system_metadata_id,
+                reason: "test".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::RevokeCapability(_))
+    ));
+
+    // Revoked: the binding graph is no longer readable.
+    conn.send(&installed_grants_frame(5)).await.unwrap();
+    expect_error(&mut conn, 5, error_codes::PERMISSION_DENIED).await;
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// A kernel with NO plane is a wiring fault, not a seat state, and must not be
+/// confused with "nothing installed" — which is a success.
+#[tokio::test]
+async fn installed_grants_is_unavailable_without_a_plane() {
+    let h = Harness::start().await; // no grant plane
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    conn.send(&installed_grants_frame(2)).await.unwrap();
+    let msg = expect_error(&mut conn, 2, error_codes::UNAVAILABLE).await;
+    assert!(msg.contains("grant plane"), "names the failure: {msg}");
 
     drop(conn);
     h.shutdown().await;

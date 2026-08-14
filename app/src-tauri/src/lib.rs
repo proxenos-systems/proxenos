@@ -5,7 +5,7 @@
 //!
 //! Two halves with one boundary: [`types`] is the cross-platform
 //! command DTO surface (ts-rs single source of truth for the
-//! frontend's `src/lib/bindings/`), and the macOS-gated `daemon`
+//! frontend's `src/lib/bindings/`), and the `desktop`-gated `daemon`
 //! module holds the Tauri commands that speak the existing IPC frame
 //! protocol to `proxd` — the app is a *client* of the daemon like any
 //! other; it carries no authority of its own and no daemon code knows
@@ -33,6 +33,8 @@ mod daemon;
 mod endpoint;
 #[cfg(feature = "desktop")]
 mod fleet;
+#[cfg(feature = "desktop")]
+mod grants;
 #[cfg(feature = "desktop")]
 mod jobs;
 #[cfg(feature = "desktop")]
@@ -122,6 +124,7 @@ pub fn run() {
             routing::route_alias_remove,
             routing::route_dry_run,
             fleet::fleet_status,
+            grants::installed_grants,
             mesh_config::fleet_selection_status,
             mesh_config::fleet_selection_set,
             ceremony::ceremony_preview,

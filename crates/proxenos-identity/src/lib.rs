@@ -195,4 +195,29 @@ pub trait IdentityStore: Send + Sync {
     /// List every active role binding for `user_id`, ordered by
     /// `granted_at`.
     async fn list_role_bindings(&self, user_id: UserId) -> Result<Vec<RoleBinding>, IdentityError>;
+    /// The seat's sole owner, or `None` when the `users` table holds zero rows
+    /// **or more than one**. Read-only: it never creates, never audits, and
+    /// never refuses — an unownable seat is a state its caller reports, not an
+    /// error (gortyn/1.1).
+    ///
+    /// The grant plane is the caller that needs one. A factor grant names a
+    /// human `subject_user`, and the enforcement points that must resolve it —
+    /// the inference endpoint's host listener above all — run with no session
+    /// and therefore no `user` to read it from.
+    ///
+    /// **Why this and not `get_or_create_local_user`.** The obvious shortcut is
+    /// to resolve the daemon's own uid through the create path at startup, and
+    /// it is a trap: on a root-run daemon that call lands FIRST and creates the
+    /// row for `root`, after which the real operator's first connection hits
+    /// [`IdentityError::AutoCreateRefused`] forever. Auto-create is a
+    /// first-connection path and must stay one; a reader must not be able to
+    /// claim the single-user slot as a side effect of reading it.
+    ///
+    /// Returning `None` on two-or-more is deliberate rather than
+    /// "first by rowid". v1 is single-user by construction — auto-create
+    /// refuses a second — so a populated multi-row table means an assumption
+    /// this method rests on has already broken, and picking one of them would
+    /// silently bind every grant on the seat to whichever row sorted first.
+    /// Fail closed and let the caller say so.
+    async fn seat_user(&self) -> Result<Option<User>, IdentityError>;
 }

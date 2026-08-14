@@ -151,3 +151,74 @@ export function throughputLabel(
   if (!t) return "—";
   return `${t.tok_per_s.toFixed(1)} @${t.measured_at_concurrency}`;
 }
+
+// --- Unix seconds (the grant plane) ------------------------------------
+//
+// The grant surface carries its times as DECIMAL STRINGS, not numbers:
+// grant timestamps and staleness values are signer- or operator-supplied
+// and unbounded, so a JSON number would round past 2^53 and make two
+// distinct records render identically. These helpers therefore parse with
+// BigInt and fall back to the raw decimal rather than inventing a date for
+// a value JavaScript cannot represent.
+//
+// `relTime` above is not a substitute: it takes RFC 3339 and only ever
+// looks backwards, while a validity window is routinely in the future.
+
+/** Largest whole second `Date` can represent.
+ *
+ * `Date` spans ±100 000 000 days = ±8.64e15 MILLISECONDS, so the second
+ * bound is 8.64e12. (Dividing the millisecond figure again would put the
+ * cutoff around the year 2243 and send ordinary far-future expiries down
+ * the raw-decimal path.) */
+const MAX_DATE_SECS = 8_640_000_000_000n;
+
+/** Parse a decimal-string unix second, or `null` if it isn't one. */
+function parseSecs(s: string): bigint | null {
+  try {
+    return BigInt(s);
+  } catch {
+    return null;
+  }
+}
+
+/** Unix seconds (decimal string) -> a local absolute timestamp.
+ *
+ * Outside `Date`'s range the raw decimal is returned verbatim: a value that
+ * large is itself the finding, and rendering a wrong date would hide it. */
+export function unixTime(secs: string): string {
+  const n = parseSecs(secs);
+  if (n === null) return secs;
+  if (n > MAX_DATE_SECS || n < -MAX_DATE_SECS) return secs;
+  return new Date(Number(n) * 1000).toLocaleString();
+}
+
+/** Unix seconds relative to an explicit base, forwards or backwards.
+ *
+ * The base is a REQUIRED argument, and deliberately: every per-record time
+ * on the grant surface is measured against the frame's own
+ * `evaluated_at_unix`, never the live clock. Passing `Date.now()` here
+ * would let one frame's rows describe two different instants — a row
+ * reading "expired" beside a decoded binding the daemon carried because it
+ * was in-window when the frame was taken. */
+export function relUnix(secs: string, baseSecs: string): string {
+  const n = parseSecs(secs);
+  const base = parseSecs(baseSecs);
+  if (n === null || base === null) return secs;
+  const delta = n - base;
+  const ahead = delta >= 0n;
+  const label = durationLabel((ahead ? delta : -delta).toString());
+  return ahead ? `in ${label}` : `${label} earlier`;
+}
+
+/** A duration in seconds (decimal string) -> a compact "90d" / "24h" label.
+ *
+ * Rounds to the largest whole unit that fits; "0s" for zero. */
+export function durationLabel(secs: string): string {
+  const n = parseSecs(secs);
+  if (n === null) return secs;
+  const v = n < 0n ? -n : n;
+  if (v < 60n) return `${v}s`;
+  if (v < 3600n) return `${v / 60n}m`;
+  if (v < 86400n) return `${v / 3600n}h`;
+  return `${v / 86400n}d`;
+}

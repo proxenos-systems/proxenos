@@ -189,12 +189,25 @@ pub enum DenyReason {
     /// which calls for installing the right set, not for re-enrolling the
     /// seat.
     GrantSetScopeMismatch,
+    /// This seat has no resolvable owner user, so there is no subject for a
+    /// grant to name. A grant authorizes a *human* on a seat; a seat with no
+    /// human is not a seat with a permissive default.
+    ///
+    /// **The one variant [`verify`] never returns.** It is raised by the
+    /// enforcement layer *before* a [`VerifyCtx`] can be built at all, because
+    /// [`VerifyCtx::subject_user`] is a `&str` and cannot express absence — the
+    /// alternative, passing an empty subject no minted record can match, is
+    /// provably fail-closed but reports [`Self::NoMatchingGrant`] for a seat
+    /// that is simply unowned. The vocabulary is shared with the verdict path
+    /// on purpose: `grant.denied` has one reason set, not one per layer.
+    SubjectUserUnknown,
 }
 
 impl DenyReason {
     /// The append-only audit reason string.
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::SubjectUserUnknown => "subject_user_unknown",
             Self::NoGrantSet => "no_grant_set",
             Self::GrantSetStale => "grant_set_stale",
             Self::NoMatchingGrant => "no_matching_grant",
@@ -240,10 +253,14 @@ fn specificity(reason: DenyReason) -> u8 {
         // Ranked above an exhausted budget: a fault is strictly nearer the
         // truth than a policy answer we did not actually compute.
         DenyReason::LedgerUnavailable => 6,
-        // The set-level reasons are early returns that never enter the
-        // candidate accumulation, so their rank is cosmetic — but the match
-        // stays exhaustive so a new variant cannot ship unranked.
-        DenyReason::NoGrantSet | DenyReason::GrantSetStale | DenyReason::GrantSetScopeMismatch => 7,
+        // The set- and seat-level reasons are early returns that never enter
+        // the candidate accumulation (SubjectUserUnknown never even reaches
+        // `verify`), so their rank is cosmetic — but the match stays exhaustive
+        // so a new variant cannot ship unranked.
+        DenyReason::NoGrantSet
+        | DenyReason::GrantSetStale
+        | DenyReason::GrantSetScopeMismatch
+        | DenyReason::SubjectUserUnknown => 7,
     }
 }
 
@@ -350,10 +367,24 @@ fn binding_covers(binding: &Binding, op: &ClassOperation<'_>, local_device_uuid:
 /// Validate the enforcing seat's claimed stable name against its actual
 /// transport identity.
 ///
-/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup.
-/// More than one current device may present the same endpoint id, so reversing
-/// through [`AuthorizedSet::device_uuid_of`] would choose by randomized
-/// `HashMap` iteration and make grant scope nondeterministic.
+/// This deliberately performs a forward `device_uuid` → `EndpointId` lookup:
+/// the caller supplies the name it claims, and the snapshot either binds that
+/// name to this process's actual transport identity or it does not. Reversing —
+/// asking the snapshot which name this endpoint has — would let the installed
+/// set CHOOSE the seat's identity instead of the seat proving one, so a caller
+/// could never be wrong and the check could never fail.
+///
+/// *The original justification here was narrower and is now stale, kept
+/// corrected rather than deleted because the correction changes what a reader
+/// may rely on.* It said a reverse lookup would be nondeterministic because two
+/// devices might share an endpoint id. At cert/snapshot v3 that cannot happen:
+/// `AuthorizedSet::from_snapshot` refuses a snapshot binding one `EndpointId`
+/// under two device UUIDs (ADR 0030 decision 8), so the reverse map is
+/// injective on any set that installs. Determinism is therefore no longer the
+/// reason — the proof obligation is, and it survives any future format change.
+/// A seat that needs to *find* its own name reverses through
+/// [`AuthorizedSet::sole_device_uuid_of`], which fails closed on a tie; this
+/// function is where that name is then *earned*.
 fn local_device_uuid<'a>(ctx: &VerifyCtx<'a>) -> Option<&'a str> {
     (ctx.snapshot.endpoint_of(ctx.local_device_uuid) == Some(ctx.local_endpoint_id))
         .then_some(ctx.local_device_uuid)
@@ -446,6 +477,69 @@ fn candidates<'s>(
     Ok((out, expired_covering))
 }
 
+/// How fresh an installed grant set is, at one instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetFreshness {
+    /// Seconds since the authority composed the set, **saturating**: a
+    /// forward-dated set reports `0` rather than an age that ran backwards.
+    ///
+    /// A `0` therefore means "composed now" OR "composed at any time in the
+    /// future", and [`Self::stale`] does not separate those either — it reports
+    /// whether the forward-dating exceeded the skew allowance, never whether
+    /// forward-dating happened at all. Nothing in this type distinguishes a
+    /// set composed this second from one composed a minute from now, and
+    /// nothing needs to: both are inside the tolerance a distributed clock
+    /// requires.
+    pub age_secs: u64,
+    /// Whether the set is past the ceiling, or forward-dated beyond the skew
+    /// allowance. [`verify`] denies `grant_set_stale` on exactly this.
+    pub stale: bool,
+}
+
+/// The staleness rule for an installed grant set — the ONE implementation.
+///
+/// Extracted so the enforcement path and any read surface cannot disagree about
+/// whether a seat's set is current. [`verify`] is this crate's anti-fork control
+/// for the verdict, and a second copy of this comparison in a diagnostic path
+/// would be a policy fork wearing a diagnostic's clothes: the read would report
+/// "fresh" while enforcement denied, or the reverse, and each would look
+/// locally correct.
+///
+/// Three rules, all load-bearing:
+///
+/// 1. **Age equal to the ceiling is FRESH**; the ceiling plus one second is
+///    stale. The comparison is `>`, matching the phase language "past the
+///    ceiling" — tightening it to `>=` would be a behavior change to a tested
+///    normative-adjacent path for no gain.
+/// 2. **Forward-dating past [`GRANT_SET_FORWARD_SKEW_SECS`] is stale.** A set
+///    dated in the future would make `now - issued_at` saturate to zero and
+///    read as eternally fresh, so a composer bug (JS milliseconds through the
+///    JSON ceremony rail) or a hostile signer could switch the staleness gate
+///    off permanently. Refused outright, the envelope/voucher skew idiom.
+/// 3. Consequently a set forward-dated **beyond** the allowance reports
+///    `age_secs = 0` **and** `stale = true`. That pair is not a contradiction;
+///    it is the only honest rendering of an artifact whose own timestamp is
+///    impossible. A set forward-dated *within* the allowance reports
+///    `age_secs = 0` and `stale = false` — indistinguishable, by design, from
+///    one composed this second.
+///
+/// `max_set_staleness_secs` is the caller's **effective** ceiling —
+/// `min(signer-declared, locally-configured)`, narrow-only. Passing the
+/// configured ceiling alone would ignore a signer asking for a tighter cadence,
+/// which is the widening direction.
+pub fn set_freshness(
+    issued_at_unix: u64,
+    now_unix: u64,
+    max_set_staleness_secs: u64,
+) -> SetFreshness {
+    let age_secs = now_unix.saturating_sub(issued_at_unix);
+    let forward_dated = issued_at_unix > now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS);
+    SetFreshness {
+        age_secs,
+        stale: forward_dated || age_secs > max_set_staleness_secs,
+    }
+}
+
 /// Decide whether `op` is authorized, spending a counted budget if one applies.
 ///
 /// Order, and why it is this order:
@@ -480,17 +574,15 @@ pub async fn verify(
     ctx: &VerifyCtx<'_>,
     ledger: &dyn GrantLedger,
 ) -> Verdict {
-    if let Some(set) = ctx.set {
-        // A set dated in the future would make `now - issued_at` saturate to
-        // zero and read as eternally fresh — so a composer bug (JS milliseconds
-        // through the JSON ceremony rail) or a hostile one could switch the
-        // staleness gate off permanently. Refuse forward-dating outright, the
-        // envelope/voucher skew idiom.
-        if set.issued_at_unix() > ctx.now_unix.saturating_add(GRANT_SET_FORWARD_SKEW_SECS)
-            || ctx.now_unix.saturating_sub(set.issued_at_unix()) > ctx.max_set_staleness_secs
-        {
-            return Verdict::Deny(DenyReason::GrantSetStale);
-        }
+    if let Some(set) = ctx.set
+        && set_freshness(
+            set.issued_at_unix(),
+            ctx.now_unix,
+            ctx.max_set_staleness_secs,
+        )
+        .stale
+    {
+        return Verdict::Deny(DenyReason::GrantSetStale);
     }
     let Some(local_device_uuid) = local_device_uuid(ctx) else {
         return Verdict::Deny(DenyReason::SubjectSeatNotMember);

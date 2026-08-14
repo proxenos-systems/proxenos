@@ -37,7 +37,8 @@
      `proxenos-ssh dial %h` / `proxenos-ssh enable`; final name at the build
      session). The draft's daemon-subcommand spelling is rejected unless
      `docs/naming.md` is amended first.
-   - *The dial door* is a new IPC RPC (tags 99+, append-only) that follows
+   - *The dial door* is a new IPC RPC (tags 102+, append-only — 99 is spent on
+     gortyn/1.1's installed-grants read, 100/101 are Error/Event) that follows
      the PTY-attach mode-switch pattern (tag 91): every refusal answers in
      RPC mode BEFORE the connection switches to raw splice framing. It names
      an engine-plane capability grant (Principle 16; shape at the build

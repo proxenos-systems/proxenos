@@ -19,6 +19,7 @@ mod dispatch;
 mod error;
 pub mod error_codes;
 pub mod grant_ledger;
+pub mod grant_plane;
 pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
@@ -26,6 +27,7 @@ mod sandbox_create;
 pub use dispatch::handle_connection;
 pub use error::KernelError;
 pub use grant_ledger::SqliteGrantLedger;
+pub use grant_plane::{EnforcePosture, GrantPlane, GrantSetDisposition};
 pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch};
 pub use sandbox_create::CreateRefusal;
 
@@ -130,6 +132,20 @@ pub struct Kernel {
     pub node: NodeId,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
+    /// The factor-grant plane (gortyn/1.1, ADR 0029): the installed grant set,
+    /// the seat-local use ledger, and the identity a grant is checked against.
+    /// `None` only in kernel-level tests — the daemon constructs one
+    /// unconditionally, on every seat, mesh or not (the `pool_registry` /
+    /// `recipe_registry` `Option` parity).
+    ///
+    /// A plain constructor argument rather than a `OnceLock`, unlike the three
+    /// mesh seams below. Those are late-wired because the supervisor produces
+    /// them AFTER the kernel is built; the plane's inputs — the store pool, the
+    /// daemon-owned membership handle, the transport endpoint id — all exist
+    /// before `Kernel::new` is called. Late-wiring it would misstate its
+    /// availability and leave an authorization surface that can silently be
+    /// unset.
+    pub grants: Option<Arc<grant_plane::GrantPlane>>,
     /// In-memory async-job registry (v1.0/8.2 — `future/0018`). The
     /// session-scoped submit/status/list bookkeeping over the two
     /// recorded long RPCs. Not a datastore: never `None`, never
@@ -162,7 +178,10 @@ pub struct Kernel {
 impl Kernel {
     /// Construct a new kernel.
     // A constructor aggregating the daemon's subsystem handles; a builder would
-    // be premature abstraction for the two call sites (daemon + handshake test).
+    // be premature abstraction for the two call sites (daemon + handshake test)
+    // — which are now four, and this is the fifteenth argument. Recording the
+    // trigger rather than spending the refactor mid-chunk: a SIXTEENTH argument
+    // is when this becomes a `KernelDeps` struct.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         identity: Arc<dyn IdentityStore>,
@@ -179,6 +198,7 @@ impl Kernel {
         default_route_preset: PolicyPreset,
         node: NodeId,
         daemon_version: &'static str,
+        grants: Option<Arc<grant_plane::GrantPlane>>,
     ) -> Self {
         Self {
             identity,
@@ -195,6 +215,7 @@ impl Kernel {
             default_route_preset,
             node,
             daemon_version,
+            grants,
             jobs: Arc::new(jobs::JobRegistry::new()),
             peer_audit: std::sync::OnceLock::new(),
             fleet_view: std::sync::OnceLock::new(),

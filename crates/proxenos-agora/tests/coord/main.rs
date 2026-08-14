@@ -802,6 +802,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
+        authorized: None,
     })
     .await
     .unwrap();
@@ -984,6 +985,7 @@ async fn install_gate_parity_across_personas() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: true,
+        authorized: None,
     })
     .await
     .unwrap();
@@ -1585,6 +1587,7 @@ mod hosted_multitenant {
             inference_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
+            authorized: None,
         })
         .await
         .unwrap();
@@ -1696,6 +1699,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
+        authorized: None,
     })
     .await
     .unwrap();

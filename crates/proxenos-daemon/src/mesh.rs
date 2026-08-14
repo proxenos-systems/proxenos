@@ -170,6 +170,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // sender (it wraps the kernel, which config resolution never sees).
         a2a_handler: None,
         inference_handler: None,
+        // gortyn/1.1: the membership handle the grant plane shares is
+        // allocated by main (which owns both consumers) and injected there,
+        // beside the events sender — config resolution stays pure.
+        authorized: None,
     })
 }
 

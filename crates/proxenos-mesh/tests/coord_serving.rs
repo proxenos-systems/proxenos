@@ -155,6 +155,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         inference_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
+        authorized: None,
     })
     .await
     .unwrap();

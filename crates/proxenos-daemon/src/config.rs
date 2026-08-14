@@ -66,6 +66,49 @@ pub struct FileConfig {
     /// bricks a cross-build config — a mesh-less proxd instead refuses a
     /// present `[mesh]` table loudly at startup.
     pub mesh: Option<MeshFileConfig>,
+    /// The factor-grant plane's config table (gortyn/1.1, ADR 0029). FILE-only,
+    /// like `[mesh]`. Unlike `[mesh]`, **table presence is not enablement** —
+    /// an absent table and `enforce = "off"` mean exactly the same thing, and
+    /// both are the default. The plane installs sets, audits their lifecycle
+    /// and answers the read in every posture; only the verdict is gated.
+    /// Compiled unconditionally for the same reason `[mesh]` is: pure serde, so
+    /// `deny_unknown_fields` never bricks a cross-build config.
+    pub grants: Option<GrantsFileConfig>,
+}
+
+/// The `[grants]` table shape (gortyn/1.1). Every key optional.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GrantsFileConfig {
+    /// `"off"` (the default) | `"audit"` | `"on"`.
+    ///
+    /// - **off** — no verdict is computed; request handling is byte-identical
+    ///   to a daemon built before the plane existed.
+    /// - **audit** — the full verdict is computed and recorded, and the
+    ///   operation proceeds regardless.
+    /// - **on** — the verdict is honoured.
+    ///
+    /// Arming is a config edit, never a redeploy, and that is the primary
+    /// rollback: drop to `"audit"` to keep the signal without the denials, or
+    /// to `"off"`. **Deleting the grant-set file is NOT a rollback** — under
+    /// `"on"` a seat with no installed set denies everything, so removing it
+    /// makes an outage worse rather than better.
+    pub enforce: Option<String>,
+    /// How stale an installed set may be before every new operation denies, in
+    /// seconds. Default `proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS`
+    /// (90 days). The effective ceiling is
+    /// `min(this, the set's signer-declared refresh_interval_secs)` —
+    /// narrow-only, so a signer can tighten this seat and never loosen it.
+    ///
+    /// Zero is REFUSED at startup rather than clamped, on the same reasoning
+    /// that refuses a zero `refresh_interval_secs` at mint: a zero ceiling
+    /// declares every set stale at birth, which is a typo's outcome and never
+    /// an intent.
+    pub max_set_staleness_secs: Option<u64>,
+    /// The grant-set artifact. Default `<state_dir>/mesh/grant-set.bin`.
+    /// Written by the courier/ceremony and never by proxd — the `snapshot.bin`
+    /// idiom.
+    pub set_path: Option<PathBuf>,
 }
 
 /// The `[mesh]` table shape. Every key optional (defaults documented per
@@ -257,6 +300,11 @@ pub struct ResolvedLaunchDefaults {
     /// File-only (no flag/env participates): the `[mesh]` table, passed
     /// through verbatim. Presence = mesh on.
     pub mesh: Option<MeshFileConfig>,
+    /// File-only: the `[grants]` table, passed through verbatim. Unlike
+    /// `[mesh]`, presence is NOT enablement — `crate::grants::Settings::resolve`
+    /// reads the posture out of it, and an absent table resolves exactly as
+    /// `enforce = "off"`.
+    pub grants: Option<GrantsFileConfig>,
 }
 
 /// True iff the operator set this arg explicitly (a CLI flag or an
@@ -317,6 +365,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         backend,
         firecracker_binary: file.firecracker_binary,
         mesh: file.mesh,
+        grants: file.grants,
     }
 }
 
@@ -342,6 +391,7 @@ mod tests {
             backend: Some(BackendChoice::Memory),
             firecracker_binary: None,
             mesh: None,
+            grants: None,
         }
     }
 
@@ -444,6 +494,44 @@ mod tests {
         )
         .unwrap();
         assert!(load(dir.path()).unwrap().mesh.is_none());
+    }
+
+    #[test]
+    fn grants_table_parses_every_key_and_refuses_an_unknown_one() {
+        // deny_unknown_fields makes these three names a permanent compatibility
+        // commitment, so they are pinned from the TOML side rather than only
+        // from the struct: a rename here is a config break for every seat that
+        // already wrote the old spelling.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[grants]\n\
+             enforce = \"audit\"\n\
+             max_set_staleness_secs = 3600\n\
+             set_path = \"/srv/grants.bin\"\n",
+        )
+        .unwrap();
+        let g = load(dir.path()).unwrap().grants.expect("[grants] parses");
+        assert_eq!(g.enforce.as_deref(), Some("audit"));
+        assert_eq!(g.max_set_staleness_secs, Some(3600));
+        assert_eq!(g.set_path.as_deref(), Some(Path::new("/srv/grants.bin")));
+
+        std::fs::write(dir.path().join("config.toml"), "[grants]\nbogus = 1\n").unwrap();
+        assert!(load(dir.path()).is_err(), "an unknown key fails startup");
+    }
+
+    #[test]
+    fn an_empty_grants_table_is_not_enablement_unlike_mesh() {
+        // The one place [grants] deliberately does NOT follow [mesh]: presence
+        // means nothing on its own, and an empty table resolves exactly as
+        // enforce = "off". Deleting the table is a rollback; deleting the
+        // grant-set file is not.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "[grants]\n").unwrap();
+        let g = load(dir.path()).unwrap().grants.expect("table present");
+        assert!(g.enforce.is_none(), "absent = off, applied at resolution");
+        assert!(g.max_set_staleness_secs.is_none());
+        assert!(g.set_path.is_none());
     }
 
     #[test]

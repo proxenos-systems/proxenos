@@ -294,6 +294,21 @@ impl IdentityStore for SqliteIdentityStore {
         .await?;
         rows.into_iter().map(RoleBindingRow::into_binding).collect()
     }
+
+    async fn seat_user(&self) -> Result<Option<User>, IdentityError> {
+        // LIMIT 2, not COUNT-then-fetch: "exactly one" becomes the query's own
+        // shape in a single round trip, and there is no window between the
+        // count and the read for a second row to appear in.
+        let mut rows: Vec<UserRow> = sqlx::query_as(
+            "SELECT id, handle, display_name, status, created_at FROM users LIMIT 2",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.len() != 1 {
+            return Ok(None);
+        }
+        rows.pop().expect("len checked == 1").into_user().map(Some)
+    }
 }
 
 // --- Row types ---
@@ -436,6 +451,64 @@ mod tests {
             version: "0.0.1".to_string(),
             host: "localhost".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn seat_user_on_an_empty_table_answers_none_and_creates_nobody() {
+        let (identity, _audit, store, _tmp) = fresh_env().await;
+
+        assert!(identity.seat_user().await.unwrap().is_none());
+
+        // The assertion that matters. Resolving the seat subject through
+        // `get_or_create_local_user` instead would land the DAEMON's own uid in
+        // the single-user slot on a root-run daemon, and the real operator's
+        // first connection would then hit AutoCreateRefused forever. A reader
+        // must not be able to claim that slot by reading.
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "a read must not populate the users table");
+    }
+
+    #[tokio::test]
+    async fn seat_user_names_the_sole_owner() {
+        let (identity, _audit, _store, _tmp) = fresh_env().await;
+        let created = identity
+            .get_or_create_local_user(sample_os_user("1000", "alice"))
+            .await
+            .unwrap();
+
+        let seat = identity.seat_user().await.unwrap().expect("one user");
+        assert_eq!(seat.id, created.id);
+        assert_eq!(seat.handle, created.handle);
+    }
+
+    #[tokio::test]
+    async fn seat_user_refuses_a_populated_multi_user_table_rather_than_picking_one() {
+        // Unreachable through the auto-create path (it refuses a second user),
+        // so the second row goes in directly: the point is that the LOOKUP
+        // fails closed on its own. A seat whose single-user assumption has
+        // already broken must not silently bind every grant to whichever row
+        // sorted first.
+        let (identity, _audit, store, _tmp) = fresh_env().await;
+        identity
+            .get_or_create_local_user(sample_os_user("1000", "alice"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+             VALUES (?, 'bob', 'Bob', 'active', '2026-08-14T00:00:00Z', '2026-08-14T00:00:00Z')",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        assert!(
+            identity.seat_user().await.unwrap().is_none(),
+            "two owners name no seat subject"
+        );
     }
 
     #[test]

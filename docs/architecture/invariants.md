@@ -77,7 +77,25 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   per-event denial, whose reason vocabulary is the envelope strings + the
   four fast-rejects, append-only from birth; the requester side
   deliberately adds NO kind — `route.decided` already fires per request
-  with the remote attribution fields). New
+  with the remote attribution fields) → **54** (+3
+  `grant.posture_resolved`/`grant.set_installed`/`grant.set_rejected`,
+  gortyn/1.1 — the factor-grant plane's SET-LIFECYCLE kinds, all
+  kernel-initiated (all-`None` actors, the `mesh.snapshot_*` shape):
+  `grant.posture_resolved` fires EVERY boot in every posture including
+  `off`, which is what puts a disarm on the tamper-evident chain rather
+  than only in a rotating log; `grant.set_rejected`'s `reason` is
+  append-only from birth (the nineteen `GrantError::reason()` strings +
+  `decode` + `rollback_refused`) and its two sequence fields are populated
+  ONLY on `rollback_refused`, the one arm where the candidate is
+  authenticated; `grant.set_installed` carries the pinned
+  `authority_key_hex` it verified against and the `revoked_grant_ids` the
+  install omitted — revocation is BY OMISSION, so the diff is the
+  `mesh.peer_removed` obligation discharged as a field, keeping one signed
+  statement to one row; a PARKED delivery (no snapshot binds this seat yet)
+  emits nothing, and the poller's unchanged-bytes memo holds the chain to
+  one row per delivered artifact rather than one per tick;
+  `source ∈ {file, coordinator, publish}` append-only, the
+  `mesh.snapshot_*` vocabulary). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
@@ -241,7 +259,13 @@ See also `docs/architecture/capabilities.md`,
   fleet view, `PoolManage`-gated like the local pool read; a local read, not
   a peer dial — the peer pull is daemon-internal, never a wire surface); **the
   `byzantion/6.1` mesh-status read occupies 98** (`QueryMeshStatus`=98 — the
-  tag-97 twin, `PoolManage`-gated; full text in the mesh section). The
+  tag-97 twin, `PoolManage`-gated; full text in the mesh section); **the
+  `gortyn/1.1` installed-grants read occupies 99**
+  (`QueryInstalledGrants`=99 — the seat's own factor-grant plane,
+  `SystemMetadata`-gated like its nearest twin `QueryAudit` at tag 13; a
+  LOCAL read, deliberately absent from the a2a vocabulary, and behind a
+  single `require_grant_read` wrapper so the recorded `GrantObserve` split
+  is a one-function edit; full text in the grant-plane section). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
@@ -1570,6 +1594,49 @@ Capabilities above; this section covers the app + the distribution build.)
   channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
   the friendly empty state (runtime nav insertion is rejected under no-CLS).
   Its DTOs are codegen'd like every other command's.
+- **The Grants pane (gortyn/1.1) is an ordinary read surface, and it DECODES.**
+  It rides the connected session's existing `system_metadata` — the gate is
+  any session HOLDING that grant, not the owner specifically (v1 is
+  single-operator, so today they coincide) — over the installed-grants read,
+  tag 99, the pane's only wire read, with no new
+  authority (Principle 17 verbatim), and is ALWAYS in the nav: a seat with
+  nothing installed renders the friendly empty state, which is the answer an
+  operator needs before delivering a set. Four rules are load-bearing, each
+  because a plausible alternative is wrong:
+  **(1)** Binding bytes are decoded with the SAME codecs the enforcement path
+  uses (`decode_binding` behind `resolve_grant_profile`, selecting on the
+  authoritative `(class_discriminant, record_format_version)` pair and never on
+  the display string). A display-side decoder would be a policy fork wearing a
+  diagnostic's clothes — the `set_freshness` defect class — and rendering the
+  bytes opaquely instead would review everything about a grant EXCEPT the field
+  naming what it authorizes.
+  **(2)** The inventory is rendered whole: signed order, never sorted, never
+  filtered in the projection. Any view filter is a visible control that states
+  what it hides, because a silent one would hide exactly the mis-scoped or
+  mis-subjected record the pane exists to find.
+  **(3)** Contradictions are REPRESENTED, not resolved. A flag disagreeing with
+  its own signed timestamps (either direction), or bytes carried on a record the
+  response says it withheld, renders as an explicit inconsistency — never as a
+  legitimate withholding or a decode. The byte rule is one-directional and must
+  stay so: bytes ride only when `within_validity_window`, but the converse does
+  NOT hold, because an in-window record with empty bytes is a signed-empty
+  binding that renders MALFORMED. `within_validity_window`, not emptiness, is
+  the discriminator; adding the reverse clause would silently reclassify every
+  signed-empty binding as a protocol fault.
+  **(4)** ONE clock per frame: every per-record time renders against the
+  response's own `evaluated_at_unix`, and only a single "read N ago" line
+  tracks the live clock. There is deliberately NO automatic poll (unlike
+  Fleet's fixed 2.5 s) — every read appends a `capability.checked` row to the
+  append-only chain, and the installed set changes rarely (an operator's
+  delivery, or a parked artifact installing once a snapshot arrives), so
+  polling would buy staleness insurance with indefinite audit growth. The
+  load effect is keyed on the session ID's VALUE, never on `daemon.status`
+  identity: a failed read truth-checks the session via `refresh()`, which
+  reassigns that object, so an identity-keyed effect would spin — re-reading
+  and appending a `capability.denied` row on every turn.
+  Its DTOs are codegen'd like every other command's, and carry unbounded `u64`s
+  as decimal strings (`seq` excepted, capped at `GRANT_SET_MAX_SEQ` = 2^53 - 1)
+  so a JSON number cannot round two distinct records into one.
 
 ---
 
@@ -2649,7 +2716,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
   chunked-symmetric framed streams with progress heartbeats; the stream
-  semantics stay a two-way door behind the ALPN version). The directory
+  semantics stay a two-way door behind the ALPN version);
+  `proxenos/ssh/1` (**RESERVED — not bound**, gortyn/1.1, ADR 0029 — the
+  fleet-SSH stream bridge's admission point. The name and the `SshHandler`
+  seam are reserved; NOTHING binds it: no `MeshConfig` field carries a
+  handler, `start` never offers the ALPN, and `register` closes it
+  `ssh-not-served` unconditionally on BOTH directions — so the reserved name
+  stays distinguishable from an unknown one while remaining unreachable. The
+  enforcement increment wires the handler, and its `sweep` clause MUST be
+  scoped to `ConnKind::Ssh`: an UNSCOPED grant-coverage clause added to the
+  existing `sweep` applies ssh admission policy to EVERY connection kind and
+  closes any connection lacking incidental ssh coverage — presence, a2a,
+  coord and inference are not grant-covered in the general case, so the
+  realistic blast radius is fleet-wide. The assertion that catches it is that
+  a NON-ssh connection SURVIVES the grant sweep, not that the ssh one is torn
+  down, which passes either way. Note also the predicate split: retention
+  asks `covered` (ledger and staleness skipped by design), admission asks
+  `verify` (a new operation — budget spent, staleness enforced). The Rust
+  seam (`SshHandler`) is NOT frozen by this reservation — only the ALPN
+  string is). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
@@ -3267,3 +3352,116 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (ADR 0011) plus a reserved cache counter/epoch field hold the structure so adding
   recovery later is a per-user opt-in, never a fleet re-pair or format break; the
   mechanism itself is `future/0035`, designed-complete and built on demonstrated demand.
+
+## Factor-signed grant plane (gortyn/phase-1, ADR 0029)
+
+The seat-side half of the factor-grant plane: how a signed grant set is
+installed, what the seat records about it, and how an operator reads it back.
+The grant *format* rules stay in §Mesh — this section is the plane that
+consumes them. Enforcement (the three call sites that turn a verdict into a
+refusal) lands with its own PR and its own rules.
+
+- **Enforcement posture is three-valued and defaults OFF.** `[grants].enforce`
+  is `off` | `audit` | `on`; an absent table means `off`, which computes no
+  verdict at all and leaves request handling byte-identical to a daemon built
+  before the plane existed. `audit` computes the whole verdict, records it, and
+  serves anyway — it is not a nicety but the instrument that finds a
+  string-matching defect on a live seat without an outage, and the arming
+  runbook makes it a REQUIRED step rather than an optional one. `enforce !=
+  "off"` with no `[mesh]` table REFUSES STARTUP (the
+  `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
+  fleet enrollment a precondition for every class, so arming without it could
+  only ever deny. Honour the intent or refuse it loudly; never accept it and do
+  nothing.
+- **The plane exists on every seat; the INSTALLER is mesh-gated.** A mesh-less
+  seat still builds a plane and still answers the read — honestly, with nothing
+  installed — because a structurally absent plane could not say so. Install is
+  gated because it needs two artifacts only a mesh seat has: the pinned root
+  anchor to verify against, and a snapshot-bound `device_uuid` to scope-verify
+  with.
+- **Install is install-iff-STRICTLY-greater on `seq`, and equal counts as a
+  rollback** (ADR 0029 decision 4). Revocation is by omission, so two different
+  sets sharing a sequence are two different answers to "what is authorized
+  here", and honouring the second would undo a revocation without ever going
+  backwards. A refused candidate leaves the installed set standing. Byte-
+  identical redelivery is the CALLER's to absorb (the file poller's unchanged-
+  bytes memo, the `last_snapshot_bytes` split), which is also what holds the
+  audit chain to one row per delivered artifact rather than one per tick.
+- **A PARK is not a rejection.** Before a membership snapshot binds this seat's
+  endpoint, no set can be scope-verified at all. That is the ordinary state of
+  every seat between startup and the supervisor's first tick, so the bytes are
+  neither judged nor consumed, and nothing is audited — auditing it would put a
+  row on every unenrolled seat's every poll tick.
+- **The seat names itself by SOLE binding, never by reverse lookup.**
+  `AuthorizedSet::sole_device_uuid_of` answers `None` on zero matches **and on
+  a tie**: picking either would let a seat claim a name the fleet did not
+  uniquely give it. The plane's subject is the identity store's sole seat user
+  by the same rule — `None` for an empty OR an ambiguous `users` table — seeded
+  at startup and otherwise latched by the first handshake, which RE-READS that
+  source rather than trusting the peer it just authenticated. An unownable seat
+  authorizes nothing.
+- **The staleness predicate has ONE implementation**
+  (`proxenos_grants::set_freshness`), shared by the verdict path and the read.
+  Age equal to the ceiling is fresh; forward-dating past
+  `GRANT_SET_FORWARD_SKEW_SECS` is stale; a set forward-dated beyond the
+  allowance reports `age_secs = 0` **and** `stale = true`. Callers pass the
+  EFFECTIVE ceiling — `min(signer-declared, locally-configured)`, narrow-only.
+  A second copy of the comparison in a display path would be a policy fork
+  wearing a diagnostic's clothes.
+- **The three `grant.*` set-lifecycle kinds are append-only**
+  (`grant.posture_resolved`, `grant.set_installed`, `grant.set_rejected`), all
+  kernel-initiated. `grant.posture_resolved` fires EVERY boot in every posture
+  including `off` — that is what puts a disarm on the tamper-evident chain
+  rather than only in a rotating log. `grant.set_rejected`'s `reason` is
+  append-only from birth (the `GrantError::reason()` strings plus `decode` and
+  `rollback_refused`), and its two sequence fields are populated ONLY on
+  `rollback_refused`, the one arm where the candidate is authenticated —
+  elsewhere copying a `seq` out of an unverified payload would put
+  attacker-chosen data on the hash chain. `grant.set_installed` carries the
+  pinned `authority_key_hex` it verified against (a swapped anchor is otherwise
+  indistinguishable from a legitimate install) and the `revoked_grant_ids` the
+  install omitted (revocation is BY OMISSION, so the diff is the
+  `mesh.peer_removed` obligation discharged as a field — one signed statement
+  stays one row). Install audits FIRE-AND-FORGET after the swap: refusing an
+  install because the audit write failed would keep the OLDER set, which means
+  keeping strictly MORE authority.
+- **The installed-grants read (IPC tag 99) is a LOCAL read that adds no new
+  authority.**
+  `SystemMetadata`-gated behind a single `require_grant_read` wrapper, RAM-only,
+  no dial, no mint, and no `grant.*` kind of its own — the tag-97/98 rule that
+  reads are not consequential operations. It is still ATTRIBUTED: the
+  capability gate appends its own `capability.checked` / `capability.denied`, so
+  "no audit" means no kind of this subsystem's, never no attribution. Nothing
+  installed is a SUCCESS with the set absent; a kernel with no plane is
+  `unavailable`, because a daemon always builds one.
+- **The read is an inventory, not a verdict.** It returns EVERY verified record
+  in the installed set — a fleet-wide set carries other seats' records, and
+  verification applies no per-seat filter — in the SIGNED order, never sorted or
+  filtered. Filtering would hide exactly the mis-scoped grant an operator opened
+  it to find; sorting would destroy the signer's own ordering, which is part of
+  what was signed.
+  `within_validity_window` means the window alone and is deliberately named so:
+  applicability additionally needs seat, subject, class, membership, binding
+  coverage, posture, freshness and budget, and no field on the wire summarises
+  that. Binding bytes ride only for records inside their window, because
+  `valid_at` is the sole door to a binding and that makes a forgotten expiry
+  check a compile-time failure for every enforcement caller; since a
+  signed-EMPTY binding verifies at the cert layer and fails only at per-class
+  decoding, `within_validity_window` — not emptiness — is the discriminator
+  between "withheld" and "malformed".
+- **`GrantObserve` is the recorded org-tier split, with two triggers; either
+  one fires ⇒ mint it BEFORE the change lands.** (1) A second local principal
+  appears. (2) **Anyone proposes a grant-read op on the a2a vocabulary** — this
+  one FAILS OPEN: the a2a rule that each op's envelope must dominate the same
+  grant its local gate demands would mechanically hand such an op
+  `SystemMetadata`, so every fleet peer already holding a `query_audit`
+  envelope would gain the peer seat's binding graph with no new authorization
+  decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
+  `query_audit` + `query_pools` — but the coupling is invisible from the a2a
+  side and must not be rediscovered.
+- **The use ledger's retention is a sweep, not a lifetime.** Rows are deleted
+  `GRANT_LEDGER_ACCOUNTING_TAIL_SECS` (30 days) after their grant expired, on a
+  6-hourly task keyed to the WALL clock — the row's prune key is the grant's own
+  signed `expires_at_unix`, so a monotonic clock would compare two different
+  time bases, and a last-use key would delete a still-valid partially-spent
+  grant's row and re-arm its budget (the decision-9 defect class).

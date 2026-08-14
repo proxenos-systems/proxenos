@@ -135,6 +135,51 @@ async fn a_stale_set_denies_before_any_grant_is_considered() {
     );
 }
 
+/// The staleness predicate as a pure function, exhaustively at its boundaries —
+/// so the read surface that renders it and the verdict that enforces it are
+/// pinned to the same three rules rather than to two implementations that
+/// happen to agree today (gortyn/1.1).
+#[test]
+fn set_freshness_pins_the_boundary_the_skew_and_their_interaction() {
+    const CEILING: u64 = 1_000;
+    const ISSUED: u64 = 1_800_000_000;
+    let at = |now: u64| proxenos_grants::set_freshness(ISSUED, now, CEILING);
+
+    // Rule 1: equal to the ceiling is FRESH; one second past it is stale.
+    assert_eq!(at(ISSUED).age_secs, 0);
+    assert!(!at(ISSUED).stale, "a set composed now is fresh");
+    assert!(!at(ISSUED + CEILING).stale, "AT the ceiling is still fresh");
+    assert_eq!(at(ISSUED + CEILING).age_secs, CEILING);
+    assert!(at(ISSUED + CEILING + 1).stale, "one second past it is not");
+
+    // Rule 2: forward-dating inside the skew allowance is tolerated (clock
+    // drift between the phone and the seat is ordinary), past it is not.
+    let skew = proxenos_grants::GRANT_SET_FORWARD_SKEW_SECS;
+    assert_eq!(
+        at(ISSUED - skew),
+        proxenos_grants::SetFreshness {
+            age_secs: 0,
+            stale: false
+        },
+        "a set dated {skew}s ahead is within the skew allowance, and is \
+         indistinguishable from one composed this second — age saturates to 0 \
+         and `stale` reports the ALLOWANCE, never the fact of forward-dating"
+    );
+    assert!(
+        at(ISSUED - skew - 1).stale,
+        "a set dated further ahead than the allowance is refused outright: \
+         otherwise a composer bug that multiplies by 1000 switches the \
+         staleness gate off permanently"
+    );
+
+    // Rule 3: the pair a forward-dated set produces. `age_secs` saturates to 0,
+    // so age ALONE reads as maximally fresh — which is exactly why the verdict
+    // must come from `stale` and not from a client's own subtraction.
+    let ahead = at(ISSUED - skew - 1);
+    assert_eq!(ahead.age_secs, 0);
+    assert!(ahead.stale);
+}
+
 #[tokio::test]
 async fn a_non_member_dialer_is_refused_by_name() {
     let root = MeshRoot::generate();
@@ -625,6 +670,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
         DenyReason::LedgerUnavailable,
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
+        DenyReason::SubjectUserUnknown,
     ] {
         // Exhaustive by construction: a new variant fails to compile until it
         // is pinned here — the previous pair-list shape let one ship unpinned.
@@ -640,6 +686,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
             DenyReason::LedgerUnavailable => "ledger_unavailable",
             DenyReason::PromptUnavailable => "prompt_unavailable",
             DenyReason::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+            DenyReason::SubjectUserUnknown => "subject_user_unknown",
         };
         assert_eq!(reason.as_str(), expected);
     }

@@ -30,17 +30,19 @@ mesh = [
     "dep:proxenos-mesh",
     "proxenos-mesh/mesh",
     "dep:async-trait",
-    "dep:prost",
     "dep:futures-util",
     "dep:bytes",
 ]
 
 [dependencies]
 proxenos-mesh = { workspace = true, optional = true }
-# byzantion/3.2: the daemon's A2aHandler impl (async trait) + the unverified
-# issuer-claim decode on the denial path (prost::Message). Mesh-only.
+# byzantion/3.2: the daemon's A2aHandler impl (async trait). Mesh-only.
 async-trait = { workspace = true, optional = true }
-prost = { workspace = true, optional = true }
+# The unverified issuer-claim decode on the a2a denial path (byzantion/3.2,
+# mesh-only) AND the grant-set decode in the installer (gortyn/1.1), which is
+# unconditional — so this is no longer a mesh-feature dep. Graph-neutral in both
+# builds: prost already arrives through proxenos-proto.
+prost.workspace = true
 # byzantion/4.3: the mesh inference dialer adapts the frame pump's channel
 # into the endpoint's BoxStream response body; `bytes` names the serve-core
 # body type at the handler boundary. Mesh-only.
@@ -79,6 +81,14 @@ proxenos-capabilities.workspace = true
 # Tracked under the Phase 3 close-out items in CLAUDE.md.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 proxenos-kernel.workspace = true
+# gortyn/1.1 (ADR 0029): the grant plane's daemon half. `proxenos-grants` for
+# the staleness default and (with the enforcement points) the verdict types;
+# `proxenos-mesh-cert` for AuthorizedSet — the membership handle this crate
+# allocates and shares with both the supervisor and the plane. Promoted from
+# dev-deps; both are already in the graph through proxenos-kernel, and both are
+# iroh-free, so the mesh-off dependency guard is unaffected.
+proxenos-grants.workspace = true
+proxenos-mesh-cert.workspace = true
 proxenos-pools.workspace = true
 # v1.0/phase-4 (4.3): the recipe registry the kernel's recipe_launch
 # resolves over.
@@ -120,16 +130,19 @@ proxenos-hcs-helper.workspace = true
 
 [dev-dependencies]
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
-# mesh feature) — cert/snapshot/capability-key fixtures (proxenos-mesh-cert
-# is always-built and iroh-free, so the default gate stays clean) + the
-# memory credential backend for the in-process kernels.
-proxenos-mesh-cert.workspace = true
+# mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
+# fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
+# handle) and no longer needs an entry here. The memory credential backend
+# stays, for the in-process kernels.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+# gortyn/1.1: the grant-plane tests' `GrantLedger` double. Unconditional, unlike
+# the mesh-gated normal dep above — the no-mesh CI lane clippies `--all-targets`,
+# so a mesh-only dev-dep would break the opt-out build's test compile.
+async-trait.workspace = true
 # v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
 # calibrate job end-to-end through the daemon socket.
 wiremock = { workspace = true }
 anyhow.workspace = true
-prost.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

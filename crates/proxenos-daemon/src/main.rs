@@ -16,6 +16,10 @@
 mod a2a;
 mod cli;
 mod config;
+// gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
+// the plane exists on every seat, mesh or not, and answers honestly on a
+// mesh-less one rather than being structurally absent.
+mod grants;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -39,7 +43,7 @@ mod node;
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
 use cli::BackendChoice;
-use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_audit::{AuditLog, AuditLogExt as _, SqliteAuditLog};
 use proxenos_backends::{
     AnthropicAdapter, BackendAdapter, LlamaCppAdapter, LmStudioAdapter, MlxAdapter,
     OpenAiCompatibleAdapter, VllmAdapter, reconcile_pools,
@@ -103,6 +107,15 @@ async fn main() -> anyhow::Result<()> {
     let mesh_file = launch.mesh;
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+
+    // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
+    // honour — arming without enrollment, an unparseable posture, a zero
+    // staleness ceiling — fails startup before any state is touched. The
+    // `[mesh]` presence check is the enrollment precondition (ADR 0029 D3),
+    // and it covers the mesh-less BUILD for free: the table cannot be present
+    // there, so `mesh_present` is false and the same guard fires.
+    let grant_settings =
+        grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
 
     let store = Store::open(&state_dir)
         .await
@@ -1011,6 +1024,82 @@ async fn main() -> anyhow::Result<()> {
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 
+    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
+    //
+    // The membership handle is allocated HERE rather than inside the mesh
+    // supervisor because two consumers need it and only one of them is the
+    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
+    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
+    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
+    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
+    //
+    // The subject may legitimately be absent: a seat that has never accepted a
+    // client has an empty `users` table, and the owner row is created by the
+    // first connection. The dispatch handshake latches it there
+    // (`observe_subject`, right after peer-credential resolution). Resolving it
+    // with `get_or_create_local_user` HERE instead would be a trap — on a
+    // root-run daemon that call would claim the single-user slot for root and
+    // permanently AutoCreateRefuse the real operator.
+    let grant_membership = Arc::new(std::sync::RwLock::new(
+        proxenos_mesh_cert::AuthorizedSet::default(),
+    ));
+    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
+    // inherent method, deliberately not on the `GrantLedger` trait, because that
+    // trait is the verify seam and verify never prunes.
+    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+        store.pool().clone(),
+    ));
+    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
+        grant_ledger.clone(),
+        grant_membership.clone(),
+        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
+        identity
+            .seat_user()
+            .await
+            .context("resolve the seat's owner user")?
+            .map(|u| u.id),
+        grant_settings.max_set_staleness_secs,
+        grant_settings.posture,
+    ));
+    tracing::info!(
+        target: "grants",
+        posture = grant_settings.posture.as_str(),
+        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
+        subject = grant_plane.subject_user().unwrap_or_default(),
+        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
+        set_path = %grant_settings.set_path.display(),
+        "grant plane resolved"
+    );
+    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
+    // rotating text file. This is what buys back the off switch's quietness —
+    // a local root can disarm enforcement exactly as it can reset the ledger
+    // (ADR 0029 decision 9), and at that privilege it already holds strictly
+    // larger levers; what disarming would otherwise add is silence. Posture is
+    // startup-only, so one row per boot is the complete history.
+    //
+    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
+    // the chain records state transitions rather than config text.
+    audit
+        .append_or_log(proxenos_audit::build_event(
+            proxenos_proto::audit::GrantPostureResolvedPayload {
+                posture: grant_settings.posture.as_str().to_owned(),
+                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
+                // "" here means "this seat had no SOLE owner at this instant",
+                // which covers two different situations: an empty users table
+                // (the usual one — a seat that has never accepted a client, and
+                // the dispatch handshake latches the subject when the first one
+                // connects), and an AMBIGUOUS table of two or more, which never
+                // latches at all and under an armed posture denies every
+                // request. Only the first is transient.
+                subject_user: grant_plane.subject_user().unwrap_or_default(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await;
+
     let kernel = Arc::new(Kernel::new(
         identity,
         // Cloned (like the registries below) so the variables stay live for the
@@ -1029,6 +1118,7 @@ async fn main() -> anyhow::Result<()> {
         default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
+        Some(grant_plane.clone()),
     ));
     // byzantion/4.2: install the fleet view unconditionally (the peer_audit
     // OnceLock idiom) — tag 97 always answers; the dry-run merge is gated
@@ -1103,6 +1193,16 @@ async fn main() -> anyhow::Result<()> {
     let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
     #[cfg(windows)]
     let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
+
+    // gortyn/1.1 (ADR 0029): the grant use-ledger's prune sweep. Spawned on
+    // every seat, mesh or not — the ledger is seat-local durable state, and a
+    // seat that leaves the fleet still holds whatever rows it accumulated while
+    // it was in it.
+    tasks.spawn(grants::prune_task(
+        grant_ledger,
+        grants::GRANT_PRUNE_INTERVAL,
+        shutdown.clone(),
+    ));
 
     // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
     // first background task (cross-platform; plain HTTP, not a sandbox backend).
@@ -1202,6 +1302,11 @@ async fn main() -> anyhow::Result<()> {
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         cfg.events = Some(events_tx);
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
+        // gortyn/1.1: hand the supervisor the SAME membership handle the grant
+        // plane holds, so the seat the plane resolves and the set the mesh
+        // serves against can never be two different things. The supervisor
+        // stays the one writer; the plane only reads.
+        cfg.authorized = Some(grant_membership.clone());
         // byzantion/3.2: the serving-side a2a handler — the a2a ALPN binds
         // IFF this is Some (fail-closed). The handler needs the seat's own
         // endpoint id for the clause-4 audience resolution; the transport
@@ -1239,6 +1344,12 @@ async fn main() -> anyhow::Result<()> {
             cfg.relay_urls.clone(),
             state_dir.join("mesh"),
         );
+        // gortyn/1.1: the grant-set poller's inputs, captured for the same
+        // reason — `start` consumes the config. `poll_interval` is ONE knob for
+        // the snapshot and the grant set alike: a seat's two signed artifacts
+        // arrive by the same courier and there is no reason for an operator to
+        // tune two cadences.
+        let grant_set_inputs = (cfg.root_pub_path.clone(), cfg.poll_interval);
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
@@ -1335,6 +1446,40 @@ async fn main() -> anyhow::Result<()> {
                 }
                 tracing::debug!(target: "mesh", "fleet puller stopped");
             });
+        }
+        // gortyn/1.1 (ADR 0029): the grant-set file poller.
+        //
+        // Spawned HERE rather than beside the plane itself because the
+        // INSTALLER needs two things the plane does not: the pinned root anchor
+        // to verify against, and a snapshot-bound seat identity to
+        // scope-verify with. A mesh-off seat has neither, so it keeps a plane
+        // that honestly answers "nothing installed" instead of a task that
+        // could only ever park. Install still runs in every ENFORCEMENT posture,
+        // `off` included — posture is not the gate, enrollment is.
+        {
+            let (root_pub_path, poll_interval) = grant_set_inputs;
+            match std::fs::read(&root_pub_path) {
+                Ok(root_pub_sec1) => {
+                    tasks.spawn(grants::grant_set_file_task(
+                        grant_plane.clone(),
+                        audit.clone(),
+                        root_pub_sec1,
+                        grant_settings.set_path.clone(),
+                        poll_interval,
+                        shutdown.clone(),
+                    ));
+                }
+                // Unreachable in practice — `start` above already hard-failed
+                // on an unreadable pinned root. Handled rather than unwrapped
+                // so a future reordering degrades to "no grant sets install"
+                // instead of a panic (the entitlement task's posture).
+                Err(e) => tracing::warn!(
+                    target: "grants",
+                    error = %e,
+                    path = %root_pub_path.display(),
+                    "pinned root unreadable; no grant set can be verified on this seat"
+                ),
+            }
         }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));

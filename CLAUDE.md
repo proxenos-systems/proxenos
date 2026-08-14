@@ -111,7 +111,7 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.22.0** (the
+Registered audit kinds total **54**; workspace version **0.22.0** (the
 byzantion/phase-10 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -258,7 +258,7 @@ back into this file.
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **51** (test `proto_audited_markers_match_registered_kinds`).
+  total **54** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
@@ -280,7 +280,7 @@ back into this file.
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, 46–49 RESERVED (WASM, `future/0017`), network 60–61,
   pools 70–79, recipes 80–84, routing 85–90, PTY attach 91, async jobs 92–95,
-  mesh/fleet reads 96–98; grant variants 22–26 (tag 6 retained decode-only →
+  mesh/fleet reads 96–98, installed-grants read 99; grant variants 22–26 (tag 6 retained decode-only →
   the maximal tier set); message-field and sandbox-proto tags too. The full
   tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
@@ -440,8 +440,8 @@ back into this file.
   (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
   config write surface is KEY-SCOPED and enumerated: `http_listen` +
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
-- The Fleet pane is an ordinary READ surface over tag 98 — no new authority,
-  nothing retained.
+- The Fleet + Grants panes are ordinary READ surfaces (tags 98/99) — no new
+  authority, nothing persisted; Grants decodes with the enforcement codecs.
 - Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
   core; the daemon helper updates with the app (one bundle, one version); no
   Mac App Store.
@@ -510,8 +510,9 @@ back into this file.
   discipline stands; verifier policy is strictness-only.
 - The mesh supervisor tears down revoked live connections on epoch advance
   (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =
-  Production; the ALPN registry is append-only; mDNS platform-default ON
-  except macOS.
+  Production; the ALPN registry is append-only (`proxenos/ssh/1` RESERVED but
+  NOT bound at gortyn/1.1 — its future sweep clause MUST be `ConnKind::Ssh`-scoped);
+  mDNS platform-default ON except macOS.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, caller-owned install-iff-greater, the
   directory advisory-only (no member IPs).
@@ -574,6 +575,17 @@ back into this file.
   **exactly prime order** (mint AND `verify_cert`); `endpoint_id` is 32 bytes
   at `verify_cert`; envelope clause 3 uses `verify_strict`. A low-order slot
   admits a forgery needing no private key.
+
+### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
+- Enforcement is `off`/`audit`/`on`, default off (arming without `[mesh]`
+  refuses startup); install is iff-strictly-greater on `seq` and a park is not
+  a rejection; the seat names itself by SOLE binding (a tie resolves to none)
+  and an unownable seat authorizes nothing; ONE staleness predicate serves the
+  verdict and the read; the 3 `grant.*` kinds are append-only and
+  `set_installed` carries the anchor + the revoked ids; tag 99 is a local
+  `SystemMetadata` read that returns the whole set in signed order, never a
+  verdict — `GrantObserve` is the recorded split with two triggers, one of
+  which (an a2a grant-read op) fails open.
 
 ## Workflow conventions
 
