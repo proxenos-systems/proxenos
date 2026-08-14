@@ -80,6 +80,7 @@ impl Harness {
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
+            None, // grants: the plane's own arms build one per test
         ));
 
         let sock = TempDir::new().unwrap();

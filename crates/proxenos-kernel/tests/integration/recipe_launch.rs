@@ -301,6 +301,7 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
         proxenos_routing::PolicyPreset::PreferLocal,
         NodeId::local(),
         "0.0.0-test",
+        None, // grants: recipe launch is engine-plane only
     );
     Harness {
         _tmp: tmp,

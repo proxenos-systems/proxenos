@@ -5713,6 +5713,7 @@ dependencies = [
  "proxenos-grants",
  "proxenos-identity",
  "proxenos-ipc",
+ "proxenos-mesh-cert",
  "proxenos-pools",
  "proxenos-proto",
  "proxenos-recipes",

@@ -592,6 +592,7 @@ mod tests {
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
+            None, // grants: the a2a gate is envelope-plane, not factor-plane
         ));
         (kernel, store)
     }

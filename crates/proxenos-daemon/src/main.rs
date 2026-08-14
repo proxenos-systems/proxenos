@@ -1029,6 +1029,12 @@ async fn main() -> anyhow::Result<()> {
         default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
+        // gortyn/1.1 Chunk C: the grant plane's own commit constructs it here,
+        // from the store pool + the daemon-owned membership handle + the
+        // resolved `[grants]` posture. Until then the type exists and nothing
+        // builds one — the wired-ahead-of-consumer shape `broker` and
+        // `pool_registry` already follow.
+        None,
     ));
     // byzantion/4.2: install the fleet view unconditionally (the peer_audit
     // OnceLock idiom) — tag 97 always answers; the dry-run merge is gated

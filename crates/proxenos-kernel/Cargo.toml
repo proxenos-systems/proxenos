@@ -31,6 +31,11 @@ proxenos-sandbox.workspace = true
 # the Kernel field lands with the enforcement path.
 proxenos-grants.workspace = true
 sqlx.workspace = true
+# gortyn/1.1 (grant plane): AuthorizedSet + VerifiedGrantSet, the installed
+# artifacts GrantPlane holds. Already in this crate's graph transitively via
+# proxenos-grants, so making it direct compiles no new code and adds no iroh
+# edge — mesh-cert is the pure, offline trust crate, not the transport one.
+proxenos-mesh-cert.workspace = true
 # byzantion/3.2: the PeerAuditDialer trait (the outbound a2a seam the daemon
 # implements over its mesh supervisor) is async — promoted from dev-deps.
 async-trait.workspace = true
