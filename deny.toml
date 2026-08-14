@@ -6,8 +6,8 @@
 # GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
 # See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
 #
-# Run:  cargo deny check licenses     (PR-blocking — ci.yml `license` job)
-#       cargo deny check advisories   (scheduled, non-blocking — advisories.yml)
+# Run:  cargo deny check licenses sources  (PR-blocking — ci.yml `license` job)
+#       cargo deny check advisories         (scheduled, non-blocking — advisories.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
@@ -79,6 +79,18 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+
+[sources]
+# Every dependency resolves from crates.io — no git dependencies, no
+# third-party registries. A git dep would bypass both the registry's
+# immutability and the vendored-third_party review discipline (arcbox-vz and
+# p9 enter as PATH patches via [patch.crates-io], which source checking never
+# flags — path sources are always local). cargo-deny's default registry
+# allow-list is crates.io, so no allow entries are needed; these two knobs
+# turn the default warnings into refusals. PR-blocking beside the license
+# check (ci.yml `license` job).
+unknown-registry = "deny"
+unknown-git = "deny"
 
 [advisories]
 # Advisories are deliberately NOT a PR gate: the scheduled advisories lane
