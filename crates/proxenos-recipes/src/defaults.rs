@@ -452,6 +452,58 @@ const PI_BROKER_RECIPE_ID: u128 = 0x5049_C0DE_0000_4000_8000_0000_0000_0001;
 /// pre-bakes the harness into an image layer (removing the install entirely).
 const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@0.80.2";
 
+/// The `node -e` program Pi's `setup_command` runs to write
+/// `$HOME/.pi/agent/models.json`.
+///
+/// It **enumerates** what the broker actually routes — `GET
+/// $OPENAI_BASE_URL/models`, which the endpoint answers aliases-first, then
+/// local `model_variant_id`s, then (when `use_fleet_inference` is on) the
+/// fleet's — and declares every id as a Pi model, so Pi's picker offers the
+/// whole routable set instead of the one pinned alias. On ANY failure (the
+/// endpoint unreachable, a non-JSON body, an empty list) it falls back to the
+/// single `$OPENAI_MODEL` entry: the degraded config is byte-identical to the
+/// pre-enumeration one, so a failed fetch never fails the launch. The failure
+/// is written to stderr, which the launch's `setup_report` captures — a
+/// one-entry config is otherwise indistinguishable from a fleet of one.
+///
+/// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest. Pi's
+/// entrypoint is a bare `pi` with no `--model`, so list order decides the
+/// out-of-box default; without the reorder the default would silently become
+/// whichever id the endpoint happened to return first (an alias, alphabetically)
+/// instead of the `model_override` the recipe declares.
+///
+/// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
+/// accepts the connection but never answers would stall every launch for
+/// undici's 300s header timeout before falling back — inside, but needlessly
+/// close to, `SETUP_COMMAND_WALL_TIME`.
+///
+/// Three shape rules, each load-bearing:
+/// - **No `'` anywhere.** The program is delivered as `node -e '<js>'`, so one
+///   single quote would end the shell string. Pinned by
+///   `pi_models_js_is_single_quote_free`.
+/// - **Env is read by node at runtime** (`process.env.*`), NOT expanded by the
+///   shell. That is why Pi no longer uses the unquoted-heredoc mechanism in
+///   [`config_write_then_install`]: inside `'…'` nothing expands, and
+///   `process.env` is the more direct read.
+/// - **`fs.writeFileSync`, never `>` redirection.** A crashing node must not be
+///   able to leave a truncated/empty `models.json`; with redirection the shell
+///   creates the file before node ever runs.
+const PI_MODELS_JS: &str = concat!(
+    "const fs=require(\"fs\");",
+    "const base=process.env.OPENAI_BASE_URL,key=process.env.OPENAI_API_KEY,",
+    "fb=process.env.OPENAI_MODEL;",
+    "const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",",
+    "JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",",
+    "apiKey:key,models:ids.map(id=>({id}))}}}));",
+    "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
+    ".then(r=>r.json()).then(j=>{",
+    "const ids=(j.data||[]).map(m=>m.id).filter(Boolean);",
+    "w([fb].concat(ids.filter(id=>id!==fb)));",
+    "}).catch((e)=>{",
+    "console.error(\"proxenos: model enumeration failed, keeping \"+fb+\": \"+e);",
+    "w([fb]);});",
+);
+
 /// The shared **brokered, OpenAI-compatible** recipe shape Pi and OpenCode
 /// clone — the [`claude_code_broker_recipe`] analogue for the OpenAI flavor:
 /// `proxenos://broker` + the `proxenos/default` (`AliasTarget::Any`) alias,
@@ -573,23 +625,55 @@ fn config_write_then_install(
 /// (`@earendil-works/pi-coding-agent`, pinned — see `PI_NPM_PACKAGE`) against
 /// `proxenos://broker`. Pi reads its endpoint from
 /// `~/.pi/agent/models.json` (there is NO `--base-url` flag and it ignores
-/// `OPENAI_BASE_URL`), so the setup writes that config from the injected
-/// `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (with `$OPENAI_API_KEY` baked — keyless,
-/// inert at the broker) BEFORE installing Pi. `--ignore-scripts` is safe (no npm
-/// lifecycle scripts; the one binary dep ships prebuilt WASM).
+/// `OPENAI_BASE_URL`), so the setup writes that config BEFORE installing Pi.
+/// `--ignore-scripts` is safe (no npm lifecycle scripts; the one binary dep
+/// ships prebuilt WASM).
+///
+/// The config is **enumerated, not pinned**: the setup asks the broker what it
+/// routes (`GET $OPENAI_BASE_URL/models`) and declares every id, so Pi offers
+/// the operator's whole routable set — local pools, route aliases, and (with
+/// `use_fleet_inference` on) other seats' models — and `--model <id>` selects
+/// among them. A pinned single model was the v1.0/phase-11 shape; it survives
+/// as the fetch-failure fallback and as [`pi_broker_recipe_pinned_v1`], the
+/// reseed guard's prior-shape fixture. The generator is `PI_MODELS_JS`.
 ///
 /// Non-interactive operator use (the entrypoint stays the interactive `pi`):
 /// `pi --provider proxenos --model proxenos/default -p '<prompt>'` — `-p`
-/// suppresses the trust prompt. Runbook + the live-e2e checklist are in
+/// suppresses the trust prompt, and the prompt itself is POSITIONAL (`-p` is a
+/// boolean). Prefer `--mode json` when scripting: Pi's default text mode
+/// renders nothing to a non-TTY stdout. Runbook + the live-e2e checklist are in
 /// `docs/architecture/harness-recipes.md`. Seeded as a default (the validated
 /// lower-risk harness — Pi drives provider SDKs directly, not the Vercel AI
-/// SDK). Validated by unit tests; the brokered round-trip is operator-recorded.
+/// SDK).
 pub fn pi_broker_recipe() -> HarnessRecipe {
-    // `api: openai-completions` is Pi's OpenAI chat-completions provider type;
-    // the provider key `proxenos` + the declared model id `$OPENAI_MODEL`
-    // (= `proxenos/default`, the broker's Any alias) are what `--provider
-    // proxenos --model proxenos/default` resolves against. `apiKey` carries the
-    // expanded keyless placeholder — Pi just needs the slot filled.
+    // `api: openai-completions` is Pi's OpenAI chat-completions provider type,
+    // and the provider key `proxenos` is what `--provider proxenos` selects.
+    // `mkdir -p` uses the shell's `$HOME` (the recipe's `extra_env` sets it to
+    // the writable harness mount); everything inside `'…'` is opaque to the
+    // shell and read by node from `process.env` instead.
+    let setup = format!(
+        "set -e\n\
+         mkdir -p \"$HOME/.pi/agent\"\n\
+         node -e '{PI_MODELS_JS}'\n\
+         npm install -g --ignore-scripts {PI_NPM_PACKAGE}\n"
+    );
+    openai_broker_recipe(
+        PI_BROKER_RECIPE_ID,
+        "pi",
+        vec!["sh".into(), "-c".into(), setup],
+        vec!["pi".into()],
+    )
+}
+
+/// The **pre-enumeration** `pi` shape (v1.0/phase-11): one pinned model,
+/// written through the unquoted heredoc.
+///
+/// Retained for exactly one purpose — the prior-shape fixture the
+/// `default-recipes-pi-enumerate` reseed generation matches a stock row
+/// against, so an install seeded before enumeration flips exactly once and an
+/// operator-modified row is skipped instead of clobbered. It is NOT seeded and
+/// NOT registerable; nothing else may call it.
+pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
     let setup = config_write_then_install(
         "$HOME/.pi/agent",
         "$HOME/.pi/agent/models.json",
@@ -971,43 +1055,80 @@ mod tests {
         assert_eq!(decode_recipe(&bytes).expect("decode"), r);
     }
 
-    /// (v1.0/phase-11) Pi reads its endpoint from `~/.pi/agent/models.json`, NOT
-    /// `OPENAI_BASE_URL` — so the `setup_command` writes that config from the
-    /// injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` via a heredoc BEFORE the npm
-    /// install. Pin the shell shape and the load-bearing tokens so a refactor
-    /// can't silently turn the config write into a literal (which would point
-    /// every launched Pi at the wrong endpoint).
+    /// Pi reads its endpoint from `~/.pi/agent/models.json`, NOT
+    /// `OPENAI_BASE_URL` — so the `setup_command` writes that config BEFORE the
+    /// npm install, and writes it by ENUMERATING the broker's routable set
+    /// rather than baking one model. Pin the shell shape and the load-bearing
+    /// tokens so a refactor can't silently turn the config write back into a
+    /// literal (which would point every launched Pi at the wrong endpoint) or
+    /// re-pin it to a single model (which is the whole regression this guards).
     #[test]
-    fn pi_setup_command_writes_config_from_env() {
+    fn pi_setup_command_enumerates_models_from_the_broker() {
         let r = pi_broker_recipe();
         let setup = r.setup_command.expect("pi has a setup command");
         // A single `sh -c <script>` argv (not a bare npm argv).
         assert_eq!(setup[0], "sh");
         assert_eq!(setup[1], "-c");
         let script = &setup[2];
-        // Writes Pi's config at the documented path.
+        // Writes Pi's config at the documented path, via node -e.
         assert!(
-            script.contains("$HOME/.pi/agent/models.json"),
+            script.contains("$HOME/.pi/agent"),
+            "must create Pi's config dir: {script}"
+        );
+        assert!(
+            script.contains("/.pi/agent/models.json"),
             "must write Pi's models.json: {script}"
         );
-        // The base URL + model come from the injected env (heredoc expansion),
-        // never a baked literal — file and env can't diverge.
         assert!(
-            script.contains("\"baseUrl\":\"$OPENAI_BASE_URL\""),
-            "baseUrl must expand from the injected env: {script}"
+            script.contains("node -e '") && script.ends_with('\n'),
+            "the config is generated by `node -e '<js>'`: {script}"
+        );
+        // The enumeration is the point: the model list comes from the broker's
+        // own /models, and the endpoint/key/model come from the injected env at
+        // RUNTIME (process.env), never a baked literal.
+        assert!(
+            script.contains("fetch(base+\"/models\""),
+            "the model list must be enumerated from the broker: {script}"
         );
         assert!(
-            script.contains("\"id\":\"$OPENAI_MODEL\""),
-            "the model id must expand from the injected env: {script}"
+            script.contains("process.env.OPENAI_BASE_URL")
+                && script.contains("process.env.OPENAI_API_KEY")
+                && script.contains("process.env.OPENAI_MODEL"),
+            "endpoint/key/fallback-model must be read from the injected env: {script}"
         );
         assert!(
-            script.contains("\"api\":\"openai-completions\""),
+            script.contains("\\\"openai-completions\\\"") || script.contains("openai-completions"),
             "Pi's OpenAI-compatible provider type: {script}"
         );
-        // An unquoted heredoc is the expansion mechanism.
+        // The fallback arm keeps a failed fetch from failing the launch, and
+        // says so on stderr (the launch's setup_report captures it) — a silent
+        // one-entry config is indistinguishable from a one-model fleet.
         assert!(
-            script.contains("<<EOF") && script.contains("\nEOF\n"),
-            "config is written via an (unquoted) heredoc: {script}"
+            script.contains("w([fb]);})") && script.contains("console.error"),
+            "a failed fetch must fall back to the pinned model AND report it: {script}"
+        );
+        // The declared default must be FIRST: the entrypoint is a bare `pi`, so
+        // list order picks the out-of-box model. Without the reorder the default
+        // silently becomes whichever id the endpoint returned first.
+        assert!(
+            script.contains("w([fb].concat(ids.filter(id=>id!==fb)))"),
+            "the $OPENAI_MODEL default must lead the list, de-duplicated: {script}"
+        );
+        // The fetch is bounded — an accepted-but-unanswered connection must not
+        // stall the launch for undici's 300s default.
+        assert!(
+            script.contains("AbortSignal.timeout("),
+            "the enumeration fetch must carry a timeout: {script}"
+        );
+        // Written with fs.writeFileSync — never `>` redirection, which would
+        // let a crashing node leave a truncated config behind.
+        assert!(
+            script.contains("fs.writeFileSync"),
+            "config must be written by node, not shell redirection: {script}"
+        );
+        assert!(
+            !script.contains("> \"$HOME/.pi/agent/models.json\""),
+            "no shell redirection into the config: {script}"
         );
         // The pinned package is installed after the config is written.
         assert!(
@@ -1019,6 +1140,55 @@ mod tests {
             script.find("npm install").unwrap(),
         );
         assert!(cfg_idx < npm_idx, "config is written before the install");
+    }
+
+    /// `PI_MODELS_JS` is delivered as `node -e '<js>'`, so a single quote
+    /// anywhere in it would terminate the shell string and split the program
+    /// into garbage argv. This is the one shape rule that a well-meaning
+    /// readability edit (swapping `"` for `'`) would break, and it would break
+    /// it at LAUNCH time on an operator's machine, not in CI — so pin it here.
+    #[test]
+    fn pi_models_js_is_single_quote_free() {
+        assert!(
+            !PI_MODELS_JS.contains('\''),
+            "PI_MODELS_JS must contain no single quote; it is embedded in \
+             `node -e '<js>'`: {PI_MODELS_JS}"
+        );
+        // And the embedding really is single-quoted, so the rule stays relevant.
+        let setup = pi_broker_recipe().setup_command.expect("setup");
+        assert!(setup[2].contains(&format!("node -e '{PI_MODELS_JS}'")));
+    }
+
+    /// The retained pre-enumeration fixture must reproduce the OLD shape
+    /// exactly — it is the reseed guard's prior-shape match, so if it drifts,
+    /// every stock `pi` row silently reads as "operator-modified" and the
+    /// enumeration flip never lands on existing installs.
+    #[test]
+    fn pinned_v1_fixture_is_the_old_single_model_shape() {
+        let v1 = pi_broker_recipe_pinned_v1();
+        let script = &v1.setup_command.clone().expect("setup")[2];
+        assert!(
+            script.contains("\"models\":[{\"id\":\"$OPENAI_MODEL\"}]"),
+            "v1 pinned exactly one model: {script}"
+        );
+        assert!(
+            script.contains("<<EOF") && script.contains("\nEOF\n"),
+            "v1 wrote the config through the unquoted heredoc: {script}"
+        );
+        // Same identity and same everything-else as today's recipe: the ONLY
+        // difference between the fixture and the live builder is the script.
+        let now = pi_broker_recipe();
+        assert_eq!(v1.id, now.id);
+        assert_eq!(v1.name, now.name);
+        assert_eq!(v1.kind_requested, now.kind_requested);
+        assert_eq!(v1.entrypoint, now.entrypoint);
+        assert_eq!(v1.extra_env, now.extra_env);
+        assert_eq!(v1.mount_spec, now.mount_spec);
+        assert_eq!(v1.endpoint_config, now.endpoint_config);
+        assert_ne!(
+            v1.setup_command, now.setup_command,
+            "the fixture must differ from the live builder, else the reseed is a no-op"
+        );
     }
 
     /// (v1.0/phase-11) The real `pi_broker_recipe` resolves to the OpenAI env

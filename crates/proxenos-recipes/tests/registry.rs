@@ -462,3 +462,59 @@ async fn reseed_replaces_the_pre_8_6_work_era_shape() {
     let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
     assert_eq!(row, new, "the work-era stock row flips to the new shape");
 }
+
+/// Every stock `pi` shape an install may still hold must be covered by the
+/// prior-shape sets the daemon reseeds with — the two eras being the
+/// pre-byzantion/8.3 `Native` row and the post-8.3 `NativeVm` row, both with
+/// the pre-enumeration heredoc script.
+///
+/// This is the regression that the enumeration change introduced and that a
+/// review caught: the vm-floor generation reconstructs pi's prior as
+/// `unflip(&<live builder>)`, so rewriting the live builder's `setup_command`
+/// silently made that prior a shape no install ever stored. A stock pre-8.3 row
+/// then matched NEITHER generation, and because a sentinel is written even on a
+/// `Skipped` outcome, it would have been stranded at the container tier AND the
+/// single-model config permanently. Sentinels make this one-shot, so a gap is
+/// unrecoverable — hence a test rather than a comment.
+#[tokio::test]
+async fn every_stock_pi_era_is_covered_by_a_reseed_prior() {
+    let enumerating = proxenos_recipes::pi_broker_recipe();
+    let pinned_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
+    let pinned_v1_native = HarnessRecipe {
+        kind_requested: SandboxKindRequest::Native,
+        ..pinned_v1.clone()
+    };
+    assert_ne!(
+        pinned_v1, enumerating,
+        "the pre-enumeration fixture must differ from today's builder"
+    );
+
+    // The daemon's combined prior coverage: vm-floor contributes the `Native`
+    // era, pi-enumerate the `NativeVm` era.
+    let priors = vec![pinned_v1.clone(), pinned_v1_native.clone()];
+
+    for (era, stock) in [
+        ("post-8.3 NativeVm", pinned_v1),
+        ("pre-8.3 Native", pinned_v1_native),
+    ] {
+        let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+        reg.seed_recipes(std::slice::from_ref(&stock))
+            .await
+            .unwrap();
+        let outcomes = reg
+            .reseed_recipes(&[(priors.clone(), enumerating.clone())])
+            .await
+            .unwrap();
+        assert_eq!(
+            outcomes[0].1,
+            proxenos_recipes::ReseedOutcome::Replaced,
+            "the {era} stock pi row must flip, not read as operator-modified"
+        );
+        let row = reg
+            .get_recipe(&enumerating.id)
+            .await
+            .unwrap()
+            .expect("row kept");
+        assert_eq!(row, enumerating, "{era} converges on the enumerating shape");
+    }
+}
