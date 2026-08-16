@@ -17,6 +17,33 @@ name: nightly-cache-refresh
 #      of the day still lands on freshly warmed caches.
 #
 # A red nightly is a SIGNAL (cold path broke), never a merge blocker.
+#
+# EVERY POOL MEMBER, not whichever one wins the queue. Both jobs fan out over
+# vars.LINUX_POOL_MEMBERS, so each self-hosted runner is wiped and rebuilt on
+# both lanes every night. Before this, a single unpinned job landed on one
+# member and the others could go days without a wipe — which quietly breaks
+# purpose 1 above, since "one day's growth" becomes "however many nights since
+# the scheduler last picked me". It also breaks purpose 3 for the same reason:
+# a member that missed the refresh starts the morning cold.
+#
+# The variable holds the members' IDENTITY labels, e.g. ["guest-hlin",
+# "guest-syn"], and naming them is the substrate's job, not this workflow's —
+# which is why they live in a repo variable rather than here. Adding a runner
+# is one edit to that variable. GitHub has no way to express "run this job on
+# every runner carrying label X": a matrix needs addressable targets, and
+# repo-scoped runners cannot use runner groups, so per-runner labels are the
+# only mechanism available.
+#
+# runs-on targets the member label alone rather than composing it with the
+# lane variable. Composing would mean that flipping LINUX_RUNNER back to a
+# different pool during an incident leaves this workflow asking for two labels
+# no runner carries — and the failure mode of an unsatisfiable runs-on is an
+# eternally QUEUED job, not a red one. Silent is worse than wasteful.
+#
+# Full rollback is therefore two variables: point the LINUX_* lane variables
+# wherever CI should run, and clear LINUX_POOL_MEMBERS to stop this workflow.
+# Clearing either lane variable alone still disables that lane's refresh, which
+# is the incident-revert posture the jobs below already had.
 
 on:
   schedule:
@@ -33,9 +60,12 @@ permissions:
   contents: read
 
 # A manual dispatch overlapping the schedule queues instead of stacking, and a
-# running refresh is never cancelled mid-build. The two jobs serialize
-# naturally on a single runner instance; no ordering dependency exists
-# between them.
+# running refresh is never cancelled mid-build. Within a run, the two lanes
+# targeting the SAME member serialize on that runner's single job slot, while
+# different members proceed in parallel; no ordering dependency exists between
+# any of them. That parallelism is deliberate and is the run's peak load on the
+# host — it is the best standing measurement of the box under full pool
+# contention.
 concurrency:
   group: nightly-cache-refresh
   cancel-in-progress: false
@@ -46,8 +76,15 @@ jobs:
     # there is no self-hosted cache to refresh, and a hard-pinned label would
     # queue forever against a halted runner. Unsetting the variable therefore
     # disables the nightly wholesale, matching the incident-revert posture.
-    if: vars.LINUX_APP_RUNNER != ''
-    runs-on: ${{ vars.LINUX_APP_RUNNER }}
+    if: vars.LINUX_APP_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''
+    strategy:
+      # One member failing must not cancel the others' refresh. Each is an
+      # independent cache on an independent machine, and a partial refresh
+      # beats none — that is also why a red nightly is a signal, not a blocker.
+      fail-fast: false
+      matrix:
+        member: ${{ fromJSON(vars.LINUX_POOL_MEMBERS) }}
+    runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', matrix.member)) }}
     # Cold by design: a full dependency recompile (debug + release) plus the
     # bundle. Roughly 2x headroom over the expected worst case — the point is
     # bounding a wedged box, not racing the build.
@@ -65,11 +102,14 @@ jobs:
       - name: Wipe this instance's app-build cache
         # Own instance ONLY: this instance's job slot is held by this very
         # job, so its target dir is idle by construction; a sibling instance
-        # may be mid-job and is never touched (with N instances the scheduler
-        # spreads nightly wipes across them over successive nights). The
-        # persistent /root mount (rustup, cargo registry, bun and tauri
-        # caches) is deliberately kept — it is small and bounded; target-* is
-        # where the growth lives.
+        # may be mid-job and is never touched. Every member still gets wiped
+        # each night — the matrix above gives each one its own job rather than
+        # relying on the scheduler to spread wipes over successive nights.
+        # ci-app-exec.sh derives this path from $RUNNER_NAME, which is
+        # per-runner by construction, so the two never collide. The persistent
+        # /root mount (rustup, cargo registry, bun and tauri caches) is
+        # deliberately kept — it is small and bounded; target-* is where the
+        # growth lives.
         run: |
           : "${RUNNER_NAME:?}"
           rm -rf "$HOME/ci-app-cache/target-${RUNNER_NAME}"
@@ -94,8 +134,12 @@ jobs:
   refresh-linux:
     # The linux lane's twin: wipe the warm in-tree target/ and rebuild it.
     # Same lever discipline as refresh-app, keyed on this lane's own variable.
-    if: vars.LINUX_RUNNER != ''
-    runs-on: ${{ vars.LINUX_RUNNER }}
+    if: vars.LINUX_RUNNER != '' && vars.LINUX_POOL_MEMBERS != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        member: ${{ fromJSON(vars.LINUX_POOL_MEMBERS) }}
+    runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', matrix.member)) }}
     # Cold gate ~25 min + mesh lanes + the real base-image build; ~2x headroom.
     timeout-minutes: 90
     steps:

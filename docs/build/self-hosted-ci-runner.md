@@ -762,6 +762,35 @@ time series beside the PR lanes' warm one. A red nightly is a SIGNAL, never
 a merge blocker. Schedule triggers read the default branch, so changes
 activate on merge to main.
 
+**Every pool member, not whichever wins the queue** (2026-08-16). Once the
+runner became a *pool* rather than a single box, "wipe the executing instance"
+stopped bounding anything: a job lands on one member, and the others can go
+several nights un-wiped. Both jobs therefore fan out over a matrix of
+**`vars.LINUX_POOL_MEMBERS`** — a JSON array of the members' identity labels,
+e.g. `["guest-hlin","guest-syn"]` — so every member is wiped and rebuilt on
+both lanes nightly, and every member starts the morning warm.
+
+Three things worth knowing about the shape:
+
+- **The variable holds identity labels, and naming them is the substrate's
+  job.** GitHub cannot express "run this on every runner carrying label X" — a
+  matrix needs addressable targets and repo-scoped runners cannot use runner
+  groups — so per-runner labels are the only mechanism. Keeping the list in a
+  repo variable rather than in the workflow preserves the seam: adding a runner
+  is one variable edit and no PR here.
+- **`runs-on` targets the member label alone**, never composed with the lane
+  variable. Composing would mean an incident-time flip of `LINUX_RUNNER` leaves
+  this workflow asking for two labels no runner carries, and an unsatisfiable
+  `runs-on` queues forever rather than going red. Full rollback is two
+  variables: point the lane variables where CI should run, and clear
+  `LINUX_POOL_MEMBERS` to stop this workflow.
+- **`fail-fast: false`**, because each member is an independent cache on an
+  independent machine and a partial refresh beats none. The run's peak load —
+  every member building at once — is also the best standing measurement of the
+  host under full pool contention, which resets the cold-build time series:
+  contended cold numbers are not comparable to the serialized single-runner
+  ones above.
+
 ### Measurement
 
 Same idiom as milestone 5: ≥5 warm runs, `gh run view --json jobs`, per-step
