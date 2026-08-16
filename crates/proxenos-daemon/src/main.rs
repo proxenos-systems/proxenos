@@ -980,12 +980,21 @@ async fn main() -> anyhow::Result<()> {
         let oc = proxenos_recipes::opencode_broker_recipe();
         let cc_old = unflip(&cc);
         let cc_work_era = work_era(&cc_old);
+        // pi's prior comes from the PINNED v1 fixture, not from `unflip(&pi)`.
+        // `unflip` reconstructs history by transforming today's builder, which
+        // is only sound while every OTHER field is unchanged since the pre-8.3
+        // era — and the enumeration generation broke that for pi by rewriting
+        // `setup_command`. Deriving from the frozen fixture makes the prior a
+        // real historical shape instead of a function of the mutable builder;
+        // without it a stock pre-8.3 row (`{heredoc script, Native}`) matches
+        // NEITHER generation and is stranded at the container tier forever.
+        let pi_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
         let pairs: Vec<(
             Vec<proxenos_recipes::HarnessRecipe>,
             proxenos_recipes::HarnessRecipe,
         )> = vec![
             (vec![cc_old, cc_work_era], cc),
-            (vec![unflip(&pi)], pi),
+            (vec![unflip(&pi_v1)], pi),
             (vec![unflip(&oc)], oc),
         ];
         match recipe_registry_concrete.reseed_recipes(&pairs).await {
@@ -1017,6 +1026,71 @@ async fn main() -> anyhow::Result<()> {
             Err(e) => tracing::warn!(
                 error = %e,
                 "vm-floor default-recipe reseed failed; will retry on next start"
+            ),
+        }
+    }
+
+    // The `pi` enumeration generation: flip the seeded Pi row from the
+    // v1.0/phase-11 single-pinned-model config to the one that ENUMERATES the
+    // broker's routable set (`GET $OPENAI_BASE_URL/models`), so Pi offers every
+    // model the operator can actually route to instead of just the
+    // `proxenos/default` alias.
+    //
+    // A reseed, not a seed — `seed_recipes` is insert-only, so a same-name
+    // generation no-ops on installs that already carry the row. Update-only and
+    // per-row guarded: replaced IFF the row still matches the prior shape
+    // exactly (`pi_broker_recipe_pinned_v1`), so an operator-modified Pi is
+    // skipped, never clobbered, and a removed one is never resurrected.
+    //
+    // Runs AFTER the vm-floor block, and carries BOTH pre-enumeration shapes:
+    // `NativeVm` (an install whose vm-floor generation already ran) and
+    // `Native` (one whose vm-floor sentinel was burned without the flip
+    // landing). The vm-floor block above should now convert the `Native` case
+    // itself, so that entry is defense in depth — a sentinel is written even on
+    // a Skipped outcome, so a generation gets exactly one attempt and a gap
+    // between the two prior sets would strand a row permanently. On a fresh
+    // install the insert loop above already seeded the enumerating builder, so
+    // this reports AlreadyNew.
+    let pi_enumerate_sentinel = state_dir.join("default-recipes-pi-enumerate.seeded");
+    if !pi_enumerate_sentinel.exists() {
+        let pinned_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
+        let pinned_v1_native = proxenos_recipes::HarnessRecipe {
+            kind_requested: proxenos_sandbox::SandboxKindRequest::Native,
+            ..pinned_v1.clone()
+        };
+        let pairs: Vec<(
+            Vec<proxenos_recipes::HarnessRecipe>,
+            proxenos_recipes::HarnessRecipe,
+        )> = vec![(
+            vec![pinned_v1, pinned_v1_native],
+            proxenos_recipes::pi_broker_recipe(),
+        )];
+        match recipe_registry_concrete.reseed_recipes(&pairs).await {
+            Ok(outcomes) => {
+                if let Err(e) = std::fs::write(&pi_enumerate_sentinel, "pi\n") {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the pi-enumerate reseed sentinel; the reseed will be \
+                         re-attempted next start (it is idempotent)"
+                    );
+                } else {
+                    tracing::info!(?outcomes, "pi-enumerate default-recipe reseed complete");
+                }
+                for (name, outcome) in &outcomes {
+                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
+                        tracing::warn!(
+                            recipe = %name,
+                            "pi-enumerate reseed skipped an operator-modified default recipe; \
+                             if broker-enumerated models are wanted, `recipe remove <id>` the \
+                             modified row and re-register it (or register the copy under a new \
+                             name)"
+                        );
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "pi-enumerate default-recipe reseed failed; will retry on next start"
             ),
         }
     }

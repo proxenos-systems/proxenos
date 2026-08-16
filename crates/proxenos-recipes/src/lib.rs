@@ -31,7 +31,7 @@ pub mod types;
 
 pub use defaults::{
     claude_code_broker_recipe, claude_code_interactive_broker_variant, claude_code_variant,
-    opencode_broker_recipe, pi_broker_recipe,
+    opencode_broker_recipe, pi_broker_recipe, pi_broker_recipe_pinned_v1,
 };
 pub use error::RecipeError;
 pub use launch::{

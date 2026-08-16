@@ -479,12 +479,21 @@ sources):
   `OPENAI_BASE_URL`; env supplies only the key (via `{env:OPENAI_API_KEY}`).
 
 So each recipe's `setup_command` **writes the config file at launch from the
-injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL`**, via an unquoted `sh -c` heredoc
-(`config_write_then_install`). Reading the value the env-injection already
-computes means the file and the env can never diverge, and the broker sentinel's
-launch-time translation (`proxenos://broker` → `http://<guest-addr>/v1`, the
-`/v1`-suffix convention) is the single source of the address — never a literal in
-the recipe row.
+injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL`**. Reading the value the
+env-injection already computes means the file and the env can never diverge, and
+the broker sentinel's launch-time translation (`proxenos://broker` →
+`http://<guest-addr>/v1`, the `/v1`-suffix convention) is the single source of
+the address — never a literal in the recipe row.
+
+Two mechanisms realize that, per harness:
+
+- **OpenCode** uses the unquoted `sh -c` heredoc (`config_write_then_install`):
+  the shell expands `$OPENAI_*` *into* the file at setup time.
+- **Pi** generates its config with `node -e` instead, reading the same values
+  from `process.env` at runtime — because Pi's config carries a model *list*,
+  which is enumerated from the broker rather than expanded from one variable
+  (below). Inside the `'…'` the shell expands nothing, so the two mechanisms are
+  mutually exclusive, not layered.
 
 **Provisioning decision (recorded): setup_command-writes-config-from-env, NO
 recipe-schema change.** Both harnesses force a config file, which the phase-11
@@ -511,26 +520,80 @@ that resolves to "not yet":
 ### Pi (`pi`) — seeded
 
 `pi_broker_recipe()` (stable id `5049c0de-0000-4000-8000-000000000001`), seeded
-as a default (`default-recipes-pi.seeded`, its own generation). The setup writes
-Pi's config from the injected env, then installs Pi:
+as a default (`default-recipes-pi.seeded`, its own generation). The setup
+generates Pi's config, then installs Pi:
 
 ```sh
 set -e
 mkdir -p "$HOME/.pi/agent"
-cat > "$HOME/.pi/agent/models.json" <<EOF
-{"providers":{"proxenos":{"baseUrl":"$OPENAI_BASE_URL","api":"openai-completions","apiKey":"$OPENAI_API_KEY","models":[{"id":"$OPENAI_MODEL"}]}}}
-EOF
+node -e '<PI_MODELS_JS>'
 npm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.2
 ```
 
+`PI_MODELS_JS` (in `defaults.rs`) fetches `GET $OPENAI_BASE_URL/models` and
+writes `$HOME/.pi/agent/models.json` with **every id the broker returns** —
+aliases first, then local `model_variant_id`s, then (with
+`[mesh].use_fleet_inference`) other seats' — each as one `{"id": …}` entry
+under provider `proxenos`.
+
+- **Enumerated, not pinned.** Pi's picker offers the operator's whole routable
+  set, and `--model <id>` selects among them; route aliases work as ids, and the
+  endpoint's alias rewrite is visible in Pi's `responseModel`. `model_override`
+  stays `proxenos/default`, so that alias remains the out-of-box default.
+- **Fail-soft.** Any failure — endpoint unreachable, non-JSON body, empty list —
+  falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
+  pre-enumeration config. A failed fetch degrades the model list; it never fails
+  the launch. A one-entry `models.json` is therefore the signature of the
+  fallback arm having fired.
+- **A launch-time snapshot, not a live view.** The list is whatever the broker
+  routed at setup; the sandbox is `Lifetime::Session`, so it never refreshes.
+  Two consequences seen live: a Pi launched within the fleet-view warmup window
+  after a daemon restart enumerates a **local-only** list (the puller's
+  staleness window is 2× `fleet_view_poll_secs`, 60s by default) — relaunching
+  once the puller has run picks the fleet up; and an id whose backend later goes
+  down stays listed but stops routing. Both are cosmetic in a picker, not
+  errors.
+- **Hosted pools are listed but not reachable.** `/v1/models` does not filter by
+  sovereignty while endpoint dispatch hardcodes `allow_hosted: false`, so on a
+  seat with a hosted backend Pi's picker will show ids that refuse at dispatch
+  unless an alias sets `allow_hosted`. The recipe deliberately mirrors the
+  endpoint's own list rather than re-deriving routing policy in a shell script.
+- **Shape rules** (each pinned by a test): the JS contains **no `'`** (it is
+  embedded in `node -e '…'`); env is read at runtime via `process.env`, not
+  shell-expanded; and the file is written with `fs.writeFileSync`, never `>`
+  redirection — the shell would create the file before node runs, so a crash
+  could leave a truncated config.
 - `@earendil-works/pi-coding-agent` is the canonical package (the
   `@mariozechner/*` scope is **deprecated**); pinned `@0.80.2` for
   reproducibility (`future/0015` pre-bakes it eventually). `--ignore-scripts` is
   safe — no npm lifecycle scripts, the one binary dep is prebuilt WASM.
 - `api: "openai-completions"` is Pi's OpenAI chat-completions provider type;
-  provider key `proxenos`, declared model id `$OPENAI_MODEL` (= `proxenos/default`).
+  provider key `proxenos`.
 - Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
   is the lower-risk local harness and is seeded.
+
+**Reseed generation.** Installs seeded before enumeration flip once via
+`default-recipes-pi-enumerate.seeded`, guarded against
+`pi_broker_recipe_pinned_v1()` — the retained pre-enumeration fixture. A row
+that still matches a known stock shape exactly is replaced; an operator-modified
+row is skipped loudly (the remedy is in the log line).
+
+**Two stock eras must both be covered**, because a sentinel is written even on a
+`Skipped` outcome — a generation gets exactly one attempt, so a gap in the prior
+set strands a row permanently:
+
+- pre-byzantion/8.3 — heredoc script + `Native`;
+- post-8.3 — heredoc script + `NativeVm`.
+
+The vm-floor generation now derives pi's prior from
+`unflip(pi_broker_recipe_pinned_v1())` rather than from the live builder. That
+`unflip(&<today's builder>)` idiom reconstructs history by transforming the
+present, which holds only while every other field is unchanged since the earlier
+era — rewriting `setup_command` broke it, and a stock pre-8.3 row briefly matched
+*neither* generation (it would have been frozen at the container tier and the
+single-model config, with both blocks misreporting it as operator-modified).
+`every_stock_pi_era_is_covered_by_a_reseed_prior`
+(`crates/proxenos-recipes/tests/registry.rs`) pins both eras.
 
 **Operator live-e2e runbook** (operator-run on GPU hardware — CI has no served
 model; the phase-10 operator-recorded precedent). Launch + drive Pi's
@@ -544,8 +607,12 @@ proxenos-test-client recipe list | jq -r '.[] | select(.name=="pi") | .id'
 # session, the e2e-harness shape).
 proxenos-test-client recipe launch <pi id> --workspace <dir> --harness <dir>
 
-# Exec the entrypoint in non-interactive mode (the operator drives the e2e):
-pi --provider proxenos --model proxenos/default -p \
+# Exec the entrypoint in non-interactive mode (the operator drives the e2e).
+# NOTE: `-p` is a BOOLEAN (non-interactive); the prompt is POSITIONAL. Pi's
+# default text mode renders nothing to a non-TTY stdout, so when driving it
+# through `sandbox exec` (rather than a PTY attach) pass `--mode json` and read
+# the `message_end` events.
+pi --provider proxenos --model proxenos/default --mode json -p \
   "List the files here, read README.md, and summarize it in two sentences."
 ```
 
@@ -566,16 +633,32 @@ structurally impossible, not just absent from the policy. The youki Linux twin
 (`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
 device milestone.
 
-**Open questions the operator confirms live** (web research can't settle):
+**Open questions — CLOSED live 2026-08-16** (AVF sandbox on `mac-dev`, against a
+fleet carrying local oMLX pools plus odin-dev's vLLM pools over the mesh):
 
-1. `pi --list-models` shows `proxenos/default` resolving under provider
-   `proxenos`, and `--provider proxenos --model proxenos/default` dispatches to
-   it (the slash-in-model-id resolution was inferred, not seen literally).
-2. The declared model id reaches the broker verbatim (it expects
-   `proxenos/default` for the alias rewrite).
+1. **Slash-in-model-id resolution: confirmed, and it is not provider parsing.**
+   `--model fleet/code` (an operator route alias) dispatched correctly; Pi's own
+   `--model <pattern>` help says it "supports provider/id", which suggested a
+   `/` split would mis-parse an alias, but the live JSON event carried
+   `"model":"fleet/code"` with `"responseModel":"qwen3.6-35b-a3b-vllm"` — the id
+   crossed verbatim and the **endpoint** performed the alias rewrite. Raw
+   `model_variant_id`s dispatch identically.
+2. **The declared model id reaches the broker verbatim: confirmed** — same
+   evidence as (1); the alias rewrite happens broker-side, not in Pi.
 3. Pi's `~/.pi` writes + the global-install `pi` bin land on the writable harness
-   mount with `pi` on PATH for the entrypoint exec (this reuses the claude-code
-   recipe's HOME/npm env block, live-proven for claude-code).
+   mount with `pi` on PATH for the entrypoint exec — confirmed by the same run
+   (`npm install` staged 140 packages under `/harness/.npm-global`, and the
+   entrypoint resolved `pi` off PATH).
+
+**Enumeration validated live 2026-08-16** (`mac-dev`, AVF): the in-guest
+`GET http://127.0.0.1:52002/v1/models` returned 31 ids — route aliases, local
+oMLX pools, and odin-dev's `qwen3.6-35b-a3b-vllm` / `qwen3.8-27b-vllm` over the
+mesh — and the generated `models.json` declared all 31. Two prompts against two
+different models both answered, and the fleet hops were confirmed **on the
+serving seat**: three `mesh.inference_served` rows on odin-dev matching the run
+timestamps. The fallback arm was proved separately by pointing
+`OPENAI_BASE_URL` at a dead port: the config degraded to the single
+`proxenos/default` entry, `node` exited 0, and the launch was unaffected.
 
 ### OpenCode (`opencode`) — seeded (validated 2026-06-25)
 
