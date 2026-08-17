@@ -474,8 +474,21 @@ genuinely-unkillable-equivalent / platform-cfg'd shapes:
 - `recipe_launch.rs:282` `==` → `!=` (the `supplied` closure) —
   platform-cfg'd: `launch_realization` consults `path_supplied` only on
   Linux/Windows × `NativeVm` (every other cell early-returns `HostBind`),
-  so on this host the closure's value is dead. Killable only by a
-  Linux-devbox sweep; part of the standing Linux-owned remainder.
+  so on this host the closure's value is dead. **Killed on the Linux lane
+  2026-08-17** (the container dev loop, `proxenos-dev:bookworm`): the
+  splice probe first proved the then-current suite could not see it even
+  on Linux (spliced `==`→`!=`, all 111 kernel tests green — every launch
+  test used `Native`, never `NativeVm`), then
+  `native_vm_launch_realizes_workspace_by_supplied_path` was added
+  (cfg-gated to linux/windows; NativeVm × workspace, both directions:
+  supplied ⇒ `bind` + the supplied host path, unsupplied ⇒ `tmpfs`,
+  asserted through the recipe.launched mount records) and
+  discriminate-proved in the same lane — clean run green (112 tests),
+  spliced run fails exactly that test. Recorded as container `cargo test`
+  before/after runs, not panoptest (no registry on that lane). On macOS
+  the mutant remains cfg-dead, so this host's package residue stays 9 and
+  the evidence pair below is unaffected; the Linux-owned remainder is now
+  EMPTY.
 - `recipe_launch.rs:505` `<` → `<=` (the ready-wait deadline) —
   boundary-instant equivalent: the two differ only when a poll attempt
   lands exactly ON the deadline instant. Real-clock jitter makes that
@@ -743,7 +756,9 @@ remaining missed are byte-for-byte the 9 classifications recorded in the
 subsections above: `mod.rs:262` (unreachable defensive state),
 `shared.rs:63` `>=` and `recipe_launch.rs:505` `<=` (boundary-instant
 equivalents), `recipe_launch.rs:282` (platform-cfg'd — the one
-Linux-devbox remainder), `sandbox_create.rs:44` and `credentials.rs:608`
+Linux-devbox remainder — killed on the Linux container lane 2026-08-17,
+see the Part A entry; still cfg-dead on this host, so the local residue
+count is unchanged), `sandbox_create.rs:44` and `credentials.rs:608`
 / `:619` (wildcard-shadowed equivalents), `pools.rs:205` `→ false`
 (killed-by-another-crate, discriminate-proved), and `sandbox.rs:747`
 `run_attach_relay` (success-path unreachable without crate-external

@@ -727,6 +727,58 @@ async fn launch_provisions_pre_issues_and_emits() {
     assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
 }
 
+/// byzantion/9.5's platform-baked half of the realization matrix: on the
+/// VM-floor tiers (Linux Firecracker / Windows HCS) a NativeVm launch
+/// realizes the workspace as a host Bind IFF a path was supplied for that
+/// role, guest tmpfs otherwise. `launch_realization_is_per_role` pins the
+/// pure table with platform booleans as values; this drives the REAL launch
+/// flow, where cfg! bakes them — the only observer of the role comparison
+/// in `launch_recipe_operation`'s `supplied` closure (0074's last
+/// Linux-owned kernel survivor).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn native_vm_launch_realizes_workspace_by_supplied_path() {
+    async fn launched_mounts(params: LaunchParams) -> Vec<audit_proto::MountRecordProto> {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let mut vm = recipe("vm-recipe");
+        vm.kind_requested = SandboxKindRequest::NativeVm;
+        let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, id, params)
+            .await
+            .unwrap();
+        let launched = h
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("recipe.launched".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(launched.len(), 1);
+        audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice())
+            .unwrap()
+            .mounts
+    }
+
+    // Supplied: the workspace realizes as the writable host Bind (the share
+    // vehicle on these tiers).
+    let mounts = launched_mounts(params()).await;
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].role, "workspace");
+    assert_eq!(mounts[0].realization, "bind");
+    assert_eq!(
+        mounts[0].host_path,
+        host_proj().to_string_lossy().into_owned()
+    );
+
+    // Unsupplied: the same recipe's workspace realizes as scratch tmpfs.
+    let mounts = launched_mounts(LaunchParams { host_paths: vec![] }).await;
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].role, "workspace");
+    assert_eq!(mounts[0].realization, "tmpfs");
+}
+
 #[tokio::test]
 async fn launch_with_credential_handle_issues_and_injects() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
