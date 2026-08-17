@@ -11,3 +11,8 @@
 # run record's argv). This file covers direct `cargo mutants` invocations,
 # where nothing would otherwise record the choice.
 test_tool = "nextest"
+
+# Debug-impl mutants on these two types are noise: MemoryLedger is test-support
+# behind test-memory-ledger, SessionJobs is an internal daemon type, and pinning
+# either one's Debug string is not a test anyone would keep.
+exclude_re = ["impl .*Debug.* for MemoryLedger", "impl .*Debug.* for SessionJobs"]
