@@ -376,6 +376,159 @@ async fn revoke_unknown_root_returns_not_found() {
 // =============================================================================
 
 #[tokio::test]
+async fn mark_revoked_marks_a_single_row_without_cascading() {
+    let (_tmp, store) = open_store().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    let root = cap_id();
+    let child = cap_id();
+    cap_store
+        .insert_capability(&make_cap(
+            root,
+            None,
+            CapabilityGrant::SystemMetadata,
+            user,
+            session,
+            "root",
+        ))
+        .await
+        .unwrap();
+    cap_store
+        .insert_capability(&make_cap(
+            child,
+            Some(root),
+            CapabilityGrant::SystemMetadata,
+            user,
+            session,
+            "child",
+        ))
+        .await
+        .unwrap();
+
+    cap_store.mark_revoked(root, now(), "solo").await.unwrap();
+
+    let root_row = cap_store.get_capability(root).await.unwrap().unwrap();
+    assert!(root_row.revoked_at.is_some());
+    assert_eq!(root_row.revoke_reason.as_deref(), Some("solo"));
+
+    let child_row = cap_store.get_capability(child).await.unwrap().unwrap();
+    assert!(
+        child_row.revoked_at.is_none(),
+        "mark_revoked must not cascade"
+    );
+}
+
+#[tokio::test]
+async fn malformed_uuid_columns_report_their_own_context() {
+    // Every distinct `ctx_msg` arm, isolated: a row with every UUID-shaped
+    // column valid EXCEPT the one under test. `ctx_msg` is only reachable
+    // through a stored value that fails `Uuid::parse_str`, which
+    // `insert_capability`'s typed API can never produce — corrupt the row
+    // directly via SQL after a normal insert.
+    let cases: [(&str, &str); 6] = [
+        ("id", "stored capability id is not a UUID"),
+        ("parent_id", "stored capability parent_id is not a UUID"),
+        ("owner_user", "stored owner_user is not a UUID"),
+        ("bound_to_task", "stored bound_to_task is not a UUID"),
+        ("bound_to_session", "stored bound_to_session is not a UUID"),
+        (
+            "issued_by_session",
+            "stored issued_by_session is not a UUID",
+        ),
+    ];
+
+    for (column, expected) in cases {
+        // A fresh store per case: fetching by ANY still-valid column would
+        // otherwise also surface an earlier case's corrupted row from the
+        // SAME table, and `Result`-collecting iterators short-circuit on
+        // whichever Err comes first in row order — not necessarily this
+        // case's.
+        let (_tmp, store) = open_store().await;
+        let cap_store = CapabilityStore::new(store.pool().clone());
+        let (user, session) = seed_user_session(store.pool()).await;
+
+        let id = cap_id();
+        let mut cap = make_cap(
+            id,
+            None,
+            CapabilityGrant::SystemMetadata,
+            user,
+            session,
+            "x",
+        );
+        if column == "bound_to_task" {
+            cap.bound_to_task = Some(proxenos_types::TaskId(Uuid::new_v4()));
+            cap.bound_to_session = None;
+        }
+        cap_store.insert_capability(&cap).await.unwrap();
+
+        // `parent_id`, `owner_user`, `bound_to_session` and
+        // `issued_by_session` all carry a real SQLite FOREIGN KEY, so an
+        // ordinary UPDATE to a garbage string is itself refused by the
+        // database — exactly the protection this test's premise (a
+        // corrupted row) requires bypassing. FK enforcement OFF on a
+        // dedicated connection is the honest model of how such a row could
+        // ever exist: only a tool that reaches around the app entirely.
+        let mut conn = store.pool().acquire().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&format!(
+            "UPDATE capabilities SET {column} = 'not-a-uuid' WHERE id = ?"
+        ))
+        .bind(id.0.to_string())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        // Fetch through whichever column stays valid in this case.
+        let result = if column == "owner_user" {
+            cap_store.list_by_session(session).await
+        } else {
+            cap_store.list_by_user(user).await
+        };
+        match result.unwrap_err() {
+            CapabilityError::InvalidBinding(msg) => {
+                assert_eq!(msg, expected, "column {column}")
+            }
+            other => panic!("column {column}: wrong error variant: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_template_id_reports_its_own_context() {
+    let (_tmp, store) = open_store().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+
+    let tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::SystemMetadata,
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "owner.system_metadata.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store.insert_template(&tpl, now()).await.unwrap();
+    sqlx::query("UPDATE capability_templates SET id = 'not-a-uuid' WHERE id = ?")
+        .bind(tpl.id.0.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    let result = cap_store.list_templates_for_role("owner").await;
+    match result.unwrap_err() {
+        CapabilityError::InvalidBinding(msg) => {
+            assert_eq!(msg, "stored template id is not a UUID")
+        }
+        other => panic!("wrong error variant: {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn insert_rejects_both_bindings_set() {
     let (_tmp, store) = open_store().await;
     let cap_store = CapabilityStore::new(store.pool().clone());

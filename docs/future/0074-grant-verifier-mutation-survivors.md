@@ -22,7 +22,7 @@ this commit:
 | crate | status |
 |---|---|
 | `proxenos-grants` | **CLOSED** — 44 survivors found (package sweep), all fixed; 0 remaining |
-| `proxenos-capabilities` | not yet swept |
+| `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | not yet swept |
 | `proxenos-kernel` | not yet swept |
 | `proxenos-mesh-cert` | not yet swept |
@@ -151,33 +151,155 @@ above; it is not part of the evidence pair per the "never compare a package
 'before' against a file 'after'" rule — the pair above is two full,
 identically-scoped package sweeps.
 
+## `proxenos-capabilities` — CLOSED
+
+Package sweep (`mutants-crate-parallel`, `--jobs 4`, run
+`20260817-084951Z-74785-000000`, 242.53s): 287 generated, **179 caught, 53
+missed**, 55 unviable, 0 timeout. Almost the entire survivor list is
+whole-method-body stubs (`Ok(vec![])`, `Ok(None)`, `Ok(0)`) on four engine
+methods — `issue_from_template`, `find_session_template`,
+`instantiate_session_capabilities`, `revoke_session_capabilities` — that had
+**zero** test coverage before M5 (confirmed by grep across
+`tests/integration/`), plus `list_for_session` (the third `list_for_*`
+method, its two siblings tested, it was not) and `emit_attenuated`'s audit
+emission (never asserted, unlike `emit_issued`'s).
+
+### The 53, by file
+
+- **`engine.rs` (25)** — the four untested methods above account for 12 of
+  these directly, plus their private helpers
+  (`binding_matches_template_kind`, `binding_label`, `label_uniquifier`,
+  reachable only through those methods' callers). `attenuate`'s expiry guard
+  (`292:20`) had no case with a parent carrying a FUTURE `expires_at` (every
+  existing case used `None`, never entering the `if let Some` branch at
+  all). `revoke`'s own cascade-audit `idx == 0` distinction (`335:39`) was
+  asserted only by count, never by per-entry payload content.
+  `check_binding`'s TASK-bound arm (`730:24`, `730:26`) had no coverage —
+  every existing `check_*` test uses a session-bound capability.
+  `revoke_session_capabilities` (`496:21`, `498:41`, `516:43`, `522:19` x2)
+  is the one place `mark_descendants_revoked`'s idempotency actively MASKS
+  a naive count-based kill: an `&&`→`||` widening of the roots filter adds a
+  redundant, already-covered "root" whose second pass revokes nothing new,
+  so the aggregate `count` and audit-count stay identical to the correct
+  run regardless of mutation. Two dedicated tests avoid the masking by
+  construction — one seeds an ALREADY-REVOKED root with a still-live child
+  (unreachable except by a wrongly-included root), the other a child whose
+  PARENT belongs to a DIFFERENT session (a root only under the correct
+  `!contains` reading) — both deterministic, independent of SQLite's
+  unspecified row-return order.
+- **`grant.rs` (17, one UNKILLABLE)** — `HttpMethod`'s nine `1 << N`
+  discriminants had no value pin (only boundary presence via
+  `HttpMethodSet` insert/contains, never the raw number). **`125:13`
+  (`Get = 1 << 0` → `1 >> 0`) is not a test gap — it is a true equivalent
+  mutant**: `1 << 0` and `1 >> 0` both evaluate to `1`, the identical
+  compile-time constant, for every possible observation, direct or
+  indirect. This is a different shape from grants' M5 findings
+  (`peer_is_member`/`max_by`/`base64_value` were equivalent only through
+  *current callers*, and a direct private-fn test discriminated each one
+  for real); here no test, however written, could ever discriminate it —
+  see the survivor sweep confirming it's the ONLY one still `missed` after
+  every other kill landed. `HttpMethodSet::contains` (`171:*`, 5 mutations)
+  had a subset test but no direct membership test isolating `contains`
+  itself. `A2ATask`'s two-clause narrowing (`598:21`) only had cases
+  narrowing both dimensions together. `glob_pattern_is_subset`'s three-way
+  `parent == …` disjunction (`689:42`) had no case isolating each disjunct;
+  its suffix-star boundary (`700:40`, `700:56`) had no case at the
+  degenerate "child equals the prefix plus a bare slash" boundary.
+- **`pass.rs` (1)** — `audit_sequence()`'s only existing assertion
+  (`> 0`) is satisfied by a constant-`1` stub on a fresh store (the FIRST
+  real check's sequence is already 2, since `issue()` wrote entry 1); two
+  checks in a row, asserting the second's sequence is strictly greater,
+  is the boundary a constant return cannot pass.
+- **`store.rs` (10)** — `mark_revoked` (the non-cascading single-row
+  primitive) had no test at all. `ctx_msg`'s 7 arms + 2 whole-body
+  stubs are reachable ONLY via a stored UUID column that fails
+  `Uuid::parse_str` — and `parent_id`, `owner_user`, `bound_to_session`,
+  `issued_by_session` all carry a real SQLite `FOREIGN KEY`, so an ordinary
+  write can never produce that state in a schema with FK enforcement on
+  (confirmed live: the naive version of this test failed at INSERT with
+  `FOREIGN KEY constraint failed`). The fix disables FK enforcement on a
+  dedicated connection for the corrupting `UPDATE` — the honest model of
+  the only way such a row could exist (a tool reaching around the app
+  entirely, or file-level corruption), not a workaround for the test.
+
+### Excluded-by-config vs. genuinely-equivalent — two different shapes
+
+Step 0's `exclude_re` and grant.rs's `125:13` are NOT the same kind of
+"can't be killed": `exclude_re` mutants (the two `Debug` impls) are never
+even *generated*, a deliberate choice that a human could reverse by editing
+config. `125:13` IS generated, IS a real mutant cargo-mutants produced, and
+is *provably* impossible to kill by any test — the two source expressions
+it toggles between are mathematically identical. Nothing to configure away;
+nothing to test around. Recorded here, not excluded, so the ledger's
+`missed` count for this crate reads `1` honestly rather than `0` by
+definition.
+
+### The proof
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| before | `20260817-084951Z-74785-000000` | 287 | 179 | 53 | 55 | 0 |
+| after | `20260817-091045Z-21933-000000` | 287 | 231 | **1** | 55 | 0 |
+
+`caught` rose by exactly 52 (missed's drop from 53 to 1); `unviable`
+unchanged; `timeout` stayed 0. The one remaining violation is exactly
+`grant.rs:125:13: replace << with >>` — the documented equivalent, targeted
+by no test on purpose. Spot-checked the hardest-to-kill set
+(`revoke_session_capabilities`'s five internal mutations,
+`issue_from_template`, `find_session_template`,
+`instantiate_session_capabilities`) present by name in the after run's
+`mutants.out/caught.txt`; the aggregate count accounts for the rest.
+
 ## Disposition
 
-Grants is closed. Remaining crates in scope — `proxenos-capabilities`,
+Grants and capabilities are closed. Remaining crates in scope —
 `proxenos-credentials`, `proxenos-kernel`, `proxenos-mesh-cert` — are not yet
 swept under M5. When picked up: the unit of work is one deterministic test per
 surviving row, added to the file's semantically-owning existing test
 destination — **not necessarily a `*_table.rs` twin**: that was true for
-grants (`binding_table.rs`, `verify_table.rs` exist), but is not a
-crate-general rule. Four of the five crates in scope (`proxenos-capabilities`,
-`proxenos-credentials`, `proxenos-kernel`, `proxenos-mesh-cert`) keep unit
-tests in `#[cfg(test)] mod tests` blocks inside `src/`, and two
-(`proxenos-credentials`, `proxenos-kernel`) have no `*_table.rs` file at all —
-for those, the deterministic case goes in the owning integration module or the
-in-`src` `#[cfg(test)]` block, whichever owns the mutated behaviour. Re-run the
-sweep per crate until `missed` is 0 or the remainder is classified
+grants (`binding_table.rs`, `verify_table.rs` exist) and mostly true for
+capabilities (`attenuation_table.rs` exists but most of its 53 survivors
+belonged in `engine.rs`'s and `store.rs`'s ordinary integration test files,
+or in-`src` for the two mutations only reachable through a private fn), but
+is not a crate-general rule. Two of the remaining three crates in scope
+(`proxenos-credentials`, `proxenos-kernel`) have no `*_table.rs` file at
+all — for those, the deterministic case goes in the owning integration
+module or the in-`src` `#[cfg(test)]` block, whichever owns the mutated
+behaviour. Re-run the sweep per crate until `missed` is 0 or the remainder
+is classified
 (platform-cfg'd, killed by another crate, doctest-only pin, equivalent through
-every public-API call site and fixed with a direct private-fn test instead, or
-the two config-excluded `Debug` impls above) — never via `#[mutants::skip]`,
-which is out of scope: it needs a new dependency, and `exclude_re` in
-`.cargo/mutants.toml` is the sanctioned, reviewable-in-one-place mechanism for
-anything that should stop being generated at all.
+every public-API call site and fixed with a direct private-fn test instead,
+GENUINELY unkillable by any test (a mathematically-identical mutant — see
+grant.rs's `125:13` above; rare, verify by hand before accepting this
+classification), or the two config-excluded `Debug` impls above) — never via
+`#[mutants::skip]`, which is out of scope: it needs a new dependency, and
+`exclude_re` in `.cargo/mutants.toml` is the sanctioned, reviewable-in-one-place
+mechanism for anything that should stop being generated at all.
 
-**A new triage class grants surfaced that the M5 kickoff's taxonomy did not
-name**: a survivor whose behavioral difference is masked by an invariant its
-own module already establishes at every real call site (`peer_is_member`,
-`max_by`, `base64_value` above). These are not noise and not equivalent in the
-absolute sense — a direct unit test of the private function proves the
-mutation is real and observable, just not through the public API. Watch for
-the same shape on the remaining four crates: it is likely wherever a private
-helper's contract is stricter than what its callers currently require of it.
+**Two new triage classes this pass surfaced, beyond the M5 kickoff's original
+taxonomy — do not conflate them:**
+
+1. **Equivalent-through-current-callers, but killable via a direct test.** A
+   survivor whose behavioral difference is masked by an invariant its own
+   module already establishes at every real call site (grants'
+   `peer_is_member`, `max_by`, `base64_value`). Not noise, not equivalent in
+   the absolute sense — a direct unit test of the private function proves the
+   mutation is real and observable, just not through the public API. Watch
+   for it wherever a private helper's contract is stricter than what its
+   callers currently require of it.
+2. **Genuinely, permanently equivalent — unkillable by ANY test.**
+   Capabilities' `HttpMethod::Get = 1 << 0` vs. its mutant `1 >> 0`: the two
+   source expressions evaluate to the identical compile-time constant for
+   every possible input, so no test, however written, could ever tell them
+   apart. Before reaching for this classification, verify by hand (as done
+   here) — it is much rarer than class 1, and claiming it wrongly leaves a
+   real gap unfixed. `mutants-one-workspace`-style cross-crate probing does
+   not help distinguish the two; only reading the mutated expression's actual
+   arithmetic/logic does.
+
+Also watch for the store.rs shape: a `ctx_msg`-style survivor reachable only
+through a database state a schema constraint (a `FOREIGN KEY`, a `CHECK`, a
+`UNIQUE` index) already prevents via the app's normal write path — killable,
+but only by deliberately bypassing that constraint (FK enforcement OFF on a
+dedicated connection, or equivalent) to model the "external tool corrupted
+the row" scenario the defensive code exists for.
