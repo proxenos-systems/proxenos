@@ -42,7 +42,7 @@ use uuid::Uuid;
 // The fake sandbox registry
 // =============================================================================
 
-struct CreateCall {
+pub(crate) struct CreateCall {
     spec_env_names: Vec<String>,
     spec_env_values: Vec<(String, String)>,
     /// Credential env entries: `(name, handle_id)` from `EnvValue::Credential`
@@ -60,9 +60,9 @@ struct CreateCall {
     lifecycle_cap: CapabilityId,
 }
 
-struct FakeSandboxRegistry {
-    creates: Mutex<Vec<CreateCall>>,
-    execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
+pub(crate) struct FakeSandboxRegistry {
+    pub(crate) creates: Mutex<Vec<CreateCall>>,
+    pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
     exec_exit_code: i32,
     /// How many leading `exec_in` calls report `NotFound` before one
     /// succeeds — models a live backend whose control channel hasn't
@@ -72,7 +72,7 @@ struct FakeSandboxRegistry {
 }
 
 impl FakeSandboxRegistry {
-    fn new(exec_exit_code: i32) -> Self {
+    pub(crate) fn new(exec_exit_code: i32) -> Self {
         Self {
             creates: Mutex::new(Vec::new()),
             execs: Mutex::new(Vec::new()),
@@ -81,7 +81,7 @@ impl FakeSandboxRegistry {
         }
     }
 
-    fn not_ready_for_first(self, n: u32) -> Self {
+    pub(crate) fn not_ready_for_first(self, n: u32) -> Self {
         *self.exec_not_ready_first.lock().unwrap() = n;
         self
     }
@@ -360,7 +360,7 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
     (UserId(user_id), SessionId(session_id))
 }
 
-fn policy() -> NetworkPolicy {
+pub(crate) fn policy() -> NetworkPolicy {
     NetworkPolicy::new(
         vec![
             AllowedDestination::new(
@@ -377,7 +377,7 @@ fn policy() -> NetworkPolicy {
     .unwrap()
 }
 
-fn recipe(name: &str) -> HarnessRecipe {
+pub(crate) fn recipe(name: &str) -> HarnessRecipe {
     HarnessRecipe {
         id: RecipeId(Uuid::nil()), // server-assigned at register
         name: name.to_string(),
@@ -418,7 +418,7 @@ fn recipe(name: &str) -> HarnessRecipe {
 /// FAKE registry never touches the filesystem, but launch validation
 /// requires `Path::is_absolute()`, and a unix-style `/home/…` is not
 /// absolute on Windows.
-fn host_proj() -> PathBuf {
+pub(crate) fn host_proj() -> PathBuf {
     #[cfg(unix)]
     return PathBuf::from("/home/op/proj");
     #[cfg(windows)]

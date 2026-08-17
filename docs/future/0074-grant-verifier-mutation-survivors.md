@@ -650,6 +650,39 @@ branch nothing else in the repo exercised — a NON-empty `FleetView` with
 `route_merge: true` makes a peer-only model routable and the decision
 carries `remote_device_uuid` attribution.
 
+### Part B / dispatch-recipes + dispatch-jobs — closed (26 + 6 baseline survivors: all 32 killed)
+
+One combined file-scoped sweep (`dispatch/{recipes.rs,jobs.rs}`): run
+`20260817-192917Z-28441-000000` — 34 generated / 32 caught / **0 missed**
+/ 2 unviable / 0 timeout. An instructive first-round miss on the way: the
+first sweep (run `20260817-192239Z-19601-000000`) left both recipe gate
+wrappers' `→ Ok(true)` alive, because the module's only denial test went
+through the LAUNCH door — whose gate is `check_supplied_capability_value`
+directly, bypassing `gate_recipe_read`/`gate_recipe_manage`. An
+always-authorized wrapper needs a denial through a wrapped door; the fix
+adds unknown-capability denials on a read (ListRecipes) and a manage
+(RegisterRecipe) door.
+
+Recipes (`tests/integration/recipe_dispatch.rs`, mirrors `recipes_e2e.rs`;
+`recipe_launch.rs`'s fake registry + fixtures went `pub(crate)` for
+reuse): registry-absent arm; both gate denials; register/get/list/remove
+with the duplicate-name conflict riding the recipe-error mapper and both
+parse/absent refusals; the tag-60 network-policy preview returning the
+recipe's own policy; the sync launch door (tag 84) against the fake with
+the full pre-issue triple asserted and an opaque gate denial. In-src: the
+`recipe_error_wire_code` + `recipe_launch_error_wire_code` tables (the
+launch table pins the delegating arms and the setup-failure Display).
+
+Jobs (`tests/integration/jobs.rs`, mirrors `jobs_e2e.rs`): the tag-92
+submit round-trip — job completes, the payload decodes as the SYNC door's
+response, the snapshot carries every field; gate-at-execution — an
+unknown recipe fails INSIDE the job with the sync door's exact wire pair;
+`job_list` in submission order; the tag-93 calibrate submit failing like
+the sync door (`unavailable` on a registry-less kernel); the
+missing-embedded-request refusal and both status-read refusals. The
+kickoff's 256-job-cap instruction was dropped: no such mutant exists in
+the baseline missed list (a kickoff correction, noted at planning time).
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a

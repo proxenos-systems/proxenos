@@ -10,6 +10,8 @@ mod capabilities;
 mod credentials;
 mod grant_ledger;
 mod handshake;
+mod jobs;
 mod pools;
+mod recipe_dispatch;
 mod recipe_launch;
 mod routing;
