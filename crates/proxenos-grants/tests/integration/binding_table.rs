@@ -6,8 +6,8 @@
 
 use prost::Message;
 use proxenos_grants::binding::{
-    BINDING_MAX_SET_LEN, BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH,
-    SshAdmissionBindingV1,
+    BINDING_MAX_SET_LEN, BINDING_MAX_STRING_BYTES, BINDING_MAX_TOTAL_ROWS, SIGN_KIND_SSHSIG,
+    SIGN_KIND_USERAUTH, SshAdmissionBindingV1,
 };
 use proxenos_grants::{
     Binding, GrantClass, GrantsError, InferenceEgressBindingV1, ProviderScopeV1,
@@ -895,4 +895,430 @@ fn ssh_signing_total_row_limit_has_an_exact_boundary() {
         GrantsError::SetTooLarge,
         "257 rows must not reach the approval screen"
     );
+}
+
+#[test]
+fn a_username_member_may_not_be_empty() {
+    // `users` has no vocabulary or format check after `check_set` — unlike
+    // every UUID-shaped dimension, which a second grammar check would also
+    // refuse regardless of what `check_set` decided. It is therefore the
+    // dimension where `check_set`'s own is-empty clause is the only thing
+    // that can ever refuse an empty member.
+    let empty_user = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: false,
+        users: vec![String::new()],
+        any_destination: true,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    };
+    assert_eq!(
+        decode_binding(profile(GrantClass::SshSigning), &empty_user.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "an empty username member must not validate"
+    );
+}
+
+#[test]
+fn a_username_member_has_an_exact_length_boundary() {
+    let at_ceiling = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: false,
+        users: vec!["u".repeat(BINDING_MAX_STRING_BYTES)],
+        any_destination: true,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    };
+    decode_binding(profile(GrantClass::SshSigning), &at_ceiling.encode_to_vec())
+        .expect("exactly BINDING_MAX_STRING_BYTES is legal");
+
+    let over_ceiling = SshSigningBindingV1 {
+        users: vec!["u".repeat(BINDING_MAX_STRING_BYTES + 1)],
+        ..at_ceiling
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::SshSigning),
+            &over_ceiling.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::MalformedBinding
+    );
+}
+
+#[test]
+fn the_destination_dimension_permitting_only_unbound_requests_is_legal() {
+    // The one shape that crosses the `!allow_unbound_destination` guard: no
+    // identified destination bit, no host set, but unbound requests ARE
+    // permitted.
+    let unbound_only = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: true,
+        users: vec![],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: true,
+        sshsig_namespaces: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::SshSigning),
+        &unbound_only.encode_to_vec(),
+    )
+    .expect("unbound-only must be a legal destination dimension");
+}
+
+#[test]
+fn a_destination_dimension_permitting_nothing_is_refused() {
+    let nothing = SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_USERAUTH.into()],
+        any_user: true,
+        users: vec![],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec![],
+    };
+    assert_eq!(
+        decode_binding(profile(GrantClass::SshSigning), &nothing.encode_to_vec()).unwrap_err(),
+        GrantsError::EmptyRequiredDimension
+    );
+}
+
+#[test]
+fn destination_and_user_dimensions_on_an_sshsig_only_grant_are_each_individually_refused() {
+    // Each disjunct in the "a kind-scoped dimension is set on a grant that
+    // doesn't cover that kind" refusal is checked separately; setting exactly
+    // ONE bit/set at a time (with the rest at their bottom value) isolates
+    // each clause instead of only ever exercising them all at once.
+    let base = || SshSigningBindingV1 {
+        allow_self_requester: true,
+        requester_device_uuids: vec![],
+        key_fingerprints: vec![KEY_FP.into()],
+        kinds: vec![SIGN_KIND_SSHSIG.into()],
+        any_user: false,
+        users: vec![],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec!["git".into()],
+    };
+    decode_binding(profile(GrantClass::SshSigning), &base().encode_to_vec())
+        .expect("the bottom-valued base binding must itself be legal");
+
+    let mut any_dest = base();
+    any_dest.any_destination = true;
+    assert_eq!(
+        decode_binding(profile(GrantClass::SshSigning), &any_dest.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "any_destination is meaningless on an sshsig-only grant"
+    );
+
+    let mut dest_fp = base();
+    dest_fp.dest_hostkey_fingerprints = vec![HOST_FP.into()];
+    assert_eq!(
+        decode_binding(profile(GrantClass::SshSigning), &dest_fp.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "dest_hostkey_fingerprints is meaningless on an sshsig-only grant"
+    );
+
+    let mut unbound = base();
+    unbound.allow_unbound_destination = true;
+    assert_eq!(
+        decode_binding(profile(GrantClass::SshSigning), &unbound.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "allow_unbound_destination is meaningless on an sshsig-only grant"
+    );
+}
+
+fn minimal_scope(provider: &str) -> ProviderScopeV1 {
+    ProviderScopeV1 {
+        provider: provider.into(),
+        any_endpoint_host: true,
+        endpoint_host: String::new(),
+        any_model: true,
+        models: vec![],
+    }
+}
+
+fn scope_with_models(provider: &str, model_count: usize) -> ProviderScopeV1 {
+    let models: Vec<String> = (0..model_count).map(|i| format!("m{i:03}")).collect();
+    ProviderScopeV1 {
+        provider: provider.into(),
+        any_endpoint_host: true,
+        endpoint_host: String::new(),
+        any_model: false,
+        models,
+    }
+}
+
+#[test]
+fn provider_scope_count_has_an_exact_boundary() {
+    let scopes: Vec<ProviderScopeV1> = (0..BINDING_MAX_SET_LEN)
+        .map(|i| minimal_scope(&format!("prov-{i:02}")))
+        .collect();
+    let at_ceiling = InferenceEgressBindingV1 {
+        provider_scopes: scopes.clone(),
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::InferenceEgress),
+        &at_ceiling.encode_to_vec(),
+    )
+    .expect("exactly BINDING_MAX_SET_LEN scopes is legal");
+
+    let mut over = scopes;
+    over.push(minimal_scope(&format!("prov-{BINDING_MAX_SET_LEN:02}")));
+    let over_binding = InferenceEgressBindingV1 {
+        provider_scopes: over,
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &over_binding.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::SetTooLarge
+    );
+}
+
+#[test]
+fn provider_string_is_never_empty_and_has_an_exact_length_boundary() {
+    let empty = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
+            provider: String::new(),
+            ..minimal_scope("unused")
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(profile(GrantClass::InferenceEgress), &empty.encode_to_vec()).unwrap_err(),
+        GrantsError::MalformedBinding,
+        "an empty provider must not validate"
+    );
+
+    let at_ceiling = InferenceEgressBindingV1 {
+        provider_scopes: vec![minimal_scope(&"p".repeat(BINDING_MAX_STRING_BYTES))],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::InferenceEgress),
+        &at_ceiling.encode_to_vec(),
+    )
+    .expect("exactly BINDING_MAX_STRING_BYTES is legal");
+
+    let over_ceiling = InferenceEgressBindingV1 {
+        provider_scopes: vec![minimal_scope(&"p".repeat(BINDING_MAX_STRING_BYTES + 1))],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &over_ceiling.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::MalformedBinding
+    );
+}
+
+#[test]
+fn endpoint_host_string_has_an_exact_length_boundary() {
+    let at_ceiling = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
+            any_endpoint_host: false,
+            endpoint_host: "h".repeat(BINDING_MAX_STRING_BYTES),
+            ..minimal_scope("prov")
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::InferenceEgress),
+        &at_ceiling.encode_to_vec(),
+    )
+    .expect("exactly BINDING_MAX_STRING_BYTES is legal");
+
+    let over_ceiling = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
+            any_endpoint_host: false,
+            endpoint_host: "h".repeat(BINDING_MAX_STRING_BYTES + 1),
+            ..minimal_scope("prov")
+        }],
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &over_ceiling.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::MalformedBinding
+    );
+}
+
+#[test]
+fn inference_egress_rows_sum_scopes_and_models_rather_than_multiply() {
+    // Three scopes of BINDING_MAX_SET_LEN models each: correct rows =
+    // 3 + 3*BINDING_MAX_SET_LEN = 195, under the 256 ceiling. A `+` mutated
+    // to `*` computes 3 * 192 = 576, well past it.
+    let scopes: Vec<ProviderScopeV1> = ["a", "b", "c"]
+        .iter()
+        .map(|p| scope_with_models(p, BINDING_MAX_SET_LEN))
+        .collect();
+    let binding = InferenceEgressBindingV1 {
+        provider_scopes: scopes,
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::InferenceEgress),
+        &binding.encode_to_vec(),
+    )
+    .expect("3 scopes of BINDING_MAX_SET_LEN models sums to 195 rows, under the ceiling");
+}
+
+#[test]
+fn inference_egress_rows_sum_request_classes_rather_than_subtract() {
+    // Four scopes of BINDING_MAX_SET_LEN-1 models each (4 + 252 = 256) plus
+    // all four request classes (+4 = 260) exceeds the ceiling. A `+` mutated
+    // to `-` computes 256 - 4 = 252, back under it.
+    let scopes: Vec<ProviderScopeV1> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|p| scope_with_models(p, BINDING_MAX_SET_LEN - 1))
+        .collect();
+    let binding = InferenceEgressBindingV1 {
+        provider_scopes: scopes,
+        any_request_class: false,
+        request_classes: sorted(&["frontier", "large", "mid", "small"]),
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &binding.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::SetTooLarge
+    );
+}
+
+#[test]
+fn inference_egress_row_limit_has_an_exact_boundary() {
+    let scopes: Vec<ProviderScopeV1> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|p| scope_with_models(p, BINDING_MAX_SET_LEN - 1))
+        .collect(); // 4 scopes + 252 models = 256
+    let binding = InferenceEgressBindingV1 {
+        provider_scopes: scopes,
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    decode_binding(
+        profile(GrantClass::InferenceEgress),
+        &binding.encode_to_vec(),
+    )
+    .expect("exactly BINDING_MAX_TOTAL_ROWS rows is legal");
+
+    let mut over = binding.provider_scopes;
+    over[0] = scope_with_models("a", BINDING_MAX_SET_LEN); // one more model: 257 rows
+    let over_binding = InferenceEgressBindingV1 {
+        provider_scopes: over,
+        any_request_class: true,
+        request_classes: vec![],
+    };
+    assert_eq!(
+        decode_binding(
+            profile(GrantClass::InferenceEgress),
+            &over_binding.encode_to_vec()
+        )
+        .unwrap_err(),
+        GrantsError::SetTooLarge
+    );
+}
+
+#[test]
+fn encode_binding_sorts_and_dedupes_every_signing_dimension_independently() {
+    // Each of SshSigningBindingV1's six set-valued fields is canonicalized by
+    // its own explicit `sorted_dedup` call in `Binding::canonicalized`, with
+    // `..b.clone()` as the catch-all for the rest of the struct — which means
+    // deleting any ONE of the six lines still compiles, silently leaving that
+    // field unsorted. All six are unsorted/duplicated here at once, so
+    // skipping any single field's sort makes `canonical.validate()` refuse
+    // (that field's own order check fails) where the real implementation
+    // succeeds.
+    let raw = SshSigningBindingV1 {
+        allow_self_requester: false,
+        requester_device_uuids: vec![OTHER.into(), PEER.into(), PEER.into()],
+        key_fingerprints: vec![HOST_FP.into(), KEY_FP.into(), KEY_FP.into()],
+        kinds: vec![
+            SIGN_KIND_USERAUTH.into(),
+            SIGN_KIND_SSHSIG.into(),
+            SIGN_KIND_SSHSIG.into(),
+        ],
+        any_user: false,
+        users: vec!["zed".into(), "alice".into(), "alice".into()],
+        any_destination: false,
+        dest_hostkey_fingerprints: vec![HOST_FP.into(), HOST_FP.into()],
+        allow_unbound_destination: false,
+        sshsig_namespaces: vec!["zzz".into(), "aaa".into(), "aaa".into()],
+    };
+    let bytes = encode_binding(&Binding::SshSigningV1(raw)).expect("canonicalizes and encodes");
+    let decoded = decode_binding(profile(GrantClass::SshSigning), &bytes).expect("must decode");
+    match decoded {
+        Binding::SshSigningV1(b) => {
+            assert_eq!(b.requester_device_uuids, sorted(&[PEER, OTHER]));
+            assert_eq!(b.key_fingerprints, sorted(&[KEY_FP, HOST_FP]));
+            assert_eq!(b.kinds, sorted(&[SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH]));
+            assert_eq!(b.users, sorted(&["alice", "zed"]));
+            assert_eq!(b.dest_hostkey_fingerprints, vec![HOST_FP.to_string()]);
+            assert_eq!(b.sshsig_namespaces, sorted(&["aaa", "zzz"]));
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn encode_binding_sorts_and_dedupes_egress_models_and_request_classes() {
+    // The egress arm's `..b.clone()`/`..s.clone()` catch-alls give the same
+    // deletable-mutant shape to `models` (inside `ProviderScopeV1`) and
+    // `request_classes` (on the outer struct) as the signing arm's six
+    // fields above.
+    let raw = InferenceEgressBindingV1 {
+        provider_scopes: vec![ProviderScopeV1 {
+            any_model: false,
+            models: vec!["zeta".into(), "alpha".into(), "alpha".into()],
+            ..minimal_scope("anthropic")
+        }],
+        any_request_class: false,
+        request_classes: vec!["mid".into(), "large".into(), "large".into()],
+    };
+    let bytes =
+        encode_binding(&Binding::InferenceEgressV1(raw)).expect("canonicalizes and encodes");
+    let decoded = decode_binding(profile(GrantClass::InferenceEgress), &bytes).expect("decode");
+    match decoded {
+        Binding::InferenceEgressV1(b) => {
+            assert_eq!(b.provider_scopes[0].models, sorted(&["alpha", "zeta"]));
+            assert_eq!(b.request_classes, sorted(&["large", "mid"]));
+        }
+        _ => unreachable!(),
+    }
 }

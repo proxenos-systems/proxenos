@@ -759,3 +759,42 @@ impl Binding {
         }
     }
 }
+
+// `base64_value` is private, and `check_fingerprint` — its only caller — only
+// ever consults the LAST character's return value, only through its low two
+// bits (the pad-bit check). For the digit branch specifically, `c - b'0'`
+// and a `-`→`+` mutant's `c + b'0'` differ by exactly 96 (2 * b'0'), a
+// multiple of 4 — so the mutant's mod-4 residue is IDENTICAL to the correct
+// one for every digit character, making it invisible to any test that only
+// observes pad bits. Pinning the exact value, not just its residue, needs a
+// direct call — the one legal destination for a private fn's survivor.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_value_maps_every_alphabet_character_to_its_exact_position() {
+        let alphabet: Vec<u8> = (b'A'..=b'Z')
+            .chain(b'a'..=b'z')
+            .chain(b'0'..=b'9')
+            .chain([b'+', b'/'])
+            .collect();
+        assert_eq!(alphabet.len(), 64);
+        for (expected, &c) in alphabet.iter().enumerate() {
+            assert_eq!(
+                base64_value(c),
+                Some(expected as u8),
+                "{} must map to base64 position {expected}",
+                c as char
+            );
+        }
+        for c in [b'!', b'=', b' ', b'-', b'_', 0u8, 255u8] {
+            assert_eq!(
+                base64_value(c),
+                None,
+                "{} must not be a base64 character",
+                c as char
+            );
+        }
+    }
+}
