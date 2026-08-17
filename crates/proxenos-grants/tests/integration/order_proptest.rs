@@ -333,6 +333,22 @@ fn clearing_an_endpoint_host_is_inexpressible_not_a_silent_widening() {
 }
 
 #[test]
+fn a_pinned_host_scope_is_at_most_as_permissive_as_itself() {
+    // Reflexivity for a HOST-PINNED scope specifically — every other egress
+    // order test compares a pinned scope against an any-host or
+    // differently-pinned one, never against an equal pinned scope. That
+    // leaves the `!cs.any_endpoint_host` guard in the pinned/pinned match arm
+    // unobserved: both operands here have `any_endpoint_host = false`, so
+    // only that guard (not the `any_endpoint_host` short-circuit on either
+    // side) decides the outcome.
+    let pinned = egress_binding_scoped("openai_compatible", Some("api.groq.com"), &["m"], &["mid"]);
+    assert!(
+        pinned.is_at_most_as_permissive_as(&pinned),
+        "reflexivity must hold for a host-pinned scope"
+    );
+}
+
+#[test]
 fn the_target_service_dimension_orders_independently_of_dialers() {
     // The admission proptest pins target_services to ["ssh"] on both sides, so
     // half the admission order was unobservable: deleting the services subset

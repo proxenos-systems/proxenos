@@ -6,8 +6,8 @@
 
 use proxenos_grants::ledger::MemoryLedger;
 use proxenos_grants::{
-    ClassOperation, DenyReason, GrantClass, MintCompareError, Requester, SignKind, Verdict,
-    VerifyCtx, covered, mint_compare, verify,
+    ALL_GRANT_CLASSES, ClassOperation, DenyReason, GrantClass, MintCompareError, Requester,
+    SignKind, Verdict, VerifyCtx, class_max_validity_secs, covered, mint_compare, verify,
 };
 use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, VerifierPolicy};
 
@@ -1190,5 +1190,178 @@ async fn a_wrong_seat_set_reports_its_own_fault_before_peer_membership() {
         .await,
         Verdict::Deny(DenyReason::GrantSetScopeMismatch),
         "the set's own fault must be reported, not the peer's"
+    );
+}
+
+#[tokio::test]
+async fn an_sshsig_signature_matches_by_kind_and_namespace() {
+    // No existing test ever drives `SignKind::Sshsig` through `verify` at
+    // all, so `binding_covers`'s SSHSIG arm — kind membership AND namespace
+    // membership — was entirely unexercised. Singleton kinds/namespaces lists
+    // isolate the two equality checks from the `&&` that joins them.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshSigning,
+            &signing_binding_sshsig(&["git"]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let op = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Sshsig { namespace: "git" },
+    };
+    assert!(matches!(
+        verify(&op, &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Allow { .. }
+    ));
+}
+
+#[tokio::test]
+async fn an_sshsig_signature_in_the_wrong_namespace_never_matches_on_kind_alone() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT]);
+    let set = signed_set(
+        &root,
+        vec![record_payload(
+            "g-1",
+            GrantClass::SshSigning,
+            &signing_binding_sshsig(&["git"]),
+        )],
+    );
+    let ledger = MemoryLedger::new();
+    let op = ClassOperation::SshSigning {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Sshsig {
+            namespace: "deploy",
+        },
+    };
+    assert_eq!(
+        verify(&op, &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "a matching kind alone must not authorize a different namespace"
+    );
+}
+
+#[tokio::test]
+async fn a_window_exactly_at_the_class_ceiling_is_allowed() {
+    // `a_window_over_the_class_ceiling_is_refused` only exercises
+    // ceiling+1; the boundary itself — legal per `class_max_validity_secs`'s
+    // own doc ("equal to the ceiling is FRESH" is `set_freshness`'s rule, and
+    // `verify`'s window check uses the same `>` convention) — had no case.
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut at_ceiling =
+        record_payload("g-1", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    at_ceiling.expires_at_unix =
+        at_ceiling.not_before_unix + class_max_validity_secs(GrantClass::SshAdmission);
+    let set = signed_set(&root, vec![at_ceiling]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Allow {
+            grant_id: "g-1".into()
+        },
+        "a window exactly at the class ceiling must be honoured, not refused"
+    );
+}
+
+#[test]
+fn grant_class_as_str_is_pinned_and_from_discriminant_round_trips_every_class() {
+    for (class, expected) in [
+        (GrantClass::SshAdmission, "ssh-admission"),
+        (GrantClass::SshSigning, "ssh-signing"),
+        (GrantClass::InferenceEgress, "inference-egress"),
+        (GrantClass::PrivilegedCommand, "privileged-command"),
+    ] {
+        assert_eq!(class.as_str(), expected);
+        assert_eq!(
+            GrantClass::from_discriminant(class.discriminant()),
+            Ok(class),
+            "{expected} must round-trip through its wire discriminant"
+        );
+    }
+    assert_eq!(
+        ALL_GRANT_CLASSES.len(),
+        4,
+        "every class exercised above must be listed here too"
+    );
+}
+
+#[test]
+fn class_max_validity_secs_values_are_pinned() {
+    const DAY: u64 = 24 * 3600;
+    assert_eq!(class_max_validity_secs(GrantClass::SshAdmission), 180 * DAY);
+    assert_eq!(class_max_validity_secs(GrantClass::SshSigning), 90 * DAY);
+    assert_eq!(
+        class_max_validity_secs(GrantClass::InferenceEgress),
+        90 * DAY
+    );
+    assert_eq!(class_max_validity_secs(GrantClass::PrivilegedCommand), 0);
+}
+
+#[test]
+fn mint_compare_catches_a_parent_class_or_format_version_mismatch_too() {
+    // The existing profile-mismatch coverage only ever corrupts the CHILD
+    // side (`child.class != child_profile.class()`). The parent side of the
+    // same OR-chain — `parent.class != parent_profile.class()` and
+    // `parent.format_version != parent_profile.format_version()` — had no
+    // coverage of its own, so isolate each clause with everything else legal.
+    let admission_profile = profile(GrantClass::SshAdmission);
+    let child = record_payload("c", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+
+    let mut wrong_parent_class = child.clone();
+    wrong_parent_class.grant_id = "p".into();
+    wrong_parent_class.class = GrantClass::SshSigning.discriminant();
+    assert_eq!(
+        mint_compare(
+            admission_profile,
+            &child,
+            admission_profile,
+            &wrong_parent_class
+        ),
+        Err(MintCompareError::ProfileMismatch),
+        "a parent whose class disagrees with parent_profile must refuse, \
+         independent of the child side"
+    );
+
+    // Every registered profile today is format_version 1 (`GRANT_FORMAT_VERSION_V1`),
+    // so no two real profiles can differ here yet — an out-of-band value is
+    // the only way to isolate this clause from the class clause above.
+    let mut wrong_parent_format = child.clone();
+    wrong_parent_format.grant_id = "p".into();
+    wrong_parent_format.format_version = admission_profile.format_version() + 1;
+    assert_eq!(
+        mint_compare(
+            admission_profile,
+            &child,
+            admission_profile,
+            &wrong_parent_format
+        ),
+        Err(MintCompareError::ProfileMismatch),
+        "a parent whose format_version disagrees with parent_profile must \
+         refuse, independent of the child side"
+    );
+}
+
+#[test]
+fn mint_compare_admits_an_equal_use_count_as_a_legal_narrowing() {
+    // `c > p` refuses a WIDER budget; `c == p` (the same budget) is a legal —
+    // if trivial — narrowing. No existing case pairs two COUNTED records with
+    // the same use_count, so the guard's `if c > p` versus "always" and the
+    // operator's `>` versus `>=` are both unobserved.
+    let admission_profile = profile(GrantClass::SshAdmission);
+    let mut parent = record_payload("p", GrantClass::SshAdmission, &admission_binding(&[PEER]));
+    parent.use_count = Some(2);
+    let mut child = parent.clone();
+    child.grant_id = "c".into();
+    assert!(
+        mint_compare(admission_profile, &child, admission_profile, &parent).is_ok(),
+        "an equal use_count must not be treated as a widening"
     );
 }

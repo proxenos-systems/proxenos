@@ -51,7 +51,7 @@ cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest"]
 params = ["package"]
 parser = "mutants"
 expect = "all-caught"
-timeout = "45m"
+timeout = "6h"
 description = "package-scoped mutation sweep (tests the mutated package only — cargo-mutants' default scope)"
 
 [suite.mutants-file]
@@ -83,8 +83,32 @@ cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest", "--test-wo
 params = ["file"]
 parser = "mutants"
 expect = "all-caught"
-timeout = "60m"
+timeout = "6h"
 description = "cross-crate probe: the same file sweep with the WHOLE workspace as the test scope, to tell a true gap from a pin that lives in another crate"
+
+[suite.mutants-crate-parallel]
+cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--jobs", "{jobs}"]
+params = ["package", "jobs"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "6h"
+description = "package sweep with N parallel scratch trees; NEVER on the sandbox/daemon/hcs/endpoint crates, whose tests are serialized by the serial-sandboxes nextest group for a reason"
+
+[suite.mutants-binary-parallel]
+cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--jobs", "{jobs}", "--", "-E", "{filter}"]
+params = ["package", "jobs", "filter"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "6h"
+description = "per-binary attribution sweep. {filter} is a full nextest filterset — kind(lib) for a lib binary, binary(integration) for an integration one. The single `--` is load-bearing."
+
+[suite.mutants-one-workspace]
+cmd = ["cargo", "mutants", "--file", "{file}", "--re", "{mutant}", "--test-workspace=true", "--test-tool=nextest", "--jobs", "{jobs}"]
+params = ["file", "mutant", "jobs"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "2h"
+description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
 
 # --- gates ------------------------------------------------------------------
 # Scope-specific rather than one catch-all: a gate's parameters are the union

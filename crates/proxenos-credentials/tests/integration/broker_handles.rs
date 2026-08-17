@@ -388,6 +388,77 @@ async fn issue_handle_for_revoked_credential_returns_revoked() {
 }
 
 // =============================================================================
+// Broker::get_handle (never called directly by any existing test — every
+// other test reaches handle state via the CredentialStore-level get_handle
+// or via issue_handle's own return value)
+// =============================================================================
+
+#[tokio::test]
+async fn broker_get_handle_returns_the_persisted_row_or_none() {
+    let h = open_harness().await;
+    let cred = enroll_test_credential(&h, "get-handle", b"x").await;
+    let (pass, _) = use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
+    let issued = h
+        .broker
+        .issue_handle(
+            pass,
+            cred.id,
+            None,
+            Some(h.session),
+            vec![CredentialOperation::HttpAuthBearer],
+            Duration::from_secs(60),
+            None,
+            h.session,
+        )
+        .await
+        .unwrap();
+
+    let got = h.broker.get_handle(issued.id).await.unwrap();
+    assert_eq!(got.map(|hd| hd.id), Some(issued.id));
+
+    let missing = h.broker.get_handle(HandleId(Uuid::new_v4())).await.unwrap();
+    assert!(missing.is_none());
+}
+
+#[tokio::test]
+async fn issue_handle_expires_at_honours_the_subsecond_ttl_component() {
+    // Every other issue_handle test passes a whole-second TTL
+    // (Duration::from_secs(N)), whose subsec_nanos() is always 0 — the
+    // nanoseconds half of `now + Duration::seconds(..) +
+    // Duration::nanoseconds(..)` adds zero either way regardless of sign,
+    // making a `+`->`-` mutation on it invisible. A sub-second component
+    // is the only input that crosses that.
+    let h = open_harness().await;
+    let cred = enroll_test_credential(&h, "subsecond-ttl", b"x").await;
+    let (pass, _) = use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
+
+    let before = OffsetDateTime::now_utc();
+    let handle = h
+        .broker
+        .issue_handle(
+            pass,
+            cred.id,
+            None,
+            Some(h.session),
+            vec![CredentialOperation::HttpAuthBearer],
+            Duration::from_millis(1_500),
+            None,
+            h.session,
+        )
+        .await
+        .unwrap();
+    let after = OffsetDateTime::now_utc();
+
+    let min_expected = before + time::Duration::milliseconds(1_500);
+    let max_expected = after + time::Duration::milliseconds(1_500);
+    assert!(
+        handle.expires_at >= min_expected && handle.expires_at <= max_expected,
+        "expires_at {} must fall within [{min_expected}, {max_expected}] for a 1.5s ttl",
+        handle.expires_at
+    );
+}
+
+// =============================================================================
 // revoke_handle
 // =============================================================================
 

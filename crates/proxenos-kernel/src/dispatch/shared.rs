@@ -219,3 +219,28 @@ pub(crate) fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::
         payload: entry.payload,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_optional_rfc3339_distinguishes_empty_valid_and_garbage() {
+        assert_eq!(parse_optional_rfc3339("").unwrap(), None);
+        // Round-trip rather than hand-computed epoch math: Some(the parsed
+        // instant) must format back to the exact input byte string.
+        let parsed = parse_optional_rfc3339("2026-08-17T12:00:00Z")
+            .expect("a valid stamp parses")
+            .expect("a non-empty stamp is Some");
+        assert_eq!(parsed.format(&Rfc3339).unwrap(), "2026-08-17T12:00:00Z");
+        assert!(parse_optional_rfc3339("not-a-date").is_err());
+    }
+
+    #[test]
+    fn parse_optional_task_distinguishes_empty_uuid_and_garbage() {
+        assert_eq!(parse_optional_task(""), Ok(None));
+        let id = Uuid::new_v4();
+        assert_eq!(parse_optional_task(&id.to_string()), Ok(Some(TaskId(id))));
+        assert_eq!(parse_optional_task("not-a-uuid"), Err(()));
+    }
+}

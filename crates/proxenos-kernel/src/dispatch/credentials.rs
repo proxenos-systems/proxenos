@@ -651,3 +651,128 @@ pub(crate) fn credential_to_metadata(cred: &Credential) -> proto::CredentialMeta
         revoked: cred.revoked_at.is_some(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_credentials::BackendError;
+
+    /// The (code, message) table is an append-only wire contract shared by
+    /// the sync and job doors; every constructible variant is pinned. The
+    /// two arms this deliberately does NOT discriminate —
+    /// `Backend(Other(_))` and `AuditWrite(_) | Storage(_)` — are
+    /// output-identical to their wildcard fallbacks (`internal error`), so
+    /// deleting them changes only a log line; see future/0074.
+    #[test]
+    fn credential_error_wire_codes_are_the_pinned_table() {
+        use CredentialError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (E::NotFound, error_codes::NOT_FOUND, "credential not found"),
+            (
+                E::HandleNotFound,
+                error_codes::NOT_FOUND,
+                "handle not found",
+            ),
+            (E::Revoked, error_codes::REVOKED, "credential revoked"),
+            (E::HandleRevoked, error_codes::REVOKED, "handle revoked"),
+            (E::HandleExpired, error_codes::REVOKED, "handle expired"),
+            (
+                E::HandleUseLimitExceeded,
+                error_codes::PERMISSION_DENIED,
+                "handle use limit exceeded",
+            ),
+            (
+                E::HandleBindingMismatch {
+                    bound: None,
+                    caller: None,
+                },
+                error_codes::PERMISSION_DENIED,
+                "handle binding mismatch",
+            ),
+            (
+                E::OperationNotPermitted(proxenos_capabilities::CredentialOperation::Generic),
+                error_codes::PERMISSION_DENIED,
+                "operation not permitted by handle",
+            ),
+            (
+                E::AuthorizingCapabilityInvalid,
+                error_codes::REVOKED,
+                "authorizing capability revoked or expired",
+            ),
+            (
+                E::DuplicateLabel,
+                error_codes::BAD_REQUEST,
+                "credential with this provider+label already exists",
+            ),
+            (
+                E::NotAuthorized,
+                error_codes::PERMISSION_DENIED,
+                "not authorized",
+            ),
+            (
+                E::InvalidInput("both session and task bindings"),
+                error_codes::BAD_REQUEST,
+                "both session and task bindings",
+            ),
+            (
+                E::Backend(BackendError::NotFound),
+                error_codes::NOT_FOUND,
+                "backend entry not found",
+            ),
+            (
+                E::Backend(BackendError::PermissionDenied),
+                error_codes::UNAVAILABLE,
+                "credential backend unavailable",
+            ),
+            (
+                E::Backend(BackendError::Unavailable("secret service down".into())),
+                error_codes::UNAVAILABLE,
+                "credential backend unavailable",
+            ),
+            (
+                E::Backend(BackendError::Other("platform said no".into())),
+                error_codes::INTERNAL,
+                "internal error",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = credential_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err:?}");
+            assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    /// Every field of the metadata projection, byte-for-byte — a
+    /// `Default::default()` here would silently blank the app's
+    /// credentials pane.
+    #[test]
+    fn credential_to_metadata_carries_every_field() {
+        use time::format_description::well_known::Rfc3339;
+        let created = time::OffsetDateTime::from_unix_timestamp(1_755_000_000).unwrap();
+        let used = created + time::Duration::hours(1);
+        let expires = created + time::Duration::days(30);
+        let cred = Credential {
+            id: CredentialId(Uuid::parse_str("00000000-0000-4000-8000-0000000000c1").unwrap()),
+            owner_user: UserId(Uuid::new_v4()),
+            provider: "anthropic".into(),
+            kind: proxenos_credentials::CredentialKind::ApiKey,
+            label: "work-key".into(),
+            scopes: vec!["inference".into()],
+            created_at: created,
+            last_used_at: Some(used),
+            expires_at: Some(expires),
+            revoked_at: Some(used),
+            revoke_reason: Some("rotated away".into()),
+        };
+        let meta = credential_to_metadata(&cred);
+        assert_eq!(meta.id, "00000000-0000-4000-8000-0000000000c1");
+        assert_eq!(meta.provider, "anthropic");
+        assert_eq!(meta.kind, "api_key");
+        assert_eq!(meta.label, "work-key");
+        assert_eq!(meta.scopes, vec!["inference".to_string()]);
+        assert_eq!(meta.created_at, created.format(&Rfc3339).unwrap());
+        assert_eq!(meta.last_used_at, used.format(&Rfc3339).unwrap());
+        assert_eq!(meta.expires_at, expires.format(&Rfc3339).unwrap());
+        assert!(meta.revoked);
+    }
+}

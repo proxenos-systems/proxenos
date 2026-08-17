@@ -244,6 +244,13 @@ mod tests {
     }
 
     #[test]
+    fn job_state_strs_are_the_append_only_discriminants() {
+        assert_eq!(job_state_str(JobState::Running), "running");
+        assert_eq!(job_state_str(JobState::Completed), "completed");
+        assert_eq!(job_state_str(JobState::Failed), "failed");
+    }
+
+    #[test]
     fn submit_get_list_round_trip() {
         let reg = JobRegistry::new();
         let s = session();

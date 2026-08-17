@@ -797,4 +797,81 @@ mod tests {
         assert!(ns_is_subset("user/alice", "user/alice"));
         assert!(!ns_is_subset("user/alice", "user/al"));
     }
+
+    #[test]
+    fn http_method_discriminants_are_a_one_hot_bitmask() {
+        // `Get = 1 << 0` is the ONE bit position a `<<`->`>>` mutation
+        // cannot be distinguished from: 1 << 0 == 1 >> 0 == 1, a genuine
+        // mathematical identity, not merely an untested path — see
+        // docs/future/0074. Every other bit position differs (shifted
+        // right by N>=1 collapses to 0), so this pins those seven and
+        // documents Get's equivalence by NOT asserting anything Get-mutant
+        // -sensitive about it beyond its value being 1 (true either way).
+        let methods = [
+            (HttpMethod::Get, 0u32),
+            (HttpMethod::Head, 1),
+            (HttpMethod::Post, 2),
+            (HttpMethod::Put, 3),
+            (HttpMethod::Patch, 4),
+            (HttpMethod::Delete, 5),
+            (HttpMethod::Options, 6),
+            (HttpMethod::Trace, 7),
+            (HttpMethod::Connect, 8),
+        ];
+        for (m, bit) in methods {
+            assert_eq!(m as u16, 1u16 << bit, "{m:?} must occupy bit {bit}");
+        }
+    }
+
+    #[test]
+    fn http_method_set_contains_pins_membership_precisely() {
+        let mut set = HttpMethodSet::empty();
+        set.insert(HttpMethod::Get);
+        assert!(set.contains(HttpMethod::Get));
+        assert!(!set.contains(HttpMethod::Post));
+    }
+
+    #[test]
+    fn a2a_task_narrowing_requires_both_peer_and_skill_patterns_to_narrow() {
+        // The two subset checks are AND'd; a grant narrowing on peers alone
+        // while WIDENING on skills (or vice versa) must not read as an
+        // overall narrowing.
+        let child = CapabilityGrant::A2ATask {
+            peer_patterns: vec!["peer-a".into()],
+            skill_patterns: vec!["skill-x".into()],
+        };
+        let parent = CapabilityGrant::A2ATask {
+            peer_patterns: vec!["peer-a".into()],
+            skill_patterns: vec!["skill-y".into()], // does NOT cover skill-x
+        };
+        assert!(
+            !child.is_at_most_as_permissive_as(&parent),
+            "peer patterns narrow but skill patterns do not — the whole \
+             grant must not narrow"
+        );
+    }
+
+    #[test]
+    fn glob_pattern_treats_doublestar_and_bare_star_parents_as_top_independently() {
+        // Each of the three `parent == …` disjuncts isolated: a single-true
+        // case per disjunct, so an `||`->`&&` collapse (which would demand
+        // ALL three) reads as a refusal on each in turn.
+        assert!(pattern_is_subset("anything", "**"));
+        assert!(pattern_is_subset("anything", "/**"));
+        assert!(pattern_is_subset("anything", "*"));
+        assert!(!pattern_is_subset("anything", "something-else"));
+    }
+
+    #[test]
+    fn glob_pattern_suffix_star_boundary_requires_a_strictly_longer_child() {
+        // parent = "/foo/**", child = "/foo/" exactly: the suffix after
+        // stripping the prefix is "/" alone (len 1) — starts_with('/') is
+        // true but len() > 1 is false, so this must REFUSE. An `&&`->`||`
+        // collapse would accept on starts_with alone; a `>`->`>=` collapse
+        // would accept at the len==1 boundary. Both read the same wrong
+        // answer here.
+        assert!(!pattern_is_subset("/foo/", "/foo/**"));
+        // The legal case one character longer, for contrast.
+        assert!(pattern_is_subset("/foo/x", "/foo/**"));
+    }
 }

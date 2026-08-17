@@ -8,15 +8,19 @@
 //! Verifies the full lifecycle (issue / attenuate / revoke / check),
 //! every error path, and that the audit chain is intact afterwards.
 
+use prost::Message;
 use proxenos_audit::{
     AuditEntry, AuditError, AuditEvent, AuditLog, AuditQuery, ChainVerification, SqliteAuditLog,
 };
 use proxenos_capabilities::engine::{CapabilityEngine, CapabilityEngineImpl};
+use proxenos_capabilities::store::CapabilityStore;
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext, PathGlob,
+    BindingKind, CapabilityBinding, CapabilityError, CapabilityGrant, CapabilityTemplate,
+    CheckContext, PathGlob,
 };
+use proxenos_proto::audit as audit_proto;
 use proxenos_store::Store;
-use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -254,6 +258,94 @@ async fn attenuate_rejects_after_parent_revoked() {
     assert!(matches!(result, Err(CapabilityError::Revoked)));
 }
 
+#[tokio::test]
+async fn attenuate_succeeds_under_a_parent_with_a_future_expiry() {
+    // No existing attenuate test issues a parent WITH an expires_at set, so
+    // the `exp <= now()` guard was only ever evaluated on `None` (never
+    // entering the branch at all). A future expiry must not itself read as
+    // already-expired.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let future = OffsetDateTime::now_utc() + time::Duration::hours(1);
+
+    let parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            Some(future),
+            "parent-future".into(),
+        )
+        .await
+        .unwrap();
+
+    let result = engine
+        .attenuate(
+            parent.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await;
+    assert!(
+        result.is_ok(),
+        "a parent with a FUTURE expiry must not itself read as expired: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn attenuate_emits_capability_attenuated_audit_with_the_binding_label() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    let parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "parent".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            parent.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+
+    let entries: Vec<_> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.attenuated".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1, "attenuate must emit exactly one entry");
+    let payload =
+        audit_proto::CapabilityAttenuatedPayload::decode(entries[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.new_capability_id, child.id.0.to_string());
+    assert_eq!(payload.parent_id, parent.id.0.to_string());
+    assert_eq!(payload.grant_kind, "system_metadata");
+    assert_eq!(
+        payload.binding,
+        proxenos_capabilities::binding_kind_str(BindingKind::SessionBound),
+        "binding_label must render the ACTUAL binding kind, not a stub"
+    );
+}
+
 // =============================================================================
 // revoke + cascade audit
 // =============================================================================
@@ -318,6 +410,22 @@ async fn revoke_cascades_and_emits_one_audit_per_row() {
         .await
         .unwrap();
     assert_eq!(revoked_audits.len(), 3, "one revoke audit per row");
+
+    // The root's own entry carries the cascade total; every other entry
+    // carries 0 — pins the `idx == 0` distinction, not just the count.
+    let payloads: Vec<_> = revoked_audits
+        .iter()
+        .map(|e| audit_proto::CapabilityRevokedPayload::decode(e.payload.as_slice()).unwrap())
+        .collect();
+    let find = |id: CapabilityId| {
+        payloads
+            .iter()
+            .find(|p| p.capability_id == id.0.to_string())
+            .unwrap_or_else(|| panic!("no revoked audit for {id:?}"))
+    };
+    assert_eq!(find(root.id).cascade_count, 3);
+    assert_eq!(find(mid.id).cascade_count, 0);
+    assert_eq!(find(leaf.id).cascade_count, 0);
 
     // Verify the chain end-to-end.
     let chain = audit.verify_chain(false).await.unwrap();
@@ -509,6 +617,108 @@ async fn check_grant_exceeded_when_required_is_not_subset() {
     assert!(matches!(result, Err(CapabilityError::GrantExceeded)));
 }
 
+#[tokio::test]
+async fn check_task_bound_capability_requires_matching_task() {
+    // Every existing check_* test uses a SESSION-bound capability; the
+    // TASK-bound arm of check_binding (a separate match guard) had no
+    // coverage at all.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let task = TaskId(Uuid::new_v4());
+    let other_task = TaskId(Uuid::new_v4());
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::TaskManage,
+            CapabilityBinding::Task(task),
+            user,
+            session,
+            None,
+            "task-bound".into(),
+        )
+        .await
+        .unwrap();
+
+    let ok_ctx = CheckContext {
+        calling_task: Some(task),
+        calling_session: session,
+        calling_sandbox: None,
+        operation_summary: "match".into(),
+    };
+    engine
+        .check(cap.id, &CapabilityGrant::TaskManage, ok_ctx)
+        .await
+        .expect("a matching calling_task must pass");
+
+    let wrong_ctx = CheckContext {
+        calling_task: Some(other_task),
+        calling_session: session,
+        calling_sandbox: None,
+        operation_summary: "mismatch".into(),
+    };
+    let result = engine
+        .check(cap.id, &CapabilityGrant::TaskManage, wrong_ctx)
+        .await;
+    assert!(matches!(result, Err(CapabilityError::BindingMismatch)));
+
+    let none_ctx = CheckContext {
+        calling_task: None,
+        calling_session: session,
+        calling_sandbox: None,
+        operation_summary: "absent".into(),
+    };
+    let result2 = engine
+        .check(cap.id, &CapabilityGrant::TaskManage, none_ctx)
+        .await;
+    assert!(matches!(result2, Err(CapabilityError::BindingMismatch)));
+}
+
+#[tokio::test]
+async fn check_audit_sequence_increases_across_calls() {
+    // The existing happy-path test only asserts `audit_sequence() > 0`,
+    // which a constant-1 stub also satisfies on a fresh store (issue()
+    // already wrote entry 1, so the first check's real sequence is 2). Two
+    // checks in a row is the boundary a constant return cannot pass.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "seq".into(),
+        )
+        .await
+        .unwrap();
+
+    let first = engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await
+        .unwrap();
+    let second = engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await
+        .unwrap();
+    assert!(
+        second.audit_sequence() > first.audit_sequence(),
+        "each check's audit_sequence must reference its OWN entry, not a \
+         fixed value: first={}, second={}",
+        first.audit_sequence(),
+        second.audit_sequence()
+    );
+}
+
 // =============================================================================
 // list_for_*
 // =============================================================================
@@ -569,6 +779,410 @@ async fn list_for_task_filters_correctly() {
     let task_caps = engine.list_for_task(task).await.unwrap();
     assert_eq!(task_caps.len(), 1);
     assert_eq!(task_caps[0].label, "task-bound");
+}
+
+#[tokio::test]
+async fn list_for_session_returns_bound_capabilities() {
+    // The third list_for_* method — list_for_user and list_for_task both
+    // have coverage above, list_for_session had none.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "a".into(),
+        )
+        .await
+        .unwrap();
+    engine
+        .issue(
+            CapabilityGrant::TaskManage,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "b".into(),
+        )
+        .await
+        .unwrap();
+
+    let caps = engine.list_for_session(session).await.unwrap();
+    assert_eq!(caps.len(), 2);
+    assert!(caps.iter().all(|c| c.bound_to_session == Some(session)));
+}
+
+// =============================================================================
+// issue_from_template / find_session_template /
+// instantiate_session_capabilities / revoke_session_capabilities
+//
+// None of these four methods had ANY coverage before M5 — the survivor
+// list is almost entirely whole-body stub replacements
+// (`Ok(vec![])`/`Ok(None)`/`Ok(0)`), which is exactly what "never called"
+// looks like under mutation.
+// =============================================================================
+
+#[tokio::test]
+async fn issue_from_template_happy_path_binds_and_labels() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::SystemMetadata,
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "owner.system_metadata.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store
+        .insert_template(&tpl, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    let cap = engine
+        .issue_from_template(tpl.id, CapabilityBinding::Session(session), user, session)
+        .await
+        .unwrap();
+    assert_eq!(cap.grant, CapabilityGrant::SystemMetadata);
+    assert_eq!(cap.bound_to_session, Some(session));
+    assert_eq!(
+        cap.label,
+        format!("owner.system_metadata.{}", session.0),
+        "label_uniquifier must render the actual session id"
+    );
+}
+
+#[tokio::test]
+async fn issue_from_template_rejects_binding_kind_mismatch() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::TaskManage,
+        binding_kind: BindingKind::TaskBound,
+        label_prefix: "owner.task_manage.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store
+        .insert_template(&tpl, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    // A SESSION binding against a TASK-bound template must be refused.
+    let result = engine
+        .issue_from_template(tpl.id, CapabilityBinding::Session(session), user, session)
+        .await;
+    assert!(matches!(result, Err(CapabilityError::InvalidBinding(_))));
+}
+
+#[tokio::test]
+async fn find_session_template_matches_role_and_grant_kind() {
+    let (_tmp, store, engine) = open_engine().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::sandbox_lifecycle_all(),
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "owner.sandbox_lifecycle.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store
+        .insert_template(&tpl, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    let found = engine
+        .find_session_template("owner", "sandbox_lifecycle")
+        .await
+        .unwrap();
+    assert_eq!(
+        found.map(|t| t.id),
+        Some(tpl.id),
+        "must find the matching template"
+    );
+
+    let wrong_kind = engine
+        .find_session_template("owner", "task_manage")
+        .await
+        .unwrap();
+    assert!(
+        wrong_kind.is_none(),
+        "a different grant_kind must not match"
+    );
+
+    let wrong_role = engine
+        .find_session_template("observer", "sandbox_lifecycle")
+        .await
+        .unwrap();
+    assert!(wrong_role.is_none(), "a different role must not match");
+}
+
+#[tokio::test]
+async fn instantiate_session_capabilities_issues_one_per_session_bound_template() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+
+    let session_tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "observer".into(),
+        grant: CapabilityGrant::SystemMetadata,
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "observer.system_metadata.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    let task_tpl = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "observer".into(),
+        grant: CapabilityGrant::TaskManage,
+        binding_kind: BindingKind::TaskBound,
+        label_prefix: "observer.task_manage.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store
+        .insert_template(&session_tpl, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    cap_store
+        .insert_template(&task_tpl, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    let issued = engine
+        .instantiate_session_capabilities(
+            &["observer".to_string(), "unknown-role".to_string()],
+            user,
+            session,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        issued.len(),
+        1,
+        "only the session-bound template instantiates; the task-bound \
+         template and the unknown role both contribute zero"
+    );
+    let cap = engine.get(issued[0]).await.unwrap().unwrap();
+    assert_eq!(cap.grant, CapabilityGrant::SystemMetadata);
+    assert_eq!(cap.bound_to_session, Some(session));
+}
+
+#[tokio::test]
+async fn revoke_session_capabilities_revokes_only_this_sessions_roots_and_cascades() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    // Root A with an attenuated child, both bound to `session`.
+    let root_a = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root-a".into(),
+        )
+        .await
+        .unwrap();
+    let child_a = engine
+        .attenuate(
+            root_a.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child-a".into(),
+        )
+        .await
+        .unwrap();
+    // A second, standalone root in the same session.
+    let root_b = engine
+        .issue(
+            CapabilityGrant::TaskManage,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root-b".into(),
+        )
+        .await
+        .unwrap();
+
+    // A capability in a DIFFERENT session must survive untouched.
+    let (_user2, other_session) = seed_user_session(store.pool()).await;
+    let other = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(other_session),
+            user,
+            other_session,
+            None,
+            "other".into(),
+        )
+        .await
+        .unwrap();
+
+    let count = engine
+        .revoke_session_capabilities(session, "session close")
+        .await
+        .unwrap();
+    assert_eq!(
+        count, 3,
+        "root_a's cascade (root_a + child_a = 2) plus root_b (1) = 3"
+    );
+
+    for id in [root_a.id, child_a.id, root_b.id] {
+        let row = engine.get(id).await.unwrap().unwrap();
+        assert!(row.revoked_at.is_some(), "{id:?} must be revoked");
+    }
+    let other_row = engine.get(other.id).await.unwrap().unwrap();
+    assert!(
+        other_row.revoked_at.is_none(),
+        "a capability in a different session must survive"
+    );
+
+    // The root of each cascade carries the real count; the rest carry 0 —
+    // pins the `idx == 0` distinction in THIS function's own audit loop,
+    // independent of `revoke`'s (tested separately above).
+    let payloads: Vec<_> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.revoked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| audit_proto::CapabilityRevokedPayload::decode(e.payload.as_slice()).unwrap())
+        .collect();
+    let find = |id: CapabilityId| {
+        payloads
+            .iter()
+            .find(|p| p.capability_id == id.0.to_string())
+            .unwrap_or_else(|| panic!("no revoked audit for {id:?}"))
+    };
+    assert_eq!(find(root_a.id).cascade_count, 2);
+    assert_eq!(find(child_a.id).cascade_count, 0);
+    assert_eq!(find(root_b.id).cascade_count, 1);
+}
+
+#[tokio::test]
+async fn revoke_session_capabilities_treats_an_already_revoked_root_as_not_a_fresh_root() {
+    // The `revoked_at.is_none() && …parent check…` conjunction, isolated
+    // from cascade-count idempotency (which masks an `&&`->`||` widening
+    // when both operands independently converge on the same total): an
+    // already-revoked root's still-live child is reachable ONLY by walking
+    // FROM that root, so if the root wrongly re-qualifies as a "fresh"
+    // root under a widened predicate, the child gets swept along —
+    // deterministically, with no dependency on row iteration order.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+
+    let root = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "root".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            root.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child".into(),
+        )
+        .await
+        .unwrap();
+
+    // Revoke ONLY the root directly (no cascade) — a partially-revoked
+    // subtree, reachable via the store's non-cascading primitive.
+    cap_store
+        .mark_revoked(root.id, OffsetDateTime::now_utc(), "solo")
+        .await
+        .unwrap();
+
+    let count = engine
+        .revoke_session_capabilities(session, "session close")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        count, 0,
+        "the root is already revoked and must be excluded from the roots set"
+    );
+    let child_row = engine.get(child.id).await.unwrap().unwrap();
+    assert!(
+        child_row.revoked_at.is_none(),
+        "an already-revoked root must not be re-walked as a fresh root"
+    );
+}
+
+#[tokio::test]
+async fn revoke_session_capabilities_treats_a_cross_session_parent_as_this_sessions_root() {
+    // The `!session_cap_ids.contains(&parent)` half of the roots filter:
+    // a capability whose PARENT belongs to a different session has no
+    // local ancestor to inherit revocation from, so it must be treated as
+    // a root of THIS session — the inverted (missing-`!`) reading would
+    // exclude it instead, since its parent genuinely is absent from
+    // `session_cap_ids`.
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let (_user2, other_session) = seed_user_session(store.pool()).await;
+
+    let parent = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(other_session),
+            user,
+            other_session,
+            None,
+            "parent-elsewhere".into(),
+        )
+        .await
+        .unwrap();
+    let child = engine
+        .attenuate(
+            parent.id,
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "child-here".into(),
+        )
+        .await
+        .unwrap();
+
+    let count = engine
+        .revoke_session_capabilities(session, "close")
+        .await
+        .unwrap();
+    assert_eq!(
+        count, 1,
+        "the child has no LOCAL parent, so it is this session's root"
+    );
+    let child_row = engine.get(child.id).await.unwrap().unwrap();
+    assert!(
+        child_row.revoked_at.is_some(),
+        "a cap whose parent belongs to another session must still be \
+         revoked when THIS session closes"
+    );
 }
 
 // =============================================================================

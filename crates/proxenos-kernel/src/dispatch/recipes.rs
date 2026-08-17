@@ -489,3 +489,120 @@ pub(crate) async fn handle_launch_recipe(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipe_error_wire_codes_are_the_pinned_table() {
+        use RecipeError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (
+                E::InvalidDescriptor("empty entrypoint"),
+                error_codes::BAD_REQUEST,
+                "empty entrypoint",
+            ),
+            (
+                E::InvalidEncoding("unknown role tag"),
+                error_codes::BAD_REQUEST,
+                "unknown role tag",
+            ),
+            (
+                E::InvalidLaunchParams("duplicate role"),
+                error_codes::BAD_REQUEST,
+                "duplicate role",
+            ),
+            (
+                E::Unsupported("credential_handles"),
+                error_codes::BAD_REQUEST,
+                "credential_handles",
+            ),
+            (
+                E::Conflict("recipe name taken"),
+                error_codes::BAD_REQUEST,
+                "recipe name taken",
+            ),
+            (
+                E::NotFound("recipe"),
+                error_codes::NOT_FOUND,
+                "recipe not found",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = recipe_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err:?}");
+            assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    #[test]
+    fn recipe_launch_error_wire_codes_are_the_pinned_table() {
+        use RecipeLaunchError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (
+                E::RecipeRegistryUnavailable,
+                error_codes::UNAVAILABLE,
+                "recipe registry not available",
+            ),
+            (
+                E::SandboxBackendUnavailable,
+                error_codes::UNAVAILABLE,
+                "sandbox backend not available on this host",
+            ),
+            (
+                E::RecipeNotFound,
+                error_codes::NOT_FOUND,
+                "recipe not found",
+            ),
+            // Disabled is bad_request, NOT the per-user not_found opacity:
+            // recipes are global, un-scoped infrastructure.
+            (
+                E::RecipeDisabled,
+                error_codes::BAD_REQUEST,
+                "recipe is disabled",
+            ),
+            (
+                E::Recipe(RecipeError::NotFound("recipe")),
+                error_codes::NOT_FOUND,
+                "recipe not found",
+            ),
+            (
+                E::Capability(CapabilityError::NotFound),
+                error_codes::NOT_FOUND,
+                "capability not found",
+            ),
+            (
+                E::Credential(CredentialError::NotFound),
+                error_codes::NOT_FOUND,
+                "credential not found",
+            ),
+            (
+                E::Create(CreateRefusal::Unavailable),
+                error_codes::UNAVAILABLE,
+                "sandbox backend not available on this host",
+            ),
+            (
+                E::Sandbox(SandboxError::NotFound),
+                error_codes::NOT_FOUND,
+                "sandbox not found",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = recipe_launch_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err}");
+            assert_eq!(&msg, want_msg, "{err}");
+        }
+        // The setup-failure arm carries the whole Display (sandbox id, exit,
+        // stderr tail) so an operator can act on the still-running sandbox.
+        let (code, msg) = recipe_launch_error_wire_code(&E::SetupCommandFailed {
+            sandbox_id: proxenos_types::SandboxId(Uuid::nil()),
+            exit_code: Some(2),
+            termination: None,
+            stderr_tail: "npm ERR!".into(),
+        });
+        assert_eq!(code, error_codes::INTERNAL);
+        assert!(msg.contains("exit"), "{msg}");
+        assert!(msg.contains("npm ERR!"), "{msg}");
+    }
+}

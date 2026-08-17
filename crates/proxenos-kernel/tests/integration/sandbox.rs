@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Wire-level exercise of the sandbox dispatch handlers (IPC tags 40–45,
+//! attach 91, network events 61) over the shared harness with the extended
+//! `FakeSandboxRegistry` — the in-crate mirror of `proxenos-daemon`'s
+//! `sandbox_e2e.rs`. The one deliberately-unreachable piece is
+//! `run_attach_relay`'s success body (`AttachSession::new` is `pub(crate)`
+//! to proxenos-sandbox): every attach REFUSAL is covered; the relay itself
+//! is the classified survivor in future/0074.
+
+#![cfg(unix)]
+
+use crate::handshake::{
+    Harness, HarnessSeams, expect_error, issue_capability_frame, open_session, recv_frame,
+    seed_user_b,
+};
+use crate::recipe_launch::FakeSandboxRegistry;
+use prost::Message as _;
+use proxenos_capabilities::{CapabilityGrant, IsolationTier};
+use proxenos_kernel::error_codes;
+use proxenos_proto::ipc as proto;
+use proxenos_sandbox::{
+    ExecCommand, NetworkConnectionRow, NetworkingMode, ResourceLimits, Sandbox, SandboxKind,
+    SandboxKindRequest, SandboxSpec, WasiFeatures, codec as sandbox_codec,
+};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
+
+fn limits() -> ResourceLimits {
+    ResourceLimits {
+        memory_bytes: 64 * 1024 * 1024,
+        cpu_millicores: 500,
+        pids_max: Some(64),
+        wall_time: Duration::from_secs(60),
+        wasm_fuel: None,
+        wasm_epoch_deadline_ms: None,
+    }
+}
+
+fn spec(name_hint: &str) -> SandboxSpec {
+    SandboxSpec {
+        kind_requested: SandboxKindRequest::Native,
+        limits: limits(),
+        mounts: vec![],
+        env: vec![],
+        networking: NetworkingMode::None,
+        wasm_module: None,
+        wasi_features: WasiFeatures {
+            preopened_dirs: vec![],
+            env_vars: vec![],
+            allow_wasi_threads: false,
+            allow_network: false,
+            daemon_host_functions: false,
+        },
+        label: "wire-sandbox".into(),
+        name_hint: name_hint.into(),
+    }
+}
+
+fn create_frame(req_id: u64, lifecycle_cap: &str, np_cap: &str, name: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload: sandbox_codec::encode_spec(&spec(name)),
+                owning_task: String::new(),
+                lifecycle_capability_id: lifecycle_cap.into(),
+                network_policy_capability_id: np_cap.into(),
+            },
+        )),
+    }
+}
+
+async fn wire_issue(
+    conn: &mut proxenos_ipc::Connection,
+    req_id: u64,
+    grant: &CapabilityGrant,
+    label: &str,
+) -> String {
+    conn.send(&issue_capability_frame(req_id, grant, "session", "", label))
+        .await
+        .unwrap();
+    let frame = recv_frame(conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::IssueCapability(r)) => r.capability_id,
+        other => panic!("expected IssueCapability, got {other:?}"),
+    }
+}
+
+fn lifecycle_grant() -> CapabilityGrant {
+    CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![IsolationTier::Container],
+        allow_writable_binds: true,
+    }
+}
+
+fn sandbox_seams(fake: Arc<FakeSandboxRegistry>) -> HarnessSeams {
+    HarnessSeams {
+        sandbox_registry: Some(fake as Arc<dyn proxenos_sandbox::SandboxRegistry>),
+        ..Default::default()
+    }
+}
+
+/// Every sandbox door on a registry-less kernel answers `unavailable` by
+/// name — and, mutation-wise, proves each handler ANSWERS at all (a
+/// stubbed body sends nothing and trips the bounded recv).
+#[tokio::test]
+async fn every_door_is_unavailable_without_a_registry() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    // Create authorizes BEFORE the availability guard (an unauthorized
+    // caller must never learn whether this host has a backend), so its
+    // entry needs a real lifecycle capability to reach the guard.
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+
+    let bodies: Vec<proto::client_frame::Body> = vec![
+        proto::client_frame::Body::SandboxCreate(proto::SandboxCreateRequest {
+            spec_payload: sandbox_codec::encode_spec(&spec("x")),
+            owning_task: String::new(),
+            lifecycle_capability_id: lifecycle,
+            network_policy_capability_id: String::new(),
+        }),
+        proto::client_frame::Body::SandboxDestroy(proto::SandboxDestroyRequest {
+            sandbox_id: Uuid::new_v4().to_string(),
+            reason: "t".into(),
+            lifecycle_capability_id: Uuid::new_v4().to_string(),
+        }),
+        proto::client_frame::Body::SandboxSignal(proto::SandboxSignalRequest {
+            sandbox_id: Uuid::new_v4().to_string(),
+            signal: "term".into(),
+            lifecycle_capability_id: Uuid::new_v4().to_string(),
+        }),
+        proto::client_frame::Body::SandboxList(proto::SandboxListRequest {
+            include_terminated: false,
+        }),
+        proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
+            sandbox_id: Uuid::new_v4().to_string(),
+        }),
+        proto::client_frame::Body::SandboxExec(proto::SandboxExecRequest {
+            sandbox_id: Uuid::new_v4().to_string(),
+            command_payload: vec![],
+            exec_capability_id: Uuid::new_v4().to_string(),
+        }),
+        proto::client_frame::Body::SandboxAttach(proto::SandboxAttachRequest {
+            sandbox_id: Uuid::new_v4().to_string(),
+            exec_capability_id: Uuid::new_v4().to_string(),
+            argv: vec!["sh".into()],
+            env: vec![],
+            working_dir: String::new(),
+            rows: 0,
+            cols: 0,
+            term: String::new(),
+        }),
+        proto::client_frame::Body::ListRecentNetworkEvents(proto::ListRecentNetworkEventsRequest {
+            sandbox_id: String::new(),
+            limit: 0,
+            after_event_id: String::new(),
+        }),
+    ];
+    for (i, body) in bodies.into_iter().enumerate() {
+        let req_id = 10 + i as u64;
+        conn.send(&proto::ClientFrame {
+            request_id: req_id,
+            body: Some(body),
+        })
+        .await
+        .unwrap();
+        let msg = expect_error(&mut conn, req_id, error_codes::UNAVAILABLE).await;
+        assert_eq!(msg, "sandbox backend not available on this host");
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The create door: a happy Native create, then the sandbox_create.rs
+/// non-egress refusal pair (a supplied network-policy capability id on a
+/// None-mode spec is an evidently-confused client), and both decode
+/// refusals.
+#[tokio::test]
+async fn create_happy_path_and_refusals() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+
+    conn.send(&create_frame(3, &lifecycle, "", "happy"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => {
+            assert!(!r.sandbox_id.is_empty());
+            assert_eq!(r.effective_cpu_millicores, 500);
+        }
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    }
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    // sandbox_create.rs's non-egress arm: a supplied np-cap id refuses…
+    conn.send(&create_frame(
+        4,
+        &lifecycle,
+        &Uuid::new_v4().to_string(),
+        "confused",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "network_policy_capability_id is only valid for a DnsAllowList sandbox"
+    );
+    assert_eq!(fake.creates.lock().unwrap().len(), 1, "nothing created");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload: b"garbage".to_vec(),
+                owning_task: String::new(),
+                lifecycle_capability_id: lifecycle.clone(),
+                network_policy_capability_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "spec_payload could not be decoded");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload: sandbox_codec::encode_spec(&spec("bad-task")),
+                owning_task: "not-a-uuid".into(),
+                lifecycle_capability_id: lifecycle,
+                network_policy_capability_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 6, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "owning_task must be a task UUID or empty");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Plant user B's sandbox in the fake (a `CapabilityCheckPass` cannot be
+/// built outside the engine, so it cannot arrive through `create`).
+fn plant_b_sandbox(fake: &FakeSandboxRegistry, b_user: UserId, b_session: SessionId) -> SandboxId {
+    let id = SandboxId(Uuid::new_v4());
+    fake.insert_sandbox(Sandbox {
+        id,
+        kind: SandboxKind::NativeLinux,
+        name: "b-box-0".into(),
+        owner_user: b_user,
+        owning_task: None::<TaskId>,
+        created_by_session: b_session,
+        authorizing_capability: CapabilityId(Uuid::new_v4()),
+        created_at: time::OffsetDateTime::now_utc(),
+        terminated_at: None,
+        termination_reason: None,
+        limits: limits(),
+    });
+    id
+}
+
+/// get/list/destroy/signal/exec on an OWN sandbox, and the ownership
+/// opacity on every one of those doors for user B's EXISTING sandbox.
+#[tokio::test]
+async fn lifecycle_doors_work_for_the_owner_and_stay_opaque_across_users() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+
+    conn.send(&create_frame(3, &lifecycle, "", "mine"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    let my_id = match frame.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    };
+
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::SandboxGet(
+            proto::SandboxGetRequest {
+                sandbox_id: my_id.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SandboxGet(r)) => {
+            let s = r.sandbox.expect("summary present");
+            assert_eq!(s.id, my_id);
+            assert_eq!(s.name, "mine-0");
+            assert!(!s.owner_user.is_empty());
+            assert!(!s.created_at.is_empty());
+            assert_eq!(s.memory_bytes, 64 * 1024 * 1024);
+            assert_eq!(s.cpu_millicores, 500);
+        }
+        other => panic!("expected SandboxGet, got {other:?}"),
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest {
+                include_terminated: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SandboxList(r)) => {
+            assert_eq!(r.sandboxes.len(), 1);
+            assert_eq!(r.sandboxes[0].id, my_id);
+        }
+        other => panic!("expected SandboxList, got {other:?}"),
+    }
+
+    // Signal: happy + the six-name grammar refusal.
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::SandboxSignal(
+            proto::SandboxSignalRequest {
+                sandbox_id: my_id.clone(),
+                signal: "term".into(),
+                lifecycle_capability_id: lifecycle.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::SandboxSignal(_))
+    ));
+    assert_eq!(fake.signals.lock().unwrap().len(), 1);
+
+    conn.send(&proto::ClientFrame {
+        request_id: 7,
+        body: Some(proto::client_frame::Body::SandboxSignal(
+            proto::SandboxSignalRequest {
+                sandbox_id: my_id.clone(),
+                signal: "sigterm".into(),
+                lifecycle_capability_id: lifecycle.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "signal must be one of: term | kill | int | hup | usr1 | usr2"
+    );
+
+    // Exec on the own sandbox (SandboxExec scoped to its name).
+    let exec_cap = wire_issue(
+        &mut conn,
+        8,
+        &CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["mine-0".into()],
+        },
+        "exec",
+    )
+    .await;
+    let command = ExecCommand {
+        argv: vec!["/bin/true".into()],
+        env: vec![],
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: false,
+        wall_time: Duration::from_secs(5),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 9,
+        body: Some(proto::client_frame::Body::SandboxExec(
+            proto::SandboxExecRequest {
+                sandbox_id: my_id.clone(),
+                command_payload: sandbox_codec::encode_exec_command(&command),
+                exec_capability_id: exec_cap.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SandboxExec(r)) => {
+            let report =
+                proxenos_proto::sandbox::ExecutionReportProto::decode(r.report_payload.as_slice())
+                    .expect("report decodes");
+            assert_eq!(report.exit_code, 0);
+        }
+        other => panic!("expected SandboxExec, got {other:?}"),
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 10,
+        body: Some(proto::client_frame::Body::SandboxExec(
+            proto::SandboxExecRequest {
+                sandbox_id: my_id.clone(),
+                command_payload: b"garbage".to_vec(),
+                exec_capability_id: exec_cap,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 10, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "command_payload could not be decoded");
+
+    // Destroy last (happy), recorded with its reason.
+    conn.send(&proto::ClientFrame {
+        request_id: 11,
+        body: Some(proto::client_frame::Body::SandboxDestroy(
+            proto::SandboxDestroyRequest {
+                sandbox_id: my_id.clone(),
+                reason: "done".into(),
+                lifecycle_capability_id: lifecycle.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::SandboxDestroy(_))
+    ));
+    assert_eq!(
+        fake.destroys.lock().unwrap()[0].1,
+        "done",
+        "the reason rode through"
+    );
+
+    // ---- ownership opacity: B's EXISTING sandbox on every door ----------
+    let (b_user, b_session) = seed_user_b(h.store.as_ref().unwrap().pool()).await;
+    let b_id = plant_b_sandbox(&fake, b_user, b_session).0.to_string();
+
+    for (req_id, body) in [
+        (
+            20u64,
+            proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
+                sandbox_id: b_id.clone(),
+            }),
+        ),
+        (
+            21,
+            proto::client_frame::Body::SandboxDestroy(proto::SandboxDestroyRequest {
+                sandbox_id: b_id.clone(),
+                reason: "steal".into(),
+                lifecycle_capability_id: lifecycle.clone(),
+            }),
+        ),
+        (
+            22,
+            proto::client_frame::Body::SandboxSignal(proto::SandboxSignalRequest {
+                sandbox_id: b_id.clone(),
+                signal: "kill".into(),
+                lifecycle_capability_id: lifecycle.clone(),
+            }),
+        ),
+        (
+            23,
+            proto::client_frame::Body::SandboxExec(proto::SandboxExecRequest {
+                sandbox_id: b_id.clone(),
+                command_payload: sandbox_codec::encode_exec_command(&ExecCommand {
+                    argv: vec!["id".into()],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: false,
+                    capture_stderr: false,
+                    wall_time: Duration::from_secs(5),
+                }),
+                exec_capability_id: Uuid::new_v4().to_string(),
+            }),
+        ),
+        (
+            24,
+            proto::client_frame::Body::SandboxAttach(proto::SandboxAttachRequest {
+                sandbox_id: b_id.clone(),
+                exec_capability_id: Uuid::new_v4().to_string(),
+                argv: vec!["sh".into()],
+                env: vec![],
+                working_dir: String::new(),
+                rows: 0,
+                cols: 0,
+                term: String::new(),
+            }),
+        ),
+    ] {
+        conn.send(&proto::ClientFrame {
+            request_id: req_id,
+            body: Some(body),
+        })
+        .await
+        .unwrap();
+        let msg = expect_error(&mut conn, req_id, error_codes::NOT_FOUND).await;
+        assert_eq!(msg, "sandbox not found", "door {req_id} stays opaque");
+    }
+    assert_eq!(fake.destroys.lock().unwrap().len(), 1, "B's box untouched");
+    assert_eq!(fake.signals.lock().unwrap().len(), 1, "B's box unsignalled");
+
+    // And B's sandbox never appears in A's list.
+    conn.send(&proto::ClientFrame {
+        request_id: 30,
+        body: Some(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest {
+                include_terminated: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SandboxList(r)) => {
+            assert!(r.sandboxes.iter().all(|s| s.id != b_id));
+        }
+        other => panic!("expected SandboxList, got {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The attach refusals — every one answers an Error frame BEFORE any mode
+/// switch, and the connection stays in RPC mode afterwards (the follow-up
+/// request still answers).
+#[tokio::test]
+async fn attach_refusals_come_before_any_mode_switch() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    conn.send(&create_frame(3, &lifecycle, "", "tty"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    let my_id = match frame.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    };
+    let exec_cap = wire_issue(
+        &mut conn,
+        4,
+        &CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["tty-0".into()],
+        },
+        "exec",
+    )
+    .await;
+
+    let attach = |req_id: u64, id: String, cap: String, argv: Vec<String>| proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SandboxAttach(
+            proto::SandboxAttachRequest {
+                sandbox_id: id,
+                exec_capability_id: cap,
+                argv,
+                env: vec![],
+                working_dir: String::new(),
+                rows: 24,
+                cols: 80,
+                term: String::new(),
+            },
+        )),
+    };
+
+    conn.send(&attach(
+        5,
+        "not-a-uuid".into(),
+        exec_cap.clone(),
+        vec!["sh".into()],
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "sandbox_id is not a UUID");
+
+    conn.send(&attach(6, my_id.clone(), exec_cap.clone(), vec![]))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 6, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "argv must not be empty");
+
+    // The modeled transport failure: the gate chain passes, attach_in
+    // errs, the refusal maps BEFORE the mode switch.
+    conn.send(&attach(
+        7,
+        my_id.clone(),
+        exec_cap.clone(),
+        vec!["sh".into()],
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "feature not supported: attach success is not modeled by the fake"
+    );
+
+    // Still in RPC mode: an ordinary request answers normally.
+    conn.send(&proto::ClientFrame {
+        request_id: 8,
+        body: Some(proto::client_frame::Body::Ping(proto::PingRequest {})),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(
+        matches!(frame.body, Some(proto::server_frame::Body::Ping(_))),
+        "every refusal returns Ok(false) with the connection still dispatching"
+    );
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The network-events read renders every row field (the NULL → empty-string
+/// conventions included) and refuses a non-UUID filter.
+#[tokio::test]
+async fn network_events_render_rows_and_refuse_bad_filters() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let sandbox_id = SandboxId(Uuid::new_v4());
+    *fake.network_events.lock().unwrap() = vec![
+        NetworkConnectionRow {
+            event_id: "ev-1".into(),
+            sandbox_id,
+            recipe_id: Some("recipe-a".into()),
+            destination_host: "api.anthropic.com".into(),
+            destination_port: 443,
+            protocol: "https".into(),
+            decision: "allowed".into(),
+            reason: None,
+            bytes_uploaded: 10,
+            bytes_downloaded: 20,
+            started_at: "2026-08-17T00:00:00Z".into(),
+            ended_at: Some("2026-08-17T00:00:01Z".into()),
+        },
+        NetworkConnectionRow {
+            event_id: "ev-2".into(),
+            sandbox_id,
+            recipe_id: None,
+            destination_host: "denied.example".into(),
+            destination_port: 443,
+            protocol: "https".into(),
+            decision: "denied".into(),
+            reason: Some("not in allow-list".into()),
+            bytes_uploaded: 0,
+            bytes_downloaded: 0,
+            started_at: "2026-08-17T00:00:02Z".into(),
+            ended_at: None,
+        },
+    ];
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+
+    conn.send(&proto::ClientFrame {
+        request_id: 2,
+        body: Some(proto::client_frame::Body::ListRecentNetworkEvents(
+            proto::ListRecentNetworkEventsRequest {
+                sandbox_id: String::new(),
+                limit: 0,
+                after_event_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::ListRecentNetworkEvents(r)) => {
+            assert_eq!(r.events.len(), 2);
+            let e1 = &r.events[0];
+            assert_eq!(e1.event_id, "ev-1");
+            assert_eq!(e1.sandbox_id, sandbox_id.0.to_string());
+            assert_eq!(e1.recipe_id, "recipe-a");
+            assert_eq!(e1.destination_host, "api.anthropic.com");
+            assert_eq!(e1.destination_port, 443);
+            assert_eq!(e1.decision, "allowed");
+            assert_eq!(e1.reason, "", "NULL reason renders empty");
+            assert_eq!(e1.bytes_uploaded, 10);
+            assert_eq!(e1.bytes_downloaded, 20);
+            assert_eq!(e1.ended_at, "2026-08-17T00:00:01Z");
+            let e2 = &r.events[1];
+            assert_eq!(e2.recipe_id, "", "NULL recipe renders empty");
+            assert_eq!(e2.reason, "not in allow-list");
+            assert_eq!(e2.ended_at, "", "NULL ended_at renders empty");
+        }
+        other => panic!("expected ListRecentNetworkEvents, got {other:?}"),
+    }
+
+    // The limit sentinel: 0 means the server cap (both rows above came
+    // back); an explicit 1 truncates. A flipped sentinel comparison would
+    // pass 0 through (nothing) or blow 1 up to the cap (both).
+    conn.send(&proto::ClientFrame {
+        request_id: 3,
+        body: Some(proto::client_frame::Body::ListRecentNetworkEvents(
+            proto::ListRecentNetworkEventsRequest {
+                sandbox_id: String::new(),
+                limit: 1,
+                after_event_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::ListRecentNetworkEvents(r)) => {
+            assert_eq!(r.events.len(), 1, "limit = 1 caps the page");
+        }
+        other => panic!("expected ListRecentNetworkEvents, got {other:?}"),
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::ListRecentNetworkEvents(
+            proto::ListRecentNetworkEventsRequest {
+                sandbox_id: "not-a-uuid".into(),
+                limit: 0,
+                after_event_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "sandbox_id is not a UUID");
+
+    drop(conn);
+    h.shutdown().await;
+}

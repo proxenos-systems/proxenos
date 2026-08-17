@@ -2402,6 +2402,20 @@ mod tests {
             verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
             Err(CertError::NotYetValid)
         );
+
+        // Both bounds are inclusive by contract: only the exact boundary
+        // instant separates the window comparisons from their off-by-ones.
+        let mut at_open = payload_for([4u8; 32], "00000000-0000-4000-8000-000000000014");
+        at_open.not_before_unix = NOW;
+        let cert = root.mint(at_open).unwrap();
+        verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY)
+            .expect("valid at the not_before instant");
+
+        let mut at_close = payload_for([5u8; 32], "00000000-0000-4000-8000-000000000015");
+        at_close.not_after_unix = NOW;
+        let cert = root.mint(at_close).unwrap();
+        verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY)
+            .expect("valid at the not_after instant");
     }
 
     #[test]
@@ -2536,6 +2550,31 @@ mod tests {
             ),
             Err(CertError::DevSoftwareRejected)
         );
+    }
+
+    #[test]
+    fn strongbox_provenance_is_accepted_under_both_policies() {
+        // Provenance arm 1's STRONGBOX half otherwise lives only in the
+        // freeze table's matrix; this keeps a kind(lib)-scoped sweep honest.
+        let root = MeshRoot::generate();
+        let mut hw = valid_raw_payload(&root, [21u8; 32], "00000000-0000-4000-8000-000000000021");
+        hw.key_provenance = KEY_PROVENANCE_STRONGBOX;
+        let cert = root.sign_raw_for_tests(&hw);
+        for policy in [VerifierPolicy::Production, VerifierPolicy::AllowDevSoftware] {
+            verify_cert(&cert, &root.root_public_sec1(), NOW, policy)
+                .expect("hardware provenance admits under both policies");
+        }
+    }
+
+    #[test]
+    fn scalar_rule_spot_cases_cover_each_refusal_family() {
+        // The exhaustive UCD pin lives in tests/format_freeze_table.rs; these
+        // spot cases keep a kind(lib)-scoped sweep from reading the scalar
+        // rule as uncovered.
+        assert!(grant_v1_string_has_allowed_scalars("plain ASCII text"));
+        assert!(!grant_v1_string_has_allowed_scalars("bell\u{0007}"));
+        assert!(!grant_v1_string_has_allowed_scalars("sep\u{2028}"));
+        assert!(!grant_v1_string_has_allowed_scalars("zw\u{200B}"));
     }
 
     #[test]
@@ -2735,6 +2774,7 @@ mod tests {
         let snap1 = snapshot_for(&root, 1, &members, &[]);
         let set = AuthorizedSet::from_snapshot(&snap1, &pk, NOW, POLICY).unwrap();
         assert_eq!(set.len(), 2);
+        assert!(!set.is_empty());
         assert!(set.contains(&a) && set.contains(&b));
         assert_eq!(set.epoch(), 1);
 
@@ -3043,6 +3083,22 @@ mod tests {
             external_snapshot_signing_bytes(1, &[], None, &[], b"not-a-sec1-key"),
             Err(CertError::BadRootKey)
         );
+        // The weak-slot gate in its refusing direction at the external
+        // source — it otherwise dies only through the accepting-direction
+        // golden vectors.
+        for (case, weak) in weak_capability_slots() {
+            let mut p = payload_for(id, "00000000-0000-4000-8000-000000000015");
+            p.capability_pubkey = weak;
+            assert_eq!(
+                external_cert_signing_bytes(
+                    p,
+                    ExternalKeyCustody::SecureEnclave,
+                    &root.root_public_sec1()
+                ),
+                Err(CertError::WeakCapabilityKey),
+                "{case}"
+            );
+        }
     }
 
     #[test]
@@ -3183,6 +3239,12 @@ mod tests {
             ("unparseable", vec![entry("r", "not a url")]),
             ("trailing dot", vec![entry("r", "https://r.example.com.")]),
             ("userinfo", vec![entry("r", "https://user@r.example.com")]),
+            // The username-only case above kills just one side of the
+            // userinfo disjunction; password-only isolates the other.
+            (
+                "password-only userinfo",
+                vec![entry("r", "https://:pw@r.example.com")],
+            ),
             ("query", vec![entry("r", "https://r.example.com/?x=1")]),
             ("fragment", vec![entry("r", "https://r.example.com/#frag")]),
             (

@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Wire-level exercise of the harness-recipe dispatch handlers (IPC tags
+//! 80–84 + tag-60) over the shared harness — a real `SqliteRecipeRegistry`
+//! seam plus `recipe_launch.rs`'s `FakeSandboxRegistry` for the launch
+//! door. Mirrors `proxenos-daemon`'s `recipes_e2e.rs`. (`recipe_launch.rs`
+//! covers the in-process launch core; here the target is the DISPATCH
+//! layer those tests bypass.)
+
+#![cfg(unix)]
+
+use crate::handshake::{
+    Harness, HarnessSeams, expect_error, find_seeded_cap, open_session, recv_frame,
+};
+use crate::recipe_launch::{FakeSandboxRegistry, host_proj, recipe};
+use proxenos_kernel::error_codes;
+use proxenos_proto::ipc as proto;
+use proxenos_recipes::MountRole;
+use proxenos_recipes::codec::{mount_role_to_proto, recipe_to_proto};
+use std::sync::Arc;
+use uuid::Uuid;
+
+fn register_frame(req_id: u64, cap: &str, name: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id: cap.into(),
+                recipe: Some(recipe_to_proto(&recipe(name))),
+            },
+        )),
+    }
+}
+
+fn get_frame(req_id: u64, cap: &str, recipe_id: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::GetRecipe(
+            proto::GetRecipeRequest {
+                capability_id: cap.into(),
+                recipe_id: recipe_id.into(),
+            },
+        )),
+    }
+}
+
+fn recipe_seams(fake: Option<Arc<FakeSandboxRegistry>>) -> HarnessSeams {
+    HarnessSeams {
+        recipe_registry: true,
+        sandbox_registry: fake.map(|f| f as Arc<dyn proxenos_sandbox::SandboxRegistry>),
+        ..Default::default()
+    }
+}
+
+/// The registry-absent arm, by name.
+#[tokio::test]
+async fn recipes_are_unavailable_without_a_registry() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&proto::ClientFrame {
+        request_id: 3,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap,
+                include_disabled: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::UNAVAILABLE).await;
+    assert_eq!(msg, "recipe registry not available");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Both gate wrappers REFUSE an unknown capability (opacity) — on a read
+/// door and a manage door. The gate runs before the registry guard, so the
+/// plain harness suffices; an always-authorized gate would answer
+/// `unavailable` here instead.
+#[tokio::test]
+async fn gate_denials_on_read_and_manage_doors() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let unknown = Uuid::new_v4().to_string();
+
+    conn.send(&proto::ClientFrame {
+        request_id: 2,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: unknown.clone(),
+                include_disabled: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 2, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "capability not found");
+
+    conn.send(&register_frame(3, &unknown, "denied"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "capability not found");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Register → get → list → remove, plus the parse/absent/duplicate
+/// refusals (the duplicate rides the recipe-error mapper).
+#[tokio::test]
+async fn recipe_register_get_list_remove_round_trip() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&register_frame(3, &cap, "wire-recipe"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    let recipe_id = match frame.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+
+    conn.send(&get_frame(4, &cap, &recipe_id)).await.unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            let rec = r.recipe.expect("recipe present");
+            assert_eq!(rec.name, "wire-recipe");
+            assert!(rec.enabled);
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap.clone(),
+                include_disabled: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::ListRecipes(r)) => {
+            assert_eq!(r.recipes.len(), 1);
+            assert_eq!(r.recipes[0].name, "wire-recipe");
+        }
+        other => panic!("expected ListRecipes, got {other:?}"),
+    }
+
+    // A second recipe with the SAME name: the registry's conflict rides
+    // the recipe-error mapper (a stubbed mapper would answer nothing).
+    conn.send(&register_frame(6, &cap, "wire-recipe"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 6, error_codes::BAD_REQUEST).await;
+    assert!(
+        !msg.is_empty(),
+        "the conflict carries the registry's message"
+    );
+
+    conn.send(&get_frame(7, &cap, "not-a-uuid")).await.unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "recipe_id is not a UUID");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 8,
+        body: Some(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id: cap.clone(),
+                recipe: None,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 8, error_codes::BAD_REQUEST).await;
+    assert_eq!(msg, "recipe is required");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 9,
+        body: Some(proto::client_frame::Body::RemoveRecipe(
+            proto::RemoveRecipeRequest {
+                capability_id: cap.clone(),
+                recipe_id: recipe_id.clone(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::RemoveRecipe(_))
+    ));
+
+    conn.send(&get_frame(10, &cap, &recipe_id)).await.unwrap();
+    let msg = expect_error(&mut conn, 10, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "recipe not found");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Tag-60: the network-policy preview is a strict subset of GetRecipe —
+/// the recipe's own policy, and `not_found` for an unknown id.
+#[tokio::test]
+async fn network_policy_preview_returns_the_recipes_policy() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&register_frame(3, &cap, "policied"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    let recipe_id = match frame.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+
+    let preview = |req_id: u64, cap: String, id: String| proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(
+            proto::GetNetworkPolicyForRecipeRequest {
+                recipe_id: id,
+                capability_id: cap,
+            },
+        )),
+    };
+    conn.send(&preview(4, cap.clone(), recipe_id))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::GetNetworkPolicyForRecipe(r)) => {
+            let policy = r.policy.expect("policy present");
+            assert_eq!(policy.allowed_destinations.len(), 1);
+            use proxenos_proto::capabilities::allowed_destination_proto::HostPattern;
+            assert_eq!(
+                policy.allowed_destinations[0].host_pattern,
+                Some(HostPattern::Exact("registry.npmjs.org".into()))
+            );
+        }
+        other => panic!("expected GetNetworkPolicyForRecipe, got {other:?}"),
+    }
+
+    conn.send(&preview(5, cap, Uuid::new_v4().to_string()))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "recipe not found");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The sync launch door (tag 84): register + launch over the WIRE against
+/// the fake sandbox registry — the dispatch twin of `recipe_launch.rs`'s
+/// in-process tests. A gate denial with an unknown capability stays
+/// opaque.
+#[tokio::test]
+async fn launch_recipe_over_the_wire() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    conn.send(&register_frame(3, &cap, "wire-launch"))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    let recipe_id = match frame.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+
+    let launch = |req_id: u64, cap: String, id: String| proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id: id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    };
+    conn.send(&launch(4, cap.clone(), recipe_id.clone()))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::LaunchRecipe(r)) => {
+            assert!(!r.sandbox_id.is_empty());
+            assert!(!r.lifecycle_capability_id.is_empty());
+            assert!(!r.network_policy_capability_id.is_empty());
+            assert!(!r.exec_capability_id.is_empty());
+            assert_eq!(r.entrypoint, vec!["claude"]);
+        }
+        other => panic!("expected LaunchRecipe, got {other:?}"),
+    }
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    // Unknown capability: the launch gate is as opaque as every other.
+    conn.send(&launch(5, Uuid::new_v4().to_string(), recipe_id))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
+    assert_eq!(msg, "capability not found");
+    assert_eq!(fake.creates.lock().unwrap().len(), 1, "no second create");
+
+    drop(conn);
+    h.shutdown().await;
+}

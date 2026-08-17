@@ -335,7 +335,8 @@ async fn resolve_stamps_last_used_at() {
 fn consumer_str_is_in_the_append_only_set() {
     // Every ResolveConsumer discriminant must be registered in the append-only
     // proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS set, and carry its backend id
-    // as the audit context.
+    // as the audit context. MeshDispatch included — the byzantion/4.3 variant
+    // had no coverage of its own before M5.
     for consumer in [
         ResolveConsumer::BackendProbe {
             backend_id: "b".to_string(),
@@ -346,6 +347,9 @@ fn consumer_str_is_in_the_append_only_set() {
         ResolveConsumer::EndpointDispatch {
             backend_id: "b".to_string(),
         },
+        ResolveConsumer::MeshDispatch {
+            backend_id: "b".to_string(),
+        },
     ] {
         assert!(
             CREDENTIAL_RESOLVE_CONSUMERS.contains(&consumer.consumer_str()),
@@ -354,4 +358,53 @@ fn consumer_str_is_in_the_append_only_set() {
         );
         assert_eq!(consumer.context().as_deref(), Some("b"));
     }
+    // Pin the exact strings too -- consumer_str's match arms are
+    // append-only, so a copy-paste collision between two variants must
+    // fail here even though both would still pass the set-membership
+    // check above.
+    assert_eq!(
+        ResolveConsumer::BackendProbe {
+            backend_id: "b".into()
+        }
+        .consumer_str(),
+        "backend_probe"
+    );
+    assert_eq!(
+        ResolveConsumer::PoolCalibrate {
+            backend_id: "b".into()
+        }
+        .consumer_str(),
+        "pool_calibrate"
+    );
+    assert_eq!(
+        ResolveConsumer::EndpointDispatch {
+            backend_id: "b".into()
+        }
+        .consumer_str(),
+        "endpoint_dispatch"
+    );
+    assert_eq!(
+        ResolveConsumer::MeshDispatch {
+            backend_id: "b".into()
+        }
+        .consumer_str(),
+        "mesh_dispatch"
+    );
+}
+
+#[tokio::test]
+async fn resolver_debug_never_leaks_and_reports_cache_size() {
+    let h = open_harness().await;
+    let resolver = CredentialResolver::new(h.broker.clone() as Arc<dyn Broker>);
+    assert!(format!("{resolver:?}").contains("cached_entries: 0"));
+
+    let id = enroll(&h, b"resolver-debug-secret").await;
+    resolver.resolve(id, &probe_consumer()).await.unwrap();
+    let formatted = format!("{resolver:?}");
+    assert!(formatted.contains("CredentialResolver"), "{formatted}");
+    assert!(formatted.contains("cached_entries: 1"), "{formatted}");
+    assert!(
+        !formatted.contains("resolver-debug-secret"),
+        "Debug output leaked cached secret bytes: {formatted}"
+    );
 }

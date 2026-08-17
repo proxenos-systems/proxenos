@@ -42,7 +42,7 @@ use uuid::Uuid;
 // The fake sandbox registry
 // =============================================================================
 
-struct CreateCall {
+pub(crate) struct CreateCall {
     spec_env_names: Vec<String>,
     spec_env_values: Vec<(String, String)>,
     /// Credential env entries: `(name, handle_id)` from `EnvValue::Credential`
@@ -60,30 +60,53 @@ struct CreateCall {
     lifecycle_cap: CapabilityId,
 }
 
-struct FakeSandboxRegistry {
-    creates: Mutex<Vec<CreateCall>>,
-    execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
+pub(crate) struct FakeSandboxRegistry {
+    pub(crate) creates: Mutex<Vec<CreateCall>>,
+    pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
     exec_exit_code: i32,
     /// How many leading `exec_in` calls report `NotFound` before one
     /// succeeds — models a live backend whose control channel hasn't
     /// completed its handshake yet (a VM still booting). The launch path's
     /// bounded ready-wait must absorb these.
     exec_not_ready_first: Mutex<u32>,
+    /// Every sandbox `create` produced (plus any a test planted via
+    /// [`Self::insert_sandbox`]) — the backing store for `get`/`list`.
+    pub(crate) sandboxes: Mutex<Vec<Sandbox>>,
+    /// Recorded `destroy` calls: `(id, reason)`.
+    pub(crate) destroys: Mutex<Vec<(SandboxId, String)>>,
+    /// Recorded `signal` calls.
+    pub(crate) signals: Mutex<Vec<(SandboxId, Signal)>>,
+    /// Canned rows `list_recent_network_events` answers with.
+    pub(crate) network_events: Mutex<Vec<NetworkConnectionRow>>,
 }
 
 impl FakeSandboxRegistry {
-    fn new(exec_exit_code: i32) -> Self {
+    pub(crate) fn new(exec_exit_code: i32) -> Self {
         Self {
             creates: Mutex::new(Vec::new()),
             execs: Mutex::new(Vec::new()),
             exec_exit_code,
             exec_not_ready_first: Mutex::new(0),
+            sandboxes: Mutex::new(Vec::new()),
+            destroys: Mutex::new(Vec::new()),
+            signals: Mutex::new(Vec::new()),
+            network_events: Mutex::new(Vec::new()),
         }
     }
 
-    fn not_ready_for_first(self, n: u32) -> Self {
+    pub(crate) fn not_ready_for_first(self, n: u32) -> Self {
         *self.exec_not_ready_first.lock().unwrap() = n;
         self
+    }
+
+    /// Plant a sandbox row directly — the cross-user fixture (a
+    /// `CapabilityCheckPass` cannot be constructed outside the engine, so
+    /// user B's sandbox cannot arrive through `create`). Its only callers
+    /// are the `#![cfg(unix)]` wire modules, so it is gated with them —
+    /// this file itself compiles on Windows (the NativeVm realization test).
+    #[cfg(unix)]
+    pub(crate) fn insert_sandbox(&self, s: Sandbox) {
+        self.sandboxes.lock().unwrap().push(s);
     }
 }
 
@@ -148,6 +171,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
             network_policy_cap,
             lifecycle_cap: pass.capability_id(),
         });
+        self.sandboxes.lock().unwrap().push(sandbox.clone());
         Ok(sandbox)
     }
 
@@ -181,7 +205,13 @@ impl SandboxRegistry for FakeSandboxRegistry {
         _sandbox_id: SandboxId,
         _command: proxenos_sandbox::AttachCommand,
     ) -> Result<proxenos_sandbox::AttachSession, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        // A modeled transport failure: `AttachSession::new` is pub(crate)
+        // to proxenos-sandbox, so no fake can return Ok — the relay
+        // success path is out of scope (future/0074, the classified
+        // run_attach_relay survivor). Every REFUSAL path stays testable.
+        Err(SandboxError::FeatureUnsupported(
+            "attach success is not modeled by the fake".into(),
+        ))
     }
 
     async fn invoke_wasm(
@@ -197,31 +227,47 @@ impl SandboxRegistry for FakeSandboxRegistry {
     async fn signal(
         &self,
         _pass: CapabilityCheckPass,
-        _sandbox_id: SandboxId,
-        _signal: Signal,
+        sandbox_id: SandboxId,
+        signal: Signal,
     ) -> Result<(), SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        self.signals.lock().unwrap().push((sandbox_id, signal));
+        Ok(())
     }
 
     async fn destroy(
         &self,
         _pass: CapabilityCheckPass,
-        _sandbox_id: SandboxId,
-        _reason: String,
+        sandbox_id: SandboxId,
+        reason: String,
     ) -> Result<(), SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        self.destroys.lock().unwrap().push((sandbox_id, reason));
+        Ok(())
     }
 
-    async fn get(&self, _id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+    async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
+        Ok(self
+            .sandboxes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.id == id)
+            .cloned())
     }
 
     async fn list(
         &self,
-        _owner: UserId,
-        _include_terminated: bool,
+        owner: UserId,
+        include_terminated: bool,
     ) -> Result<Vec<Sandbox>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        Ok(self
+            .sandboxes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.owner_user == owner)
+            .filter(|s| include_terminated || s.terminated_at.is_none())
+            .cloned()
+            .collect())
     }
 
     async fn attribute_connection(&self, _pid: i32) -> Option<SandboxId> {
@@ -237,9 +283,14 @@ impl SandboxRegistry for FakeSandboxRegistry {
         _owner: UserId,
         _sandbox_filter: Option<SandboxId>,
         _after_event_id: Option<&str>,
-        _limit: u32,
+        limit: u32,
     ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        // Canned pass-through honoring the LIMIT (the dispatch layer's
+        // 0-means-server-cap translation must be observable); the owner
+        // scoping is the real registry's store-layer concern.
+        let mut rows = self.network_events.lock().unwrap().clone();
+        rows.truncate(limit as usize);
+        Ok(rows)
     }
 }
 
@@ -360,7 +411,7 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
     (UserId(user_id), SessionId(session_id))
 }
 
-fn policy() -> NetworkPolicy {
+pub(crate) fn policy() -> NetworkPolicy {
     NetworkPolicy::new(
         vec![
             AllowedDestination::new(
@@ -377,7 +428,7 @@ fn policy() -> NetworkPolicy {
     .unwrap()
 }
 
-fn recipe(name: &str) -> HarnessRecipe {
+pub(crate) fn recipe(name: &str) -> HarnessRecipe {
     HarnessRecipe {
         id: RecipeId(Uuid::nil()), // server-assigned at register
         name: name.to_string(),
@@ -418,7 +469,7 @@ fn recipe(name: &str) -> HarnessRecipe {
 /// FAKE registry never touches the filesystem, but launch validation
 /// requires `Path::is_absolute()`, and a unix-style `/home/…` is not
 /// absolute on Windows.
-fn host_proj() -> PathBuf {
+pub(crate) fn host_proj() -> PathBuf {
     #[cfg(unix)]
     return PathBuf::from("/home/op/proj");
     #[cfg(windows)]
@@ -429,6 +480,15 @@ fn params() -> LaunchParams {
     LaunchParams {
         host_paths: vec![(MountRole::Workspace, host_proj())],
     }
+}
+
+/// A second absolute host path, for the harness role (same platform note as
+/// [`host_proj`]).
+fn host_harness() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("/home/op/harness");
+    #[cfg(windows)]
+    return PathBuf::from(r"C:\Users\op\harness");
 }
 
 async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
@@ -670,6 +730,58 @@ async fn launch_provisions_pre_issues_and_emits() {
     assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
 }
 
+/// byzantion/9.5's platform-baked half of the realization matrix: on the
+/// VM-floor tiers (Linux Firecracker / Windows HCS) a NativeVm launch
+/// realizes the workspace as a host Bind IFF a path was supplied for that
+/// role, guest tmpfs otherwise. `launch_realization_is_per_role` pins the
+/// pure table with platform booleans as values; this drives the REAL launch
+/// flow, where cfg! bakes them — the only observer of the role comparison
+/// in `launch_recipe_operation`'s `supplied` closure (0074's last
+/// Linux-owned kernel survivor).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn native_vm_launch_realizes_workspace_by_supplied_path() {
+    async fn launched_mounts(params: LaunchParams) -> Vec<audit_proto::MountRecordProto> {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let mut vm = recipe("vm-recipe");
+        vm.kind_requested = SandboxKindRequest::NativeVm;
+        let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, id, params)
+            .await
+            .unwrap();
+        let launched = h
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("recipe.launched".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(launched.len(), 1);
+        audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice())
+            .unwrap()
+            .mounts
+    }
+
+    // Supplied: the workspace realizes as the writable host Bind (the share
+    // vehicle on these tiers).
+    let mounts = launched_mounts(params()).await;
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].role, "workspace");
+    assert_eq!(mounts[0].realization, "bind");
+    assert_eq!(
+        mounts[0].host_path,
+        host_proj().to_string_lossy().into_owned()
+    );
+
+    // Unsupplied: the same recipe's workspace realizes as scratch tmpfs.
+    let mounts = launched_mounts(LaunchParams { host_paths: vec![] }).await;
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].role, "workspace");
+    assert_eq!(mounts[0].realization, "tmpfs");
+}
+
 #[tokio::test]
 async fn launch_with_credential_handle_issues_and_injects() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -907,6 +1019,123 @@ async fn setup_exec_waits_out_the_control_handshake() {
         "both not-ready rounds were consumed"
     );
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
+}
+
+/// byzantion/9.1: the `recipe.launched` mount records carry each mount's
+/// ROLE, joined from the recipe's declared `mount_spec` — a harness mount
+/// must read `"harness"`, not the unknown-role fallback. (Both roles bind
+/// on this platform × tier, so both paths are supplied and both records
+/// appear.)
+#[tokio::test]
+async fn launch_mount_records_carry_the_harness_role() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("two-roles");
+    r.mount_spec.push(RecipeMount {
+        role: MountRole::Harness,
+        guest_path: PathBuf::from("/harness"),
+        read_write: true,
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    let two_role_params = LaunchParams {
+        host_paths: vec![
+            (MountRole::Workspace, host_proj()),
+            (MountRole::Harness, host_harness()),
+        ],
+    };
+    recipe_launch(&h.kernel, h.user, h.session, id, two_role_params)
+        .await
+        .unwrap();
+
+    let launched = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(launched.len(), 1);
+    let payload =
+        audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.mounts.len(), 2);
+    let role_of = |guest: &str| {
+        payload
+            .mounts
+            .iter()
+            .find(|m| m.guest_path == guest)
+            .unwrap_or_else(|| panic!("a mount record for {guest}"))
+            .role
+            .clone()
+    };
+    assert_eq!(role_of("/workspace"), "workspace");
+    assert_eq!(role_of("/harness"), "harness");
+}
+
+/// The ready-wait GIVES UP: a sandbox whose control channel never lands its
+/// handshake fails the launch once `SETUP_READY_WAIT` runs out — it does not
+/// poll forever.
+///
+/// The fake stays "not ready" for far more rounds than the window admits and
+/// would then SUCCEED — so a loop that never gives up produces an `Ok`
+/// launch here, which the test rejects, without any real-time hang.
+///
+/// Clock discipline: sqlx registers acquire-timeout timers, and a paused
+/// clock's auto-advance jumps straight to them (`PoolTimedOut`), so the
+/// DB-heavy phase of the launch must run on the REAL clock. The test pauses
+/// tokio time only once the ready-wait loop is demonstrably running (the
+/// fake has absorbed an attempt); from there auto-advance drives the
+/// remaining 30 s of 200 ms polls in milliseconds of real time.
+#[tokio::test]
+async fn setup_exec_gives_up_when_the_sandbox_never_readies() {
+    const NEVER_READY_ROUNDS: u32 = 400;
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(NEVER_READY_ROUNDS));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("never-ready"), h.session)
+        .await
+        .unwrap();
+
+    let launch = recipe_launch(&h.kernel, h.user, h.session, id, params());
+    tokio::pin!(launch);
+    let mut paused = false;
+    let result = loop {
+        tokio::select! {
+            biased;
+            res = &mut launch => break res,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(2)), if !paused => {
+                if *fake.exec_not_ready_first.lock().unwrap() < NEVER_READY_ROUNDS {
+                    tokio::time::pause();
+                    paused = true;
+                }
+            }
+        }
+    };
+    tokio::time::resume();
+
+    let err = result.expect_err("the bounded ready-wait must give up, not launch");
+    assert!(
+        matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
+        "the give-up propagates the transport's NotFound: {err}"
+    );
+
+    // Attempts land at t0, t0+0.2 s, …, t0+29.8 s (each retried after
+    // `SETUP_READY_POLL`) plus the give-up attempt just past t0+30 s: 151.
+    // Post-pause sleeps advance exactly 200 ms, so the count is stable as
+    // long as the few pre-pause real rounds drift less than one poll.
+    let remaining = *fake.exec_not_ready_first.lock().unwrap();
+    assert_eq!(
+        NEVER_READY_ROUNDS - remaining,
+        151,
+        "30 s / 200 ms = 150 retried attempts + the give-up attempt"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "recipe.launched").await,
+        0,
+        "a launch that never readied emits no recipe.launched"
+    );
 }
 
 #[tokio::test]

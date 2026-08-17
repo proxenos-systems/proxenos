@@ -15,6 +15,14 @@ use tempfile::TempDir;
 const NOW: u64 = 1_755_000_000;
 const EXP: u64 = NOW + 3_600;
 
+/// The incident-review window is exactly 30 days of seconds — pinned as a
+/// value, so a slip in the `30 * 24 * 60 * 60` arithmetic (any one factor
+/// mis-combined) reads as a changed retention policy, not a silent drift.
+#[test]
+fn the_accounting_tail_is_thirty_days_of_seconds() {
+    assert_eq!(GRANT_LEDGER_ACCOUNTING_TAIL_SECS, 2_592_000);
+}
+
 /// A fresh store in a fresh TempDir, so migration 0007 runs on every open.
 async fn open_ledger() -> (TempDir, Store, SqliteGrantLedger) {
     let tmp = TempDir::new().unwrap();

@@ -728,3 +728,106 @@ pub async fn sign_verdict(
     )
     .await
 }
+
+// Two survivors from the M5 mutation sweep sit on functions private to this
+// module (`max_by`, `peer_is_member`) whose behavioral difference is, through
+// every real call site in `verify`/`covered`, masked by an invariant those
+// call sites already establish (see each test's doc comment). An integration
+// test in `tests/integration/` cannot reach a private fn at all, so this is
+// the one legal destination for pinning them directly.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+
+    const NOW: u64 = 1_800_000_000;
+    const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+
+    fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
+        let certs: Vec<_> = members
+            .iter()
+            .enumerate()
+            .map(|(i, dev)| {
+                let mut id = [0u8; 32];
+                id[0] = (i + 1) as u8;
+                root.mint(CertPayload {
+                    format_version: 0,
+                    endpoint_id: id.to_vec(),
+                    device_uuid: (*dev).to_owned(),
+                    role: String::new(),
+                    allowed_routes: vec![],
+                    chain_depth: 1,
+                    not_after_unix: NOW + 86_400,
+                    capability_pubkey: vec![],
+                    transport_key_kind: 0,
+                    not_before_unix: NOW - 86_400,
+                    key_provenance: 0,
+                    issuer_key_sec1: vec![],
+                    user_id: String::new(),
+                })
+                .expect("mint cert")
+            })
+            .collect();
+        AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("snapshot")
+    }
+
+    #[test]
+    fn max_by_keeps_self_on_a_tie_and_only_replaces_on_strictly_greater_specificity() {
+        // PeerNotMember and SubjectSeatNotMember share specificity 1 (see
+        // `specificity`'s own comment) — the one pair of distinct reasons
+        // max_by's real call sites inside `verify` never present, since that
+        // accumulation only ever compares strictly increasing tiers. A `>=`
+        // here would silently prefer the LATER-checked reason on every tie,
+        // which no reachable call site can ever observe — so a direct
+        // in-module test is the only place this boundary can be pinned.
+        assert_eq!(
+            DenyReason::PeerNotMember.max_by(DenyReason::SubjectSeatNotMember),
+            DenyReason::PeerNotMember,
+            "equal specificity must keep self, not replace it"
+        );
+        assert_eq!(
+            DenyReason::SubjectSeatNotMember.max_by(DenyReason::PeerNotMember),
+            DenyReason::SubjectSeatNotMember
+        );
+    }
+
+    #[test]
+    fn peer_is_member_treats_a_self_naming_peer_as_no_peer_to_check() {
+        // Both of peer_is_member's real callers (`verify`, `covered`) only
+        // ever invoke it after `local_device_uuid(ctx)` has already confirmed
+        // `local_device_uuid` IS a current snapshot member — so through the
+        // public API, the guard's `Some(*uuid)` branch and its `_ => None`
+        // fallback are observationally identical whenever uuid ==
+        // local_device_uuid (the membership lookup succeeds either way).
+        // Calling the private function directly, with a snapshot where
+        // local_device_uuid is NOT a member, breaks that coincidence and
+        // isolates the guard itself.
+        let root = MeshRoot::generate();
+        let snap = snapshot_with(&root, &[]); // SEAT is a member of nothing
+        let ctx = VerifyCtx {
+            snapshot: &snap,
+            set: None,
+            subject_user: "unused",
+            local_device_uuid: SEAT,
+            local_endpoint_id: [0u8; 32],
+            now_unix: NOW,
+            max_set_staleness_secs: crate::DEFAULT_MAX_SET_STALENESS_SECS,
+        };
+        let op = ClassOperation::SshSigning {
+            key_fp: "unused",
+            requester: Requester::Peer(SEAT),
+            kind: SignKind::Sshsig { namespace: "git" },
+        };
+        assert!(
+            peer_is_member(&op, &ctx, SEAT),
+            "a peer naming the local seat's own uuid needs no membership \
+             check at all — it must not be looked up in the snapshot"
+        );
+    }
+}

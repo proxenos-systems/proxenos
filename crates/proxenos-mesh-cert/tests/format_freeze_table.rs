@@ -1703,7 +1703,7 @@ fn subscribe_bind_refusal_table() {
         .verifying_key()
         .to_sec1_bytes()
         .to_vec();
-    let cases: [(&str, &[u8], &[u8], SubscribeBindError); 4] = [
+    let cases: [(&str, &[u8], &[u8], SubscribeBindError); 5] = [
         (
             "short nonce",
             &[0u8; SUBSCRIBE_BIND_NONCE_LEN - 1],
@@ -1726,6 +1726,14 @@ fn subscribe_bind_refusal_table() {
             "truncated root key",
             &VECTOR_SUBSCRIBE_NONCE,
             &root_pub[..64],
+            SubscribeBindError::BadRootKey,
+        ),
+        (
+            // Every other bad root is SHORTER than 65: the over-length arm
+            // is what separates the exact-width gate from a floor check.
+            "over-length root key",
+            &VECTOR_SUBSCRIBE_NONCE,
+            &[0x11u8; 97],
             SubscribeBindError::BadRootKey,
         ),
     ];

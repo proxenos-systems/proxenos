@@ -1168,3 +1168,122 @@ fn map_capability_error(_e: proxenos_capabilities::CapabilityError) -> &'static 
     // static string -- callers see "InvalidInput" with a clear cause.
     "capability lookup failed during broker pass validation"
 }
+
+// `acquire_lock`/`sweep_lock` are `pub(crate)` (invisible to the
+// integration test binary, a separate crate); `use_denied_reason` and
+// `map_capability_error` are fully private. All four need a direct
+// in-src test — the only legal destination for a private-fn-only
+// survivor.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::MemoryBackend;
+    use proxenos_audit::SqliteAuditLog;
+    use proxenos_capabilities::CapabilityEngineImpl;
+
+    async fn test_broker() -> (tempfile::TempDir, proxenos_store::Store, BrokerImpl) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit =
+            Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap()) as Arc<dyn AuditLog>;
+        let engine: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), Arc::clone(&audit)));
+        let backend: Box<dyn StorageBackend> = Box::new(MemoryBackend::new());
+        let broker = BrokerImpl::new(pool, backend, engine, audit);
+        (tmp, store, broker)
+    }
+
+    #[tokio::test]
+    async fn acquire_lock_returns_the_same_arc_for_the_same_id() {
+        let (_tmp, _store, broker) = test_broker().await;
+        let id = CredentialId(Uuid::new_v4());
+        let a = broker.acquire_lock(id).await;
+        let b = broker.acquire_lock(id).await;
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "acquire_lock must return the SAME mutex for repeated calls \
+             with the same id, not a fresh one each time"
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_lock_removes_an_uncontended_entry() {
+        let (_tmp, _store, broker) = test_broker().await;
+        let id = CredentialId(Uuid::new_v4());
+        let a = broker.acquire_lock(id).await;
+        // A raw-pointer comparison after drop is unreliable: the allocator
+        // can (and does, for this tiny Mutex<()>) reuse the freed address
+        // for the next allocation, making a fresh Arc compare equal to the
+        // dropped one by pure coincidence. `Weak` tracks the actual
+        // refcount bookkeeping instead, so `upgrade()` correctly reports
+        // "gone" regardless of address reuse.
+        let weak = Arc::downgrade(&a);
+        drop(a); // only the map's own clone remains: strong_count == 1
+        broker.sweep_lock(id).await;
+        assert!(
+            weak.upgrade().is_none(),
+            "an uncontended entry (strong_count == 1) must be swept, \
+             dropping the map's last strong reference"
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_lock_leaves_a_contended_entry_alone() {
+        let (_tmp, _store, broker) = test_broker().await;
+        let id = CredentialId(Uuid::new_v4());
+        let held = broker.acquire_lock(id).await; // kept alive: strong_count > 1
+        broker.sweep_lock(id).await;
+        let b = broker.acquire_lock(id).await;
+        assert!(
+            Arc::ptr_eq(&held, &b),
+            "a still-held entry (strong_count > 1) must survive sweep_lock"
+        );
+    }
+
+    #[test]
+    fn use_denied_reason_maps_every_variant() {
+        use proxenos_capabilities::CredentialOperation;
+        let cases: &[(CredentialError, &str)] = &[
+            (CredentialError::HandleNotFound, "not_found"),
+            (CredentialError::HandleExpired, "expired"),
+            (CredentialError::HandleRevoked, "revoked"),
+            (
+                CredentialError::HandleUseLimitExceeded,
+                "use_limit_exceeded",
+            ),
+            (
+                CredentialError::HandleBindingMismatch {
+                    bound: None,
+                    caller: None,
+                },
+                "binding_mismatch",
+            ),
+            (
+                CredentialError::OperationNotPermitted(CredentialOperation::Generic),
+                "operation_not_permitted",
+            ),
+            (
+                CredentialError::AuthorizingCapabilityInvalid,
+                "authorizing_capability_invalid",
+            ),
+            (CredentialError::Revoked, "credential_revoked"),
+            (CredentialError::NotFound, "credential_not_found"),
+            (CredentialError::InvalidInput("x"), "internal"),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(use_denied_reason(err), *expected, "{err:?}");
+        }
+    }
+
+    #[test]
+    fn map_capability_error_names_the_failure() {
+        let msg = map_capability_error(proxenos_capabilities::CapabilityError::Storage(
+            sqlx::Error::PoolClosed,
+        ));
+        assert_eq!(
+            msg,
+            "capability lookup failed during broker pass validation"
+        );
+    }
+}

@@ -2284,10 +2284,52 @@ mod tests {
             assert_eq!(verified.subject_user(), SUBJECT_USER);
             assert_eq!(verified.seat_device_uuid(), SEAT_A);
             assert_eq!(verified.use_count(), None);
+            assert_eq!(verified.not_before_unix(), NOW);
+            assert_eq!(verified.expires_at_unix(), NOW + 3600);
             // The binding is only reachable through the clock gate.
             let current = verified.valid_at(NOW).expect("inside the window");
             assert_eq!(current.binding(), b"binding-bytes");
+            assert_eq!(current.grant_id(), "grant-0001");
+            assert_eq!(current.subject_user(), SUBJECT_USER);
+            assert_eq!(current.seat_device_uuid(), SEAT_A);
+            assert_eq!(current.class(), class);
+            assert_eq!(current.use_count(), None);
+            assert_eq!(current.not_before_unix(), NOW);
+            assert_eq!(current.expires_at_unix(), NOW + 3600);
         }
+
+        // A counted record separates the use-count accessor from every
+        // constant stub: None above kills the Some(_) stubs, this the None.
+        let mut counted = payload(GRANT_CLASS_SSH_ADMISSION);
+        counted.use_count = Some(5);
+        let verified =
+            verify_grant_record(&mint(&root, counted).expect("mint"), &pk).expect("verify");
+        assert_eq!(
+            verified
+                .valid_at(NOW)
+                .expect("inside the window")
+                .use_count(),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn profile_accessors_report_the_field_not_a_constant() {
+        // Every production profile is v1, so only a synthetic v2 pair can
+        // tell the format_version accessors from a constant-1 stub.
+        const RECORD_V2: GrantProfile = GrantProfile {
+            class: GRANT_CLASS_SSH_SIGNING,
+            format_version: 2,
+            domain_label: b"proxenos-grant-ssh-signing-v2\0",
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        const SET_V2: GrantSetProfile = GrantSetProfile {
+            format_version: 2,
+            domain_label: b"proxenos-grant-set-v2\0",
+            signature_suite: GrantSignatureSuite::P256EcdsaSha256Fixed64,
+        };
+        assert_eq!(RECORD_V2.format_version(), 2);
+        assert_eq!(SET_V2.format_version(), 2);
     }
 
     #[test]
@@ -3829,6 +3871,42 @@ mod tests {
     }
 
     #[test]
+    fn fixed_width_fields_are_bounds_checked_at_the_exact_edge() {
+        let root = MeshRoot::generate();
+        let original = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+
+        // A 64-bit unknown field ending the buffer: remaining is exactly 8
+        // at the bounds check — the one point separating `<` from `<=`.
+        let mut sixty_four_last = original.payload.clone();
+        sixty_four_last.extend_from_slice(&[0xC1, 0x3E, 1, 2, 3, 4, 5, 6, 7, 8]);
+        scan_canonical_grant_wire(&sixty_four_last, GRANT_RECORD_WIRE_FIELDS)
+            .expect("a 64-bit field ending the buffer is exactly in bounds");
+
+        // Truncated fixed-width bodies must refuse rather than advance past
+        // the end (an equality-shaped bound would panic in advance()).
+        let mut sixty_four_short = original.payload.clone();
+        sixty_four_short.extend_from_slice(&[0xC1, 0x3E, 1, 2, 3]);
+        assert_eq!(
+            scan_canonical_grant_wire(&sixty_four_short, GRANT_RECORD_WIRE_FIELDS),
+            Err(GrantError::NonCanonicalWire)
+        );
+        let mut thirty_two_short = original.payload.clone();
+        thirty_two_short.extend_from_slice(&[0xC5, 0x3E, 1, 2]);
+        assert_eq!(
+            scan_canonical_grant_wire(&thirty_two_short, GRANT_RECORD_WIRE_FIELDS),
+            Err(GrantError::NonCanonicalWire)
+        );
+
+        // A 32-bit field mid-buffer: plenty remaining at its check, which an
+        // inverted comparison would refuse.
+        let mut thirty_two_mid = original.payload.clone();
+        thirty_two_mid.extend_from_slice(&[0xC5, 0x3E, 1, 2, 3, 4]);
+        thirty_two_mid.extend_from_slice(&[0xC8, 0x3E, 0x2A]);
+        scan_canonical_grant_wire(&thirty_two_mid, GRANT_RECORD_WIRE_FIELDS)
+            .expect("a mid-buffer 32-bit field is in bounds");
+    }
+
+    #[test]
     fn the_ordering_rule_refuses_an_out_of_order_unknown_tag() {
         // The honest cost of requiring non-decreasing tag order, as an
         // executable fact rather than a footnote: an unknown tag appended out
@@ -4098,6 +4176,76 @@ mod tests {
     }
 
     #[test]
+    fn the_validity_window_ceiling_holds_at_both_edges_at_mint_and_at_verify() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+
+        let mut at_max = payload(GRANT_CLASS_SSH_ADMISSION);
+        at_max.not_before_unix = NOW;
+        at_max.expires_at_unix = NOW + GRANT_MAX_VALIDITY_SECS;
+        let record = root
+            .mint_grant_record(GRANT_SSH_ADMISSION_PROFILE_V1, at_max)
+            .expect("the ceiling itself is legal at mint");
+        verify_grant_record(&record, &pk).expect("and at verify");
+
+        // The verify-side mirror one past the ceiling, on a root-signed
+        // payload the mint refuses (the mint-side +1 refusal lives in
+        // mint_refuses_what_a_well_behaved_signer_never_emits).
+        let mut over = payload(GRANT_CLASS_SSH_ADMISSION);
+        over.not_before_unix = NOW;
+        over.expires_at_unix = NOW + GRANT_MAX_VALIDITY_SECS + 1;
+        over.format_version = GRANT_FORMAT_VERSION_V1;
+        let bytes = over.encode_to_vec();
+        let record = GrantRecord {
+            root_sig: sign_raw(&root, GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1, &bytes),
+            payload: bytes,
+        };
+        assert_eq!(
+            verify_grant_record(&record, &pk).unwrap_err(),
+            GrantError::ValidityWindowExceedsMax
+        );
+    }
+
+    #[test]
+    fn a_compressed_authority_key_is_refused_at_every_door() {
+        // A 33-byte compressed SEC1 key names a valid point, but the frozen
+        // contract is the full 65-byte uncompressed form only — and no
+        // generated mutant can regress equality into ordering here, so the
+        // refusal needs its own deterministic pin.
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let mut compressed = Vec::with_capacity(33);
+        compressed.push(0x02 | (pk[64] & 1));
+        compressed.extend_from_slice(&pk[1..33]);
+
+        let record = mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint");
+        assert_eq!(
+            verify_grant_record(&record, &compressed).unwrap_err(),
+            GrantError::BadAuthorityKey
+        );
+        let set = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 1, NOW, None, None, vec![])
+            .expect("mint");
+        assert_eq!(
+            verify_grant_set(&set, &compressed, SEAT_A).unwrap_err(),
+            GrantError::BadAuthorityKey
+        );
+        assert_eq!(
+            grant_set_signing_bytes(
+                GRANT_SET_PROFILE_V1,
+                1,
+                NOW,
+                None,
+                None,
+                vec![],
+                &compressed
+            )
+            .unwrap_err(),
+            GrantError::BadAuthorityKey
+        );
+    }
+
+    #[test]
     fn the_external_seam_is_byte_identical_to_the_software_mint() {
         // The cross-language contract the phone's signer depends on: the bytes
         // the device signs are exactly the bytes the software mint signs.
@@ -4198,6 +4346,22 @@ mod tests {
             ),
             Err(GrantError::ProfileMismatch),
             "a matching label cannot conceal mismatched inner profile fields"
+        );
+        // The version-only half of the same clause: class matches, only the
+        // inner format_version differs.
+        let mut wrong_version = payload(GRANT_CLASS_SSH_ADMISSION);
+        wrong_version.format_version = 2;
+        assert_eq!(
+            assemble_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                crate::labeled(
+                    GRANT_SSH_ADMISSION_PROFILE_V1.domain_label(),
+                    &wrong_version.encode_to_vec(),
+                ),
+                vec![0; 64],
+            ),
+            Err(GrantError::ProfileMismatch),
+            "a matching class cannot conceal a mismatched inner version"
         );
 
         // Right bytes, wrong class: caught here rather than surfacing later as
@@ -4430,6 +4594,45 @@ mod tests {
         assert_eq!(verified.records()[0].grant_id(), "grant-unique");
         assert_eq!(verified.dropped_duplicate_ids(), ["grant-0001"]);
         assert_eq!(verified.dropped_unverifiable(), 0);
+
+        // Multiplicity: two distinct duplicated ids, one a triplicate —
+        // every copy of both drops, and the (BTreeSet-sorted) dup list
+        // carries each id once.
+        let mut second = payload(GRANT_CLASS_SSH_SIGNING);
+        second.grant_id = "grant-0002".into();
+        let payload_bytes = GrantSetPayload {
+            format_version: GRANT_SET_FORMAT_VERSION_V1,
+            seq: 10,
+            authority_key_sec1: pk.clone(),
+            records: vec![
+                mint(&root, payload(GRANT_CLASS_SSH_ADMISSION)).expect("mint"),
+                mint(&root, second.clone()).expect("mint"),
+                mint(&root, payload(GRANT_CLASS_INFERENCE_EGRESS)).expect("mint"),
+                mint(&root, second).expect("mint"),
+                mint(&root, payload(GRANT_CLASS_PRIVILEGED_COMMAND)).expect("mint"),
+                {
+                    let mut p = payload(GRANT_CLASS_SSH_SIGNING);
+                    p.grant_id = "grant-unique".into();
+                    mint(&root, p).expect("mint")
+                },
+            ],
+            scope_device_uuid: None,
+            issued_at_unix: NOW,
+            refresh_interval_secs: None,
+        }
+        .encode_to_vec();
+        let set = GrantSet {
+            root_sig: sign_raw(&root, GRANT_SET_DOMAIN_LABEL_V1, &payload_bytes),
+            payload: payload_bytes,
+        };
+        let verified = verify_grant_set(&set, &pk, SEAT_A).expect("still installs");
+        assert_eq!(verified.records().len(), 1);
+        assert_eq!(verified.records()[0].grant_id(), "grant-unique");
+        assert_eq!(
+            verified.dropped_duplicate_ids(),
+            ["grant-0001", "grant-0002"]
+        );
+        assert_eq!(verified.dropped_unverifiable(), 0);
     }
 
     #[test]
@@ -4497,15 +4700,18 @@ mod tests {
         // install-iff-greater. This boundary test is deliberately honest about
         // the finite range: signer-owned +1 sequencing, not the ceiling, makes
         // the value unreachable over the product's lifetime.
-        root.sign_grant_set(
-            GRANT_SET_PROFILE_V1,
-            GRANT_SET_MAX_SEQ,
-            NOW,
-            None,
-            None,
-            vec![],
-        )
-        .expect("the ceiling value is legal");
+        let at_ceiling = root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                GRANT_SET_MAX_SEQ,
+                NOW,
+                None,
+                None,
+                vec![],
+            )
+            .expect("the ceiling value is legal");
+        verify_grant_set(&at_ceiling, &pk, SEAT_A)
+            .expect("and legal at verify — the verify-side ceiling is inclusive too");
 
         // Assemble past the mint guard, the way an external signer that
         // skipped it would. Both ends are independently re-enforced at verify.

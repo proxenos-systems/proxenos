@@ -706,3 +706,161 @@ async fn handle_round_trips_every_operation_kind() {
         panic!("expected EnvInject");
     }
 }
+
+// =============================================================================
+// Debug
+// =============================================================================
+
+#[tokio::test]
+async fn store_debug_never_leaks_row_data() {
+    let (_tmp, store) = open_store().await;
+    let cstore = CredentialStore::new(store.pool().clone());
+    let formatted = format!("{cstore:?}");
+    assert!(formatted.contains("CredentialStore"), "{formatted}");
+}
+
+// =============================================================================
+// Malformed stored UUIDs report their own context (ctx_uuid)
+// =============================================================================
+
+/// Every distinct `ctx_uuid` arm, isolated: a row with every UUID-shaped
+/// column valid EXCEPT the one under test. `credential_id`, `owner_user`
+/// (on credentials) and `credential_id`/`authorizing_capability`/
+/// `granted_to_session`/`granted_by_session` (on handles) all carry a real
+/// SQLite FOREIGN KEY, so an ordinary write can never produce a malformed
+/// value there — FK enforcement OFF on a dedicated connection is the
+/// honest model of the only way such a row could exist (a tool reaching
+/// around the app, or file-level corruption), same as
+/// proxenos-capabilities' equivalent test. `credentials.id`,
+/// `credential_handles.id`, and `granted_to_task` carry no FK and corrupt
+/// directly.
+#[tokio::test]
+async fn malformed_credential_uuid_columns_report_their_own_context() {
+    let cases: [(&str, &str); 2] = [
+        ("id", "stored credential id is not a UUID"),
+        ("owner_user", "stored credential owner_user is not a UUID"),
+    ];
+    for (column, expected) in cases {
+        let (_tmp, store) = open_store().await;
+        let pool = store.pool().clone();
+        let cstore = CredentialStore::new(pool.clone());
+        let (user, _session) = seed_identity(&pool).await;
+
+        let id = CredentialId(Uuid::new_v4());
+        cstore
+            .insert_credential(
+                &make_credential(id, user, "github", "corrupt"),
+                "memory",
+                "ref",
+            )
+            .await
+            .unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&format!(
+            "UPDATE credentials SET {column} = 'not-a-uuid' WHERE id = ?"
+        ))
+        .bind(id.0.to_string())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        // Fetch via a column that stays valid: owner_user, unless THAT is
+        // the column under test, in which case fall back to a lookup that
+        // doesn't need it.
+        let result = if column == "owner_user" {
+            cstore.list_all_active_credentials().await.map(|_| ())
+        } else {
+            cstore.list_credentials_for_user(user).await.map(|_| ())
+        };
+        match result.unwrap_err() {
+            CredentialError::InvalidInput(msg) => assert_eq!(msg, expected, "column {column}"),
+            other => panic!("column {column}: wrong error variant: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_handle_uuid_columns_report_their_own_context() {
+    let cases: [(&str, &str); 6] = [
+        ("id", "stored handle id is not a UUID"),
+        ("credential_id", "stored handle credential_id is not a UUID"),
+        (
+            "authorizing_capability",
+            "stored handle authorizing_capability is not a UUID",
+        ),
+        (
+            "granted_to_session",
+            "stored handle granted_to_session is not a UUID",
+        ),
+        (
+            "granted_to_task",
+            "stored handle granted_to_task is not a UUID",
+        ),
+        (
+            "granted_by_session",
+            "stored handle granted_by_session is not a UUID",
+        ),
+    ];
+    for (column, expected) in cases {
+        let (_tmp, store) = open_store().await;
+        let pool = store.pool().clone();
+        let cstore = CredentialStore::new(pool.clone());
+        let (user, session) = seed_identity(&pool).await;
+        let cap = seed_capability(&pool, user, session).await;
+
+        let cred_id = CredentialId(Uuid::new_v4());
+        cstore
+            .insert_credential(
+                &make_credential(cred_id, user, "github", "corrupt"),
+                "memory",
+                "ref",
+            )
+            .await
+            .unwrap();
+        let handle_id = HandleId(Uuid::new_v4());
+        // Task-bind the handle when testing granted_to_task so it starts
+        // out legal (exactly one of task/session set); every other case
+        // uses the default session-bound shape.
+        let mut handle = make_handle(handle_id, cred_id, cap, session, None);
+        if column == "granted_to_task" {
+            handle.granted_to_session = None;
+            handle.granted_to_task = Some(TaskId(Uuid::new_v4()));
+        }
+        cstore.insert_handle(&handle).await.unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&format!(
+            "UPDATE credential_handles SET {column} = 'not-a-uuid' WHERE id = ?"
+        ))
+        .bind(handle_id.0.to_string())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        // Fetch via whichever column stays valid in this case.
+        let result = if column == "id" {
+            if let Some(task_id) = handle.granted_to_task {
+                cstore.list_handles_for_task(task_id).await.map(|_| ())
+            } else {
+                cstore.list_handles_for_session(session).await.map(|_| ())
+            }
+        } else {
+            cstore.get_handle(handle_id).await.map(|_| ())
+        };
+        match result.unwrap_err() {
+            CredentialError::InvalidInput(msg) => assert_eq!(msg, expected, "column {column}"),
+            other => panic!("column {column}: wrong error variant: {other:?}"),
+        }
+    }
+}

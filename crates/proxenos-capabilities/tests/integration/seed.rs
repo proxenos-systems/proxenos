@@ -150,3 +150,47 @@ async fn collision_detection_uses_payload_bytes_not_label() {
     assert_eq!(observer[0].id, same_grant.id);
     assert_eq!(observer[0].label_prefix, "different.label.prefix.");
 }
+
+#[tokio::test]
+async fn same_kind_but_different_payload_is_not_a_collision() {
+    // The collision check is `grant_kind_str matches AND encode_grant
+    // matches` — this pins the AND: a pre-existing row with the SAME
+    // grant_kind but a genuinely DIFFERENT payload (a different
+    // MemoryRead namespace) must not suppress the candidate.
+    let (_tmp, store, engine) = open_engine().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+
+    let pre_existing = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::MemoryRead {
+            namespace_prefix: "team-a".into(),
+        },
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "owner.memory_read.team_a.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    cap_store
+        .insert_template(&pre_existing, time::OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    let candidate = CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: "owner".into(),
+        grant: CapabilityGrant::MemoryRead {
+            namespace_prefix: "team-b".into(),
+        },
+        binding_kind: BindingKind::SessionBound,
+        label_prefix: "owner.memory_read.team_b.".into(),
+        introduced_in_version: "0.0.1".into(),
+    };
+    let inserted = engine
+        .seed_default_templates(vec![candidate])
+        .await
+        .unwrap();
+    assert_eq!(
+        inserted, 1,
+        "same grant_kind but different payload must not collide"
+    );
+}
