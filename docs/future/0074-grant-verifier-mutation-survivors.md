@@ -683,6 +683,52 @@ missing-embedded-request refusal and both status-read refusals. The
 kickoff's 256-job-cap instruction was dropped: no such mutant exists in
 the baseline missed list (a kickoff correction, noted at planning time).
 
+### Part B / dispatch-sandbox (+ the create-core deferral) — closed (35 + 1 baseline survivors: 34 killed, 2 classified)
+
+The last module. `FakeSandboxRegistry` grew the six lifecycle arms the
+launch tests never drove (`get`/`list`/`destroy`/`signal` backed by a
+planted-sandbox store, canned limit-honoring `list_recent_network_events`,
+`insert_sandbox` as the cross-user fixture — a `CapabilityCheckPass`
+cannot be constructed outside the engine, so B's sandbox cannot arrive
+through `create`), and `attach_in` became a MODELED transport failure
+(`FeatureUnsupported`) instead of `unimplemented!` — the relay success
+path stays unbuildable by design.
+
+Wire coverage (`tests/integration/sandbox.rs`, mirrors `sandbox_e2e.rs`):
+the all-doors registry-absent sweep (create's entry carries a REAL
+lifecycle capability — authorization runs BEFORE the availability guard,
+so an unauthorized caller never learns whether the host has a backend);
+the create happy path + the `sandbox_create.rs:258` non-egress
+np-capability refusal pair (the last deferral, now killed) + both decode
+refusals; get/list/destroy/signal/exec on an OWN sandbox with field-exact
+summaries and the signal grammar; ownership opacity on all five lifecycle
+doors for B's EXISTING sandbox (nothing destroyed/signalled, B's box
+absent from A's list); the attach refusal ladder (parse, empty argv,
+opacity, the modeled `attach_in` failure) each answering BEFORE any mode
+switch — pinned by a follow-up ping still dispatching; the network-events
+rendering incl. the NULL→empty conventions and the limit sentinel (0 =
+server cap; an explicit 1 truncates — the first sweep left the sentinel
+comparison alive because the fake ignored `limit`; it now honors it).
+In-src: the `sandbox_error_wire_code` (7 constructible arms) +
+`create_refusal_wire_code` (all 5) tables, `signal_from_str`,
+`parse_sandbox_id`.
+
+File-scoped evidence, `{dispatch/sandbox.rs,sandbox_create.rs}`: first
+sweep `20260817-194712Z-48079-000000` = 49 / 39 / 3 missed (the limit
+sentinel above); after the fake honors `limit`, run
+`20260817-195355Z-57757-000000` — 49 generated / 40 caught / **2 missed**
+/ 7 unviable / 0 timeout. The 2 are both already-classified:
+`sandbox_create.rs:44` (wildcard-shadowed `tier_of` arm, Part A) and
+`dispatch/sandbox.rs:747` `run_attach_relay` — the anticipated
+**success-path-unreachable-without-crate-external-plumbing** entry:
+reaching the relay body requires `registry.attach_in` to return
+`Ok(AttachSession)`, and `AttachSession::new` + its fields are
+`pub(crate)` to `proxenos-sandbox` (`attach.rs:81-100`); no fake in this
+crate's test binary can construct one. Killing it would need test-only
+plumbing added to `proxenos-sandbox` itself — out of scope per the
+kickoff; the PTY relay's behavioral coverage lives in the daemon's live
+attach e2e.
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a

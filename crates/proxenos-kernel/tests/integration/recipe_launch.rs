@@ -69,6 +69,15 @@ pub(crate) struct FakeSandboxRegistry {
     /// completed its handshake yet (a VM still booting). The launch path's
     /// bounded ready-wait must absorb these.
     exec_not_ready_first: Mutex<u32>,
+    /// Every sandbox `create` produced (plus any a test planted via
+    /// [`Self::insert_sandbox`]) — the backing store for `get`/`list`.
+    pub(crate) sandboxes: Mutex<Vec<Sandbox>>,
+    /// Recorded `destroy` calls: `(id, reason)`.
+    pub(crate) destroys: Mutex<Vec<(SandboxId, String)>>,
+    /// Recorded `signal` calls.
+    pub(crate) signals: Mutex<Vec<(SandboxId, Signal)>>,
+    /// Canned rows `list_recent_network_events` answers with.
+    pub(crate) network_events: Mutex<Vec<NetworkConnectionRow>>,
 }
 
 impl FakeSandboxRegistry {
@@ -78,12 +87,23 @@ impl FakeSandboxRegistry {
             execs: Mutex::new(Vec::new()),
             exec_exit_code,
             exec_not_ready_first: Mutex::new(0),
+            sandboxes: Mutex::new(Vec::new()),
+            destroys: Mutex::new(Vec::new()),
+            signals: Mutex::new(Vec::new()),
+            network_events: Mutex::new(Vec::new()),
         }
     }
 
     pub(crate) fn not_ready_for_first(self, n: u32) -> Self {
         *self.exec_not_ready_first.lock().unwrap() = n;
         self
+    }
+
+    /// Plant a sandbox row directly — the cross-user fixture (a
+    /// `CapabilityCheckPass` cannot be constructed outside the engine, so
+    /// user B's sandbox cannot arrive through `create`).
+    pub(crate) fn insert_sandbox(&self, s: Sandbox) {
+        self.sandboxes.lock().unwrap().push(s);
     }
 }
 
@@ -148,6 +168,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
             network_policy_cap,
             lifecycle_cap: pass.capability_id(),
         });
+        self.sandboxes.lock().unwrap().push(sandbox.clone());
         Ok(sandbox)
     }
 
@@ -181,7 +202,13 @@ impl SandboxRegistry for FakeSandboxRegistry {
         _sandbox_id: SandboxId,
         _command: proxenos_sandbox::AttachCommand,
     ) -> Result<proxenos_sandbox::AttachSession, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        // A modeled transport failure: `AttachSession::new` is pub(crate)
+        // to proxenos-sandbox, so no fake can return Ok — the relay
+        // success path is out of scope (future/0074, the classified
+        // run_attach_relay survivor). Every REFUSAL path stays testable.
+        Err(SandboxError::FeatureUnsupported(
+            "attach success is not modeled by the fake".into(),
+        ))
     }
 
     async fn invoke_wasm(
@@ -197,31 +224,47 @@ impl SandboxRegistry for FakeSandboxRegistry {
     async fn signal(
         &self,
         _pass: CapabilityCheckPass,
-        _sandbox_id: SandboxId,
-        _signal: Signal,
+        sandbox_id: SandboxId,
+        signal: Signal,
     ) -> Result<(), SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        self.signals.lock().unwrap().push((sandbox_id, signal));
+        Ok(())
     }
 
     async fn destroy(
         &self,
         _pass: CapabilityCheckPass,
-        _sandbox_id: SandboxId,
-        _reason: String,
+        sandbox_id: SandboxId,
+        reason: String,
     ) -> Result<(), SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        self.destroys.lock().unwrap().push((sandbox_id, reason));
+        Ok(())
     }
 
-    async fn get(&self, _id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+    async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
+        Ok(self
+            .sandboxes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.id == id)
+            .cloned())
     }
 
     async fn list(
         &self,
-        _owner: UserId,
-        _include_terminated: bool,
+        owner: UserId,
+        include_terminated: bool,
     ) -> Result<Vec<Sandbox>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        Ok(self
+            .sandboxes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.owner_user == owner)
+            .filter(|s| include_terminated || s.terminated_at.is_none())
+            .cloned()
+            .collect())
     }
 
     async fn attribute_connection(&self, _pid: i32) -> Option<SandboxId> {
@@ -237,9 +280,14 @@ impl SandboxRegistry for FakeSandboxRegistry {
         _owner: UserId,
         _sandbox_filter: Option<SandboxId>,
         _after_event_id: Option<&str>,
-        _limit: u32,
+        limit: u32,
     ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
-        unimplemented!("not exercised by recipe_launch tests")
+        // Canned pass-through honoring the LIMIT (the dispatch layer's
+        // 0-means-server-cap translation must be observable); the owner
+        // scoping is the real registry's store-layer concern.
+        let mut rows = self.network_events.lock().unwrap().clone();
+        rows.truncate(limit as usize);
+        Ok(rows)
     }
 }
 

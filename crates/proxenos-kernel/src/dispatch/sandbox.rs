@@ -859,3 +859,113 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_sandbox::SandboxKind;
+
+    #[test]
+    fn sandbox_error_wire_codes_are_the_pinned_table() {
+        use SandboxError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (
+                E::CapabilityDenied(CapabilityError::Revoked),
+                error_codes::REVOKED,
+                "capability revoked",
+            ),
+            (E::NotFound, error_codes::NOT_FOUND, "sandbox not found"),
+            (
+                E::AlreadyTerminated,
+                error_codes::NOT_FOUND,
+                "sandbox already terminated",
+            ),
+            (
+                E::FeatureUnsupported("reattach".into()),
+                error_codes::BAD_REQUEST,
+                "feature not supported: reattach",
+            ),
+            // The tier refusal is unavailable, NOT bad_request: the request
+            // is well-formed; the HOST lacks the tier (byzantion/8.1).
+            (
+                E::TierUnavailable("no KVM".into()),
+                error_codes::UNAVAILABLE,
+                "isolation tier unavailable: no KVM",
+            ),
+            (
+                E::InvalidLimits("pids_max is zero".into()),
+                error_codes::BAD_REQUEST,
+                "invalid resource limits: pids_max is zero",
+            ),
+            (
+                E::KindMismatch {
+                    operation: "exec_in",
+                    expected: SandboxKind::NativeLinux,
+                    actual: SandboxKind::WasmInstance,
+                },
+                error_codes::BAD_REQUEST,
+                "operation does not apply to this sandbox kind",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = sandbox_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err:?}");
+            assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    #[test]
+    fn create_refusal_wire_codes_are_the_pinned_table() {
+        use crate::sandbox_create::CreateRefusal as R;
+        let cases: Vec<(R, &str, &str)> = vec![
+            (
+                R::BadRequest("mitm_enabled is not supported"),
+                error_codes::BAD_REQUEST,
+                "mitm_enabled is not supported",
+            ),
+            (
+                R::CapabilityNotFound,
+                error_codes::NOT_FOUND,
+                "capability not found",
+            ),
+            (
+                R::Capability(CapabilityError::GrantExceeded),
+                error_codes::PERMISSION_DENIED,
+                "requested grant exceeds capability",
+            ),
+            (
+                R::Unavailable,
+                error_codes::UNAVAILABLE,
+                "sandbox backend not available on this host",
+            ),
+            (
+                R::Sandbox(SandboxError::NotFound),
+                error_codes::NOT_FOUND,
+                "sandbox not found",
+            ),
+        ];
+        for (refusal, want_code, want_msg) in &cases {
+            let (code, msg) = create_refusal_wire_code(refusal);
+            assert_eq!(&code, want_code, "{refusal:?}");
+            assert_eq!(&msg, want_msg, "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn signal_strings_are_the_six_discriminants() {
+        assert_eq!(signal_from_str("term"), Some(Signal::Term));
+        assert_eq!(signal_from_str("kill"), Some(Signal::Kill));
+        assert_eq!(signal_from_str("int"), Some(Signal::Int));
+        assert_eq!(signal_from_str("hup"), Some(Signal::Hup));
+        assert_eq!(signal_from_str("usr1"), Some(Signal::Usr1));
+        assert_eq!(signal_from_str("usr2"), Some(Signal::Usr2));
+        assert_eq!(signal_from_str("sigterm"), None);
+    }
+
+    #[test]
+    fn parse_sandbox_id_accepts_uuids_and_refuses_garbage() {
+        let id = Uuid::new_v4();
+        assert_eq!(parse_sandbox_id(&id.to_string()), Some(SandboxId(id)));
+        assert_eq!(parse_sandbox_id("nope"), None);
+    }
+}
