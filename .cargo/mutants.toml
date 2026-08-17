@@ -1,0 +1,13 @@
+# cargo-mutants workspace config (read from `<workspace>/.cargo/mutants.toml`).
+#
+# nextest is this repo's canonical runner, and `.config/nextest.toml` defines
+# the `serial-sandboxes` group that keeps the privileged Linux container tests
+# from creating containers concurrently — a mutation run that used plain
+# `cargo test` would bypass it. cargo-mutants copies hidden files into its
+# scratch trees, so that config reaches the tests it spawns there.
+#
+# Belt-and-braces: the panoptest suites in panoptest.toml also pass
+# `--test-tool=nextest` explicitly, which is self-evidencing (it lands in the
+# run record's argv). This file covers direct `cargo mutants` invocations,
+# where nothing would otherwise record the choice.
+test_tool = "nextest"

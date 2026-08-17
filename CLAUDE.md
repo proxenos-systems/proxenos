@@ -602,6 +602,11 @@ back into this file.
   the spec, and which test pins it — *and that the test was proved to
   discriminate* (splice it onto the pre-fix code and watch it fail). A named
   test alone is not proof; green-but-wrong-shape tests are the expensive class.
+  Where the proof is mutant-shaped, run it as
+  `panoptest check integrity-file --param file=<glob>` instead of hand-splicing
+  (registry: `panoptest.toml`; caveats: the `testing` skill) — semantic
+  mutations no generator emits stay hand-spliced, observed through the
+  `discriminate` suite.
 - **Show the commit message for review before running `git commit`.** Commit
   bodies are deliberately verbose: what changed, what tests cover it, what deps
   were added, any noted deviations.

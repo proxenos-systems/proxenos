@@ -1,0 +1,108 @@
+# panoptest registry — the named local integrity gates (docs/future/0072).
+#
+# Mutation testing is an AUTHOR-SIDE instrument run at code-complete on the
+# touched surface, never part of `scripts/gate.sh` or CI: sweeps are
+# minutes-to-hours and inherently tree-copying. What panoptest adds over a
+# hand-rolled splice harness is that it cannot lie about whether it ran — a
+# filterset matching zero tests is `InstrumentError(zero_selected)`, exit 4,
+# never a colour.
+#
+# Consumer-side caveats (wrong-host false survivors, proptest flakiness,
+# doctest-only pins, evidence retrieval) live in the `testing` skill.
+
+schema = 1
+
+[retention]
+# Raised from the default 20 for the per-binary investigation, which produces
+# dozens of root runs per batch. Cost: prune re-reads every meta.json at the
+# start of each root run — a few hundred small JSON parses per invocation.
+runs = 100
+
+# --- preparation ------------------------------------------------------------
+
+[suite.warm-macos]
+cmd = ["scripts/warm-macos-test-binaries.sh", "default"]
+parser = "generic"
+expect = "pass"
+timeout = "15m"
+description = "macOS syspolicyd pre-warm (clean no-op elsewhere); preparation only — it exits 0 on nearly every path, so its verdict carries no information"
+
+# --- test contracts ---------------------------------------------------------
+
+[suite.workspace-tests]
+cmd = ["cargo", "nextest", "run", "--workspace"]
+parser = "nextest"
+expect = "pass"
+timeout = "45m"
+description = "the workspace test run (the gate's nextest tier)"
+
+[suite.discriminate]
+cmd = ["cargo", "nextest", "run", "--workspace", "-E", "{filter}"]
+params = ["filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "observe a selected test FAILING on deliberately weakened or pre-fix code — the hand-splice half of the discriminate-proof, where zero-selected is an instrument error rather than a red"
+
+# --- mutation sweeps --------------------------------------------------------
+
+[suite.mutants-crate]
+cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest"]
+params = ["package"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "45m"
+description = "package-scoped mutation sweep (tests the mutated package only — cargo-mutants' default scope)"
+
+[suite.mutants-file]
+cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest"]
+params = ["file"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "45m"
+description = "file-scoped mutation sweep; {file} is a glob, slash-containing globs match the whole path"
+
+[suite.mutants-diff]
+cmd = ["cargo", "mutants", "--in-diff", "{diff}", "--test-tool=nextest"]
+params = ["diff"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "45m"
+description = "sweep only the mutants inside a diff file (applied AFTER other filters)"
+
+[suite.mutants-binary]
+cmd = ["cargo", "mutants", "-p", "{package}", "--test-tool=nextest", "--", "-E", "binary({binary})"]
+params = ["package", "binary"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "45m"
+description = "per-test-binary diagnostic: which mutants THIS binary kills. The single `--` is load-bearing (a second one would target test-binary args, and `-E` before it is cargo-mutants' own --exclude-re); a filterset selecting nothing fails the baseline rather than reporting survivors"
+
+[suite.mutants-file-workspace]
+cmd = ["cargo", "mutants", "--file", "{file}", "--test-tool=nextest", "--test-workspace=true"]
+params = ["file"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "60m"
+description = "cross-crate probe: the same file sweep with the WHOLE workspace as the test scope, to tell a true gap from a pin that lives in another crate"
+
+# --- gates ------------------------------------------------------------------
+# Scope-specific rather than one catch-all: a gate's parameters are the union
+# of its members' parameters and members run sequentially, so a single
+# everything-gate would demand unrelated file/diff/package values on every run.
+
+[gate.verify]
+suites = ["warm-macos", "workspace-tests"]
+description = "the ordinary workspace test contract"
+
+[gate.integrity-file]
+suites = ["warm-macos", "workspace-tests", "mutants-file"]
+description = "workspace tests followed by a focused file mutation sweep"
+
+[gate.integrity-diff]
+suites = ["warm-macos", "workspace-tests", "mutants-diff"]
+description = "workspace tests followed by a diff-scoped mutation sweep"
+
+[gate.integrity-crate]
+suites = ["warm-macos", "workspace-tests", "mutants-crate"]
+description = "workspace tests followed by a package mutation sweep"

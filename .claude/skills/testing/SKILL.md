@@ -56,6 +56,79 @@ The executable `compile_fail` structural-defense doctests
 (`proxenos-credentials/src/secret.rs`, `proxenos-capabilities/src/pass.rs`) only
 run under `cargo test --doc`. The gate runs it separately — keep it.
 
+## Integrity gates & mutation runs (panoptest)
+
+`panoptest.toml` at the repo root registers the mutation suites and the named
+gates. These are **author-side**, run at code-complete on the surface you
+touched — deliberately NOT in `scripts/gate.sh` or CI (sweeps are
+minutes-to-hours and copy the tree). Needs `panoptest` ≥ 0.2.1 plus
+cargo-mutants on PATH.
+
+```
+panoptest list                                          # suites + gates
+panoptest check verify                                  # warm-up + workspace tests
+panoptest check integrity-file --param file=crates/x/src/y.rs
+panoptest check integrity-crate --param package=proxenos-grants
+panoptest run mutants-binary --param package=proxenos-grants --param binary=integration
+panoptest run discriminate --param filter='test(some_test)'   # expects a FAILING test
+```
+
+Exit codes: 0 met · 1 usage · 2 violated · 4 instrument error.
+
+**The evidence rules — these are where a run gets misread:**
+
+- **`instrument_error` is never a survivor class.** Treat
+  `verdict.kind == "instrument_error"` (exit 4) as "the instrument did not
+  measure", whatever the `reason` string says. Do not branch on a list of
+  reasons; there are eleven and more can be added.
+- **Read evidence from the CHILD run, never the gate parent.** A gate parent's
+  `verdict.violations` is just the failing member's *suite name*, and member
+  violations are stripped from the stored parent. Descend
+  `target.members[].run_id`, then `panoptest show <child-id> --json`. Gate
+  children are sibling top-level run dirs linked by `parent_run_id`, not
+  nested under the parent.
+- **Never cat `mutants.out` logs into context.** Use the JSON, or page MCP
+  `get_violations` until `next_offset` is `null` (the key is always present —
+  a loop waiting for it to be absent never terminates). `run_status` carries
+  only a five-item/2 KiB preview; never infer completeness from it.
+  Corroborating artifact read, no `./` prefix:
+  `panoptest output <child-id> --stream artifact --path mutants.out/missed.txt`.
+- A timed-out mutant is `InstrumentError(mutant_timeout)` — incomplete
+  evidence is never green. An interrupted run is terminal; rerun the sweep,
+  nothing resumes it. `panoptest show` on a still-running run exits 1, not 4.
+- `discriminate` records no violations when it is Met — to name *which* test
+  the splice killed, read `panoptest output`, not `verdict.violations`.
+
+**Triaging survivors — most first-sweep "gaps" are not gaps:**
+
+- **Wrong host.** Platform-cfg'd code (the Linux sandbox backends, HCS) shows
+  FALSE survivors on macOS, where those tests cfg-out entirely. Sweep
+  Linux-owned surfaces on a devbox (`tools/fleet/README.md`), or classify —
+  never "fix" a survivor the host cannot kill.
+- **Another crate kills it.** cargo-mutants tests the mutated package ONLY by
+  default, so a cross-crate pin (a daemon integration test killing a kernel
+  mutant) reads as a survivor. Probe with `mutants-file-workspace` before
+  calling it a gap.
+- **Proptest killed it, randomly.** Proptest suites are flaky mutant-killers
+  (random seeds); the `*_table` twins are the reliable ones.
+- **A doctest pins it.** nextest runs no doctests, so behaviour pinned only by
+  a doctest surfaces as a survivor — a finding to triage, not noise.
+- **Feature-gated code** (`proxenos-app`'s `desktop` modules, platform-gated
+  backends) reports mutants *unviable* rather than caught unless the feature is
+  passed through.
+
+**Operational:** never `--in-place` — cargo-mutants builds in scratch copies,
+which is the isolation the whole approach rests on. `df` before a sweep and
+`cargo clean` after heavy sessions: each concurrent job carries its own ≥ 2 GB
+tree, and `target/` has reached ~650 GB on this machine. Keep sweep
+concurrency at 2–3.
+
+**Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
+`.git` boundary, and this repo keeps worktrees *inside* itself
+(`.claude/worktrees/<name>`). Running `panoptest` from a worktree whose branch
+predates `panoptest.toml` binds to the MAIN checkout's registry and runs cargo
+there. Check `panoptest list` names the suites you expect before trusting a run.
+
 ## Live sandbox / VM tests (mostly self-skipping)
 - Linux libcontainer tests self-skip without unprivileged user namespaces +
   cgroup v2. On Ubuntu CI:

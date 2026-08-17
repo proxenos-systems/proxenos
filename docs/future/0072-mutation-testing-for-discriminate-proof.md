@@ -1,7 +1,11 @@
 # future/0072 — adopt `cargo-mutants` for the discriminate-proof, scoped per milestone
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
+> **Resolved:** panoptest M4 (2026-08-16) — adopted panoptest v0.2.1 with named
+> integrity gates over cargo-mutants (`panoptest.toml`, `.cargo/mutants.toml`);
+> both colours proved on one grants file, and the first real sweeps found 18
+> surviving mutants on the gortyn/1.1 grant surface (`future/0074`).
 > **Blocking:** Not blocking anything shipped. It hardens the evidence the
 > repo's own close-text rule rests on: CLAUDE.md requires a numbered normative
 > item to close only with a test *proved to discriminate* — spliced onto the
@@ -95,3 +99,67 @@
 > for close-text evidence, run at code-complete on the touched surface — the
 > same cadence the splice discipline already has, with a tool that cannot lie
 > about whether it ran.
+
+## As-built (M4, 2026-08-16)
+
+Adopted, wrapped in **panoptest v0.2.1** rather than invoked bare. The wrapper
+is what makes "the instrument did not measure anything" unrepresentable as a
+colour: a filterset selecting nothing is `InstrumentError(zero_selected)`,
+exit 4 — the founding incident (b) by name. `panoptest.toml` registers the
+suites and the named gates (`check verify`, `check integrity-file|-diff|-crate`);
+consumer-side triage rules are in the `testing` skill.
+
+### The three evaluation-gate questions, answered
+
+1. **Isolation and runtime.** cargo-mutants builds in a scratch copy, never the
+   working tree, so the torn-state risk that motivated the question does not
+   arise (`--in-place` is documented as never-use). It copies hidden files, so
+   `.config/nextest.toml` reaches the scratch tree and `serial-sandboxes` still
+   governs the tests spawned there. Measured cost on this Mac: a warm baseline
+   builds in ~5 s, and a file sweep runs ~3.5 mutants/min — 88 mutants over
+   `verify.rs` in ~25 min, well inside the suite's 45m cap.
+2. **Feature gating.** Not exercised by the pilot and left as a documented
+   caveat: `proxenos-app`'s `desktop` modules and the platform-gated backends
+   report mutants *unviable* rather than caught unless the feature is passed
+   through. Flag before sweeping those surfaces.
+3. **Doctests.** Confirmed a finding, not noise, and recorded as such in the
+   testing skill: nextest runs no doctests, so behaviour pinned only by a
+   doctest surfaces as a survivor.
+
+A fourth answer the question set did not anticipate: 0072's `serial-sandboxes`
+worry is discharged for the cargo-mutants path (above) and **materialised on
+panoptest's own direct-nextest path** — v0.2.0 re-fed this repo's
+`.config/nextest.toml` to nextest as a *tool* config, which nextest refuses
+for un-namespaced test groups, so every nextest suite died at config parse.
+Fixed upstream in panoptest v0.2.1 before adoption; the repo's config was not
+bent to suit the tool.
+
+### Both colours, on one input, under control
+
+Same file, same gate, same command — `panoptest check integrity-file --param
+file=crates/proxenos-grants/src/ledger.rs`. The only difference is whether a
+test that kills the one surviving mutant exists:
+
+| | gate run | child run | mutants | exit |
+|---|---|---|---|---|
+| without the killing test | `20260817-064313Z-18265-000000` **Violated** | `…-18265-000003` | 8 generated, 7 caught, **1 missed** | 2 |
+| with it | `20260817-064818Z-28227-000000` **Met** | `…-28227-000003` | 8 generated, **8 caught, 0 missed** | 0 |
+
+The named survivor in the red run was
+`crates/proxenos-grants/src/ledger.rs:96:9: replace <impl std::fmt::Debug for
+MemoryLedger>::fmt -> std::fmt::Result with Ok(Default::default())`; the test
+added and then removed asserted `MemoryLedger`'s `Debug` output. Nothing from
+the pilot landed in the tree. In both runs the gate's `warm-macos` and
+`workspace-tests` members were Met, which is what proves the red is a surviving
+mutant and not a broken test — a distinction the gate makes structurally, since
+fail-fast would have left `mutants-file` unrun if the workspace tests had gone
+red.
+
+### What the first real use found
+
+Not the point of the pilot, but the point of the tool: three sweeps over the
+gortyn/1.1 grant surface left **18 survivors** — including the four
+`class_max_validity_secs` policy ceilings (multiplications no test asserts by
+value), `mint_compare`'s ordering and short-circuit operators, and
+`peer_is_member`'s device-UUID match guard. Recorded as `future/0074`; they are
+test gaps, not defects.
