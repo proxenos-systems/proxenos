@@ -25,7 +25,7 @@ this commit:
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
 | `proxenos-kernel` | **CLOSED** — 222 survivors found (the valid post-hang-fix baseline); 213 killed, 9 classified (each with its reasoning + where applicable a discriminate proof, below); final package sweep 354 / 314 caught / 9 missed / 0 timeout |
-| `proxenos-mesh-cert` | **IN PROGRESS** — baseline + four-binary attribution swept, 31 survivors mapped (26 kill / 5 classify), plan-of-record below |
+| `proxenos-mesh-cert` | **CLOSED** — 31 survivors found (first-ever sweep), 26 killed, 5 classified; full evidence pair + the four-binary attribution tables below. Closes the pass-1 list. |
 
 **Measured throughput** (grants' first sweep, `mutants-crate-parallel --jobs
 4`): 303 mutants in 234.26s ≈ **77.6 mutants/min** — far above the `testing`
@@ -751,7 +751,7 @@ plumbing). The crate's own test count went 53 → **111** across eight
 commits, all in the one consolidated integration binary plus in-`src`
 blocks.
 
-## proxenos-mesh-cert — IN PROGRESS (plan-of-record, 2026-08-17)
+## proxenos-mesh-cert — CLOSED (2026-08-17; 26 killed, 5 classified)
 
 ### Baseline and the four-binary attribution round
 
@@ -899,39 +899,56 @@ where marked ✱):
    row (making an incidental `||` kill intentional) ships with the lib
    family as the one exception.
 
-### Remaining work-list (families, then close)
+### The close — evidence pair and the post-hardening attribution round
 
-lib.rs family (kills for :1695/:1698/:2028 + items 7/8/9-userinfo) →
-grant.rs family (the 22 grant kills + items 3/4/6) → voucher/subscribe_bind
-family (the :457 kill + items 1/2/5 + the two splice proofs) → close: full
-`scripts/gate.sh`, then the evidence pair (package at jobs 4 against the
-baseline) plus the four binary re-sweeps (jobs 8) on the final immutable
-commit, expected residue exactly the 5 classifications above.
+Executed as planned, three family commits (lib.rs `c24d1c2`, grant.rs
+`4c06918`, voucher+subscribe_bind `87f8655` — the last carrying both
+splice-proof run ids), full `scripts/gate.sh` green before the evidence
+round. The pair, identical suite and params (`mutants-crate-parallel`,
+`{package: proxenos-mesh-cert, jobs: 4}`), no `--iterate`:
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| before | `20260817-203252Z-14385-000000` | 534 | 455 | 31 | 48 | 0 |
+| after | `20260817-215147Z-83377-000000` | 534 | 481 | **5** | 48 | 0 |
+
+`caught` rose by exactly 26 (`missed`'s drop); `unviable` and `timeout`
+unchanged. The 5 remaining missed are byte-for-byte the 5 classifications
+above (`grant.rs:237` ×3, `:239`, `:1170`) — nothing else.
+
+Post-hardening attribution round, same final tree (jobs 8):
+
+| binary | run id | caught | missed | Δ vs baseline round |
+|---|---|---|---|---|
+| lib | `20260817-220620Z-54823-000000` | 472 | 14 | +35 caught: the 26 kills + 9 formerly table-only mutants now lib-visible via the blindness pins |
+| format_freeze_table | `20260817-221651Z-23599-000000` | 342 | 144 | unchanged (the new refusal row targets an ungeneratable shape) |
+| format_freeze_proptest | `20260817-222727Z-65843-000000` | 124 | 362 | unchanged |
+| grant_vector_reference | `20260817-223836Z-1521-000000` | 0 | 486 | unchanged — the permanent null lane |
+
+Residual proptest-exception candidate set (package-caught ∧ lib-missed ∧
+table-missed): **0**, re-verified on the close round. The 9 mutants still
+killed only by the freeze table are the const-expression arithmetic on
+`envelope.rs`/`grant.rs` validity constants (7) and the two
+`SubscribeBindError::reason` strings — each deterministically pinned there
+by design (the freeze table IS those contracts' home), so lib-blindness on
+them is attribution fact, not a gap. The crate's test count went 214 → 223
+run (5 skipped ignored), all inside the existing four binaries.
 
 ## Disposition
 
-Grants, capabilities, credentials, and kernel are closed — kernel under
-the kernel-dispatch coverage plan (2026-08-17): 213 killed / 9 classified
-across eight per-module commits, the shared `pub(crate)` harness +
-`HarnessSeams` as the standing test infrastructure, and the daemon e2e
-suite read as the behavioral mirror throughout. `proxenos-mesh-cert` is
-the LAST pass-1 crate and is not yet swept under M5 at all — its own
-kickoff should get the same architectural-survey treatment before any
-test is written. When mesh-cert is picked up: the unit of work is one
-deterministic test per
-surviving row, added to the file's semantically-owning existing test
-destination — **not necessarily a `*_table.rs` twin**: that was true for
-grants (`binding_table.rs`, `verify_table.rs` exist) and mostly true for
-capabilities (`attenuation_table.rs` exists but most of its 53 survivors
-belonged in `engine.rs`'s and `store.rs`'s ordinary integration test files,
-or in-`src` for the two mutations only reachable through a private fn), but
-is not a crate-general rule. Credentials had no `*_table.rs` file at all —
-every new case landed in the owning integration module
-(`broker_handles.rs`, `broker_writes.rs`, `resolver.rs`, `store.rs`) or,
-for four `pub(crate)`/fully-private functions, directly in-`src`. Kernel's
-183 dispatch-module survivors will need NEW integration test files (one per
-untested dispatch module, mirroring `handshake.rs`'s `Harness` pattern) —
-not a routing decision inside existing files. Re-run the sweep per crate
+**The pass-1 list is CLOSED — all five crates.** Grants, capabilities,
+credentials, kernel (213 killed / 9 classified, eight per-module commits,
+the shared `pub(crate)` harness + `HarnessSeams` as standing
+infrastructure), and mesh-cert (26 killed / 5 classified, three per-family
+commits, every kill in-src — the crate's dense existing suite meant the
+survivor rate was the lowest of the five at 5.8%, and the four-binary
+attribution rounds above are the pass's novel data). The per-crate
+destination lesson held to the end: the unit of work is one deterministic
+test in the file's semantically-owning existing destination — a
+`*_table.rs` twin where one exists (grants), the owning integration module
+(credentials), new per-module integration files (kernel's dispatch
+surface), or the in-`src` `#[cfg(test)]` block (nearly all of mesh-cert).
+Re-run the sweep per crate
 until `missed` is 0 or the remainder is classified
 (platform-cfg'd, killed by another crate, doctest-only pin, equivalent through
 every public-API call site and fixed with a direct private-fn test instead,
