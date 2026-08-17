@@ -578,6 +578,54 @@ B's row live); in-src, the `capability_error_wire_code` table and
 `parse_binding_string`'s accepted spellings. The issue/attenuate gate
 mutants were finished off by Part A's expiry pair + the happy paths here.
 
+### Part B / dispatch-pools — closed (45 baseline survivors: 44 killed, 1 killed-by-another-crate, discriminate-proved)
+
+The `HarnessSeams` extension lands here (real `SqlitePoolRegistry` /
+`SqliteRecipeRegistry` / `SqliteRouteAliasRegistry` by flag — they need the
+store pool + audit that exist only inside the constructor — plus
+caller-built fakes for the sandbox registry and backend adapters). Pool
+fixtures go through the registry's own probe write surface
+(`record_backend_probe` + `upsert_pool_from_probe`) — the "pools are
+created only by the probe write surface" invariant holds in fixtures too.
+
+Wire coverage in `tests/integration/pools.rs` (mirrors `pools_e2e.rs`):
+the registry-absent `unavailable` arm; gate denials on a read and a manage
+door (unknown-cap opacity + a held-but-wrong grant's engine refusal);
+backend register/list/get/remove with both parse/absent refusals; the ADR
+0012 loopback refusal (env hatch unset, nothing lands in the registry);
+pool list/get, the enablement axis flipping routability, the routable
+filters, both class-override encoding refusals and the set/clear
+round-trip; calibrate driving a kind-matched `FakeAdapter`
+(`kind`+`trigger_bench` only — `ensure_loaded`/`trigger_bench` defaults
+make the fake smaller than the kickoff planned), the sample recorded
+through throughput's only writer with `last_probed_at` stamped, and a pool
+on an adapter-less backend kind answering `unavailable` (which
+discriminates a flipped kind-equality in the adapter finder). In-src: the
+`pool_error_wire_code` + `adapter_error_wire_code` tables and the id
+parsers.
+
+File-scoped evidence: run `20260817-184517Z-50995-000000` — 47 generated /
+44 caught / **1 missed** / 2 unviable / 0 timeout. The one:
+
+- `pools.rs:205` `allow_nonlocal_backends` → `false` —
+  **killed-by-another-crate**, with the classification's two structural
+  reasons and a discriminate proof. In-crate, the `OnceLock` caches the
+  env read for the process's whole life and edition-2024 `env::set_var`
+  is `unsafe` (which the no-unsafe rule keeps out of kernel test code),
+  so only the env-unset direction is observable here — the new loopback
+  test kills the security-relevant `→ true` (hatch stuck open); `→ false`
+  is the hatch stuck CLOSED, whose only clean observer sets the env on a
+  child process. The `mutants-one-workspace` probe could not measure it
+  (cargo-mutants auto-sets a 20 s per-mutant test timeout from a 1 s
+  baseline, and the daemon-spawning e2e suite cannot fit it —
+  `InstrumentError(mutant_timeout)`, run `20260817-185126Z-58279-000000`),
+  so the proof is the discriminate splice instead: with `-> false`
+  hand-spliced, `proxenos-daemon`'s
+  `loopback_guard_hatch_admits_nonlocal_backend` (which spawns the daemon
+  with `PROXENOS_ALLOW_NONLOCAL_BACKENDS=1`) FAILS — run
+  `20260817-185443Z-63912-000000`, `discriminate` MET, 1 run / 1 failed.
+  Splice reverted; the cross-crate pin is proved to fire.
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a

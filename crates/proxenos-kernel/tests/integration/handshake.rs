@@ -54,9 +54,26 @@ pub(crate) struct Harness {
     grant_membership: Option<Arc<std::sync::RwLock<proxenos_mesh_cert::AuthorizedSet>>>,
 }
 
+/// Optional fillings for the constructor slots the plain harness leaves
+/// empty. The real SQLite registries need the store pool + audit that only
+/// exist inside `start_inner`, so they are requested by flag; caller-built
+/// fakes (a sandbox registry, backend adapters) are passed as objects.
+#[derive(Default)]
+pub(crate) struct HarnessSeams {
+    pub(crate) pool_registry: bool,
+    pub(crate) recipe_registry: bool,
+    pub(crate) route_alias_registry: bool,
+    pub(crate) sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>>,
+    pub(crate) backend_adapters: Vec<Box<dyn proxenos_backends::BackendAdapter>>,
+}
+
 impl Harness {
     pub(crate) async fn start() -> Self {
-        Self::start_inner(false, None).await
+        Self::start_inner(false, None, HarnessSeams::default()).await
+    }
+
+    pub(crate) async fn start_with_seams(seams: HarnessSeams) -> Self {
+        Self::start_inner(false, None, seams).await
     }
 
     /// The same harness with a live [`proxenos_kernel::GrantPlane`] installed,
@@ -64,7 +81,7 @@ impl Harness {
     /// empty at boot, which is the only state in which the handshake's latch
     /// is observable.
     async fn start_with_grant_plane() -> Self {
-        Self::start_inner(true, None).await
+        Self::start_inner(true, None, HarnessSeams::default()).await
     }
 
     /// The same, over an EXISTING state dir — so a test can restart the daemon
@@ -73,10 +90,14 @@ impl Harness {
     /// refuse outright unless the connecting uid's `auth_methods` row already
     /// exists, and that row is only created by a prior real connection.
     async fn start_with_grant_plane_at(state: TempDir) -> Self {
-        Self::start_inner(true, Some(state)).await
+        Self::start_inner(true, Some(state), HarnessSeams::default()).await
     }
 
-    async fn start_inner(with_grant_plane: bool, reuse: Option<TempDir>) -> Self {
+    async fn start_inner(
+        with_grant_plane: bool,
+        reuse: Option<TempDir>,
+        seams: HarnessSeams,
+    ) -> Self {
         let state = match reuse {
             Some(dir) => dir,
             None => TempDir::new().unwrap(),
@@ -104,7 +125,25 @@ impl Harness {
             broker.clone(),
         ));
         let backend_adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> =
-            Arc::from(Vec::new());
+            Arc::from(seams.backend_adapters);
+        let pool_registry = seams.pool_registry.then(|| {
+            Arc::new(proxenos_pools::SqlitePoolRegistry::new(
+                store.pool().clone(),
+                audit.clone(),
+            )) as Arc<dyn proxenos_pools::PoolRegistry>
+        });
+        let recipe_registry = seams.recipe_registry.then(|| {
+            Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                store.pool().clone(),
+                audit.clone(),
+            )) as Arc<dyn proxenos_recipes::RecipeRegistry>
+        });
+        let route_alias_registry = seams.route_alias_registry.then(|| {
+            Arc::new(proxenos_routing::SqliteRouteAliasRegistry::new(
+                store.pool().clone(),
+                audit.clone(),
+            )) as Arc<dyn proxenos_routing::RouteAliasRegistry>
+        });
         let grant_membership = with_grant_plane.then(|| {
             Arc::new(std::sync::RwLock::new(
                 proxenos_mesh_cert::AuthorizedSet::default(),
@@ -130,12 +169,12 @@ impl Harness {
             audit,
             capabilities,
             broker,
-            None, // sandbox_registry: not needed for the handshake test
-            None, // pool_registry: not needed for the handshake test
-            None, // recipe_registry: not needed for the handshake test
-            None, // route_alias_registry: not needed for the handshake test
+            seams.sandbox_registry,
+            pool_registry,
+            recipe_registry,
+            route_alias_registry,
             std::sync::Arc::new(proxenos_routing::RouterState::new()),
-            backend_adapters, // empty: calibrate not exercised here
+            backend_adapters,
             credential_resolver,
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
@@ -829,8 +868,12 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 }
 
 /// Find the session's seeded capability of `grant_kind` over the wire and
-/// revoke it. Uses request ids `req_id` and `req_id + 1`.
-pub(crate) async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &str) {
+/// return its id (request id `req_id`).
+pub(crate) async fn find_seeded_cap(
+    conn: &mut Connection,
+    req_id: u64,
+    grant_kind: &str,
+) -> String {
     conn.send(&proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::ListCapabilities(
@@ -841,13 +884,8 @@ pub(crate) async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, gran
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame =
-        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
-            .await
-            .expect("no response within 5s — a dispatch handler likely dropped the frame")
-            .unwrap()
-            .unwrap();
-    let cap_id = match frame.body {
+    let frame = recv_frame(conn).await;
+    match frame.body {
         Some(proto::server_frame::Body::ListCapabilities(l)) => l
             .capabilities
             .iter()
@@ -856,7 +894,13 @@ pub(crate) async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, gran
             .id
             .clone(),
         other => panic!("expected ListCapabilities, got {other:?}"),
-    };
+    }
+}
+
+/// Find the session's seeded capability of `grant_kind` over the wire and
+/// revoke it. Uses request ids `req_id` and `req_id + 1`.
+pub(crate) async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &str) {
+    let cap_id = find_seeded_cap(conn, req_id, grant_kind).await;
     conn.send(&proto::ClientFrame {
         request_id: req_id + 1,
         body: Some(proto::client_frame::Body::RevokeCapability(

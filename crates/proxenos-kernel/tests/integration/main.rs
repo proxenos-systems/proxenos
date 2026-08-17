@@ -10,4 +10,5 @@ mod capabilities;
 mod credentials;
 mod grant_ledger;
 mod handshake;
+mod pools;
 mod recipe_launch;

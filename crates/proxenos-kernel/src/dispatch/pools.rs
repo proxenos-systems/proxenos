@@ -954,3 +954,101 @@ pub(crate) async fn handle_set_class_override(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_pools::BackendKind;
+
+    #[test]
+    fn pool_error_wire_codes_are_the_pinned_table() {
+        use PoolError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (
+                E::InvalidDescriptor("empty model id"),
+                error_codes::BAD_REQUEST,
+                "empty model id",
+            ),
+            (
+                E::InvalidEncoding("unknown enum tag"),
+                error_codes::BAD_REQUEST,
+                "unknown enum tag",
+            ),
+            (
+                E::Conflict("duplicate pool"),
+                error_codes::BAD_REQUEST,
+                "duplicate pool",
+            ),
+            (
+                E::NotFound("pool"),
+                error_codes::NOT_FOUND,
+                "pool not found",
+            ),
+            (
+                E::NotFound("backend"),
+                error_codes::NOT_FOUND,
+                "backend not found",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = pool_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err:?}");
+            assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    #[test]
+    fn adapter_error_wire_codes_are_the_pinned_table() {
+        use AdapterError as E;
+        // Unsupported is the operator's mistake -> bad_request; the
+        // backend-side failures are unavailable; endpoint/client trouble
+        // is internal (operator/server misconfiguration).
+        let (code, msg) = adapter_error_wire_code(&E::Unsupported {
+            kind: BackendKind::Anthropic,
+        });
+        assert_eq!(code, error_codes::BAD_REQUEST);
+        assert_eq!(
+            msg,
+            "throughput calibration is not supported for Anthropic backends"
+        );
+        let (code, msg) = adapter_error_wire_code(&E::MalformedResponse {
+            endpoint: "/bench".into(),
+            detail: "Model type not supported".into(),
+        });
+        assert_eq!(code, error_codes::UNAVAILABLE);
+        assert_eq!(msg, "calibration failed: Model type not supported");
+        let (code, msg) = adapter_error_wire_code(&E::Unauthorized {
+            endpoint: "http://127.0.0.1:1/x".into(),
+        });
+        assert_eq!(code, error_codes::UNAVAILABLE);
+        assert_eq!(
+            msg,
+            "the backend rejected the credential during calibration"
+        );
+        let (code, msg) = adapter_error_wire_code(&E::InvalidEndpoint {
+            url: "not-a-url".into(),
+            detail: "no origin".into(),
+        });
+        assert_eq!(
+            (code, msg.as_str()),
+            (error_codes::INTERNAL, "internal error")
+        );
+        let (code, msg) = adapter_error_wire_code(&E::ClientInit("tls".into()));
+        assert_eq!(
+            (code, msg.as_str()),
+            (error_codes::INTERNAL, "internal error")
+        );
+    }
+
+    #[test]
+    fn id_parsers_accept_uuids_and_refuse_garbage() {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            parse_backend_instance_id(&id.to_string()),
+            Some(BackendInstanceId(id))
+        );
+        assert_eq!(parse_backend_instance_id("nope"), None);
+        assert_eq!(parse_pool_id(&id.to_string()), Some(PoolId(id)));
+        assert_eq!(parse_pool_id(""), None);
+    }
+}
