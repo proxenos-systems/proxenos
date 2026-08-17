@@ -777,7 +777,7 @@ mod tests {
         let alphabet: Vec<u8> = (b'A'..=b'Z')
             .chain(b'a'..=b'z')
             .chain(b'0'..=b'9')
-            .chain([b'+', b'/'])
+            .chain(*b"+/")
             .collect();
         assert_eq!(alphabet.len(), 64);
         for (expected, &c) in alphabet.iter().enumerate() {

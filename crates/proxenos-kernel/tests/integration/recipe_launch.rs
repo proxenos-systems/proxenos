@@ -101,7 +101,10 @@ impl FakeSandboxRegistry {
 
     /// Plant a sandbox row directly — the cross-user fixture (a
     /// `CapabilityCheckPass` cannot be constructed outside the engine, so
-    /// user B's sandbox cannot arrive through `create`).
+    /// user B's sandbox cannot arrive through `create`). Its only callers
+    /// are the `#![cfg(unix)]` wire modules, so it is gated with them —
+    /// this file itself compiles on Windows (the NativeVm realization test).
+    #[cfg(unix)]
     pub(crate) fn insert_sandbox(&self, s: Sandbox) {
         self.sandboxes.lock().unwrap().push(s);
     }
