@@ -565,6 +565,19 @@ under Part A) plus two new classifications:
   warning, which IS documented behaviour and got a subscriber-counting
   test in Part A).
 
+### Part B / dispatch-capabilities — closed (23 baseline survivors: all 23 killed)
+
+The first fully-clean module: file-scoped run
+`20260817-183443Z-41815-000000` — 32 generated / 30 caught / **0 missed**
+/ 2 unviable / 0 timeout. Wire coverage in
+`tests/integration/capabilities.rs` (the list scopes incl. the
+bogus-scope grammar message that discriminates a `task:`-guard flipped to
+`true`; own-vs-B get; attenuate narrowing / widening-refusal /
+B-parent-opacity; B-capability revoke answering `not_found` and leaving
+B's row live); in-src, the `capability_error_wire_code` table and
+`parse_binding_string`'s accepted spellings. The issue/attenuate gate
+mutants were finished off by Part A's expiry pair + the happy paths here.
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a

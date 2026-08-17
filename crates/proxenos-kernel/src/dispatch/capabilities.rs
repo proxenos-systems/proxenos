@@ -501,3 +501,84 @@ pub(crate) async fn handle_revoke_capability(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The (code, message) table shared by the sync and job doors — every
+    /// mappable variant pinned (the three internal-collapse variants carry
+    /// foreign inner errors and land on the same `internal` pair).
+    #[test]
+    fn capability_error_wire_codes_are_the_pinned_table() {
+        use CapabilityError as E;
+        let cases: Vec<(E, &str, &str)> = vec![
+            (E::NotFound, error_codes::NOT_FOUND, "capability not found"),
+            (E::Revoked, error_codes::REVOKED, "capability revoked"),
+            (E::Expired, error_codes::REVOKED, "capability expired"),
+            (
+                E::BindingMismatch,
+                error_codes::PERMISSION_DENIED,
+                "capability binding mismatch",
+            ),
+            (
+                E::GrantExceeded,
+                error_codes::PERMISSION_DENIED,
+                "requested grant exceeds capability",
+            ),
+            (
+                E::AttenuationOverreach,
+                error_codes::BAD_REQUEST,
+                "attenuation widens parent grant",
+            ),
+            (
+                E::TemplateNotFound,
+                error_codes::NOT_FOUND,
+                "template not found",
+            ),
+            (
+                E::NotAuthorized,
+                error_codes::PERMISSION_DENIED,
+                "not authorized",
+            ),
+            (
+                E::InvalidBinding("task binding requires a task id"),
+                error_codes::BAD_REQUEST,
+                "task binding requires a task id",
+            ),
+            (
+                E::InvalidNetworkPolicy("empty destination set"),
+                error_codes::BAD_REQUEST,
+                "empty destination set",
+            ),
+        ];
+        for (err, want_code, want_msg) in &cases {
+            let (code, msg) = capability_error_wire_code(err);
+            assert_eq!(&code, want_code, "{err:?}");
+            assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    /// The three accepted binding spellings, and both refusal shapes.
+    /// (`CapabilityBinding` has no `PartialEq`, so pattern-match.)
+    #[test]
+    fn parse_binding_string_accepts_exactly_the_three_spellings() {
+        let session = SessionId(Uuid::new_v4());
+        let user = UserId(Uuid::new_v4());
+        assert!(matches!(
+            parse_binding_string("session", session, user),
+            Some(CapabilityBinding::Session(s)) if s == session
+        ));
+        assert!(matches!(
+            parse_binding_string("user", session, user),
+            Some(CapabilityBinding::User(u)) if u == user
+        ));
+        let task = Uuid::new_v4();
+        assert!(matches!(
+            parse_binding_string(&format!("task:{task}"), session, user),
+            Some(CapabilityBinding::Task(t)) if t == TaskId(task)
+        ));
+        assert!(parse_binding_string("task:not-a-uuid", session, user).is_none());
+        assert!(parse_binding_string("anything-else", session, user).is_none());
+    }
+}
