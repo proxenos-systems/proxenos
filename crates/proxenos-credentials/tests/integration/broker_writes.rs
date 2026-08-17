@@ -642,6 +642,44 @@ async fn concurrent_rotates_serialize_via_per_credential_mutex() {
 }
 
 // =============================================================================
+// backend_kind + Debug
+// =============================================================================
+
+#[tokio::test]
+async fn backend_kind_reports_the_configured_backend() {
+    let h = open_harness().await;
+    assert_eq!(h.broker.backend_kind(), "memory");
+}
+
+#[tokio::test]
+async fn broker_debug_names_the_backend_and_never_leaks() {
+    let h = open_harness().await;
+    let pass = manage_pass(&h).await;
+    h.broker
+        .enroll(
+            pass,
+            h.user,
+            "github".to_string(),
+            CredentialKind::ApiKey,
+            "debug-test".to_string(),
+            vec![],
+            Secret::new(b"do-not-leak-this".to_vec()),
+            None,
+            h.session,
+        )
+        .await
+        .unwrap();
+
+    let formatted = format!("{:?}", h.broker);
+    assert!(formatted.contains("BrokerImpl"), "{formatted}");
+    assert!(formatted.contains("memory"), "{formatted}");
+    assert!(
+        !formatted.contains("do-not-leak-this"),
+        "Debug output leaked secret bytes: {formatted}"
+    );
+}
+
+// =============================================================================
 // Sanity: list_for_user excludes revoked
 // =============================================================================
 

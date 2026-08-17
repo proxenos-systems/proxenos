@@ -188,3 +188,45 @@ impl StorageBackend for KeyringBackend {
         "keyring"
     }
 }
+
+// `put`/`get`/`delete` touch the real OS keychain (spawn_blocking +
+// `keyring::Entry`) and are only exercised by the `#[ignore]`-gated smoke
+// tests in tests/integration/keyring_smoke.rs — a FALSE survivor here for
+// mutations on those three, not a gap: they need `--ignored` (or a devbox
+// with a real keychain) to run at all. Everything below touches no OS
+// keychain state, so it is tested directly.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_service_and_service_round_trip() {
+        let b = KeyringBackend::with_service("custom-service".to_string());
+        assert_eq!(b.service(), "custom-service");
+    }
+
+    #[test]
+    fn new_uses_the_production_service_name() {
+        let b = KeyringBackend::new();
+        assert_eq!(b.service(), PRODUCTION_SERVICE);
+    }
+
+    #[test]
+    fn account_for_applies_the_cred_prefix() {
+        assert_eq!(KeyringBackend::account_for("abc-123"), "cred-abc-123");
+    }
+
+    #[test]
+    fn debug_names_the_service() {
+        let b = KeyringBackend::with_service("dbg-service".to_string());
+        let formatted = format!("{b:?}");
+        assert!(formatted.contains("KeyringBackend"), "{formatted}");
+        assert!(formatted.contains("dbg-service"), "{formatted}");
+    }
+
+    #[test]
+    fn kind_is_keyring() {
+        let b = KeyringBackend::new();
+        assert_eq!(StorageBackend::kind(&b), "keyring");
+    }
+}

@@ -23,7 +23,7 @@ this commit:
 |---|---|
 | `proxenos-grants` | **CLOSED** — 44 survivors found (package sweep), all fixed; 0 remaining |
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
-| `proxenos-credentials` | not yet swept |
+| `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
 | `proxenos-kernel` | not yet swept |
 | `proxenos-mesh-cert` | not yet swept |
 
@@ -250,23 +250,109 @@ by no test on purpose. Spot-checked the hardest-to-kill set
 `instantiate_session_capabilities`) present by name in the after run's
 `mutants.out/caught.txt`; the aggregate count accounts for the rest.
 
+## `proxenos-credentials` — CLOSED
+
+Package sweep (`mutants-crate-parallel`, `--jobs 4`, run
+`20260817-091956Z-58096-000000`, 144.40s): 174 generated, **95 caught, 36
+missed**, 43 unviable, 0 timeout.
+
+### The 36, by file
+
+- **`broker.rs` (12)** — `acquire_lock`/`sweep_lock` are `pub(crate)`
+  (invisible to the integration-test crate boundary) and `use_denied_reason`/
+  `map_capability_error` are fully private — all four needed a direct in-src
+  test, the only legal destination for a private-fn-only survivor.
+  `acquire_lock` had no test proving repeated calls with the SAME id return
+  the SAME `Arc` rather than a fresh mutex each time. `sweep_lock` had no
+  test at all — neither its uncontended-removal path nor its contended-skip
+  path (the `==`→`!=` on the strong-count check). `use_denied_reason` and
+  `map_capability_error` each had zero direct coverage of their match arms
+  (every existing test observes the broker's outer error variant, never
+  these two formatting helpers). `backend_kind` and `Debug for BrokerImpl`
+  had no test of their own — `Debug`'s matters because it must name the
+  backend kind while never leaking a stored secret, which the new test
+  asserts explicitly. `get_handle` (the `Broker` trait method, not the
+  store-level one) was never called directly by any existing test — every
+  other test reaches handle state via the store or `issue_handle`'s own
+  return value. `issue_handle`'s `expires_at` computation (`710:13`, `+`→`-`)
+  was untested at the one input that can distinguish addition from
+  subtraction of a `Duration`: every existing TTL was a whole number of
+  seconds, whose nanosecond component is zero regardless of sign; the new
+  test uses a 1.5s TTL to cross that boundary.
+- **`store.rs` (11)** — `Debug for CredentialStore` had no test. `ctx_uuid`'s
+  7 match arms + 2 whole-body stubs are reachable only via a stored UUID
+  column that fails `Uuid::parse_str` — and `credential_id`,
+  `authorizing_capability`, `granted_to_session`, `granted_by_session` (on
+  handles) and `owner_user` (on credentials) all carry a real SQLite
+  `FOREIGN KEY`, so an ordinary write can never produce that state with FK
+  enforcement on. Same shape as capabilities' `ctx_msg` finding: FK
+  enforcement OFF on a dedicated connection is the honest model of the only
+  way such a row could exist (a tool reaching around the app, or file-level
+  corruption), not a workaround for the test. `credentials.id`,
+  `credential_handles.id`, and `granted_to_task` carry no FK and corrupt
+  directly — no bypass needed for those three cases.
+- **`backend/keyring.rs` (11, 3 UNREACHABLE ON THE DEFAULT SWEEP)** —
+  `with_service`, `service`, `account_for`, `Debug`, and `kind` had no direct
+  test (the file had no `#[cfg(test)]` block before M5); each needed only a
+  direct call, no OS keychain involved. `put` and `delete` (3 mutations
+  across the two) are NOT gaps: both are exercised exclusively by the
+  pre-existing `tests/integration/keyring_smoke.rs`'s round-trip tests,
+  which are `#[ignore]`-gated by design (they touch the real OS keychain —
+  macOS Keychain / Linux Secret Service) and never run under the default
+  `cargo nextest run`. Confirmed `keyring_smoke.rs` predates M5 (untouched by
+  this pass, not in the diff) and its four `#[ignore]` tests do cover
+  `put`/`get`/`delete` end to end.
+- **`backend/memory.rs` (1)** — `Debug for MemoryBackend` had no test
+  asserting its entry-count field actually changes after a write (only that
+  it contains the type name).
+- **`resolver.rs` (1)** — `Debug for CredentialResolver` had no test; the new
+  one also asserts the cached secret's bytes never appear in the formatted
+  output, same discipline as the broker's Debug test.
+
+### A third "can't kill it here" reason: ignore-gated, not platform-cfg'd
+
+Credentials adds a reason distinct from both platform-cfg'd (wrong HOST) and
+doctest-only (wrong TEST KIND, since nextest skips doctests): `put`/`delete`
+on `KeyringBackend` are wrong RUN MODE. Real tests exist, exercise exactly
+these lines, and would kill these three mutants — they are `#[ignore]`-gated
+because they touch a live OS keychain, and the default sweep, like the
+default `cargo nextest run`, never passes `--ignored`. Not equivalent, not
+noise, not untestable — just outside what an unattended sweep on this host
+runs. Left as `missed` rather than folded into `.cargo/mutants.toml`'s
+`exclude_re`, since excluding would also suppress mutation coverage on a
+devbox that DOES run with `--ignored` against a real keychain; recorded here
+instead so the ledger stays honest.
+
+### The proof
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| before | `20260817-091956Z-58096-000000` | 174 | 95 | 36 | 43 | 0 |
+| after | `20260817-093700Z-84639-000000` | 174 | 128 | **3** | 43 | 0 |
+
+`caught` rose by exactly 33 (missed's drop from 36 to 3); `unviable` and
+`timeout` unchanged. The three remaining violations are exactly
+`keyring.rs:116:9` (`put`, both stub variants) and `keyring.rs:165:9`
+(`delete`) — the ignore-gated real-keychain survivors documented above, no
+others.
+
 ## Disposition
 
-Grants and capabilities are closed. Remaining crates in scope —
-`proxenos-credentials`, `proxenos-kernel`, `proxenos-mesh-cert` — are not yet
-swept under M5. When picked up: the unit of work is one deterministic test per
-surviving row, added to the file's semantically-owning existing test
-destination — **not necessarily a `*_table.rs` twin**: that was true for
-grants (`binding_table.rs`, `verify_table.rs` exist) and mostly true for
+Grants, capabilities, and credentials are closed. Remaining crates in scope —
+`proxenos-kernel`, `proxenos-mesh-cert` — are not yet swept under M5. When
+picked up: the unit of work is one deterministic test per surviving row,
+added to the file's semantically-owning existing test destination — **not
+necessarily a `*_table.rs` twin**: that was true for grants
+(`binding_table.rs`, `verify_table.rs` exist) and mostly true for
 capabilities (`attenuation_table.rs` exists but most of its 53 survivors
 belonged in `engine.rs`'s and `store.rs`'s ordinary integration test files,
 or in-`src` for the two mutations only reachable through a private fn), but
-is not a crate-general rule. Two of the remaining three crates in scope
-(`proxenos-credentials`, `proxenos-kernel`) have no `*_table.rs` file at
-all — for those, the deterministic case goes in the owning integration
-module or the in-`src` `#[cfg(test)]` block, whichever owns the mutated
-behaviour. Re-run the sweep per crate until `missed` is 0 or the remainder
-is classified
+is not a crate-general rule. Credentials had no `*_table.rs` file at all —
+every new case landed in the owning integration module
+(`broker_handles.rs`, `broker_writes.rs`, `resolver.rs`, `store.rs`) or,
+for four `pub(crate)`/fully-private functions, directly in-`src`.
+`proxenos-kernel` is expected to need the same routing. Re-run the sweep per
+crate until `missed` is 0 or the remainder is classified
 (platform-cfg'd, killed by another crate, doctest-only pin, equivalent through
 every public-API call site and fixed with a direct private-fn test instead,
 GENUINELY unkillable by any test (a mathematically-identical mutant — see

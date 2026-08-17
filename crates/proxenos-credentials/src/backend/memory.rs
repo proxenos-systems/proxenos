@@ -149,4 +149,17 @@ mod tests {
         let backend = MemoryBackend::new();
         assert_eq!(backend.kind(), "memory");
     }
+
+    #[tokio::test]
+    async fn debug_reports_entry_count() {
+        let backend = MemoryBackend::new();
+        assert!(format!("{backend:?}").contains("entries: 0"));
+        backend
+            .put("cred-1", &Secret::new(b"x".to_vec()))
+            .await
+            .unwrap();
+        let formatted = format!("{backend:?}");
+        assert!(formatted.contains("MemoryBackend"), "{formatted}");
+        assert!(formatted.contains("entries: 1"), "{formatted}");
+    }
 }
