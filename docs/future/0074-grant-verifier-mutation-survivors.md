@@ -24,7 +24,7 @@ this commit:
 | `proxenos-grants` | **CLOSED** — 44 survivors found (package sweep), all fixed; 0 remaining |
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
-| `proxenos-kernel` | **OPEN, in progress** — instrument hang fixed; Part A (31 edge-case survivors) closed 2026-08-17: 23 killed / 5 classified / 3 deferred into Part B; the seven zero-coverage dispatch modules (191) in progress under the kernel-dispatch kickoff |
+| `proxenos-kernel` | **CLOSED** — 222 survivors found (the valid post-hang-fix baseline); 213 killed, 9 classified (each with its reasoning + where applicable a discriminate proof, below); final package sweep 354 / 314 caught / 9 missed / 0 timeout |
 | `proxenos-mesh-cert` | not yet swept |
 
 **Measured throughput** (grants' first sweep, `mutants-crate-parallel --jobs
@@ -336,7 +336,7 @@ instead so the ledger stays honest.
 (`delete`) — the ignore-gated real-keychain survivors documented above, no
 others.
 
-## `proxenos-kernel` — OPEN, scope-revised (instrument fix landed, survivor-killing not started)
+## `proxenos-kernel` — CLOSED (2026-08-17; 213 killed, 9 classified)
 
 ### The instrument-blocking hang (fixed, committed)
 
@@ -729,13 +729,39 @@ plumbing added to `proxenos-sandbox` itself — out of scope per the
 kickoff; the PTY relay's behavioral coverage lives in the daemon's live
 attach e2e.
 
+### The proof — the full before/after pair
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| baseline (post-hang-fix) | `20260817-100207Z-38853-000000` | 354 | 101 | 222 | 31 | 0 |
+| close | `20260817-195932Z-64830-000000` | 354 | **314** | **9** | 31 | 0 |
+
+Identical suite (`mutants-crate-parallel`, jobs 4), identical
+`.cargo/mutants.toml`, no `--iterate`. `caught` rose by exactly 213 —
+every killable survivor; `unviable` and `timeout` unchanged. The 9
+remaining missed are byte-for-byte the 9 classifications recorded in the
+subsections above: `mod.rs:262` (unreachable defensive state),
+`shared.rs:63` `>=` and `recipe_launch.rs:505` `<=` (boundary-instant
+equivalents), `recipe_launch.rs:282` (platform-cfg'd — the one
+Linux-devbox remainder), `sandbox_create.rs:44` and `credentials.rs:608`
+/ `:619` (wildcard-shadowed equivalents), `pools.rs:205` `→ false`
+(killed-by-another-crate, discriminate-proved), and `sandbox.rs:747`
+`run_attach_relay` (success-path unreachable without crate-external
+plumbing). The crate's own test count went 53 → **111** across eight
+commits, all in the one consolidated integration binary plus in-`src`
+blocks.
+
 ## Disposition
 
-Grants, capabilities, and credentials are closed. `proxenos-kernel` has a
-committed instrument fix (the timeout hang) but its 222 survivors are NOT
-started — see its section above for why. `proxenos-mesh-cert` is not yet
-swept under M5 at all. When kernel is picked up under an agreed plan, and
-when mesh-cert is picked up: the unit of work is one deterministic test per
+Grants, capabilities, credentials, and kernel are closed — kernel under
+the kernel-dispatch coverage plan (2026-08-17): 213 killed / 9 classified
+across eight per-module commits, the shared `pub(crate)` harness +
+`HarnessSeams` as the standing test infrastructure, and the daemon e2e
+suite read as the behavioral mirror throughout. `proxenos-mesh-cert` is
+the LAST pass-1 crate and is not yet swept under M5 at all — its own
+kickoff should get the same architectural-survey treatment before any
+test is written. When mesh-cert is picked up: the unit of work is one
+deterministic test per
 surviving row, added to the file's semantically-owning existing test
 destination — **not necessarily a `*_table.rs` twin**: that was true for
 grants (`binding_table.rs`, `verify_table.rs` exist) and mostly true for
