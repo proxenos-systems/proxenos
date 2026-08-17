@@ -431,6 +431,15 @@ fn params() -> LaunchParams {
     }
 }
 
+/// A second absolute host path, for the harness role (same platform note as
+/// [`host_proj`]).
+fn host_harness() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("/home/op/harness");
+    #[cfg(windows)]
+    return PathBuf::from(r"C:\Users\op\harness");
+}
+
 async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
     audit
         .query(AuditQuery {
@@ -907,6 +916,123 @@ async fn setup_exec_waits_out_the_control_handshake() {
         "both not-ready rounds were consumed"
     );
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
+}
+
+/// byzantion/9.1: the `recipe.launched` mount records carry each mount's
+/// ROLE, joined from the recipe's declared `mount_spec` — a harness mount
+/// must read `"harness"`, not the unknown-role fallback. (Both roles bind
+/// on this platform × tier, so both paths are supplied and both records
+/// appear.)
+#[tokio::test]
+async fn launch_mount_records_carry_the_harness_role() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("two-roles");
+    r.mount_spec.push(RecipeMount {
+        role: MountRole::Harness,
+        guest_path: PathBuf::from("/harness"),
+        read_write: true,
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    let two_role_params = LaunchParams {
+        host_paths: vec![
+            (MountRole::Workspace, host_proj()),
+            (MountRole::Harness, host_harness()),
+        ],
+    };
+    recipe_launch(&h.kernel, h.user, h.session, id, two_role_params)
+        .await
+        .unwrap();
+
+    let launched = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(launched.len(), 1);
+    let payload =
+        audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.mounts.len(), 2);
+    let role_of = |guest: &str| {
+        payload
+            .mounts
+            .iter()
+            .find(|m| m.guest_path == guest)
+            .unwrap_or_else(|| panic!("a mount record for {guest}"))
+            .role
+            .clone()
+    };
+    assert_eq!(role_of("/workspace"), "workspace");
+    assert_eq!(role_of("/harness"), "harness");
+}
+
+/// The ready-wait GIVES UP: a sandbox whose control channel never lands its
+/// handshake fails the launch once `SETUP_READY_WAIT` runs out — it does not
+/// poll forever.
+///
+/// The fake stays "not ready" for far more rounds than the window admits and
+/// would then SUCCEED — so a loop that never gives up produces an `Ok`
+/// launch here, which the test rejects, without any real-time hang.
+///
+/// Clock discipline: sqlx registers acquire-timeout timers, and a paused
+/// clock's auto-advance jumps straight to them (`PoolTimedOut`), so the
+/// DB-heavy phase of the launch must run on the REAL clock. The test pauses
+/// tokio time only once the ready-wait loop is demonstrably running (the
+/// fake has absorbed an attempt); from there auto-advance drives the
+/// remaining 30 s of 200 ms polls in milliseconds of real time.
+#[tokio::test]
+async fn setup_exec_gives_up_when_the_sandbox_never_readies() {
+    const NEVER_READY_ROUNDS: u32 = 400;
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(NEVER_READY_ROUNDS));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("never-ready"), h.session)
+        .await
+        .unwrap();
+
+    let launch = recipe_launch(&h.kernel, h.user, h.session, id, params());
+    tokio::pin!(launch);
+    let mut paused = false;
+    let result = loop {
+        tokio::select! {
+            biased;
+            res = &mut launch => break res,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(2)), if !paused => {
+                if *fake.exec_not_ready_first.lock().unwrap() < NEVER_READY_ROUNDS {
+                    tokio::time::pause();
+                    paused = true;
+                }
+            }
+        }
+    };
+    tokio::time::resume();
+
+    let err = result.expect_err("the bounded ready-wait must give up, not launch");
+    assert!(
+        matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
+        "the give-up propagates the transport's NotFound: {err}"
+    );
+
+    // Attempts land at t0, t0+0.2 s, …, t0+29.8 s (each retried after
+    // `SETUP_READY_POLL`) plus the give-up attempt just past t0+30 s: 151.
+    // Post-pause sleeps advance exactly 200 ms, so the count is stable as
+    // long as the few pre-pause real rounds drift less than one poll.
+    let remaining = *fake.exec_not_ready_first.lock().unwrap();
+    assert_eq!(
+        NEVER_READY_ROUNDS - remaining,
+        151,
+        "30 s / 200 ms = 150 retried attempts + the give-up attempt"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "recipe.launched").await,
+        0,
+        "a launch that never readied emits no recipe.launched"
+    );
 }
 
 #[tokio::test]

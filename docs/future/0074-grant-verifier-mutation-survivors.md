@@ -24,7 +24,7 @@ this commit:
 | `proxenos-grants` | **CLOSED** — 44 survivors found (package sweep), all fixed; 0 remaining |
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
-| `proxenos-kernel` | **OPEN, scope-revised** — instrument-blocking hang fixed (see below); 222 survivors found, 0 fixed; NOT a small pass — see "Why kernel is not being closed tonight" |
+| `proxenos-kernel` | **OPEN, in progress** — instrument hang fixed; Part A (31 edge-case survivors) closed 2026-08-17: 23 killed / 5 classified / 3 deferred into Part B; the seven zero-coverage dispatch modules (191) in progress under the kernel-dispatch kickoff |
 | `proxenos-mesh-cert` | not yet swept |
 
 **Measured throughput** (grants' first sweep, `mutants-crate-parallel --jobs
@@ -435,6 +435,93 @@ unchanged at 222, confirming the fix touched only the previously-unmeasurable
 mutants and nothing else. No evidence sweep has been run against a fixed
 `missed` count — that's the next crate session's first step, once the scope
 above has a plan.
+
+### Part A — the 31 edge-case survivors in already-tested files (closed 2026-08-17)
+
+The kernel-dispatch kickoff's warm-up half: survivors in files that already
+had real coverage (`grant_ledger.rs`, `grant_plane.rs`, `jobs.rs`,
+`sandbox_create.rs`, `recipe_launch.rs`, `dispatch/mod.rs`,
+`dispatch/shared.rs`). **23 killed, 5 classified, 3 deferred** into the
+Part B modules that own their machinery. File-scoped evidence (one combined
+`mutants-file` sweep over the seven files, brace-glob):
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| baseline (these files' slice of the package sweep) | `20260817-100207Z-38853-000000` | — | — | 31 | — | 0 |
+| after Part A | `20260817-180846Z-14891-000000` | 124 | 97 | **8** | 19 | 0 |
+
+`caught` = 97 against the baseline's 74 for the same slice (124 − 31 − 19):
++23, exactly the kill count; `timeout` 0; `unviable` unchanged.
+
+**Classified (5)** — all flavors of the established
+genuinely-unkillable-equivalent / platform-cfg'd shapes:
+
+- `dispatch/mod.rs:262` guard `seat.id == user.id` → `true` —
+  equivalent-through-current-callers. The guarded state (`seat_user()`
+  answering a sole user ≠ the connecting user) is unreachable through
+  dispatch: by the re-read, `get_or_create_local_user` has put the
+  connecting user IN the table, so the sole row is that user or the table
+  is ambiguous (`None`). The existing
+  `the_handshake_latches_the_grant_plane_subject` comment records the same
+  fact ("the different-user branch cannot be reached through a real
+  listener"); the guard is defence in depth, and its `→ false` twin IS
+  caught (the latch stops latching).
+- `dispatch/shared.rs:63` `>` → `>=` — boundary-instant equivalent: differs
+  only when a capability's `expires_at` equals the sampled
+  `OffsetDateTime::now_utc()` to the nanosecond; dispatch has no clock
+  seam. The `→ <` and `→ ==` siblings are killed by the new
+  expired-grant/future-expiry pair.
+- `recipe_launch.rs:282` `==` → `!=` (the `supplied` closure) —
+  platform-cfg'd: `launch_realization` consults `path_supplied` only on
+  Linux/Windows × `NativeVm` (every other cell early-returns `HostBind`),
+  so on this host the closure's value is dead. Killable only by a
+  Linux-devbox sweep; part of the standing Linux-owned remainder.
+- `recipe_launch.rs:505` `<` → `<=` (the ready-wait deadline) —
+  boundary-instant equivalent: the two differ only when a poll attempt
+  lands exactly ON the deadline instant. Real-clock jitter makes that
+  unobservable, and the fully-paused clock that could observe it is
+  unavailable here: sqlx registers acquire-timeout timers and tokio's
+  paused-clock auto-advance jumps straight to them (`PoolTimedOut`), so
+  the give-up test pauses the clock only after the poll loop starts —
+  killing the guard→`true` (never-give-up) twin and pinning the
+  151-attempt arithmetic, but leaving the exact-instant comparison
+  undecidable by construction.
+- `sandbox_create.rs:44` delete arm `Native | Wasm` in `tier_of` —
+  genuinely-equivalent: the arm is shadowed by the `_ =>
+  IsolationTier::Container` wildcard; deleting it changes no output for
+  any input. (The arm exists for readability; the wildcard exists because
+  `SandboxKindRequest` is `#[non_exhaustive]`.)
+
+**Deferred (3)** — killable, but their machinery belongs to Part B modules:
+
+- `dispatch/shared.rs:143` `check_supplied_capability` → `Ok(None)` —
+  unreachable from `handshake.rs`'s surface (nothing currently covered
+  supplies a capability id); dies with the credentials module's first
+  gated happy path.
+- `sandbox_create.rs:134` owner-guard → `true` — the cross-user
+  supplied-capability opacity on the create path; needs the sandbox
+  module's cross-user fixture.
+- `sandbox_create.rs:258` delete `!` — the non-egress
+  `network_policy_capability_id` refusal; needs `handle_sandbox_create`.
+
+**A finding, not a fix — `proxenos-audit` doc-vs-impl drift on
+`since_sequence`.** `AuditQuery.since_sequence`'s doc comment
+(`crates/proxenos-audit/src/lib.rs:111`) promises strictly-greater
+(`sequence > since_sequence`); the SQLite impl filters `sequence >= ?`
+(`sqlite.rs:161`) and the store's own test pins the INCLUSIVE semantics
+(`query_filter_by_since_sequence_and_limit` expects `entries[0].sequence ==
+3` for `since_sequence: Some(3)`). Behaviour is self-consistent and shipped
+as inclusive; the doc comment is the drifted artifact. Surfaced by the new
+dispatch filter test, which now queries from `min_seq + 1` so it
+discriminates the field-deletion mutant under either reading. Left un-fixed
+under the M5 no-src-changes rule; the one-line doc-comment fix belongs to an
+ordinary housekeeping commit.
+
+Part A also landed two pieces of shared infrastructure the Part B modules
+build on: every new test reads responses through a bounded (5 s) recv — a
+handler-body mutant that stops responding must fail fast, never hang the
+sweep (the 82d6946 lesson, made a day-one rule) — and `tokio`'s dev-only
+`test-util` feature (paused-clock tests; see the ready-wait note above).
 
 ## Disposition
 

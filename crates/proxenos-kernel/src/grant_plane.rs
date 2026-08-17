@@ -399,6 +399,36 @@ mod tests {
         }
     }
 
+    /// A minimal thread-scoped subscriber counting `target: "grants"` WARN
+    /// events. `observe_subject`'s three `Some(..)` arms all keep the latched
+    /// value unchanged — the second-user warning is the arms' whole observable
+    /// difference, and it is load-bearing ("the seat says so instead of
+    /// quietly following"), so the log IS what a test must pin.
+    #[derive(Default)]
+    struct GrantsWarnCounter(std::sync::atomic::AtomicUsize);
+
+    impl GrantsWarnCounter {
+        fn count(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl tracing::Subscriber for GrantsWarnCounter {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            metadata.target() == "grants" && *metadata.level() == tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
     /// The endpoint id `snapshot_with` assigns to the nth member.
     fn endpoint(n: u8) -> [u8; 32] {
         let mut id = [0u8; 32];
@@ -493,6 +523,51 @@ mod tests {
             ceiling,
             EnforcePosture::Off,
         )
+    }
+
+    #[test]
+    fn posture_reports_the_constructed_value() {
+        // Both non-default postures: `Default::default()` is `Off`, so a
+        // posture() that answers the default instead of the constructed value
+        // would demote an armed seat to computing nothing.
+        for posture in [EnforcePosture::Audit, EnforcePosture::On] {
+            let p = GrantPlane::new(
+                Arc::new(NeverSpends),
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                endpoint(1),
+                None,
+                90 * DAY,
+                posture,
+            );
+            assert_eq!(p.posture(), posture);
+        }
+    }
+
+    #[test]
+    fn observe_subject_latches_once_keeps_and_warns_on_a_second_user() {
+        use uuid::Uuid;
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        let a = UserId(Uuid::new_v4());
+        let b = UserId(Uuid::new_v4());
+
+        let counter = Arc::new(GrantsWarnCounter::default());
+        tracing::subscriber::with_default(counter.clone(), || {
+            p.observe_subject(a);
+            assert_eq!(p.subject_user(), Some(canonical_subject(a)), "latched");
+
+            // Re-observing the SAME user is the silent no-op arm.
+            p.observe_subject(a);
+            assert_eq!(counter.count(), 0, "an equal re-observation is silent");
+
+            // A DIFFERENT user is kept out AND warned about.
+            p.observe_subject(b);
+            assert_eq!(counter.count(), 1, "the second-user warning fired");
+        });
+        assert_eq!(
+            p.subject_user(),
+            Some(canonical_subject(a)),
+            "the latched subject never followed the second user"
+        );
     }
 
     #[test]

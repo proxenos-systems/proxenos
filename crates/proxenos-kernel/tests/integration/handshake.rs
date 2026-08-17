@@ -15,7 +15,10 @@
 #![cfg(unix)]
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
-use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
+use proxenos_capabilities::{
+    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, default_templates,
+    encode_grant,
+};
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
@@ -602,6 +605,332 @@ async fn missing_body_is_bad_request() {
         }
         other => panic!("expected Error, got {other:?}"),
     }
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// ADR 0007: a `SandboxControlHello` arriving on the HOST socket is refused
+/// by its own dedicated arm, whose message names the boundary — distinct
+/// from the generic first-frame refusal, so a confused sandbox (or a probe)
+/// reads the right diagnosis rather than "send OpenSession first".
+#[tokio::test]
+async fn control_hello_on_the_host_socket_is_refused_by_name() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&proto::ClientFrame {
+        request_id: 7,
+        body: Some(proto::client_frame::Body::SandboxControlHello(
+            proto::SandboxControlHello {
+                sandbox_id_bytes: vec![],
+                nonce: vec![],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 7, error_codes::UNAUTHENTICATED).await;
+    assert_eq!(
+        msg, "control handshakes are not accepted on the host socket",
+        "the dedicated arm's message, not the generic first-frame one"
+    );
+    drop(conn);
+    h.shutdown().await;
+}
+
+fn query_audit_filtered_frame(
+    req_id: u64,
+    since: u64,
+    limit: u32,
+    kind: &str,
+) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::QueryAudit(
+            proto::QueryAuditLogRequest {
+                since_sequence: since,
+                limit,
+                event_kind_filter: kind.to_string(),
+            },
+        )),
+    }
+}
+
+async fn expect_query_audit(conn: &mut Connection, req_id: u64) -> proto::QueryAuditLogResponse {
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    assert_eq!(frame.request_id, req_id);
+    match frame.body {
+        Some(proto::server_frame::Body::QueryAudit(q)) => q,
+        other => panic!("expected QueryAudit, got {other:?}"),
+    }
+}
+
+/// `query_audit_wire` forwards all three wire filters into the store query;
+/// any one of them dropped from the `AuditQuery` expression silently widens
+/// the result set.
+#[tokio::test]
+async fn query_audit_applies_since_limit_and_kind_filters() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+
+    // The unfiltered baseline: template seeding + session.opened put several
+    // entries of more than one kind on the chain before any test query.
+    conn.send(&query_audit_filtered_frame(2, 0, 0, ""))
+        .await
+        .unwrap();
+    let all = expect_query_audit(&mut conn, 2).await;
+    assert!(all.entries.len() >= 2, "several entries on the chain");
+    let min_seq = all.entries.iter().map(|e| e.sequence).min().unwrap();
+    let max_seq = all.entries.iter().map(|e| e.sequence).max().unwrap();
+    assert!(min_seq < max_seq);
+    assert!(
+        all.entries.iter().any(|e| e.event_kind != "session.opened"),
+        "more than one kind, so the kind filter below has something to drop"
+    );
+
+    // limit: exactly one row comes back.
+    conn.send(&query_audit_filtered_frame(3, 0, 1, ""))
+        .await
+        .unwrap();
+    let one = expect_query_audit(&mut conn, 3).await;
+    assert_eq!(one.entries.len(), 1, "limit = 1 caps the page");
+
+    // since_sequence is a lower bound (INCLUSIVE at the store — its doc
+    // comment says strictly-greater, a drift recorded in future/0074):
+    // querying from min_seq + 1 excludes the earliest entry under either
+    // reading, and the latest is still present.
+    conn.send(&query_audit_filtered_frame(4, min_seq + 1, 0, ""))
+        .await
+        .unwrap();
+    let since = expect_query_audit(&mut conn, 4).await;
+    assert!(
+        since.entries.iter().all(|e| e.sequence > min_seq),
+        "the earliest entry is excluded by the lower bound"
+    );
+    assert!(
+        since.entries.iter().any(|e| e.sequence == max_seq),
+        "the tail of the chain is still there"
+    );
+
+    // event_kind: only the named kind returns.
+    conn.send(&query_audit_filtered_frame(5, 0, 0, "session.opened"))
+        .await
+        .unwrap();
+    let kinds = expect_query_audit(&mut conn, 5).await;
+    assert!(
+        !kinds.entries.is_empty(),
+        "the session.opened entry matches"
+    );
+    assert!(
+        kinds
+            .entries
+            .iter()
+            .all(|e| e.event_kind == "session.opened"),
+        "no other kind leaks through the filter"
+    );
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Find the session's seeded capability of `grant_kind` over the wire and
+/// revoke it. Uses request ids `req_id` and `req_id + 1`.
+async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &str) {
+    conn.send(&proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    let cap_id = match frame.body {
+        Some(proto::server_frame::Body::ListCapabilities(l)) => l
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == grant_kind)
+            .unwrap_or_else(|| panic!("the owner session holds {grant_kind}"))
+            .id
+            .clone(),
+        other => panic!("expected ListCapabilities, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: req_id + 1,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: cap_id,
+                reason: "test".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::RevokeCapability(_))
+    ));
+}
+
+fn issue_capability_frame(
+    req_id: u64,
+    grant: &CapabilityGrant,
+    binding: &str,
+    expires_at: &str,
+    label: &str,
+) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::IssueCapability(
+            proto::IssueCapabilityRequest {
+                grant_payload: encode_grant(grant),
+                binding: binding.to_string(),
+                expires_at: expires_at.to_string(),
+                label: label.to_string(),
+            },
+        )),
+    }
+}
+
+/// The session-grant scan skips an EXPIRED capability. With the seeded
+/// `CapabilityIssue` revoked and an already-expired replacement as the
+/// session's only candidate, the issue door refuses `permission_denied`
+/// (the not_held path) — an expiry comparison flipped to admit the past
+/// would mint through a dead grant.
+#[tokio::test]
+async fn an_expired_session_grant_does_not_authorize() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    let (user, session) = match open.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => (
+            proxenos_types::UserId(uuid::Uuid::parse_str(&r.user_id).unwrap()),
+            proxenos_types::SessionId(uuid::Uuid::parse_str(&r.session_id).unwrap()),
+        ),
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+
+    revoke_seeded_grant(&mut conn, 2, "capability_issue").await;
+    // Mint the replacement directly on the engine, already an hour dead —
+    // the engine mints regardless; expiry is enforced where the grant is USED.
+    h.kernel
+        .capabilities
+        .issue(
+            CapabilityGrant::CapabilityIssue,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            Some(time::OffsetDateTime::now_utc() - time::Duration::hours(1)),
+            "expired-capability-issue".to_string(),
+        )
+        .await
+        .unwrap();
+
+    conn.send(&issue_capability_frame(
+        4,
+        &CapabilityGrant::SystemMetadata,
+        "session",
+        "",
+        "should-not-mint",
+    ))
+    .await
+    .unwrap();
+    expect_error(&mut conn, 4, error_codes::PERMISSION_DENIED).await;
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// …and a NOT-yet-expired capability authorizes: the scan admits a grant
+/// whose expiry is strictly in the future, so the same door succeeds. The
+/// pair brackets the `expires_at > now` comparison from both sides.
+#[tokio::test]
+async fn a_future_expiry_session_grant_authorizes() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    let (user, session) = match open.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => (
+            proxenos_types::UserId(uuid::Uuid::parse_str(&r.user_id).unwrap()),
+            proxenos_types::SessionId(uuid::Uuid::parse_str(&r.session_id).unwrap()),
+        ),
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+
+    revoke_seeded_grant(&mut conn, 2, "capability_issue").await;
+    h.kernel
+        .capabilities
+        .issue(
+            CapabilityGrant::CapabilityIssue,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "expiring-capability-issue".to_string(),
+        )
+        .await
+        .unwrap();
+
+    conn.send(&issue_capability_frame(
+        4,
+        &CapabilityGrant::SystemMetadata,
+        "session",
+        "",
+        "minted-via-expiring-grant",
+    ))
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    assert_eq!(frame.request_id, 4);
+    assert!(
+        matches!(
+            frame.body,
+            Some(proto::server_frame::Body::IssueCapability(_))
+        ),
+        "a valid future-expiry grant authorizes the mint"
+    );
+
     drop(conn);
     h.shutdown().await;
 }

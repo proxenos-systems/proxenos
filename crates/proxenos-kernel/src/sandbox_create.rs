@@ -281,3 +281,24 @@ pub(crate) async fn create_sandbox_in_process(
         Err(e) => Ok(Err(CreateRefusal::Sandbox(e))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// byzantion/8.3: the wire→tier bridge. `NativeVm` is the one
+    /// separate-kernel cell; everything else — `Native`, `Wasm`, and any
+    /// future kind via the conservative wildcard — is the container tier.
+    #[test]
+    fn tier_of_maps_native_vm_to_separate_kernel() {
+        assert_eq!(
+            tier_of(SandboxKindRequest::NativeVm),
+            IsolationTier::SeparateKernel
+        );
+        assert_eq!(
+            tier_of(SandboxKindRequest::Native),
+            IsolationTier::Container
+        );
+        assert_eq!(tier_of(SandboxKindRequest::Wasm), IsolationTier::Container);
+    }
+}
