@@ -25,7 +25,7 @@ this commit:
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
 | `proxenos-kernel` | **CLOSED** — 222 survivors found (the valid post-hang-fix baseline); 213 killed, 9 classified (each with its reasoning + where applicable a discriminate proof, below); final package sweep 354 / 314 caught / 9 missed / 0 timeout |
-| `proxenos-mesh-cert` | not yet swept |
+| `proxenos-mesh-cert` | **IN PROGRESS** — baseline + four-binary attribution swept, 31 survivors mapped (26 kill / 5 classify), plan-of-record below |
 
 **Measured throughput** (grants' first sweep, `mutants-crate-parallel --jobs
 4`): 303 mutants in 234.26s ≈ **77.6 mutants/min** — far above the `testing`
@@ -750,6 +750,163 @@ Linux-devbox remainder), `sandbox_create.rs:44` and `credentials.rs:608`
 plumbing). The crate's own test count went 53 → **111** across eight
 commits, all in the one consolidated integration binary plus in-`src`
 blocks.
+
+## proxenos-mesh-cert — IN PROGRESS (plan-of-record, 2026-08-17)
+
+### Baseline and the four-binary attribution round
+
+First-ever sweep of the crate. Per the mesh-cert kickoff, a 7-reader parallel
+architectural survey (cert mint/verify · snapshot/AuthorizedSet · grant
+profiles+wire · grant mint/verify · envelope · voucher+subscribe_bind · the
+freeze suites+vectors) ran DURING the baseline; every survey claim below was
+reconciled against the violation list and re-verified against source. The
+four binary-attribution sweeps ran against the same baseline tree (a
+deliberate, recorded deviation from the kickoff's "at crate close" placement:
+the proptest-exception rule needs all four in hand BEFORE candidates can be
+worked, and running them early costs only reading-time wall-clock — the close
+still re-measures all five on the final commit). Sweeps at `--jobs 8` are the
+operator-approved concurrency experiment (2026-08-17): ~30% faster than
+jobs 4 on this host with `timeout` still 0; the close package sweep stays at
+jobs 4 so the evidence pair's parameters match the baseline's exactly.
+
+| sweep | filter | run id | jobs | duration | caught | missed |
+|---|---|---|---|---|---|---|
+| package (baseline) | — | `20260817-203252Z-14385-000000` | 4 | 856s | 455 | **31** |
+| lib (169 tests) | `kind(lib)` | `20260817-204735Z-90561-000000` | 4 | 856s | 437 | 49 |
+| format_freeze_table (31) | `binary(format_freeze_table)` | `20260817-210225Z-60911-000000` | 8 | 600s | 342 | 144 |
+| format_freeze_proptest (12) | `binary(format_freeze_proptest)` | `20260817-211259Z-3750-000000` | 8 | 669s | 124 | 362 |
+| grant_vector_reference (9) | `binary(grant_vector_reference)` | `20260817-212428Z-38913-000000` | 8 | 599s | **0** | 486 |
+
+534 generated / 48 unviable / 0 timeout on every row. The attribution is
+exactly additive: the lib binary kills 437 of the package's 455, the freeze
+table kills the other 18 (computed by artifact-file set math, never paged),
+and the proptest and vector binaries contribute ZERO unique kills. The
+vector-reference null is by design and now measured: its own
+`the_reference_imports_neither_prost_nor_project_code` test pins that it
+imports no project code, so it can never kill a src mutant — it is a corpus/
+conformance guard, not a mutant killer. **The proptest-exception candidate
+set (package-caught ∧ lib-missed ∧ table-missed ∧ vector-missed) is EMPTY**:
+all 18 integration-only kills intersect table-missed as ∅, so every mutant
+the random binary can kill already has a deterministic killer. No
+`format_freeze_table` conversion rows are needed.
+
+The 18 table-only kills, for the record (the lib-blind families): the two
+scalar-rule functions (6 mutants — pinned solely by the exhaustive UCD
+fixture test), const-expression arithmetic in `envelope.rs`
+`*_VALIDITY/TTL_SECS` and `grant.rs` ceilings (7 — the `N * DAY` shape grants
+hit in M4, pinned by the freeze table's constant tests), the external cert
+builder's accepting-direction gates (2), `SubscribeBindError::reason` strings
+(2), and `VerifiedGrantRecord::not_before_unix -> 1` (1, pinned by the golden
+vector's `valid_at` knife-edge).
+
+### The 31, by disposition
+
+**Kill (26)** — every fix is an in-src `#[cfg(test)]` addition; no new test
+binary, no vector regeneration:
+
+- `lib.rs:1695`/`:1698` (`<`→`<=` in `verify_cert`) — both validity bounds
+  are documented INCLUSIVE but no test verifies AT `now == not_before` or
+  `now == not_after`; extend `validity_window_is_enforced_both_ends` with the
+  two at-boundary accepts.
+- `lib.rs:2028` (`AuthorizedSet::is_empty`→`true`) — no test anywhere asserts
+  the non-empty direction; one `assert!(!set.is_empty())` beside the existing
+  `len() == 2`.
+- `grant.rs:141`/`:262` (`format_version`→`1` on both profile accessors) —
+  equivalent-through-current-callers (class 1): every PRODUCTION profile is
+  v1, and the resolver tests compare profiles by derived `PartialEq` (field
+  reads), so the accessor is never observed on a v2 profile; a direct
+  accessor assert on the synthetic v2 profiles the tests already build
+  discriminates it.
+- `grant.rs:920` (`>`→`>=` in `check_record_shape`) — the validity-window
+  ceiling is the ONE ceiling missing the crate's own both-edges convention
+  (records `:4008` and binding `:4064` have it); add window ==
+  `GRANT_MAX_VALIDITY_SECS` legal at mint AND verify, +1 refused at verify
+  via the raw-signed mirror.
+- `grant.rs:1257` (`<`→`==`/`<=`) and `:1263` (`<`→`>`) in `walk_grant_wire`
+  — the fixed-width bounds checks have no exact-edge or mid-buffer fixtures:
+  a 64-bit unknown field ending the buffer (remaining exactly 8), a
+  truncated 64-bit body, a 32-bit field mid-buffer, and a truncated 32-bit
+  body, all as direct `scan_canonical_grant_wire` calls.
+- `grant.rs:1856`–`:1897` (15 accessor stubs on `CurrentGrantRecord`) — only
+  `binding()`/`human_in_loop()`/`profile()` were ever read; extend
+  `mint_and_verify_round_trips_every_class` to assert the full `current.*`
+  surface with distinctive values, plus a `Some(5)` use-count record.
+- `grant.rs:2158` (`>`→`>=` in `verify_grant_set_with_profiles`) — the
+  verify-side seq ceiling: the mint test proves seq == `GRANT_SET_MAX_SEQ`
+  legal but drops the set unverified; capture it and `verify_grant_set` it.
+- `voucher.rs:457` (`VerifiedVoucher::tier`→`1`) — equivalent through the
+  verifier (class 1): `verify_voucher` refuses `tier != VOUCHER_TIER_PAID`,
+  so every verifier-produced value carries tier 1 and the constant stub is
+  unobservable through the public API; a direct in-src construction with
+  tier 7 discriminates it.
+
+**Classify (5)**:
+
+- `grant.rs:237` ×3 (`<`→`==`/`>`/`<=`) and `:239` (`<`→`>`) — a NEW
+  classification flavor: **compile-time-guard mutants**. These are the loop
+  bounds of the `const _: ()` duplicate-class assertion over
+  `MINT_CURRENT_GRANT_PROFILES` (:235–248). All four mutations leave the
+  assertion PASSING on the correct production table (`==`/`>` make the loops
+  no-ops; `<=` runs one extra outer iteration whose inner loop body is
+  unreachable at `i == len`, so nothing is indexed out of bounds). The
+  guard's only observable effect is refusing a hypothetical future WRONG
+  table at compile time, and no runtime test can execute a `const` block's
+  control flow — unkillable by any test, by construction. The property
+  itself remains enforced twice: at compile time for the production table by
+  this guard, and at runtime for synthetic tables by the resolver's
+  ambiguity refusal (`two_mint_current_profiles_for_one_class_refuse_the_mint`).
+- `grant.rs:1170` (`|`→`^` in `walk_grant_wire`) — genuinely equivalent
+  (class 2, the `1<<0`→`1>>0` shape): `key = (u64::from(tag) << 3) |
+  wire_type` where `decode_key` admits only `wire_type <= 5`, so the two
+  operands never share a set bit and `x | y == x ^ y` identically for every
+  reachable input. Verified by hand, not by probe.
+
+### Beyond-instrument hardening (survey findings outside the mutant set)
+
+cargo-mutants swaps `!=`↔`==` and permutes the four orderings, but never
+crosses an equality into an ordering — several survey findings are
+refusal-strength gaps whose regression shape the generator cannot express.
+Recorded here so they don't vanish; the contract-relevant ones ship as
+deterministic rows with the family work (hand-splice `discriminate` proof
+where marked ✱):
+
+1. ✱ `voucher.rs` verify has no `tier = 0` case (the proto3-default value —
+   a billing-adjacent refusal resting on a single `!=`) and no raw
+   `format_version = 0` case; both become `verify_refusal_matrix` rows.
+2. ✱ `subscribe_bind.rs` — every bad-root fixture is SHORTER than 65 bytes;
+   an over-length (97-byte) root row lands in-src and as the freeze table's
+   fifth refusal-table row.
+3. `grant.rs` verify doors (record, set, set-signing-bytes) have no
+   compressed-SEC1 (33-byte) authority-key fixture → `BadAuthorityKey`.
+4. Record-assemble's version-only mismatch (`:1636`, class matches / version
+   differs) has no refusing-direction arm → extend the stale-signer test.
+5. Voucher verify-side zero/inverted validity window (reached via
+   `check_voucher_shape` from verify) — matrix rows via `sign_raw_voucher`.
+6. Duplicate-grant-id multiplicity: every existing case has exactly one
+   duplicated pair; add two distinct dup ids + a triplicate.
+7. `external_cert_signing_bytes`'s weak-capability-key gate has no
+   refusing-direction test (`lib.rs:1421` dies today only via the accepting
+   direction) → drive `weak_capability_slots()` through the external seam.
+8. kind(lib)-blindness pins (attribution hygiene, not new coverage): in-src
+   STRONGBOX accept arm, in-src scalar-rule spot cases.
+9. Recorded-only, no test: the `with_capacity` arithmetic sites
+   (`envelope.rs:294` and kin) are capacity-hint equivalents;
+   `relay_url_canonical`'s missing-host arm is unreachable for https (the
+   url crate refuses an empty host on special schemes); envelope's
+   verify-side `check_shape` arms and clause-precedence, snapshot
+   `BadPayload`-by-name tightening, and the verify-side same-URL relay
+   posture are diagnostic-grade deferrals. The relay password-only-userinfo
+   row (making an incidental `||` kill intentional) ships with the lib
+   family as the one exception.
+
+### Remaining work-list (families, then close)
+
+lib.rs family (kills for :1695/:1698/:2028 + items 7/8/9-userinfo) →
+grant.rs family (the 22 grant kills + items 3/4/6) → voucher/subscribe_bind
+family (the :457 kill + items 1/2/5 + the two splice proofs) → close: full
+`scripts/gate.sh`, then the evidence pair (package at jobs 4 against the
+baseline) plus the four binary re-sweeps (jobs 8) on the final immutable
+commit, expected residue exactly the 5 classifications above.
 
 ## Disposition
 
