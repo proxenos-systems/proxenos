@@ -624,6 +624,20 @@ mod tests {
     }
 
     #[test]
+    fn verified_accessors_report_the_payload_not_a_constant() {
+        // Only a direct construction can carry a non-paid tier: the verifier
+        // refuses everything else, which would otherwise mask a constant-1
+        // accessor stub forever.
+        let v = VerifiedVoucher {
+            payload: RelayVoucherPayload {
+                tier: 7,
+                ..valid_payload()
+            },
+        };
+        assert_eq!(v.tier(), 7);
+    }
+
+    #[test]
     fn mint_verify_round_trip_exposes_the_verified_fields() {
         let k = issuer();
         let voucher = mint_voucher(&k, valid_payload()).unwrap();
@@ -810,6 +824,27 @@ mod tests {
                 VoucherError::UnsupportedVersion,
             ),
             ("unknown tier", |p, _| p.tier = 2, VoucherError::UnknownTier),
+            // The proto3-default tier: an omitted field decodes as 0, and the
+            // refusal rests on a single `!=` no generated mutant can regress
+            // into an ordering — pinned deterministically here.
+            ("zero tier", |p, _| p.tier = 0, VoucherError::UnknownTier),
+            (
+                "raw zero version",
+                |p, _| p.format_version = 0,
+                VoucherError::UnsupportedVersion,
+            ),
+            // The verify-side re-enforcement of the mint-only window shapes:
+            // a rogue signer's zero or inverted window must die at verify too.
+            (
+                "zero window",
+                |p, _| p.expires_at_unix = p.issued_at_unix,
+                VoucherError::Malformed,
+            ),
+            (
+                "inverted window",
+                |p, _| p.expires_at_unix = p.issued_at_unix - 1,
+                VoucherError::Malformed,
+            ),
             (
                 "over-max window",
                 |p, _| p.expires_at_unix = p.issued_at_unix + VOUCHER_MAX_VALIDITY_SECS + 1,

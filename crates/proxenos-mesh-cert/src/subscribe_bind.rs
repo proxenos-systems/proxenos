@@ -220,6 +220,13 @@ mod tests {
             subscribe_bind_signing_bytes(&NONCE, JWS, &[]),
             Err(SubscribeBindError::BadRootKey)
         );
+        // Over-length: the fixed-width layout admits exactly 65 bytes, and
+        // every other bad-root fixture is shorter — an ordering-shaped
+        // regression of the length gate would accept this.
+        assert_eq!(
+            subscribe_bind_signing_bytes(&NONCE, JWS, &[0x11; 97]),
+            Err(SubscribeBindError::BadRootKey)
+        );
     }
 
     /// The label is a PREFIX, so a cross-family confusion is structural: no
