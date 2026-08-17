@@ -35,14 +35,19 @@ use tokio_util::sync::CancellationToken;
 /// distinguishable from an unset field.
 const GRANT_LOCAL_ENDPOINT: [u8; 32] = [0x5e; 32];
 
-struct Harness {
+// The harness and its wire helpers are pub(crate): the other integration
+// modules of this one binary (credentials, pools, …) drive the same live
+// kernel over the same UDS listener — ONE shared harness, extended here,
+// rather than a per-module fork (the kernel-dispatch kickoff's option 1,
+// decided at the first Part-B module).
+pub(crate) struct Harness {
     _state: TempDir,
     _sock: TempDir,
     socket_path: PathBuf,
     listener_task: tokio::task::JoinHandle<()>,
-    kernel: Arc<Kernel>,
-    store: Option<Store>,
-    shutdown: CancellationToken,
+    pub(crate) kernel: Arc<Kernel>,
+    pub(crate) store: Option<Store>,
+    pub(crate) shutdown: CancellationToken,
     /// The membership handle the grant plane reads, so a test can enrol the
     /// seat the way the mesh supervisor's install gate would. `None` unless a
     /// plane was installed.
@@ -50,7 +55,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         Self::start_inner(false, None).await
     }
 
@@ -180,11 +185,11 @@ impl Harness {
         }
     }
 
-    async fn connect(&self) -> Connection {
+    pub(crate) async fn connect(&self) -> Connection {
         Connection::connect(&self.socket_path).await.unwrap()
     }
 
-    async fn shutdown(mut self) {
+    pub(crate) async fn shutdown(mut self) {
         self.shutdown.cancel();
         let _ = self.listener_task.await;
         if let Some(store) = self.store.take() {
@@ -204,7 +209,7 @@ impl Harness {
     }
 }
 
-fn open_session_frame(req_id: u64) -> proto::ClientFrame {
+pub(crate) fn open_session_frame(req_id: u64) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::OpenSession(
@@ -215,6 +220,85 @@ fn open_session_frame(req_id: u64) -> proto::ClientFrame {
             },
         )),
     }
+}
+
+/// The one sanctioned way for a test to read a response frame: bounded at
+/// 5 s, so a mutated handler that silently stops responding fails the test
+/// fast instead of hanging a mutation sweep (the 82d6946 rule).
+pub(crate) async fn recv_frame(conn: &mut Connection) -> proto::ServerFrame {
+    tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+        .await
+        .expect("no response within 5s — a dispatch handler likely dropped the frame")
+        .unwrap()
+        .unwrap()
+}
+
+/// Open the session (request id 1) and hand back the response — every new
+/// module's first step.
+pub(crate) async fn open_session(conn: &mut Connection) -> proto::OpenSessionResponse {
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let frame = recv_frame(conn).await;
+    assert_eq!(frame.request_id, 1);
+    match frame.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => r,
+        other => panic!("expected OpenSession, got {other:?}"),
+    }
+}
+
+/// Seed a SECOND user with their own auth method and open session, raw-SQL
+/// style (the `capabilities_e2e.rs::pre_seed_user_b` technique over the
+/// harness's own pool) — the only practical cross-user fixture without a
+/// second real peer, used by the ownership-opacity tests. Returns B's ids;
+/// rows B owns are then minted through the real engine/broker under them.
+pub(crate) async fn seed_user_b(
+    pool: &sqlx::SqlitePool,
+) -> (proxenos_types::UserId, proxenos_types::SessionId) {
+    use time::format_description::well_known::Rfc3339;
+    let now = time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (time::OffsetDateTime::now_utc() + time::Duration::days(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let user_id = uuid::Uuid::new_v4();
+    let auth_id = uuid::Uuid::new_v4();
+    let session_id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, 'user-b-fixture', 'User B (opacity fixture)', 'active', ?, ?)",
+    )
+    .bind(user_id.to_string())
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    // A UID string the connecting OS user can never collide with.
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', '{\"uid_or_sid\":\"99999999\"}', ?)",
+    )
+    .bind(auth_id.to_string())
+    .bind(user_id.to_string())
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, opened_at, expires_at) \
+         VALUES (?, ?, ?, 'b-fixture', '0.0.0', 'localhost', ?, ?)",
+    )
+    .bind(session_id.to_string())
+    .bind(user_id.to_string())
+    .bind(auth_id.to_string())
+    .bind(&now)
+    .bind(&later)
+    .execute(pool)
+    .await
+    .unwrap();
+    (
+        proxenos_types::UserId(user_id),
+        proxenos_types::SessionId(session_id),
+    )
 }
 
 fn ping_frame(req_id: u64) -> proto::ClientFrame {
@@ -746,7 +830,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 
 /// Find the session's seeded capability of `grant_kind` over the wire and
 /// revoke it. Uses request ids `req_id` and `req_id + 1`.
-async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &str) {
+pub(crate) async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &str) {
     conn.send(&proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::ListCapabilities(
@@ -796,7 +880,7 @@ async fn revoke_seeded_grant(conn: &mut Connection, req_id: u64, grant_kind: &st
     ));
 }
 
-fn issue_capability_frame(
+pub(crate) fn issue_capability_frame(
     req_id: u64,
     grant: &CapabilityGrant,
     binding: &str,
@@ -1007,7 +1091,7 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
     }
 }
 
-async fn expect_error(conn: &mut Connection, req_id: u64, code: &str) -> String {
+pub(crate) async fn expect_error(conn: &mut Connection, req_id: u64, code: &str) -> String {
     let frame: proto::ServerFrame =
         tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
             .await

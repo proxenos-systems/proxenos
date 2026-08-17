@@ -523,6 +523,48 @@ handler-body mutant that stops responding must fail fast, never hang the
 sweep (the 82d6946 lesson, made a day-one rule) — and `tokio`'s dev-only
 `test-util` feature (paused-clock tests; see the ready-wait note above).
 
+### Part B / dispatch-credentials — closed (43 baseline survivors: 41 killed, 2 classified)
+
+The first zero-coverage dispatch module, and the harness decision it forced
+(the kickoff's "make it explicitly in your first commit"): **one shared
+harness** — `handshake.rs`'s `Harness` and its wire helpers went
+`pub(crate)` and every new module drives the same live kernel over the same
+UDS listener (`tests/integration/credentials.rs` is the first consumer).
+The kickoff's fallback of a small dedicated harness for `capabilities.rs`
+is dropped as strictly-more-drift now that the shared one is importable. A
+`seed_user_b` helper (the `capabilities_e2e.rs::pre_seed_user_b` raw-SQL
+identity trio over the harness's own pool) is the standing cross-user
+fixture; rows user B owns are then minted through the REAL engine/broker
+under B's ids, never raw-inserted.
+
+New coverage mirrors `credentials_e2e.rs`: the enroll/get/list round-trip,
+rotate+revoke of an own credential, handle issuance with the
+use-count-limit sentinel (wire `0` = stored `None`, non-zero stored as-is —
+the `:422` comparison), handle revocation through the credential-ownership
+chain, the DuplicateLabel broker refusal mapped to `bad_request`, and the
+ownership-opacity sweep (existing-but-B-owned credential/handle/capability
+ids all answer the same `not_found` a nonexistent id does, and A's probes
+leave B's rows untouched). In-src: the full `credential_error_wire_code`
+table (16 constructible variants pinned) and a field-exact
+`credential_to_metadata` projection test.
+
+File-scoped evidence, `dispatch/{credentials.rs,shared.rs}` (shared.rs
+re-swept because its deferred `check_supplied_capability -> Ok(None)`
+could only die here): run `20260817-182506Z-31311-000000` — 60 generated /
+54 caught / **3 missed** / 3 unviable / 0 timeout. The deferral is
+confirmed killed; the 3 remaining are `shared.rs:63` `>` → `>=` (classified
+under Part A) plus two new classifications:
+
+- `credentials.rs:608` delete arm `BackendError::Other(_)` and
+  `credentials.rs:619` delete arm `AuditWrite(_) | Storage(_)` — both
+  wildcard-shadowed equivalents: each deleted arm falls through to a
+  catch-all producing the identical `(internal, "internal error")` wire
+  pair; the only difference is which diagnostic `warn!` line fires
+  ("internal credential error" vs "unhandled … variant"), which is not a
+  contract any test should pin (unlike `grant_plane.rs`'s second-user
+  warning, which IS documented behaviour and got a subscriber-counting
+  test in Part A).
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a
