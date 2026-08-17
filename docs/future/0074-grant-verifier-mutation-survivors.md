@@ -24,7 +24,7 @@ this commit:
 | `proxenos-grants` | **CLOSED** — 44 survivors found (package sweep), all fixed; 0 remaining |
 | `proxenos-capabilities` | **CLOSED** — 53 survivors found, 52 fixed, 1 genuinely unkillable (documented) |
 | `proxenos-credentials` | **CLOSED** — 36 survivors found, 33 fixed, 3 ignore-gated (real-keychain smoke tests, documented) |
-| `proxenos-kernel` | not yet swept |
+| `proxenos-kernel` | **OPEN, scope-revised** — instrument-blocking hang fixed (see below); 222 survivors found, 0 fixed; NOT a small pass — see "Why kernel is not being closed tonight" |
 | `proxenos-mesh-cert` | not yet swept |
 
 **Measured throughput** (grants' first sweep, `mutants-crate-parallel --jobs
@@ -336,23 +336,127 @@ instead so the ledger stays honest.
 (`delete`) — the ignore-gated real-keychain survivors documented above, no
 others.
 
+## `proxenos-kernel` — OPEN, scope-revised (instrument fix landed, survivor-killing not started)
+
+### The instrument-blocking hang (fixed, committed)
+
+The first package sweep (`mutants-crate-parallel --jobs 4`) came back
+`instrument_error`/`mutant_timeout`, not a survivor verdict — 15 of 354
+mutants timed out (`caught=86, missed=222, timeout=15, unviable=31`). Per
+the evidence rules, a timeout poisons the WHOLE run's verdict; no mutant in
+this crate could be measured until every timeout was eliminated. All 15
+localized to `dispatch/{mod,capabilities,grants,mesh,shared}.rs` — every one
+a mutation replacing a handler body with `Ok(())`, deleting a `!` on a gate
+check, or stubbing `send_error`/`require_session_grant`/`require_grant_read`
+— i.e. every one is "the handler silently stops writing a response frame."
+Traced the mechanism: `crates/proxenos-kernel/tests/integration/handshake.rs`
+drives the kernel over a real `Connection` (UDS) and reads responses via a
+raw `conn.recv().await.unwrap().unwrap()` with no bound. `Connection::recv`
+(`proxenos-ipc`) has no internal timeout of its own. When a mutated handler
+never calls `conn.send(...)`, the peer's `recv()` blocks forever — not a
+slow-but-finite test, a genuine unbounded hang that no amount of raising
+cargo-mutants' per-mutant timeout budget would resolve (it would only take
+longer to reach the same timeout verdict).
+
+Fix: wrapped all 38 occurrences of `conn.recv().await.unwrap().unwrap();` in
+`handshake.rs` (the only file with this pattern; `grant_ledger.rs` and
+`recipe_launch.rs` don't use it) in a bounded
+`tokio::time::timeout(Duration::from_secs(5), conn.recv())`. Purely
+mechanical and uniform — every occurrence used the identical tail, so this
+is a single `replace_all`, not 38 individual judgment calls. Test-file-only,
+strengthens nothing away: on correct code every response arrives in
+milliseconds (confirmed: `cargo nextest run -p proxenos-kernel` — 53 tests,
+0.741s total, all under the 5s bound), and on a hang-inducing mutation the
+test now fails fast and deterministically instead of blocking until an
+external timeout kills the whole sweep. Re-ran the package sweep after the
+fix: `caught` rose from 86 to 101 (exactly the 15 that were timing out),
+`timeout` dropped to 0, verdict is now a valid `violated` — confirming the
+fix's effect was precisely scoped, nothing else moved. This is the crate's
+now-valid "before" baseline: run `20260817-100207Z-38853-000000` — 354
+generated, 101 caught, **222 missed**, 31 unviable, 0 timeout.
+
+### Why kernel is not being closed tonight
+
+Paged the full 222-item violation list. Roughly 180 of them are not
+edge-case gaps in already-tested code (the shape grants/capabilities/
+credentials all were) — they are **whole handler functions with zero
+existing test exercise**, concentrated in seven dispatch modules that no
+integration test touches at all:
+
+- `dispatch/credentials.rs` (~44) — enroll/list/get/rotate/revoke credential,
+  issue/revoke handle, and an 18-arm error-code mapping match, all untested.
+- `dispatch/pools.rs` (~36) — register/remove/list/get backend, list/get
+  pool, calibrate, class-override get/set, all untested.
+- `dispatch/recipes.rs` (~24) — register/remove/list/get/launch recipe,
+  network-policy read, all untested.
+- `dispatch/sandbox.rs` (~30) — create/destroy/signal/exec/attach/list/get
+  sandbox, network-event listing, all untested.
+- `dispatch/routing.rs` (~15) — dry-run, alias set/remove/list/get, all
+  untested.
+- `dispatch/jobs.rs` (~6) — async job submit/status/list, untested.
+- `dispatch/capabilities.rs` (~20 of its total) — get/issue/attenuate
+  capability handlers untested (list/revoke were already covered).
+
+Only a thin slice of the kernel's dispatch surface — ping, identity,
+session lifecycle, local QueryAudit, peer-audit (tag 96), fleet-view (tag
+97), mesh-status (tag 98), installed-grants (tag 99), and the recipe-launch
+flow — has any integration coverage at all (`handshake.rs`,
+`grant_ledger.rs`, `recipe_launch.rs`). This was not visible from the
+crate's mutant COUNT alone (355, in the kickoff's original inventory,
+looked comparable to mesh-cert's per-binary slices) — it only became visible
+after paging every violation and grouping by file.
+
+Several of the untested checks are owner-scoping security boundaries
+(`c.owner_user == user_id` guards repeated across capabilities/credentials/
+sandbox handlers) — exactly the kind of code that needs carefully-designed,
+correctly-reasoned tests, not a mechanical "assert whatever it currently
+does" pass done at volume under time pressure. Writing real IPC-level
+coverage for seven previously-untested subsystems — happy path, gate-denial
+path, and error-mapping path per handler, each requiring a live `Kernel` +
+`Connection` harness the way `handshake.rs`'s does — is a multi-day
+engineering effort scoped correctly, not an overnight mutation-hardening
+pass. Per the kickoff's own instruction ("I would much rather find two
+crates properly done... than five crates half-done or a tree I have to
+untangle"), and per the plan-template convention for non-trivial scope
+changes, this needs a proposed plan and the founder's sign-off before a
+large volume of new security-relevant test code lands unsupervised — not a
+unilateral overnight decision. Stopping here rather than either rushing 180
+tests or leaving the timeout-fix uncommitted.
+
+### The proof (partial — instrument fix only, no survivors killed yet)
+
+| | run id | generated | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|---|
+| first sweep (invalid) | `20260817-094413Z-2288-000000` | 354 | 86 | 222 | 31 | 15 (instrument_error) |
+| after timeout fix (valid baseline) | `20260817-100207Z-38853-000000` | 354 | 101 | **222** | 31 | 0 |
+
+`caught` rose by exactly 15 (the timeout count dropping to 0); `missed`
+unchanged at 222, confirming the fix touched only the previously-unmeasurable
+mutants and nothing else. No evidence sweep has been run against a fixed
+`missed` count — that's the next crate session's first step, once the scope
+above has a plan.
+
 ## Disposition
 
-Grants, capabilities, and credentials are closed. Remaining crates in scope —
-`proxenos-kernel`, `proxenos-mesh-cert` — are not yet swept under M5. When
-picked up: the unit of work is one deterministic test per surviving row,
-added to the file's semantically-owning existing test destination — **not
-necessarily a `*_table.rs` twin**: that was true for grants
-(`binding_table.rs`, `verify_table.rs` exist) and mostly true for
+Grants, capabilities, and credentials are closed. `proxenos-kernel` has a
+committed instrument fix (the timeout hang) but its 222 survivors are NOT
+started — see its section above for why. `proxenos-mesh-cert` is not yet
+swept under M5 at all. When kernel is picked up under an agreed plan, and
+when mesh-cert is picked up: the unit of work is one deterministic test per
+surviving row, added to the file's semantically-owning existing test
+destination — **not necessarily a `*_table.rs` twin**: that was true for
+grants (`binding_table.rs`, `verify_table.rs` exist) and mostly true for
 capabilities (`attenuation_table.rs` exists but most of its 53 survivors
 belonged in `engine.rs`'s and `store.rs`'s ordinary integration test files,
 or in-`src` for the two mutations only reachable through a private fn), but
 is not a crate-general rule. Credentials had no `*_table.rs` file at all —
 every new case landed in the owning integration module
 (`broker_handles.rs`, `broker_writes.rs`, `resolver.rs`, `store.rs`) or,
-for four `pub(crate)`/fully-private functions, directly in-`src`.
-`proxenos-kernel` is expected to need the same routing. Re-run the sweep per
-crate until `missed` is 0 or the remainder is classified
+for four `pub(crate)`/fully-private functions, directly in-`src`. Kernel's
+183 dispatch-module survivors will need NEW integration test files (one per
+untested dispatch module, mirroring `handshake.rs`'s `Harness` pattern) —
+not a routing decision inside existing files. Re-run the sweep per crate
+until `missed` is 0 or the remainder is classified
 (platform-cfg'd, killed by another crate, doctest-only pin, equivalent through
 every public-API call site and fixed with a direct private-fn test instead,
 GENUINELY unkillable by any test (a mathematically-identical mutant — see

@@ -258,7 +258,12 @@ async fn first_frame_must_be_open_session() {
     let mut conn = h.connect().await;
 
     conn.send(&ping_frame(7)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 7);
     match frame.body {
         Some(proto::server_frame::Body::Error(e)) => {
@@ -291,7 +296,12 @@ async fn the_handshake_latches_the_grant_plane_subject() {
 
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let resp = match frame.body {
         Some(proto::server_frame::Body::OpenSession(r)) => r,
         other => panic!("expected OpenSession, got {other:?}"),
@@ -334,7 +344,12 @@ async fn an_ambiguous_seat_latches_no_subject() {
     let first = Harness::start().await;
     let mut conn = first.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     match frame.body {
         Some(proto::server_frame::Body::OpenSession(_)) => {}
         other => panic!("expected OpenSession, got {other:?}"),
@@ -363,7 +378,12 @@ async fn an_ambiguous_seat_latches_no_subject() {
     let plane = h.kernel.grants.clone().expect("the harness installed one");
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     match frame.body {
         Some(proto::server_frame::Body::OpenSession(_)) => {}
         other => panic!("the session must still open; only the latch declines: {other:?}"),
@@ -386,7 +406,12 @@ async fn session_lifecycle_in_process() {
 
     // OpenSession.
     conn.send(&open_session_frame(1)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 1);
     let session_resp = match frame.body {
         Some(proto::server_frame::Body::OpenSession(r)) => r,
@@ -400,7 +425,12 @@ async fn session_lifecycle_in_process() {
 
     // Ping.
     conn.send(&ping_frame(2)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 2);
     match frame.body {
         Some(proto::server_frame::Body::Ping(p)) => {
@@ -411,7 +441,12 @@ async fn session_lifecycle_in_process() {
 
     // GetIdentity.
     conn.send(&get_identity_frame(3)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::GetIdentity(i)) => {
@@ -424,7 +459,12 @@ async fn session_lifecycle_in_process() {
 
     // QueryAudit (since_sequence = 0, no filter).
     conn.send(&query_audit_frame(4)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 4);
     match frame.body {
         Some(proto::server_frame::Body::QueryAudit(q)) => {
@@ -439,7 +479,12 @@ async fn session_lifecycle_in_process() {
 
     // CloseSession.
     conn.send(&close_session_frame(5)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 5);
     match frame.body {
         Some(proto::server_frame::Body::CloseSession(_)) => {}
@@ -466,14 +511,24 @@ async fn shutdown_signals_unavailable() {
     let mut conn = h.connect().await;
 
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     // Trigger shutdown while the dispatch loop is idle.
     h.shutdown.cancel();
 
     // The biased select! arm picks up cancellation first and emits an
     // UNAVAILABLE Error frame with request_id == 0.
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 0);
     match frame.body {
         Some(proto::server_frame::Body::Error(e)) => {
@@ -491,10 +546,20 @@ async fn second_open_session_is_bad_request() {
     let mut conn = h.connect().await;
 
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     conn.send(&open_session_frame(2)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 2);
     match frame.body {
         Some(proto::server_frame::Body::Error(e)) => {
@@ -512,14 +577,24 @@ async fn missing_body_is_bad_request() {
     let mut conn = h.connect().await;
 
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     let empty = proto::ClientFrame {
         request_id: 99,
         body: None,
     };
     conn.send(&empty).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 99);
     match frame.body {
         Some(proto::server_frame::Body::Error(e)) => {
@@ -604,7 +679,12 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
 }
 
 async fn expect_error(conn: &mut Connection, req_id: u64, code: &str) -> String {
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, req_id);
     match frame.body {
         Some(proto::server_frame::Body::Error(e)) => {
@@ -623,7 +703,12 @@ async fn query_peer_audit_unavailable_without_mesh() {
     let h = Harness::start().await;
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     conn.send(&query_peer_audit_frame(2, "dev-anywhere"))
         .await
@@ -649,7 +734,12 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     conn.send(&query_peer_audit_frame(2, "dev-b"))
         .await
@@ -663,7 +753,12 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
 
     // No phantom mesh.a2a_requested on the chain.
     conn.send(&query_audit_frame(3)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     match frame.body {
         Some(proto::server_frame::Body::QueryAudit(q)) => {
             assert!(
@@ -691,7 +786,12 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let session_id = match open.body {
         Some(proto::server_frame::Body::OpenSession(r)) => r.session_id,
         other => panic!("expected OpenSession, got {other:?}"),
@@ -705,7 +805,12 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     conn.send(&query_peer_audit_frame(3, "dev-remote"))
         .await
         .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::QueryPeerAudit(r)) => {
@@ -747,7 +852,12 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     // delegation (the empty-device bad_request produced none; the refused
     // and unknown dials still recorded the authorized intent).
     conn.send(&query_audit_frame(6)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     match frame.body {
         Some(proto::server_frame::Body::QueryAudit(q)) => {
             let requested: Vec<_> = q
@@ -798,7 +908,12 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     let h = Harness::start().await;
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     // Handle unset (kernel-level tests never install it): unavailable —
     // AFTER the session gate, so the wire surface is stable regardless of
@@ -870,7 +985,12 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     );
 
     conn.send(&query_fleet_view_frame(3)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::QueryFleetView(q)) => {
@@ -901,7 +1021,12 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let pool_manage_id = match frame.body {
         Some(proto::server_frame::Body::ListCapabilities(l)) => l
             .capabilities
@@ -923,7 +1048,12 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert!(matches!(
         frame.body,
         Some(proto::server_frame::Body::RevokeCapability(_))
@@ -978,13 +1108,23 @@ async fn query_mesh_status_gates_and_relays_the_report() {
     let h = Harness::start().await;
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     // Handle unset = mesh off (no [mesh] config, a mesh-less build, or the
     // pre-wire window): the clean disabled shape — a SUCCESS response, so
     // the pane's empty state needs no error-code archaeology.
     conn.send(&query_mesh_status_frame(2)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 2);
     match frame.body {
         Some(proto::server_frame::Body::QueryMeshStatus(s)) => {
@@ -1062,7 +1202,12 @@ async fn query_mesh_status_gates_and_relays_the_report() {
     assert!(h.kernel.mesh_status.set(source.clone()).is_ok());
 
     conn.send(&query_mesh_status_frame(3)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::QueryMeshStatus(s)) => {
@@ -1090,7 +1235,12 @@ async fn query_mesh_status_gates_and_relays_the_report() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let pool_manage_id = match frame.body {
         Some(proto::server_frame::Body::ListCapabilities(l)) => l
             .capabilities
@@ -1112,7 +1262,12 @@ async fn query_mesh_status_gates_and_relays_the_report() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert!(matches!(
         frame.body,
         Some(proto::server_frame::Body::RevokeCapability(_))
@@ -1201,13 +1356,23 @@ fn installed_grants_frame(req_id: u64) -> proto::ClientFrame {
 async fn read_installed_grants(h: &Harness) -> proto::QueryInstalledGrantsResponse {
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let session_user = match frame.body {
         Some(proto::server_frame::Body::OpenSession(r)) => r.user_id,
         other => panic!("expected OpenSession, got {other:?}"),
     };
     conn.send(&installed_grants_frame(2)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert_eq!(frame.request_id, 2);
     let resp = match frame.body {
         Some(proto::server_frame::Body::QueryInstalledGrants(r)) => r,
@@ -1457,7 +1622,12 @@ async fn installed_grants_refuses_a_session_without_system_metadata() {
     let h = Harness::start_with_grant_plane().await;
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     conn.send(&proto::ClientFrame {
         request_id: 2,
@@ -1469,7 +1639,12 @@ async fn installed_grants_refuses_a_session_without_system_metadata() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     let system_metadata_id = match frame.body {
         Some(proto::server_frame::Body::ListCapabilities(l)) => l
             .capabilities
@@ -1483,7 +1658,12 @@ async fn installed_grants_refuses_a_session_without_system_metadata() {
 
     // Held: the read answers.
     conn.send(&installed_grants_frame(3)).await.unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert!(matches!(
         frame.body,
         Some(proto::server_frame::Body::QueryInstalledGrants(_))
@@ -1500,7 +1680,12 @@ async fn installed_grants_refuses_a_session_without_system_metadata() {
     })
     .await
     .unwrap();
-    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
     assert!(matches!(
         frame.body,
         Some(proto::server_frame::Body::RevokeCapability(_))
@@ -1521,7 +1706,12 @@ async fn installed_grants_is_unavailable_without_a_plane() {
     let h = Harness::start().await; // no grant plane
     let mut conn = h.connect().await;
     conn.send(&open_session_frame(1)).await.unwrap();
-    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
 
     conn.send(&installed_grants_frame(2)).await.unwrap();
     let msg = expect_error(&mut conn, 2, error_codes::UNAVAILABLE).await;
