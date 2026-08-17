@@ -626,6 +626,30 @@ File-scoped evidence: run `20260817-184517Z-50995-000000` — 47 generated /
   `20260817-185443Z-63912-000000`, `discriminate` MET, 1 run / 1 failed.
   Splice reverted; the cross-crate pin is proved to fire.
 
+The mid-point full package sweep after pools (run
+`20260817-185839Z-67486-000000`): 354 generated / 234 caught / **89
+missed** / 31 unviable / 0 timeout — the 89 are exactly the four unswept
+modules (sandbox 35 · recipes 26 · routing 13 · jobs 6) plus the 8
+classifications above and the one remaining deferral
+(`sandbox_create.rs:258`). A bonus: `sandbox_create.rs:134`'s owner guard
+was killed CROSS-MODULE by the credentials opacity test — the shared
+supplied-capability gate delegates to it, so "naming B's capability id"
+exercised the connection-free twin.
+
+### Part B / dispatch-routing — closed (13 baseline survivors: all 13 killed)
+
+File-scoped run `20260817-191356Z-12090-000000` — 14 generated / 13
+caught / **0 missed** / 1 unviable / 0 timeout. Wire coverage in
+`tests/integration/routing.rs`: the registries-absent arm; the alias CRUD
+round-trip with the idempotent `existed` and an empty-name validation
+refusal through the route-error mapper; the three dry-run outcomes over a
+probe-seeded routable pool (Decided / NoEligible under an over-sized
+`min_context` — which discriminates the dropped-constraint mutation — /
+Unresolved) plus alias resolution; and the byzantion/4.2 fleet-merge
+branch nothing else in the repo exercised — a NON-empty `FleetView` with
+`route_merge: true` makes a peer-only model routable and the decision
+carries `remote_device_uuid` attribution.
+
 ## Disposition
 
 Grants, capabilities, and credentials are closed. `proxenos-kernel` has a
