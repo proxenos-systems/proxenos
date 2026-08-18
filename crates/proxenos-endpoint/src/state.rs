@@ -51,6 +51,14 @@ pub struct EndpointState {
     /// [`EndpointState::with_mesh_dialer`] (the constructor stays
     /// dialer-free — every pre-4.3 call site is untouched).
     pub mesh_dialer: Option<Arc<dyn crate::mesh_dialer::MeshInferenceDialer>>,
+    /// The hosted-egress authorization seam (gortyn/1.1, ADR 0029). `Some` IFF
+    /// the daemon resolved a `[grants]` posture that EVALUATES (`audit` or
+    /// `on`) — so an absent or `off` table leaves the gate structurally dead
+    /// and hosted handling byte-identical to a pre-plane daemon. Installed via
+    /// [`EndpointState::with_egress_authorizer`] (the
+    /// [`EndpointState::with_mesh_dialer`] builder twin — the constructor stays
+    /// authorizer-free, so every pre-gortyn call site is untouched).
+    pub egress_authorizer: Option<Arc<dyn crate::egress_grant::EgressAuthorizer>>,
 }
 
 impl EndpointState {
@@ -79,6 +87,7 @@ impl EndpointState {
             adapters,
             fleet_view,
             mesh_dialer: None,
+            egress_authorizer: None,
         }
     }
 
@@ -90,6 +99,18 @@ impl EndpointState {
         dialer: Arc<dyn crate::mesh_dialer::MeshInferenceDialer>,
     ) -> Self {
         self.mesh_dialer = Some(dialer);
+        self
+    }
+
+    /// Install the hosted-egress authorizer (gortyn/1.1). Builder style, for
+    /// the same reason as [`Self::with_mesh_dialer`]: the daemon calls it iff
+    /// its resolved `[grants]` posture evaluates, and no other construction
+    /// site changes at all.
+    pub fn with_egress_authorizer(
+        mut self,
+        authorizer: Arc<dyn crate::egress_grant::EgressAuthorizer>,
+    ) -> Self {
+        self.egress_authorizer = Some(authorizer);
         self
     }
 }

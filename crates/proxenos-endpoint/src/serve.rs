@@ -170,6 +170,17 @@ pub enum ServeError {
     /// A structural fault (registry read failure). Wire reason `internal`,
     /// never audited as a denial.
     Internal(String),
+    /// The seat's grant plane refused this HOSTED dispatch attempt
+    /// (gortyn/1.1, ADR 0029). Carries the daemon's append-only denial reason
+    /// as OWNED data — a recorded deviation from this enum's `&'static str`
+    /// habit, because the reason crosses the object-safe
+    /// [`crate::EgressAuthorizer`] seam and the seam deliberately knows no
+    /// grants vocabulary to borrow from.
+    ///
+    /// Before-first-byte and failover-eligible: this candidate is refused, not
+    /// the request. A chain that reaches exhaustion on nothing BUT grant
+    /// denials answers 403 naming the reason (see `forward_chain`).
+    EgressDenied(String),
 }
 
 impl ServeError {
@@ -183,6 +194,14 @@ impl ServeError {
             ServeError::HostedExcluded => "hosted_excluded",
             ServeError::Saturated => "saturated",
             ServeError::MalformedBody => "malformed",
+            // Registered for completeness and structurally unreachable on the
+            // mesh plane (the `unexpected_op` precedent): the gate runs only
+            // for `ServeConsumer::EndpointDispatch`, and a hosted target
+            // cannot reach `serve_target` at all — `resolve_serve_target`
+            // fast-rejects it `hosted_excluded` first. `audit_as_denied` is
+            // false, so this string can never enter the
+            // `mesh.inference_denied` vocabulary either.
+            ServeError::EgressDenied(_) => "grant_denied",
             ServeError::CredentialUnavailable(_)
             | ServeError::ConnectFailed(_)
             | ServeError::UpstreamBodyRead(_)
@@ -194,25 +213,54 @@ impl ServeError {
     /// that happens before the first response byte except structural faults.
     /// [`ServeError::UpstreamBodyRead`] is the one after-first-byte arm:
     /// never failed over.
+    /// An exhaustive `match`, not a `matches!`, DELIBERATELY (gortyn/1.1): a
+    /// `matches!` silently answers `false` for a variant nobody remembered to
+    /// classify, and "not failover-eligible" is the arm that turns a
+    /// per-candidate refusal into a whole-request 500. The next variant must
+    /// be a compile error here, exactly as it already is in
+    /// [`ServeError::wire_reason`].
     pub fn failover_eligible(&self) -> bool {
-        matches!(
-            self,
-            ServeError::CredentialUnavailable(_) | ServeError::ConnectFailed(_)
-        )
+        match self {
+            ServeError::CredentialUnavailable(_)
+            | ServeError::ConnectFailed(_)
+            // A grant denial refuses this CANDIDATE. The chain walks on so a
+            // seat granted local inference and not hosted still serves from a
+            // local pool ranked below the hosted one; a chain with nothing
+            // else left answers 403, never a laundered 502.
+            | ServeError::EgressDenied(_) => true,
+            ServeError::UnknownPool
+            | ServeError::NotRoutable
+            | ServeError::HostedExcluded
+            | ServeError::Saturated
+            | ServeError::MalformedBody
+            | ServeError::UpstreamBodyRead(_)
+            | ServeError::Internal(_) => false,
+        }
     }
 
     /// True iff the mesh handler audits `mesh.inference_denied` for it: the
     /// admission rejects + `malformed`. Internal faults refuse `internal` on
     /// the wire WITHOUT the denied audit (the phase-3 rule).
+    /// Exhaustive for the same reason as [`ServeError::failover_eligible`] —
+    /// a forgotten variant would default to "not a denial" and vanish from the
+    /// audit chain.
     pub fn audit_as_denied(&self) -> bool {
-        matches!(
-            self,
+        match self {
             ServeError::UnknownPool
-                | ServeError::NotRoutable
-                | ServeError::HostedExcluded
-                | ServeError::Saturated
-                | ServeError::MalformedBody
-        )
+            | ServeError::NotRoutable
+            | ServeError::HostedExcluded
+            | ServeError::Saturated
+            | ServeError::MalformedBody => true,
+            // The DAEMON authorizer writes `grant.allowed`/`grant.denied` — it
+            // is where the posture, the grant id and the enforcement point
+            // are. A second row here would double-count, and this variant
+            // cannot reach the mesh handler in any case.
+            ServeError::EgressDenied(_)
+            | ServeError::CredentialUnavailable(_)
+            | ServeError::ConnectFailed(_)
+            | ServeError::UpstreamBodyRead(_)
+            | ServeError::Internal(_) => false,
+        }
     }
 }
 
@@ -225,7 +273,11 @@ impl std::fmt::Display for ServeError {
             ServeError::CredentialUnavailable(s)
             | ServeError::ConnectFailed(s)
             | ServeError::UpstreamBodyRead(s)
-            | ServeError::Internal(s) => f.write_str(s),
+            | ServeError::Internal(s)
+            // The denial reason verbatim — `forward_chain` names it in the
+            // 403 body, so an operator reads `budget_exhausted` and not
+            // `grant_denied`.
+            | ServeError::EgressDenied(s) => f.write_str(s),
             other => f.write_str(other.wire_reason()),
         }
     }
@@ -307,11 +359,53 @@ pub async fn serve_target(
     .await
 }
 
+/// The pool's derived capability class as the grant vocabulary spells it, or
+/// `None` for an unclassified model — the `request_class` half of an
+/// `inference-egress` binding match.
+///
+/// Read LIVE (one indexed `model_class_overrides` lookup, on the hosted arm
+/// only) rather than threaded from the request: class semantics are dynamic by
+/// ratified decision, so a relabel must re-point class-scoped coverage — and
+/// the request may name a concrete model that never passed through a class
+/// alias at all.
+///
+/// A registry read failure yields `None` — the same value an unclassified
+/// model produces, which a class-constrained grant already refuses (the
+/// binding fails closed on `None`). It deliberately does NOT raise
+/// [`ServeError::Internal`]: that would refuse the request outright, and under
+/// `enforce = "audit"` — the posture the runbook makes a REQUIRED pre-arming
+/// step — a transient store hiccup would then take hosted inference down on a
+/// seat that is only observing.
+async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String> {
+    let override_class = match state
+        .pool_registry
+        .get_class_override(&pool.model_variant_id)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                model = %pool.model_variant_id,
+                "endpoint dispatch: class-override read failed; treating the model as \
+                 unclassified for the egress grant check"
+            );
+            None
+        }
+    };
+    proxenos_routing::derive_class(override_class, &pool.model_facts)
+        .map(|c| proxenos_pools::types::capability_class_str(c).to_string())
+}
+
 /// The shared serving engine over an already-resolved `(pool, backend)`
 /// pair. NO admission checks (no saturation, no sovereignty) — the local
 /// axum path calls this with SNAPSHOT references, bit-preserving the
 /// pre-4.3 per-candidate behavior; the mesh path arrives through
 /// [`serve_target`] which ran them.
+///
+/// The ONE exception is the gortyn/1.1 hosted-egress gate at the very top:
+/// it is not an admission check on the caller but an authorization check on
+/// the SEAT's own off-box spending, so it belongs to every path that spends.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_resolved(
     state: &EndpointState,
@@ -323,6 +417,49 @@ pub(crate) async fn serve_resolved(
     body: &Value,
     consumer: ServeConsumer,
 ) -> Result<ServeReply, ServeError> {
+    // ---- The hosted-egress grant gate (gortyn/1.1, ADR 0029) ----
+    //
+    // FIRST, ahead of everything the attempt would consume: the ingress
+    // re-strip, the bind-time credential resolve, `ensure_loaded`, the model
+    // rewrite, and `router_state.enter`. A refusal must touch no credential
+    // and raise no counter.
+    //
+    // Three conjuncts, each load-bearing:
+    //  * `EndpointDispatch` — this seat's OWN egress. A `MeshDispatch` serve
+    //    is a peer's request that the peer's own seat already gated (and
+    //    `resolve_serve_target` fast-rejects a hosted target there anyway);
+    //    gating it here would enforce this seat's grants against another
+    //    seat's spending.
+    //  * non-`Local` sovereignty — `inference-egress` is about off-box
+    //    spending. A local pool is not egress, and gating it would make an
+    //    armed seat unable to serve from its own GPU.
+    //  * an installed authorizer — `[grants]` absent or `off` leaves the
+    //    whole gate structurally dead (the `mesh_dialer` discipline).
+    if consumer == ServeConsumer::EndpointDispatch
+        && backend.sovereignty_default != SovereigntyClass::Local
+        && let Some(authorizer) = &state.egress_authorizer
+    {
+        let op = crate::egress_grant::EgressOp {
+            provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),
+            // VERBATIM. The host derivation is the daemon's, in the one place
+            // it can also be audited (see `EgressOp::endpoint_url`).
+            endpoint_url: backend.endpoint_url.clone(),
+            model: pool.model_variant_id.clone(),
+            request_class: request_class_of(state, pool).await,
+        };
+        if let crate::egress_grant::EgressVerdict::Deny { reason } =
+            authorizer.authorize_egress(&op).await
+        {
+            tracing::info!(
+                backend = %backend.id.0,
+                model = %pool.model_variant_id,
+                reason = %reason,
+                "endpoint dispatch: hosted egress refused by the grant plane"
+            );
+            return Err(ServeError::EgressDenied(reason));
+        }
+    }
+
     // RE-run the ingress strip. Idempotent on the axum path (dispatch
     // stripped at ingress); defense-in-depth on the mesh path — a peer must
     // NEVER inject `authorization`/`x-api-key` under the serving seat's

@@ -191,7 +191,7 @@ async fn forward_chain(
     body_bytes: &Bytes,
     parsed: &Value,
 ) -> Result<Response, EndpointError> {
-    let mut last_err: Option<String> = None;
+    let mut last_err: Option<LastFailure> = None;
     for candidate in chain {
         let Some(pool) = snapshot.pools.iter().find(|p| p.id == candidate.pool_id) else {
             continue;
@@ -232,7 +232,7 @@ async fn forward_chain(
                 // contract) → the chain walks on. The guard drops here.
                 Err(e) => {
                     tracing::warn!(error = %e, peer = %origin.device_uuid, "endpoint dispatch: mesh dial failed before first byte; failing over");
-                    last_err = Some(e.to_string());
+                    last_err = Some(LastFailure::Unreachable(e.to_string()));
                 }
             }
             continue;
@@ -255,8 +255,14 @@ async fn forward_chain(
         .await
         {
             Ok(reply) => return respond(reply, flavor),
+            // BEFORE the general failover arm — a grant denial IS
+            // failover-eligible, and this arm is what keeps its reason
+            // distinguishable from a connectivity failure at exhaustion.
+            Err(ServeError::EgressDenied(reason)) => {
+                last_err = Some(LastFailure::GrantDenied(reason));
+            }
             Err(e) if e.failover_eligible() => {
-                last_err = Some(e.to_string());
+                last_err = Some(LastFailure::Unreachable(e.to_string()));
             }
             // After the response began: never failed over (decision 6).
             Err(ServeError::UpstreamBodyRead(msg)) => {
@@ -265,13 +271,34 @@ async fn forward_chain(
             Err(e) => return Err(EndpointError::internal(flavor, e.to_string())),
         }
     }
-    Err(EndpointError::bad_gateway(
-        flavor,
-        match last_err {
-            Some(e) => format!("all candidate backends were unreachable: {e}"),
-            None => "no candidate backend could be reached".to_string(),
-        },
-    ))
+    Err(match last_err {
+        // Last-wins across the walk: a chain whose LAST failure was a
+        // connectivity one reports 502 even if an earlier candidate was
+        // grant-denied, because the operator's next action is the one the
+        // final candidate calls for.
+        Some(LastFailure::GrantDenied(reason)) => EndpointError::forbidden(
+            flavor,
+            format!("no installed grant authorizes this request: {reason}"),
+        ),
+        // Byte-identical to the pre-gortyn text — the standing endpoint
+        // suites assert this string.
+        Some(LastFailure::Unreachable(e)) => EndpointError::bad_gateway(
+            flavor,
+            format!("all candidate backends were unreachable: {e}"),
+        ),
+        None => EndpointError::bad_gateway(flavor, "no candidate backend could be reached"),
+    })
+}
+
+/// The last before-first-byte failure a chain walk saw, kept typed so
+/// exhaustion can answer 403-with-a-reason or 502-with-a-detail without
+/// re-parsing a string (gortyn/1.1).
+enum LastFailure {
+    /// A transport/credential failure — the pre-gortyn `last_err` string.
+    Unreachable(String),
+    /// The seat's grant plane refused this candidate; carries the append-only
+    /// denial reason.
+    GrantDenied(String),
 }
 
 /// Shape a serve-core reply for the axum client — status, content-type, and

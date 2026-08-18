@@ -15,9 +15,9 @@ use axum::http::{HeaderMap, header};
 use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
 use proxenos_endpoint::{
-    Attribution, ByteStreamError, EndpointState, MeshDialError, MeshInferenceDialer,
-    MeshInferenceRequest, MeshInferenceResponse, ServeBody, ServeConsumer, ServeError,
-    resolve_serve_target, serve_connections, serve_target,
+    Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
+    MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ServeBody,
+    ServeConsumer, ServeError, resolve_serve_target, serve_connections, serve_target,
 };
 use proxenos_pools::{
     Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
@@ -988,4 +988,428 @@ async fn models_union_is_flag_gated_and_dedups_by_exact_string() {
         ids.contains(&"odin-only-model"),
         "the union lists the peer's exclusive model"
     );
+}
+
+// =============================================================================
+// The hosted-egress grant gate (gortyn/1.1, ADR 0029)
+// =============================================================================
+
+/// An [`EgressAuthorizer`] with a fixed verdict that records what it was
+/// asked. The endpoint crate must never need a signed grant set to test this
+/// seam — if one is ever wanted here, the trait design is wrong.
+struct FixedAuthorizer {
+    verdict: EgressVerdict,
+    seen: Mutex<Vec<EgressOp>>,
+}
+
+impl FixedAuthorizer {
+    fn deny(reason: &str) -> Arc<Self> {
+        Arc::new(Self {
+            verdict: EgressVerdict::Deny {
+                reason: reason.to_string(),
+            },
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn allow() -> Arc<Self> {
+        Arc::new(Self {
+            verdict: EgressVerdict::Allow,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn seen(&self) -> Vec<EgressOp> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl EgressAuthorizer for FixedAuthorizer {
+    async fn authorize_egress(&self, op: &EgressOp) -> EgressVerdict {
+        self.seen.lock().unwrap().push(op.clone());
+        self.verdict.clone()
+    }
+}
+
+/// A hosted `ServeTarget` over `url` serving `model`, built by hand: the gate
+/// lives in `serve_resolved`, and `resolve_serve_target` fast-rejects a hosted
+/// pool `hosted_excluded` before it could ever get there.
+async fn hosted_target(
+    h: &Harness,
+    url: &str,
+    model: &str,
+    credential: Option<proxenos_types::CredentialId>,
+) -> proxenos_endpoint::ServeTarget {
+    let backend = h
+        .register_backend_custom(
+            url,
+            BackendKind::Anthropic,
+            model,
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::HostedTrusted,
+            credential,
+        )
+        .await;
+    let pool_id = pool_id_of(h, &backend).await;
+    proxenos_endpoint::ServeTarget {
+        pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
+        backend: h.pools.get_backend(&backend).await.unwrap().unwrap(),
+    }
+}
+
+/// The `[grants]`-absent line of the acceptance shape: with NO authorizer
+/// installed, a hosted dispatch is handled exactly as it was before the plane
+/// existed. The gate is dead by construction, not by a posture check.
+#[tokio::test]
+async fn hosted_dispatch_is_unchanged_without_an_egress_authorizer() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-hosted", None).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    assert!(state.egress_authorizer.is_none());
+
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::Anthropic,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-hosted", false),
+        ServeConsumer::EndpointDispatch,
+    )
+    .await
+    .expect("hosted dispatch serves with no authorizer installed");
+    assert_eq!(reply.status, 200);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+/// The gate's POSITION: it refuses ahead of everything the attempt would
+/// consume. The backend carries a real enrolled credential, so a gate placed
+/// even one step lower — after the bind-time resolve — would produce a
+/// `credential.resolved` audit row and a `CredentialUnavailable`-shaped
+/// pipeline instead of a clean refusal.
+#[tokio::test]
+async fn an_egress_denial_refuses_before_the_credential_resolve() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let cred = h.enroll_test_credential(b"sk-hosted-secret").await;
+    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-keyed", Some(cred)).await;
+    let authorizer = FixedAuthorizer::deny("no_grant_set");
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+
+    let Err(err) = serve_target(
+        &state,
+        &target,
+        ApiFlavor::Anthropic,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-keyed", false),
+        ServeConsumer::EndpointDispatch,
+    )
+    .await
+    else {
+        panic!("the denying authorizer must refuse the attempt");
+    };
+    assert!(
+        matches!(&err, ServeError::EgressDenied(r) if r == "no_grant_set"),
+        "got {err:?}"
+    );
+    assert!(err.failover_eligible(), "a denial refuses the CANDIDATE");
+    assert!(!err.audit_as_denied(), "the daemon authorizer owns the row");
+
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        0,
+        "nothing was forwarded"
+    );
+    assert_eq!(
+        h.router_state.in_flight(&target.backend.id),
+        0,
+        "the in-flight counter was never raised"
+    );
+    let resolved = h
+        .audit
+        .query(proxenos_audit::AuditQuery {
+            event_kind: Some("credential.resolved".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        resolved.is_empty(),
+        "the gate must refuse ABOVE the bind-time credential resolve; saw {} \
+         credential.resolved rows",
+        resolved.len()
+    );
+}
+
+/// The `EndpointDispatch` conjunct: a `MeshDispatch` serve is a PEER's
+/// request, gated by the peer's own seat. Serving it under this seat's grants
+/// would enforce one seat's authorization against another's spending.
+#[tokio::test]
+async fn the_egress_gate_is_endpoint_dispatch_only() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-mesh", None).await;
+    let authorizer = FixedAuthorizer::deny("no_grant_set");
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::Anthropic,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-mesh", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+    .expect("the mesh consumer is not gated by this seat's egress grants");
+    assert_eq!(reply.status, 200);
+    assert!(
+        authorizer.seen().is_empty(),
+        "the authorizer must not even be CONSULTED on the mesh path"
+    );
+}
+
+/// The sovereignty conjunct: `inference-egress` is about OFF-BOX spending. A
+/// seat armed with no egress grant must still serve from its own GPU.
+#[tokio::test]
+async fn the_egress_gate_skips_local_sovereignty() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let backend = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::Mlx,
+            "m-local",
+            (0.0, 0.0),
+        )
+        .await;
+    let pool_id = pool_id_of(&h, &backend).await;
+    let target = proxenos_endpoint::ServeTarget {
+        pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
+        backend: h.pools.get_backend(&backend).await.unwrap().unwrap(),
+    };
+    let authorizer = FixedAuthorizer::deny("no_grant_set");
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-local", false),
+        ServeConsumer::EndpointDispatch,
+    )
+    .await
+    .expect("a local pool is not egress");
+    assert_eq!(reply.status, 200);
+    assert!(
+        authorizer.seen().is_empty(),
+        "a Local-sovereignty candidate must not reach the authorizer"
+    );
+}
+
+/// What the seam actually carries: the backend-kind discriminant, the
+/// `endpoint_url` VERBATIM (the host derivation is the daemon's), the
+/// RESOLVED pool model rather than the client's string, and the live-read
+/// class label.
+#[tokio::test]
+async fn the_egress_op_describes_the_resolved_candidate() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let url = format!("{}/v1", server.uri());
+    let target = hosted_target(&h, &url, "claude-real-variant", None).await;
+    // A class OVERRIDE (the live read the gate performs) — the fixture's
+    // 8B `total_params` would otherwise derive `small`.
+    h.pools
+        .set_class_override(
+            "claude-real-variant",
+            Some(proxenos_pools::CapabilityClass::Frontier),
+            h.actor,
+        )
+        .await
+        .unwrap();
+    let authorizer = FixedAuthorizer::allow();
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+
+    serve_target(
+        &state,
+        &target,
+        ApiFlavor::Anthropic,
+        false,
+        &HeaderMap::new(),
+        // The CLIENT's model string is an alias name the rewrite replaces —
+        // the op must describe the resolved pool, not this.
+        &body_bytes("some-alias", false),
+        ServeConsumer::EndpointDispatch,
+    )
+    .await
+    .expect("the allowing authorizer lets the attempt through");
+
+    let seen = authorizer.seen();
+    assert_eq!(seen.len(), 1, "one ask per attempt");
+    assert_eq!(
+        seen[0],
+        EgressOp {
+            provider: "anthropic".to_string(),
+            // Normalized at registration, then carried through untouched —
+            // never a host, never a re-derived string.
+            endpoint_url: target.backend.endpoint_url.clone(),
+            model: "claude-real-variant".to_string(),
+            request_class: Some("frontier".to_string()),
+        }
+    );
+    assert!(
+        seen[0].endpoint_url.contains(&url),
+        "the seam carries the registered endpoint_url, not a derivation of it"
+    );
+}
+
+/// An unclassified model yields `request_class: None` — which a
+/// class-constrained grant refuses, fail-closed, daemon-side.
+#[tokio::test]
+async fn an_unclassified_model_carries_no_request_class() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let mut target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-unknown", None).await;
+    // No override, no params — the "never upgraded from absent information"
+    // arm of `derive_class`.
+    target.pool.model_facts.total_params = None;
+    let authorizer = FixedAuthorizer::allow();
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+
+    serve_target(
+        &state,
+        &target,
+        ApiFlavor::Anthropic,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-unknown", false),
+        ServeConsumer::EndpointDispatch,
+    )
+    .await
+    .unwrap();
+    assert_eq!(authorizer.seen()[0].request_class, None);
+}
+
+/// A chain that exhausts on NOTHING BUT grant denials answers 403 naming the
+/// reason — never the 502 "all candidate backends were unreachable" text,
+/// which would send an operator to debug a network their seat never touched.
+#[tokio::test]
+async fn a_grant_denied_chain_exhausts_as_a_403_naming_the_reason() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    h.register_backend_custom(
+        &format!("{}/v1", server.uri()),
+        BackendKind::Anthropic,
+        "hosted-only-model",
+        (1.0, 1.0),
+        Residency::Resident,
+        4,
+        SovereigntyClass::HostedTrusted,
+        None,
+    )
+    .await;
+    // The alias is the ONLY widening surface for a hosted candidate.
+    h.set_model_alias_with_hosted("hosted-alias", "hosted-only-model", true)
+        .await;
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_egress_authorizer(
+            FixedAuthorizer::deny("budget_exhausted") as Arc<dyn EgressAuthorizer>
+        );
+    let (base, shutdown, handle) = serve(state).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .json(&json!({"model": "hosted-alias", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["type"], "permission_error");
+    let message = body["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("budget_exhausted"),
+        "the 403 names the append-only denial reason; got {message:?}"
+    );
+    assert!(
+        !message.contains("unreachable"),
+        "a policy refusal must never render as a connectivity failure; got {message:?}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+
+    shutdown.cancel();
+    let _ = handle.await;
+}
+
+/// The failover half: a denied HOSTED candidate walks the chain on, so a seat
+/// granted local inference and not hosted still serves — from the local pool
+/// ranked BELOW the hosted one.
+#[tokio::test]
+async fn a_denied_hosted_candidate_fails_over_to_a_local_one() {
+    let h = Harness::new().await;
+    let hosted = mock_backend().await;
+    let local = mock_backend().await;
+    // PreferCheapest + the cheaper cost ranks the hosted candidate FIRST.
+    h.register_backend_custom(
+        &format!("{}/v1", hosted.uri()),
+        BackendKind::Anthropic,
+        "shared-model",
+        (0.0, 0.0),
+        Residency::Resident,
+        4,
+        SovereigntyClass::HostedTrusted,
+        None,
+    )
+    .await;
+    h.register_backend(
+        &format!("{}/v1", local.uri()),
+        BackendKind::Mlx,
+        "shared-model",
+        (5.0, 5.0),
+    )
+    .await;
+    h.set_model_alias_with_hosted("shared-alias", "shared-model", true)
+        .await;
+    let state = h
+        .state(PolicyPreset::PreferCheapest)
+        .with_egress_authorizer(
+            FixedAuthorizer::deny("no_matching_grant") as Arc<dyn EgressAuthorizer>
+        );
+    let (base, shutdown, handle) = serve(state).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .json(&json!({"model": "shared-alias", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200, "served from the local pool");
+    assert_eq!(
+        hosted.received_requests().await.unwrap().len(),
+        0,
+        "the denied hosted candidate was never forwarded to"
+    );
+    assert_eq!(local.received_requests().await.unwrap().len(), 1);
+
+    shutdown.cancel();
+    let _ = handle.await;
 }

@@ -64,6 +64,18 @@ impl EndpointError {
         Self::new(flavor, StatusCode::NOT_FOUND, "not_found_error", message)
     }
 
+    /// `403` — the seat's grant plane refused (gortyn/1.1, ADR 0029). Distinct
+    /// from [`Self::bad_gateway`] on purpose: the chain was walked to
+    /// exhaustion, but every candidate refused for POLICY, and reporting that
+    /// as "all candidate backends were unreachable" would send an operator to
+    /// debug a network their seat never touched.
+    ///
+    /// `permission_error` is faithful in both flavors (it is Anthropic's own
+    /// 403 discriminant and inside the OpenAI vocabulary).
+    pub fn forbidden(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+        Self::new(flavor, StatusCode::FORBIDDEN, "permission_error", message)
+    }
+
     /// `502` — every candidate backend was unreachable (the failover chain was
     /// walked to exhaustion before the first response byte).
     pub fn bad_gateway(flavor: ApiFlavor, message: impl Into<String>) -> Self {

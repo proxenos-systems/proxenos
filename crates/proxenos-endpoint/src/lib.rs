@@ -21,6 +21,7 @@
 mod attribution;
 mod channel;
 mod dispatch;
+mod egress_grant;
 mod error;
 mod handlers;
 mod mesh_dialer;
@@ -41,6 +42,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
 pub use channel::{ChannelAddr, ChannelListener};
+// The hosted-egress authorization seam (gortyn/1.1): implemented daemon-side
+// over the seat's grant plane; `None` on every seat whose `[grants]` posture
+// does not evaluate.
+pub use egress_grant::{EgressAuthorizer, EgressOp, EgressVerdict};
 pub use error::EndpointError;
 pub use mesh_dialer::{
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse,
