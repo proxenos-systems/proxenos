@@ -658,12 +658,23 @@ mod tests {
         let mut offenders = Vec::new();
         for path in &files {
             let src = std::fs::read_to_string(path).expect("read source");
-            for (n, line) in src.lines().enumerate() {
-                // The call sites all read `.verify(` / `.verify_against(` on a
-                // plane handle; a combinator on the SAME line is the shape that
-                // abandons the spend.
-                if (line.contains(".verify(") || line.contains(".verify_against("))
-                    && (line.contains("timeout(") || line.contains("select!"))
+            let lines: Vec<&str> = src.lines().collect();
+            for (n, line) in lines.iter().enumerate() {
+                if !line.contains(".verify(") && !line.contains(".verify_against(") {
+                    continue;
+                }
+                // The combinator WRAPS the call, so it sits on the same line
+                // or a few lines above it once rustfmt breaks the arguments —
+                // and the wrapped form is exactly what an innocent call site
+                // rustfmts into, so a same-line-only check would miss the
+                // likeliest offender. Three lines of lookback covers the
+                // wrapped shape (combinator, duration, verdict call, each on
+                // its own line, plus one comment between); a combinator
+                // further away than that is not wrapping this call.
+                let window = &lines[n.saturating_sub(3)..=n];
+                if window
+                    .iter()
+                    .any(|l| l.contains("timeout(") || l.contains("select!"))
                 {
                     offenders.push(format!("{}:{}", path.display(), n + 1));
                 }
