@@ -1,7 +1,13 @@
 # ADR 0029 — Factor-signed grant records (the third authorization plane)
 
-> **Status:** Proposed
+> **Status:** Accepted
 > **Date:** 2026-08-08
+> **Ratified:** 2026-08-18 — the gortyn/phase-1 increment-0 spike executed
+> its gates (G1–G5 the criterion; G6 recorded, its human-mediated baseline
+> deferred to the ceremony-v5 grant block): evidence
+> `docs/prds/gortyn/results/M1.1-d.jsonl` + transcripts; per-gate close
+> texts in the phase-1 PRD §Spike gates; runbook
+> `docs/prds/gortyn/phase-1-grant-arming-runbook.md`.
 > **Amended:** 2026-08-17 — seat self-identification on decision 3, and the
 > ratified staleness posture on decision 4 with its narrowing clause recast to
 > as-built (both at gortyn/1.1 Chunk C, the first enforcement points);
@@ -15,9 +21,9 @@
 > typed-principal addenda on decisions 1, 2, and 8 (the subject stays untyped;
 > the acting principal is a post-A3 binding-plane dimension).
 
-Proposed at the gortyn track opening; flips to Accepted when the
-gortyn/phase-1 increment-0 spike passes its gates (G1–G5) — the model is
-ratified by execution, not by landing. PRD:
+Proposed at the gortyn track opening; flipped to Accepted when the
+gortyn/phase-1 increment-0 spike passed its gates (G1–G5) — the model is
+ratified by execution, not by landing (see `Ratified:` above). PRD:
 [`docs/prds/gortyn/phase-1-capability-grant-model.md`](../prds/gortyn/phase-1-capability-grant-model.md).
 
 ## Context
@@ -301,6 +307,17 @@ file-based ceremony I/O as a load-bearing isolation property.
    never rode the snapshot). Live-connection teardown is an
    enforcement-point duty triggered by grant-set install, backstopped by
    the sweep tick.
+   - *As-built at gortyn/1.1 Chunk D (the spike).* The install trigger this
+     clause promises was wired IN the spike (nothing had connected the
+     grant-set install gate to the mesh sweep before it): `install_grant_set`
+     fires `GrantSweepClient` → `Event::GrantSetInstalled` → an immediate
+     `sweep()`, on the one install gate so every delivery source inherits
+     it, in the coordinator-snapshot immediate-sweep mould. `SshAdmitted`
+     also rechecks after recording, closing the inverse event ordering.
+     Measured on the live spike leg: 3,872 µs from install start to teardown
+     with the tick parked; the every-tick backstop alone tears down at ≤ one
+     tick (195 ms on a 500 ms test cadence). Evidence:
+     `docs/prds/gortyn/results/M1.1-d.jsonl`, gate G3.
    - *The **signer** owns the sequence* (added gortyn/1.1, from the
      threat-model review): the signing device holds a grant counter in its
      own baseline and signs `last_signed_seq + 1`, exactly as it owns
@@ -562,3 +579,11 @@ verification with networking disabled; revocation-by-omission tearing down
 a live stream inside the phase-2 budget; ledger correctness under
 concurrency and restart; narrow-only mint refusal) — with the gate evidence
 recorded under `docs/prds/gortyn/results/`.
+
+**DISCHARGED 2026-08-18 (gortyn/1.1 Chunk D).** All five criteria measured
+and passing — `docs/prds/gortyn/results/M1.1-d.jsonl` (verdict PASS,
+mechanically computed; the G2 leg executed inside an empty network
+namespace on native Linux; G3's teardown 3,872 µs from install start against the
+phase-2 "≤ [target 2] s" budget). The per-gate close texts, including each
+deviation and the discrimination proof for every pinning test, are in the
+phase-1 PRD §Spike gates.

@@ -67,7 +67,7 @@ The table between the markers is generated from the ADR files by
 | [0026](./0026-writable-host-mounts-across-vm-tiers.md) | Writable host mounts across the VM tiers: 9p as the share transport (Firecracker daemon-served over vsock; Windows host-served Plan9) | Accepted |
 | [0027](./0027-9p-symlink-creation-containment.md) | 9p symlink creation under a target-containment policy (the vendored `p9` TSYMLINK patch) | Accepted |
 | [0028](./0028-relay-entitlement-and-subscription-tiering.md) | Relay entitlement & subscription tiering: the voucher trust model (subscription-or-nothing, IAP-first, the AGPL gate / `ee/` source split) | Accepted |
-| [0029](./0029-factor-signed-grant-records.md) | Factor-signed grant records (the third authorization plane) | Proposed |
+| [0029](./0029-factor-signed-grant-records.md) | Factor-signed grant records (the third authorization plane) | Accepted |
 | [0030](./0030-device-identity-returns-to-uuid.md) | Device identity returns to the phone-minted UUID | Accepted |
 <!-- tracker:index:end -->
 

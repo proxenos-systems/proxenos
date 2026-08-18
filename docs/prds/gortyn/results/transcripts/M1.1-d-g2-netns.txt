@@ -1,0 +1,28 @@
+--- network posture inside the namespace ---
+1: lo: <LOOPBACK> mtu 65536 qdisc noop state DOWN mode DEFAULT group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+1: lo: <LOOPBACK> mtu 65536 qdisc noop state DOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+--- tests ---
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+────────────
+ Nextest run ID f4bc8356-585b-4c97-82db-fe4a8b419365 with nextest profile: default
+    Starting 5 tests across 2 binaries (119 tests skipped)
+        PASS [   0.013s] (1/5) proxenos-kernel::integration grant_ledger::g4_persistence_reopen_does_not_rearm_a_spent_count
+        PASS [   0.015s] (2/5) proxenos-kernel::integration grant_ledger::g2_the_verify_chain_answers_and_revokes_with_seat_networking_disabled
+        PASS [   0.016s] (3/5) proxenos-kernel::integration grant_ledger::g4_concurrency_a_count_of_one_yields_exactly_one_allow
+        PASS [   0.020s] (4/5) proxenos-kernel::integration grant_ledger::g4_verdict_path_a_restart_does_not_rearm_the_spent_count
+        PASS [   0.020s] (5/5) proxenos-kernel::integration grant_ledger::g4_verdict_path_a_signed_count_of_one_admits_exactly_one_of_32
+────────────
+     Summary [   0.020s] 5 tests run: 5 passed, 119 skipped

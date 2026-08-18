@@ -1,0 +1,10 @@
+{
+  "close_code": 2,
+  "close_reason": "grant-revoked",
+  "install_ms": 2,
+  "install_to_teardown_ms": 195,
+  "install_to_teardown_us": 195500,
+  "install_us": 2329,
+  "leg": "g3-run-b-tick-backstop",
+  "poll_interval_ms": 500
+}

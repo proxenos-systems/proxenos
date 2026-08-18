@@ -32,6 +32,7 @@ use std::time::Duration;
 use prost::Message as _;
 use proxenos_audit::{AuditLog, AuditLogExt as _, build_event};
 use proxenos_kernel::{GrantPlane, GrantSetDisposition};
+use proxenos_mesh::GrantSweepClient;
 use proxenos_mesh_cert::{GrantError, GrantSet, GrantSetPayload, verify_grant_set};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::hex;
@@ -145,12 +146,22 @@ pub(crate) enum GrantSetOutcome {
 /// would keep the OLDER set — which, revocation being by omission, means
 /// keeping strictly MORE authority, including the grants the operator was
 /// revoking.
+///
+/// `sweep` is the mesh supervisor's install-triggered sweep wake (gortyn/1.1
+/// Chunk D, ADR 0029 decision 4): fired on the `Installed` arm ONLY, after
+/// the swap and before the audit append, so a revocation-by-omission tears
+/// down its live streams without waiting out a poll tick. It sits HERE, on
+/// the one gate, rather than on the file poller, so every delivery source —
+/// file today, the coordinator arms when they land — inherits it without
+/// remembering to. `None` is the rig posture (and a stopped supervisor's):
+/// the every-tick sweep remains the load-bearing backstop.
 pub(crate) async fn install_grant_set(
     plane: &GrantPlane,
     audit: &dyn AuditLog,
     root_pub_sec1: &[u8],
     bytes: &[u8],
     source: GrantSetSource,
+    sweep: Option<&GrantSweepClient>,
 ) -> GrantSetOutcome {
     let Some(seat) = plane.seat_device_uuid() else {
         // DEBUG, not WARN: on a seat that is simply not enrolled this is the
@@ -241,6 +252,12 @@ pub(crate) async fn install_grant_set(
                 source = %source,
                 "grant_set_installed"
             );
+            // Enforcement before bookkeeping: the wake goes out ahead of the
+            // audit await so a slow chain write never delays a teardown the
+            // operator just signed for.
+            if let Some(sweep) = sweep {
+                sweep.grant_set_installed().await;
+            }
             audit
                 .append_or_log(build_event(
                     audit_proto::GrantSetInstalledPayload {
@@ -313,6 +330,9 @@ pub(crate) struct GrantSetPoller {
     audit: Arc<dyn AuditLog>,
     root_pub_sec1: Vec<u8>,
     last_bytes: Option<Vec<u8>>,
+    /// The supervisor's install-triggered sweep wake, handed through to the
+    /// gate on every install attempt. `None` on rigs without a supervisor.
+    sweep: Option<GrantSweepClient>,
     /// The clock the aging band is judged against.
     ///
     /// A field rather than a direct `now_unix()` call, because the band is the
@@ -336,8 +356,16 @@ impl GrantSetPoller {
             audit,
             root_pub_sec1,
             last_bytes: None,
+            sweep: None,
             clock: super::now_unix,
         }
+    }
+
+    /// Wire the supervisor's install-triggered sweep wake (production always
+    /// does; rigs without a supervisor stay `None`).
+    fn with_sweep(mut self, sweep: Option<GrantSweepClient>) -> Self {
+        self.sweep = sweep;
+        self
     }
 
     /// Pin the aging band's clock (tests only — production is the wall clock).
@@ -381,6 +409,7 @@ impl GrantSetPoller {
             &self.root_pub_sec1,
             &bytes,
             GrantSetSource::File,
+            self.sweep.as_ref(),
         )
         .await;
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
@@ -450,9 +479,10 @@ pub(crate) async fn grant_set_file_task(
     root_pub_sec1: Vec<u8>,
     set_path: PathBuf,
     interval: Duration,
+    sweep: Option<GrantSweepClient>,
     shutdown: CancellationToken,
 ) {
-    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1);
+    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1).with_sweep(sweep);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -619,6 +649,7 @@ mod tests {
                 &self.root_pub(),
                 bytes,
                 GrantSetSource::File,
+                None,
             )
             .await
         }
@@ -1058,6 +1089,7 @@ mod tests {
             rig.root_pub(),
             path,
             Duration::from_secs(3600),
+            None,
             shutdown.clone(),
         ));
         for _ in 0..1000 {

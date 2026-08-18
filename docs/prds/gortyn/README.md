@@ -10,8 +10,9 @@
 > materially smaller than byzantion.
 >
 > **Related:**
-> [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) (Proposed —
-> the grant plane's architecture decisions; flips to Accepted at spike close) ·
+> [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) (Accepted —
+> the grant plane's architecture decisions; ratified 2026-08-18 at spike
+> close, `results/M1.1-d.jsonl`) ·
 > [ADR 0019](../../decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)
 > (the v2 `LABEL||payload` + domain-label discipline the grant family extends) ·
 > [ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)

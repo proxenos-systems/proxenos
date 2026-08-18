@@ -30,6 +30,11 @@ mod install;
 #[cfg(feature = "mesh")]
 pub(crate) use install::grant_set_file_task;
 
+// The gortyn/1.1 increment-0 spike's live leg (Chunk D): the G3 teardown
+// instrument — test-only, and mesh-gated like the installer it drives.
+#[cfg(all(test, feature = "mesh"))]
+mod spike;
+
 // The hosted-egress enforcement point. NOT mesh-gated, unlike [`install`]: the
 // endpoint's dispatch path exists on every build, and an armed seat on a
 // mesh-less build is already refused at config resolution ([`Settings::resolve`])
