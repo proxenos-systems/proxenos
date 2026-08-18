@@ -25,6 +25,11 @@ pub enum GoneReason {
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
     RelayDeauthorized,
+    /// The grant sweep found an admitted ssh stream no longer covered by any
+    /// installed grant (gortyn/1.1). Distinct from [`Self::Revoked`] because
+    /// the operator actions differ: "this peer left the fleet" and "this
+    /// peer's ssh grant went away" are answered on different screens.
+    GrantRevoked,
     /// The keepalive miss counter crossed the gone threshold.
     KeepaliveTimeout,
     /// The peer closed gracefully, carrying its application code + reason
@@ -47,6 +52,7 @@ impl std::fmt::Display for GoneReason {
         match self {
             Self::Revoked => write!(f, "revoked"),
             Self::RelayDeauthorized => write!(f, "relay_deauthorized"),
+            Self::GrantRevoked => write!(f, "grant_revoked"),
             Self::KeepaliveTimeout => write!(f, "keepalive_timeout"),
             Self::PeerClosed { code, reason } => {
                 write!(f, "peer_closed(code={code}, reason={reason:?})")
@@ -98,6 +104,9 @@ pub enum Input {
     /// The ceiling sweep found the connection's selected path transiting a
     /// relay outside the effective relay set (byzantion/5.3).
     RelayDeauthorized,
+    /// The grant sweep found an admitted ssh stream no longer covered by any
+    /// installed grant (gortyn/1.1).
+    GrantRevoked,
     /// This daemon is shutting down.
     LocalShutdown,
     /// The connection died at the transport level (or violated the keepalive
@@ -186,6 +195,14 @@ impl ConnMachine {
             Input::RelayDeauthorized => {
                 self.health = ConnHealth::Gone(GoneReason::RelayDeauthorized);
                 close = Some((CLOSE_RELAY_DEAUTHORIZED, b"relay-deauthorized" as &[u8]));
+            }
+            // Shares CLOSE_REVOKED with membership revocation — both ARE
+            // revocations — while the reason bytes stay distinguishable, so a
+            // peer reading its own close reason can tell "you left the fleet"
+            // from "your grant went away" without a second lookup.
+            Input::GrantRevoked => {
+                self.health = ConnHealth::Gone(GoneReason::GrantRevoked);
+                close = Some((CLOSE_REVOKED, b"grant-revoked" as &[u8]));
             }
             Input::LocalShutdown => {
                 self.health = ConnHealth::Gone(GoneReason::LocalShutdown);

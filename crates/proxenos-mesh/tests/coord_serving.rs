@@ -153,6 +153,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         events: Some(ev_tx),
         a2a_handler: None,
         inference_handler: None,
+        ssh_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
         authorized: None,

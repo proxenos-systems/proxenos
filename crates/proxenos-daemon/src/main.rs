@@ -39,6 +39,10 @@ mod inference;
 #[cfg(feature = "mesh")]
 mod mesh;
 mod node;
+// gortyn/1.1 (ADR 0029): the fleet-SSH enforcement points. Mesh-gated — the
+// `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
+#[cfg(feature = "mesh")]
+mod ssh;
 
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
@@ -1387,6 +1391,9 @@ async fn main() -> anyhow::Result<()> {
         // makes a call until a managed relay is actually in the seat's
         // posture.
         let entitlement_settings = entitlement::Settings::resolve(mesh_file.entitlement.as_ref());
+        // gortyn/1.1: read BEFORE the move — the handler is wired further down,
+        // once the resolved config exists.
+        let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
         // H7's wake channel: capacity 1, so a full channel already means "a
@@ -1431,6 +1438,26 @@ async fn main() -> anyhow::Result<()> {
             cfg.inference_handler = Some(std::sync::Arc::new(
                 inference::KernelInferenceHandler::new(endpoint_state.clone(), local_id),
             ));
+        }
+        // gortyn/1.1 (ADR 0029): the serving-side ssh admission handler — the
+        // ssh ALPN binds IFF this is Some (fail-closed), and the grant sweep's
+        // retention clause is gated on the SAME object, so admission and
+        // retention cannot be configured apart. Absent = OFF: a seat that does
+        // not set `serve_ssh` offers no ssh ALPN and can hold no
+        // `ConnKind::Ssh` connection at all.
+        //
+        // Deliberately NOT gated on the grant posture. Arming ssh on an `off`
+        // seat is inert-by-REFUSAL rather than inert-by-absence: the plane
+        // answers `no_grant_set` and every admission is refused. Gating the
+        // bind on the posture instead would make an operator's `serve_ssh =
+        // true` silently do nothing, which is the failure mode
+        // `Settings::resolve` already refuses startup over in the other
+        // direction.
+        if serve_ssh {
+            cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
+                grant_plane.clone(),
+                audit.clone(),
+            )));
         }
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the

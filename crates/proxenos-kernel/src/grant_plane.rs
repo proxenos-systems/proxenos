@@ -367,44 +367,115 @@ impl GrantPlane {
     /// `tokio::spawn(...).await` over owned values, so a dropped caller cannot
     /// leave a use consumed that nobody observed.
     pub async fn verify(&self, op: &ClassOperation<'_>, now_unix: u64) -> Verdict {
-        let Some(subject_user) = self.subject_user() else {
-            return Verdict::Deny(DenyReason::SubjectUserUnknown);
-        };
+        // The set is CLONED out from under the lock before any await: a
+        // `RwLockReadGuard` is `!Send` and must never be held across the
+        // ledger spend.
         let snapshot = self
             .authorized
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        self.verify_against(op, &snapshot, now_unix).await
+    }
+
+    /// [`Self::verify`] against a membership set the CALLER already holds.
+    ///
+    /// The mesh serving planes snapshot the installed `AuthorizedSet` once per
+    /// stream and hand it to their injected handler, so re-reading the live
+    /// handle here would answer against a DIFFERENT set than the one the
+    /// stream was accepted under — a race whose whole visible effect is an
+    /// occasional inexplicable refusal. The caller's set wins, and the two
+    /// entry points share this body so they cannot disagree about anything
+    /// else.
+    pub async fn verify_against(
+        &self,
+        op: &ClassOperation<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> Verdict {
+        let Some(subject_user) = self.subject_user() else {
+            return Verdict::Deny(DenyReason::SubjectUserUnknown);
+        };
         // The seat FINDS its name here purely so the denial carries the right
         // reason; `verify` re-proves it FORWARD against the same snapshot
         // before reading any grant, so a wrong answer denies rather than
         // authorizes.
-        let Some(seat) = snapshot
+        let Some(seat) = set
             .sole_device_uuid_of(&self.local_endpoint_id)
             .map(str::to_owned)
         else {
             return Verdict::Deny(DenyReason::SubjectSeatNotMember);
         };
         let installed = self.installed();
-        let ctx = VerifyCtx {
-            snapshot: &snapshot,
-            set: installed.as_deref(),
-            subject_user: &subject_user,
-            local_device_uuid: &seat,
+        let ctx = self.ctx(set, &seat, &subject_user, installed.as_deref(), now_unix);
+        proxenos_grants::verify(op, &ctx, &*self.ledger).await
+    }
+
+    /// Is `op` still authorized RIGHT NOW against `set`, ignoring budgets —
+    /// the retention predicate the mesh sweep asks (gortyn/1.1).
+    ///
+    /// Sync, because it runs on the supervisor loop inside `sweep()`: there is
+    /// no ledger to await, and an async predicate here would put a suspension
+    /// point on the teardown path.
+    ///
+    /// **Not [`Self::verify_against`].** `covered` skips the ledger and
+    /// staleness by design — budgets gate NEW operations, so an exhausted
+    /// count is not a withdrawal of authorization, and asking `verify` here
+    /// would tear down the very stream a count-of-1 grant just admitted (and
+    /// spend a use per sweep tick doing it). The teardown triggers are
+    /// revocation-by-omission, TTL expiry, and membership loss.
+    ///
+    /// The two pre-context denials collapse to `false`, which is the same
+    /// fail-closed answer they produce on the verdict path: a seat with no
+    /// subject or no sole `device_uuid` retains nothing.
+    pub fn covered_against(
+        &self,
+        op: &ClassOperation<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> bool {
+        let Some(subject_user) = self.subject_user() else {
+            return false;
+        };
+        let Some(seat) = set
+            .sole_device_uuid_of(&self.local_endpoint_id)
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        let installed = self.installed();
+        let ctx = self.ctx(set, &seat, &subject_user, installed.as_deref(), now_unix);
+        proxenos_grants::covered(op, &ctx)
+    }
+
+    /// The ONE `VerifyCtx` assembly, shared by the verdict and the retention
+    /// predicate so the two can never disagree about the context a grant is
+    /// read in — this type's whole reason for existing.
+    fn ctx<'a>(
+        &self,
+        snapshot: &'a AuthorizedSet,
+        local_device_uuid: &'a str,
+        subject_user: &'a str,
+        set: Option<&'a VerifiedGrantSet>,
+        now_unix: u64,
+    ) -> VerifyCtx<'a> {
+        VerifyCtx {
+            snapshot,
+            set,
+            subject_user,
+            local_device_uuid,
             local_endpoint_id: self.local_endpoint_id,
             now_unix,
             // The EFFECTIVE ceiling — `min(signer-declared, locally-configured)`.
             // With no set installed the value is unreachable (`verify` denies
-            // `no_grant_set` before the staleness gate can matter), but the
-            // configured ceiling is the honest stand-in rather than a zero that
-            // would read as "everything is stale".
-            max_set_staleness_secs: installed
-                .as_deref()
-                .map_or(self.max_set_staleness_secs, |set| {
-                    self.effective_staleness_secs(set)
-                }),
-        };
-        proxenos_grants::verify(op, &ctx, &*self.ledger).await
+            // `no_grant_set` before the staleness gate can matter, and
+            // `covered` never reads the field at all), but the configured
+            // ceiling is the honest stand-in rather than a zero that would read
+            // as "everything is stale".
+            max_set_staleness_secs: set.map_or(self.max_set_staleness_secs, |s| {
+                self.effective_staleness_secs(s)
+            }),
+        }
     }
 }
 

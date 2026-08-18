@@ -708,6 +708,7 @@ mod tests {
                 Arc::new(KernelInferenceHandler::new(endpoint.clone(), local_id))
                     as Arc<dyn InferenceHandler>
             }),
+            ssh_handler: None,
             serve_coordinator: false,
             authorized: None,
         };
