@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The in-app ceremony-request composer (byzantion/6.4; v4 as of
-//! gortyn/1.1 — ADR 0030 decision 5) — the SECOND composer, scoped to
-//! CEILING-ONLY ceremonies over the UNCHANGED membership. Pure JSON
-//! emission + a save-file hand-off: the app never signs and holds no key
-//! custody; the phone's diff + replay ledger stay the gate.
-//! `spikes/iroh-mesh/src/ceremony.rs` is the reference implementation —
-//! parity is FIXTURE-pinned in this module's tests (no spike import, no
-//! shared crate until a third composer exists).
+//! The in-app ceremony-request composer (byzantion/6.4; v5 as of
+//! gortyn/1.1 Chunk E — the grant block on ADR 0030's v4 rail) — the
+//! SECOND composer, scoped to CEILING-ONLY ceremonies over the UNCHANGED
+//! membership. Pure JSON emission + a save-file hand-off: the app never
+//! signs and holds no key custody; the phone's diff + replay ledger stay
+//! the gate. `spikes/iroh-mesh/src/ceremony.rs` is the reference
+//! implementation — parity is FIXTURE-pinned in this module's tests (no
+//! spike import, no shared crate until a third composer exists).
 //!
 //! Members go in VERBATIM from a fresh tag-98 read at compose time, as
 //! `existing[]` rows (`uuid` = the tag-98 `device_uuid`, keys as rendered
 //! by the projection), with the REQUIRED `installed_epoch` from the same
 //! read — the v4 anti-rollback floor the phone folds into its replay
 //! digest. The ceiling-only compose NEVER emits `new` members or petnames
-//! (the array stays present-and-empty), which is why the app still needs
-//! no mesh-cert dep. Known gap until the phone increment lands: the app
-//! emits v4 while the on-device decode still accepts v3 — no ceremony
-//! runs in that window, and a v4 file refuses LOUDLY on-device
-//! (`unsupportedVersion`), never silently.
+//! (the array stays present-and-empty), and its v5 `grants` block is
+//! pinned to the ONE value the app can express — `{"op":"none"}`, the
+//! grant plane structurally untouched — which is why the app still needs
+//! no mesh-cert and no grants dep (the spike CLI is the ratified grant
+//! composer seat; operator decision at Chunk E plan review). Known gap
+//! until this chunk's phone increment (M5b) lands: the app emits v5 while
+//! the on-device decode still accepts v4 — no ceremony runs in that
+//! window, and a v5 file refuses LOUDLY on-device (`unsupportedVersion`),
+//! never silently (the same gap v4 crossed at B-series).
 //!
 //! Relay validation MIRRORS mint (`proxenos-mesh-cert`'s private
 //! `relay_url_canonical` + `validate_and_stamp_relays`): UX-loud
@@ -43,27 +47,44 @@ use crate::types::{
 
 // --- emission -----------------------------------------------------------
 
-/// The emitted v4 request (gortyn/1.1, ADR 0030 decision 5). Field
-/// DECLARATION order is the serialization order, deliberately pinned to
-/// the reference composer's bytes: the spike builds a `serde_json::Value`
-/// (BTreeMap ⇒ keys sort alphabetically), so these structs declare their
-/// fields alphabetically and the parity fixtures compare BYTE-identical —
-/// independent of serde_json feature unification (`preserve_order` would
-/// silently reorder a `Value`, never a struct).
+/// The emitted v5 request (gortyn/1.1 Chunk E — the grant block on ADR
+/// 0030's v4 rail). Field DECLARATION order is the serialization order,
+/// deliberately pinned to the reference composer's bytes: the spike builds
+/// a `serde_json::Value` (BTreeMap ⇒ keys sort alphabetically), so these
+/// structs declare their fields alphabetically and the parity fixtures
+/// compare BYTE-identical — independent of serde_json feature unification
+/// (`preserve_order` would silently reorder a `Value`, never a struct).
 #[derive(serde::Serialize)]
-struct RequestV4 {
+struct RequestV5 {
     ceremony_id: String,
-    existing: Vec<ExistingV4>,
+    existing: Vec<ExistingV5>,
+    grants: GrantsNoneV5,
     installed_epoch: u64,
-    new: Vec<NewV4>,
-    relays: Vec<RelayV4>,
+    new: Vec<NewV5>,
+    relays: Vec<RelayV5>,
     version: u32,
+}
+
+/// The v5 `grants` block, pinned to the ONLY value this composer can
+/// express: `{"op":"none"}` — the grant plane structurally untouched. A
+/// serializer, not an enum: the app has no grant knowledge by design (the
+/// spike CLI is the ratified grant composer seat), so any other `op` is
+/// INEXPRESSIBLE here rather than merely unused.
+#[derive(serde::Serialize)]
+struct GrantsNoneV5 {
+    op: &'static str,
+}
+
+impl GrantsNoneV5 {
+    fn none() -> Self {
+        Self { op: "none" }
+    }
 }
 
 /// One member already in the phone's baseline — the ONLY member shape the
 /// ceiling-only compose emits (verbatim from tag 98).
 #[derive(serde::Serialize)]
-struct ExistingV4 {
+struct ExistingV5 {
     capability_pubkey: String,
     endpoint_id: String,
     uuid: String,
@@ -72,11 +93,11 @@ struct ExistingV4 {
 /// One enrolling member — keys plus an optional advisory petname, never a
 /// uuid (the phone allocates; the split is structural). The ceiling-only
 /// compose NEVER constructs one (`new` stays present-and-empty); the
-/// struct exists so the full v4 contract — the transition shape B4's
+/// struct exists so the full v5 contract — the transition shape B4's
 /// spike compose emits — stays pinned byte-identical in this composer's
 /// parity tests too.
 #[derive(serde::Serialize)]
-struct NewV4 {
+struct NewV5 {
     capability_pubkey: String,
     endpoint_id: String,
     /// `None` OMITS the key, matching the spike (the `region` precedent).
@@ -85,7 +106,7 @@ struct NewV4 {
 }
 
 #[derive(serde::Serialize)]
-struct RelayV4 {
+struct RelayV5 {
     name: String,
     /// `None` OMITS the key, matching the spike (the phone treats absent
     /// and empty alike as unspecified).
@@ -94,39 +115,41 @@ struct RelayV4 {
     url: String,
 }
 
-/// The pure composer: the v4 request bytes, pretty-printed exactly as
+/// The pure composer: the v5 request bytes, pretty-printed exactly as
 /// the spike's compose CLI writes them (`serde_json::to_vec_pretty`, no
 /// trailing newline). Members verbatim from the tag-98 view as
 /// `existing[]` (`uuid` = `device_uuid`, hex keys as already rendered by
 /// the projection); `installed_epoch` from the same read; `new` present
-/// and EMPTY — the ceiling-only scope cannot express an enrollment.
-fn request_v4_bytes(
+/// and EMPTY — the ceiling-only scope cannot express an enrollment — and
+/// `grants` pinned to `{"op":"none"}` (it cannot express a grant either).
+fn request_v5_bytes(
     ceremony_id: &str,
     status: &MeshStatusView,
     relays: &[CeremonyRelayInput],
 ) -> Vec<u8> {
-    let req = RequestV4 {
+    let req = RequestV5 {
         ceremony_id: ceremony_id.to_string(),
         existing: status
             .members
             .iter()
-            .map(|m| ExistingV4 {
+            .map(|m| ExistingV5 {
                 capability_pubkey: m.capability_pubkey.clone(),
                 endpoint_id: m.endpoint_id.clone(),
                 uuid: m.device_uuid.clone(),
             })
             .collect(),
+        grants: GrantsNoneV5::none(),
         installed_epoch: status.installed_epoch,
         new: Vec::new(),
         relays: relays
             .iter()
-            .map(|r| RelayV4 {
+            .map(|r| RelayV5 {
                 name: r.name.clone(),
                 region: r.region.clone(),
                 url: r.url.clone(),
             })
             .collect(),
-        version: 4,
+        version: 5,
     };
     serde_json::to_vec_pretty(&req).expect("plain strings and integers always serialize")
 }
@@ -393,7 +416,7 @@ pub async fn ceremony_preview(
     })
 }
 
-/// Compose the v4 request and hand it off through the save-file dialog
+/// Compose the v5 request and hand it off through the save-file dialog
 /// (`path: None` = the operator canceled). Re-validates against a FRESH
 /// tag-98 read, so members go in verbatim from the daemon at emission
 /// time; a fresh UUIDv4 `ceremony_id` per compose (replay identity,
@@ -415,7 +438,7 @@ pub async fn compose_ceiling_request(
     check_lan_only(relays.is_empty(), lan_only_confirmed)
         .map_err(|e| AppError::local("bad_request", e))?;
     let ceremony_id = uuid::Uuid::new_v4().to_string();
-    let bytes = request_v4_bytes(&ceremony_id, &status, &relays);
+    let bytes = request_v5_bytes(&ceremony_id, &status, &relays);
 
     // The save dialog runs from the Rust core (a deliberate deviation
     // from the panes' JS-side `open()` pickers): compose→emit stays one
@@ -539,7 +562,7 @@ mod tests {
     /// (see tests/fixtures/ceremony/README.md).
     #[test]
     fn parity_fsn1_only() {
-        let out = request_v4_bytes(
+        let out = request_v5_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[relay("fsn1", FSN1, Some("eu-fsn1"))],
@@ -552,7 +575,7 @@ mod tests {
 
     #[test]
     fn parity_fsn1_plus_second_region() {
-        let out = request_v4_bytes(
+        let out = request_v5_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[
@@ -570,7 +593,7 @@ mod tests {
     fn parity_lan_only_confirmed() {
         // The empty relay set is a PRESENT-and-empty key, never absent —
         // the on-device stale-composer refusal keys on the key's absence.
-        let out = request_v4_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
+        let out = request_v5_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
         assert_eq!(
             String::from_utf8(out).unwrap(),
             include_str!("../tests/fixtures/ceremony/lan-only.json"),
@@ -581,7 +604,7 @@ mod tests {
     fn parity_region_tag_change() {
         // A region retag under the same name/url + a region-less entry
         // (the OMITTED key, not an empty string).
-        let out = request_v4_bytes(
+        let out = request_v5_bytes(
             FIXTURE_ID,
             &fixture_status(vec![]),
             &[
@@ -597,7 +620,7 @@ mod tests {
 
     #[test]
     fn emitted_member_uuids_are_verbatim() {
-        let out = request_v4_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
+        let out = request_v5_bytes(FIXTURE_ID, &fixture_status(vec![]), &[]);
         let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
         let uuids: Vec<&str> = v["existing"]
             .as_array()
@@ -614,24 +637,29 @@ mod tests {
         // read, and the ceiling-only compose leaves `new` PRESENT and
         // empty — never absent (a stale composer must stay
         // distinguishable on-device).
-        assert_eq!(v.as_object().unwrap().len(), 6);
+        // Exactly the SEVEN v5 top-level keys (v4's six plus `grants`).
+        assert_eq!(v.as_object().unwrap().len(), 7);
         assert_eq!(v["existing"][0].as_object().unwrap().len(), 3);
         assert_eq!(v["installed_epoch"], 11);
         assert_eq!(v["new"], serde_json::json!([]));
-        assert_eq!(v["version"], 4);
+        assert_eq!(v["version"], 5);
+        // The ONE grant block the app can express: the plane untouched —
+        // exactly one key, never null, never absent.
+        assert_eq!(v["grants"], serde_json::json!({ "op": "none" }));
     }
 
-    /// The transition fixture pins the OTHER half of the v4 contract —
-    /// the all-`new` flag-day shape B4's spike compose emits. The app
-    /// never composes it (the ceiling-only scope), so this parity test
-    /// constructs the struct directly: the two composers stay
-    /// byte-identical over the FULL schema, not just the half the app
-    /// emits live.
+    /// The transition fixture pins the OTHER half of the v5 contract —
+    /// the all-`new` flag-day shape the spike compose emits (which also
+    /// composes only with `--grants-none`). The app never composes it
+    /// (the ceiling-only scope), so this parity test constructs the
+    /// struct directly: the two composers stay byte-identical over the
+    /// FULL schema, not just the half the app emits live.
     #[test]
     fn parity_transition_shape() {
-        let req = RequestV4 {
+        let req = RequestV5 {
             ceremony_id: FIXTURE_ID.to_string(),
             existing: Vec::new(),
+            grants: GrantsNoneV5::none(),
             installed_epoch: 11,
             new: [
                 ("mac", "aa", "c1"),
@@ -641,18 +669,18 @@ mod tests {
                 ("pub", "ee", "c5"),
             ]
             .into_iter()
-            .map(|(petname, ep, cap)| NewV4 {
+            .map(|(petname, ep, cap)| NewV5 {
                 capability_pubkey: cap.repeat(32),
                 endpoint_id: ep.repeat(32),
                 proposed_petname: Some(petname.to_string()),
             })
             .collect(),
-            relays: vec![RelayV4 {
+            relays: vec![RelayV5 {
                 name: "fsn1".to_string(),
                 region: Some("eu-fsn1".to_string()),
                 url: FSN1.to_string(),
             }],
-            version: 4,
+            version: 5,
         };
         let out = serde_json::to_vec_pretty(&req).unwrap();
         assert_eq!(
@@ -666,7 +694,7 @@ mod tests {
         // The `region` precedent applied to `new` rows: `None` must OMIT
         // `proposed_petname`, so absent-vs-empty stays meaningful on the
         // phone.
-        let v = serde_json::to_value(NewV4 {
+        let v = serde_json::to_value(NewV5 {
             capability_pubkey: "c1".repeat(32),
             endpoint_id: "aa".repeat(32),
             proposed_petname: None,

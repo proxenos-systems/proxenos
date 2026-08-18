@@ -27,8 +27,11 @@
       "uuid": "00000000-0000-4000-8000-000000707562"
     }
   ],
+  "grants": {
+    "op": "none"
+  },
   "installed_epoch": 11,
   "new": [],
   "relays": [],
-  "version": 4
+  "version": 5
 }
