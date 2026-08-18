@@ -29,6 +29,7 @@
 #ifndef PROXENOS_MESH_CERT_FFI_H
 #define PROXENOS_MESH_CERT_FFI_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -66,6 +67,39 @@ extern "C" {
  * visible in the confirmation words, so the refusal is the only control.
  * gortyn/1.1. */
 #define PXM_ERR_WEAK_CAPABILITY_KEY 9
+
+/* --- the grant surface's codes (gortyn/1.1 Chunk E; append-only) -------- */
+
+/* A grant-record buffer did not decode as an encoded GrantRecord. */
+#define PXM_ERR_BAD_GRANT_RECORD_BYTES 10
+/* The structured binding fields refuse under the production codec: a
+ * malformed or empty required dimension, an over-ceiling set, a bad
+ * fingerprint grammar, an unknown vocabulary value, or an ambiguous
+ * wildcard/set pair. Unreachable from an imported v5 request — the phone's
+ * decode refuses each BY NAME before anything reaches this ABI. */
+#define PXM_ERR_INVALID_BINDING 11
+/* use_count is present and zero — a grant that authorizes nothing. */
+#define PXM_ERR_ZERO_USE_COUNT 12
+/* The validity window is empty, inverted, or exceeds the format maximum. */
+#define PXM_ERR_VALIDITY_WINDOW_EXCEEDS_MAX 13
+/* refresh_interval_secs is present and zero — every set stale at birth. */
+#define PXM_ERR_ZERO_REFRESH_INTERVAL 14
+/* The set seq exceeds the JSON-safe wire ceiling. Transport hardening only:
+ * the anti-brick control is the SIGNER'S stateful last_signed_seq + 1,
+ * which no ABI parameter can override; a zero seq surfaces as
+ * PXM_ERR_MALFORMED_GRANT. */
+#define PXM_ERR_SEQ_OUT_OF_RANGE 15
+/* The record payload refuses the format's shape rules: a non-canonical
+ * grant_id or UUID, an oversized binding, an empty window, a zero seq. */
+#define PXM_ERR_MALFORMED_GRANT 16
+/* The class/version pair is not an accepted, mint-current grant profile —
+ * the class argument names nothing this shim may mint or assemble
+ * (privileged-command lands here too: no codec, no builder entry point). */
+#define PXM_ERR_UNSUPPORTED_GRANT_PROFILE 17
+/* The set carries more records than the format ceiling. */
+#define PXM_ERR_TOO_MANY_GRANT_RECORDS 18
+/* Two records in one set share a grant_id. */
+#define PXM_ERR_DUPLICATE_GRANT_ID 19
 
 /* Build the canonical, ready-to-sign DeviceCert SIGNING BYTES with
  * SECURE-ENCLAVE custody. The Rust crate — not the caller — stamps
@@ -145,6 +179,155 @@ int32_t pxm_assemble_cert_from_signing_bytes(
  * them. Validates + strips the snapshot domain label, like
  * pxm_assemble_cert_from_signing_bytes. */
 int32_t pxm_assemble_snapshot_from_signing_bytes(
+    const uint8_t *signing_bytes, size_t signing_bytes_len,
+    const uint8_t *sig64, size_t sig64_len,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* ------------------------------------------------------------------------
+ * The grant surface (gortyn/1.1 Chunk E, ADR 0029 decision 5's rail).
+ *
+ * One record-builder entry point per class — the closed-per-variant custody
+ * precedent; the C signatures differ structurally anyway. Every binding
+ * dimension crosses STRUCTURED (scalars + parallel string columns; never
+ * opaque bytes): proxenos-grants' encode_binding validates and CANONICALIZES
+ * inside the call, and grant_record_signing_bytes force-stamps the format
+ * version and prefixes the per-class domain label — the prost binding bytes
+ * first exist INSIDE the returned signing bytes, produced by the
+ * gate-covered crates from exactly the fields the approval screen rendered.
+ *
+ * Flag columns are uint8_t (nonzero = true). Optionals cross as
+ * (has_x, value) pairs — zero is a REFUSED value, never a sentinel.
+ * ---------------------------------------------------------------------- */
+
+/* Build the canonical, ready-to-sign SSH-ADMISSION grant-record SIGNING
+ * BYTES (v1 profile). dialer_uuid_* and target_service_* are string columns
+ * of their declared counts. Sign the out-buffer (P-256/ECDSA, 64-byte r||s)
+ * and reattach with pxm_assemble_grant_record_v1(class = 1). */
+int32_t pxm_grant_record_signing_bytes_ssh_admission_v1(
+    const uint8_t *grant_id_utf8, size_t grant_id_len,
+    const uint8_t *subject_user_utf8, size_t subject_user_len,
+    const uint8_t *seat_device_uuid_utf8, size_t seat_device_uuid_len,
+    uint64_t not_before_unix,
+    uint64_t expires_at_unix,
+    bool has_use_count, uint32_t use_count,
+    bool human_in_loop,
+    const uint8_t *const *dialer_uuid_ptrs, const size_t *dialer_uuid_lens,
+    size_t dialer_count,
+    const uint8_t *const *target_service_ptrs,
+    const size_t *target_service_lens,
+    size_t target_service_count,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Build the canonical, ready-to-sign SSH-SIGNING grant-record SIGNING BYTES
+ * (v1 profile). All ten binding dimensions cross structured — four scalar
+ * flags and six string columns, one per wire tag; the wildcard/set
+ * exclusivity rules are enforced by the production codec inside the call
+ * (PXM_ERR_INVALID_BINDING on any violation). Reattach with
+ * pxm_assemble_grant_record_v1(class = 2). */
+int32_t pxm_grant_record_signing_bytes_ssh_signing_v1(
+    const uint8_t *grant_id_utf8, size_t grant_id_len,
+    const uint8_t *subject_user_utf8, size_t subject_user_len,
+    const uint8_t *seat_device_uuid_utf8, size_t seat_device_uuid_len,
+    uint64_t not_before_unix,
+    uint64_t expires_at_unix,
+    bool has_use_count, uint32_t use_count,
+    bool human_in_loop,
+    bool allow_self_requester,
+    const uint8_t *const *requester_uuid_ptrs,
+    const size_t *requester_uuid_lens,
+    size_t requester_count,
+    const uint8_t *const *key_fingerprint_ptrs,
+    const size_t *key_fingerprint_lens,
+    size_t key_fingerprint_count,
+    const uint8_t *const *kind_ptrs, const size_t *kind_lens,
+    size_t kind_count,
+    bool any_user,
+    const uint8_t *const *user_ptrs, const size_t *user_lens,
+    size_t user_count,
+    bool any_destination,
+    const uint8_t *const *dest_hostkey_fingerprint_ptrs,
+    const size_t *dest_hostkey_fingerprint_lens,
+    size_t dest_hostkey_fingerprint_count,
+    bool allow_unbound_destination,
+    const uint8_t *const *sshsig_namespace_ptrs,
+    const size_t *sshsig_namespace_lens,
+    size_t sshsig_namespace_count,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Build the canonical, ready-to-sign INFERENCE-EGRESS grant-record SIGNING
+ * BYTES (v1 profile). Provider scopes cross as SCOPE-LEVEL COLUMNS of
+ * scope_count elements (provider strings; any_endpoint_host flags;
+ * endpoint-host strings, empty when the flag is set; any_model flags;
+ * per-scope model counts) plus ONE FLATTENED model column of model_total
+ * strings consumed left-to-right by the per-scope counts — the counts must
+ * sum to model_total exactly (PXM_ERR_INVALID_ARGUMENT otherwise, before
+ * any crate call). Reattach with pxm_assemble_grant_record_v1(class = 3). */
+int32_t pxm_grant_record_signing_bytes_inference_egress_v1(
+    const uint8_t *grant_id_utf8, size_t grant_id_len,
+    const uint8_t *subject_user_utf8, size_t subject_user_len,
+    const uint8_t *seat_device_uuid_utf8, size_t seat_device_uuid_len,
+    uint64_t not_before_unix,
+    uint64_t expires_at_unix,
+    bool has_use_count, uint32_t use_count,
+    bool human_in_loop,
+    const uint8_t *const *scope_provider_ptrs,
+    const size_t *scope_provider_lens,
+    const uint8_t *scope_any_endpoint_host_flags,
+    const uint8_t *const *scope_endpoint_host_ptrs,
+    const size_t *scope_endpoint_host_lens,
+    const uint8_t *scope_any_model_flags,
+    const size_t *scope_model_counts,
+    size_t scope_count,
+    const uint8_t *const *model_ptrs, const size_t *model_lens,
+    size_t model_total,
+    bool any_request_class,
+    const uint8_t *const *request_class_ptrs,
+    const size_t *request_class_lens,
+    size_t request_class_count,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Assemble an ENCODED GrantRecord from the exact signing bytes (one of the
+ * three builders above) and the 64-byte r||s signature. class is the wire
+ * discriminant (1 = ssh-admission, 2 = ssh-signing, 3 = inference-egress);
+ * the resolved v1 profile's label is validated and stripped
+ * (PXM_ERR_SIGNING_BYTES_LABEL on a stale or cross-typed signer output).
+ * Marshaling validation, not trust: verify_grant_set on the consuming seat
+ * is the one validator. */
+int32_t pxm_assemble_grant_record_v1(
+    uint32_t grant_class,
+    const uint8_t *signing_bytes, size_t signing_bytes_len,
+    const uint8_t *sig64, size_t sig64_len,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Build the canonical, ready-to-sign GRANT-SET SIGNING BYTES over
+ * record_count ENCODED GrantRecords (pxm_assemble_grant_record_v1 outputs).
+ * The crate stamps the set format version and the authority claim
+ * (root_pub_sec1 — the signer's own public key), enforces the seq wire
+ * range, the record ceiling, grant-id uniqueness, and the refresh-cadence
+ * rule, and prefixes the set domain label.
+ *
+ * THERE IS NO SCOPE PARAMETER, DELIBERATELY: one set per fleet is the
+ * composed default (ratified at the Chunk D spike close), so a seat-scoped
+ * set is structurally inexpressible through this ABI — a scoped builder is
+ * a future NEW entry point, never a parameter here.
+ *
+ * seq is the SIGNER'S last_signed_seq + 1 from its own baseline — the
+ * stateful anti-brick rule lives with the caller's baseline arithmetic; the
+ * crate's wire-range check backs it, never replaces it. */
+int32_t pxm_grant_set_signing_bytes_v1(
+    uint64_t seq,
+    uint64_t issued_at_unix,
+    bool has_refresh_interval, uint64_t refresh_interval_secs,
+    const uint8_t *const *record_ptrs, const size_t *record_lens,
+    size_t record_count,
+    const uint8_t *root_pub_sec1, size_t root_pub_sec1_len,
+    uint8_t **out_ptr, size_t *out_len);
+
+/* Assemble an ENCODED GrantSet from the exact signing bytes
+ * (pxm_grant_set_signing_bytes_v1) and the 64-byte r||s signature over
+ * them. Validates + strips the set domain label — verify_grant_set on the
+ * consuming seat is the one validator. */
+int32_t pxm_assemble_grant_set_v1(
     const uint8_t *signing_bytes, size_t signing_bytes_len,
     const uint8_t *sig64, size_t sig64_len,
     uint8_t **out_ptr, size_t *out_len);
