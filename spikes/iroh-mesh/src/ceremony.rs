@@ -373,6 +373,10 @@ mod tests {
     fn installed_members_structurally_decodes_epoch_and_member_material() {
         use prost::Message as _;
         let root = proxenos_mesh_cert::MeshRoot::generate();
+        // A REAL prime-order capability key: mint refuses a weak/non-canonical
+        // tag-9 slot since 0e53326, so a raw byte pattern no longer mints.
+        let capability = proxenos_mesh_cert::CapabilityKey::from_seed(&[2u8; 32]);
+        let capability_hex = crate::snapshot::hex_encode(&capability.public_bytes());
         let cert = root
             .mint(proxenos_mesh_cert::CertPayload {
                 endpoint_id: [1u8; 32].to_vec(),
@@ -383,7 +387,7 @@ mod tests {
                 allowed_routes: vec![],
                 not_after_unix: 2_000_000_000,
                 format_version: 0,
-                capability_pubkey: [2u8; 32].to_vec(),
+                capability_pubkey: capability.public_bytes().to_vec(),
                 transport_key_kind: 0,
                 not_before_unix: 0,
                 key_provenance: 0,
@@ -395,7 +399,7 @@ mod tests {
         assert_eq!(epoch, 7);
         assert_eq!(
             members,
-            vec![(UUID_MAC.to_string(), "01".repeat(32), "02".repeat(32))],
+            vec![(UUID_MAC.to_string(), "01".repeat(32), capability_hex)],
         );
     }
 
