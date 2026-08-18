@@ -60,10 +60,10 @@ deep-dives named per entry live in `docs/architecture/`):
 - **10 — billing & subscription** (`0.22.0`; ADR 0028) — `ee/` goes live.
 
 **Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
-open-ended). PRDs in `docs/prds/gortyn/`; ADR 0029 Accepted at the
-measured spike close (`results/M1.1-d.jsonl`). 1.1 B1–B4 shipped; fleet
-re-enrolled under UUIDs at epoch 18 (ADR 0030 Accepted;
-`results/M1.1-b4.jsonl`).
+open-ended; PRDs in `docs/prds/gortyn/`). 1.1 chunks A–D shipped: the
+plane complete + spike-closed at 0.23.0 (ADR 0029 Accepted;
+`results/M1.1-d.jsonl`); Chunk E (the phone) remains. Fleet at epoch 18
+under UUIDs (ADR 0030 Accepted; `results/M1.1-b4.jsonl`).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -71,8 +71,8 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **57**; workspace version **0.22.0** (the
-byzantion/phase-10 close). The full version history — every phase close and
+Registered audit kinds total **57**; workspace version **0.23.0** (the
+gortyn/phase-1 spike close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
