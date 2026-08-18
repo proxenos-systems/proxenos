@@ -2,7 +2,10 @@
 
 > **Status:** Proposed
 > **Date:** 2026-08-08
-> **Amended:** 2026-08-13 — the canonical wire language on decision 1 (unknown
+> **Amended:** 2026-08-17 — seat self-identification on decision 3, and the
+> ratified staleness posture on decision 4 with its narrowing clause recast to
+> as-built (both at gortyn/1.1 Chunk C, the first enforcement points);
+> 2026-08-13 — the canonical wire language on decision 1 (unknown
 > tags stay accepted; ambiguous encodings do not), refined twice after
 > ratification: the failure-granularity clause (an ambiguous nested wrapper
 > drops its record rather than refusing the set) in the implementing commit,
@@ -260,6 +263,30 @@ file-based ceremony I/O as a load-bearing isolation property.
    freeze-table-covered); class registry, binding partial orders, verdict
    logic, and the ledger trait live in a new `proxenos-grants` crate — one
    shared verify path for every class, no per-consumer forks.
+   - *Amended 2026-08-17 (seat self-identification, as-built at gortyn/1.1
+     Chunk C).* This decision says how a seat's claimed name is PROVED. It did
+     not say how the seat finds the name to claim — which the enforcement layer
+     needs before it can assemble a verify context at all. A seat names itself
+     by **sole binding**: the `device_uuid` whose installed cert binds this
+     process's `EndpointId`, **and only when exactly one does**
+     (`AuthorizedSet::sole_device_uuid_of`). Zero matches and a tie alike yield
+     `None`, and a seat that cannot name itself authorizes nothing
+     (`subject_seat_not_member`). The tie branch is unreachable on any set this
+     crate builds — a v3 snapshot binding one `EndpointId` under two device
+     UUIDs is refused whole (ADR 0030 decision 8) — and fails closed regardless,
+     so the property is local to the lookup rather than inherited from a refusal
+     several hundred lines away, and a future `format_version` relaxing that
+     refusal cannot silently make grant scope depend on map iteration order.
+     Resolving backwards is how a seat *finds* its name; the forward re-proof
+     this decision already requires is how it *earns* it, and the two stay
+     separate on purpose.
+     The **subject user** takes the same sole-binding shape: the seat's one
+     local user, latched at first resolution, with a different later user
+     logged and ignored rather than adopted — silently re-pointing the plane at
+     a second human would retarget every grant on the seat, which is an
+     authorization event and not a bookkeeping one. An unowned seat has no
+     subject and denies (`subject_user_unknown`): a seat with no human is not a
+     seat with a permissive default.
 4. **Grants distribute as root-signed grant-sets; revocation is omission.**
    A grant-set carries the current grant records under one root signature
    with a monotonic sequence, installed under the caller-owned
@@ -306,12 +333,14 @@ file-based ceremony I/O as a load-bearing isolation property.
      at verify (the `use_count` discipline), because a zero cadence declares
      every set stale at birth. The enforcement layer is specified to take
      `min(signer_declared, locally_configured)` — **narrow-only**: a signer
-     can tighten a seat's staleness posture, never loosen it. *That narrowing is
-     NOT yet implemented anywhere: it belongs to the enforcement layer, not to
-     `proxenos_grants::verify`, which compares only against its
-     locally-configured ceiling. The wire half shipped pre-A3 because appending
-     the field afterwards would fail open; the seat-side half is a ratified
-     descope gating the first production consumer.* Unlike
+     can tighten a seat's staleness posture, never loosen it. *Implemented at
+     gortyn/1.1 Chunk C as `proxenos_kernel::GrantPlane::effective_staleness_secs`,
+     the sole writer of `VerifyCtx::max_set_staleness_secs`.
+     `proxenos_grants::verify` still reads only the number it is handed, so the
+     narrowing sits in the enforcement layer exactly as specified rather than in
+     the verifier. An absent declaration is not a declaration of "no ceiling":
+     it hands the question wholly back to local config. The wire half shipped
+     pre-A3 because appending the field afterwards would fail open.* Unlike
      `issued_at_unix`'s policy, the field itself is NOT revisable after the
      freeze, and it is the worked example of decision 1's fail-open rule: a
      verifier must not ignore a declared cadence, so appending the tag after
@@ -322,6 +351,41 @@ file-based ceremony I/O as a load-bearing isolation property.
      moves mint and verify together and is otherwise invisible). Carrying it
      leaves this module clock-free: a duration is not a timestamp, so the
      golden vectors stay byte-stable.
+   - *Amended 2026-08-17 (the staleness posture, gortyn/1.1 Rider 2 —
+     operator-ratified).* The seat-side policy this decision deliberately left
+     open is now settled, entirely over the already-carried fields.
+     **Below half the effective ceiling, nothing happens.** **On crossing it,
+     one advisory `grant.set_aging` row** naming the sequence, the age, the
+     effective ceiling, and which half of the `min()` is binding
+     (`ceiling_source`, append-only `"signer" | "local"` — an operator reading
+     a tightened ceiling otherwise cannot tell whether their own config or the
+     signer's cadence produced it, and the two call for opposite fixes).
+     Reported once per installed set, driven from the poller tick so idle seats
+     are covered, and in **every posture including `off`** — an unarmed seat's
+     stale set has never denied anything, so no verdict row exists to notice
+     it, and the operator about to arm is the one who needs the warning most.
+     The band has a second trigger the set cannot express: the seat's OWN cert
+     lapsing within half the ceiling, since a set perfectly fresh against its
+     cadence still stops authorizing the moment enrollment ends.
+     **Past the ceiling every new operation denies** `grant_set_stale`, audited
+     **once per class per ceiling-length window**. A stale set denies
+     everything in its class, so one identical row per request would bury the
+     chain under a fact its first occurrence already fully states; the window
+     is keyed on the clock rather than on elapsed-since-last so a restart
+     cannot reset the rate, and per class because two classes failing are two
+     operator-visible outages. The suppression governs the CHAIN only — the
+     refusal happens every time.
+     **The stale-ack grace window stays DEFERRED, not defaulted-off.** Its
+     shape is recorded (a bounded, audited operator acknowledgement that serves
+     past the ceiling for a fixed period) and deliberately not shipped: a grace
+     window that exists and is merely off is one config edit away from
+     disabling the freshness gate entirely, which is the property the gate
+     exists to deny.
+     **The sweep does not consult staleness**, and that is a decision rather
+     than an omission. Freshness and budgets gate NEW operations; tearing down
+     a live stream because a courier is late is an availability loss with no
+     authorization gain. The teardown triggers stay revocation-by-omission, TTL
+     expiry, and membership loss.
 5. **The launch factor set is the root, alone.** Certs are frozen at
    `chain_depth` 1, the cert `role` string is reserved-unenforced, and no
    intermediate authority type exists — so the only qualifying enrolled

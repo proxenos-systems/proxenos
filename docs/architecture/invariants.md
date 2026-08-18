@@ -2734,24 +2734,28 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
   chunked-symmetric framed streams with progress heartbeats; the stream
   semantics stay a two-way door behind the ALPN version);
-  `proxenos/ssh/1` (**RESERVED — not bound**, gortyn/1.1, ADR 0029 — the
-  fleet-SSH stream bridge's admission point. The name and the `SshHandler`
-  seam are reserved; NOTHING binds it: no `MeshConfig` field carries a
-  handler, `start` never offers the ALPN, and `register` closes it
-  `ssh-not-served` unconditionally on BOTH directions — so the reserved name
-  stays distinguishable from an unknown one while remaining unreachable. The
-  enforcement increment wires the handler, and its `sweep` clause MUST be
-  scoped to `ConnKind::Ssh`: an UNSCOPED grant-coverage clause added to the
-  existing `sweep` applies ssh admission policy to EVERY connection kind and
-  closes any connection lacking incidental ssh coverage — presence, a2a,
-  coord and inference are not grant-covered in the general case, so the
-  realistic blast radius is fleet-wide. The assertion that catches it is that
-  a NON-ssh connection SURVIVES the grant sweep, not that the ssh one is torn
-  down, which passes either way. Note also the predicate split: retention
-  asks `covered` (ledger and staleness skipped by design), admission asks
-  `verify` (a new operation — budget spent, staleness enforced). The Rust
-  seam (`SshHandler`) is NOT frozen by this reservation — only the ALPN
-  string is). The directory
+  `proxenos/ssh/1` (**BOUND**, gortyn/1.1, ADR 0029 — the fleet-SSH stream
+  bridge's admission point; offered IFF a `MeshConfig` `ssh_handler` is
+  configured, fail-closed on BOTH directions, the `serve_inference` shape.
+  Two guards keep its `sweep` clause from applying ssh admission policy to
+  every connection kind, and **only one of them is checkable** — a
+  distinction the staged text got backwards and the splices corrected. The
+  clause IS scoped to `ConnKind::Ssh`, but that scoping is not what protects
+  the other kinds: the clause only fires on a connection whose
+  `admitted_services` is non-empty, and that list is empty on every non-ssh
+  connection, so splicing the `ConnKind::Ssh` conjunct out **alone
+  SURVIVES**. What actually protects presence, a2a, coord and inference is
+  that their lists STAY empty — now an enforced guard at the ONE write site
+  rather than a property of a careful sender: `Event::SshAdmitted`'s arm
+  refuses to record an admitted service on a non-`Ssh` connection. Splicing
+  THAT guard is what kills the discriminating test, which aims an
+  `SshAdmitted` at a live COORD connection. Both guards are kept; only the
+  write-site one is load-bearing, and a future reader must not "simplify"
+  away the one doing the work. Note also the predicate split: retention asks
+  `covered` (ledger and staleness skipped by design), admission asks `verify`
+  (a new operation — budget spent, staleness enforced). The Rust seam
+  (`SshHandler`) is NOT frozen by the ALPN registration — only the string
+  is). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
@@ -3373,10 +3377,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
 ## Factor-signed grant plane (gortyn/phase-1, ADR 0029)
 
 The seat-side half of the factor-grant plane: how a signed grant set is
-installed, what the seat records about it, and how an operator reads it back.
-The grant *format* rules stay in §Mesh — this section is the plane that
-consumes them. Enforcement (the three call sites that turn a verdict into a
-refusal) lands with its own PR and its own rules.
+installed, what the seat records about it, how the three enforcement points
+turn a verdict into a refusal, and how an operator reads it back. The grant
+*format* rules stay in §Mesh — this section is the plane that consumes them.
 
 - **Enforcement posture is three-valued and defaults OFF.** `[grants].enforce`
   is `off` | `audit` | `on`; an absent table means `off`, which computes no
@@ -3384,7 +3387,8 @@ refusal) lands with its own PR and its own rules.
   before the plane existed. `audit` computes the whole verdict, records it, and
   serves anyway — it is not a nicety but the instrument that finds a
   string-matching defect on a live seat without an outage, and the arming
-  runbook makes it a REQUIRED step rather than an optional one. `enforce !=
+  runbook (`docs/prds/gortyn/phase-1-grant-arming-runbook.md`) makes it a
+  REQUIRED step rather than an optional one. `enforce !=
   "off"` with no `[mesh]` table REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could
@@ -3476,6 +3480,66 @@ refusal) lands with its own PR and its own rules.
   decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
   `query_audit` + `query_pools` — but the coupling is invisible from the a2a
   side and must not be rediscovered.
+- **There are exactly THREE enforcement points, and they share ONE verify
+  path** (ADR 0029, spike gate G1): hosted-inference egress
+  (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),
+  `proxenos/ssh/1` admission (`KernelSshHandler::admit`), and ssh signing
+  (`signing_verdict`; no production caller until gortyn/phase-3). All three go
+  through `GrantPlane`, never through `proxenos_grants::verify`/`sign_verdict`
+  directly — the plane is the CONTEXT anti-fork, and a call site that assembles
+  its own `VerifyCtx` can pass the CONFIGURED staleness ceiling where the
+  EFFECTIVE one belongs, a mistake that type-checks. Each runs its verdict as a
+  `tokio::spawn(...).await` over owned values: `verify` commits its ledger spend
+  inside `try_spend`, and a dropped `JoinHandle` does not cancel a task, so a
+  disconnected client cannot leave a use consumed that nobody observed. A source
+  test forbids wrapping a verdict in a cancelling combinator.
+- **The egress gate sits ABOVE the credential resolve and its denial is
+  failover-eligible.** `ServeError::EgressDenied` maps to the `grant_denied`
+  client code and is treated as failover-eligible, so a denied candidate falls
+  through to the next one in the chain rather than failing the request — a
+  grant that scopes one provider must not take down a request another provider
+  could have served. Gate position is load-bearing: denying before the resolve
+  means a refused request never touches a credential.
+- **The posture collapse happens in ONE place per point, and returns a domain
+  type.** Under `audit` a denial is recorded with `advisory = true` and the
+  operation proceeds; each point converts `Verdict` to its own
+  `EgressVerdict`/`SshAdmission`/`SigningVerdict` at the same place it writes
+  the row. The raw `Verdict` is never returned across a seam, because
+  `Verdict::Allow` carries a `grant_id` and an advisory denial has none — a
+  point that returned it would push the collapse onto its caller and make
+  `audit` refuse where the other points allow.
+- **The three verdict kinds are append-only and carry ALL-None actors**
+  (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
+  in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
+  (12 strings, closed at twelve) and `GRANT_ENFORCEMENT_POINTS`
+  (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
+  birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
+  scrapes `DenyReason::as_str`'s arms and asserts set-equality with the
+  registered const, so a new variant landing without audit registration fails
+  CI. `advisory` sits on both verdict payloads so an audit-posture row can never
+  read as a refusal that happened. Per-point attribution: ssh admission carries
+  the resolved peer uuid beside the hex TLS endpoint; signing carries the
+  requester uuid (empty for `Requester::SelfSeat`) and no endpoint, which this
+  seam does not receive; egress carries neither, because the host listener has
+  no caller auth BY DESIGN and `route.decided` records `actor_sandbox` one row
+  away on the same chain.
+- **A `grant_set_stale` denial is audited once per class per window; every
+  other reason is unsuppressed.** `GrantPlane::should_audit_stale_denial` keys
+  on `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart cannot reset
+  the rate — and all three audit-writing points call it. A stale set denies
+  every operation in its class, so one identical row per request would bury the
+  chain under a fact its first occurrence already states. **Suppression governs
+  the CHAIN only**: the refusal still happens every time.
+- **The advisory aging band reports once per installed set, in EVERY posture
+  including `off`.** `grant.set_aging` fires when the set's age passes half the
+  effective ceiling OR the seat's own cert `not_after` falls within half of it
+  — two triggers, neither implying the other. Driven from the POLLER TICK and
+  not from a verdict, because a per-verdict check reports exactly the busy seats
+  and stays silent on idle ones. `off` is included deliberately: an unarmed
+  seat's stale set has never denied anything, so no verdict row exists to notice
+  it. The once-per-entry latch is cleared ONLY on `install_if_greater`'s
+  `Installed` arm — both triggers grow monotonically, so a refused rollback must
+  not re-arm it.
 - **The use ledger's retention is a sweep, not a lifetime.** Rows are deleted
   `GRANT_LEDGER_ACCOUNTING_TAIL_SECS` (30 days) after their grant expired, on a
   6-hourly task keyed to the WALL clock — the row's prune key is the grant's own

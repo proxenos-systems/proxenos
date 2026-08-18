@@ -68,10 +68,14 @@ root-signed grant-sets (revocation = omission), verified offline, spent
 against a seat-local ledger. Launch classes: `ssh-admission`, `ssh-signing`,
 `inference-egress`; `privileged-command` designed-only.
 [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) carries the
-architecture decisions. The gortyn/1.1 B4
+architecture decisions. Two operator documents sit beside the PRD: the
+gortyn/1.1 B4
 [transition-ceremony runbook](phase-1-transition-ceremony-runbook.md)
-(ADR 0030) is the operator document for the fleet's one-time move to
-phone-allocated UUID identity. Two reviews bracket the phase's format work:
+(ADR 0030) for the fleet's one-time move to phone-allocated UUID identity,
+and the [grant-arming runbook](phase-1-grant-arming-runbook.md) for taking a
+seat from the default `enforce = "off"` to `"on"` — audit mode first as a
+REQUIRED step, the `endpoint_host` composition contract, and the four
+rollback tiers. Two reviews bracket the phase's format work:
 the design-level [threat-model review](threat-model-review.md) (2026-08-09,
 pre-format) and the code-complete
 [code security review](phase-1-code-security-review.md) (2026-08-12, pre-A3).
