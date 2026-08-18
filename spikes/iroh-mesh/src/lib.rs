@@ -12,6 +12,7 @@ pub mod admission;
 pub mod ceremony;
 pub mod cert;
 pub mod coord;
+pub mod grants;
 pub mod m11;
 pub mod m14;
 pub mod m15;
