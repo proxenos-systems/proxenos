@@ -456,9 +456,11 @@ back into this file.
   conformance contract.
 - Proxenos Root's egress is BOUNDED and the eight ceremony/signing files stay
   byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
-- The ceremony request schema is v4 (ADR 0030): the structural
-  `existing`/`new` split, phone-allocated uuids, REQUIRED `installed_epoch`
-  (refuse-never-skip-ahead); Proxenos Root accepts v4 ONLY.
+- The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
+  the structural `existing`/`new` split, phone-allocated uuids, REQUIRED
+  `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
+  by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
+  accepts v5 ONLY.
 - The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
   never widens; out-of-ceiling dial hints STRIP, never refuse.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),

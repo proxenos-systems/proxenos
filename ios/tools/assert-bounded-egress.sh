@@ -46,6 +46,11 @@ SIGNING_FILES=(
   "$APP_DIR/RootQR.swift"
   "$APP_DIR/Baseline.swift"
   "$APP_DIR/MembershipDiff.swift"
+  # gortyn/1.1 Chunk E (the M7 SIGNING_FILES review): the grant plane's
+  # MembershipDiff twin — it computes the diff sections AND the canonical
+  # row strings the approver reads, so a quiet edit here changes what a
+  # human believes they are signing.
+  "$APP_DIR/GrantDiff.swift"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long

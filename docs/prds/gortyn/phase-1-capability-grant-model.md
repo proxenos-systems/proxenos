@@ -570,7 +570,15 @@ phase of its own); any snapshot format change.
   widens the Chunk-B-frozen `GrantLedger` seam with a method whose rustdoc
   would have to carry a load-bearing "advisory only; `verify` must never call
   this, because read-then-spend is precisely the race `try_spend` exists to
-  prevent". Revisit once the spike has exercised the seam.
+  prevent". *The original revisit trigger ("once the spike has exercised the
+  seam") FIRED at the Chunk-D spike close — the counted-budget legs drew the
+  ledger down live — and the deferral was RE-AFFIRMED at the Chunk-E plan
+  review (operator decision 3, 2026-08-18): the spike read its spend evidence
+  from the audit rows, which is exactly the advisory surface the seam-widening
+  argument says should carry it. NEW trigger: the first counted grant ARMED on
+  the real fleet — expected at gortyn/phase-2's counted ssh budgets, where "3
+  of 10 uses left" stops being a curiosity and becomes the number an operator
+  sizes a working day around.*
 - Final latency/size targets — set after first spike baselines (house rule).
 - Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030
   renumbered it: the device-identity `existing`/`new` split takes v4 and lands
