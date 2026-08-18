@@ -603,6 +603,26 @@ jobs:
             fi
           done
           echo "ZDR guard holds: no proxenos-store/proxenos-audit edge in proxenos-mesh or proxenos-agora."
+      - name: grant-plane dependency guard (proxenos-endpoint)
+        # gortyn/1.1 (ADR 0029 decision 3): the endpoint's hosted-egress
+        # authorization seam is a plain-string trait, and the HTTP crate must
+        # never learn what a grant IS. A proxenos-grants edge would put
+        # AuthorizedSet, VerifiedGrantSet, epochs and cert-derived membership
+        # into its vocabulary — that is mesh policy regardless of the crate
+        # name, and it would make the seam a second place a grant means
+        # something. Pinned mechanically HERE, in the PR that creates the
+        # temptation: the seam exists now, so reaching for the real types is
+        # one `use` away. --edges normal: the shipped graph, not dev-deps.
+        run: |
+          set -euo pipefail
+          # Capture, then grep: `if cargo tree | grep` reads grep's status, so
+          # a FAILED cargo tree (empty output) would pass the guard silently —
+          # the assignment aborts the step under `set -e` instead.
+          deps="$(cargo tree -p proxenos-endpoint --edges normal)"
+          if grep -E 'proxenos-(grants|mesh-cert) ' <<<"$deps"; then
+            echo "::error::proxenos-endpoint has a grant-plane dependency edge (ADR 0029 D3)"; exit 1
+          fi
+          echo "grant-plane guard holds: no proxenos-grants/proxenos-mesh-cert edge in proxenos-endpoint."
       - name: cargo-deny license + sources gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must

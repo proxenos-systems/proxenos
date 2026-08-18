@@ -455,8 +455,6 @@ impl AuditPayload for proxenos_proto::audit::MeshInferenceDeniedPayload {
 // kernel-initiated (all-`None` actors) on the `mesh.snapshot_*` precedent: no
 // session drives them, and the grant plane's own subject rides
 // `GrantPostureResolvedPayload.subject_user` rather than the actor columns.
-// The VERDICT kinds (`grant.allowed`/`grant.denied`/`grant.set_aging`) land
-// with the enforcement points; nothing here can refuse anything.
 impl AuditPayload for proxenos_proto::audit::GrantPostureResolvedPayload {
     const KIND: &'static str = "grant.posture_resolved";
 }
@@ -465,6 +463,27 @@ impl AuditPayload for proxenos_proto::audit::GrantSetInstalledPayload {
 }
 impl AuditPayload for proxenos_proto::audit::GrantSetRejectedPayload {
     const KIND: &'static str = "grant.set_rejected";
+}
+
+// The gortyn/1.1 VERDICT kinds — what the enforcement points record. Also
+// all-`None` actors, and for a sharper reason than the lifecycle kinds: the
+// `MeshInferenceDeniedPayload` discipline. Two of the three enforcement points
+// act for a FOREIGN principal whose identity the actor columns cannot express
+// (they are reserved for local principals), and the third acts on a host
+// listener that performs no caller authentication by design — so attribution
+// rides append-only payload fields on all three, uniformly, rather than
+// half-filling columns on one point and not the others.
+//
+// `enforcement_point` is one append-only field rather than three kinds: the
+// verdict is the event, the point is where it happened.
+impl AuditPayload for proxenos_proto::audit::GrantAllowedPayload {
+    const KIND: &'static str = "grant.allowed";
+}
+impl AuditPayload for proxenos_proto::audit::GrantDeniedPayload {
+    const KIND: &'static str = "grant.denied";
+}
+impl AuditPayload for proxenos_proto::audit::GrantSetAgingPayload {
+    const KIND: &'static str = "grant.set_aging";
 }
 
 /// All audit event kinds that have a registered [`AuditPayload`] type
@@ -526,6 +545,9 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::GrantPostureResolvedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::GrantSetInstalledPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::GrantSetRejectedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantAllowedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::GrantSetAgingPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for
@@ -545,6 +567,43 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     "destination_unreachable",
     "internal",
 ];
+
+/// Append-only reason-string set for
+/// [`proxenos_proto::audit::GrantDeniedPayload`] (gortyn/1.1, ADR 0029) —
+/// exactly the `proxenos_grants::DenyReason::as_str()` vocabulary.
+///
+/// Unlike its [`NETWORK_DENIAL_REASONS`] sibling this set has a SOURCE in
+/// code, so the tripwire beside it does more than round-trip the strings: it
+/// reads `proxenos-grants`'s own `as_str` match arms and asserts set-equality.
+/// That is the one defect worth catching here — a new `DenyReason` variant
+/// landing with no audit registration, which a const-only mirror cannot see
+/// and which would put an unregistered string on the hash chain the first time
+/// the new failure mode fired in production.
+///
+/// The check reads the file rather than depending on the crate: an audit ->
+/// grants dependency edge would exist solely for a test, and `proxenos-audit`
+/// is a leaf every other crate takes.
+pub const GRANT_DENIAL_REASONS: &[&str] = &[
+    "subject_user_unknown",
+    "no_grant_set",
+    "grant_set_stale",
+    "no_matching_grant",
+    "grant_expired",
+    "peer_not_member",
+    "subject_seat_not_member",
+    "class_window_exceeded",
+    "budget_exhausted",
+    "ledger_unavailable",
+    "prompt_unavailable",
+    "grant_set_scope_mismatch",
+];
+
+/// Append-only `enforcement_point` discriminant set for
+/// [`proxenos_proto::audit::GrantAllowedPayload`] /
+/// [`proxenos_proto::audit::GrantDeniedPayload`] (gortyn/1.1) — spike gate
+/// G1's three call sites on the one shared verify path. Adding a point is
+/// permitted; renaming or removing one is forbidden.
+pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admission", "ssh_signing"];
 
 /// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
@@ -811,6 +870,82 @@ mod tests {
              REGISTERED_AUDIT_KINDS. Every `// AUDITED: kind = \"X\"` in the proto \
              file must have a corresponding `impl AuditPayload for ... {{ const KIND = \"X\" }}` \
              in proxenos-audit, and vice versa."
+        );
+    }
+
+    #[test]
+    fn grant_denial_reason_strings_round_trip() {
+        use prost::Message;
+        // The NETWORK_DENIAL_REASONS idiom: every reason survives the
+        // prost-encoded payload, so a silent rename of an append-only
+        // discriminant fails here.
+        for reason in GRANT_DENIAL_REASONS {
+            let payload = proxenos_proto::audit::GrantDeniedPayload {
+                reason: (*reason).to_string(),
+                class: "inference-egress".to_string(),
+                enforcement_point: "inference_egress".to_string(),
+                advisory: false,
+                peer_device_uuid: String::new(),
+                presenting_endpoint_id: String::new(),
+            };
+            let decoded = proxenos_proto::audit::GrantDeniedPayload::decode(
+                payload.encode_to_vec().as_slice(),
+            )
+            .expect("decode GrantDeniedPayload");
+            assert_eq!(&decoded.reason, reason);
+        }
+    }
+
+    #[test]
+    fn grant_denial_reasons_match_the_deny_reason_source() {
+        // The half a const-only mirror cannot do: read `proxenos-grants`'s own
+        // `DenyReason::as_str` match arms and assert set-equality with the
+        // registered vocabulary. A new variant landing there without a line
+        // here fails CI, instead of putting an unregistered string on the hash
+        // chain the first time its failure mode fires in production.
+        //
+        // Source-reading rather than a dependency edge, and by the mechanics
+        // `proto_audited_markers_match_registered_kinds` already proves out:
+        // an audit -> grants edge would exist solely for this test, on a leaf
+        // crate every other crate takes.
+        let src_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-grants/src/verify.rs"
+        );
+        let src = std::fs::read_to_string(src_path)
+            .expect("read proxenos-grants/src/verify.rs for the DenyReason drift check");
+        let body = src
+            .split_once("    pub fn as_str(&self) -> &'static str {")
+            .expect("DenyReason::as_str not found — the scrape anchor moved")
+            .1;
+        let body = body
+            .split_once("\n    }")
+            .expect("as_str body is unclosed")
+            .0;
+        let scraped: std::collections::BTreeSet<String> = body
+            .lines()
+            .filter_map(|line| {
+                // `            Self::NoGrantSet => "no_grant_set",`
+                let (_, rest) = line.trim().split_once("=> \"")?;
+                Some(rest.split_once('"')?.0.to_string())
+            })
+            .collect();
+        assert!(
+            !scraped.is_empty(),
+            "scraped zero arms from DenyReason::as_str — the scrape is broken, \
+             not the vocabulary"
+        );
+        let registered: std::collections::BTreeSet<String> = GRANT_DENIAL_REASONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(
+            scraped, registered,
+            "GRANT_DENIAL_REASONS must equal proxenos_grants::DenyReason::as_str's \
+             arms. A new DenyReason variant needs a line in GRANT_DENIAL_REASONS \
+             and in the GrantDeniedPayload comment block in \
+             proto/audit_events.proto; renaming or removing one is forbidden by \
+             the audit-stability invariant."
         );
     }
 

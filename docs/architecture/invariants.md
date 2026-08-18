@@ -95,7 +95,24 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   emits nothing, and the poller's unchanged-bytes memo holds the chain to
   one row per delivered artifact rather than one per tick;
   `source ∈ {file, coordinator, publish}` append-only, the
-  `mesh.snapshot_*` vocabulary). New
+  `mesh.snapshot_*` vocabulary) → **57** (+3
+  `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
+  plane's VERDICT kinds, all-`None` actors with attribution IN-PAYLOAD (the
+  `mesh.inference_denied` discipline: two of the three enforcement points act
+  for a foreign principal the actor columns cannot express, and the third sits
+  on a listener with no caller auth by design); `enforcement_point`
+  (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
+  field rather than three kinds — the verdict is the event, the point is where
+  it happened; `grant.denied`'s `reason` is exactly the twelve
+  `DenyReason::as_str()` strings, mirrored as
+  `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
+  `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
+  variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
+  an `enforce = "audit"` record can never be read as a refusal that happened;
+  one row per authorized OPERATION, so a failover chain writes one per
+  candidate it walks; `grant.set_aging` fires from the poller tick in every
+  posture including `off`, latched once per band entry and reset on install,
+  with `ceiling_source ∈ {signer, local}` append-only). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
