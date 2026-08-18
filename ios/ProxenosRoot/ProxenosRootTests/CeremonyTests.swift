@@ -1335,6 +1335,38 @@ struct BaselineCompat {
         #expect(decoded.relays == nil)
         #expect(decoded.petnames == nil)
         #expect(decoded.tombstones == nil)
+        #expect(decoded.grants == nil)
+        #expect(decoded.knownUserIDs == nil)
+    }
+
+    /// The additive Chunk-E growth: a pre-Chunk-E stored baseline (the
+    /// full gortyn-era shape, hand-written) decodes with the grant plane
+    /// nil; a grant-bearing baseline round-trips, recorded-EMPTY records
+    /// staying distinguishable from never-signed nil.
+    @Test func preChunkEBaselineDecodesWithNilGrantPlane() throws {
+        let preE = #"{"lastSignedEpoch": 12, "members": ["#
+            + #"{"name": "mac", "endpoint_id": ""# + String(repeating: "11", count: 32)
+            + #""}], "signedRequestDigests": {"abc": 7}, "#
+            + #""relays": [{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "#
+            + #""region": "eu-fsn1"}], "petnames": {"u": "odin"}, "#
+            + #""tombstones": [{"uuid": "old", "lastPetname": "old"}]}"#
+        let decoded = try JSONDecoder().decode(Baseline.self, from: Data(preE.utf8))
+        #expect(decoded.grants == nil)
+        #expect(decoded.knownUserIDs == nil)
+
+        var granted = decoded
+        granted.grants = GrantPlaneBaseline(
+            lastSignedSeq: 3,
+            records: [],
+            refreshIntervalSecs: 604_800,
+            lastIssuedAtUnix: 1_800_000_000,
+            revokedIDs: ["gone": 2])
+        granted.knownUserIDs = ["123e4567-e89b-12d3-a456-426614174000": "1"]
+        let decodedGranted = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(granted))
+        #expect(decodedGranted == granted)
+        #expect(decodedGranted.grants?.records == [])
+        #expect(decodedGranted.grants != nil)
     }
 
     /// Round-trip: a baseline carrying the full gortyn/1.1 record —
@@ -1636,7 +1668,7 @@ struct RestoreReconciliation {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "fork", installedEpoch: 16),
                 signer: SoftwareSigner(), store: store,
-                confirmedInstalledEpoch: 18)
+                confirmedInstalledEpoch: 18, confirmedInstalledGrantSeq: 0)
         }
     }
 
@@ -1650,7 +1682,7 @@ struct RestoreReconciliation {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "over", installedEpoch: 18),
                 signer: SoftwareSigner(), store: store,
-                confirmedInstalledEpoch: 16)
+                confirmedInstalledEpoch: 16, confirmedInstalledGrantSeq: 0)
         }
     }
 
@@ -1663,7 +1695,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "current", installedEpoch: 17),
             signer: SoftwareSigner(), store: store,
-            confirmedInstalledEpoch: 17)
+            confirmedInstalledEpoch: 17, confirmedInstalledGrantSeq: 0)
         #expect(artifacts.epoch == 18)
         #expect(store.witnessData != nil, "the recording save re-armed the witness")
         #expect(try store.load()?.lastSignedEpoch == 18)
@@ -1704,7 +1736,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "gate", installedEpoch: 16),
             signer: signer, store: store,
-            confirmedInstalledEpoch: 17)
+            confirmedInstalledEpoch: 17, confirmedInstalledGrantSeq: 0)
         #expect(artifacts.epoch == 18)
     }
 

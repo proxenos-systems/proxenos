@@ -51,6 +51,162 @@ struct Baseline: Codable, Equatable {
     /// any allocation colliding with one, refuses by name.
     /// Codable-OPTIONAL, same precedent.
     var tombstones: [Tombstone]? = nil
+    /// The grant-plane record (gortyn/1.1 Chunk E) — Codable-OPTIONAL,
+    /// same precedent: a pre-Chunk-E stored baseline decodes with `nil`
+    /// (= this phone has never signed a grant set).
+    var grants: GrantPlaneBaseline? = nil
+    /// User identifiers this phone has seen in APPROVED grant subjects →
+    /// the decimal grant-set seq of first appearance. The approval
+    /// surface badges a subject absent here as a `NEW user identifier`;
+    /// approval pins it. The petname map's precedent, applied to users —
+    /// phone-side only, never signed, never distributed.
+    var knownUserIDs: [String: String]? = nil
+}
+
+/// The phone's OWN record of the grant plane (gortyn/1.1 Chunk E, ADR
+/// 0029): the signer-owned seq high-water plus the SEMANTIC inventory of
+/// the standing set it last signed. The grant diff and the approval
+/// rendering read exactly this — never composer display text; the signed
+/// BYTES live in the exported `grant-set-<seq>.bin`, not here.
+///
+/// Deliberately synthesized-Codable and rule-free: this is the phone's
+/// storage of what it ALREADY approved and signed, so decoding it must
+/// never refuse — the strict `CeremonyRequest` decoder guards the wire,
+/// not the phone's own history (a later-tightened mirror rule must not
+/// brick a stored baseline).
+struct GrantPlaneBaseline: Codable, Equatable {
+    /// The last grant-set seq this phone signed — the grant plane's
+    /// `lastSignedEpoch` twin. The engine signs exactly `+ 1`.
+    var lastSignedSeq: UInt64
+    /// The semantic records of the last-signed set, sorted by grant id.
+    var records: [GrantBaselineRecord]
+    /// The refresh cadence the last-signed set declared, if any.
+    var refreshIntervalSecs: UInt64? = nil
+    /// The phone-clock issue instant of the last-signed set.
+    var lastIssuedAtUnix: UInt64? = nil
+    /// Set when this record was seeded from the anchor after blob loss:
+    /// seq continuity survived, the INVENTORY did not — the diff renders
+    /// every requested record as ADDED under a persistent "inventory was
+    /// rebuilt — removals cannot be shown" banner. Cleared by the next
+    /// signed replace set (whose inventory is authoritative again).
+    var rebuiltFromAnchorAtSeq: UInt64? = nil
+    /// Grant ids revoked by omission → the set seq that revoked each —
+    /// the memory that makes a RE-APPEARING id render as a SEEN decision
+    /// ("previously revoked at seq N"; a budget re-arm must never read as
+    /// a plain addition). Display memory only: never signed, not in the
+    /// anchor; an id that re-enters the standing set leaves this map.
+    var revokedIDs: [String: UInt64]? = nil
+}
+
+/// One standing grant as the baseline records it: every field SEMANTIC
+/// (the diff compares fields and the cards render them), none of it
+/// encoded bytes. Built from the strictly-decoded request record at
+/// persist — the one conversion between the wire type and the phone's
+/// history, field-preserving by construction.
+struct GrantBaselineRecord: Codable, Equatable, Identifiable {
+    /// One inference-egress provider scope, semantically.
+    struct ProviderScope: Codable, Equatable {
+        var provider: String
+        var anyEndpointHost: Bool
+        var endpointHost: String
+        var anyModel: Bool
+        var models: [String]
+    }
+
+    /// The per-class binding, semantically — one case per class, every
+    /// dimension a labeled field (synthesized Codable).
+    enum Binding: Codable, Equatable {
+        case sshAdmission(dialerDeviceUUIDs: [String], targetServices: [String])
+        case sshSigning(
+            allowSelfRequester: Bool,
+            requesterDeviceUUIDs: [String],
+            keyFingerprints: [String],
+            kinds: [String],
+            anyUser: Bool,
+            users: [String],
+            anyDestination: Bool,
+            destHostkeyFingerprints: [String],
+            allowUnboundDestination: Bool,
+            sshsigNamespaces: [String])
+        case inferenceEgress(
+            providerScopes: [ProviderScope],
+            anyRequestClass: Bool,
+            requestClasses: [String])
+    }
+
+    var grantID: String
+    var subjectUser: String
+    var seatDeviceUUID: String
+    /// The wire class string ("ssh-admission" / "ssh-signing" /
+    /// "inference-egress") — stored raw so an unknown FUTURE class in a
+    /// restored-forward baseline still decodes (and renders verbatim)
+    /// rather than bricking the record.
+    var grantClass: String
+    var binding: Binding
+    var notBeforeUnix: UInt64
+    var expiresAtUnix: UInt64
+    var useCount: UInt32?
+    var humanInLoop: Bool
+
+    var id: String { grantID }
+
+    /// The one wire → history conversion, at persist (and diff) time.
+    init(_ record: CeremonyRequest.GrantRecord) {
+        grantID = record.grantID
+        subjectUser = record.subjectUser
+        seatDeviceUUID = record.seatDeviceUUID
+        grantClass = record.grantClass.rawValue
+        switch record.binding {
+        case .sshAdmission(let b):
+            binding = .sshAdmission(
+                dialerDeviceUUIDs: b.dialerDeviceUUIDs,
+                targetServices: b.targetServices)
+        case .sshSigning(let b):
+            binding = .sshSigning(
+                allowSelfRequester: b.allowSelfRequester,
+                requesterDeviceUUIDs: b.requesterDeviceUUIDs,
+                keyFingerprints: b.keyFingerprints,
+                kinds: b.kinds,
+                anyUser: b.anyUser,
+                users: b.users,
+                anyDestination: b.anyDestination,
+                destHostkeyFingerprints: b.destHostkeyFingerprints,
+                allowUnboundDestination: b.allowUnboundDestination,
+                sshsigNamespaces: b.sshsigNamespaces)
+        case .inferenceEgress(let b):
+            binding = .inferenceEgress(
+                providerScopes: b.providerScopes.map {
+                    ProviderScope(
+                        provider: $0.provider,
+                        anyEndpointHost: $0.anyEndpointHost,
+                        endpointHost: $0.endpointHost,
+                        anyModel: $0.anyModel,
+                        models: $0.models)
+                },
+                anyRequestClass: b.anyRequestClass,
+                requestClasses: b.requestClasses)
+        }
+        notBeforeUnix = record.notBeforeUnix
+        expiresAtUnix = record.expiresAtUnix
+        useCount = record.useCount
+        humanInLoop = record.humanInLoop
+    }
+
+    init(
+        grantID: String, subjectUser: String, seatDeviceUUID: String,
+        grantClass: String, binding: Binding, notBeforeUnix: UInt64,
+        expiresAtUnix: UInt64, useCount: UInt32?, humanInLoop: Bool
+    ) {
+        self.grantID = grantID
+        self.subjectUser = subjectUser
+        self.seatDeviceUUID = seatDeviceUUID
+        self.grantClass = grantClass
+        self.binding = binding
+        self.notBeforeUnix = notBeforeUnix
+        self.expiresAtUnix = expiresAtUnix
+        self.useCount = useCount
+        self.humanInLoop = humanInLoop
+    }
 }
 
 /// The store's high-water anchor (gortyn/1.1, session-B decision 16): the
@@ -67,6 +223,12 @@ struct BaselineAnchor: Codable, Equatable {
     var lastSignedEpoch: UInt64
     var signedRequestDigestKeys: Set<String>
     var tombstoneUUIDs: Set<String>
+    /// The last-signed GRANT-SET seq high-water (gortyn/1.1 Chunk E) —
+    /// Codable-OPTIONAL so a pre-Chunk-E stored anchor decodes; `nil` =
+    /// this phone has never signed a grant set. The grant INVENTORY
+    /// deliberately stays out of the anchor: it is not monotonic, and
+    /// replay protection already rides the digest-key set.
+    var lastSignedGrantSeq: UInt64? = nil
 
     /// Why `baseline` regresses against this anchor, or `nil` when it
     /// doesn't. Pure — the store calls it at load; the tests drive each
@@ -75,6 +237,13 @@ struct BaselineAnchor: Codable, Equatable {
         if baseline.lastSignedEpoch < lastSignedEpoch {
             return "last-signed epoch went backwards (\(baseline.lastSignedEpoch) < "
                 + "the recorded high-water \(lastSignedEpoch))"
+        }
+        if let anchorGrantSeq = lastSignedGrantSeq,
+            (baseline.grants?.lastSignedSeq ?? 0) < anchorGrantSeq
+        {
+            return "the last-signed grant seq went backwards "
+                + "(\(baseline.grants?.lastSignedSeq ?? 0) < the recorded "
+                + "high-water \(anchorGrantSeq))"
         }
         let digests = Set(baseline.signedRequestDigests.keys)
         if !signedRequestDigestKeys.isSubset(of: digests) {
@@ -98,7 +267,9 @@ struct BaselineAnchor: Codable, Equatable {
             lastSignedEpoch: max(lastSignedEpoch, baseline.lastSignedEpoch),
             signedRequestDigestKeys: signedRequestDigestKeys.union(
                 baseline.signedRequestDigests.keys),
-            tombstoneUUIDs: tombstoneUUIDs.union((baseline.tombstones ?? []).map(\.uuid)))
+            tombstoneUUIDs: tombstoneUUIDs.union((baseline.tombstones ?? []).map(\.uuid)),
+            lastSignedGrantSeq: [lastSignedGrantSeq, baseline.grants?.lastSignedSeq]
+                .compactMap { $0 }.max())
     }
 
     static var empty: BaselineAnchor {
