@@ -39,8 +39,16 @@ serde_json.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 # byzantion/4.3: the object-safe `MeshInferenceDialer` trait (the outbound
-# mesh-inference seam; implemented daemon-side).
+# mesh-inference seam; implemented daemon-side). gortyn/1.1 adds the
+# `EgressAuthorizer` twin on the same seam discipline.
 async-trait.workspace = true
+
+# NOT HERE, and never: `proxenos-grants` / `proxenos-mesh-cert` (gortyn/1.1,
+# ADR 0029 decision 3). The hosted-egress seam carries plain strings precisely
+# so this crate cannot name `AuthorizedSet`, `VerifiedGrantSet`, epochs or
+# cert-derived membership — which are mesh policy whatever the crate is called.
+# Enforced by the "grant-plane dependency guard (proxenos-endpoint)" step in
+# .github/workflows/ci.yml, not by this comment.
 
 # byzantion/4.2: the fleet-view merge stamps read-time for staleness folding.
 time.workspace = true

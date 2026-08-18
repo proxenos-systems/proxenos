@@ -296,13 +296,21 @@ impl Harness {
     /// and the dispatch path rewrites `model` to `model` — making the rewrite
     /// visible at the backend without class-derivation fiddliness.
     pub async fn set_model_alias(&self, name: &str, model: &str) {
+        self.set_model_alias_with_hosted(name, model, false).await;
+    }
+
+    /// [`Self::set_model_alias`] with an explicit `allow_hosted` — the ONLY
+    /// widening surface for a hosted candidate (the request-level flag is
+    /// hard-`false` over HTTP), so the gortyn/1.1 egress-gate tests need it to
+    /// get a hosted pool into a real `forward_chain` walk.
+    pub async fn set_model_alias_with_hosted(&self, name: &str, model: &str, allow_hosted: bool) {
         self.aliases
             .set_alias(
                 RouteAlias {
                     name: name.to_string(),
                     target: AliasTarget::Model(model.to_string()),
                     policy: None,
-                    allow_hosted: false,
+                    allow_hosted,
                 },
                 self.actor,
             )

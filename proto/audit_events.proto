@@ -752,3 +752,89 @@ message GrantSetRejectedPayload {
   uint64 current_seq = 3;               // the sequence still installed; 0 = none
   uint64 candidate_seq = 4;             // the refused candidate's sequence
 }
+
+// AUDITED: kind = "grant.allowed"
+// gortyn/1.1: an enforcement point asked the grant plane and the plane
+// AUTHORIZED. One row per authorized operation, not per request — a failover
+// chain asks once per candidate it walks, so N rows for one client request is
+// the honest record of N authorization decisions.
+//
+// `enforcement_point` is APPEND-ONLY FROM BIRTH: "inference_egress" |
+// "ssh_admission" | "ssh_signing". It is a payload field rather than three
+// kinds because the VERDICT is the event and the point is where it happened;
+// three kinds would make "what did this seat authorize today" a three-query
+// question and would let the three drift apart in shape.
+//
+// All-None actors, the MeshInferenceDeniedPayload discipline: attribution is
+// IN-PAYLOAD. Per point: ssh admission carries the dialing peer's device uuid;
+// ssh signing carries the requester's when it is a peer; inference egress
+// carries "" — the host listener has no caller authentication BY DESIGN
+// (future/0021), and `route.decided` already records `actor_sandbox` one row
+// away on the same chain.
+message GrantAllowedPayload {
+  string grant_id = 1;              // the grant that authorized it — the revocation reference
+  string class = 2;                 // ssh-admission | ssh-signing | inference-egress (the frozen GrantClass discriminants)
+  string enforcement_point = 3;     // inference_egress | ssh_admission | ssh_signing (append-only)
+  // Whether a counted budget was spent for this authorization. A grant with no
+  // `use_count` authorizes without consuming, and the two cases must be
+  // distinguishable on the chain: "you have 3 left" is only answerable if the
+  // spends are visible as spends.
+  bool counted = 4;
+  // TRUE when the seat's posture is "audit": the verdict was COMPUTED and
+  // RECORDED, and the operation would have proceeded regardless. Present on
+  // both verdict payloads so an advisory record can never be read as an
+  // enforcement that happened.
+  bool advisory = 5;
+  string peer_device_uuid = 6;      // the dialing/requesting peer; "" for a local-only operation (see the header)
+}
+
+// AUDITED: kind = "grant.denied"
+// gortyn/1.1: an enforcement point asked the grant plane and the plane
+// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the twelve
+// `proxenos_grants::DenyReason::as_str()` strings: subject_user_unknown,
+// no_grant_set, grant_set_stale, no_matching_grant, grant_expired,
+// peer_not_member, subject_seat_not_member, class_window_exceeded,
+// budget_exhausted, ledger_unavailable, prompt_unavailable,
+// grant_set_scope_mismatch. The set is mirrored as
+// `proxenos_audit::GRANT_DENIAL_REASONS`, and a tripwire test reads
+// verify.rs's own match arms so a new DenyReason cannot land unregistered.
+//
+// All-None actors, attribution in-payload (see GrantAllowedPayload).
+message GrantDeniedPayload {
+  string reason = 1;                // the append-only denial vocabulary above
+  string class = 2;                 // ssh-admission | ssh-signing | inference-egress
+  string enforcement_point = 3;     // inference_egress | ssh_admission | ssh_signing (append-only)
+  bool advisory = 4;                // posture "audit": recorded, and the operation proceeded anyway
+  string peer_device_uuid = 5;      // the dialing/requesting peer; "" for a local-only operation
+  string presenting_endpoint_id = 6; // the TLS-verified connection peer (hex); "" off the mesh plane
+}
+
+// AUDITED: kind = "grant.set_aging"
+// gortyn/1.1 (ADR 0029 decision 4): the installed grant set entered the
+// ADVISORY AGING BAND — past half its effective staleness ceiling, or within
+// half that ceiling of this seat's own cert expiry. A warning, not a refusal:
+// the set still authorizes, and this row exists so an operator learns that a
+// courier has gone quiet BEFORE every operation on the seat starts denying
+// grant_set_stale.
+//
+// Emitted from the poller tick rather than from a verdict, because a seat that
+// is idle is exactly the seat whose set ages out unobserved; and in EVERY
+// posture including "off", because an operator about to arm needs the warning
+// most. Latched to fire ONCE per band entry, reset when a newer set installs.
+// Kernel-initiated (all-None actors).
+message GrantSetAgingPayload {
+  uint64 seq = 1;                       // the installed sequence
+  uint64 issued_at_unix = 2;            // when the authority composed it
+  uint64 age_secs = 3;                  // now - issued_at, saturating (the SetFreshness rule)
+  uint64 effective_ceiling_secs = 4;    // min(signer-declared, locally-configured) — the value the staleness gate actually uses
+  // Which half of that min() is binding. Append-only: "signer" | "local".
+  // Without it an operator reading a tightened ceiling cannot tell whether
+  // their own config or the signer's cadence produced it, and the two call for
+  // opposite fixes.
+  string ceiling_source = 5;
+  // This seat's own cert expiry, when the installed snapshot binds one; 0 when
+  // it does not. The second band trigger: a set that is fresh against its own
+  // cadence still stops authorizing when the seat's cert lapses, and that
+  // deadline is invisible from the set alone.
+  uint64 cert_not_after_unix = 6;
+}

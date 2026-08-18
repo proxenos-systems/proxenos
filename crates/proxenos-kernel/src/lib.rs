@@ -27,7 +27,7 @@ mod sandbox_create;
 pub use dispatch::handle_connection;
 pub use error::KernelError;
 pub use grant_ledger::SqliteGrantLedger;
-pub use grant_plane::{EnforcePosture, GrantPlane, GrantSetDisposition};
+pub use grant_plane::{EnforcePosture, GrantPlane, GrantSetAgingReport, GrantSetDisposition};
 pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch};
 pub use sandbox_create::CreateRefusal;
 

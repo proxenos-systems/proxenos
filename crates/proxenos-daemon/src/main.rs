@@ -39,6 +39,10 @@ mod inference;
 #[cfg(feature = "mesh")]
 mod mesh;
 mod node;
+// gortyn/1.1 (ADR 0029): the fleet-SSH enforcement points. Mesh-gated — the
+// `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
+#[cfg(feature = "mesh")]
+mod ssh;
 
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
@@ -473,6 +477,91 @@ async fn main() -> anyhow::Result<()> {
     );
     let fleet_view = Arc::new(proxenos_pools::FleetView::new(fleet_poll));
 
+    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
+    //
+    // The membership handle is allocated HERE rather than inside the mesh
+    // supervisor because two consumers need it and only one of them is the
+    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
+    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
+    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
+    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
+    //
+    // The subject may legitimately be absent: a seat that has never accepted a
+    // client has an empty `users` table, and the owner row is created by the
+    // first connection. The dispatch handshake latches it there
+    // (`observe_subject`, right after peer-credential resolution). Resolving it
+    // with `get_or_create_local_user` HERE instead would be a trap — on a
+    // root-run daemon that call would claim the single-user slot for root and
+    // permanently AutoCreateRefuse the real operator.
+    let grant_membership = Arc::new(std::sync::RwLock::new(
+        proxenos_mesh_cert::AuthorizedSet::default(),
+    ));
+    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
+    // inherent method, deliberately not on the `GrantLedger` trait, because that
+    // trait is the verify seam and verify never prunes.
+    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+        store.pool().clone(),
+    ));
+    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
+        grant_ledger.clone(),
+        grant_membership.clone(),
+        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
+        identity
+            .seat_user()
+            .await
+            .context("resolve the seat's owner user")?
+            .map(|u| u.id),
+        grant_settings.max_set_staleness_secs,
+        grant_settings.posture,
+    ));
+    tracing::info!(
+        target: "grants",
+        posture = grant_settings.posture.as_str(),
+        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
+        subject = grant_plane.subject_user().unwrap_or_default(),
+        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
+        set_path = %grant_settings.set_path.display(),
+        "grant plane resolved"
+    );
+    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
+    // rotating text file. This is what buys back the off switch's quietness —
+    // a local root can disarm enforcement exactly as it can reset the ledger
+    // (ADR 0029 decision 9), and at that privilege it already holds strictly
+    // larger levers; what disarming would otherwise add is silence. Posture is
+    // startup-only, so one row per boot is the complete history.
+    //
+    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
+    // the chain records state transitions rather than config text.
+    audit
+        .append_or_log(proxenos_audit::build_event(
+            proxenos_proto::audit::GrantPostureResolvedPayload {
+                posture: grant_settings.posture.as_str().to_owned(),
+                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
+                // "" here means "this seat had no SOLE owner at this instant",
+                // which covers two different situations: an empty users table
+                // (the usual one — a seat that has never accepted a client, and
+                // the dispatch handshake latches the subject when the first one
+                // connects), and an AMBIGUOUS table of two or more, which never
+                // latches at all and under an armed posture denies every
+                // request. Only the first is transient.
+                subject_user: grant_plane.subject_user().unwrap_or_default(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await;
+
+    // gortyn/1.1: the grant plane is constructed HERE — ahead of
+    // `EndpointState` rather than beside `Kernel::new` where the rest of its
+    // wiring lives — because the egress authorizer must be installed on the
+    // state BEFORE it is cloned. One of those clones is the per-sandbox
+    // inference sink a few lines below, and that channel dispatches under
+    // `ServeConsumer::EndpointDispatch` like the host listener does: a plane
+    // built after it would leave every sandbox's hosted egress ungated on an
+    // armed seat. Everything it reads (`store`, `identity`, `audit`,
+    // `grant_settings`, `state_dir`) is already resolved above.
     // byzantion/4.3: the outbound mesh-inference dialer — constructed EARLY
     // (the EndpointState clones below must carry it) with an empty inner
     // client; the supervisor handle lands post-start (the Kernel.peer_audit
@@ -500,6 +589,21 @@ async fn main() -> anyhow::Result<()> {
             dialer.clone() as std::sync::Arc<dyn proxenos_endpoint::MeshInferenceDialer>
         ),
         None => endpoint_state,
+    };
+    // gortyn/1.1 (ADR 0029): the hosted-egress enforcement point, installed IFF
+    // the resolved posture evaluates. `off` (the default, and the meaning of an
+    // absent `[grants]` table) leaves the seam `None`, which makes the gate in
+    // `serve_resolved` structurally dead and hosted dispatch byte-identical to a
+    // daemon built before the plane existed — the acceptance line the review
+    // question "can this deny something it shouldn't" starts from.
+    let endpoint_state = if grant_settings.posture.evaluates() {
+        endpoint_state.with_egress_authorizer(Arc::new(grants::GrantEgressAuthorizer::new(
+            grant_plane.clone(),
+            audit.clone(),
+        ))
+            as Arc<dyn proxenos_endpoint::EgressAuthorizer>)
+    } else {
+        endpoint_state
     };
 
     // The inference-channel sink (v1.0/7.4): injected into both sandbox
@@ -1098,82 +1202,6 @@ async fn main() -> anyhow::Result<()> {
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 
-    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
-    //
-    // The membership handle is allocated HERE rather than inside the mesh
-    // supervisor because two consumers need it and only one of them is the
-    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
-    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
-    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
-    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
-    //
-    // The subject may legitimately be absent: a seat that has never accepted a
-    // client has an empty `users` table, and the owner row is created by the
-    // first connection. The dispatch handshake latches it there
-    // (`observe_subject`, right after peer-credential resolution). Resolving it
-    // with `get_or_create_local_user` HERE instead would be a trap — on a
-    // root-run daemon that call would claim the single-user slot for root and
-    // permanently AutoCreateRefuse the real operator.
-    let grant_membership = Arc::new(std::sync::RwLock::new(
-        proxenos_mesh_cert::AuthorizedSet::default(),
-    ));
-    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
-    // inherent method, deliberately not on the `GrantLedger` trait, because that
-    // trait is the verify seam and verify never prunes.
-    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
-        store.pool().clone(),
-    ));
-    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
-        grant_ledger.clone(),
-        grant_membership.clone(),
-        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
-        identity
-            .seat_user()
-            .await
-            .context("resolve the seat's owner user")?
-            .map(|u| u.id),
-        grant_settings.max_set_staleness_secs,
-        grant_settings.posture,
-    ));
-    tracing::info!(
-        target: "grants",
-        posture = grant_settings.posture.as_str(),
-        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
-        subject = grant_plane.subject_user().unwrap_or_default(),
-        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
-        set_path = %grant_settings.set_path.display(),
-        "grant plane resolved"
-    );
-    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
-    // rotating text file. This is what buys back the off switch's quietness —
-    // a local root can disarm enforcement exactly as it can reset the ledger
-    // (ADR 0029 decision 9), and at that privilege it already holds strictly
-    // larger levers; what disarming would otherwise add is silence. Posture is
-    // startup-only, so one row per boot is the complete history.
-    //
-    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
-    // the chain records state transitions rather than config text.
-    audit
-        .append_or_log(proxenos_audit::build_event(
-            proxenos_proto::audit::GrantPostureResolvedPayload {
-                posture: grant_settings.posture.as_str().to_owned(),
-                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
-                // "" here means "this seat had no SOLE owner at this instant",
-                // which covers two different situations: an empty users table
-                // (the usual one — a seat that has never accepted a client, and
-                // the dispatch handshake latches the subject when the first one
-                // connects), and an AMBIGUOUS table of two or more, which never
-                // latches at all and under an armed posture denies every
-                // request. Only the first is transient.
-                subject_user: grant_plane.subject_user().unwrap_or_default(),
-            },
-            None,
-            None,
-            None,
-            None,
-        ))
-        .await;
-
     let kernel = Arc::new(Kernel::new(
         identity,
         // Cloned (like the registries below) so the variables stay live for the
@@ -1363,6 +1391,9 @@ async fn main() -> anyhow::Result<()> {
         // makes a call until a managed relay is actually in the seat's
         // posture.
         let entitlement_settings = entitlement::Settings::resolve(mesh_file.entitlement.as_ref());
+        // gortyn/1.1: read BEFORE the move — the handler is wired further down,
+        // once the resolved config exists.
+        let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
         // H7's wake channel: capacity 1, so a full channel already means "a
@@ -1407,6 +1438,26 @@ async fn main() -> anyhow::Result<()> {
             cfg.inference_handler = Some(std::sync::Arc::new(
                 inference::KernelInferenceHandler::new(endpoint_state.clone(), local_id),
             ));
+        }
+        // gortyn/1.1 (ADR 0029): the serving-side ssh admission handler — the
+        // ssh ALPN binds IFF this is Some (fail-closed), and the grant sweep's
+        // retention clause is gated on the SAME object, so admission and
+        // retention cannot be configured apart. Absent = OFF: a seat that does
+        // not set `serve_ssh` offers no ssh ALPN and can hold no
+        // `ConnKind::Ssh` connection at all.
+        //
+        // Deliberately NOT gated on the grant posture. Arming ssh on an `off`
+        // seat is inert-by-REFUSAL rather than inert-by-absence: the plane
+        // answers `no_grant_set` and every admission is refused. Gating the
+        // bind on the posture instead would make an operator's `serve_ssh =
+        // true` silently do nothing, which is the failure mode
+        // `Settings::resolve` already refuses startup over in the other
+        // direction.
+        if serve_ssh {
+            cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
+                grant_plane.clone(),
+                audit.clone(),
+            )));
         }
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the

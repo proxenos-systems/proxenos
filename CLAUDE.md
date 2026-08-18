@@ -111,7 +111,7 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **54**; workspace version **0.22.0** (the
+Registered audit kinds total **57**; workspace version **0.22.0** (the
 byzantion/phase-10 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -258,7 +258,7 @@ back into this file.
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **54** (test `proto_audited_markers_match_registered_kinds`).
+  total **57** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
@@ -510,9 +510,9 @@ back into this file.
   discipline stands; verifier policy is strictness-only.
 - The mesh supervisor tears down revoked live connections on epoch advance
   (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =
-  Production; the ALPN registry is append-only (`proxenos/ssh/1` RESERVED but
-  NOT bound at gortyn/1.1 — its future sweep clause MUST be `ConnKind::Ssh`-scoped);
-  mDNS platform-default ON except macOS.
+  Production; the ALPN registry is append-only (`proxenos/ssh/1` BOUND at
+  gortyn/1.1 — its sweep clause is guarded at the admitted-services WRITE site,
+  not by `ConnKind::Ssh` scoping); mDNS platform-default ON except macOS.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, caller-owned install-iff-greater, the
   directory advisory-only (no member IPs).

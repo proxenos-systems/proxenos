@@ -1,0 +1,206 @@
+# gortyn/1.1 — arming the grant plane (runbook)
+
+How an operator takes a seat from `enforce = "off"` (the default, and the
+posture every seat ships in) to `enforce = "on"`, and how to get back. The
+naming twin of
+[`phase-1-transition-ceremony-runbook.md`](phase-1-transition-ceremony-runbook.md),
+but this is not a flag-day: arming is per seat, reversible in seconds at the
+first two tiers, and deliberately staged so the expensive failure is found
+while the seat is still serving every request.
+
+The plane is ADR 0029; the enforcement points are the hosted-inference egress
+arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
+
+## 0. Contract
+
+- **Audit mode is a REQUIRED step, not an optional one.** §3. Skipping it is
+  the single most likely way to turn a correct-looking grant into a total
+  outage, and the reason is structural — see §2's `endpoint_host` triple.
+- **`enforce` is per seat**, resolved from `<state_dir>/config.toml`'s
+  `[grants]` table at startup. There is no fleet-wide arm and no remote arm:
+  a set is signed once for the fleet, but each seat decides what it does with
+  a verdict.
+- **Arming without a `[mesh]` table is a startup REFUSAL, not a warning.**
+  Every class requires current fleet enrollment (ADR 0029 decision 3), so an
+  unenrolled seat could only ever deny. Honour the intent or refuse it loudly.
+- **Nothing here changes what is authorized.** Posture decides whether a
+  verdict is enforced; only a newly signed set changes the verdict itself, and
+  only the phone can sign one.
+- **A change of posture takes effect at daemon restart.** `[grants]` is
+  launch-defaults only, like the rest of `config.toml`.
+
+## 1. Preconditions
+
+1. The seat is an enrolled fleet member under the current epoch — it resolves
+   its own `device_uuid` from the installed snapshot. A seat that cannot name
+   itself authorizes nothing (`subject_seat_not_member`), whatever its grants
+   say.
+2. `[grants].set_path` resolves to the delivered artifact
+   (default `<state_dir>/mesh/grant-set.bin`).
+3. The seat's clock is sane. Every window in the plane is unix seconds against
+   the wall clock.
+
+## 2. Compose the set
+
+The phone signs; this section is about getting the *content* right, because a
+wrong binding renders on the approval screen as a perfectly correct grant.
+
+### The `endpoint_host` contract (inference-egress)
+
+An `inference-egress` binding matches the backend's endpoint host by
+**equality**, against a string the daemon derives independently from the
+registered `endpoint_url`. The derivation is three rules, and the phone must
+compose to exactly these:
+
+1. **the URL's host only** — never the scheme, path, or userinfo;
+2. **lowercased**;
+3. **no port, and no brackets on an IPv6 literal.**
+
+So `https://API.Example.com:443/v1` derives `api.example.com`, and
+`[::1]:8080` derives `::1`.
+
+A one-character disagreement between what the phone signed and what the seat
+derives is a **silent, total hosted-inference outage** that renders as a
+correct grant on every screen that shows it. Nothing in this tree has ever
+evaluated that binding against a live pool registry. This is the whole reason
+§3 is mandatory.
+
+### Sizing `use_count`
+
+A counted grant's budget is spent **per ATTEMPT, not per client request.** A
+failover chain that walks two hosted candidates spends two uses for one
+request the client saw succeed once. Size against the attempt count the
+routing engine can produce, not against expected traffic, or a budget meant
+to last a week is exhausted in an afternoon and the seat starts refusing.
+
+The spend is committed inside the verdict, so it is not refunded when the
+attempt fails downstream.
+
+## 3. Audit mode — REQUIRED
+
+Set `enforce = "audit"`, restart, and leave it there long enough to exercise
+every class the set covers.
+
+```toml
+[grants]
+enforce = "audit"
+```
+
+In this posture the seat computes the whole verdict, writes it to the audit
+chain with `advisory = true`, and **serves the request anyway**. A denial that
+would have happened appears as a row instead of an outage. An `advisory` row
+can never be misread as a refusal that occurred — that is what the field is
+for. The mesh sweep is advisory too: an audit seat never closes an admitted
+ssh connection for lost grant coverage, so nothing an audit seat admitted
+flaps while you read the rows.
+
+What to look for in the chain:
+
+- `grant.denied` rows with `advisory = true`. Every one of these is a request
+  that would have been refused. Read `reason`, `class`, and
+  `enforcement_point`.
+- A `grant.denied{no_matching_grant}` on `inference_egress` for traffic you
+  expected to authorize is the `endpoint_host` mismatch above, most of the
+  time.
+- `grant.allowed` rows with `counted = true` tell you the budget is actually
+  being drawn, and how fast.
+
+**Do not arm until the advisory denials are the ones you intend.** If they are
+not, the fix is a new signed set (§5 tier 3), not a posture change.
+
+## 4. Arm
+
+```toml
+[grants]
+enforce = "on"
+```
+
+Restart. From here a denial is a refusal: the egress arm returns a failure the
+router treats as failover-eligible, ssh admission refuses the stream, and the
+signing path refuses to sign.
+
+## 5. Rollback — four tiers
+
+Escalating in cost. The first two need nothing but a config edit and a
+restart; only tier 3 can change what is authorized.
+
+| tier | action | cost | changes authorization? |
+|---|---|---|---|
+| 1 | `enforce = "audit"` | seconds | no |
+| 2 | `enforce = "off"` | seconds | no |
+| 3 | sign and deliver a corrected set at `seq + 1` | phone ceremony | **yes** |
+| 4 | re-arm one exhausted budget in the ledger | local root | no |
+
+**Tier 1 — back to advisory.** Everything serves again, and the seat keeps
+recording what it would have done. This is the right first move during an
+incident: it restores service without discarding the evidence you need to fix
+the grant.
+
+**Tier 2 — disarm.** Nothing is evaluated at all; request handling is
+byte-identical to a daemon built before the plane existed. Use this when the
+evidence is already captured and you want the plane out of the picture
+entirely.
+
+**Tier 3 — a corrected set.** The only way to change a verdict. Sign at
+`seq + 1` (the signer owns the sequence) and deliver; install-iff-greater
+takes it and the diff is recorded in the `grant.set_installed` row, including
+the ids the new set revoked by omission. Note that revocation is BY OMISSION —
+a corrected set must carry every grant you still want, not only the changed
+one.
+
+**Tier 4 — the single-grant ledger re-arm.** For the specific case of a
+counted grant whose budget was mis-sized (§2) and is now exhausted, where you
+want the existing, correctly-scoped grant to keep working without a ceremony:
+
+```sql
+DELETE FROM grant_use_ledger WHERE grant_id = 'the-grant-id';
+```
+
+This resets the spent count for exactly one grant. It changes no
+authorization: the grant's scope, subject, seat and window are all in the
+signed record and are untouched. It is auditable but not preventable — the
+local root can always do this, which ADR 0029 decision 9 records as the honest
+floor of every host-resident control. Do it deliberately and narrowly; a
+`DELETE` without the `WHERE` re-arms every budget on the seat.
+
+## 6. What is NOT a rollback
+
+**Deleting `grant-set.bin` does not disarm anything.** The installed set lives
+in the daemon's memory for the life of the process, and an absent or
+unreadable file is the not-yet-delivered steady state — the poller keeps the
+set it has and keeps polling. So removing the file:
+
+- changes nothing at all while the daemon is running, and then
+- on the next restart leaves an armed seat with **no set**, which denies
+  every gated operation in every class (`no_grant_set`).
+
+That is the opposite of the intended effect, arrived at at the worst possible
+moment. To stop enforcing, change the posture (tier 1 or 2).
+
+**Rolling the set back to an earlier `seq` is refused**, by design: install
+is strictly-greater-only, which is what makes revocation irreversible. A
+refused candidate is recorded as `grant.set_rejected{rollback_refused}`. To
+undo a grant change, sign a NEW set at a HIGHER sequence carrying what you
+want.
+
+## 7. Steady state — the aging band
+
+Once armed, the seat watches its own set age and warns once, before it becomes
+an outage.
+
+A `grant.set_aging` row is appended when either deadline is more than half
+spent: the set's age against its effective staleness ceiling, or **this seat's
+own cert expiry** within half that ceiling. It fires once per installed set,
+from the poller tick, and in **every posture including `off`** — an unarmed
+seat's stale set has never denied anything, so nothing else would tell you.
+
+Read `ceiling_source` on that row: `"signer"` means the authority's declared
+refresh cadence is the binding half, `"local"` means your own
+`max_set_staleness_secs` is. The two call for opposite fixes — re-run the
+ceremony, or raise the seat's ceiling.
+
+Past the ceiling, every new operation denies `grant_set_stale`. That row is
+written **once per class per ceiling-length window**, not once per request, so
+a busy seat does not bury the rest of the chain; the refusal itself still
+happens every time. If you are seeing one such row and a lot of refusals, that
+is the suppression working as intended, not a partial outage.

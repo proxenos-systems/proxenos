@@ -514,14 +514,18 @@ phase of its own); any snapshot format change.
   advisory below the threshold, deny-with-ack at it (bounded to one audited
   window), the default tightening when coordinator carriage is enabled; and
   that the mesh sweep's `covered()` consult staleness, skipping only the ledger.
-  *That last item is a RECOMMENDATION for the enforcement increment, not a
-  description of shipped code, and the code has since chosen otherwise:
-  `covered()` skips staleness deliberately and says so
-  (`proxenos-grants/src/verify.rs`, "Staleness is the other deliberate skip"),
-  reframing the question as an open operator decision — a sweep wanting
+  *That last item was a RECOMMENDATION for the enforcement increment, and it
+  is now **CLOSED 2026-08-17 (operator-ratified) the other way**: the sweep
+  does NOT consult staleness. The code's stance became the decision, on the
+  reasoning the recommendation did not weigh — freshness and budgets gate NEW
+  operations, so tearing down a live stream because a courier is late is an
+  availability loss with no authorization gain. The teardown triggers stay
+  revocation-by-omission, TTL expiry, and membership loss. `covered()` skips
+  staleness deliberately and says so (`proxenos-grants/src/verify.rs`,
+  "Staleness is the other deliberate skip"); a sweep that later wants
   frozen-courier teardown must compare `set.issued_at_unix()` against its own
-  ceiling BEFORE calling. Reconciled here rather than in the code, since the
-  recommendation is still live and the code's stance is the more recent one.*
+  ceiling BEFORE calling, which keeps that choice at the caller rather than
+  buried in the shared predicate.*
   *Wire half SHIPPED 2026-08-11 (session F): `refresh_interval_secs` is tag 7,
   `optional uint64`, present ⇒ nonzero (`ZeroRefreshInterval`, the
   `use_count` reasoning — a zero cadence is born stale) — enforced in
@@ -538,10 +542,25 @@ phase of its own); any snapshot format change.
   arm removed from `verify_grant_set` → the verify test fails while the mint
   tests pass). The rendering duty — the phone showing "this set declares a
   refresh cadence of N" — rides the grant-block increment with the
-  dynamic-pointer row duty above. NOT shipped: the seat-side
-  `min(signer_declared, locally_configured)` enforcement — no install/sweep
-  wiring exists yet; it gates the enforcement increment together with the
-  posture halves.*
+  dynamic-pointer row duty above.*
+  *Seat-side half SHIPPED 2026-08-17 (Chunk C):
+  `GrantPlane::effective_staleness_secs` applies `min(signer_declared,
+  locally_configured)` and is the ONLY writer of
+  `VerifyCtx::max_set_staleness_secs`, so no enforcement point can pass the
+  configured ceiling where the effective one belongs; pinned by
+  `verify_narrows_the_staleness_ceiling_to_the_signer_declared_cadence`
+  (killed by both the configured-ceiling splice and `.min()`→`.max()`).
+  The POSTURE HALVES ship with it and differ from the memo's recommendation in
+  one place. Advisory below half the effective ceiling: one `grant.set_aging`
+  row per installed set, driven from the poller tick so idle seats are covered,
+  in every posture including `off`, with a second trigger for the seat's own
+  cert lapsing inside the same window. Past the ceiling, a plain DENY audited
+  once per class per ceiling-length window — **not** the recommended
+  deny-with-ack, because the stale-ack grace window stays DEFERRED rather than
+  shipped-and-defaulted-off: a grace window that exists and is merely off is
+  one config edit away from disabling the freshness gate entirely. The default
+  tightening when coordinator carriage is enabled is untouched and still rides
+  that carriage. Full text: ADR 0029 decision 4's 2026-08-17 amendment.*
 - ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
   (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
   UUID at cert/snapshot v3, dissolving the grammar question into the identity

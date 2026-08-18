@@ -179,6 +179,20 @@ pub struct MeshFileConfig {
     /// `serve_inference` precedent) applies: deploy the 5.x proxd before
     /// writing this key into any seat's config.
     pub serve_coordinator: Option<bool>,
+    /// Serve fleet SSH admission (gortyn/1.1, ADR 0029). **Absent = OFF**
+    /// (the byte-identical-daemon default): `true` binds `proxenos/ssh/1`
+    /// (fail-closed — the ALPN is offered iff the handler is configured) and
+    /// arms the grant sweep's retention clause. It publishes NO directory
+    /// service: nothing can dial this plane until gortyn/phase-2 ships the
+    /// bridge, and advertising a service no peer can use is an honest-signal
+    /// violation. The rollout ordering rider (binary-before-config, the
+    /// `serve_inference` precedent) applies.
+    ///
+    /// Arming it on a seat whose `[grants]` posture is `off` is legal and
+    /// inert-by-refusal, not inert-by-absence: the handler exists, the ALPN
+    /// binds, and every admission denies `no_grant_set` (or whatever the plane
+    /// answers). There is no configuration in which an unarmed seat admits.
+    pub serve_ssh: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -558,6 +572,10 @@ mod tests {
             "absent = OFF, applied at wiring (byzantion/5.4)"
         );
         assert!(
+            mesh.serve_ssh.is_none(),
+            "absent = OFF, applied at wiring (gortyn/1.1)"
+        );
+        assert!(
             mesh.entitlement.is_none(),
             "absent = all defaults, which is the DORMANT posture (byzantion/10.5a)"
         );
@@ -618,6 +636,7 @@ mod tests {
              lan_discovery = false\n\
              serve_inference = true\n\
              serve_coordinator = true\n\
+             serve_ssh = true\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
              \n\
@@ -656,6 +675,7 @@ mod tests {
         assert_eq!(mesh.lan_discovery, Some(false));
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
+        assert_eq!(mesh.serve_ssh, Some(true));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
@@ -730,6 +750,7 @@ mod tests {
                 lan_discovery: None,
                 serve_inference: None,
                 serve_coordinator: None,
+                serve_ssh: None,
                 use_fleet_inference: None,
                 fleet_view_poll_secs: None,
                 entitlement: None,

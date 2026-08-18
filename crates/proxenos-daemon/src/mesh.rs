@@ -170,6 +170,13 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // sender (it wraps the kernel, which config resolution never sees).
         a2a_handler: None,
         inference_handler: None,
+        // gortyn/1.1: the serving-side ssh handler is wired by main (it wraps
+        // the grant plane, which config resolution never sees). Deliberately
+        // NO `advertise_ssh` bool twin: the handler IS the resolved value of
+        // `[mesh].serve_ssh`, so the bind and the gate have nothing to
+        // disagree about — and there is no directory flag to publish, because
+        // nothing can dial this plane until gortyn/phase-2.
+        ssh_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
@@ -272,6 +279,7 @@ mod tests {
             lan_discovery: None,
             serve_inference: None,
             serve_coordinator: None,
+            serve_ssh: None,
             use_fleet_inference: None,
             fleet_view_poll_secs: None,
             entitlement: None,
