@@ -1,0 +1,538 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The gortyn/1.1 increment-0 spike's live leg (Chunk D) — **G3's
+//! instrument**: a REAL parked `proxenos/ssh/1` stream between two live iroh
+//! endpoints, admitted by the production `KernelSshHandler` over a real
+//! `GrantPlane`, torn down by a grant-set advance whose seq-2 set revokes the
+//! admission by omission.
+//!
+//! Two runs, two causes, deliberately separated:
+//!
+//! - **Run A (install-triggered)**: the supervisor's poll tick is parked at
+//!   an hour, so after the boot install and the run loop's one immediate
+//!   first tick — both long before the stream exists — NOTHING sweeps on a
+//!   cadence. The only path from the seq-2 install to a teardown is the
+//!   `GrantSweepClient` wake the install gate fires. A teardown observed
+//!   within `PATIENCE` therefore discriminates the whole daemon-side chain
+//!   (install gate → wake → supervisor sweep → connection close): splice the
+//!   wake call out of `install_grant_set` and this run times out.
+//! - **Run B (the backstop)**: the same rig with the wake handed `None` and a
+//!   short tick — the poll-tick sweep alone tears the stream down, proving
+//!   the backstop carries the property without the wake, at tick-bounded
+//!   latency.
+//!
+//! Latency is NEVER asserted — targets finalize after first baselines (house
+//! rule). Each run measures install→teardown and, when
+//! `PROXENOS_SPIKE_EVIDENCE_DIR` is set, writes the measurement as a small
+//! JSON transcript for the Chunk D evidence record; asserts are causal only.
+//!
+//! The fixture is duplicated from its siblings (the `src/inference.rs`
+//! convention): the cert/snapshot builder from the mesh supervisor's test
+//! matrix, the grant mint from `crate::ssh`'s rig — reshaped here because
+//! this is the one place BOTH must be signed by the SAME `dev_software` root
+//! over the LIVE endpoint ids.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use prost::Message as _;
+use proxenos_audit::{AuditEntry, AuditError, AuditEvent, AuditLog, AuditQuery, ChainVerification};
+use proxenos_grants::binding::SshAdmissionBindingV1;
+use proxenos_grants::{Binding, GrantClass, GrantLedger, LedgerError, encode_binding};
+use proxenos_ipc::{AdmissionHook, CloseCause, IrohTransport, MeshTransport as _};
+use proxenos_kernel::{EnforcePosture, GrantPlane};
+use proxenos_mesh::coord::{read_frame, write_frame};
+use proxenos_mesh::ssh::{SshDecision, SshOpenFrame, ssh_decision};
+use proxenos_mesh::{
+    AuthorizedSet, CLOSE_REVOKED, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshSupervisor,
+    PRESENCE_ALPN, SSH_ALPN, VerifierPolicy, load_or_create_transport_key,
+};
+use proxenos_mesh_cert::{
+    CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload, MeshRoot,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::install::{GrantSetOutcome, GrantSetPoller, GrantSetSource, install_grant_set};
+use super::now_unix;
+use crate::ssh::KernelSshHandler;
+
+const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
+const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+/// Generous outer bound for every await (the supervisor matrix's ~20x
+/// multiplier discipline; re-run, don't debug, if it fires under load).
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// The audit sink (the `RecordingAudit` shape, unread): the live leg's
+/// assertions are all transport-observable, and the verdict rows themselves
+/// are pinned by the handler's own unit tests.
+#[derive(Default)]
+struct SinkAudit(Mutex<Vec<AuditEvent>>);
+
+#[async_trait::async_trait]
+impl AuditLog for SinkAudit {
+    async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        self.0.lock().unwrap().push(event);
+        Err(AuditError::ChainBroken(0)) // never read; `append_or_log` discards it
+    }
+    async fn query(&self, _: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+        Ok(vec![])
+    }
+    async fn verify_chain(&self, _: bool) -> Result<ChainVerification, AuditError> {
+        unreachable!("the live leg never verifies the chain")
+    }
+}
+
+/// An uncounted-grant leg never spends; answering `true` keeps a counted
+/// variant honest if one is ever added here.
+struct NullLedger;
+
+#[async_trait::async_trait]
+impl GrantLedger for NullLedger {
+    async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+        Ok(true)
+    }
+}
+
+fn random_secret() -> iroh::SecretKey {
+    let mut seed = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+    iroh::SecretKey::from_bytes(&seed)
+}
+
+/// Mint the two-member snapshot binding the LIVE endpoint ids, with
+/// wall-clock cert windows (the daemon-fixture rule: no pinned NOW — the
+/// plane and handler judge against the real clock).
+fn snapshot_bytes(root: &MeshRoot, seat_ep: [u8; 32], dialer_ep: [u8; 32]) -> Vec<u8> {
+    let certs: Vec<_> = [(seat_ep, SEAT), (dialer_ep, DIALER)]
+        .iter()
+        .map(|(ep, dev)| {
+            root.mint(CertPayload {
+                format_version: 0,
+                endpoint_id: ep.to_vec(),
+                device_uuid: (*dev).to_owned(),
+                role: String::new(),
+                allowed_routes: vec![],
+                chain_depth: 1,
+                not_after_unix: now_unix() + 86_400,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: now_unix().saturating_sub(86_400),
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+                user_id: String::new(),
+            })
+            .expect("mint cert")
+        })
+        .collect();
+    root.sign_snapshot(1, &certs, &[])
+        .expect("sign snapshot")
+        .encode_to_vec()
+}
+
+/// Sign a grant set at `seq`: seq 1 carries the admission grant (DIALER →
+/// "ssh" on SEAT, uncounted, wall-clock window); the revoking seq omits it —
+/// revocation is BY OMISSION, so the teardown set is the EMPTY one.
+fn grant_set_bytes(root: &MeshRoot, seq: u64, with_grant: bool) -> Vec<u8> {
+    let records = if with_grant {
+        let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
+            dialer_device_uuids: vec![DIALER.into()],
+            target_services: vec!["ssh".into()],
+        }))
+        .expect("fixture binding");
+        vec![
+            root.mint_grant_record(
+                GRANT_SSH_ADMISSION_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_ADMISSION_PROFILE_V1.format_version(),
+                    grant_id: "g-spike-ssh".to_owned(),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::SshAdmission.discriminant(),
+                    binding,
+                    not_before_unix: now_unix() - 60,
+                    expires_at_unix: now_unix() + 3600,
+                    use_count: None,
+                    human_in_loop: false,
+                },
+            )
+            .expect("mint record"),
+        ]
+    } else {
+        vec![]
+    };
+    root.sign_grant_set(GRANT_SET_PROFILE_V1, seq, now_unix(), None, None, records)
+        .expect("sign set")
+        .encode_to_vec()
+}
+
+/// Write a measurement transcript iff `PROXENOS_SPIKE_EVIDENCE_DIR` is set —
+/// the evidence runner's collection seam; the default test run stays silent.
+fn emit_evidence(name: &str, value: serde_json::Value) {
+    let Ok(dir) = std::env::var("PROXENOS_SPIKE_EVIDENCE_DIR") else {
+        return;
+    };
+    let path = Path::new(&dir).join(name);
+    if let Err(e) = std::fs::write(&path, format!("{value:#}\n")) {
+        eprintln!("spike evidence write failed at {}: {e}", path.display());
+    }
+}
+
+/// The live two-endpoint rig: a supervised seat serving `proxenos/ssh/1`
+/// through the production handler/plane, and a raw dialer endpoint.
+struct LiveLeg {
+    _dir: tempfile::TempDir,
+    root: MeshRoot,
+    root_pub: Vec<u8>,
+    plane: Arc<GrantPlane>,
+    audit: Arc<SinkAudit>,
+    sweep: GrantSweepClient,
+    dialer: Arc<IrohTransport>,
+    hints: Vec<std::net::SocketAddr>,
+    seat_ep: [u8; 32],
+    token: CancellationToken,
+    run: tokio::task::JoinHandle<()>,
+}
+
+impl LiveLeg {
+    async fn start(poll_interval: Duration) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let seat_ep = load_or_create_transport_key(&key_path)
+            .expect("seat transport key")
+            .endpoint_id();
+        let dialer_sk = random_secret();
+        let dialer_ep = *dialer_sk.public().as_bytes();
+
+        let root = MeshRoot::generate();
+        let root_pub = root.root_public_sec1();
+        let snap = snapshot_bytes(&root, seat_ep, dialer_ep);
+        let root_pub_path = dir.path().join("root-pub.sec1");
+        let snapshot_path = dir.path().join("snapshot.bin");
+        std::fs::write(&root_pub_path, &root_pub).unwrap();
+        std::fs::write(&snapshot_path, &snap).unwrap();
+
+        // The daemon's wiring shape: ONE membership handle, allocated here,
+        // read by the plane and written by the supervisor's install gate.
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let plane = Arc::new(GrantPlane::new(
+            Arc::new(NullLedger),
+            authorized.clone(),
+            seat_ep,
+            Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            // G3 runs posture ON: an `audit` seat never grant-sweeps (the
+            // retention advisory collapse), so it would measure nothing.
+            EnforcePosture::On,
+        ));
+        let audit = Arc::new(SinkAudit::default());
+
+        let cfg = MeshConfig {
+            root_pub_path,
+            snapshot_path,
+            transport_key_path: key_path.clone(),
+            capability_key_path: key_path.with_file_name("capability.key"),
+            policy: VerifierPolicy::AllowDevSoftware,
+            relay_urls: vec![],
+            relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
+            // Never fires within a run: teardown attribution must be the
+            // sweep's, not a keepalive's.
+            keepalive: KeepaliveConfig {
+                interval: Duration::from_secs(600),
+                degraded_misses: 2,
+                gone_misses: 4,
+            },
+            poll_interval,
+            static_peers: vec![],
+            coordinators: vec![],
+            lan_discovery: false,
+            loopback_only: true,
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            ssh_handler: Some(Arc::new(KernelSshHandler::new(
+                plane.clone(),
+                audit.clone(),
+            ))),
+            advertise_inference: false,
+            serve_coordinator: false,
+            authorized: Some(authorized.clone()),
+        };
+        let sup = MeshSupervisor::start(cfg).await.expect("supervisor start");
+        // The boot install ran synchronously inside start(): the seat can
+        // already name itself, which the grant-set install below needs.
+        assert_eq!(plane.seat_device_uuid().as_deref(), Some(SEAT));
+        let sweep = sup.grant_sweep_client();
+        let hints = sup.bound_sockets();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // The dialer: a raw member endpoint (the dial-side membership gate
+        // applies symmetrically, so it verifies the SAME snapshot).
+        let dialer_set = AuthorizedSet::from_snapshot(
+            &proxenos_mesh_cert::SignedSnapshot::decode(snap.as_slice()).unwrap(),
+            &root_pub,
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("dialer set");
+        let dialer = Arc::new(
+            IrohTransport::bind_local(
+                dialer_sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(Arc::new(RwLock::new(dialer_set))),
+            )
+            .await
+            .expect("dialer bind"),
+        );
+
+        Self {
+            _dir: dir,
+            root,
+            root_pub,
+            plane,
+            audit,
+            sweep,
+            dialer,
+            hints,
+            seat_ep,
+            token,
+            run,
+        }
+    }
+
+    /// Run the ONE install gate exactly as the poller does. `wake` selects
+    /// run A (the wire under test) vs run B (the backstop's honest absence).
+    async fn install(&self, seq: u64, with_grant: bool, wake: bool) {
+        let bytes = grant_set_bytes(&self.root, seq, with_grant);
+        let outcome = install_grant_set(
+            &self.plane,
+            self.audit.as_ref(),
+            &self.root_pub,
+            &bytes,
+            GrantSetSource::File,
+            wake.then_some(&self.sweep),
+        )
+        .await;
+        assert_eq!(outcome, GrantSetOutcome::Installed { seq });
+    }
+
+    /// Dial, open, be admitted, and confirm the stream PARKS: the settle read
+    /// must time out rather than EOF. The settle also orders the serve task's
+    /// `SshAdmitted` record (sent before its park) well before any later
+    /// wake on the same loop channel.
+    async fn park_admitted_stream(
+        &self,
+    ) -> (
+        Box<dyn proxenos_ipc::MeshConn>,
+        Box<dyn proxenos_ipc::MeshStream>,
+    ) {
+        let conn = tokio::time::timeout(
+            PATIENCE,
+            self.dialer.dial(self.seat_ep, &self.hints, SSH_ALPN),
+        )
+        .await
+        .expect("dial timed out")
+        .expect("member ssh dial admitted");
+        let mut stream = conn.open_stream().await.expect("open stream");
+        write_frame(
+            &mut stream,
+            &SshOpenFrame {
+                target_service: "ssh".into(),
+            },
+        )
+        .await
+        .expect("write open frame");
+        let decision: SshDecision = tokio::time::timeout(PATIENCE, read_frame(&mut stream))
+            .await
+            .expect("decision timed out")
+            .expect("read decision");
+        assert_eq!(
+            decision.body,
+            Some(ssh_decision::Body::Accepted(
+                proxenos_mesh::ssh::SshAccepted {}
+            )),
+            "the covering seq-1 grant admits the dialer"
+        );
+        let mut byte = [0u8; 1];
+        let settle = tokio::time::timeout(
+            Duration::from_millis(300),
+            tokio::io::AsyncReadExt::read(&mut stream, &mut byte),
+        )
+        .await;
+        assert!(settle.is_err(), "the admitted stream parks open");
+        (conn, stream)
+    }
+
+    /// Await the connection's close and require the sweep's signature:
+    /// application code [`CLOSE_REVOKED`] with the grant plane's reason
+    /// bytes, distinguishable from membership revocation's `b"revoked"`.
+    async fn await_grant_revoked_close(&self, conn: &dyn proxenos_ipc::MeshConn) -> Duration {
+        let t0 = Instant::now();
+        let cause = tokio::time::timeout(PATIENCE, conn.closed())
+            .await
+            .expect("the sweep must close the parked ssh connection");
+        let elapsed = t0.elapsed();
+        match cause {
+            CloseCause::Peer { code, reason } => {
+                assert_eq!(code, u64::from(CLOSE_REVOKED));
+                assert_eq!(reason, b"grant-revoked".to_vec());
+            }
+            other => panic!("expected the grant-revoked close, got {other:?}"),
+        }
+        elapsed
+    }
+
+    async fn stop(self) {
+        self.token.cancel();
+        let _ = self.run.await;
+    }
+}
+
+/// **G3, run A — the install-triggered sweep.** The poll tick is parked at an
+/// hour: after the boot install and the run loop's one immediate first tick
+/// (both before the stream exists), NO cadence can sweep within `PATIENCE`.
+/// The teardown observed here is therefore caused by the seq-2 install's
+/// wake, end to end through the production chain: `install_grant_set` →
+/// `GrantSweepClient` → `Event::GrantSetInstalled` → `sweep()` →
+/// `KernelSshHandler::retains` (false: the empty set revoked by omission) →
+/// connection close, observed by the dialer as the park ending and the
+/// grant-revoked close cause.
+#[tokio::test]
+async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_tick() {
+    let leg = LiveLeg::start(Duration::from_secs(3600)).await;
+    leg.install(1, true, false).await;
+    let (conn, _stream) = leg.park_admitted_stream().await;
+
+    let t_install = Instant::now();
+    leg.install(2, false, true).await;
+    let installed_in = t_install.elapsed();
+    let teardown_in = leg.await_grant_revoked_close(conn.as_ref()).await;
+
+    emit_evidence(
+        "g3-run-a-install-triggered.json",
+        serde_json::json!({
+            "leg": "g3-run-a-install-triggered",
+            "poll_interval_secs": 3600,
+            "install_ms": installed_in.as_millis() as u64,
+            "install_to_teardown_ms": teardown_in.as_millis() as u64,
+            "close_code": CLOSE_REVOKED,
+            "close_reason": "grant-revoked",
+        }),
+    );
+    leg.stop().await;
+}
+
+/// **G6, the SIMULATED leg** (the PRD's own fallback: "use the real phone iff
+/// the ceremony-v5 increment is ready, else record the simulated gesture and
+/// say so" — ceremony v5's grant block is Chunk E, so this is the simulated
+/// gesture, and the evidence row says so). The round trip is the runbook's:
+/// compose → sign → export → courier gesture → the REAL file poller installs
+/// → read back. The dev_software root stands in for the phone's FaceID
+/// ceremony and an `fs::rename` for AirDrop; what this measures is the
+/// MECHANICAL floor of the file gesture — the human-mediated baseline
+/// (minutes, not seconds) is the deferred measurement, named in the close
+/// text with its Chunk-E trigger.
+#[tokio::test]
+async fn g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back() {
+    fn endpoint(n: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[0] = n;
+        id
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let seat_ep = endpoint(1);
+    let snap = snapshot_bytes(&root, seat_ep, endpoint(2));
+    let set = AuthorizedSet::from_snapshot(
+        &proxenos_mesh_cert::SignedSnapshot::decode(snap.as_slice()).unwrap(),
+        &root.root_public_sec1(),
+        now_unix(),
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("membership set");
+    let plane = Arc::new(GrantPlane::new(
+        Arc::new(NullLedger),
+        Arc::new(RwLock::new(set)),
+        seat_ep,
+        Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
+        proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+        // Install runs in EVERY posture (the arming runbook's staging rule:
+        // deliver, watch it install, read it back, only then arm) — the
+        // ceremony round trip ends at the read-back, not at enforcement.
+        EnforcePosture::Off,
+    ));
+    let audit = Arc::new(SinkAudit::default());
+
+    let t0 = Instant::now();
+    // ①② compose + sign — the dev_software root standing in for FaceID.
+    let bytes = grant_set_bytes(&root, 1, true);
+    // ③ export: the signing side writes its artifact to an outbox…
+    let outbox = dir.path().join("outbox/grant-set.bin");
+    std::fs::create_dir_all(outbox.parent().unwrap()).unwrap();
+    std::fs::write(&outbox, &bytes).unwrap();
+    // ④ …the courier gesture (the AirDrop stand-in) lands it at the seat's
+    // configured `[grants].set_path`…
+    let delivered = dir.path().join("mesh/grant-set.bin");
+    std::fs::create_dir_all(delivered.parent().unwrap()).unwrap();
+    std::fs::rename(&outbox, &delivered).unwrap();
+    // ⑤ …the REAL file poller's tick judges the delivered bytes…
+    let mut poller = GrantSetPoller::new(plane.clone(), audit.clone(), root.root_public_sec1());
+    let outcome = poller.on_tick(tokio::fs::read(&delivered).await.ok()).await;
+    assert_eq!(outcome, Some(GrantSetOutcome::Installed { seq: 1 }));
+    // ⑥ …and the installed set reads back (the runbook's inspection step).
+    let installed = plane.installed().expect("installed set readable");
+    assert_eq!(installed.seq(), 1);
+    assert_eq!(installed.records().len(), 1);
+    let elapsed = t0.elapsed();
+
+    emit_evidence(
+        "g6-simulated-ceremony.json",
+        serde_json::json!({
+            "leg": "g6-simulated-ceremony",
+            "simulated": true,
+            "descope": "ceremony-v5's grant block is Chunk E: the phone-signed, human-mediated \
+                        baseline (compose → AirDrop → FaceID → export → install; minutes) is \
+                        NOT measured here — this leg times the mechanical floor of the same \
+                        file gesture with a dev_software root standing in for the phone",
+            "round_trip_ms": elapsed.as_millis() as u64,
+        }),
+    );
+}
+
+/// **G3, run B — the poll tick is the backstop.** The same rig with the wake
+/// deliberately absent (`None` at the install gate) and a short tick: the
+/// every-tick sweep alone finds the coverage-lost stream and tears it down,
+/// at tick-bounded latency. This is the leg that proves the backstop carries
+/// the property on its own — and what a seat without the wake (a stopped
+/// supervisor's fire-and-forget miss) degrades to.
+#[tokio::test]
+async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
+    let leg = LiveLeg::start(Duration::from_millis(500)).await;
+    leg.install(1, true, false).await;
+    let (conn, _stream) = leg.park_admitted_stream().await;
+
+    let t_install = Instant::now();
+    leg.install(2, false, false).await;
+    let installed_in = t_install.elapsed();
+    let teardown_in = leg.await_grant_revoked_close(conn.as_ref()).await;
+
+    emit_evidence(
+        "g3-run-b-tick-backstop.json",
+        serde_json::json!({
+            "leg": "g3-run-b-tick-backstop",
+            "poll_interval_ms": 500,
+            "install_ms": installed_in.as_millis() as u64,
+            "install_to_teardown_ms": teardown_in.as_millis() as u64,
+            "close_code": CLOSE_REVOKED,
+            "close_reason": "grant-revoked",
+        }),
+    );
+    leg.stop().await;
+}

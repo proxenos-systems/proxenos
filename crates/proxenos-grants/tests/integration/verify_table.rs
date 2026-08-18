@@ -1365,3 +1365,73 @@ fn mint_compare_admits_an_equal_use_count_as_a_legal_narrowing() {
         "an equal use_count must not be treated as a widening"
     );
 }
+
+/// G5's end-to-end leg (gortyn/1.1 Chunk D): the deliberately widened child
+/// is not a hand-built payload but a ROOT-SIGNED record that the set
+/// verifier ACCEPTS — a widened mint is well-formed bytes, not malformed
+/// ones, which is exactly why the mint comparison and not the wire scan is
+/// the control — and `mint_compare`, fed the payloads decoded back OUT of
+/// those signed bytes, still refuses it. Every unsigned axis case lives in
+/// `mint_compare_refuses_every_widening_axis`; this leg pins that nothing
+/// about the mint/sign/verify round trip launders a widening. (Honesty note
+/// for the close text: `mint_compare` has no production caller yet — its
+/// intended seat is the ceremony-v5 composer, Chunk E.)
+#[test]
+fn g5_a_root_signed_widened_child_is_refused_at_the_mint_comparison() {
+    use prost::Message as _;
+    use proxenos_mesh_cert::GrantRecordPayload;
+
+    let root = MeshRoot::generate();
+    let admission_profile = profile(GrantClass::SshAdmission);
+    let parent = record_payload(
+        "g5-parent",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    let mut child = record_payload(
+        "g5-child",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER, OTHER]),
+    );
+    child.use_count = parent.use_count;
+
+    // The root signs BOTH, and the record verifier accepts both — the
+    // widened child exists as real, verifiable signed bytes.
+    let verified = signed_set(&root, vec![parent.clone(), child.clone()]);
+    assert_eq!(
+        verified.records().len(),
+        2,
+        "a widened mint is well-formed; only the comparison can refuse it"
+    );
+
+    // Compare from the SIGNED bytes, not the builder's copies: decode each
+    // minted record's payload back out and hand those to the comparison.
+    let decode = |id: &str, payload: &GrantRecordPayload| {
+        let minted = root
+            .mint_grant_record(admission_profile, payload.clone())
+            .expect("mint");
+        let decoded = GrantRecordPayload::decode(minted.payload.as_slice()).expect("decode");
+        assert_eq!(decoded.grant_id, id);
+        decoded
+    };
+    let parent_signed = decode("g5-parent", &parent);
+    let child_signed = decode("g5-child", &child);
+
+    mint_compare(
+        admission_profile,
+        &parent_signed,
+        admission_profile,
+        &parent_signed,
+    )
+    .expect("a record is at most as permissive as itself");
+    assert_eq!(
+        mint_compare(
+            admission_profile,
+            &child_signed,
+            admission_profile,
+            &parent_signed
+        ),
+        Err(MintCompareError::BindingWiden),
+        "the signed round trip must not launder a widened dialer set"
+    );
+}

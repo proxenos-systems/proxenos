@@ -156,6 +156,13 @@ time.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
+# gortyn/1.1 Chunk D: the G3 live leg (src/grants/spike.rs, mesh feature)
+# binds a raw dialer endpoint beside the supervised seat. iroh only to mint
+# the dialer's SecretKey — TransportKey deliberately exposes no secret — and
+# rand_core for its seed. Both already transitive via the default `mesh`
+# feature; dev-only, so the shipped graph is unchanged.
+iroh.workspace = true
+rand_core.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
 # child alongside proxd (the split's separate privileged process) and resolves
