@@ -3,9 +3,9 @@
 > **Status: OPEN** — scope authored 2026-08-06, vetted against the tree and
 > landed 2026-08-08. Owner: DD.
 > [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) is
-> **Proposed** and carries the architecture decisions; it flips to Accepted at
-> spike close (increment 0's gates are the executor — designs are hypotheses
-> until executed).
+> **Accepted** (ratified 2026-08-18 at spike close — increment 0's gates
+> executed, `results/M1.1-d.jsonl`; designs are hypotheses until executed,
+> and this one was) and carries the architecture decisions.
 > **Read first:** `docs/architecture/invariants.md` §Capabilities (the engine +
 > Principle 16), §Mesh (the v2 format freeze, the voucher precedent, the
 > ceremony discipline, bounded phone egress);
@@ -361,6 +361,83 @@ The spike runs on a `dev_software` `MeshRoot` rig under the explicit
 real phone if the ceremony-v5 increment is ready, else records the simulated
 gesture and says so.
 
+> **CLOSED — the spike is EXECUTED (2026-08-18, gortyn/1.1 Chunk D).**
+> Evidence: `results/M1.1-d.jsonl` — 8 evaluated criteria PASS + G6's
+> human-mediated baseline deferred (trigger: ceremony-v5's grant block,
+> Chunk E); verdict mechanically computed (the jq line is in the record's
+> notes); 8 transcripts beside it. ADR 0029 flipped Accepted on this
+> evidence (its criterion is G1–G5). Per-gate close texts:
+>
+> - **G1** — recorded, not rebuilt (structurally done by PR-2): the three
+>   call sites (`GrantEgressAuthorizer::authorize_egress`,
+>   `KernelSshHandler::admit`, `signing_verdict`) all through `GrantPlane`,
+>   none assembling a `VerifyCtx`; pinned by the `GRANT_ENFORCEMENT_POINTS`
+>   vocabulary, the CI grant-plane dependency guard (proxenos-endpoint
+>   stays free of grants/mesh-cert edges), and the per-site in-file suites
+>   whose discrimination proofs are in PR-2's commit bodies
+>   (`0c0729a..08adac0`). No deviation.
+> - **G2** — demonstrated, not asserted: the lifecycle test
+>   (`g2_the_verify_chain_answers_and_revokes_with_seat_networking_disabled`
+>   — grant → allow → revocation-by-omission → deny, every input local) plus
+>   the four G4 pins executed INSIDE `unshare -rn` on odin: the namespace's
+>   only interface a DOWN loopback, `ip link`/`ip addr` in the transcript,
+>   5/5 green. Proved to discriminate by two hand-splices at the plane's
+>   install gate: the swap removed (Installed reported, old set kept) →
+>   fails at the allow assert; first-install-works-later-refused → fails at
+>   the revocation assert specifically. No deviation.
+> - **G3** — the ONE build deviation of the spike, named: as of PR-2 nothing
+>   wired grant-set install to the mesh sweep, so the install-triggered
+>   teardown this gate's wording (and locked decision 6, and ADR 0029 d4)
+>   promises was tick-bounded — unreachable ≤ 2 s on the 5 s default
+>   cadence. Chunk D built the wake (`install_grant_set` →
+>   `GrantSweepClient` → `Event::GrantSetInstalled` → immediate `sweep()`,
+>   operator-approved at plan review) and THEN measured: a live parked
+>   `proxenos/ssh/1` stream between two real iroh endpoints, production
+>   `KernelSshHandler`, posture `on` (an `audit` seat never grant-sweeps),
+>   torn down 1,593 µs after the revoking install with the poll tick parked
+>   at an hour — the wake provably the only cause. The backstop measured
+>   independently: 193 ms on a 500 ms tick with the wake absent. Pinned by
+>   `g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_tick`
+>   + `g3_backstop_the_poll_tick_tears_down_without_the_wake` (daemon
+>   `grants/spike.rs`) and the supervisor-side
+>   `a_grant_set_install_wake_sweeps_immediately_without_a_tick`; proved to
+>   discriminate by splicing the wake call out of `install_grant_set` — run
+>   A times out at PATIENCE while run B still passes — and the arm's
+>   `sweep()` out supervisor-side (fails at the teardown assert).
+> - **G4** — both clauses at BOTH layers: the ledger
+>   (`g4_concurrency_…`/`g4_persistence_…`, Chunk B) and the verdict path
+>   over a SIGNED count-of-1 grant
+>   (`g4_verdict_path_a_signed_count_of_one_admits_exactly_one_of_32`: 32
+>   racers → exactly one Allow + 31 `budget_exhausted`;
+>   `g4_verdict_path_a_restart_does_not_rearm_the_spent_count`). Deviation,
+>   named: the "daemon restart" is the store lifecycle (`Store::close` →
+>   reopen, plane rebuilt, same signed set redelivered) — `Store::open` is
+>   the only lock/migration path and the verdict doors are unreachable over
+>   IPC without an armed `[mesh]` rig, so a full-process restart adds
+>   plumbing and no claim. Proved to discriminate by splicing `verify`'s
+>   `try_spend` limit to `u32::MAX`: both twins fail (32 allows; Allow
+>   after restart).
+> - **G5** — the mint comparison refuses end-to-end from SIGNED bytes:
+>   `g5_a_root_signed_widened_child_is_refused_at_the_mint_comparison` (the
+>   widened child root-signed and ACCEPTED by the set verifier — widened is
+>   well-formed, the comparison is the control — payloads decoded back out
+>   of the signed bytes, `BindingWiden`), beside the every-axis
+>   `mint_compare_refuses_every_widening_axis`, the Z3 closure theorems and
+>   the differential proptests (narrow-only holds outside the prover).
+>   Proved to discriminate by splicing the binding-order arm out of
+>   `mint_compare` (fails at the exact assert). Honesty note: `mint_compare`
+>   has NO production caller yet — its intended seat is the ceremony-v5
+>   composer (Chunk E); G5 ratifies the comparison, not a wired mint gate.
+> - **G6** — the SIMULATED leg, per this section's own fallback (ceremony
+>   v5's grant block is Chunk E, so no phone can sign a grant set yet):
+>   compose → dev-root sign (FaceID stand-in) → export → file move (AirDrop
+>   stand-in) → the REAL `GrantSetPoller` installs → read-back; mechanical
+>   floor 9.3 ms, recorded `simulated: true` with the descope named in the
+>   artifact itself
+>   (`g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back`).
+>   The human-mediated baseline (minutes, not seconds) is the deferred
+>   criterion, never averaged into the simulated number.
+
 ## Threat model
 
 Compromised daemon: deny-only (decision 2). Stolen grant-set: bounded by
@@ -401,7 +478,18 @@ in the app's nav, and the first surface on which decoded binding FIELDS
 cross from the Tauri Rust core into WebView/JS memory (same machine
 throughout; nothing leaves the box). The first shipped ENFORCEMENT point
 is what changes an outcome,
-and it adds a user-facing note in the phase close.
+and it adds a user-facing note in the phase close. **That note, as of
+gortyn/1.1 Chunk C PR-2 + Chunk D (the spike close):** the three
+enforcement points exist (hosted-inference egress, `proxenos/ssh/1`
+admission, ssh signing) and CAN refuse — but only on a seat whose operator
+arms `[grants].enforce` per the arming runbook; every seat ships `off`,
+byte-identical to a daemon built before the plane existed. Chunk D's one
+behaviour delta on top: a strictly-newer grant-set install now wakes the
+mesh sweep immediately (ADR 0029 decision 4 as-built), so
+revocation-by-omission tears down live ssh streams in milliseconds rather
+than within a poll tick — a latency improvement to enforcement that
+already existed, in the always-on path, disclosed here and in the 0.23.0
+versioning row.
 
 ## Non-goals
 
@@ -610,9 +698,26 @@ phase of its own); any snapshot format change.
   grindable. NOT shipped: everything — this entry is the decision record; the
   wire shape, validation, prover predicate, and differential proptest land
   with the adopting class per ADR 0029 decision 7.*
-- Grant-set scoping granularity (one set per fleet vs per seat scope) —
-  decide at spike close from the install/sweep ergonomics; either fits the
-  format.
+- ~~Grant-set scoping granularity (one set per fleet vs per seat scope)~~ —
+  **RESOLVED 2026-08-18 (operator-ratified at spike close, from the
+  install/sweep ergonomics as this entry required): ONE SET PER FLEET is the
+  composed default**, and Chunk E's phone UX builds for it. What the spike
+  runs showed: every leg composed a fleet-scoped (`scope` absent) set
+  without friction — one signer counter (the anti-brick `last_signed_seq +
+  1` control, exactly the membership-epoch shape), one courier drop per
+  change, and fleet-wide revocation-by-omission in ONE ceremony, where
+  per-seat sets would need N signatures + N deliveries with each seat's
+  teardown waiting on its own courier (the 1.6 ms install→teardown holds
+  per seat either way; DELIVERY is what multiplies). Authority is per-seat
+  regardless — each record carries its own `seat_device_uuid`.
+  **Per-seat scoping is the format's RETAINED escape hatch, not removed**:
+  `scope_device_uuid` stays optional, the verifier's scope enforcement
+  stays pinned (`a_set_composed_for_another_seat_is_refused_by_name`), and
+  the named adoption trigger is at-rest metadata exposure — a grant-set is
+  authorization metadata, never secrets (decision 9), but a fleet set puts
+  the WHOLE binding graph on every seat's disk (the same sensitivity the
+  tag-99 triggers flag), so a deployment whose seats sit in third-party
+  custody composes seat-scoped sets at that point's cost.
 
 ## Terminal artifacts
 

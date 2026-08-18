@@ -3408,6 +3408,16 @@ turn a verdict into a refusal, and how an operator reads it back. The grant
   identical redelivery is the CALLER's to absorb (the file poller's unchanged-
   bytes memo, the `last_snapshot_bytes` split), which is also what holds the
   audit chain to one row per delivered artifact rather than one per tick.
+  **A strictly-newer install WAKES the mesh sweep** (gortyn/1.1 Chunk D,
+  decision 4's install trigger as-built): `install_grant_set` fires
+  `GrantSweepClient` → `Event::GrantSetInstalled` → an immediate `sweep()`,
+  the coordinator-snapshot immediate-sweep mould — placed on the ONE install
+  gate so every delivery source (file today, coordinator carriage later)
+  inherits it, fire-and-forget (a stopped supervisor holds no live
+  connections), with the every-tick sweep as the load-bearing backstop.
+  Measured on the spike's live leg: 1,593 µs install→teardown with the tick
+  parked; the backstop alone tears down within one tick
+  (`results/M1.1-d.jsonl`, G3).
 - **A PARK is not a rejection.** Before a membership snapshot binds this seat's
   endpoint, no set can be scope-verified at all. That is the ordinary state of
   every seat between startup and the supervisor's first tick, so the bytes are
