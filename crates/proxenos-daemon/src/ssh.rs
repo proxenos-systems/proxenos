@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The seat's fleet-SSH enforcement point (gortyn/1.1, ADR 0029) — the second
-//! of spike gate G1's three call sites, over the ONE shared verify path. The
-//! third (ssh signing) joins this file in the next commit.
+//! The seat's fleet-SSH enforcement points (gortyn/1.1, ADR 0029) — the second
+//! and third of spike gate G1's three call sites, both over the ONE shared
+//! verify path.
 //!
 //! [`KernelSshHandler`] is the `proxenos/ssh/1` admission gate: the
 //! `proxenos-mesh` [`SshHandler`] impl the supervisor injects when
 //! `[mesh].serve_ssh` is on. The mesh crate carries the wire and stays
 //! grant-blind; this file runs the whole gate and writes the seat's audit
 //! chain — the [`crate::a2a::KernelA2aHandler`] / [`crate::inference`]
-//! division, verbatim.
+//! division, verbatim. [`signing_verdict`] is the ssh-agent signing gate,
+//! which has no wire of its own until gortyn/phase-3.
 //!
-//! The two methods ask two DIFFERENT predicates, and the split is the one
+//! The three entry points ask DIFFERENT predicates, and the split is the one
 //! thing a reviewer should check hardest:
 //!
-//! | | predicate | ledger | staleness | audits |
-//! |---|---|---|---|---|
-//! | [`SshHandler::admit`] | `verify_against` | SPENT | enforced | yes |
-//! | [`SshHandler::retains`] | `covered_against` | skipped | skipped | no |
+//! | | predicate | membership set | ledger | staleness | audits |
+//! |---|---|---|---|---|---|
+//! | [`SshHandler::admit`] | `verify_against` | the stream's | SPENT | enforced | yes |
+//! | [`SshHandler::retains`] | `covered_against` | the stream's | skipped | skipped | no |
+//! | [`signing_verdict`] | `verify` | LIVE | SPENT | enforced | yes |
+//!
+//! Signing takes the LIVE membership handle because a SIGN_REQUEST arrives on
+//! an agent socket rather than on a mesh stream: there is no per-stream
+//! snapshot it could answer against, so the current set is both the right one
+//! and the only one available.
 //!
 //! Admission is a NEW operation. Retention asks whether an ALREADY-ADMITTED
 //! stream may stay up — an exhausted budget is not a withdrawal of
@@ -31,7 +38,7 @@
 use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
-use proxenos_grants::{ClassOperation, DenyReason, Verdict};
+use proxenos_grants::{ClassOperation, DenyReason, Requester, SignKind, Verdict};
 use proxenos_ipc::MeshId;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::AuthorizedSet;
@@ -44,6 +51,7 @@ use crate::mesh::hex;
 /// (append-only; the registered set is
 /// `proxenos_audit::GRANT_ENFORCEMENT_POINTS`).
 const ADMISSION_POINT: &str = "ssh_admission";
+const SIGNING_POINT: &str = "ssh_signing";
 
 /// The seat's `ssh-admission` enforcement point.
 pub(crate) struct KernelSshHandler {
@@ -212,6 +220,245 @@ impl KernelSshHandler {
     }
 }
 
+/// What the seat decided about one signing request — the `ssh-signing` twin of
+/// `SshAdmission` and `proxenos_endpoint::EgressVerdict`.
+///
+/// A domain type rather than the raw [`Verdict`] for one load-bearing reason:
+/// only a domain type can carry the ADVISORY collapse. Under
+/// [`EnforcePosture::Audit`] a denial is recorded and the operation proceeds
+/// anyway, and `Verdict::Allow` cannot express that — it names a `grant_id`,
+/// and an advisory denial has no authorizing grant to name. Returning the raw
+/// verdict would push the collapse out to gortyn/phase-3's agent, and until it
+/// arrived there `audit` posture would REFUSE signatures while egress and
+/// admission allowed them — falsifying the arming runbook's audit-mode-first
+/// step for exactly one of the three points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the ssh-agent that calls this is gortyn/phase-3; the in-file \
+              tests are its only exerciser until then"
+)]
+pub(crate) enum SigningVerdict {
+    /// Sign it.
+    Sign,
+    /// Refuse, carrying the append-only audit reason string.
+    Refuse {
+        /// The `DenyReason` discriminant, verbatim.
+        reason: String,
+    },
+}
+
+/// The operation's strings, owned — what crosses into the spawned task.
+///
+/// The `grants::egress` `OwnedEgressOp` mould: [`Requester`] and
+/// [`SignKind`] both borrow, and a spawned task needs `'static`. The two
+/// requester states stay an explicit enum rather than an `Option<String>`
+/// because `binding_covers` treats them as different authorizations — a peer
+/// naming this seat's own `device_uuid` routes to `allow_self_requester`
+/// instead of borrowing the peer list's authority — and an `Option` whose
+/// `None` silently means "self" is the wrong shape to carry that on.
+#[allow(
+    dead_code,
+    reason = "constructed only by `signing_verdict`, which phase-3 will call"
+)]
+struct OwnedSignOp {
+    key_fp: String,
+    requester: OwnedRequester,
+    kind: OwnedSignKind,
+}
+
+#[allow(dead_code, reason = "see `OwnedSignOp`")]
+enum OwnedRequester {
+    SelfSeat,
+    Peer(String),
+}
+
+#[allow(dead_code, reason = "see `OwnedSignOp`")]
+enum OwnedSignKind {
+    Userauth {
+        user: String,
+        dest_hostkey_fp: Option<String>,
+    },
+    Sshsig {
+        namespace: String,
+    },
+}
+
+impl OwnedSignOp {
+    /// Re-borrow into the grants vocabulary, inside the spawned task.
+    fn as_op(&self) -> ClassOperation<'_> {
+        ClassOperation::SshSigning {
+            key_fp: &self.key_fp,
+            requester: match &self.requester {
+                OwnedRequester::SelfSeat => Requester::SelfSeat,
+                OwnedRequester::Peer(uuid) => Requester::Peer(uuid),
+            },
+            kind: match &self.kind {
+                OwnedSignKind::Userauth {
+                    user,
+                    dest_hostkey_fp,
+                } => SignKind::Userauth {
+                    user,
+                    dest_hostkey_fp: dest_hostkey_fp.as_deref(),
+                },
+                OwnedSignKind::Sshsig { namespace } => SignKind::Sshsig { namespace },
+            },
+        }
+    }
+}
+
+/// The seat's `ssh-signing` enforcement point — the third of spike gate G1's
+/// three call sites, and the demonstration that all three reach one shared
+/// verify path.
+///
+/// A free function rather than a method on [`KernelSshHandler`]: the ssh-agent
+/// that will call this (gortyn/phase-3) is not a mesh [`SshHandler`] and holds
+/// no admission state, so hanging the signing verdict off that type would make
+/// phase-3 construct an admission gate in order to ask a signing question.
+///
+/// [`GrantPlane::verify`], not `verify_against`: a SIGN_REQUEST arrives on an
+/// agent socket rather than on a mesh stream, so there is no per-stream
+/// snapshot to answer against and the live membership handle is the only set
+/// there is.
+///
+/// **No ssh blob parsing happens here, by design.** `key_fp`, `requester` and
+/// `kind` arrive already parsed and already PROVED. In particular
+/// [`SignKind::Userauth::dest_hostkey_fp`] is treated by the binding as
+/// cryptographic proof of destination, so the strict to-be-signed validator
+/// that establishes it is gortyn/phase-3 increment 1's ship gate and must not
+/// be pre-empted by a lenient parser standing in for it here.
+///
+/// Spawn-isolated for the reason [`SshHandler::admit`] gives in full: `verify`
+/// commits its ledger spend inside `try_spend`, and a dropped `JoinHandle`
+/// does not cancel a task.
+#[allow(
+    dead_code,
+    reason = "no production caller until gortyn/phase-3's agent; the in-file \
+              tests are its exerciser. The house precedent is `GrantPlane`'s \
+              own `ledger` field, which carried this allow until commit 3 \
+              gave it a reader."
+)]
+pub(crate) async fn signing_verdict(
+    plane: &Arc<GrantPlane>,
+    audit: &Arc<dyn AuditLog>,
+    key_fp: &str,
+    requester: Requester<'_>,
+    kind: SignKind<'_>,
+    now: u64,
+) -> SigningVerdict {
+    let advisory = plane.posture() == EnforcePosture::Audit;
+    // Attribution is per-point: a peer's resolved uuid, or empty for the seat
+    // asking on its own behalf. The caller resolved it from the authenticated
+    // connection, exactly as `admit` does — never from anything the requester
+    // asserts.
+    let peer_device_uuid = match requester {
+        Requester::SelfSeat => String::new(),
+        Requester::Peer(uuid) => uuid.to_owned(),
+    };
+    let op = OwnedSignOp {
+        key_fp: key_fp.to_owned(),
+        requester: match requester {
+            Requester::SelfSeat => OwnedRequester::SelfSeat,
+            Requester::Peer(uuid) => OwnedRequester::Peer(uuid.to_owned()),
+        },
+        kind: match kind {
+            SignKind::Userauth {
+                user,
+                dest_hostkey_fp,
+            } => OwnedSignKind::Userauth {
+                user: user.to_owned(),
+                dest_hostkey_fp: dest_hostkey_fp.map(str::to_owned),
+            },
+            SignKind::Sshsig { namespace } => OwnedSignKind::Sshsig {
+                namespace: namespace.to_owned(),
+            },
+        },
+    };
+
+    let spawned = plane.clone();
+    let verdict = match tokio::spawn(async move { spawned.verify(&op.as_op(), now).await }).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(
+                target: "grants",
+                error = %e,
+                "the ssh signing verdict task did not complete; refusing"
+            );
+            Verdict::Deny(DenyReason::LedgerUnavailable)
+        }
+    };
+    record_signing(plane, audit, verdict, advisory, peer_device_uuid).await
+}
+
+/// Audit the signing verdict and translate it for the caller.
+///
+/// `append_or_log` for [`KernelSshHandler::record_admission`]'s reason: the
+/// verdict is computed and any counted use already spent, so refusing on an
+/// audit-write failure would refuse a signature the seat authorized AND still
+/// have burned the budget.
+async fn record_signing(
+    plane: &Arc<GrantPlane>,
+    audit: &Arc<dyn AuditLog>,
+    verdict: Verdict,
+    advisory: bool,
+    peer_device_uuid: String,
+) -> SigningVerdict {
+    match verdict {
+        Verdict::Allow { grant_id } => {
+            let counted = plane.installed().is_some_and(|set| {
+                set.records()
+                    .iter()
+                    .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
+            });
+            audit
+                .append_or_log(proxenos_audit::build_event(
+                    audit_proto::GrantAllowedPayload {
+                        grant_id,
+                        class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
+                        enforcement_point: SIGNING_POINT.to_owned(),
+                        counted,
+                        advisory,
+                        peer_device_uuid,
+                    },
+                    None,
+                    None,
+                    None,
+                    None,
+                ))
+                .await;
+            SigningVerdict::Sign
+        }
+        Verdict::Deny(reason) => {
+            audit
+                .append_or_log(proxenos_audit::build_event(
+                    audit_proto::GrantDeniedPayload {
+                        reason: reason.as_str().to_owned(),
+                        class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
+                        enforcement_point: SIGNING_POINT.to_owned(),
+                        advisory,
+                        peer_device_uuid,
+                        // This seam carries no `EndpointId`: a signing request
+                        // reaches it as already-resolved fields, so there is no
+                        // presented endpoint for it to record beside the name.
+                        presenting_endpoint_id: String::new(),
+                    },
+                    None,
+                    None,
+                    None,
+                    None,
+                ))
+                .await;
+            if advisory {
+                SigningVerdict::Sign
+            } else {
+                SigningVerdict::Refuse {
+                    reason: reason.as_str().to_owned(),
+                }
+            }
+        }
+    }
+}
+
 /// Wall-clock unix seconds — the `grants`/`a2a`/`inference` helper.
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -224,11 +471,14 @@ fn now_unix() -> u64 {
 mod tests {
     use super::*;
     use proxenos_audit::{AuditEntry, AuditError, AuditEvent, AuditQuery, ChainVerification};
-    use proxenos_grants::binding::SshAdmissionBindingV1;
+    use proxenos_grants::binding::{
+        SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
+    };
     use proxenos_grants::{Binding, GrantClass, GrantLedger, LedgerError, encode_binding};
     use proxenos_mesh_cert::{
-        CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload,
-        MeshRoot, VerifierPolicy, verify_grant_set,
+        CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
+        GRANT_SSH_SIGNING_PROFILE_V1, GrantRecord, GrantRecordPayload, MeshRoot, VerifierPolicy,
+        verify_grant_set,
     };
     use std::sync::{Mutex, RwLock};
 
@@ -236,6 +486,11 @@ mod tests {
     const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
     const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
     const SERVICE: &str = "ssh";
+    /// OpenSSH `SHA256:<43 base64 chars>` fingerprints — the grammar
+    /// `check_fingerprint` enforces, down to the final sextet's two unused low
+    /// bits being zero (hence the trailing `A`).
+    const KEY_FP: &str = "SHA256:kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkA";
+    const HOST_FP: &str = "SHA256:hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhA";
 
     /// The `grants::egress` double, restated (the repo's
     /// duplicate-over-cross-module-test-deps convention).
@@ -394,6 +649,35 @@ mod tests {
                     },
                 )
                 .expect("mint record");
+            self.install(record);
+        }
+
+        /// Install one `ssh-signing` grant carrying `binding`.
+        fn signing_grant(&self, binding: SshSigningBindingV1) {
+            let record = self
+                .root
+                .mint_grant_record(
+                    GRANT_SSH_SIGNING_PROFILE_V1,
+                    GrantRecordPayload {
+                        format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                        grant_id: "g-sign".to_owned(),
+                        subject_user: USER.into(),
+                        seat_device_uuid: SEAT.into(),
+                        class: GrantClass::SshSigning.discriminant(),
+                        binding: encode_binding(&Binding::SshSigningV1(binding))
+                            .expect("fixture binding"),
+                        not_before_unix: now_unix() - 60,
+                        expires_at_unix: now_unix() + 3600,
+                        use_count: None,
+                        human_in_loop: false,
+                    },
+                )
+                .expect("mint record");
+            self.install(record);
+        }
+
+        /// Sign `record` into a seq-1 set and install it.
+        fn install(&self, record: GrantRecord) {
             let signed = self
                 .root
                 .sign_grant_set(
@@ -424,6 +708,37 @@ mod tests {
 
         fn retains(&self) -> bool {
             self.handler.retains(endpoint(2), &self.set, SERVICE)
+        }
+
+        /// Ask the signing point about `KEY_FP`.
+        async fn sign(&self, requester: Requester<'_>, kind: SignKind<'_>) -> SigningVerdict {
+            let audit: Arc<dyn AuditLog> = self.audit.clone();
+            signing_verdict(&self.plane, &audit, KEY_FP, requester, kind, now_unix()).await
+        }
+    }
+
+    /// A `userauth` binding covering `KEY_FP` for the named requesters, any
+    /// remote user, and any PROVED destination.
+    fn userauth_binding(allow_self: bool, peers: Vec<String>) -> SshSigningBindingV1 {
+        SshSigningBindingV1 {
+            allow_self_requester: allow_self,
+            requester_device_uuids: peers,
+            key_fingerprints: vec![KEY_FP.into()],
+            kinds: vec![SIGN_KIND_USERAUTH.into()],
+            any_user: true,
+            users: vec![],
+            any_destination: true,
+            dest_hostkey_fingerprints: vec![],
+            allow_unbound_destination: false,
+            sshsig_namespaces: vec![],
+        }
+    }
+
+    /// A userauth request against a destination the client PROVED.
+    fn userauth(dest_hostkey_fp: Option<&str>) -> SignKind<'_> {
+        SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp,
         }
     }
 
@@ -569,6 +884,130 @@ mod tests {
         assert!(
             !rig.handler.retains(endpoint(2), &rig.set, "telnet"),
             "a service the binding does not name is not retained"
+        );
+    }
+
+    /// G1's third call site, on the same shared verify path as the other two.
+    #[tokio::test]
+    async fn a_covering_signing_grant_signs_and_records_the_grant_id() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign
+        );
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-sign");
+        assert_eq!(row.class, "ssh-signing");
+        assert_eq!(row.enforcement_point, SIGNING_POINT);
+        assert_eq!(row.peer_device_uuid, DIALER);
+        assert!(!row.counted);
+    }
+
+    /// **The `allow_unbound_destination` subtlety.** `any_destination` covers
+    /// any host the client PROVED; it does not cover a request that proved no
+    /// host at all. Conflating the two would silently admit every pre-8.9
+    /// client — the common case, not the exotic one — under a grant that meant
+    /// "anywhere, but I want to know where".
+    #[tokio::test]
+    async fn any_destination_does_not_cover_an_unproved_destination() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign,
+            "a proved destination is covered by `any_destination`"
+        );
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(None)).await,
+            SigningVerdict::Refuse {
+                reason: "no_matching_grant".into()
+            },
+            "the SAME grant refuses when no destination was proved: \"any \
+             host\" and \"a host I cannot identify\" are different \
+             authorizations"
+        );
+    }
+
+    /// The other [`SignKind`] arm, which SSHSIG reaches by namespace alone —
+    /// it opens no session, so it has no destination to bind on any client
+    /// version.
+    #[tokio::test]
+    async fn an_sshsig_grant_covers_its_namespace_and_no_other() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant(SshSigningBindingV1 {
+            allow_self_requester: false,
+            requester_device_uuids: vec![DIALER.into()],
+            key_fingerprints: vec![KEY_FP.into()],
+            kinds: vec![SIGN_KIND_SSHSIG.into()],
+            any_user: false,
+            users: vec![],
+            any_destination: false,
+            dest_hostkey_fingerprints: vec![],
+            allow_unbound_destination: false,
+            sshsig_namespaces: vec!["git".into()],
+        });
+        assert_eq!(
+            rig.sign(
+                Requester::Peer(DIALER),
+                SignKind::Sshsig { namespace: "git" }
+            )
+            .await,
+            SigningVerdict::Sign
+        );
+        assert_eq!(
+            rig.sign(
+                Requester::Peer(DIALER),
+                SignKind::Sshsig {
+                    namespace: "sudoers"
+                }
+            )
+            .await,
+            SigningVerdict::Refuse {
+                reason: "no_matching_grant".into()
+            },
+            "a namespace the binding does not name is not covered"
+        );
+    }
+
+    /// Per-point attribution: the seat asking on its own behalf names no peer.
+    #[tokio::test]
+    async fn a_self_seat_requester_records_no_peer_uuid() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant(userauth_binding(true, vec![]));
+        assert_eq!(
+            rig.sign(Requester::SelfSeat, userauth(Some(HOST_FP))).await,
+            SigningVerdict::Sign
+        );
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.peer_device_uuid, "", "no peer requested this signature");
+    }
+
+    /// The reason [`SigningVerdict`] is a domain type rather than the raw
+    /// [`Verdict`]: under `audit` posture the denial is RECORDED and the
+    /// signature proceeds. Returning `Verdict` could not express this — an
+    /// advisory denial has no authorizing grant for `Verdict::Allow` to name —
+    /// so `audit` posture would refuse signatures while egress and admission
+    /// allowed them.
+    #[tokio::test]
+    async fn an_audit_posture_signs_and_records_the_denial_as_advisory() {
+        let rig = Rig::new(EnforcePosture::Audit);
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign,
+            "audit posture never refuses; it records what it would have done"
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "no_grant_set");
+        assert_eq!(row.enforcement_point, SIGNING_POINT);
+        assert!(row.advisory);
+        assert_eq!(
+            row.presenting_endpoint_id, "",
+            "this seam carries no EndpointId; the requester arrives resolved"
         );
     }
 }
