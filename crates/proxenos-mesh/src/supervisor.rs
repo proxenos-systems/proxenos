@@ -503,6 +503,14 @@ pub(crate) enum Event {
         relay_bound: bool,
         ok: bool,
     },
+    /// The daemon's grant-set install gate landed a strictly-newer set
+    /// (gortyn/1.1 Chunk D — the daemon's [`crate::GrantSweepClient`] sends
+    /// these): the loop sweeps IMMEDIATELY, the snapshot-install parity ADR
+    /// 0029 decision 4 promises — a revocation-by-omission must not wait out
+    /// a poll tick (the every-tick sweep remains the load-bearing backstop).
+    /// Carries nothing: the sweep's retention input is the handler's live
+    /// plane state, which the installer already updated before firing this.
+    GrantSetInstalled,
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -601,6 +609,29 @@ impl RelayAuthClient {
     /// answers with its typed `entitlement:` deny, which is the honest state.
     pub async fn set(&self, token: Option<String>) {
         let _ = self.tx.send(Event::SetRelayAuth { token }).await;
+    }
+}
+
+/// The daemon's handle for waking the connection sweep when its grant-set
+/// install gate lands a strictly-newer set (gortyn/1.1 Chunk D) — the
+/// [`RelayAuthClient`] pattern: a thin sender into the loop, no state of its
+/// own.
+///
+/// Fire-and-forget by design. The installer has already swapped the plane's
+/// installed set by the time it calls this, so a supervisor that stopped
+/// loses only the immediate sweep — and a stopped supervisor holds no live
+/// connections to tear down anyway. The every-tick sweep remains the
+/// load-bearing backstop either way.
+#[derive(Clone)]
+pub struct GrantSweepClient {
+    pub(crate) tx: mpsc::Sender<Event>,
+}
+
+impl GrantSweepClient {
+    /// Wake the sweep: a strictly-newer grant set was installed, so a live
+    /// connection's coverage may just have been revoked by omission.
+    pub async fn grant_set_installed(&self) {
+        let _ = self.tx.send(Event::GrantSetInstalled).await;
     }
 }
 
@@ -2333,6 +2364,18 @@ impl SupervisorCore {
                 }
                 let _ = reply.send(disposition);
             }
+            Event::GrantSetInstalled => {
+                // The grant plane's install-triggered sweep (gortyn/1.1 Chunk
+                // D): the daemon fires this AFTER `install_if_greater`
+                // swapped the plane's set, so the retention predicate the
+                // sweep consults already answers against the new set. Same
+                // posture as the two snapshot arms above — a revocation must
+                // not wait out a poll tick; the every-tick sweep stays the
+                // backstop. Idempotent by construction: the sweep re-derives
+                // everything from live state, so a spurious wake closes
+                // nothing a tick would not have.
+                self.sweep();
+            }
             Event::DirectoryListing { entries } => {
                 // Advisory, replaced wholesale; malformed ids are dropped
                 // (the directory can never widen anything — membership
@@ -3440,6 +3483,15 @@ impl MeshSupervisor {
     /// like [`mesh_status_client`](Self::mesh_status_client).
     pub fn relay_auth_client(&self) -> RelayAuthClient {
         RelayAuthClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
+    /// The grant-sweep wake handle (gortyn/1.1 Chunk D): the daemon's
+    /// grant-set install gate fires it on every strictly-newer install,
+    /// obtained like [`relay_auth_client`](Self::relay_auth_client).
+    pub fn grant_sweep_client(&self) -> GrantSweepClient {
+        GrantSweepClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -7942,6 +7994,102 @@ mod tests {
             "a connection that has admitted nothing has consumed nothing"
         );
         assert!(core.registry.contains_key(&id_d));
+    }
+
+    /// The `Event::GrantSetInstalled` arm (gortyn/1.1 Chunk D, ADR 0029
+    /// decision 4): the daemon's grant-set install gate fires it after
+    /// swapping the plane's installed set, and the loop sweeps IMMEDIATELY.
+    /// No tick runs anywhere in this test and no membership changes, so the
+    /// teardown can only be the arm's own sweep — splice the arm's `sweep()`
+    /// call out and the coverage-lost stream outlives the wake.
+    #[tokio::test]
+    async fn a_grant_set_install_wake_sweeps_immediately_without_a_tick() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        // The handler answers "coverage gone" — the state a revoking install
+        // has just produced by the time the wake arrives.
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            authorized.clone(),
+            core.installed.clone(),
+        )));
+
+        // One ssh conn with a recorded admission, one non-ssh conn on the
+        // same peer — the wake must inherit the sweep's scoping, not just
+        // its trigger.
+        let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        let coord_conn = StubConn::with_alpn(id_d, COORD_ALPN);
+        core.register(Arc::new(coord_conn.clone()), Direction::TheyDialed);
+        let ssh_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Ssh)
+                .expect("the ssh conn registered")
+                .id,
+        };
+        core.on_event(Event::SshAdmitted {
+            key: ssh_key,
+            target_service: "ssh".into(),
+        });
+        assert!(
+            ssh_conn.closes().is_empty(),
+            "nothing closed yet — the wake, not admission or registration, is              what is under test"
+        );
+
+        core.on_event(Event::GrantSetInstalled);
+
+        assert_eq!(
+            ssh_conn.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "the wake sweeps immediately — a signed revocation never waits              out a poll tick"
+        );
+        assert!(
+            coord_conn.closes().is_empty(),
+            "the wake runs THE sweep, scoping included — a non-ssh conn              survives it exactly as it survives the tick's"
+        );
+    }
+
+    /// The daemon-facing handle maps onto exactly the wake event — pinned
+    /// here because [`GrantSweepClient`] is the one piece of this path a
+    /// daemon-side test cannot observe (`Event` is crate-private).
+    #[tokio::test]
+    async fn the_grant_sweep_client_sends_the_wake_event() {
+        let (tx, mut rx) = mpsc::channel(1);
+        GrantSweepClient { tx }.grant_set_installed().await;
+        assert!(matches!(rx.recv().await, Some(Event::GrantSetInstalled)));
     }
 
     /// The `Event::InboundPublish` arm (byzantion/5.4): the ONE gate with

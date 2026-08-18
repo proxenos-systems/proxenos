@@ -166,8 +166,8 @@ pub use proxenos_mesh_cert::{
 pub use ssh::{SshAdmission, SshHandler, SshOpen};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
-    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshStatusClient,
-    MeshSupervisor, PeerStatus, PeerStatusClient, RelayAuthClient, StaticPeer,
+    CoordinatorPeer, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError,
+    MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient, RelayAuthClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

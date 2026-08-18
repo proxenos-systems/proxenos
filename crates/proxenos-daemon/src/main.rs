@@ -1591,6 +1591,11 @@ async fn main() -> anyhow::Result<()> {
                         root_pub_sec1,
                         grant_settings.set_path.clone(),
                         poll_interval,
+                        // gortyn/1.1 Chunk D (ADR 0029 decision 4): the
+                        // install-triggered sweep — a strictly-newer install
+                        // wakes the supervisor's sweep so a revocation-by-
+                        // omission never waits out a poll tick.
+                        Some(supervisor.grant_sweep_client()),
                         shutdown.clone(),
                     ));
                 }
