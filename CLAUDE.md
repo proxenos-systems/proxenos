@@ -3,102 +3,61 @@
 This file is loaded automatically into every agent session in this repo, so
 **keep it lean** (target ≤ ~40k bytes; `scripts/gate.sh` prints a warning
 when the file exceeds that): it carries the operational rules and a
-one-line-per-item index into the real specs, not the specs themselves. The
-authoritative material lives in `README.md`, `docs/foundation/phase-*-*.md` +
-`phase-*-summary.md` (substrate), `docs/architecture/principles.md` and
-`docs/architecture/amendments/` (design-level),
-`docs/architecture/invariants.md` (the complete normative "do-not-break" rules
-— this file keeps only a checklist pointing there), `docs/decisions/` (ADRs),
-and `docs/prds/` (product PRDs). Read those before making non-trivial changes.
+one-line-per-item index into the real specs, not the specs themselves.
+Structure rules that keep it that way: a checklist bullet is a 1–2-line
+headline (clauses beyond that go into `docs/architecture/invariants.md`, same
+commit); a closed phase's status entry is ONE line; conventions that only
+matter in one subtree overflow into path-scoped `.claude/rules/` files, never
+into new sections here. The authoritative material lives in `README.md`,
+`docs/foundation/phase-*-*.md` + `phase-*-summary.md` (substrate),
+`docs/architecture/principles.md` and `docs/architecture/amendments/`
+(design-level), `docs/architecture/invariants.md` (the complete normative
+"do-not-break" rules — this file keeps only a checklist pointing there),
+`docs/decisions/` (ADRs), and `docs/prds/` (product PRDs). Read those before
+making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-> Maintenance: one SHORT entry per phase (2–4 lines). Close-out detail belongs
-> in the phase summary / PRD as-built / subsystem deep-dive / commit bodies —
-> link, don't restate. When a phase closes, replace its in-progress entry with
-> a short closed one; never grow a paragraph back into this section.
+> Maintenance: a closed phase gets ONE line (name, version, deep-dive); only
+> the open track gets 2–4 lines. Close-out detail belongs in the phase summary
+> / PRD as-built / subsystem deep-dive / commit bodies — link, don't restate.
+> When a phase closes, replace its in-progress entry with a one-liner.
 
-**Closed: foundation phases 1–4** — identity/sessions/hash-chained audit/IPC;
-the capability system; the credential broker; the sandboxing substrate
-(rootless youki + macOS AVF behind `SandboxRegistry`). Deferred: 4.6 WASM
-(`future/0017`) and the degraded-host warn/ack + root-mode pass. Detail:
+**Closed: foundation phases 1–4** — identity/sessions/hash-chained audit/IPC ·
+capabilities · credentials · sandboxing (rootless youki + macOS AVF). Deferred:
+4.6 WASM (`future/0017`), the degraded-host warn/ack + root-mode pass. Detail:
 `docs/foundation/phase-N-summary.md`.
 
-**Closed v1.0 phases** (each: PRD in `docs/prds/v1.0/`, close detail in the PRD
-as-built + commit bodies, deep-dive named per entry):
+**Closed v1.0 phases** (close texts: the PRD as-builts in `docs/prds/v1.0/`;
+deep-dives named per entry live in `docs/architecture/`):
 
-- **1 — pool registry** (`0.1.0`): `proxenos-pools`, the `PoolManage`
-  capability, IPC tags 70–79 — the durable contract the inference pipeline
-  routes over. Deep-dive: `pool-registry.md`.
-- **2 — oMLX adapter** (`0.2.0`): the `BackendAdapter` trait + `MlxAdapter`;
-  `reconcile_pools` as the daemon's first periodic task, failure-isolated per
-  backend. Deep-dive: `backends.md`.
-- **3 — network policy** (`0.3.0`): the egress CONNECT proxy on both backends,
-  the `NetworkPolicy` capability through sandbox-create, hostname allow-listing
-  at the proxy. Deep-dive: `network-policy.md`.
-- **4 — harness recipes** (`0.4.0`): `proxenos-recipes`, `recipe_launch` with
-  capability pre-issuance over the shared create core, the seeded Claude Code
-  recipe. Deep-dive: `harness-recipes.md`.
-- **5 — hosted adapters** (`0.5.0`): Anthropic + OpenRouter adapters, the
-  daemon-internal credential resolver, the `sk-ant-oat*` refusal + the
-  claude-code recipe arc. Deep-dive: `backends.md`.
-- **6 — routing engine** (`0.6.0`): the pure `decide()` engine, preset weight
-  tables, the operator-editable route-alias table, IPC 85–90. Deep-dive:
-  `routing.md`.
-- **7 — unified inference endpoint** (`0.7.0`): `proxenos-endpoint` — both API
-  flavors on the loopback host listener AND the per-sandbox inference channel;
-  the model rewrite as the only body mutation. Deep-dive: `endpoint.md`.
-- **8 — control-plane app + distribution** (`0.8.0`): the Tauri app (five
-  surfaces + Settings) over PTY attach (tag 91) and async jobs (92–95);
-  signed/notarized DMG, updater, launchd helper, `<state_dir>/config.toml`.
-  Deep-dive: `app.md`.
-- **9 — LM Studio backend** (`0.9.0`): `LmStudioAdapter` (Local, dual-flavor)
-  — the second local engine, the first on Linux. Deep-dive: `backends.md`.
-- **10 — Linux app + AppImage** (`0.10.1`–`0.10.4`): the app on Linux behind
-  the OFF-by-default `desktop` feature + a systemd user-service lifecycle,
-  shipped as the repacked AppImage. Deep-dive: `linux-packaging.md`.
-- **11 — Pi + OpenCode harnesses** (`0.11.0`): two more brokered,
-  local-model-only recipes; each `setup_command` writes the harness config from
-  the injected `$OPENAI_BASE_URL`. Deep-dive: `harness-recipes.md`.
-- **12 — windows-native** (`0.12.0`): the HCS Linux-UVM sandbox backend (ADR
-  0013) with the `proxenos-hcs-helper` privilege split; flagship recorded on
-  Mjolnir. Deep-dive: `invariants.md` "Windows native sandbox".
+- **1 — pool registry** (`0.1.0`) — `pool-registry.md`.
+- **2 — oMLX adapter** (`0.2.0`) — `backends.md`.
+- **3 — network policy** (`0.3.0`) — `network-policy.md`.
+- **4 — harness recipes** (`0.4.0`) — `harness-recipes.md`.
+- **5 — hosted adapters** (`0.5.0`) — `backends.md`.
+- **6 — routing engine** (`0.6.0`) — `routing.md`.
+- **7 — unified inference endpoint** (`0.7.0`) — `endpoint.md`.
+- **8 — control-plane app + distribution** (`0.8.0`) — `app.md`.
+- **9 — LM Studio backend** (`0.9.0`) — `backends.md`.
+- **10 — Linux app + AppImage** (`0.10.1`–`0.10.4`) — `linux-packaging.md`.
+- **11 — Pi + OpenCode harnesses** (`0.11.0`) — `harness-recipes.md`.
+- **12 — windows-native** (`0.12.0`; ADR 0013) — `invariants.md` "Windows
+  native sandbox".
 
-**Closed byzantion phases** (each: PRD in `docs/prds/byzantion/`, close texts
-in the PRD milestone sections, capstone evidence in
-`docs/prds/byzantion/results/`):
+**Closed byzantion phases** (close texts in the PRD milestone sections in
+`docs/prds/byzantion/`; capstone evidence in `results/`):
 
-- **1 — mesh transport** (`0.13.0`): the iroh substrate — custom-relay entry
-  gate, cert-format freeze, the daemon mesh supervisor, four-seat validation,
-  the iOS Secure-Enclave root (`ios/`).
-- **2 — fleet coordination** (`0.14.0`): `proxenos-agora` + the daemon consumer
-  (kinds 43→46), the fsn1 cutover, the epoch>1 ceremony; fsn1 graduated —
-  permanently SE + `Production`.
-- **3 — cross-machine identity** (`0.15.0`): the capability envelope, the typed
-  `Requestor` + the envelope-gated mesh ingress (tag 96, kinds 46→49), ceremony
-  request v2.
-- **4 — fleet-aware routing** (`0.16.0`; ADRs 0017/0018): the engine's fleet
-  factors, the RAM-only fleet view (tag 97), inference over the mesh
-  (`MeshInference` grant 25, kinds 49→51).
-- **5 — fleet discovery & the embedded coordinator** (`0.17.0`; ADRs
-  0019/0020): cert/snapshot format v2, ceremony request v3, the seat-side relay
-  ceiling, the coordinator serving half embedded in proxd.
-- **6 — fleet UI & relay selection** (`0.18.0`; ADR 0021): the mesh-status read
-  (tag 98), the Fleet pane, the relay-selection editor, in-app ceiling-only
-  ceremony compose.
-- **7 — the Windows seat** (`0.19.0`): the control-channel-host extraction,
-  Windows credential custody + the first Windows mesh compile (`future/0036`
-  closed in full); Mjolnir a permanent seat.
-- **8 — the Firecracker micro-VM tier** (`0.20.0`; ADR 0023):
-  `FirecrackerBackend`, the virtio-delta guest, capability-scoped tier
-  selection (grant 26) + the VM-floor seed flip.
-- **9 — writable workspace** (`0.21.0`; ADRs 0026/0027): writable role mounts
-  on all four backends — the landlocked in-daemon 9p share plane, vp9fs + the
-  VHDX rootdisk on Windows, the `allow_writable_binds` axis.
-- **10 — billing & subscription** (`0.22.0`; ADR 0028): relay entitlement with
-  zero customer identity — the root-signed voucher, the hosted multi-tenant
-  agora gate, `ee/` goes live (`proxenos-entitlementd`), the StoreKit rail;
-  fsn1 flipped 2026-08-06.
+- **1 — mesh transport** (`0.13.0`) — the iroh substrate + the iOS SE root.
+- **2 — fleet coordination** (`0.14.0`) — `proxenos-agora`; fsn1 graduated.
+- **3 — cross-machine identity** (`0.15.0`) — the envelope-gated mesh ingress.
+- **4 — fleet-aware routing** (`0.16.0`; ADRs 0017/0018) — mesh inference.
+- **5 — discovery & the embedded coordinator** (`0.17.0`; ADRs 0019/0020).
+- **6 — fleet UI & relay selection** (`0.18.0`; ADR 0021).
+- **7 — the Windows seat** (`0.19.0`) — Mjolnir a permanent seat.
+- **8 — the Firecracker micro-VM tier** (`0.20.0`; ADR 0023).
+- **9 — writable workspace** (`0.21.0`; ADRs 0026/0027).
+- **10 — billing & subscription** (`0.22.0`; ADR 0028) — `ee/` goes live.
 
 **Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
 open-ended). PRDs in `docs/prds/gortyn/`; ADR 0029 flips Accepted at
@@ -132,24 +91,19 @@ high**, zero milestones implemented; the critical (fail-open landlock in the FC
 ## Naming conventions
 
 The project is **Proxenos** (Greek πρόξενος — a citizen of one polis who
-brokers for visitors from another). Longer story + the
-`project-solenoid`→`proxenos` rename history: [`docs/naming.md`](docs/naming.md)
-(old commits and pre-rename audit entries still reference `solenoid-*`;
-historical, not rewritten). The rules an agent must apply:
+brokers for visitors from another). Story, rename history
+(`project-solenoid`→`proxenos`; old commits/audit entries keep `solenoid-*`,
+not rewritten), and the full rules: [`docs/naming.md`](docs/naming.md). Apply:
 
-- **`Proxenos`** — prose, headers, narrative. Title-case.
-- **`proxenos`** — code identifiers, paths, crate names; lower-case.
-- **`PROXENOS_`** — environment-variable prefix.
-- **`proxd`** — the daemon binary specifically; `proxd-*` for daemon-bootstrap
-  helpers (e.g. `/sbin/proxd-init`).
-- **`proxenos-*`** — every workspace crate, all other binaries, and in-guest
-  system components the daemon launches.
-- **`πρόξενος`** — acceptable in doc flavor; not in normative spec text.
+- **`Proxenos`** prose/headers · **`proxenos`** code/paths/crates ·
+  **`PROXENOS_`** env-var prefix · **`proxd`** the daemon binary (`proxd-*`
+  bootstrap helpers) · **`proxenos-*`** every other workspace crate, binary,
+  and in-guest component · **`πρόξενος`** doc flavor only, never spec text.
 - NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`. The spelling is fixed.
-- **Generation codenames** — major generations are Greek **poleis in
-  Greek-alphabet order**: `argos` (Α — v1.0; retro-mapped, the `v1.0/` label
-  stands) · `byzantion` (Β — mesh). Lowercase in qualifiers/paths, Title-case
-  in prose; `vX.Y` is reserved for SemVer. Full rules: `docs/naming.md`.
+- **Generation codenames** are Greek **poleis in Greek-alphabet order**:
+  `argos` (Α — v1.0; the `v1.0/` label stands) · `byzantion` (Β — mesh) ·
+  `gortyn` (Γ — grant plane, active). Lowercase in qualifiers/paths,
+  Title-case in prose; `vX.Y` is reserved for SemVer.
 
 ## Phase & milestone references
 
@@ -258,16 +212,16 @@ back into this file.
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **57** (test `proto_audited_markers_match_registered_kinds`).
+  total **57** (test `proto_audited_markers_match_registered_kinds`; the
+  docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
   don't change the producer.
 - Every consequential audit event carries a requestor — the threaded
-  `(actor_user, …)` tuple + the typed `Requestor` enum
-  (`Session`/`Kernel`/`FleetPeer`); no path collapses attribution to "the
-  local operator" or assumes one user. `UserId` is the seat abstraction;
-  multi-seat is additive, zero-migration.
+  `(actor_user, …)` tuple + the typed `Requestor` enum; no path collapses
+  attribution to "the local operator" or assumes one user. `UserId` is the
+  seat abstraction; multi-seat is additive, zero-migration.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
@@ -277,16 +231,11 @@ back into this file.
   `CapabilityEngineImpl::check` builds it.
 - The `Attenuable` partial order is canonical; `attenuate` is bounded (child ≤
   parent).
-- `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
-  30–36, sandbox 40–45, 46–49 RESERVED (WASM, `future/0017`), network 60–61,
-  pools 70–79, recipes 80–84, routing 85–90, PTY attach 91, async jobs 92–95,
-  mesh/fleet reads 96–98, installed-grants read 99; grant variants 22–26 (tag 6 retained decode-only →
-  the maximal tier set); message-field and sandbox-proto tags too. The full
-  tag map lives in invariants.md §Capabilities.
+- `CapabilityGrant` / IPC `oneof body` tags are append-only — grant variants
+  22–26 (tag 6 retained decode-only), message-field and sandbox-proto tags
+  too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
-  set (empty = bottom; a `{SeparateKernel}`-attenuated grant makes the VM floor
-  mandatory) and `allow_writable_binds` (gates writable host `Bind`s only;
-  absent on the wire ⇒ `true`).
+  set and `allow_writable_binds` (absent on the wire ⇒ `true`).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only.
 - Capability templates are append-only; owner set = **8** (a fresh owner
   session's `capabilities_issued` = **7**); `SandboxExec` is NOT seeded —
@@ -295,8 +244,9 @@ back into this file.
   a delegation bound to the wire RPC.
 - `capability.*` audit kinds and `capability.denied` reason strings are
   append-only.
-- Async jobs add no authority and no audit kinds: the submit doors run the sync
-  internals verbatim; jobs are in-memory, session-scoped, restart-non-surviving.
+- Async jobs add no authority and no audit kinds: the submit doors run the
+  sync internals verbatim; jobs are in-memory, session-scoped,
+  restart-non-surviving.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 - The seat boundary is the mesh ingress, NOT the host listener: per-principal
@@ -331,73 +281,61 @@ back into this file.
   daemon byte-path is its per-sandbox control-channel-only listener — the
   shared host socket is NEVER bind-mounted in (ADR 0007 D1).
 - Tag 50 is reserved permanently; `SandboxControlFrame.body` tags are
-  append-only (1–7 set, 8–11 reserved, `credential_env` 12, PTY 13–16).
+  append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- The seccomp profile is allow-list (`SCMP_ACT_ERRNO(EPERM)` default); adding a
-  syscall is security-sensitive.
-- Rootless is the default, root the auto-detected fallback (ADR 0008); cgroup
-  pathing and RO-rootfs-vs-landlock differ per mode; degraded-host warn/ack is
-  a pre-release step.
+- The seccomp profile is allow-list; adding a syscall is security-sensitive.
+- Rootless is the default, root the auto-detected fallback (ADR 0008);
+  degraded-host warn/ack is a pre-release step.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `SandboxControlHello.nonce` is never persisted.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped, never a raw `kill(pid)`.
-- The 9 `sandbox.*`, 4 `network.*`, and 7 `backend.*`/`pool.*` audit kinds and
-  their reason/discriminant sets are append-only.
+- The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
+  reason/discriminant sets are append-only.
 - v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
-  the proxy never terminates TLS; DNS allow-listing at the proxy by hostname
-  (no resolver/nftables); MITM refused at sandbox-create (`future/0013`).
+  the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
+  refused at sandbox-create (`future/0013`).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference); a further data-plane port needs the same documented
-  justification; egress/inference carry no nonce handshake by design.
-- AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens;
-  `DaemonSocket` skipped (vsock-only); RO comes from `EROFS`, not in-guest
-  landlock/seccomp (`docs/future/0011`); the guest image is SHA-256-validated
+  justification.
+- AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
+  `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
-- Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
-  `=0.6.0`; `arcbox-vz` pinned `=0.1.6` + vendored under `third_party/` — each
-  pin is a security review.
+- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups` and
+  `arcbox-vz` version pins (vendored under `third_party/`) are each a security
+  review.
 
 ### Backends, pools & recipes
 (Full text: invariants.md §Sandboxing pool/adapter/recipe bullets; deep-dives
 `backends.md` / `pool-registry.md` / `harness-recipes.md`.)
-- Pool-registry contract: liveness is advisory, never ground truth;
-  `reachability`/`residency`/`enabled` are orthogonal axes; pools are created
-  ONLY by the probe write surface; `endpoint_url` is node-local and never
-  crosses a node boundary; unclassified models route conservatively.
-- A probe NEVER faults a model in to measure it; a `BackendAdapter` is the ONLY
-  component that talks to a backend endpoint; pools are generative-only;
-  down-backend probes are no-churn; `last_probed_at` is registry-stamped.
-- Hosted pools are always `Resident` under `PagingPolicy::Hosted`;
-  `model_filter` applies before upsert; credential failure IS probe failure
-  (401 → invalidate → re-resolve → retry ONCE); resolved secrets never reach
-  logs/errors/audit; no static price tables.
-- The local engines (oMLX, LM Studio, vLLM, llama.cpp) are `Local`; LM Studio /
-  vLLM / llama.cpp are dual-flavor — admitted on BOTH `flavor_admits_kind` arms
-  and routing without `allow_hosted` (each has a direct guard test). Per-adapter
-  probe rules (residency degeneracy, never storing server paths,
-  destructive-empty, `Bearer` + retry-once) are normative in invariants.md.
+- Pool-registry contract: liveness is advisory, never ground truth; the three
+  status axes are orthogonal; pools are created ONLY by the probe write
+  surface; `endpoint_url` never crosses a node boundary.
+- A probe NEVER faults a model in to measure it; a `BackendAdapter` is the
+  ONLY component that talks to a backend endpoint; down-backend probes are
+  no-churn.
+- Hosted pools are always `Resident`; credential failure IS probe failure
+  (retry ONCE); resolved secrets never reach logs/errors/audit; no static
+  price tables.
+- The local engines are `Local`; LM Studio / vLLM / llama.cpp are dual-flavor
+  — admitted on BOTH `flavor_admits_kind` arms and routing without
+  `allow_hosted` (guard tests each); per-adapter probe rules are normative in
+  invariants.md.
 - Harness recipes: `recipe_launch` pre-issues EXACTLY the recipe's declared
-  grants (`RecipeManage`-gated; tier + network policy direct-scoped; credential
-  handles issued before create; `SandboxExec` name-scoped) — never an unbounded
-  factory; the 3 `recipe.*` kinds are append-only; the default seed is silent +
-  sentinel-gated.
-- Tier-aware role mounts are per-ROLE: on Linux × `NativeVm` the workspace role
-  is a 9p share iff a path is supplied, the HARNESS role guest tmpfs ALWAYS;
-  the seeded brokered recipes request the VM floor, the interactive +
-  `register` variants pin container.
+  grants — never an unbounded factory; the 3 `recipe.*` kinds are append-only;
+  the default seed is silent + sentinel-gated.
+- Tier-aware role mounts are per-ROLE; the seeded brokered recipes request the
+  VM floor, the interactive + `register` variants pin container.
 
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
-  behind the frozen registry — one external micro-VM per sandbox, mux trio
-  bound before `InstanceStart`; its reconcile is identity-checked `killpg`
-  then orphan; no `unsafe`.
-- Writable host `Bind`s ride the in-daemon 9p share plane (mux 52003–52006,
-  max 4; rw-only, ro refused typed); each connection serves on a dedicated
-  landlocked thread — the SOLE fs boundary, fail-closed on landlock-less
-  kernels; symlink creation admitted under the ADR 0027 target-containment
-  policy via the vendored `p9` (`third_party/p9`, `[patch.crates-io]`).
+  behind the frozen registry — one external micro-VM per sandbox; its
+  reconcile is identity-checked `killpg` then orphan; no `unsafe`.
+- Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
+  typed); each connection serves on a dedicated landlocked thread — the SOLE
+  fs boundary, fail-closed on landlock-less kernels; symlink policy per ADR
+  0027 via the vendored `p9`.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
@@ -495,97 +433,74 @@ back into this file.
   distribution prerequisite.
 
 ### Mesh coordinator & device identity
-- The mesh address IS the Ed25519 iroh `EndpointId` (no overlay IP); a name
-  binding is authoritative ONLY via a phone-rooted-chain signature; the
-  coordinator publishes but never signs.
-- Transport is iroh (QUIC/TLS 1.3) behind the `MeshTransport` seam — the
-  `mesh` feature ON by default (ADR 0015 addendum; runtime stays
-  `[mesh]`-table-gated); admission is the `after_handshake` membership gate,
-  applied symmetrically (dial-side too); relays are self-hosted (n0 never a
-  production path).
-- Cert/snapshot formats are v3 (ADRs 0019/0030): per-type domain labels, the
-  signed relay set, the canonical device-UUID grammar at mint AND verify,
-  duplicate endpoint/capability bindings refuse the snapshot; strict v3-only
-  verifiers (v1/v2 retained refusal fixtures); the byzantion/1.2 freeze
-  discipline stands; verifier policy is strictness-only.
-- The mesh supervisor tears down revoked live connections on epoch advance
-  (sweep every tick); `[mesh]` config is file-only, `verifier_policy` absent =
-  Production; the ALPN registry is append-only (`proxenos/ssh/1` BOUND at
-  gortyn/1.1 — its sweep clause is guarded at the admitted-services WRITE site,
-  not by `ConnKind::Ssh` scoping); mDNS platform-default ON except macOS.
+- The mesh address IS the Ed25519 iroh `EndpointId`; a name binding is
+  authoritative ONLY via a phone-rooted-chain signature — the coordinator
+  publishes, never signs.
+- Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
+  default, runtime `[mesh]`-table-gated; the membership gate applies
+  symmetrically (dial-side too); relays are self-hosted only.
+- Cert/snapshot formats are v3 (ADRs 0019/0030), strict v3-only verifiers;
+  the byzantion/1.2 freeze discipline stands; verifier policy is
+  strictness-only.
+- The supervisor sweeps revoked live connections every tick; the ALPN registry
+  is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
+  admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
+  file-only, `verifier_policy` absent = Production.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
-  RAM-only ZDR state, verify-on-ingest, caller-owned install-iff-greater, the
-  directory advisory-only (no member IPs).
-- fsn1 is GRADUATED: the durable SE root under `Production`, permanently —
-  never a posture downgrade.
+  RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
+  advisory-only.
+- fsn1 is GRADUATED: the durable SE root under `Production`, permanently.
 - External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
-  marshaling-only; the committed vectors under
-  `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
-  contract.
-- Proxenos Root's egress is BOUNDED (exactly two origins) and the eight
-  ceremony/signing files stay byte-unchanged — asserted by
-  `ios/tools/assert-bounded-egress.sh` (runbook-invoked; no iOS CI lane).
+  marshaling-only; the committed mesh-cert vectors are the cross-language
+  conformance contract.
+- Proxenos Root's egress is BOUNDED and the eight ceremony/signing files stay
+  byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
 - The ceremony request schema is v4 (ADR 0030): the structural
-  `existing`/`new` split — a `new` member never carries a uuid; the phone
-  allocates — REQUIRED `installed_epoch` (refuse-never-skip-ahead floor);
-  Proxenos Root accepts v4 ONLY.
-- The relay ceiling is enforced seat-side: effective = authorized ∩
-  `relay_selection` (never widens); config `relay_urls` is bootstrap-only
-  (epoch 0); out-of-ceiling dial hints STRIP, never refuse; de-authorized
-  relays sweep on selected-path attribution.
-- The coordinator serving half is EMBEDDED in proxd (ADR 0020):
-  `serve_coordinator` default-false, ONE state/ONE gate, served traffic never
-  audited, no store/audit crate edge (the CI `cargo tree` deny-step); the
-  RELAY half never enters proxd.
-- The hosted multi-tenant relay is entitlement-gated (ADR 0028): admission is
-  the singular predicate — a `tier=paid` voucher for root R AND membership in
-  R's verified snapshot, NO exempt path; RAM-only, ZDR-green; a BYO relay is
-  private by construction.
-- The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch
-  with `FleetPeer` attribution); the host listener gained nothing.
+  `existing`/`new` split, phone-allocated uuids, REQUIRED `installed_epoch`
+  (refuse-never-skip-ahead); Proxenos Root accepts v4 ONLY.
+- The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
+  never widens; out-of-ceiling dial hints STRIP, never refuse.
+- The coordinator serving half is EMBEDDED in proxd (ADR 0020),
+  `serve_coordinator` default-false; served traffic never audited; the RELAY
+  half never enters proxd.
+- The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
+  AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
+- The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
+  `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
-  API and fails CLOSED; only signed fields decide; existing subscribers never
-  wait on Apple.
-- The mesh-status read (tag 98) is RAM-only advisory and carries nothing about
-  served coordinator traffic; `gate_reason` is the ONE relay-authored field —
-  UNTRUSTED display text, length-bounded twice, classified into
+  API and fails CLOSED; only signed fields decide.
+- The mesh-status read (tag 98) is RAM-only advisory; `gate_reason` is the ONE
+  relay-authored field — UNTRUSTED, length-bounded twice, classified into
   project-authored copy.
 - The app's ceremony composer is ceiling-only over unchanged membership; the
-  phone's diff + replay ledger remain the gate — the app never signs and holds
-  no key custody.
+  phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
-  (`proxenos/inference/1`, grant 25; ONE rewrite on the serving seat; hosted
-  never offered cross-node).
-- The cert binds authorization (`role`, `allowed_routes`, chain position);
-  mutable operational policy lives in the coordinator/`ee/` layer (ADR 0012).
-- Self-host has no plaintext mode: backends are localhost-only, reached
-  through the encrypted mesh; a non-loopback `endpoint_url` on a local backend
-  refuses `bad_request` (dev hatch `PROXENOS_ALLOW_NONLOCAL_BACKENDS`, never a
-  shipped posture).
+  (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
+- The cert binds authorization; mutable operational policy lives in the
+  coordinator/`ee/` layer (ADR 0012).
+- Self-host has no plaintext mode: backends are localhost-only behind the
+  encrypted mesh; a non-loopback local `endpoint_url` refuses `bad_request`.
 - A `device_uuid` is permanently bound to its first enrollment — re-enrolling
-  means a NEW identity, never a retired one (a reused one silently revives
-  every grant scoped to it); ADR 0030 (Accepted) returned it to ADR 0011's
-  phone-minted UUID at cert/snapshot v3 (epoch-18; tombstones detect
+  means a NEW identity, never a retired one (ADR 0030; tombstones detect
   reuse).
 - Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
-  per cert `format_version` (the sole migration hook); three keys kept
-  distinct (root · transport · capability). v1.0.0 ships NO device cert.
+  per cert `format_version`; three keys kept distinct.
 - A cert's Ed25519 key slots are validated by the validator, not by their
-  consumers: a non-empty `capability_pubkey` is 32 bytes, canonical, and
-  **exactly prime order** (mint AND `verify_cert`); `endpoint_id` is 32 bytes
-  at `verify_cert`; envelope clause 3 uses `verify_strict`. A low-order slot
-  admits a forgery needing no private key.
+  consumers: canonical and **exactly prime order** at mint AND `verify_cert`;
+  envelope clause 3 uses `verify_strict` — a low-order slot admits a forgery
+  needing no private key.
 
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
-- Enforcement is `off`/`audit`/`on`, default off (arming without `[mesh]`
-  refuses startup); install is iff-strictly-greater on `seq` and a park is not
-  a rejection; the seat names itself by SOLE binding (a tie resolves to none)
-  and an unownable seat authorizes nothing; ONE staleness predicate serves the
-  verdict and the read; the 3 `grant.*` kinds are append-only and
-  `set_installed` carries the anchor + the revoked ids; tag 99 is a local
-  `SystemMetadata` read that returns the whole set in signed order, never a
-  verdict — `GrantObserve` is the recorded split with two triggers, one of
-  which (an a2a grant-read op) fails open.
+- Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
+  refuses startup.
+- Install is iff-strictly-greater on `seq` and a park is not a rejection; the
+  seat names itself by SOLE binding (a tie resolves to none) and an unownable
+  seat authorizes nothing.
+- ONE staleness predicate serves the verdict and the read; the 3 `grant.*`
+  kinds are append-only; `set_installed` carries the anchor + the revoked ids.
+- Tag 99 is a local `SystemMetadata` read returning the whole set in signed
+  order, never a verdict; `GrantObserve` is the recorded split with two
+  triggers, one of which (an a2a grant-read op) fails open.
 
 ## Workflow conventions
 
@@ -630,21 +545,11 @@ back into this file.
 - `time` crate (not `chrono`); RFC 3339 with the `Z` suffix via
   `OffsetDateTime::now_utc().format(&Rfc3339)` — the audit hash and the
   `audit_entries.timestamp` column commit to the same byte string.
-
-### App frontend (`app/`, v1.0/8.3+)
-
-- **Svelte 5 runes ONLY — no stores, no `$:`, no legacy reactivity**;
-  `svelte-check` is in the gate (CI `app` job) beside the ts-rs codegen drift
-  check.
-- **Bun is package manager + script runner only** (pinned `.bun-version`;
-  `bun.lock` committed); Vite stays the bundler; nothing shipped executes
-  under Bun.
-- **Frontend types are generated, never hand-written**: `cargo test -p
-  proxenos-app --lib` regenerates `app/src/lib/bindings/`; commit the output
-  (CI fails on drift). `app/src/lib/ipc.ts` is the only file naming
-  invoke-command strings.
-- Tauri hardening: CSP pinned, no remote content, permissions `core:default` +
-  `dialog:default` only.
+- Test fixtures in `src/` are named `Rig`, never `Harness` — `Harness` is a
+  shipped domain type in this codebase.
+- App-frontend conventions (Svelte 5 runes, Bun, generated bindings, Tauri
+  hardening) are a path-scoped rule — `.claude/rules/app-frontend.md`, loaded
+  automatically when working under `app/` or `crates/proxenos-app/`.
 
 ## Tooling notes
 
