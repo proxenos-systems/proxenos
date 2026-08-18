@@ -211,9 +211,9 @@ back into this file.
 - The audit hash format (`compute_entry_hash`) is permanent — a new format
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
-- Every `// AUDITED:` marker ↔ a registered `AuditPayload` (test
-  `proto_audited_markers_match_registered_kinds`); the docs-cited kind count
-  is CI-checked.
+- Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
+  total **57** (test `proto_audited_markers_match_registered_kinds`; the
+  docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
