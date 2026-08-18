@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+────────────
+ Nextest run ID f7373592-7992-4769-8655-876e2ad2c9ae with nextest profile: default
+    Starting 4 tests across 2 binaries (96 tests skipped)
+        PASS [   0.005s] (1/4) proxenos-grants::integration verify_table::mint_compare_refuses_every_widening_axis
+        PASS [   0.005s] (2/4) proxenos-grants::integration verify_table::mint_compare_admits_an_equal_use_count_as_a_legal_narrowing
+        PASS [   0.005s] (3/4) proxenos-grants::integration verify_table::mint_compare_catches_a_parent_class_or_format_version_mismatch_too
+        PASS [   0.007s] (4/4) proxenos-grants::integration verify_table::g5_a_root_signed_widened_child_is_refused_at_the_mint_comparison
+────────────
+     Summary [   0.008s] 4 tests run: 4 passed, 96 skipped

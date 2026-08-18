@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+────────────
+ Nextest run ID 3c5a79b5-d5d6-454a-b7cc-83fa3b8e12ee with nextest profile: default
+    Starting 13 tests across 2 binaries (110 tests skipped)
+        PASS [   0.009s] ( 1/13) proxenos-kernel::integration grant_ledger::the_accounting_tail_is_thirty_days_of_seconds
+        PASS [   0.033s] ( 2/13) proxenos-kernel::integration grant_ledger::prune_never_rearms_an_unexpired_budget
+        PASS [   0.038s] ( 3/13) proxenos-kernel::integration grant_ledger::a_zero_limit_never_spends_and_writes_no_row
+        PASS [   0.038s] ( 4/13) proxenos-kernel::integration grant_ledger::prune_removes_rows_only_past_expiry_plus_tail
+        PASS [   0.039s] ( 5/13) proxenos-kernel::integration grant_ledger::first_and_last_use_stamps_bracket_the_draws
+        PASS [   0.039s] ( 6/13) proxenos-kernel::integration grant_ledger::a_budget_of_n_allows_exactly_n_spends
+        PASS [   0.040s] ( 7/13) proxenos-kernel::integration grant_ledger::budgets_are_independent_per_grant_id
+        PASS [   0.040s] ( 8/13) proxenos-kernel::integration grant_ledger::a_closed_pool_reports_backend_not_refusal
+        PASS [   0.041s] ( 9/13) proxenos-kernel::integration grant_ledger::g4_persistence_reopen_does_not_rearm_a_spent_count
+        PASS [   0.043s] (10/13) proxenos-kernel::integration grant_ledger::g2_the_verify_chain_answers_and_revokes_with_seat_networking_disabled
+        PASS [   0.046s] (11/13) proxenos-kernel::integration grant_ledger::g4_concurrency_a_count_of_one_yields_exactly_one_allow
+        PASS [   0.048s] (12/13) proxenos-kernel::integration grant_ledger::g4_verdict_path_a_restart_does_not_rearm_the_spent_count
+        PASS [   0.050s] (13/13) proxenos-kernel::integration grant_ledger::g4_verdict_path_a_signed_count_of_one_admits_exactly_one_of_32
+────────────
+     Summary [   0.051s] 13 tests run: 13 passed, 110 skipped

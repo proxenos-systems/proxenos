@@ -420,7 +420,9 @@ async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_ti
             "leg": "g3-run-a-install-triggered",
             "poll_interval_secs": 3600,
             "install_ms": installed_in.as_millis() as u64,
+            "install_us": installed_in.as_micros() as u64,
             "install_to_teardown_ms": teardown_in.as_millis() as u64,
+            "install_to_teardown_us": teardown_in.as_micros() as u64,
             "close_code": CLOSE_REVOKED,
             "close_reason": "grant-revoked",
         }),
@@ -502,6 +504,7 @@ async fn g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back(
                         NOT measured here — this leg times the mechanical floor of the same \
                         file gesture with a dev_software root standing in for the phone",
             "round_trip_ms": elapsed.as_millis() as u64,
+            "round_trip_us": elapsed.as_micros() as u64,
         }),
     );
 }
@@ -529,7 +532,9 @@ async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
             "leg": "g3-run-b-tick-backstop",
             "poll_interval_ms": 500,
             "install_ms": installed_in.as_millis() as u64,
+            "install_us": installed_in.as_micros() as u64,
             "install_to_teardown_ms": teardown_in.as_millis() as u64,
+            "install_to_teardown_us": teardown_in.as_micros() as u64,
             "close_code": CLOSE_REVOKED,
             "close_reason": "grant-revoked",
         }),
