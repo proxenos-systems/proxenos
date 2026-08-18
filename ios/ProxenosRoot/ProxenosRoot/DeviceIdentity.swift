@@ -165,6 +165,43 @@ enum DeviceIdentity {
             .joined(separator: "-")
     }
 
+    // MARK: - Key-binding confirmation words (gortyn/1.1 Chunk E)
+
+    /// The hash-domain label for the KEY-BINDING rendering family — the
+    /// second family, a NEW label per the amendment's own rule (a second
+    /// rendering is a new label reusing the shared list, never a silent
+    /// construction change). The trailing NUL is part of the label. Pinned
+    /// against `confirmation-words-keybinding-v1.json` — the phone half of
+    /// the contract the Rust seat-side rendering already conforms to.
+    static let keyBindingWordsDomainLabel =
+        "proxenos-confirmation-words-keybinding-v1\u{0}"
+
+    /// The 8-word rendering of a seat's KEY BINDING — the `(endpoint_id,
+    /// capability_pubkey)` pair, both raw 32 bytes, endpoint first (fixed
+    /// width, so concatenation needs no length framing): SHA-256 over the
+    /// domain-prefixed pair, first EIGHT digest bytes indexing the shared
+    /// word list. 8 where the UUID family renders 4, deliberately: this
+    /// family guards ACTIVE key substitution — a compromised composer
+    /// grinding keypairs until the words collide; 4 words is 32 bits (a
+    /// GPU afternoon), 8 is 64 bits, out of practical reach.
+    ///
+    /// A PROCEDURE, not a control: on an existing member's key-change row
+    /// the operator compares "the binding my seat holds" (the seat-side
+    /// rendering) against "the binding this ceremony signs" (this one) —
+    /// and it works only if the comparison is performed.
+    ///
+    /// `nil` unless BOTH halves are exactly 32 bytes — never an
+    /// empty-segment form, which would invite confirming half an identity.
+    /// Presentation-only, like the UUID family.
+    static func keyBindingWords(endpointID: Data, capabilityPubkey: Data) -> String? {
+        guard endpointID.count == 32, capabilityPubkey.count == 32 else { return nil }
+        let input = Data(keyBindingWordsDomainLabel.utf8) + endpointID + capabilityPubkey
+        let digest = SHA256.hash(data: input)
+        return digest.prefix(8)
+            .map { confirmationWordList[Int($0)] }
+            .joined(separator: "-")
+    }
+
     // MARK: - Allocation (ADR 0030 decisions 2–3)
 
     enum AllocationError: Error, LocalizedError, Equatable {

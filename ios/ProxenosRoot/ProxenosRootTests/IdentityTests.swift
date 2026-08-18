@@ -140,6 +140,59 @@ struct ConfirmationWordsConformance {
     }
 }
 
+struct KeyBindingWordsConformance {
+    private struct Fixture: Decodable {
+        struct Vector: Decodable {
+            let endpoint_id_hex: String
+            let capability_pubkey_hex: String
+            let words: String
+        }
+        let domain_label: String
+        let vectors: [Vector]
+    }
+
+    /// The embedded label + the derivation vectors reproduce — including
+    /// the fixture's SWAPPED-HALVES pair, which pins the concatenation
+    /// order (endpoint first): a construction concatenating the other way
+    /// would pass every symmetric vector and fail exactly those two.
+    @Test(.enabled(if: vectorsDir != nil))
+    func labelAndVectorsConform() throws {
+        let dir = URL(fileURLWithPath: try #require(vectorsDir))
+        let fixture = try JSONDecoder().decode(
+            Fixture.self,
+            from: Data(
+                contentsOf: dir.appendingPathComponent(
+                    "confirmation-words-keybinding-v1.json")))
+        #expect(fixture.domain_label == DeviceIdentity.keyBindingWordsDomainLabel)
+        for vector in fixture.vectors {
+            let endpoint = try #require(Data(hexString: vector.endpoint_id_hex))
+            let capability = try #require(Data(hexString: vector.capability_pubkey_hex))
+            #expect(
+                DeviceIdentity.keyBindingWords(
+                    endpointID: endpoint, capabilityPubkey: capability) == vector.words,
+                "vector \(vector.endpoint_id_hex.prefix(8))…")
+        }
+    }
+
+    /// Eight words (the 64-bit family — this rendering guards active key
+    /// substitution), asymmetric under half-swapping, and `nil` for
+    /// anything not exactly two 32-byte halves — never an empty-segment
+    /// rendering that would invite confirming half an identity.
+    @Test func shapeGuards() {
+        let a = Data(repeating: 0x11, count: 32)
+        let b = Data(repeating: 0x22, count: 32)
+        let words = DeviceIdentity.keyBindingWords(endpointID: a, capabilityPubkey: b)
+        #expect(words?.split(separator: "-").count == 8)
+        #expect(
+            words != DeviceIdentity.keyBindingWords(endpointID: b, capabilityPubkey: a))
+        #expect(
+            DeviceIdentity.keyBindingWords(endpointID: Data(), capabilityPubkey: b) == nil)
+        #expect(
+            DeviceIdentity.keyBindingWords(
+                endpointID: a, capabilityPubkey: Data(repeating: 0, count: 31)) == nil)
+    }
+}
+
 struct PetnameBound {
     @Test func acceptsOrdinaryNames() {
         #expect(DeviceIdentity.petnameError("odin") == nil)
