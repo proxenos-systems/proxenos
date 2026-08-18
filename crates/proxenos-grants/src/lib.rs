@@ -35,7 +35,7 @@ pub mod verify;
 
 pub use binding::{
     Binding, InferenceEgressBindingV1, ProviderScopeV1, SshAdmissionBindingV1, SshSigningBindingV1,
-    decode_binding, encode_binding,
+    canonical_endpoint_host, decode_binding, encode_binding,
 };
 pub use ledger::{GrantLedger, LedgerError};
 pub use verify::{

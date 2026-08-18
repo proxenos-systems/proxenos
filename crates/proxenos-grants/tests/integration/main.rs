@@ -5,6 +5,9 @@
 //! assessment on a single freshly-linked artifact (`docs/future/0024`).
 
 mod binding_table;
+mod endpoint_host_proptest;
+mod endpoint_host_table;
+mod external_seam_proptest;
 mod fixtures;
 mod order_proptest;
 mod vectors;

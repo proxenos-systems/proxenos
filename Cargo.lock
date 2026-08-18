@@ -5619,12 +5619,14 @@ name = "proxenos-grants"
 version = "0.23.0"
 dependencies = [
  "async-trait",
+ "p256",
  "proptest",
  "prost",
  "proxenos-grants",
  "proxenos-mesh-cert",
  "thiserror 2.0.18",
  "tokio",
+ "url",
 ]
 
 [[package]]
