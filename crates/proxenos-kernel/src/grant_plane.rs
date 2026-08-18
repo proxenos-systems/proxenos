@@ -39,7 +39,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use proxenos_grants::GrantLedger;
+use proxenos_grants::{ClassOperation, DenyReason, GrantLedger, Verdict, VerifyCtx};
 use proxenos_mesh_cert::{AuthorizedSet, VerifiedGrantSet};
 use proxenos_types::UserId;
 
@@ -138,16 +138,8 @@ pub struct GrantPlane {
     /// The seat-local use-count ledger. `dyn` because `proxenos_grants::verify`
     /// consumes it that way — the plane adds no second dispatch of its own.
     ///
-    /// Held from the plane's first commit and read by none of its methods yet:
-    /// the verdict path lands with the enforcement points, in the PR whose
-    /// review question is "can this deny something it shouldn't". Taking it at
-    /// construction rather than adding it later keeps `new` and its one
-    /// production call site from churning twice for a field that was always
-    /// going to be here.
-    #[allow(
-        dead_code,
-        reason = "read by the verdict path, which lands with the enforcement points"
-    )]
+    /// Read by [`Self::verify`] and by nothing else — a spend is the last step
+    /// of a verdict, never an operation the plane offers on its own.
     ledger: Arc<dyn GrantLedger>,
     /// The LIVE installed membership set — the same `Arc` the mesh supervisor's
     /// install gate writes. Read-only here; the supervisor stays the one writer.
@@ -339,6 +331,80 @@ impl GrantPlane {
     /// which half is binding.
     pub fn configured_staleness_secs(&self) -> u64 {
         self.max_set_staleness_secs
+    }
+
+    /// Decide whether `op` is authorized on this seat, spending a counted
+    /// budget if one applies — the plane's verdict front door (gortyn/1.1).
+    ///
+    /// **Callers cannot pass a context.** That is the point of this method
+    /// existing at all: a `VerifyCtx` has seven fields and three of them are
+    /// policy, so the enforcement points assemble none of them. In particular
+    /// they cannot pass a staleness ceiling — the trap the module docs name,
+    /// where the CONFIGURED ceiling and the EFFECTIVE one are both in scope at
+    /// a typical call site and the wrong one type-checks. Here there is
+    /// nothing to get wrong: [`Self::effective_staleness_secs`] is the only
+    /// value that reaches `max_set_staleness_secs`.
+    ///
+    /// `now_unix` is caller-passed rather than read here, so a fixture can pin
+    /// a fixed NOW without a clock seam.
+    ///
+    /// Two pre-context denials, both structural:
+    /// * no latched subject ⇒ [`DenyReason::SubjectUserUnknown`], the one
+    ///   variant `proxenos_grants::verify` never returns, because
+    ///   `VerifyCtx::subject_user` is a `&str` and cannot express absence.
+    /// * no sole `device_uuid` for this process's `EndpointId` ⇒
+    ///   [`DenyReason::SubjectSeatNotMember`]. `sole_device_uuid_of` fails
+    ///   closed on a tie, and an unownable seat authorizes nothing.
+    ///
+    /// The membership set is CLONED out from under the lock before any await:
+    /// a `RwLockReadGuard` is `!Send` and must never be held across the ledger
+    /// spend.
+    ///
+    /// **Not cancellation-safe past the ledger await** — inherited verbatim
+    /// from `proxenos_grants::verify`, which commits the spend inside
+    /// `try_spend`. Enforcement points must not wrap this in a
+    /// `timeout`/`select!` that abandons it; the daemon call sites run it as a
+    /// `tokio::spawn(...).await` over owned values, so a dropped caller cannot
+    /// leave a use consumed that nobody observed.
+    pub async fn verify(&self, op: &ClassOperation<'_>, now_unix: u64) -> Verdict {
+        let Some(subject_user) = self.subject_user() else {
+            return Verdict::Deny(DenyReason::SubjectUserUnknown);
+        };
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        // The seat FINDS its name here purely so the denial carries the right
+        // reason; `verify` re-proves it FORWARD against the same snapshot
+        // before reading any grant, so a wrong answer denies rather than
+        // authorizes.
+        let Some(seat) = snapshot
+            .sole_device_uuid_of(&self.local_endpoint_id)
+            .map(str::to_owned)
+        else {
+            return Verdict::Deny(DenyReason::SubjectSeatNotMember);
+        };
+        let installed = self.installed();
+        let ctx = VerifyCtx {
+            snapshot: &snapshot,
+            set: installed.as_deref(),
+            subject_user: &subject_user,
+            local_device_uuid: &seat,
+            local_endpoint_id: self.local_endpoint_id,
+            now_unix,
+            // The EFFECTIVE ceiling — `min(signer-declared, locally-configured)`.
+            // With no set installed the value is unreachable (`verify` denies
+            // `no_grant_set` before the staleness gate can matter), but the
+            // configured ceiling is the honest stand-in rather than a zero that
+            // would read as "everything is stale".
+            max_set_staleness_secs: installed
+                .as_deref()
+                .map_or(self.max_set_staleness_secs, |set| {
+                    self.effective_staleness_secs(set)
+                }),
+        };
+        proxenos_grants::verify(op, &ctx, &*self.ledger).await
     }
 }
 
@@ -771,5 +837,273 @@ mod tests {
         ] {
             assert_eq!(posture.as_str(), s);
         }
+    }
+
+    // =========================================================================
+    // The verdict front door (gortyn/1.1 PR-2)
+    // =========================================================================
+
+    /// A ledger that grants every spend — the `NeverSpends` twin, for the arms
+    /// that must reach an `Allow`.
+    struct AlwaysSpends;
+
+    #[async_trait::async_trait]
+    impl GrantLedger for AlwaysSpends {
+        async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+            Ok(true)
+        }
+    }
+
+    /// A counting ledger for the budget arm. Written here rather than enabling
+    /// `proxenos-grants/test-memory-ledger` as a dev-dep feature: workspace
+    /// feature unification would then reach `MemoryLedger` into every crate
+    /// built by the same `--workspace` invocation, and that type's whole
+    /// premise is that a shipped binary cannot name it (a memory ledger loses
+    /// its counts on restart, silently re-arming every spent budget — ADR 0029
+    /// decision 9 calls that a defect class, not a limitation).
+    #[derive(Default)]
+    struct BudgetLedger(std::sync::Mutex<std::collections::HashMap<String, u32>>);
+
+    #[async_trait::async_trait]
+    impl GrantLedger for BudgetLedger {
+        async fn try_spend(
+            &self,
+            grant_id: &str,
+            limit: u32,
+            _: u64,
+            _: u64,
+        ) -> Result<bool, LedgerError> {
+            let mut spent = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let used = spent.entry(grant_id.to_owned()).or_insert(0);
+            if *used >= limit {
+                return Ok(false);
+            }
+            *used += 1;
+            Ok(true)
+        }
+    }
+
+    /// A grant set carrying ONE `inference-egress` record covering
+    /// `anthropic` @ `api.anthropic.com` for `claude-x`, any class.
+    fn egress_set(
+        root: &MeshRoot,
+        seq: u64,
+        refresh: Option<u64>,
+        issued_at: u64,
+        use_count: Option<u32>,
+    ) -> VerifiedGrantSet {
+        use proxenos_grants::binding::{InferenceEgressBindingV1, ProviderScopeV1};
+        let binding = encode_binding(&Binding::InferenceEgressV1(InferenceEgressBindingV1 {
+            provider_scopes: vec![ProviderScopeV1 {
+                provider: "anthropic".into(),
+                any_endpoint_host: false,
+                endpoint_host: "api.anthropic.com".into(),
+                any_model: false,
+                models: vec!["claude-x".into()],
+            }],
+            any_request_class: true,
+            request_classes: vec![],
+        }))
+        .expect("fixture binding");
+        let record = root
+            .mint_grant_record(
+                proxenos_mesh_cert::GRANT_INFERENCE_EGRESS_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: proxenos_mesh_cert::GRANT_INFERENCE_EGRESS_PROFILE_V1
+                        .format_version(),
+                    grant_id: "g-egress".to_owned(),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::InferenceEgress.discriminant(),
+                    binding,
+                    not_before_unix: NOW - 60,
+                    expires_at_unix: NOW + 3600,
+                    use_count,
+                    human_in_loop: false,
+                },
+            )
+            .expect("mint record");
+        let signed = root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                seq,
+                issued_at,
+                None,
+                refresh,
+                vec![record],
+            )
+            .expect("sign set");
+        verify_grant_set(&signed, &root.root_public_sec1(), SEAT).expect("verify set")
+    }
+
+    /// The operation `egress_set`'s record covers.
+    fn egress_op() -> ClassOperation<'static> {
+        ClassOperation::InferenceEgress {
+            provider: "anthropic",
+            endpoint_host: "api.anthropic.com",
+            model: "claude-x",
+            request_class: Some("frontier"),
+        }
+    }
+
+    /// A plane whose seat IS bound, with a latched subject and a real ledger.
+    fn armed_plane(root: &MeshRoot, ledger: Arc<dyn GrantLedger>, ceiling: u64) -> GrantPlane {
+        GrantPlane::new(
+            ledger,
+            Arc::new(RwLock::new(snapshot_with(root, &[SEAT, PEER]))),
+            endpoint(1),
+            Some(UserId(USER.parse().expect("fixture user uuid"))),
+            ceiling,
+            EnforcePosture::On,
+        )
+    }
+
+    #[tokio::test]
+    async fn verify_denies_subject_user_unknown_before_any_context() {
+        // The one DenyReason `proxenos_grants::verify` can never return —
+        // `VerifyCtx::subject_user` is a `&str` and cannot express absence, so
+        // it is raised HERE, before a ctx exists. The alternative (passing an
+        // empty subject no record can match) is provably fail-closed but
+        // reports `no_matching_grant` for a seat that is simply unowned.
+        let root = MeshRoot::generate();
+        let plane = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT, PEER]))),
+            endpoint(1),
+            None,
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            EnforcePosture::On,
+        );
+        plane.install_if_greater(egress_set(&root, 1, None, NOW, None));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Deny(DenyReason::SubjectUserUnknown),
+            "an unowned seat has no subject for a grant to name"
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_denies_subject_seat_not_member_when_no_sole_uuid_binds() {
+        // `sole_device_uuid_of` fails closed on zero matches AND on a tie. A
+        // mesh-less seat carries the all-zero endpoint id, which no snapshot
+        // binds — so it names no seat and authorizes nothing, which is what
+        // makes an unenrolled seat's local spending revoked too.
+        let root = MeshRoot::generate();
+        let plane = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT, PEER]))),
+            [0u8; 32],
+            Some(UserId(USER.parse().expect("fixture user uuid"))),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            EnforcePosture::On,
+        );
+        plane.install_if_greater(egress_set(&root, 1, None, NOW, None));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Deny(DenyReason::SubjectSeatNotMember)
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_denies_no_grant_set_until_one_installs_then_allows() {
+        let root = MeshRoot::generate();
+        let plane = armed_plane(
+            &root,
+            Arc::new(AlwaysSpends),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+        );
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Deny(DenyReason::NoGrantSet),
+            "no installed set means no human authorization — never a permissive default"
+        );
+        plane.install_if_greater(egress_set(&root, 1, None, NOW, None));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Allow {
+                grant_id: "g-egress".to_owned()
+            }
+        );
+        // The binding is matched on all four strings; a different host is a
+        // different authorization even for the same provider and model.
+        assert_eq!(
+            plane
+                .verify(
+                    &ClassOperation::InferenceEgress {
+                        provider: "anthropic",
+                        endpoint_host: "api.anthropic.com.evil.example",
+                        model: "claude-x",
+                        request_class: Some("frontier"),
+                    },
+                    NOW
+                )
+                .await,
+            Verdict::Deny(DenyReason::NoMatchingGrant),
+            "the endpoint host is an equality match, not a suffix one"
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_narrows_the_staleness_ceiling_to_the_signer_declared_cadence() {
+        // Rider 2's seat-side half, observable end-to-end for the first time:
+        // `verify` reads the EFFECTIVE ceiling, so a signer declaring a
+        // one-hour cadence tightens a seat configured for ninety days. The
+        // trap this pins is that BOTH ceilings are in scope at a call site and
+        // the wrong one type-checks — which is exactly why `verify` takes no
+        // ceiling parameter at all.
+        const HOUR: u64 = 3600;
+        const NINETY_DAYS: u64 = 90 * 24 * 3600;
+        let root = MeshRoot::generate();
+        let plane = armed_plane(&root, Arc::new(AlwaysSpends), NINETY_DAYS);
+        // Composed two hours ago: fresh against the LOCAL ceiling, stale
+        // against the SIGNER's.
+        plane.install_if_greater(egress_set(&root, 1, Some(HOUR), NOW - 2 * HOUR, None));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Deny(DenyReason::GrantSetStale),
+            "the signer's tighter cadence binds; the configured 90 days does not"
+        );
+        // The same age with NO declared cadence is fresh — proving the denial
+        // above came from the narrowing and not from the age alone.
+        let plane = armed_plane(&root, Arc::new(AlwaysSpends), NINETY_DAYS);
+        plane.install_if_greater(egress_set(&root, 1, None, NOW - 2 * HOUR, None));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Allow {
+                grant_id: "g-egress".to_owned()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_spends_a_counted_budget_and_denies_once_exhausted() {
+        // The ledger is the LAST step, and the spend rides inside `verify` so
+        // exactly-once is the ledger's atomic step rather than a
+        // check-then-act the caller could interleave. Budgets are per ATTEMPT:
+        // a failover chain walking two hosted candidates spends twice.
+        let root = MeshRoot::generate();
+        let plane = GrantPlane::new(
+            Arc::new(BudgetLedger::default()),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT, PEER]))),
+            endpoint(1),
+            Some(UserId(USER.parse().expect("fixture user uuid"))),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            EnforcePosture::On,
+        );
+        plane.install_if_greater(egress_set(&root, 1, None, NOW, Some(1)));
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Allow {
+                grant_id: "g-egress".to_owned()
+            }
+        );
+        assert_eq!(
+            plane.verify(&egress_op(), NOW).await,
+            Verdict::Deny(DenyReason::BudgetExhausted),
+            "the second attempt finds the budget spent"
+        );
     }
 }

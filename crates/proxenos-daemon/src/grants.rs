@@ -30,6 +30,14 @@ mod install;
 #[cfg(feature = "mesh")]
 pub(crate) use install::grant_set_file_task;
 
+// The hosted-egress enforcement point. NOT mesh-gated, unlike [`install`]: the
+// endpoint's dispatch path exists on every build, and an armed seat on a
+// mesh-less build is already refused at config resolution ([`Settings::resolve`])
+// rather than here — so gating this module would trade a compile-time
+// impossibility for a second, weaker guard.
+mod egress;
+pub(crate) use egress::GrantEgressAuthorizer;
+
 /// The `[grants]` table resolved against `<state_dir>` defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Settings {

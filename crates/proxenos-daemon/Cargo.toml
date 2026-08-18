@@ -29,15 +29,17 @@ default = ["mesh"]
 mesh = [
     "dep:proxenos-mesh",
     "proxenos-mesh/mesh",
-    "dep:async-trait",
     "dep:futures-util",
     "dep:bytes",
 ]
 
 [dependencies]
 proxenos-mesh = { workspace = true, optional = true }
-# byzantion/3.2: the daemon's A2aHandler impl (async trait). Mesh-only.
-async-trait = { workspace = true, optional = true }
+# byzantion/3.2: the daemon's A2aHandler impl (async trait) AND gortyn/1.1's
+# `EgressAuthorizer` impl, which is unconditional — the endpoint's dispatch path
+# exists on every build — so this is no longer a mesh-feature dep. The `prost`
+# entry below made the same move for the same reason.
+async-trait.workspace = true
 # The unverified issuer-claim decode on the a2a denial path (byzantion/3.2,
 # mesh-only) AND the grant-set decode in the installer (gortyn/1.1), which is
 # unconditional — so this is no longer a mesh-feature dep. Graph-neutral in both
@@ -89,6 +91,14 @@ proxenos-kernel.workspace = true
 # iroh-free, so the mesh-off dependency guard is unaffected.
 proxenos-grants.workspace = true
 proxenos-mesh-cert.workspace = true
+# gortyn/1.1: `egress_endpoint_host` — the ONE derivation of the string an
+# `inference-egress` binding is matched on. Deliberately the SAME parser
+# `proxenos-pools::normalize_endpoint_url` admits the URL with, so the host the
+# grant is checked against cannot disagree with the host registration accepted.
+# Already a registered workspace dependency and already transitive in this
+# binary's graph (via pools/backends/recipes/mesh-cert), so making it direct is
+# graph-neutral.
+url.workspace = true
 proxenos-pools.workspace = true
 # v1.0/phase-4 (4.3): the recipe registry the kernel's recipe_launch
 # resolves over.
@@ -135,10 +145,6 @@ proxenos-hcs-helper.workspace = true
 # handle) and no longer needs an entry here. The memory credential backend
 # stays, for the in-process kernels.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
-# gortyn/1.1: the grant-plane tests' `GrantLedger` double. Unconditional, unlike
-# the mesh-gated normal dep above — the no-mesh CI lane clippies `--all-targets`,
-# so a mesh-only dev-dep would break the opt-out build's test compile.
-async-trait.workspace = true
 # v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
 # calibrate job end-to-end through the daemon socket.
 wiremock = { workspace = true }

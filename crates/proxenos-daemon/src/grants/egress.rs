@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The seat's hosted-egress authorizer (gortyn/1.1, ADR 0029) — the daemon
+//! half of `proxenos_endpoint::EgressAuthorizer`, and the first of spike gate
+//! G1's three enforcement points to have a production caller.
+//!
+//! The endpoint hands over four plain strings and learns nothing; everything
+//! policy-shaped lives here: the endpoint-host derivation, the verdict through
+//! the seat's [`GrantPlane`], the ledger spend that rides inside it, the audit
+//! row, and what the enforcement posture does with the answer.
+//!
+//! Structurally the [`crate::inference::SupervisorInferenceDialer`] mould — a
+//! daemon type implementing an endpoint trait over handles the daemon already
+//! owns — with one addition the inference seam does not need: **the verdict
+//! runs as a `tokio::spawn(...).await`**. See [`GrantEgressAuthorizer::verdict`].
+
+use std::sync::Arc;
+
+use proxenos_audit::{AuditLog, AuditLogExt as _};
+use proxenos_endpoint::{EgressAuthorizer, EgressOp, EgressVerdict};
+use proxenos_grants::{ClassOperation, DenyReason, Verdict};
+use proxenos_kernel::{EnforcePosture, GrantPlane};
+use proxenos_proto::audit as audit_proto;
+
+/// The `enforcement_point` discriminant for this call site (append-only; the
+/// registered set is `proxenos_audit::GRANT_ENFORCEMENT_POINTS`).
+pub(crate) const ENFORCEMENT_POINT: &str = "inference_egress";
+
+/// The endpoint host an `inference-egress` binding is matched on — the ONE
+/// derivation, deliberately in the same file as the impl and the audit.
+///
+/// **This triple is the phone composer's contract**, stated verbatim here, in
+/// the arming runbook, and in the phase-1 PRD's `inference-egress` row:
+///
+/// 1. the URL's host only — never the scheme, path, or userinfo;
+/// 2. lowercased;
+/// 3. **no port, and no brackets on an IPv6 literal** — `[::1]:8080` derives
+///    `::1`, and `https://API.Example.com:443/v1` derives `api.example.com`.
+///
+/// Rule 2's explicit `to_ascii_lowercase` is REDUNDANT today and kept
+/// deliberately: `url::Url` already case-normalizes the host of a special
+/// scheme, and `normalize_endpoint_url` admits only `http`/`https`. Dropping
+/// it would leave a contract this file states resting entirely on a
+/// third-party crate's normalization behavior — an invisible dependency on
+/// exactly the string whose mismatch is a silent total outage. A splice
+/// removing it survives, which is the honest reading: the rule is documented
+/// here and enforced upstream.
+///
+/// A one-character disagreement between what the phone signed and what this
+/// returns is a silent, total hosted-inference outage that renders as a
+/// perfectly correct grant — which is exactly why `enforce = "audit"` is a
+/// REQUIRED pre-arming step rather than an optional one.
+///
+/// `None` is structurally unreachable: `normalize_endpoint_url` refuses a
+/// backend registration whose URL parses without a host, so no stored
+/// `endpoint_url` can lack one. Handled anyway, and fail-closed, because
+/// "unreachable" is a property of today's registration path rather than of
+/// this function.
+pub(crate) fn egress_endpoint_host(endpoint_url: &str) -> Option<String> {
+    url::Url::parse(endpoint_url).ok()?.host_str().map(|h| {
+        h.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase()
+    })
+}
+
+/// The seat's `inference-egress` enforcement point.
+pub(crate) struct GrantEgressAuthorizer {
+    plane: Arc<GrantPlane>,
+    /// The seat's audit chain. Held separately from anything else so the audit
+    /// calls read as what they are (the `KernelInferenceHandler` shape).
+    audit: Arc<dyn AuditLog>,
+}
+
+impl GrantEgressAuthorizer {
+    pub(crate) fn new(plane: Arc<GrantPlane>, audit: Arc<dyn AuditLog>) -> Self {
+        Self { plane, audit }
+    }
+
+    /// Run the verdict where a dropped caller cannot abandon it.
+    ///
+    /// `proxenos_grants::verify` is **not cancellation-safe past the ledger
+    /// await**: the spend commits inside `try_spend`, and hyper drops the axum
+    /// handler future the moment a client disconnects. A `verify` awaited
+    /// directly on that future can therefore consume a use that no caller ever
+    /// observes as an `Allow` — a budget that leaks on every cancelled request.
+    ///
+    /// `tokio::spawn(...).await` fixes it because dropping a `JoinHandle` does
+    /// NOT cancel the task: the atomic step always completes and the row is
+    /// always written, whatever happens to the caller. That is why the
+    /// operation is rebuilt from OWNED `String`s inside the closure — the
+    /// spawned future must be `'static`, and the daemon is where the owned
+    /// values already are.
+    ///
+    /// A panicked task denies [`DenyReason::LedgerUnavailable`], not
+    /// `NoMatchingGrant`: a verdict that did not finish computing is a fault,
+    /// and reporting a fault as a policy answer would send an operator to fix
+    /// a grant that was never consulted.
+    async fn verdict(&self, op: OwnedEgressOp) -> Verdict {
+        let plane = self.plane.clone();
+        let now = now_unix();
+        match tokio::spawn(async move {
+            plane
+                .verify(
+                    &ClassOperation::InferenceEgress {
+                        provider: &op.provider,
+                        endpoint_host: &op.endpoint_host,
+                        model: &op.model,
+                        request_class: op.request_class.as_deref(),
+                    },
+                    now,
+                )
+                .await
+        })
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(
+                    target: "grants",
+                    error = %e,
+                    "the egress verdict task did not complete; denying"
+                );
+                Verdict::Deny(DenyReason::LedgerUnavailable)
+            }
+        }
+    }
+}
+
+/// The operation's strings, owned — what crosses into the spawned task.
+struct OwnedEgressOp {
+    provider: String,
+    endpoint_host: String,
+    model: String,
+    request_class: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl EgressAuthorizer for GrantEgressAuthorizer {
+    async fn authorize_egress(&self, op: &EgressOp) -> EgressVerdict {
+        let advisory = self.plane.posture() == EnforcePosture::Audit;
+        let Some(endpoint_host) = egress_endpoint_host(&op.endpoint_url) else {
+            // Structurally unreachable (see `egress_endpoint_host`); a WARN
+            // rather than a silent deny, because reaching it means the
+            // registration guard changed, not that a grant is missing.
+            tracing::warn!(
+                target: "grants",
+                endpoint_url = %op.endpoint_url,
+                "a registered backend URL yielded no host; denying egress"
+            );
+            return self
+                .record(Verdict::Deny(DenyReason::NoMatchingGrant), advisory)
+                .await;
+        };
+        let verdict = self
+            .verdict(OwnedEgressOp {
+                provider: op.provider.clone(),
+                endpoint_host,
+                model: op.model.clone(),
+                request_class: op.request_class.clone(),
+            })
+            .await;
+        self.record(verdict, advisory).await
+    }
+}
+
+impl GrantEgressAuthorizer {
+    /// Audit the verdict and translate it for the endpoint.
+    ///
+    /// `append_or_log`, not fail-closed: the verdict has already been computed
+    /// and any counted use has already been spent, so refusing on an audit
+    /// write failure would deny a request the seat genuinely authorized AND
+    /// still have consumed the budget for it. The lost row is logged at ERROR
+    /// (the `AuditLogExt` contract), which is the honest handling of a gap the
+    /// chain cannot close retroactively.
+    ///
+    /// Under `audit` posture the verdict is COMPUTED and RECORDED — with
+    /// `advisory: true`, so the row can never be read as a refusal that
+    /// happened — and the request is allowed regardless. That is the whole
+    /// point of the posture: an `endpoint_host` mismatch surfaces as a row
+    /// instead of an outage.
+    async fn record(&self, verdict: Verdict, advisory: bool) -> EgressVerdict {
+        match verdict {
+            Verdict::Allow { grant_id } => {
+                // `verify` spends exactly when the authorizing grant declares a
+                // `use_count`, so reading that declaration off the installed set
+                // is a faithful answer to "did this authorization consume a
+                // use" — and it needs no widening of the verify seam, which ADR
+                // 0029 deliberately keeps narrow. A grant that vanished between
+                // the verdict and this lookup (a newer set installed in the
+                // gap) reads `false`; the row still names the grant id, which
+                // is the durable reference.
+                let counted = self.plane.installed().is_some_and(|set| {
+                    set.records()
+                        .iter()
+                        .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
+                });
+                self.audit
+                    .append_or_log(proxenos_audit::build_event(
+                        audit_proto::GrantAllowedPayload {
+                            grant_id,
+                            class: proxenos_grants::GrantClass::InferenceEgress
+                                .as_str()
+                                .to_owned(),
+                            enforcement_point: ENFORCEMENT_POINT.to_owned(),
+                            counted,
+                            advisory,
+                            // The host listener has no caller authentication BY
+                            // DESIGN (future/0021), and `route.decided` carries
+                            // `actor_sandbox` one row away on this same chain.
+                            peer_device_uuid: String::new(),
+                        },
+                        None,
+                        None,
+                        None,
+                        None,
+                    ))
+                    .await;
+                EgressVerdict::Allow
+            }
+            Verdict::Deny(reason) => {
+                self.audit
+                    .append_or_log(proxenos_audit::build_event(
+                        audit_proto::GrantDeniedPayload {
+                            reason: reason.as_str().to_owned(),
+                            class: proxenos_grants::GrantClass::InferenceEgress
+                                .as_str()
+                                .to_owned(),
+                            enforcement_point: ENFORCEMENT_POINT.to_owned(),
+                            advisory,
+                            peer_device_uuid: String::new(),
+                            // No mesh connection is involved in this seat's own
+                            // egress.
+                            presenting_endpoint_id: String::new(),
+                        },
+                        None,
+                        None,
+                        None,
+                        None,
+                    ))
+                    .await;
+                if advisory {
+                    EgressVerdict::Allow
+                } else {
+                    EgressVerdict::Deny {
+                        reason: reason.as_str().to_owned(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Wall-clock unix seconds — the `grants`/`a2a`/`inference` helper, restated
+/// for the same reason they each restate it.
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::Message as _;
+    use proxenos_audit::{AuditEntry, AuditError, AuditEvent, AuditQuery, ChainVerification};
+    use proxenos_grants::binding::{InferenceEgressBindingV1, ProviderScopeV1};
+    use proxenos_grants::{Binding, GrantClass, GrantLedger, LedgerError, encode_binding};
+    use proxenos_mesh_cert::{
+        AuthorizedSet, CertPayload, GRANT_INFERENCE_EGRESS_PROFILE_V1, GRANT_SET_PROFILE_V1,
+        GrantRecordPayload, MeshRoot, VerifierPolicy, verify_grant_set,
+    };
+    use std::sync::{Mutex, RwLock};
+
+    const NOW: u64 = 1_800_000_000;
+    const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+    const OTHER: &str = "00000000-0000-4000-8000-00000000bee2";
+    const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+    const HOST: &str = "api.anthropic.com";
+    const URL: &str = "https://api.anthropic.com/v1";
+    const MODEL: &str = "claude-x";
+
+    /// An audit log that keeps what it was handed — the `grants::install`
+    /// double, restated here for the same reason: the assertion is about the
+    /// ROW. A verdict that decides correctly and records the wrong thing is
+    /// precisely what these kinds exist to catch, and only the appended event
+    /// can see it.
+    #[derive(Default)]
+    struct RecordingAudit(Mutex<Vec<AuditEvent>>);
+
+    impl RecordingAudit {
+        fn kinds(&self) -> Vec<String> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|e| e.kind.clone())
+                .collect()
+        }
+
+        fn sole<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
+            let events = self.0.lock().unwrap();
+            let [event] = events.as_slice() else {
+                panic!("expected exactly one audit row, got {:?}", self.kinds());
+            };
+            assert_eq!(event.kind, P::KIND, "wrong kind appended");
+            assert!(
+                event.actor_user.is_none()
+                    && event.actor_session.is_none()
+                    && event.actor_task.is_none()
+                    && event.actor_sandbox.is_none(),
+                "verdict rows carry ALL-None actors; attribution is in-payload"
+            );
+            P::decode(event.payload.as_slice()).expect("decode payload")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLog for RecordingAudit {
+        async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+            self.0.lock().unwrap().push(event);
+            Err(AuditError::ChainBroken(0)) // never read; `append_or_log` discards it
+        }
+        async fn query(&self, _: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+            Ok(vec![])
+        }
+        async fn verify_chain(&self, _: bool) -> Result<ChainVerification, AuditError> {
+            unreachable!("the authorizer never verifies the chain")
+        }
+    }
+
+    /// A counting ledger — the budget arm's witness (see the kernel's twin for
+    /// why `MemoryLedger` is not reached for through a dev-dep feature).
+    #[derive(Default)]
+    struct BudgetLedger(Mutex<std::collections::HashMap<String, u32>>);
+
+    #[async_trait::async_trait]
+    impl GrantLedger for BudgetLedger {
+        async fn try_spend(
+            &self,
+            grant_id: &str,
+            limit: u32,
+            _: u64,
+            _: u64,
+        ) -> Result<bool, LedgerError> {
+            let mut spent = self.0.lock().unwrap();
+            let used = spent.entry(grant_id.to_owned()).or_insert(0);
+            if *used >= limit {
+                return Ok(false);
+            }
+            *used += 1;
+            Ok(true)
+        }
+    }
+
+    fn endpoint(n: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[0] = n;
+        id
+    }
+
+    /// The ~30 fixture lines DUPLICATED from `proxenos-grants`' rather than
+    /// shared, per the repo's duplicate-over-cross-crate-test-deps convention
+    /// (`src/inference.rs` does exactly this for `member_payload`).
+    struct Rig {
+        authorizer: GrantEgressAuthorizer,
+        audit: Arc<RecordingAudit>,
+        plane: Arc<GrantPlane>,
+        root: MeshRoot,
+    }
+
+    impl Rig {
+        fn new(posture: EnforcePosture, ledger: Arc<dyn GrantLedger>) -> Self {
+            let root = MeshRoot::generate();
+            let certs: Vec<_> = [SEAT, OTHER]
+                .iter()
+                .enumerate()
+                .map(|(i, dev)| {
+                    root.mint(CertPayload {
+                        format_version: 0,
+                        endpoint_id: endpoint((i + 1) as u8).to_vec(),
+                        device_uuid: (*dev).to_owned(),
+                        role: String::new(),
+                        allowed_routes: vec![],
+                        chain_depth: 1,
+                        not_after_unix: NOW + 86_400,
+                        capability_pubkey: vec![],
+                        transport_key_kind: 0,
+                        not_before_unix: NOW - 86_400,
+                        key_provenance: 0,
+                        issuer_key_sec1: vec![],
+                        user_id: String::new(),
+                    })
+                    .expect("mint cert")
+                })
+                .collect();
+            let authorized = AuthorizedSet::from_snapshot(
+                &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
+                &root.root_public_sec1(),
+                NOW,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .expect("snapshot");
+            let plane = Arc::new(GrantPlane::new(
+                ledger,
+                Arc::new(RwLock::new(authorized)),
+                endpoint(1),
+                Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
+                proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+                posture,
+            ));
+            let audit = Arc::new(RecordingAudit::default());
+            Self {
+                authorizer: GrantEgressAuthorizer::new(plane.clone(), audit.clone()),
+                audit,
+                plane,
+                root,
+            }
+        }
+
+        /// Install one `inference-egress` grant covering anthropic @ HOST for
+        /// MODEL, any request class.
+        fn grant(&self, use_count: Option<u32>) {
+            let binding = encode_binding(&Binding::InferenceEgressV1(InferenceEgressBindingV1 {
+                provider_scopes: vec![ProviderScopeV1 {
+                    provider: "anthropic".into(),
+                    any_endpoint_host: false,
+                    endpoint_host: HOST.into(),
+                    any_model: false,
+                    models: vec![MODEL.into()],
+                }],
+                any_request_class: true,
+                request_classes: vec![],
+            }))
+            .expect("fixture binding");
+            let record = self
+                .root
+                .mint_grant_record(
+                    GRANT_INFERENCE_EGRESS_PROFILE_V1,
+                    GrantRecordPayload {
+                        format_version: GRANT_INFERENCE_EGRESS_PROFILE_V1.format_version(),
+                        grant_id: "g-egress".to_owned(),
+                        subject_user: USER.into(),
+                        seat_device_uuid: SEAT.into(),
+                        class: GrantClass::InferenceEgress.discriminant(),
+                        binding,
+                        // The REAL clock: the authorizer reads wall time (no
+                        // clock seam on this path by design), so a fixed-NOW
+                        // window would read as `grant_expired` forever.
+                        not_before_unix: now_unix() - 60,
+                        expires_at_unix: now_unix() + 3600,
+                        use_count,
+                        human_in_loop: false,
+                    },
+                )
+                .expect("mint record");
+            let signed = self
+                .root
+                .sign_grant_set(
+                    GRANT_SET_PROFILE_V1,
+                    1,
+                    now_unix(),
+                    None,
+                    None,
+                    vec![record],
+                )
+                .expect("sign set");
+            self.plane.install_if_greater(
+                verify_grant_set(&signed, &self.root.root_public_sec1(), SEAT).expect("verify set"),
+            );
+        }
+
+        async fn ask(&self) -> EgressVerdict {
+            self.authorizer
+                .authorize_egress(&EgressOp {
+                    provider: "anthropic".into(),
+                    endpoint_url: URL.into(),
+                    model: MODEL.into(),
+                    request_class: Some("frontier".into()),
+                })
+                .await
+        }
+    }
+
+    /// The phone composer's contract, stated as a table. A disagreement here is
+    /// a silent total hosted outage that renders as a perfectly correct grant,
+    /// so each rule is asserted rather than described.
+    #[test]
+    fn egress_endpoint_host_is_lowercase_portless_and_unbracketed() {
+        for (url, want) in [
+            ("https://api.anthropic.com/v1", "api.anthropic.com"),
+            // Scheme, path, port and case all dropped.
+            ("https://API.Example.com:443/v1/messages", "api.example.com"),
+            ("http://localhost:8645/v1", "localhost"),
+            // Userinfo never reaches the host.
+            ("https://user:pw@api.example.com/v1", "api.example.com"),
+            // IPv6: the brackets are URL syntax, not part of the host a phone
+            // composer would type.
+            ("http://[::1]:8080/v1", "::1"),
+            ("http://[2001:DB8::1]/v1", "2001:db8::1"),
+            ("http://127.0.0.1:1234/v1", "127.0.0.1"),
+        ] {
+            assert_eq!(
+                egress_endpoint_host(url).as_deref(),
+                Some(want),
+                "deriving from {url}"
+            );
+        }
+        // Not a URL at all: `None`, which the caller denies fail-closed.
+        assert_eq!(egress_endpoint_host("api.anthropic.com"), None);
+    }
+
+    #[tokio::test]
+    async fn an_armed_seat_with_no_set_denies_and_records_a_non_advisory_row() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        assert_eq!(
+            rig.ask().await,
+            EgressVerdict::Deny {
+                reason: "no_grant_set".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "no_grant_set");
+        assert_eq!(row.class, "inference-egress");
+        assert_eq!(row.enforcement_point, ENFORCEMENT_POINT);
+        assert!(!row.advisory, "an `on` seat's denial is not advisory");
+        // The host listener has no caller authentication BY DESIGN, and no
+        // mesh connection is involved in this seat's own egress.
+        assert_eq!(row.peer_device_uuid, "");
+        assert_eq!(row.presenting_endpoint_id, "");
+    }
+
+    #[tokio::test]
+    async fn an_audit_posture_records_the_denial_and_serves_anyway() {
+        // The whole point of the posture, and the reason the runbook makes it
+        // a REQUIRED pre-arming step: an `endpoint_host` mismatch surfaces as
+        // a row instead of a total hosted outage.
+        let rig = Rig::new(EnforcePosture::Audit, Arc::new(BudgetLedger::default()));
+        assert_eq!(
+            rig.ask().await,
+            EgressVerdict::Allow,
+            "an audit posture computes the verdict and serves regardless"
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "no_grant_set");
+        assert!(
+            row.advisory,
+            "an advisory record must never read as a refusal that happened"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_covering_grant_allows_and_records_the_grant_id_and_counted_flag() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        rig.grant(None);
+        assert_eq!(rig.ask().await, EgressVerdict::Allow);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-egress");
+        assert_eq!(row.class, "inference-egress");
+        assert_eq!(row.enforcement_point, ENFORCEMENT_POINT);
+        assert!(
+            !row.counted,
+            "an uncounted grant authorizes without consuming — the chain must say so"
+        );
+        assert!(!row.advisory);
+    }
+
+    #[tokio::test]
+    async fn a_counted_grant_records_counted_and_burns_one_use_per_attempt() {
+        // The failover hazard, pinned: `verify` spends inside itself, so a
+        // chain that walks two hosted candidates spends TWICE for one client
+        // request. PRD-consistent and documented in the arming runbook — sized
+        // against ATTEMPTS, never against client requests.
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        rig.grant(Some(1));
+        assert_eq!(rig.ask().await, EgressVerdict::Allow);
+        assert_eq!(
+            rig.ask().await,
+            EgressVerdict::Deny {
+                reason: "budget_exhausted".into()
+            },
+            "the second ATTEMPT finds the budget spent"
+        );
+        assert_eq!(
+            rig.audit.kinds(),
+            vec!["grant.allowed".to_string(), "grant.denied".to_string()],
+            "one row per authorization decision, not per client request"
+        );
+        let events = rig.audit.0.lock().unwrap();
+        let allowed =
+            audit_proto::GrantAllowedPayload::decode(events[0].payload.as_slice()).unwrap();
+        assert!(
+            allowed.counted,
+            "a spend must be visible AS a spend, or `you have N left` is unanswerable"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_host_that_does_not_match_the_binding_denies() {
+        // The `endpoint_host` equality match — the one string an operator
+        // types on the phone and the daemon derives independently.
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        rig.grant(None);
+        let verdict = rig
+            .authorizer
+            .authorize_egress(&EgressOp {
+                provider: "anthropic".into(),
+                endpoint_url: "https://api.anthropic.com.evil.example/v1".into(),
+                model: MODEL.into(),
+                request_class: Some("frontier".into()),
+            })
+            .await;
+        assert_eq!(
+            verdict,
+            EgressVerdict::Deny {
+                reason: "no_matching_grant".into()
+            }
+        );
+    }
+
+    /// A STRUCTURAL tripwire, not a behavioral one: `proxenos_grants::verify`
+    /// is not cancellation-safe past the ledger await, so no daemon call site
+    /// may wrap it in a `timeout(`/`select!` that abandons it. A behavioral
+    /// test cannot see this — the defect only fires under a client disconnect
+    /// racing a spend — so the source itself is the assertion.
+    #[test]
+    fn no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator() {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read daemon src") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rs_files(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut files,
+        );
+        assert!(!files.is_empty(), "scanned zero daemon sources");
+        let mut offenders = Vec::new();
+        for path in &files {
+            let src = std::fs::read_to_string(path).expect("read source");
+            for (n, line) in src.lines().enumerate() {
+                // The call sites all read `.verify(` / `.verify_against(` on a
+                // plane handle; a combinator on the SAME line is the shape that
+                // abandons the spend.
+                if (line.contains(".verify(") || line.contains(".verify_against("))
+                    && (line.contains("timeout(") || line.contains("select!"))
+                {
+                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a grant verdict is wrapped in a cancelling combinator at {offenders:?}. \
+             `proxenos_grants::verify` commits its ledger spend inside `try_spend`; \
+             abandoning that future consumes a use no caller observes. Run the \
+             verdict as `tokio::spawn(...).await` instead (see \
+             `GrantEgressAuthorizer::verdict`)."
+        );
+    }
+}

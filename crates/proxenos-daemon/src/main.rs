@@ -473,6 +473,91 @@ async fn main() -> anyhow::Result<()> {
     );
     let fleet_view = Arc::new(proxenos_pools::FleetView::new(fleet_poll));
 
+    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
+    //
+    // The membership handle is allocated HERE rather than inside the mesh
+    // supervisor because two consumers need it and only one of them is the
+    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
+    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
+    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
+    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
+    //
+    // The subject may legitimately be absent: a seat that has never accepted a
+    // client has an empty `users` table, and the owner row is created by the
+    // first connection. The dispatch handshake latches it there
+    // (`observe_subject`, right after peer-credential resolution). Resolving it
+    // with `get_or_create_local_user` HERE instead would be a trap — on a
+    // root-run daemon that call would claim the single-user slot for root and
+    // permanently AutoCreateRefuse the real operator.
+    let grant_membership = Arc::new(std::sync::RwLock::new(
+        proxenos_mesh_cert::AuthorizedSet::default(),
+    ));
+    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
+    // inherent method, deliberately not on the `GrantLedger` trait, because that
+    // trait is the verify seam and verify never prunes.
+    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+        store.pool().clone(),
+    ));
+    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
+        grant_ledger.clone(),
+        grant_membership.clone(),
+        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
+        identity
+            .seat_user()
+            .await
+            .context("resolve the seat's owner user")?
+            .map(|u| u.id),
+        grant_settings.max_set_staleness_secs,
+        grant_settings.posture,
+    ));
+    tracing::info!(
+        target: "grants",
+        posture = grant_settings.posture.as_str(),
+        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
+        subject = grant_plane.subject_user().unwrap_or_default(),
+        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
+        set_path = %grant_settings.set_path.display(),
+        "grant plane resolved"
+    );
+    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
+    // rotating text file. This is what buys back the off switch's quietness —
+    // a local root can disarm enforcement exactly as it can reset the ledger
+    // (ADR 0029 decision 9), and at that privilege it already holds strictly
+    // larger levers; what disarming would otherwise add is silence. Posture is
+    // startup-only, so one row per boot is the complete history.
+    //
+    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
+    // the chain records state transitions rather than config text.
+    audit
+        .append_or_log(proxenos_audit::build_event(
+            proxenos_proto::audit::GrantPostureResolvedPayload {
+                posture: grant_settings.posture.as_str().to_owned(),
+                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
+                // "" here means "this seat had no SOLE owner at this instant",
+                // which covers two different situations: an empty users table
+                // (the usual one — a seat that has never accepted a client, and
+                // the dispatch handshake latches the subject when the first one
+                // connects), and an AMBIGUOUS table of two or more, which never
+                // latches at all and under an armed posture denies every
+                // request. Only the first is transient.
+                subject_user: grant_plane.subject_user().unwrap_or_default(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await;
+
+    // gortyn/1.1: the grant plane is constructed HERE — ahead of
+    // `EndpointState` rather than beside `Kernel::new` where the rest of its
+    // wiring lives — because the egress authorizer must be installed on the
+    // state BEFORE it is cloned. One of those clones is the per-sandbox
+    // inference sink a few lines below, and that channel dispatches under
+    // `ServeConsumer::EndpointDispatch` like the host listener does: a plane
+    // built after it would leave every sandbox's hosted egress ungated on an
+    // armed seat. Everything it reads (`store`, `identity`, `audit`,
+    // `grant_settings`, `state_dir`) is already resolved above.
     // byzantion/4.3: the outbound mesh-inference dialer — constructed EARLY
     // (the EndpointState clones below must carry it) with an empty inner
     // client; the supervisor handle lands post-start (the Kernel.peer_audit
@@ -500,6 +585,21 @@ async fn main() -> anyhow::Result<()> {
             dialer.clone() as std::sync::Arc<dyn proxenos_endpoint::MeshInferenceDialer>
         ),
         None => endpoint_state,
+    };
+    // gortyn/1.1 (ADR 0029): the hosted-egress enforcement point, installed IFF
+    // the resolved posture evaluates. `off` (the default, and the meaning of an
+    // absent `[grants]` table) leaves the seam `None`, which makes the gate in
+    // `serve_resolved` structurally dead and hosted dispatch byte-identical to a
+    // daemon built before the plane existed — the acceptance line the review
+    // question "can this deny something it shouldn't" starts from.
+    let endpoint_state = if grant_settings.posture.evaluates() {
+        endpoint_state.with_egress_authorizer(Arc::new(grants::GrantEgressAuthorizer::new(
+            grant_plane.clone(),
+            audit.clone(),
+        ))
+            as Arc<dyn proxenos_endpoint::EgressAuthorizer>)
+    } else {
+        endpoint_state
     };
 
     // The inference-channel sink (v1.0/7.4): injected into both sandbox
@@ -1097,82 +1197,6 @@ async fn main() -> anyhow::Result<()> {
 
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
-
-    // gortyn/1.1 (ADR 0029): the factor-grant plane, built on every seat.
-    //
-    // The membership handle is allocated HERE rather than inside the mesh
-    // supervisor because two consumers need it and only one of them is the
-    // supervisor: `cfg.authorized` below hands it a clone, and the plane reads
-    // the same live set. That costs no mesh edge — `AuthorizedSet` is a
-    // `proxenos-mesh-cert` type — and it is what lets the plane exist before
-    // `MeshSupervisor::start`, and on a seat that has no supervisor at all.
-    //
-    // The subject may legitimately be absent: a seat that has never accepted a
-    // client has an empty `users` table, and the owner row is created by the
-    // first connection. The dispatch handshake latches it there
-    // (`observe_subject`, right after peer-credential resolution). Resolving it
-    // with `get_or_create_local_user` HERE instead would be a trap — on a
-    // root-run daemon that call would claim the single-user slot for root and
-    // permanently AutoCreateRefuse the real operator.
-    let grant_membership = Arc::new(std::sync::RwLock::new(
-        proxenos_mesh_cert::AuthorizedSet::default(),
-    ));
-    // The daemon keeps its OWN handle beside the plane's: `prune_expired` is an
-    // inherent method, deliberately not on the `GrantLedger` trait, because that
-    // trait is the verify seam and verify never prunes.
-    let grant_ledger = Arc::new(proxenos_kernel::SqliteGrantLedger::new(
-        store.pool().clone(),
-    ));
-    let grant_plane = Arc::new(proxenos_kernel::GrantPlane::new(
-        grant_ledger.clone(),
-        grant_membership.clone(),
-        grants::local_endpoint_id(&state_dir, mesh_file.is_some())?,
-        identity
-            .seat_user()
-            .await
-            .context("resolve the seat's owner user")?
-            .map(|u| u.id),
-        grant_settings.max_set_staleness_secs,
-        grant_settings.posture,
-    ));
-    tracing::info!(
-        target: "grants",
-        posture = grant_settings.posture.as_str(),
-        seat = grant_plane.seat_device_uuid().unwrap_or_default(),
-        subject = grant_plane.subject_user().unwrap_or_default(),
-        staleness_ceiling_secs = grant_settings.max_set_staleness_secs,
-        set_path = %grant_settings.set_path.display(),
-        "grant plane resolved"
-    );
-    // gortyn/1.1: the same fact on the TAMPER-EVIDENT log, not just in a
-    // rotating text file. This is what buys back the off switch's quietness —
-    // a local root can disarm enforcement exactly as it can reset the ledger
-    // (ADR 0029 decision 9), and at that privilege it already holds strictly
-    // larger levers; what disarming would otherwise add is silence. Posture is
-    // startup-only, so one row per boot is the complete history.
-    //
-    // `set_path` is deliberately NOT on the row: it is the INFO line's job, and
-    // the chain records state transitions rather than config text.
-    audit
-        .append_or_log(proxenos_audit::build_event(
-            proxenos_proto::audit::GrantPostureResolvedPayload {
-                posture: grant_settings.posture.as_str().to_owned(),
-                max_set_staleness_secs: grant_settings.max_set_staleness_secs,
-                // "" here means "this seat had no SOLE owner at this instant",
-                // which covers two different situations: an empty users table
-                // (the usual one — a seat that has never accepted a client, and
-                // the dispatch handshake latches the subject when the first one
-                // connects), and an AMBIGUOUS table of two or more, which never
-                // latches at all and under an armed posture denies every
-                // request. Only the first is transient.
-                subject_user: grant_plane.subject_user().unwrap_or_default(),
-            },
-            None,
-            None,
-            None,
-            None,
-        ))
-        .await;
 
     let kernel = Arc::new(Kernel::new(
         identity,
