@@ -150,19 +150,51 @@ enum DeviceIdentity {
         "yankee", "yellow", "zebra", "zulu",
     ]
 
+    /// Where a word rendering's PREIMAGE came from — the axis the ≥64-bit
+    /// policy dispatches on (gortyn/1.1 Chunk E).
+    enum WordPreimageOrigin {
+        /// An identifier this phone's own records already hold (a device
+        /// uuid in the baseline): the adversary cannot choose it, so the
+        /// 4-word family (32 bits) suffices for a cross-surface read.
+        case baselineHeld
+        /// Material the composer carried into the ceremony (key pairs
+        /// today; a recipe hash when phase 3 adopts one): a
+        /// composer-authored preimage makes a 32-bit rendering GRINDABLE
+        /// (keypairs re-drawn until the words collide), so this origin
+        /// must render ≥ 64 bits — the 8-word family.
+        case composerCarried
+    }
+
+    /// The word-family policy, applied at the one place words are drawn
+    /// from a digest: `baselineHeld` consumes 4 digest bytes,
+    /// `composerCarried` consumes 8 (the ≥64-bit rule). Every rendering
+    /// family routes through here so a FUTURE composer-carried preimage
+    /// (the recipe hash) cannot quietly ship on the short family — the
+    /// caller must name its origin.
+    static func render(
+        preimageOrigin: WordPreimageOrigin, digest: SHA256.Digest
+    ) -> String {
+        let wordCount: Int
+        switch preimageOrigin {
+        case .baselineHeld: wordCount = 4
+        case .composerCarried: wordCount = 8
+        }
+        return digest.prefix(wordCount)
+            .map { confirmationWordList[Int($0)] }
+            .joined(separator: "-")
+    }
+
     /// The confirmation words for a canonical device UUID: SHA-256 over
     /// the DOMAIN-PREFIXED 36-byte string, first 4 digest bytes each
-    /// indexing the word list, hyphen-joined. `nil` unless canonical —
+    /// indexing the word list, hyphen-joined (the `baselineHeld` origin —
+    /// the uuid is this phone's own record). `nil` unless canonical —
     /// words for a non-canonical spelling would silently differ from the
     /// canonical form's. Presentation-only: never on the wire, never an
     /// identifier, never compared by machines.
     static func confirmationWords(_ uuid: String) -> String? {
         guard isCanonicalDeviceUUID(uuid) else { return nil }
         let input = Data(confirmationWordsDomainLabel.utf8) + Data(uuid.utf8)
-        let digest = SHA256.hash(data: input)
-        return digest.prefix(4)
-            .map { confirmationWordList[Int($0)] }
-            .joined(separator: "-")
+        return render(preimageOrigin: .baselineHeld, digest: SHA256.hash(data: input))
     }
 
     // MARK: - Key-binding confirmation words (gortyn/1.1 Chunk E)
@@ -192,14 +224,14 @@ enum DeviceIdentity {
     ///
     /// `nil` unless BOTH halves are exactly 32 bytes — never an
     /// empty-segment form, which would invite confirming half an identity.
-    /// Presentation-only, like the UUID family.
+    /// Presentation-only, like the UUID family. Drawn through the
+    /// `composerCarried` policy arm — the pair is composer-supplied, the
+    /// exact grindable case the ≥64-bit rule exists for.
     static func keyBindingWords(endpointID: Data, capabilityPubkey: Data) -> String? {
         guard endpointID.count == 32, capabilityPubkey.count == 32 else { return nil }
         let input = Data(keyBindingWordsDomainLabel.utf8) + endpointID + capabilityPubkey
-        let digest = SHA256.hash(data: input)
-        return digest.prefix(8)
-            .map { confirmationWordList[Int($0)] }
-            .joined(separator: "-")
+        return render(
+            preimageOrigin: .composerCarried, digest: SHA256.hash(data: input))
     }
 
     // MARK: - Allocation (ADR 0030 decisions 2–3)

@@ -258,3 +258,413 @@ struct GrantDiff: Equatable {
         }
     }
 }
+
+// MARK: - The approval surface's canonical row strings (M5d)
+
+/// Approver-side naming context for grant rows: the petname map from the
+/// phone's OWN baseline. Naming comes from THIS side, structurally — no
+/// composer label field exists anywhere in the format.
+struct GrantNaming {
+    let petnames: [String: String]
+
+    /// The seat line: petname (when the operator has one) + uuid fragment
+    /// + the 4-word confirmation words — the baseline-held identity, all
+    /// three read from this side.
+    func seatLine(_ uuid: String) -> String {
+        let fragment = "…\(uuid.suffix(12))"
+        let words = DeviceIdentity.confirmationWords(uuid).map { " · \($0)" } ?? ""
+        if let petname = petnames[uuid] {
+            return "\(petname) · \(fragment)\(words)"
+        }
+        return "\(fragment)\(words)"
+    }
+}
+
+/// The canonical rows of ONE grant card — the exact strings the approver
+/// reads, produced from the semantic record (never composer display
+/// text). The view styles by `emphasis`; the render fixture (M6) pins the
+/// strings.
+struct GrantCard: Equatable {
+    struct Row: Equatable {
+        enum Emphasis: Equatable {
+            case plain
+            /// Verbatim free-form value — monospace, no normalization.
+            case monospace
+            /// A verbatim free-form value CARRYING non-ASCII scalars: the
+            /// view renders it monospace with every non-ASCII scalar in
+            /// the alarm color, and the exact-scalars WARNING row follows
+            /// directly beneath it.
+            case monospaceNonASCII
+            case badge
+            /// An affirmative wildcard bit — the amber `ANY …` badge
+            /// (never rendered as an empty list).
+            case anyBadge
+            /// THE dynamic-pointer row — visually distinct by contract:
+            /// coverage rides the seat's live model-class table, so this
+            /// must never read like a plain model list.
+            case dynamicPointer
+            case warning
+        }
+        let label: String
+        let value: String
+        let emphasis: Emphasis
+    }
+
+    let rows: [Row]
+
+    /// The LONG-LIVED badge threshold for one class: MORE THAN HALF the
+    /// class's validity ceiling (the repo's half-of-bound convention —
+    /// the staleness advisory's shape, applied to authorization
+    /// duration). Class-aware, so a modest window stays quiet while the
+    /// upper half of a class's allowed range — ceiling-maxed grants
+    /// included — reads as the standing authorization it is. `nil` for a
+    /// class this build cannot judge (a restored-forward baseline's
+    /// unknown class string): no badge, the card's raw class string
+    /// still renders.
+    static func longLivedThresholdSeconds(grantClass: String) -> UInt64? {
+        CeremonyRequest.GrantClass(rawValue: grantClass)
+            .map { $0.maxValiditySeconds / 2 }
+    }
+
+    init(
+        record: GrantBaselineRecord,
+        naming: GrantNaming,
+        isNewUser: Bool,
+        previouslyRevokedAtSeq: UInt64?
+    ) {
+        var rows: [Row] = []
+        rows.append(Row(label: "grant", value: record.grantID, emphasis: .monospace))
+        rows.append(Row(label: "class", value: record.grantClass, emphasis: .badge))
+        rows.append(
+            Row(
+                label: "seat", value: naming.seatLine(record.seatDeviceUUID),
+                emphasis: .monospace))
+        rows.append(
+            Row(
+                label: "subject",
+                value: "user \(record.subjectUser) — any principal, including agents",
+                emphasis: .plain))
+        if isNewUser {
+            rows.append(
+                Row(
+                    label: "subject",
+                    value: "NEW user identifier — first appearance on this phone",
+                    emphasis: .warning))
+        }
+        rows.append(
+            Row(
+                label: "window",
+                value: Self.windowText(
+                    notBefore: record.notBeforeUnix, expiresAt: record.expiresAtUnix),
+                emphasis: .plain))
+        if let threshold = Self.longLivedThresholdSeconds(grantClass: record.grantClass),
+            record.expiresAtUnix - record.notBeforeUnix > threshold
+        {
+            rows.append(
+                Row(
+                    label: "window",
+                    value: "LONG-LIVED — over half the \(record.grantClass) ceiling "
+                        + "(\(Self.durationText(threshold * 2)))",
+                    emphasis: .warning))
+        }
+        rows.append(
+            Row(
+                label: "budget",
+                value: record.useCount.map {
+                    "\($0) uses — spent per ATTEMPT, not per request"
+                } ?? "Unbounded",
+                emphasis: .plain))
+        if record.humanInLoop {
+            rows.append(
+                Row(
+                    label: "human in loop",
+                    value: "Requires a live human decision per use — no channel exists "
+                        + "yet, so this grant DENIES until one does",
+                    emphasis: .warning))
+        } else {
+            rows.append(
+                Row(
+                    label: "human in loop",
+                    value: "No per-use human decision required",
+                    emphasis: .plain))
+        }
+        if let seq = previouslyRevokedAtSeq {
+            rows.append(
+                Row(
+                    label: "history",
+                    value: "Previously revoked at set seq \(seq) — re-approving "
+                        + "re-arms it",
+                    emphasis: .warning))
+        }
+        rows.append(contentsOf: Self.bindingRows(record.binding, naming: naming))
+        self.rows = rows
+    }
+
+    // MARK: Binding rows — every dimension renders; `any_*` is a badge,
+    // never an empty list.
+
+    private static func bindingRows(
+        _ binding: GrantBaselineRecord.Binding, naming: GrantNaming
+    ) -> [Row] {
+        var rows: [Row] = []
+        switch binding {
+        case .sshAdmission(let dialerDeviceUUIDs, let targetServices):
+            for dialer in dialerDeviceUUIDs {
+                rows.append(
+                    Row(label: "dialer", value: naming.seatLine(dialer),
+                        emphasis: .monospace))
+            }
+            rows.append(
+                contentsOf: verbatimListRows(label: "target service", targetServices))
+        case .sshSigning(
+            let allowSelfRequester, let requesterDeviceUUIDs, let keyFingerprints,
+            let kinds, let anyUser, let users, let anyDestination,
+            let destHostkeyFingerprints, let allowUnboundDestination,
+            let sshsigNamespaces):
+            if allowSelfRequester {
+                rows.append(
+                    Row(label: "requester", value: "the seat itself (self-requester)",
+                        emphasis: .plain))
+            }
+            for requester in requesterDeviceUUIDs {
+                rows.append(
+                    Row(label: "requester", value: naming.seatLine(requester),
+                        emphasis: .monospace))
+            }
+            for fingerprint in keyFingerprints {
+                rows.append(Row(label: "key", value: fingerprint, emphasis: .monospace))
+            }
+            rows.append(contentsOf: verbatimListRows(label: "kind", kinds))
+            if anyUser {
+                rows.append(Row(label: "users", value: "ANY user", emphasis: .anyBadge))
+            } else {
+                rows.append(contentsOf: verbatimListRows(label: "user", users))
+            }
+            if anyDestination {
+                rows.append(
+                    Row(label: "destination", value: "ANY destination",
+                        emphasis: .anyBadge))
+            }
+            for fingerprint in destHostkeyFingerprints {
+                rows.append(
+                    Row(label: "destination", value: fingerprint, emphasis: .monospace))
+            }
+            if allowUnboundDestination {
+                rows.append(
+                    Row(
+                        label: "destination",
+                        value: "UNBOUND destination allowed — no host-key binding",
+                        emphasis: .anyBadge))
+            }
+            rows.append(
+                contentsOf: verbatimListRows(label: "sshsig namespace", sshsigNamespaces))
+        case .inferenceEgress(let providerScopes, let anyRequestClass, let requestClasses):
+            for scope in providerScopes {
+                rows.append(
+                    Row(label: "provider", value: scope.provider, emphasis: .monospace))
+                if scope.anyEndpointHost {
+                    rows.append(
+                        Row(label: "endpoint host", value: "ANY endpoint host",
+                            emphasis: .anyBadge))
+                } else {
+                    rows.append(
+                        Row(label: "endpoint host", value: scope.endpointHost,
+                            emphasis: .monospace))
+                }
+                if scope.anyModel {
+                    if anyRequestClass {
+                        rows.append(
+                            Row(label: "models", value: "ANY model", emphasis: .anyBadge))
+                    } else {
+                        // THE dynamic-pointer contract: any_model bounded by
+                        // the class dimension = coverage rides whatever the
+                        // seat's live table labels with these classes — never
+                        // a plain model list.
+                        let classes = requestClasses.map { "*\($0)*" }
+                            .joined(separator: " or ")
+                        rows.append(
+                            Row(
+                                label: "models",
+                                value: "▶ MODELS: DYNAMIC — whatever models this seat "
+                                    + "now or later labels \(classes)",
+                                emphasis: .dynamicPointer))
+                    }
+                } else {
+                    rows.append(contentsOf: verbatimListRows(label: "model", scope.models))
+                }
+            }
+            if anyRequestClass {
+                rows.append(
+                    Row(label: "request classes", value: "ANY request class",
+                        emphasis: .anyBadge))
+            } else if !requestClasses.isEmpty {
+                rows.append(
+                    contentsOf: verbatimListRows(label: "request class", requestClasses))
+            }
+        }
+        return rows
+    }
+
+    /// One verbatim row per free-form set member. A member carrying
+    /// non-ASCII scalars renders on the flagged emphasis (the view
+    /// paints those scalars in the alarm color) with the exact-scalars
+    /// WARNING row directly beneath it; same-set confusable pairs get
+    /// the `looks like:` flag.
+    private static func verbatimListRows(label: String, _ values: [String]) -> [Row] {
+        var rows: [Row] = []
+        for value in values {
+            if let twin = escapedTwin(value) {
+                rows.append(Row(label: label, value: value, emphasis: .monospaceNonASCII))
+                rows.append(
+                    Row(
+                        label: label,
+                        value: "contains non-ASCII characters — exact scalars: \(twin)",
+                        emphasis: .warning))
+            } else {
+                rows.append(Row(label: label, value: value, emphasis: .monospace))
+            }
+            if let lookalike = confusablePeer(of: value, in: values) {
+                rows.append(
+                    Row(
+                        label: label,
+                        value: "“\(value)” looks like: “\(lookalike)”",
+                        emphasis: .warning))
+            }
+        }
+        return rows
+    }
+
+    /// The fully-escaped twin of a free-form value — every scalar outside
+    /// printable ASCII as visible `\u{…}` — or `nil` when the value is
+    /// pure printable ASCII (no twin needed). The verbatim row stays; the
+    /// twin makes the EXACT scalars readable beside it, so a CJK model
+    /// name renders as itself AND as its code points.
+    static func escapedTwin(_ value: String) -> String? {
+        var escaped = ""
+        var hasNonASCII = false
+        for scalar in value.unicodeScalars {
+            if (0x20...0x7E).contains(scalar.value) {
+                escaped.unicodeScalars.append(scalar)
+            } else {
+                hasNonASCII = true
+                escaped += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            }
+        }
+        return hasNonASCII ? escaped : nil
+    }
+
+    /// A DIFFERENT member of the same set whose confusability skeleton
+    /// matches `value`'s — the `looks like:` flag's target. Best-effort
+    /// tripwire (NFKC + casefold + a curated homoglyph map), not a
+    /// completeness claim: the frozen scalar rule already refuses the
+    /// invisible ranges; this catches the readable lookalikes.
+    static func confusablePeer(of value: String, in set: [String]) -> String? {
+        let skeleton = confusableSkeleton(value)
+        return set.first { $0 != value && confusableSkeleton($0) == skeleton }
+    }
+
+    private static let confusableMap: [Character: Character] = [
+        // Cyrillic lowercase lookalikes → Latin.
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x",
+        "у": "y", "і": "i", "ѕ": "s", "ј": "j", "ԁ": "d", "ь": "b",
+        // Greek lowercase lookalikes → Latin.
+        "ο": "o", "α": "a", "ν": "v", "ι": "i", "κ": "k", "τ": "t",
+        "ρ": "p", "η": "n",
+        // Same-script classics.
+        "0": "o", "1": "l",
+    ]
+
+    private static func confusableSkeleton(_ value: String) -> String {
+        String(
+            value.precomposedStringWithCompatibilityMapping.lowercased().map {
+                confusableMap[$0] ?? $0
+            })
+    }
+
+    /// `2027-01-15 12:00 UTC → 2027-01-15 13:00 UTC (1 hour)` — a fixed
+    /// UTC rendering, deliberately formatter-deterministic (the render
+    /// fixture pins these strings).
+    static func windowText(notBefore: UInt64, expiresAt: UInt64) -> String {
+        "\(dateText(notBefore)) → \(dateText(expiresAt)) "
+            + "(\(durationText(expiresAt - notBefore)))"
+    }
+
+    static func dateText(_ unix: UInt64) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm 'UTC'"
+        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(unix)))
+    }
+
+    static func durationText(_ seconds: UInt64) -> String {
+        if seconds % 86_400 == 0, seconds > 0 {
+            let days = seconds / 86_400
+            return days == 1 ? "1 day" : "\(days) days"
+        }
+        if seconds % 3_600 == 0, seconds > 0 {
+            let hours = seconds / 3_600
+            return hours == 1 ? "1 hour" : "\(hours) hours"
+        }
+        return "\(seconds) s"
+    }
+}
+
+extension GrantDiff {
+    /// `Grant set: seq 7 → 8` — both seqs from the phone's baseline.
+    static func seqRow(oldSeq: UInt64, newSeq: UInt64) -> String {
+        "Grant set: seq \(oldSeq) → \(newSeq)"
+    }
+
+    /// The cadence duty (PRD, the resolved refresh-cadence decision):
+    /// "this set declares a refresh cadence of N" — or its explicit
+    /// absence, stated, never a silent missing row.
+    static func cadenceRow(_ refreshIntervalSecs: UInt64?) -> String {
+        guard let secs = refreshIntervalSecs else {
+            return "No declared refresh cadence"
+        }
+        return "This set declares a refresh cadence of "
+            + "\(GrantCard.durationText(secs))"
+    }
+
+    /// The scope row, stated AFFIRMATIVELY so a future scoped set is a
+    /// visible change, never a default nobody reads.
+    static let scopeRow = "Complete for: the whole fleet (every seat)"
+
+    /// The op-`none` line.
+    static let untouchedRow = "Grant plane: not touched by this ceremony"
+
+    /// The anchor-seeded recovery banner (persistent while
+    /// `inventoryRebuilt`).
+    static let rebuiltBanner =
+        "This phone's grant inventory was rebuilt — removals cannot be shown. "
+        + "Every requested grant reads as an addition; compare against the "
+        + "fleet's installed set before approving."
+
+    /// The REVOKED section header — first, always expanded.
+    static func revokedHeader(_ count: Int) -> String {
+        "No longer authorized — revoked by this ceremony (\(count))"
+    }
+
+    static func addedHeader(_ count: Int) -> String {
+        "Newly authorized (\(count))"
+    }
+
+    static func changedHeader(_ count: Int) -> String {
+        "Changed (\(count))"
+    }
+
+    /// The approve button's title carries the counts — the second leg of
+    /// the revocation triple-loudness (REVOKED-first sections, THIS, and
+    /// the revoke-everything acknowledgment).
+    static func approveTitle(epoch: UInt64, diff: GrantDiff?) -> String {
+        let base = "Approve & sign epoch \(epoch)"
+        guard let change = diff?.change else { return base }
+        var counts: [String] = []
+        if !change.added.isEmpty { counts.append("\(change.added.count) added") }
+        if !change.revoked.isEmpty { counts.append("\(change.revoked.count) REVOKED") }
+        if !change.changed.isEmpty { counts.append("\(change.changed.count) changed") }
+        let summary = counts.isEmpty ? "inventory unchanged" : counts.joined(separator: ", ")
+        return "\(base) · grant set seq \(change.newSeq) — \(summary)"
+    }
+}

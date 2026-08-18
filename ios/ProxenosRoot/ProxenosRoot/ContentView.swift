@@ -93,10 +93,14 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(model.signedExports) { export in
+                            // The label lists the actual files, so a
+                            // grant-set-bearing epoch reads as exactly what
+                            // it shares.
                             ShareLink(items: export.urls) {
                                 Label(
-                                    "Share epoch \(export.epoch) "
-                                        + "(root-pub.sec1 + snapshot-\(export.epoch).bin)",
+                                    "Share epoch \(export.epoch) ("
+                                        + export.urls.map(\.lastPathComponent)
+                                        .joined(separator: " + ") + ")",
                                     systemImage: "square.and.arrow.up")
                             }
                         }
@@ -173,9 +177,11 @@ struct ContentView: View {
                     This phone's ceremony records exist, but their restore \
                     witness is missing — the phone was likely RESTORED from a \
                     backup (or its passcode was removed). Restored records can \
-                    be stale, and a stale baseline also means stale \
-                    tombstones. Read the fleet's currently-installed epoch \
-                    from the Fleet pane of a seat you trust and enter it \
+                    be stale, and a stale baseline also means stale tombstones \
+                    and a stale grant record. Read the fleet's \
+                    currently-installed epoch from the Fleet pane of a seat \
+                    you trust — and its installed grant-set seq from the \
+                    Grants pane (0 if no set is installed) — and enter both \
                     below — the app never guesses.
                     """
                 )
@@ -192,9 +198,18 @@ struct ContentView: View {
             .keyboardType(.numberPad)
             .font(.body.monospaced())
 
+            TextField(
+                "Fleet's installed grant-set seq (0 if none)",
+                text: $model.confirmedGrantSeqText
+            )
+            .keyboardType(.numberPad)
+            .font(.body.monospaced())
+
             Toggle(isOn: $model.restoreConfirmed) {
-                Text("I read this epoch from a seat I trust, not from this request")
-                    .font(.footnote)
+                Text(
+                    "I read both numbers from a seat I trust, not from this request"
+                )
+                .font(.footnote)
             }
         }
         if let baseline = model.baseline {
@@ -316,13 +331,19 @@ struct ContentView: View {
                     "−", displayName(member.name), identityDetail(member.name), .red)
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
-                memberRow(
-                    "~", displayName(change.uuid),
-                    "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
-                    .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    memberRow(
+                        "~", displayName(change.uuid),
+                        "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
+                        .orange)
+                    keyBindingWordsRows(uuid: change.uuid)
+                }
             }
             ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
-                capabilityRow(change)
+                VStack(alignment: .leading, spacing: 2) {
+                    capabilityRow(change)
+                    keyBindingWordsRows(uuid: change.uuid)
+                }
             }
             if !diff.unchanged.isEmpty {
                 Text("\(diff.unchanged.count) unchanged")
@@ -361,6 +382,212 @@ struct ContentView: View {
                 }
             }
         }
+        // The grant-plane block (Chunk E): third in the screen order —
+        // Membership → Relays → Grant plane.
+        if let grantDiff = model.grantDiff {
+            grantPlaneRows(grantDiff)
+        }
+    }
+
+    /// The grant-plane approval sections: set-level rows (seq from the
+    /// phone's baseline, cadence, the affirmative fleet-scope row), then
+    /// REVOKED first and always expanded, ADDED, CHANGED with field-level
+    /// old → new sub-rows, and the collapsed unchanged count. Op `none`
+    /// renders the one untouched line.
+    @ViewBuilder
+    private func grantPlaneRows(_ grantDiff: GrantDiff) -> some View {
+        if let change = grantDiff.change {
+            Text(GrantDiff.seqRow(oldSeq: change.oldSeq, newSeq: change.newSeq))
+                .font(.callout.bold())
+            Text(GrantDiff.cadenceRow(change.refreshIntervalSecs))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text(GrantDiff.scopeRow)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if grantDiff.inventoryRebuilt {
+                Label {
+                    Text(GrantDiff.rebuiltBanner).font(.callout.bold())
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+            if change.revokesEverything {
+                // The third leg of the revocation triple-loudness — the
+                // ENGINE refuses without it; this is its UI half.
+                Toggle(isOn: $model.revokeAllAcknowledged) {
+                    Text(
+                        "I understand this ceremony revokes EVERY standing grant "
+                            + "(\(change.revoked.count)) — fleet-wide revocation "
+                            + "by omission")
+                    .font(.footnote.bold())
+                }
+            }
+            if !change.revoked.isEmpty {
+                Label {
+                    Text(GrantDiff.revokedHeader(change.revoked.count))
+                        .font(.callout.bold())
+                } icon: {
+                    Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+                }
+                ForEach(change.revoked) { record in
+                    grantCard(
+                        record, marker: "−", color: .red,
+                        newUsers: [], previouslyRevokedAtSeq: nil)
+                }
+            }
+            if !change.added.isEmpty {
+                Text(GrantDiff.addedHeader(change.added.count)).font(.callout.bold())
+                ForEach(change.added) { row in
+                    grantCard(
+                        row.record, marker: "+", color: .green,
+                        newUsers: change.newUserIdentifiers,
+                        previouslyRevokedAtSeq: row.previouslyRevokedAtSeq)
+                }
+            }
+            if !change.changed.isEmpty {
+                Text(GrantDiff.changedHeader(change.changed.count)).font(.callout.bold())
+                ForEach(change.changed) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        grantCard(
+                            row.new, marker: "~", color: .orange,
+                            newUsers: change.newUserIdentifiers,
+                            previouslyRevokedAtSeq: nil)
+                        ForEach(row.fieldChanges, id: \.field) { fieldChange in
+                            Text(
+                                "\(fieldChange.field): \(fieldChange.old) → "
+                                    + "\(fieldChange.new)")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            if !change.unchanged.isEmpty {
+                Text("\(change.unchanged.count) grants unchanged")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Text(GrantDiff.untouchedRow)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// One grant card: the canonical rows from the view-model, styled by
+    /// emphasis — the dynamic-pointer row deliberately unlike any list
+    /// row, the `ANY …` badges amber.
+    private func grantCard(
+        _ record: GrantBaselineRecord, marker: String, color: Color,
+        newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
+    ) -> some View {
+        let effective = model.baseline ?? model.recoveredBaseline
+        let card = GrantCard(
+            record: record,
+            naming: GrantNaming(petnames: effective?.petnames ?? [:]),
+            isNewUser: newUsers.contains(record.subjectUser),
+            previouslyRevokedAtSeq: previouslyRevokedAtSeq)
+        return HStack(alignment: .firstTextBaseline) {
+            Text(marker)
+                .font(.body.monospaced().bold())
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(card.rows.enumerated()), id: \.offset) { _, row in
+                    grantCardRow(row)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func grantCardRow(_ row: GrantCard.Row) -> some View {
+        switch row.emphasis {
+        case .plain:
+            Text("\(row.label): \(row.value)").font(.footnote)
+        case .monospace:
+            Text("\(row.label): \(row.value)").font(.footnote.monospaced())
+        case .monospaceNonASCII:
+            // The verbatim value stays readable; every non-ASCII scalar
+            // is painted the alarm color so the unusual characters are
+            // visible IN PLACE (the exact-scalars warning row follows).
+            Text(highlightingNonASCII(row.value, prefix: "\(row.label): "))
+                .font(.footnote.monospaced())
+        case .badge:
+            Text(row.value)
+                .font(.caption.bold())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.blue.opacity(0.15)))
+        case .anyBadge:
+            Text(row.value)
+                .font(.caption.bold())
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.orange.opacity(0.15)))
+        case .dynamicPointer:
+            Text(row.value)
+                .font(.footnote.bold())
+                .foregroundStyle(.purple)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.12)))
+        case .warning:
+            Label {
+                Text(row.value).font(.footnote.bold())
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    /// The 8-word key-binding words on a key-change row (Chunk E): the
+    /// old pair above the new — the operator compares the seat-side
+    /// rendering against what this ceremony signs.
+    @ViewBuilder
+    private func keyBindingWordsRows(uuid: String) -> some View {
+        let old = (model.baseline?.members.first { $0.name == uuid }).flatMap {
+            pairWords(endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
+        }
+        let new = (model.request?.existing.first { $0.uuid == uuid }).flatMap {
+            pairWords(endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
+        }
+        if let old {
+            Text("was: \(old)")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+        }
+        if let new {
+            Text("now: \(new)")
+                .font(.caption.monospaced())
+        }
+    }
+
+    private func pairWords(endpointHex: String, capabilityHex: String?) -> String? {
+        guard let capabilityHex,
+            let endpoint = Data(hexString: endpointHex),
+            let capability = Data(hexString: capabilityHex)
+        else { return nil }
+        return DeviceIdentity.keyBindingWords(
+            endpointID: endpoint, capabilityPubkey: capability)
+    }
+
+    /// The verbatim value with every non-ASCII scalar in the alarm
+    /// color — the characters stay in place, the color says exactly
+    /// which ones are unusual.
+    private func highlightingNonASCII(_ value: String, prefix: String) -> AttributedString {
+        var result = AttributedString(prefix)
+        for scalar in value.unicodeScalars {
+            var piece = AttributedString(String(scalar))
+            if !(0x20...0x7E).contains(scalar.value) {
+                piece.foregroundColor = .red
+            }
+            result += piece
+        }
+        return result
     }
 
     /// One enrolling member (gortyn/1.1): the identity THIS phone
@@ -491,13 +718,16 @@ struct ContentView: View {
             Button {
                 model.approveAndSign()
             } label: {
+                // The counts ride the button (the revocation
+                // triple-loudness's second leg).
                 Label(
-                    "Approve & sign epoch \(epoch)",
+                    GrantDiff.approveTitle(epoch: epoch, diff: model.grantDiff),
                     systemImage: "signature")
             }
             .disabled(
                 model.busy || !model.rootExists || !model.lossPathSatisfied
                     || !model.reconciliationSatisfied
+                    || !model.revokeAllSatisfied
                     || !model.preflightRefusals.isEmpty)
         }
     }
@@ -570,6 +800,14 @@ final class CeremonyModel {
     /// from the store itself, so no UI state reaches the engine.
     var recoveredBaseline: Baseline?
     var diff: MembershipDiff?
+    /// The grant-plane diff (Chunk E) — computed beside the membership
+    /// diff from the same effective baseline, rendered as its own screen
+    /// section (Membership → Relays → Grant plane).
+    var grantDiff: GrantDiff?
+    /// The engine-enforced revoke-everything acknowledgment's UI half —
+    /// surfaced only when the request's empty record list revokes a
+    /// non-empty standing set.
+    var revokeAllAcknowledged = false
     /// The identities allocated at IMPORT (aligned with `request.new`) so
     /// the approver SEES what they approve; sign binds exactly these.
     var allocatedNewUUIDs: [String] = []
@@ -589,6 +827,11 @@ final class CeremonyModel {
     /// fleet's installed epoch (read off a trusted seat's Fleet pane).
     var witnessIntact = true
     var confirmedInstalledText = ""
+    /// The grant plane's reconciliation twin (Chunk E): the fleet's
+    /// installed grant-set seq, read from a trusted seat's Grants pane —
+    /// 0 when no set is installed. The engine demands BOTH numbers in
+    /// the witness-absent state.
+    var confirmedGrantSeqText = ""
     var restoreConfirmed = false
     var signedExports: [SignedExport] = SignedExport.loadAll()
     var status: String?
@@ -621,11 +864,21 @@ final class CeremonyModel {
         !witnessIntact && (baseline != nil || recoveredBaseline != nil || baselineCorrupt)
     }
 
-    /// Satisfied when not needed, or when the operator has typed a
-    /// parseable fleet epoch AND set the independent-verification toggle.
+    /// Satisfied when not needed, or when the operator has typed BOTH
+    /// parseable fleet numbers (epoch + grant seq) AND set the
+    /// independent-verification toggle — mirroring the engine's widened
+    /// gate exactly.
     var reconciliationSatisfied: Bool {
         !restoreReconciliationNeeded
-            || (UInt64(confirmedInstalledText) != nil && restoreConfirmed)
+            || (UInt64(confirmedInstalledText) != nil
+                && UInt64(confirmedGrantSeqText) != nil && restoreConfirmed)
+    }
+
+    /// Satisfied unless the request revokes a non-empty standing set —
+    /// then the explicit toggle must be on (the engine refuses anyway;
+    /// this keeps the button honest).
+    var revokeAllSatisfied: Bool {
+        !(grantDiff?.change?.revokesEverything ?? false) || revokeAllAcknowledged
     }
 
     func createRoot() {
@@ -689,6 +942,11 @@ final class CeremonyModel {
                 existing: loaded.existing,
                 new: loaded.new,
                 requestedRelays: loaded.relays)
+            grantDiff = GrantDiff.compute(
+                baseline: effective?.grants,
+                knownUserIDs: effective?.knownUserIDs,
+                grants: loaded.grants)
+            revokeAllAcknowledged = false
             // Allocate every new member's identity NOW so the diff shows
             // the exact uuids approval will bind (ADR 0030: the phone
             // allocates; a re-import re-allocates — nothing persists
@@ -709,6 +967,7 @@ final class CeremonyModel {
                 recovering: baseline == nil && recoveredBaseline != nil)
             witnessIntact = store.restoreWitnessPresent()
             confirmedInstalledText = ""
+            confirmedGrantSeqText = ""
             restoreConfirmed = false
             confirmedEpochText = ""
             lossConfirmed = false
@@ -719,6 +978,7 @@ final class CeremonyModel {
         } catch {
             request = nil
             diff = nil
+            grantDiff = nil
             recoveredBaseline = nil
             preflightRefusals = []
             lastError = presentableDescription(error)
@@ -748,6 +1008,9 @@ final class CeremonyModel {
                 confirmedLastSignedEpoch: confirmed,
                 confirmedInstalledEpoch: restoreReconciliationNeeded
                     ? UInt64(confirmedInstalledText) : nil,
+                confirmedInstalledGrantSeq: restoreReconciliationNeeded
+                    ? UInt64(confirmedGrantSeqText) : nil,
+                revokeAllAcknowledged: revokeAllAcknowledged,
                 allocatedNewUUIDs: allocatedNewUUIDs,
                 newMemberPetnames: editedPetnames.map { name in
                     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -756,6 +1019,8 @@ final class CeremonyModel {
 
             // Persist under Documents (future/0044): a durable export per
             // epoch, never the purgeable tmp dir, never import-clobbered.
+            // The grant set — public authorization metadata, never secrets
+            // (ADR 0029 d9) — exports beside the snapshot.
             let dir = SignedExport.directory(forEpoch: artifacts.epoch)
             try FileManager.default.createDirectory(
                 at: dir, withIntermediateDirectories: true)
@@ -763,11 +1028,16 @@ final class CeremonyModel {
                 to: dir.appendingPathComponent("root-pub.sec1"))
             try artifacts.snapshot.write(
                 to: dir.appendingPathComponent("snapshot-\(artifacts.epoch).bin"))
+            if let grantSet = artifacts.grantSet, let seq = artifacts.grantSetSeq {
+                try grantSet.write(
+                    to: dir.appendingPathComponent("grant-set-\(seq).bin"))
+            }
             signedExports = SignedExport.loadAll()
             let elapsed = Date().timeIntervalSince(started)
+            let grantSuffix = artifacts.grantSetSeq.map { " + grant set seq \($0)" } ?? ""
             status = String(
-                format: "Signed epoch %llu: %d certs + the snapshot in %.1f s",
-                artifacts.epoch, artifacts.certCount, elapsed)
+                format: "Signed epoch %llu: %d certs + the snapshot%@ in %.1f s",
+                artifacts.epoch, artifacts.certCount, grantSuffix, elapsed)
             rootExists = true
             baseline = try? store.load()
             baselineCorrupt = false
@@ -785,6 +1055,8 @@ final class CeremonyModel {
             // rows that provoked it.
             self.request = nil  // `guard let request` shadows the property
             diff = nil
+            grantDiff = nil
+            revokeAllAcknowledged = false
             allocatedNewUUIDs = []
             editedPetnames = []
             preflightRefusals = []
@@ -793,6 +1065,7 @@ final class CeremonyModel {
             // The save that recorded this ceremony re-armed the witness.
             witnessIntact = store.restoreWitnessPresent()
             confirmedInstalledText = ""
+            confirmedGrantSeqText = ""
             restoreConfirmed = false
         } catch {
             lastError = presentableDescription(error)
