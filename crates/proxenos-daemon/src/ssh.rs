@@ -19,13 +19,17 @@
 //! | | predicate | membership set | ledger | staleness | audits |
 //! |---|---|---|---|---|---|
 //! | [`SshHandler::admit`] | `verify_against` | the stream's | SPENT | enforced | yes |
-//! | [`SshHandler::retains`] | `covered_against` | the stream's | skipped | skipped | no |
+//! | [`SshHandler::retains`] | `covered_against` | the live one, per sweep tick | skipped | skipped | no |
 //! | [`signing_verdict`] | `verify` | LIVE | SPENT | enforced | yes |
 //!
 //! Signing takes the LIVE membership handle because a SIGN_REQUEST arrives on
 //! an agent socket rather than on a mesh stream: there is no per-stream
 //! snapshot it could answer against, so the current set is both the right one
-//! and the only one available.
+//! and the only one available. Retention reads the live set too — the sweep
+//! passes what it holds at each tick — and for the opposite reason: it
+//! re-checks a standing stream against CURRENT authority, and answering
+//! against the set the stream was admitted under would let revocation never
+//! catch up with it.
 //!
 //! Admission is a NEW operation. Retention asks whether an ALREADY-ADMITTED
 //! stream may stay up — an exhausted budget is not a withdrawal of
@@ -122,6 +126,21 @@ impl SshHandler for KernelSshHandler {
     }
 
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool {
+        // The ADVISORY collapse, at the fourth surface the posture touches.
+        // Without it `audit` is HARSHER than `on` here, an inversion: an
+        // uncovered open is admitted advisory (its denial recorded), recorded
+        // on the connection, and the next sweep tick would find it uncovered
+        // and close the whole CONNECTION — covered streams included, and with
+        // no row, since retention audits nothing — where `on` refuses only
+        // the STREAM and the connection stands. Audit observes and never
+        // enforces, the sweep included; the membership clause (kind-agnostic,
+        // and first) still tears down a revoked peer, and posture is
+        // startup-only, so nothing transitions mid-run. Collapsing HERE
+        // rather than by skipping the `SshAdmitted` record keeps every parked
+        // stream recorded and sweepable.
+        if self.plane.posture() == EnforcePosture::Audit {
+            return true;
+        }
         // Posture `off` never reaches here: the sweep clause is gated on a
         // configured handler, and an unarmed seat's handler still answers —
         // `covered_against` denies on an absent set, so an `off` seat that
@@ -899,6 +918,28 @@ mod tests {
         assert!(
             !rig.handler.retains(endpoint(2), &rig.set, "telnet"),
             "a service the binding does not name is not retained"
+        );
+    }
+
+    /// The advisory collapse at the RETENTION predicate — the fourth surface
+    /// the posture touches. Without it `audit` is harsher than `on`: an
+    /// uncovered open is admitted advisory and recorded on the connection, so
+    /// the very next sweep tick would close the whole CONNECTION (covered
+    /// streams included, with no audit row) where `on` refuses only the
+    /// stream and the connection stands.
+    #[tokio::test]
+    async fn an_audit_posture_never_sweeps_an_admitted_stream() {
+        let rig = Rig::new(EnforcePosture::Audit);
+        // No grant set at all — the harshest coverage answer there is.
+        assert_eq!(
+            rig.admit().await,
+            SshAdmission::Accepted,
+            "audit admits advisory"
+        );
+        assert!(
+            rig.retains(),
+            "audit observes and never enforces, the sweep included — what it \
+             admitted advisory it must not tear down a tick later"
         );
     }
 

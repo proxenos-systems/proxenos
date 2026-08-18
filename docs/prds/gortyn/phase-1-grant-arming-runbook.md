@@ -90,7 +90,9 @@ In this posture the seat computes the whole verdict, writes it to the audit
 chain with `advisory = true`, and **serves the request anyway**. A denial that
 would have happened appears as a row instead of an outage. An `advisory` row
 can never be misread as a refusal that occurred — that is what the field is
-for.
+for. The mesh sweep is advisory too: an audit seat never closes an admitted
+ssh connection for lost grant coverage, so nothing an audit seat admitted
+flaps while you read the rows.
 
 What to look for in the chain:
 

@@ -3507,7 +3507,12 @@ turn a verdict into a refusal, and how an operator reads it back. The grant
   the row. The raw `Verdict` is never returned across a seam, because
   `Verdict::Allow` carries a `grant_id` and an advisory denial has none — a
   point that returned it would push the collapse onto its caller and make
-  `audit` refuse where the other points allow.
+  `audit` refuse where the other points allow. The RETENTION predicate
+  collapses too: under `audit`, `KernelSshHandler::retains` answers true,
+  because a sweep that closed an advisory-admitted connection would make
+  `audit` HARSHER than `on` at the connection level — `on` refuses only the
+  uncovered stream and the connection stands. Audit observes and never
+  enforces, the sweep included; membership teardown is unaffected.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
