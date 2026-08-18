@@ -365,7 +365,7 @@ gesture and says so.
 > Evidence: `results/M1.1-d.jsonl` — 8 evaluated criteria PASS + G6's
 > human-mediated baseline deferred (trigger: ceremony-v5's grant block,
 > Chunk E); verdict mechanically computed (the jq line is in the record's
-> notes); 8 transcripts beside it. ADR 0029 flipped Accepted on this
+> notes); 7 transcripts beside it. ADR 0029 flipped Accepted on this
 > evidence (its criterion is G1–G5). Per-gate close texts:
 >
 > - **G1** — recorded, not rebuilt (structurally done by PR-2): the three
@@ -391,19 +391,22 @@ gesture and says so.
 >   promises was tick-bounded — unreachable ≤ 2 s on the 5 s default
 >   cadence. Chunk D built the wake (`install_grant_set` →
 >   `GrantSweepClient` → `Event::GrantSetInstalled` → immediate `sweep()`,
->   operator-approved at plan review) and THEN measured: a live parked
+>   operator-approved at plan review), paired with an immediate retention
+>   recheck after `SshAdmitted` is recorded so either event ordering closes,
+>   and THEN measured: a live parked
 >   `proxenos/ssh/1` stream between two real iroh endpoints, production
 >   `KernelSshHandler`, posture `on` (an `audit` seat never grant-sweeps),
->   torn down 1,593 µs after the revoking install with the poll tick parked
->   at an hour — the wake provably the only cause. The backstop measured
->   independently: 193 ms on a 500 ms tick with the wake absent. Pinned by
+>   torn down 3,872 µs from the start of the revoking install with the poll
+>   tick parked at an hour — an event-driven recheck is the only cause. The
+>   backstop measured independently: 195 ms on a 500 ms tick with the wake
+>   absent. Pinned by
 >   `g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_tick`
 >   + `g3_backstop_the_poll_tick_tears_down_without_the_wake` (daemon
 >   `grants/spike.rs`) and the supervisor-side
->   `a_grant_set_install_wake_sweeps_immediately_without_a_tick`; proved to
->   discriminate by splicing the wake call out of `install_grant_set` — run
->   A times out at PATIENCE while run B still passes — and the arm's
->   `sweep()` out supervisor-side (fails at the teardown assert).
+>   `a_grant_set_install_wake_sweeps_immediately_without_a_tick` +
+>   `an_install_wake_before_ssh_admitted_is_closed_by_the_admission_recheck`;
+>   the two deterministic tests discriminate the normal and inverse event
+>   orderings respectively by splicing out their corresponding `sweep()`.
 > - **G4** — both clauses at BOTH layers: the ledger
 >   (`g4_concurrency_…`/`g4_persistence_…`, Chunk B) and the verdict path
 >   over a SIGNED count-of-1 grant
@@ -707,7 +710,7 @@ phase of its own); any snapshot format change.
   1` control, exactly the membership-epoch shape), one courier drop per
   change, and fleet-wide revocation-by-omission in ONE ceremony, where
   per-seat sets would need N signatures + N deliveries with each seat's
-  teardown waiting on its own courier (the 1.6 ms install→teardown holds
+  teardown waiting on its own courier (the 3.9 ms install→teardown holds
   per seat either way; DELIVERY is what multiplies). Authority is per-seat
   regardless — each record carries its own `seat_device_uuid`.
   **Per-seat scoping is the format's RETAINED escape hatch, not removed**:

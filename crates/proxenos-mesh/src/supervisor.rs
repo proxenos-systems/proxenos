@@ -451,9 +451,10 @@ pub(crate) enum Event {
     },
     /// A stream on an ssh connection was ADMITTED (gortyn/1.1 — the
     /// `serve_ssh_conn` task sends these): the loop records the target service
-    /// on the supervised connection, which is the grant sweep's retention
-    /// input. Sent BEFORE the stream parks, so a parked stream the loop never
-    /// learned about cannot exist.
+    /// on the supervised connection, then immediately re-runs retention
+    /// against the current grant set. The recheck closes the inverse ordering
+    /// with `GrantSetInstalled`: whether the install wake or this event reaches
+    /// the loop first, one of them sweeps with the admission recorded.
     SshAdmitted {
         key: ConnKey,
         target_service: String,
@@ -2475,30 +2476,41 @@ impl SupervisorCore {
                 // A missing entry means the sweep or a close already removed
                 // the connection between the admit and this message; the
                 // stream's park dies with it, so there is nothing to record.
-                self.with_entry(key, |e| {
-                    // THE load-bearing half of the sweep landmine's defense.
-                    // The grant clause only ever fires on a connection with a
-                    // non-empty `admitted_services`, so what actually keeps
-                    // ssh admission policy off presence/a2a/coord/inference is
-                    // that their lists stay EMPTY — not the clause's own
-                    // `ConnKind::Ssh` conjunct, which is unreachable
-                    // belt-and-braces while this guard holds. Enforced here,
-                    // at the one place the list can be written, rather than
-                    // left to the sender: `serve_ssh_conn` is the only current
-                    // sender, and "the only caller is careful" is not a
-                    // property a reviewer can check.
-                    if e.kind != ConnKind::Ssh {
-                        tracing::warn!(
-                            target: "mesh",
-                            peer = %hex(&key.peer),
-                            "ssh admission recorded against a non-ssh connection; ignoring"
-                        );
-                        return;
-                    }
-                    if !e.admitted_services.contains(&target_service) {
-                        e.admitted_services.push(target_service.clone());
-                    }
-                });
+                let recorded = self
+                    .with_entry(key, |e| {
+                        // THE load-bearing half of the sweep landmine's defense.
+                        // The grant clause only ever fires on a connection with a
+                        // non-empty `admitted_services`, so what actually keeps
+                        // ssh admission policy off presence/a2a/coord/inference is
+                        // that their lists stay EMPTY — not the clause's own
+                        // `ConnKind::Ssh` conjunct, which is unreachable
+                        // belt-and-braces while this guard holds. Enforced here,
+                        // at the one place the list can be written, rather than
+                        // left to the sender: `serve_ssh_conn` is the only current
+                        // sender, and "the only caller is careful" is not a
+                        // property a reviewer can check.
+                        if e.kind != ConnKind::Ssh {
+                            tracing::warn!(
+                                target: "mesh",
+                                peer = %hex(&key.peer),
+                                "ssh admission recorded against a non-ssh connection; ignoring"
+                            );
+                            return false;
+                        }
+                        if !e.admitted_services.contains(&target_service) {
+                            e.admitted_services.push(target_service.clone());
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if recorded {
+                    // The install wake can overtake an async admission before
+                    // this event is enqueued. Sweep after recording too, so
+                    // both event orders consult the new set with the admitted
+                    // service visible. Idempotence makes the common
+                    // admission-before-wake ordering harmlessly redundant.
+                    self.sweep();
+                }
             }
         }
     }
@@ -7852,10 +7864,11 @@ mod tests {
             None,
         );
         assert!(core.try_install(&snap1, SnapshotSource::File).installed());
-        // Coverage is GONE for every service this handler is asked about.
+        // Coverage is present while the admission events are recorded. The
+        // test then revokes it before the explicit tick under test.
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: true,
-            retain: false,
+            retain: true,
         }));
         core.coord = Some(Arc::new(CoordServerState::new(
             root.root_public_sec1(),
@@ -7920,6 +7933,10 @@ mod tests {
             vec!["ssh".to_string()]
         );
 
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
         // No membership change and no epoch advance: the ONLY thing that can
         // close anything on this tick is the grant clause.
         core.on_tick(None);
@@ -8033,11 +8050,11 @@ mod tests {
             None,
         );
         assert!(core.try_install(&snap1, SnapshotSource::File).installed());
-        // The handler answers "coverage gone" — the state a revoking install
-        // has just produced by the time the wake arrives.
+        // Coverage is present when the stream is admitted. It flips to gone
+        // immediately before the install wake under test.
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: true,
-            retain: false,
+            retain: true,
         }));
         core.coord = Some(Arc::new(CoordServerState::new(
             root.root_public_sec1(),
@@ -8069,6 +8086,10 @@ mod tests {
             "nothing closed yet — the wake, not admission or registration, is              what is under test"
         );
 
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
         core.on_event(Event::GrantSetInstalled);
 
         assert_eq!(
@@ -8079,6 +8100,79 @@ mod tests {
         assert!(
             coord_conn.closes().is_empty(),
             "the wake runs THE sweep, scoping included — a non-ssh conn              survives it exactly as it survives the tick's"
+        );
+    }
+
+    /// The inverse ordering of the install-wake path: an async admission may
+    /// verify against the old set, then a revoking install can reach the loop
+    /// before the serve task enqueues `SshAdmitted`. The wake sees no recorded
+    /// service and correctly spares the connection; processing the admission
+    /// must then recheck retention and close it without waiting for a tick.
+    #[tokio::test]
+    async fn an_install_wake_before_ssh_admitted_is_closed_by_the_admission_recheck() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
+
+        let ssh_conn = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(ssh_conn.clone()), Direction::TheyDialed);
+        let ssh_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Ssh)
+                .expect("the ssh conn registered")
+                .id,
+        };
+
+        core.on_event(Event::GrantSetInstalled);
+        assert!(
+            ssh_conn.closes().is_empty(),
+            "the early wake cannot revoke an admission the loop has not recorded"
+        );
+
+        core.on_event(Event::SshAdmitted {
+            key: ssh_key,
+            target_service: "ssh".into(),
+        });
+        assert_eq!(
+            ssh_conn.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "recording the overtaken admission rechecks the current set immediately"
+        );
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the inverse ordering closes and removes the connection without a tick"
         );
     }
 

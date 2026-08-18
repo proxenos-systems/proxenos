@@ -3414,8 +3414,10 @@ turn a verdict into a refusal, and how an operator reads it back. The grant
   the coordinator-snapshot immediate-sweep mould — placed on the ONE install
   gate so every delivery source (file today, coordinator carriage later)
   inherits it, fire-and-forget (a stopped supervisor holds no live
-  connections), with the every-tick sweep as the load-bearing backstop.
-  Measured on the spike's live leg: 1,593 µs install→teardown with the tick
+  connections). `SshAdmitted` rechecks retention immediately after recording
+  so an install wake that overtakes admission cannot miss the live stream;
+  the every-tick sweep remains the load-bearing backstop. Measured on the
+  spike's live leg: 3,872 µs from install start to teardown with the tick
   parked; the backstop alone tears down within one tick
   (`results/M1.1-d.jsonl`, G3).
 - **A PARK is not a rejection.** Before a membership snapshot binds this seat's

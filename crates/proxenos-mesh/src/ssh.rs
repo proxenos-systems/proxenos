@@ -312,12 +312,12 @@ async fn serve_one_ssh_stream(
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh acceptance write error");
                 return;
             }
-            // Record the admission on the supervised connection BEFORE
-            // parking: the sweep's retention clause reads exactly this list,
-            // so a park the loop never learned about would be unsweepable.
-            // A full channel or a stopped loop means the supervisor is gone,
-            // and parking against a registry that will never sweep is the one
-            // outcome worth refusing.
+            // Queue the admission BEFORE parking. A full channel backpressures
+            // this task until the loop makes room; a closed channel means the
+            // supervisor is gone and refuses the park. When the loop processes
+            // the event it records the service and immediately rechecks the
+            // current grant set, so an install wake that overtook this send
+            // cannot leave the parked stream unsweepable.
             if tx
                 .send(Event::SshAdmitted {
                     key,
@@ -562,11 +562,11 @@ mod wire_tests {
         task.abort();
     }
 
-    /// An ACCEPTANCE answers, records the admission on the supervised
-    /// connection BEFORE parking (so a parked stream the loop never learned
-    /// about cannot exist), and then holds the stream open.
+    /// An ACCEPTANCE answers, queues the admission for the supervisor BEFORE
+    /// parking, and then holds the stream open. The supervisor-side test pins
+    /// processing and the immediate retention recheck.
     #[tokio::test]
-    async fn an_acceptance_records_the_admission_then_parks_the_stream() {
+    async fn an_acceptance_queues_the_admission_then_parks_the_stream() {
         let (mut theirs, mut rx, closes, task) = drive(true).await;
         write_frame(
             &mut theirs,

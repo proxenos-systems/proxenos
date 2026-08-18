@@ -323,9 +323,9 @@ impl LiveLeg {
     }
 
     /// Dial, open, be admitted, and confirm the stream PARKS: the settle read
-    /// must time out rather than EOF. The settle also orders the serve task's
-    /// `SshAdmitted` record (sent before its park) well before any later
-    /// wake on the same loop channel.
+    /// must time out rather than EOF. This is a liveness assertion, not an
+    /// event-ordering barrier; the supervisor makes either relative ordering
+    /// of `SshAdmitted` and `GrantSetInstalled` safe.
     async fn park_admitted_stream(
         &self,
     ) -> (
@@ -372,12 +372,10 @@ impl LiveLeg {
     /// Await the connection's close and require the sweep's signature:
     /// application code [`CLOSE_REVOKED`] with the grant plane's reason
     /// bytes, distinguishable from membership revocation's `b"revoked"`.
-    async fn await_grant_revoked_close(&self, conn: &dyn proxenos_ipc::MeshConn) -> Duration {
-        let t0 = Instant::now();
+    async fn await_grant_revoked_close(&self, conn: &dyn proxenos_ipc::MeshConn) {
         let cause = tokio::time::timeout(PATIENCE, conn.closed())
             .await
             .expect("the sweep must close the parked ssh connection");
-        let elapsed = t0.elapsed();
         match cause {
             CloseCause::Peer { code, reason } => {
                 assert_eq!(code, u64::from(CLOSE_REVOKED));
@@ -385,7 +383,6 @@ impl LiveLeg {
             }
             other => panic!("expected the grant-revoked close, got {other:?}"),
         }
-        elapsed
     }
 
     async fn stop(self) {
@@ -412,7 +409,8 @@ async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_ti
     let t_install = Instant::now();
     leg.install(2, false, true).await;
     let installed_in = t_install.elapsed();
-    let teardown_in = leg.await_grant_revoked_close(conn.as_ref()).await;
+    leg.await_grant_revoked_close(conn.as_ref()).await;
+    let install_to_teardown = t_install.elapsed();
 
     emit_evidence(
         "g3-run-a-install-triggered.json",
@@ -421,8 +419,8 @@ async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_ti
             "poll_interval_secs": 3600,
             "install_ms": installed_in.as_millis() as u64,
             "install_us": installed_in.as_micros() as u64,
-            "install_to_teardown_ms": teardown_in.as_millis() as u64,
-            "install_to_teardown_us": teardown_in.as_micros() as u64,
+            "install_to_teardown_ms": install_to_teardown.as_millis() as u64,
+            "install_to_teardown_us": install_to_teardown.as_micros() as u64,
             "close_code": CLOSE_REVOKED,
             "close_reason": "grant-revoked",
         }),
@@ -524,7 +522,8 @@ async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
     let t_install = Instant::now();
     leg.install(2, false, false).await;
     let installed_in = t_install.elapsed();
-    let teardown_in = leg.await_grant_revoked_close(conn.as_ref()).await;
+    leg.await_grant_revoked_close(conn.as_ref()).await;
+    let install_to_teardown = t_install.elapsed();
 
     emit_evidence(
         "g3-run-b-tick-backstop.json",
@@ -533,8 +532,8 @@ async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
             "poll_interval_ms": 500,
             "install_ms": installed_in.as_millis() as u64,
             "install_us": installed_in.as_micros() as u64,
-            "install_to_teardown_ms": teardown_in.as_millis() as u64,
-            "install_to_teardown_us": teardown_in.as_micros() as u64,
+            "install_to_teardown_ms": install_to_teardown.as_millis() as u64,
+            "install_to_teardown_us": install_to_teardown.as_micros() as u64,
             "close_code": CLOSE_REVOKED,
             "close_reason": "grant-revoked",
         }),

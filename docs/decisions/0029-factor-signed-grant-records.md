@@ -312,10 +312,11 @@ file-based ceremony I/O as a load-bearing isolation property.
      grant-set install gate to the mesh sweep before it): `install_grant_set`
      fires `GrantSweepClient` → `Event::GrantSetInstalled` → an immediate
      `sweep()`, on the one install gate so every delivery source inherits
-     it, in the coordinator-snapshot immediate-sweep mould. Measured on the
-     live spike leg: 1,593 µs install→teardown with the tick parked (the
-     wake provably the only cause); the every-tick backstop alone tears
-     down at ≤ one tick (193 ms on a 500 ms test cadence). Evidence:
+     it, in the coordinator-snapshot immediate-sweep mould. `SshAdmitted`
+     also rechecks after recording, closing the inverse event ordering.
+     Measured on the live spike leg: 3,872 µs from install start to teardown
+     with the tick parked; the every-tick backstop alone tears down at ≤ one
+     tick (195 ms on a 500 ms test cadence). Evidence:
      `docs/prds/gortyn/results/M1.1-d.jsonl`, gate G3.
    - *The **signer** owns the sequence* (added gortyn/1.1, from the
      threat-model review): the signing device holds a grant counter in its
@@ -582,7 +583,7 @@ recorded under `docs/prds/gortyn/results/`.
 **DISCHARGED 2026-08-18 (gortyn/1.1 Chunk D).** All five criteria measured
 and passing — `docs/prds/gortyn/results/M1.1-d.jsonl` (verdict PASS,
 mechanically computed; the G2 leg executed inside an empty network
-namespace on native Linux; G3's teardown 1,593 µs from install against the
+namespace on native Linux; G3's teardown 3,872 µs from install start against the
 phase-2 "≤ [target 2] s" budget). The per-gate close texts, including each
 deviation and the discrimination proof for every pinning test, are in the
 phase-1 PRD §Spike gates.

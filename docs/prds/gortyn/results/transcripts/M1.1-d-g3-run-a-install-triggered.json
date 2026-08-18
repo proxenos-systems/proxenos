@@ -2,9 +2,9 @@
   "close_code": 2,
   "close_reason": "grant-revoked",
   "install_ms": 2,
-  "install_to_teardown_ms": 1,
-  "install_to_teardown_us": 1593,
-  "install_us": 2189,
+  "install_to_teardown_ms": 3,
+  "install_to_teardown_us": 3872,
+  "install_us": 2215,
   "leg": "g3-run-a-install-triggered",
   "poll_interval_secs": 3600
 }
