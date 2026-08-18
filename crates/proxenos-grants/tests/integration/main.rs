@@ -10,5 +10,6 @@ mod endpoint_host_table;
 mod external_seam_proptest;
 mod fixtures;
 mod order_proptest;
+mod render_fixture;
 mod vectors;
 mod verify_table;

@@ -5624,6 +5624,7 @@ dependencies = [
  "prost",
  "proxenos-grants",
  "proxenos-mesh-cert",
+ "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "url",

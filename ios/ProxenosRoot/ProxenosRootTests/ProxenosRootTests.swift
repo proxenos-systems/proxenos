@@ -390,5 +390,52 @@ struct FixtureProduction {
             to: dir.appendingPathComponent("swift-v3-cert-cap-signing-bytes.bin"))
         try capSignature.write(
             to: dir.appendingPathComponent("swift-v3-cert-cap-sig.bin"))
+
+        // The grant plane's fixture (Chunk E): the three acceptance-stem
+        // records rebuilt from the SHARED GrantVector literals through the
+        // FFI — so each record payload inside the set byte-matches the
+        // committed grant-*-v1-payload.bin — signed by the SAME signer in
+        // the SAME invocation (swift-v3-root-pub.sec1 is this set's
+        // authority key), assembled into a set at the manifest's seq /
+        // issue instant / cadence. NO scope: it is inexpressible on the
+        // phone ABI (one set per fleet), which is exactly what the Rust
+        // gate asserts. Record order is the ENGINE's canonical byte-sort
+        // by grant id — "…inference-egress" < "…ssh-admission" <
+        // "…ssh-signing" — not the A3 set's class order. The committed
+        // trio: signing bytes verbatim (marshaling-dumb, the cert idiom) +
+        // signature + the assembled artifact a seat would install.
+        var encodedRecords: [Data] = []
+        for (grantClass, recordSigningBytes) in [
+            (UInt32(3), try GrantVector.egressSigningBytes()),
+            (1, try GrantVector.admissionSigningBytes()),
+            (2, try GrantVector.signingSigningBytes()),
+        ] {
+            let recordSignature = try signer.sign(recordSigningBytes)
+            let recordEcdsa = try P256.Signing.ECDSASignature(
+                rawRepresentation: recordSignature)
+            #expect(key.isValidSignature(recordEcdsa, for: recordSigningBytes))
+            encodedRecords.append(
+                try MeshCertFFI.assembleGrantRecord(
+                    grantClass: grantClass,
+                    signingBytes: recordSigningBytes,
+                    signatureRS64: recordSignature))
+        }
+        let setSigningBytes = try MeshCertFFI.grantSetSigningBytes(
+            seq: GrantVector.setSeq,
+            issuedAtUnix: GrantVector.setIssuedAt,
+            refreshIntervalSecs: GrantVector.setRefreshSecs,
+            encodedRecords: encodedRecords,
+            rootPublicKeyX963: signer.publicKeyX963)
+        let setSignature = try signer.sign(setSigningBytes)
+        let setEcdsa = try P256.Signing.ECDSASignature(rawRepresentation: setSignature)
+        #expect(key.isValidSignature(setEcdsa, for: setSigningBytes))
+        let grantSet = try MeshCertFFI.assembleGrantSet(
+            signingBytes: setSigningBytes, signatureRS64: setSignature)
+
+        try setSigningBytes.write(
+            to: dir.appendingPathComponent("swift-grant-v1-set-signing-bytes.bin"))
+        try setSignature.write(
+            to: dir.appendingPathComponent("swift-grant-v1-set-sig.bin"))
+        try grantSet.write(to: dir.appendingPathComponent("swift-grant-v1-set.bin"))
     }
 }

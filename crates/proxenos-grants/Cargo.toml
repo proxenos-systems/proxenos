@@ -30,6 +30,9 @@ url.workspace = true
 # signature over the seam's signing bytes, reattached via the assemblers.
 p256.workspace = true
 proptest.workspace = true
+# Test-only: reads the committed approval-render fixture (Chunk E) to
+# validate its INPUTS against the binding codecs.
+serde_json.workspace = true
 # Test-only: the verify path is async because the ledger is, so its tests need
 # a runtime. Production code here has no tokio edge — the crate's dependency
 # set is deliberately I/O-free.
