@@ -38,7 +38,7 @@
 use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
-use proxenos_grants::{ClassOperation, DenyReason, Requester, SignKind, Verdict};
+use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKind, Verdict};
 use proxenos_ipc::MeshId;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::AuthorizedSet;
@@ -186,28 +186,34 @@ impl KernelSshHandler {
                 SshAdmission::Accepted
             }
             Verdict::Deny(reason) => {
-                self.audit
-                    .append_or_log(proxenos_audit::build_event(
-                        audit_proto::GrantDeniedPayload {
-                            reason: reason.as_str().to_owned(),
-                            class: proxenos_grants::GrantClass::SshAdmission
-                                .as_str()
-                                .to_owned(),
-                            enforcement_point: ADMISSION_POINT.to_owned(),
-                            advisory,
-                            peer_device_uuid: dialer,
-                            // The `mesh.inference_denied` pair: the CLAIMED
-                            // name beside the TLS-verified endpoint, so a
-                            // denial is attributable even when the name did
-                            // not resolve.
-                            presenting_endpoint_id: hex(&peer),
-                        },
-                        None,
-                        None,
-                        None,
-                        None,
-                    ))
-                    .await;
+                // See `grants::egress::record`: the stale-set row is one per
+                // class per window; the refusal below is every time.
+                if reason != DenyReason::GrantSetStale
+                    || self
+                        .plane
+                        .should_audit_stale_denial(GrantClass::SshAdmission, now_unix())
+                {
+                    self.audit
+                        .append_or_log(proxenos_audit::build_event(
+                            audit_proto::GrantDeniedPayload {
+                                reason: reason.as_str().to_owned(),
+                                class: GrantClass::SshAdmission.as_str().to_owned(),
+                                enforcement_point: ADMISSION_POINT.to_owned(),
+                                advisory,
+                                peer_device_uuid: dialer,
+                                // The `mesh.inference_denied` pair: the CLAIMED
+                                // name beside the TLS-verified endpoint, so a
+                                // denial is attributable even when the name did
+                                // not resolve.
+                                presenting_endpoint_id: hex(&peer),
+                            },
+                            None,
+                            None,
+                            None,
+                            None,
+                        ))
+                        .await;
+                }
                 if advisory {
                     SshAdmission::Accepted
                 } else {
@@ -429,25 +435,34 @@ async fn record_signing(
             SigningVerdict::Sign
         }
         Verdict::Deny(reason) => {
-            audit
-                .append_or_log(proxenos_audit::build_event(
-                    audit_proto::GrantDeniedPayload {
-                        reason: reason.as_str().to_owned(),
-                        class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
-                        enforcement_point: SIGNING_POINT.to_owned(),
-                        advisory,
-                        peer_device_uuid,
-                        // This seam carries no `EndpointId`: a signing request
-                        // reaches it as already-resolved fields, so there is no
-                        // presented endpoint for it to record beside the name.
-                        presenting_endpoint_id: String::new(),
-                    },
-                    None,
-                    None,
-                    None,
-                    None,
-                ))
-                .await;
+            // See `grants::egress::record`. The third consumer of the shared
+            // window: three enforcement points, one suppression rule, so a
+            // stale set cannot be quiet on two of them and deafening on the
+            // third.
+            if reason != DenyReason::GrantSetStale
+                || plane.should_audit_stale_denial(GrantClass::SshSigning, now_unix())
+            {
+                audit
+                    .append_or_log(proxenos_audit::build_event(
+                        audit_proto::GrantDeniedPayload {
+                            reason: reason.as_str().to_owned(),
+                            class: GrantClass::SshSigning.as_str().to_owned(),
+                            enforcement_point: SIGNING_POINT.to_owned(),
+                            advisory,
+                            peer_device_uuid,
+                            // This seam carries no `EndpointId`: a signing
+                            // request reaches it as already-resolved fields, so
+                            // there is no presented endpoint to record beside
+                            // the name.
+                            presenting_endpoint_id: String::new(),
+                        },
+                        None,
+                        None,
+                        None,
+                        None,
+                    ))
+                    .await;
+            }
             if advisory {
                 SigningVerdict::Sign
             } else {

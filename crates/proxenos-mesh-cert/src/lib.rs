@@ -1786,6 +1786,10 @@ pub struct AuthorizedSet {
 pub(crate) struct MemberRecord {
     pub(crate) endpoint_id: [u8; 32],
     pub(crate) capability_pubkey: Vec<u8>,
+    /// The member cert's own expiry, retained at gortyn/1.1 for
+    /// [`AuthorizedSet::not_after_of`]. A decoded claim from a cert this set
+    /// already accepted — no wire, vector, or freeze surface of its own.
+    pub(crate) not_after_unix: u64,
 }
 
 impl AuthorizedSet {
@@ -1933,6 +1937,7 @@ impl AuthorizedSet {
                 MemberRecord {
                     endpoint_id: id,
                     capability_pubkey: cert_payload.capability_pubkey,
+                    not_after_unix: cert_payload.not_after_unix,
                 },
             );
         }
@@ -2011,6 +2016,22 @@ impl AuthorizedSet {
     /// the transport dials the cert-bound endpoint).
     pub fn endpoint_of(&self, device_uuid: &str) -> Option<[u8; 32]> {
         self.members.get(device_uuid).map(|m| m.endpoint_id)
+    }
+
+    /// The cert expiry bound to `device_uuid`, if it is an authorized member —
+    /// public cert claims only. Added at gortyn/1.1 for the grant plane's
+    /// advisory aging band ([`sole_device_uuid_of`](Self::sole_device_uuid_of)'s
+    /// class: a runtime lookup over already-verified claims, with no wire,
+    /// vector, or freeze surface).
+    ///
+    /// The band needs it because a grant set that is perfectly fresh against
+    /// its own cadence still stops authorizing the moment the seat's OWN cert
+    /// lapses — a deadline invisible from the set, which carries no cert
+    /// facts at all. `None` is an unenrolled or unbound seat, which the caller
+    /// reads as "no second deadline to warn about" rather than as an expiry
+    /// of zero.
+    pub fn not_after_of(&self, device_uuid: &str) -> Option<u64> {
+        self.members.get(device_uuid).map(|m| m.not_after_unix)
     }
 
     /// Whether `id` presented a valid, in-window cert for an unrevoked device.
@@ -2207,6 +2228,36 @@ mod tests {
         assert_eq!(set.device_uuid_of(&second), None);
     }
 
+    /// The grant plane's aging band reads this to learn the seat's OWN
+    /// deadline, which the grant set cannot express.
+    #[test]
+    fn not_after_of_returns_the_bound_certs_expiry_and_nothing_for_a_stranger() {
+        let root = MeshRoot::generate();
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot_for(
+                &root,
+                1,
+                &[([3u8; 32], "00000000-0000-4000-8000-0000000000e1")],
+                &[],
+            ),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        assert_eq!(
+            set.not_after_of("00000000-0000-4000-8000-0000000000e1"),
+            Some(VALID_UNTIL)
+        );
+        assert_eq!(
+            set.not_after_of("00000000-0000-4000-8000-0000000000ff"),
+            None,
+            "a device the snapshot does not bind has no deadline to report — \
+             never an expiry of zero"
+        );
+    }
+
     #[test]
     fn sole_device_uuid_of_resolves_the_one_bound_name_and_nothing_else() {
         let root = MeshRoot::generate();
@@ -2268,6 +2319,7 @@ mod tests {
                 MemberRecord {
                     endpoint_id: shared,
                     capability_pubkey: Vec::new(),
+                    not_after_unix: 0,
                 },
             );
         }

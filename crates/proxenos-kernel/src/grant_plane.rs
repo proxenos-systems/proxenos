@@ -37,9 +37,11 @@
 //! is what makes removing a seat revoke its own local spending as well as its
 //! inbound access.
 
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
-use proxenos_grants::{ClassOperation, DenyReason, GrantLedger, Verdict, VerifyCtx};
+use proxenos_grants::{ClassOperation, DenyReason, GrantClass, GrantLedger, Verdict, VerifyCtx};
 use proxenos_mesh_cert::{AuthorizedSet, VerifiedGrantSet};
 use proxenos_types::UserId;
 
@@ -132,6 +134,38 @@ pub enum GrantSetDisposition {
     },
 }
 
+/// What the advisory aging band observed about the installed set — the
+/// operator-facing half of ADR 0029 decision 4 (gortyn/1.1 Rider 2).
+///
+/// A set that is still authorizing everything today but is over halfway to its
+/// ceiling is the ONE state an operator can still fix cheaply: they re-run the
+/// ceremony and the seat never notices. Past the ceiling it is an outage across
+/// every class at once. The band is therefore reported in EVERY posture,
+/// including `off` — a seat about to be armed is exactly the one whose stale
+/// set has never denied anything, so nothing else would have told anyone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantSetAgingReport {
+    /// The installed sequence.
+    pub seq: u64,
+    /// When the authority composed it.
+    pub issued_at_unix: u64,
+    /// `now - issued_at`, saturating — the `SetFreshness` rule.
+    pub age_secs: u64,
+    /// `min(signer-declared, locally-configured)` — the value the staleness
+    /// gate actually uses.
+    pub effective_ceiling_secs: u64,
+    /// Which half of that `min()` is binding: `"signer"` or `"local"`
+    /// (append-only). An exact tie reports `"signer"`, because "the authority
+    /// declared this cadence" is the fact an operator is least likely to
+    /// already know.
+    pub ceiling_source: &'static str,
+    /// This seat's own cert expiry, or `0` when the installed snapshot binds
+    /// none. The second trigger: a set fresh against its own cadence still
+    /// stops authorizing when the seat's cert lapses, and that deadline is
+    /// invisible from the set alone.
+    pub cert_not_after_unix: u64,
+}
+
 /// The seat's grant-plane state: the installed set, the ledger, and the
 /// identity a grant is checked against. One instance per daemon run.
 pub struct GrantPlane {
@@ -162,6 +196,19 @@ pub struct GrantPlane {
     max_set_staleness_secs: u64,
     /// What this seat does with a verdict.
     posture: EnforcePosture,
+    /// Whether the aging band has already been reported for the CURRENT
+    /// installed set. Cleared on the `Installed` arm of
+    /// [`Self::install_if_greater`], which is the only event that can take a
+    /// seat back out of the band — both triggers are monotonic in `now`, so
+    /// without the latch the poller would append one `grant.set_aging` row per
+    /// tick, forever, from the moment a set crossed half its ceiling.
+    aging_latched: AtomicBool,
+    /// Per-class window index of the last audited `grant_set_stale` denial —
+    /// see [`Self::should_audit_stale_denial`]. A `std::sync::Mutex` and not
+    /// the async one: every holder does a hash lookup and drops it, with no
+    /// await inside, and an async mutex here would put a suspension point on
+    /// the audit path of every denial.
+    stale_denial_windows: Mutex<HashMap<GrantClass, u64>>,
 }
 
 impl GrantPlane {
@@ -189,6 +236,8 @@ impl GrantPlane {
             subject_user: RwLock::new(subject_user.map(canonical_subject)),
             max_set_staleness_secs,
             posture,
+            aging_latched: AtomicBool::new(false),
+            stale_denial_windows: Mutex::new(HashMap::new()),
         }
     }
 
@@ -255,6 +304,23 @@ impl GrantPlane {
             .map(str::to_owned)
     }
 
+    /// This seat's own cert expiry, when the installed snapshot binds it —
+    /// [`Self::aging_check`]'s second deadline, resolved here so the poller
+    /// needs no second handle on the membership set.
+    ///
+    /// `None` on exactly the seats [`Self::seat_device_uuid`] cannot name, and
+    /// it means "no second deadline to warn about" rather than an expiry of
+    /// zero: a seat that is not enrolled has a stale-set problem to solve
+    /// before it has a cert-expiry one.
+    pub fn seat_cert_not_after(&self) -> Option<u64> {
+        let set = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let device_uuid = set.sole_device_uuid_of(&self.local_endpoint_id)?;
+        set.not_after_of(device_uuid)
+    }
+
     /// The installed grant set, if one has installed this run.
     pub fn installed(&self) -> Option<Arc<VerifiedGrantSet>> {
         self.installed
@@ -302,6 +368,12 @@ impl GrantPlane {
             }
             slot.replace(Arc::clone(&installed))
         };
+        // A newer set is the one event that can take this seat back out of the
+        // aging band, so it re-arms the once-per-entry latch. Deliberately on
+        // this arm only: a REFUSED rollback leaves the installed set exactly as
+        // aged as it was, and re-arming there would let a seat being fed stale
+        // candidates re-report on every one.
+        self.aging_latched.store(false, Ordering::Relaxed);
         GrantSetDisposition::Installed {
             seq,
             revoked_grant_ids: revoked_ids(previous.as_deref(), &installed),
@@ -331,6 +403,97 @@ impl GrantPlane {
     /// which half is binding.
     pub fn configured_staleness_secs(&self) -> u64 {
         self.max_set_staleness_secs
+    }
+
+    /// Report the installed set ONCE on entering the advisory aging band
+    /// (gortyn/1.1 Rider 2, ADR 0029 decision 4).
+    ///
+    /// The band is entered when either deadline is more than half spent:
+    /// * the set's age has reached half its effective ceiling, or
+    /// * `cert_not_after` is within half that ceiling of now.
+    ///
+    /// Both matter, and neither implies the other. A set re-signed this morning
+    /// on a seat whose cert lapses tomorrow is perfectly fresh and about to
+    /// authorize nothing; a seat with a decade of cert left can still be
+    /// carrying a set nobody has refreshed since spring.
+    ///
+    /// **Driven from the poller tick, not from a verdict.** A per-verdict check
+    /// would report exactly the seats that are busy and stay silent on the idle
+    /// ones — and an idle seat is the likelier one to have gone unrefreshed.
+    /// It is also why the caller passes the clock and the cert deadline: the
+    /// plane holds no timer and reads no snapshot field of its own here.
+    ///
+    /// `None` means "nothing to say": no set installed, outside the band, or
+    /// already reported for this set. Callers audit exactly what they get back.
+    pub fn aging_check(
+        &self,
+        now_unix: u64,
+        cert_not_after: Option<u64>,
+    ) -> Option<GrantSetAgingReport> {
+        let set = self.installed()?;
+        let effective_ceiling_secs = self.effective_staleness_secs(&set);
+        let age_secs = now_unix.saturating_sub(set.issued_at_unix());
+        // Integer halving truncates, which widens the band by up to a second on
+        // an odd ceiling. That is the harmless direction: the band is advisory
+        // and warning marginally early costs nothing, while rounding the other
+        // way would mean a ceiling of 1 has no band at all.
+        let half = effective_ceiling_secs / 2;
+        let in_band = age_secs >= half
+            || cert_not_after.is_some_and(|not_after| not_after.saturating_sub(now_unix) <= half);
+        if !in_band {
+            return None;
+        }
+        // `swap` rather than load-then-store: two poller ticks cannot both
+        // report, however the runtime interleaves them.
+        if self.aging_latched.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        Some(GrantSetAgingReport {
+            seq: set.seq(),
+            issued_at_unix: set.issued_at_unix(),
+            age_secs,
+            effective_ceiling_secs,
+            ceiling_source: match set.refresh_interval_secs() {
+                Some(declared) if declared <= self.max_set_staleness_secs => "signer",
+                _ => "local",
+            },
+            cert_not_after_unix: cert_not_after.unwrap_or(0),
+        })
+    }
+
+    /// Whether a `grant_set_stale` denial for `class` should be audited now —
+    /// one row per class per staleness window (gortyn/1.1 Rider 2).
+    ///
+    /// A stale set denies EVERY operation in a class, so a busy seat would
+    /// otherwise append one identical `grant.denied{grant_set_stale}` row per
+    /// request, indefinitely, burying the rest of the chain under a fact that
+    /// is already fully stated by its first occurrence. Nothing else is
+    /// suppressed: every other reason names a specific grant or a specific
+    /// caller and is worth a row each time.
+    ///
+    /// Keyed by window index rather than by elapsed time since the last row, so
+    /// the rate cannot be reset by a restart into a fresh map — the window is a
+    /// function of the clock, not of process state. Per class rather than
+    /// globally, because "ssh admission has been failing all afternoon" and
+    /// "inference has been failing all afternoon" are two operator-visible
+    /// outages, and collapsing them would hide the second.
+    ///
+    /// The window is the effective ceiling itself: the ceiling is already the
+    /// operator's own statement of how long they are willing to be unaware of a
+    /// revocation, which makes it the right period for "tell me again".
+    pub fn should_audit_stale_denial(&self, class: GrantClass, now_unix: u64) -> bool {
+        let ceiling = self
+            .installed()
+            .map_or(self.max_set_staleness_secs, |set| {
+                self.effective_staleness_secs(&set)
+            })
+            .max(1);
+        let window = now_unix / ceiling;
+        let mut seen = self
+            .stale_denial_windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.insert(class, window) != Some(window)
     }
 
     /// Decide whether `op` is authorized on this seat, spending a counted
@@ -1175,6 +1338,115 @@ mod tests {
             plane.verify(&egress_op(), NOW).await,
             Verdict::Deny(DenyReason::BudgetExhausted),
             "the second attempt finds the budget spent"
+        );
+    }
+
+    /// The band reports on ENTRY and then goes quiet, because both triggers
+    /// are monotonic in `now` — without the latch the poller would append one
+    /// row per tick forever. A newer set is the one thing that re-arms it.
+    #[test]
+    fn the_aging_band_reports_once_per_installed_set() {
+        const CEILING: u64 = 1_000;
+        let root = MeshRoot::generate();
+        let plane = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        plane.install_if_greater(set_refresh(&root, 1, None));
+
+        assert_eq!(
+            plane.aging_check(NOW, None),
+            None,
+            "a set installed this instant is nowhere near its ceiling"
+        );
+        let report = plane
+            .aging_check(NOW + CEILING / 2, None)
+            .expect("half the ceiling spent is the band");
+        assert_eq!(report.seq, 1);
+        assert_eq!(report.age_secs, CEILING / 2);
+        assert_eq!(report.effective_ceiling_secs, CEILING);
+        assert_eq!(report.cert_not_after_unix, 0, "no cert deadline supplied");
+        assert_eq!(
+            plane.aging_check(NOW + CEILING / 2 + 1, None),
+            None,
+            "latched: the same set never reports twice"
+        );
+
+        plane.install_if_greater(set_refresh(&root, 2, None));
+        assert!(
+            plane.aging_check(NOW + CEILING / 2, None).is_some(),
+            "a newer set re-arms the latch"
+        );
+    }
+
+    /// The second trigger, which the set alone cannot express: a perfectly
+    /// fresh set on a seat whose own cert is about to lapse.
+    #[test]
+    fn a_lapsing_seat_cert_enters_the_band_on_a_fresh_set() {
+        const CEILING: u64 = 1_000;
+        let root = MeshRoot::generate();
+        let plane = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        plane.install_if_greater(set_refresh(&root, 1, None));
+
+        assert_eq!(
+            plane.aging_check(NOW, Some(NOW + 10 * CEILING)),
+            None,
+            "a distant cert expiry is not a warning"
+        );
+        let report = plane
+            .aging_check(NOW, Some(NOW + CEILING / 4))
+            .expect("a cert lapsing inside half the ceiling is the band");
+        assert_eq!(report.age_secs, 0, "the SET is brand new; the CERT is not");
+        assert_eq!(report.cert_not_after_unix, NOW + CEILING / 4);
+    }
+
+    /// `ceiling_source` tells an operator which half of the `min()` to change;
+    /// reporting the wrong one sends them to edit a value that is not binding.
+    #[test]
+    fn the_ceiling_source_names_the_binding_half() {
+        const CEILING: u64 = 1_000;
+        let root = MeshRoot::generate();
+
+        let local = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        local.install_if_greater(set_refresh(&root, 1, None));
+        assert_eq!(
+            local
+                .aging_check(NOW + CEILING, None)
+                .expect("band")
+                .ceiling_source,
+            "local",
+            "no declaration hands the question wholly back to local config"
+        );
+
+        let signer = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        signer.install_if_greater(set_refresh(&root, 1, Some(100)));
+        let report = signer.aging_check(NOW + CEILING, None).expect("band");
+        assert_eq!(report.ceiling_source, "signer");
+        assert_eq!(
+            report.effective_ceiling_secs, 100,
+            "the narrowed value, not the configured one"
+        );
+    }
+
+    /// A stale set denies every operation in a class, so the row is worth
+    /// writing once a window — not once a request.
+    #[test]
+    fn a_stale_denial_audits_once_per_class_per_window() {
+        const CEILING: u64 = 1_000;
+        let root = MeshRoot::generate();
+        let plane = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        plane.install_if_greater(set_refresh(&root, 1, None));
+
+        let t = 10 * CEILING;
+        assert!(plane.should_audit_stale_denial(GrantClass::SshAdmission, t));
+        assert!(
+            !plane.should_audit_stale_denial(GrantClass::SshAdmission, t + 1),
+            "the same class in the same window is already fully stated"
+        );
+        assert!(
+            plane.should_audit_stale_denial(GrantClass::InferenceEgress, t),
+            "a different class is a different operator-visible outage"
+        );
+        assert!(
+            plane.should_audit_stale_denial(GrantClass::SshAdmission, t + CEILING),
+            "the next window says it again"
         );
     }
 }

@@ -220,26 +220,37 @@ impl GrantEgressAuthorizer {
                 EgressVerdict::Allow
             }
             Verdict::Deny(reason) => {
-                self.audit
-                    .append_or_log(proxenos_audit::build_event(
-                        audit_proto::GrantDeniedPayload {
-                            reason: reason.as_str().to_owned(),
-                            class: proxenos_grants::GrantClass::InferenceEgress
-                                .as_str()
-                                .to_owned(),
-                            enforcement_point: ENFORCEMENT_POINT.to_owned(),
-                            advisory,
-                            peer_device_uuid: String::new(),
-                            // No mesh connection is involved in this seat's own
-                            // egress.
-                            presenting_endpoint_id: String::new(),
-                        },
-                        None,
-                        None,
-                        None,
-                        None,
-                    ))
-                    .await;
+                // A stale set denies every request in the class, so the row is
+                // rate-limited to one per staleness window. The REFUSAL below
+                // is not: suppression is about the chain, never about what the
+                // seat serves.
+                if reason != DenyReason::GrantSetStale
+                    || self.plane.should_audit_stale_denial(
+                        proxenos_grants::GrantClass::InferenceEgress,
+                        now_unix(),
+                    )
+                {
+                    self.audit
+                        .append_or_log(proxenos_audit::build_event(
+                            audit_proto::GrantDeniedPayload {
+                                reason: reason.as_str().to_owned(),
+                                class: proxenos_grants::GrantClass::InferenceEgress
+                                    .as_str()
+                                    .to_owned(),
+                                enforcement_point: ENFORCEMENT_POINT.to_owned(),
+                                advisory,
+                                peer_device_uuid: String::new(),
+                                // No mesh connection is involved in this seat's
+                                // own egress.
+                                presenting_endpoint_id: String::new(),
+                            },
+                            None,
+                            None,
+                            None,
+                            None,
+                        ))
+                        .await;
+                }
                 if advisory {
                     EgressVerdict::Allow
                 } else {
@@ -423,6 +434,14 @@ mod tests {
         /// Install one `inference-egress` grant covering anthropic @ HOST for
         /// MODEL, any request class.
         fn grant(&self, use_count: Option<u32>) {
+            self.grant_issued_at(use_count, now_unix());
+        }
+
+        /// The same grant, in a set the authority composed at `issued_at` —
+        /// the handle for aging the SET without touching the grant's own
+        /// validity window, which is what makes a `grant_set_stale` denial
+        /// reachable rather than a `grant_expired` one.
+        fn grant_issued_at(&self, use_count: Option<u32>, issued_at: u64) {
             let binding = encode_binding(&Binding::InferenceEgressV1(InferenceEgressBindingV1 {
                 provider_scopes: vec![ProviderScopeV1 {
                     provider: "anthropic".into(),
@@ -458,14 +477,7 @@ mod tests {
                 .expect("mint record");
             let signed = self
                 .root
-                .sign_grant_set(
-                    GRANT_SET_PROFILE_V1,
-                    1,
-                    now_unix(),
-                    None,
-                    None,
-                    vec![record],
-                )
+                .sign_grant_set(GRANT_SET_PROFILE_V1, 1, issued_at, None, None, vec![record])
                 .expect("sign set");
             self.plane.install_if_greater(
                 verify_grant_set(&signed, &self.root.root_public_sec1(), SEAT).expect("verify set"),
@@ -664,6 +676,56 @@ mod tests {
              abandoning that future consumes a use no caller observes. Run the \
              verdict as `tokio::spawn(...).await` instead (see \
              `GrantEgressAuthorizer::verdict`)."
+        );
+    }
+
+    /// A stale set denies EVERY request in the class, so its row is written
+    /// once per staleness window — but the REFUSAL is every time. Suppression
+    /// is about the chain, never about what the seat serves.
+    #[tokio::test]
+    async fn a_stale_set_refuses_every_request_and_records_the_denial_once() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        rig.grant_issued_at(
+            None,
+            now_unix() - proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS - 1,
+        );
+
+        for _ in 0..4 {
+            assert_eq!(
+                rig.ask().await,
+                EgressVerdict::Deny {
+                    reason: "grant_set_stale".into()
+                },
+                "every request is refused, however many rows were written"
+            );
+        }
+        assert_eq!(
+            rig.audit.kinds(),
+            vec!["grant.denied".to_owned()],
+            "one row per class per window — a busy seat must not bury the rest \
+             of the chain under a fact its first occurrence already states"
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "grant_set_stale");
+    }
+
+    /// The suppression is keyed on the reason: a denial that names a specific
+    /// grant or caller is worth a row every time.
+    #[tokio::test]
+    async fn a_non_stale_denial_is_never_suppressed() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        for _ in 0..3 {
+            assert_eq!(
+                rig.ask().await,
+                EgressVerdict::Deny {
+                    reason: "no_grant_set".into()
+                }
+            );
+        }
+        assert_eq!(
+            rig.audit.kinds().len(),
+            3,
+            "only `grant_set_stale` is rate-limited"
         );
     }
 }

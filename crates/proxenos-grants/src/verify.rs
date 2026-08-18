@@ -135,15 +135,18 @@ pub struct VerifyCtx<'a> {
     /// seq 7 cannot otherwise distinguish "7 is newest" from "8 revoked me an
     /// hour ago and my courier never delivered it".
     ///
-    /// **Today this is the whole staleness rule, and that is not the end state.**
-    /// A set may also carry a signer-declared cadence
-    /// (`GrantSetPayload::refresh_interval_secs`), which ADR 0029 decision 4
-    /// specifies the enforcement layer narrows against as
-    /// `min(signer_declared, locally_configured)`. [`verify`] does NOT read it:
-    /// the narrowing belongs to the enforcement layer, which does not exist yet
-    /// (a ratified descope gating the first production consumer). A seat that
-    /// wants the signer's cadence honoured must apply the `min` itself until
-    /// then.
+    /// **This is the ALREADY-NARROWED ceiling, not the seat's raw config.** A
+    /// set may carry a signer-declared cadence
+    /// (`GrantSetPayload::refresh_interval_secs`), and ADR 0029 decision 4
+    /// assigns the `min(signer_declared, locally_configured)` narrowing to the
+    /// enforcement layer rather than to [`verify`] — which is why this field
+    /// is a plain number and reading that declaration is not this function's
+    /// job. `proxenos_kernel::GrantPlane` is that layer: its
+    /// `effective_staleness_secs` applies the `min`, and its `VerifyCtx`
+    /// assembly is the only writer of this field, so no enforcement point can
+    /// pass the configured ceiling where the effective one belongs.
+    ///
+    /// A caller assembling a `VerifyCtx` by hand owes that `min` itself.
     pub max_set_staleness_secs: u64,
 }
 

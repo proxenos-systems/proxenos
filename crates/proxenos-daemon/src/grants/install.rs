@@ -313,6 +313,16 @@ pub(crate) struct GrantSetPoller {
     audit: Arc<dyn AuditLog>,
     root_pub_sec1: Vec<u8>,
     last_bytes: Option<Vec<u8>>,
+    /// The clock the aging band is judged against.
+    ///
+    /// A field rather than a direct `now_unix()` call, because the band is the
+    /// one thing this type computes from the clock instead of from its input
+    /// bytes. A fixture dates its sets and certs from a fixed constant, so a
+    /// hard-wired wall clock would make "is this set in the band" depend on the
+    /// date the suite happens to run — a test that passes today and starts
+    /// failing on a Tuesday months from now. Everything else here is judged
+    /// from the artifact.
+    clock: fn() -> u64,
 }
 
 impl GrantSetPoller {
@@ -326,7 +336,15 @@ impl GrantSetPoller {
             audit,
             root_pub_sec1,
             last_bytes: None,
+            clock: super::now_unix,
         }
+    }
+
+    /// Pin the aging band's clock (tests only — production is the wall clock).
+    #[cfg(test)]
+    fn with_clock(mut self, clock: fn() -> u64) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// One poll tick. `bytes` is the artifact's current content (`None` =
@@ -341,6 +359,18 @@ impl GrantSetPoller {
     /// own current set. It is also what holds the audit chain to one
     /// `grant.set_*` row per DELIVERED ARTIFACT rather than one per tick.
     pub(crate) async fn on_tick(&mut self, bytes: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
+        let outcome = self.install_tick(bytes).await;
+        // AFTER the install attempt, so the tick that lands a fresher set
+        // judges the set it just installed rather than the one it replaced —
+        // and, since that arm re-arms the latch, stays correctly quiet about
+        // it. Outside the early returns above, because the band's whole point
+        // is the seat where nothing is arriving.
+        self.check_aging().await;
+        outcome
+    }
+
+    /// The install half of a tick — the artifact's own early returns.
+    async fn install_tick(&mut self, bytes: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
         let bytes = bytes?;
         if self.last_bytes.as_deref() == Some(bytes.as_slice()) {
             return None;
@@ -361,6 +391,49 @@ impl GrantSetPoller {
             self.last_bytes = Some(bytes);
         }
         Some(outcome)
+    }
+
+    /// One `grant.set_aging` row on entering the advisory band, in EVERY
+    /// posture including `off` (gortyn/1.1 Rider 2).
+    ///
+    /// An unarmed seat is precisely the one whose stale set has never denied
+    /// anything, so no verdict row exists to notice — and an operator about to
+    /// arm needs the warning most. The plane's latch makes this once per
+    /// installed set rather than once per tick; `append_or_log` because a lost
+    /// advisory row must never take the poller down.
+    async fn check_aging(&self) {
+        let Some(report) = self
+            .plane
+            .aging_check((self.clock)(), self.plane.seat_cert_not_after())
+        else {
+            return;
+        };
+        tracing::warn!(
+            target: "grants",
+            seq = report.seq,
+            age_secs = report.age_secs,
+            effective_ceiling_secs = report.effective_ceiling_secs,
+            ceiling_source = report.ceiling_source,
+            cert_not_after_unix = report.cert_not_after_unix,
+            "the installed grant set is over halfway to its staleness ceiling; \
+             re-run the ceremony before it starts denying"
+        );
+        self.audit
+            .append_or_log(build_event(
+                audit_proto::GrantSetAgingPayload {
+                    seq: report.seq,
+                    issued_at_unix: report.issued_at_unix,
+                    age_secs: report.age_secs,
+                    effective_ceiling_secs: report.effective_ceiling_secs,
+                    ceiling_source: report.ceiling_source.to_owned(),
+                    cert_not_after_unix: report.cert_not_after_unix,
+                },
+                None,
+                None,
+                None,
+                None,
+            ))
+            .await;
     }
 }
 
@@ -440,6 +513,16 @@ mod tests {
                 panic!("expected exactly one audit row, got {:?}", self.kinds());
             };
             assert_eq!(event.kind, P::KIND);
+            P::decode(event.payload.as_slice()).expect("decode payload")
+        }
+
+        /// The most recent appended event, decoded as `P` — for the one tick
+        /// that legitimately appends two rows (an install that also enters the
+        /// aging band).
+        fn last<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
+            let events = self.0.lock().unwrap();
+            let event = events.last().expect("no audit row was appended");
+            assert_eq!(event.kind, P::KIND, "wrong kind appended last");
             P::decode(event.payload.as_slice()).expect("decode payload")
         }
     }
@@ -555,7 +638,11 @@ mod tests {
                             role: String::new(),
                             allowed_routes: vec![],
                             chain_depth: 1,
-                            not_after_unix: NOW + 86_400,
+                            // Long-lived deliberately. A cert lapsing tomorrow
+                            // is a real aging-band trigger, and these tests are
+                            // about the install gate — a one-day fixture cert
+                            // would put every one of them in the band.
+                            not_after_unix: NOW + 180 * 86_400,
                             capability_pubkey: vec![],
                             transport_key_kind: 0,
                             not_before_unix: NOW - 86_400,
@@ -584,6 +671,15 @@ mod tests {
 
         fn root_pub(&self) -> Vec<u8> {
             self.root.root_public_sec1()
+        }
+
+        /// A poller over this rig, with the aging band's clock PINNED to `at`.
+        /// Every fixture set and cert is dated from [`NOW`], so a wall-clock
+        /// poller would judge their band against whatever date the suite runs
+        /// on — `NOW` itself is the "nothing has aged yet" reading.
+        fn poller_at(&self, at: fn() -> u64) -> GrantSetPoller {
+            GrantSetPoller::new(self.plane.clone(), self.audit.clone(), self.root_pub())
+                .with_clock(at)
         }
 
         /// A record-free set at `seq`, as it arrives on the wire. Records would
@@ -648,7 +744,7 @@ mod tests {
     #[tokio::test]
     async fn a_park_retries_the_same_bytes_and_an_installed_set_is_never_reverified() {
         let rig = Rig::new();
-        let mut poller = GrantSetPoller::new(rig.plane.clone(), rig.audit.clone(), rig.root_pub());
+        let mut poller = rig.poller_at(|| NOW);
         let bytes = rig.set_bytes(2, None);
 
         assert_eq!(
@@ -684,6 +780,59 @@ mod tests {
             rig.audit.kinds(),
             vec!["grant.set_installed".to_owned()],
             "one row per delivered artifact, not one per tick"
+        );
+    }
+
+    /// The band's WIRING: a tick past half the ceiling appends one
+    /// `grant.set_aging` carrying the plane's numbers, and later ticks are
+    /// silent. Runs on an `off` seat — the posture where no verdict row would
+    /// ever have surfaced the problem.
+    #[tokio::test]
+    async fn an_aging_set_records_one_advisory_row_and_then_goes_quiet() {
+        const HALF_CEILING: u64 = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS / 2;
+        let rig = Rig::new();
+        rig.enroll();
+        let mut poller = rig.poller_at(|| NOW + HALF_CEILING + 1);
+
+        assert_eq!(
+            poller.on_tick(Some(rig.set_bytes(1, None))).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert_eq!(
+            rig.audit.kinds(),
+            vec![
+                "grant.set_installed".to_owned(),
+                "grant.set_aging".to_owned()
+            ],
+            "the aging row lands AFTER the install row: the tick judges the set \
+             it just installed"
+        );
+        let row: audit_proto::GrantSetAgingPayload = rig.audit.last();
+        assert_eq!(row.seq, 1);
+        assert_eq!(row.issued_at_unix, NOW);
+        assert_eq!(row.age_secs, HALF_CEILING + 1);
+        assert_eq!(
+            row.effective_ceiling_secs,
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS
+        );
+        assert_eq!(row.ceiling_source, "local", "the set declared no cadence");
+        assert_eq!(
+            row.cert_not_after_unix,
+            NOW + 180 * 86_400,
+            "the seat's OWN deadline, resolved from the installed snapshot"
+        );
+
+        poller.on_tick(None).await;
+        poller.on_tick(None).await;
+        assert_eq!(
+            rig.audit
+                .kinds()
+                .iter()
+                .filter(|k| *k == "grant.set_aging")
+                .count(),
+            1,
+            "latched: once per installed set, not once per tick — the band's \
+             triggers only ever grow"
         );
     }
 
@@ -766,7 +915,7 @@ mod tests {
     async fn an_undecodable_artifact_is_rejected_once_and_leaves_the_installed_set() {
         let rig = Rig::new();
         rig.enroll();
-        let mut poller = GrantSetPoller::new(rig.plane.clone(), rig.audit.clone(), rig.root_pub());
+        let mut poller = rig.poller_at(|| NOW);
         assert_eq!(
             poller.on_tick(Some(rig.set_bytes(1, None))).await,
             Some(GrantSetOutcome::Installed { seq: 1 })

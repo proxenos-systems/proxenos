@@ -575,6 +575,7 @@ mod tests {
                         crate::MemberRecord {
                             endpoint_id: issuer_endpoint,
                             capability_pubkey: slot,
+                            not_after_unix: 0,
                         },
                     ),
                     (
@@ -582,6 +583,7 @@ mod tests {
                         crate::MemberRecord {
                             endpoint_id: audience_endpoint,
                             capability_pubkey: vec![],
+                            not_after_unix: 0,
                         },
                     ),
                 ]),
