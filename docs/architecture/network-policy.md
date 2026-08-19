@@ -182,7 +182,29 @@ Two methods carry the weight:
   `bandwidth_cap_bps` is `child ≤ parent` (a `None` parent is unlimited and
   subsumes any child; a `None` child is the widest setting and is only a subset
   of a `None` parent). The lattice has proptest + table coverage
-  (`policy_proptest.rs` / `policy_table.rs`).
+  (`attenuation_proptest.rs` / `attenuation_table.rs`).
+
+**Empty `ports` in the lattice.** Per-destination subsumption compares the
+two sides' **effective** port sets, **per protocol** — `effective_ports(d,
+proto)` is `d.ports` when non-empty, else `{default_port(proto)}` (empty for
+`Tcp`), i.e. exactly the resolution `admits` performs. An empty list is the
+scheme default on **both** sides: a parent's empty `ports` does not mean
+"every port", and a child's empty `ports` is not a widening against a parent
+that already carries the default. A protocol the parent does not declare
+contributes the empty set, so the protocol-subset rule falls out of the same
+comparison. The expansion is deliberately **not** a union across the
+destination's protocols — child `{ports: [22], protocols: [Https]}` under
+parent `{ports: [], protocols: [Https, Ssh]}` is refused, because the
+parent's `admits` resolves `Https` to 443 alone. `is_subset_of` is sound (it
+never admits a triple `admits` would refuse at the parent) and exact on the
+port and protocol axes; the one residual conservatism is the host axis,
+where a destination admitting nothing at all is still refused against a
+non-subsuming host pattern. `policy.rs`'s
+`lattice_and_enforcement_agree_on_a_shared_table` pins the agreement by
+enumerating concrete triples. This rule was the subject of the
+repo-correctness-hardening M4 ruling (`docs/future/0060`), which resolved a
+long-standing disagreement between the lattice and enforcement in favour of
+`admits`.
 
 **As-built scope note.** The v1.0 egress proxy implements **HTTPS CONNECT
 passthrough only** — `serve` checks every connection as `Protocol::Https`. The
