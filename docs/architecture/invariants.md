@@ -2005,7 +2005,21 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
   (a self-restricted pooled thread poisons the pool); serving threads are
   bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
-  the peers. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
+  the peers. **The fid table is bounded too**
+  (`P9_MAX_FIDS_PER_CONNECTION = 4096`, the vendored crate's default-off
+  `Config.max_fids`), on BOTH insert paths — `walk` AND `attach`. Each fid
+  owns a host `O_PATH` descriptor and the only removers are `Tclunk` and
+  `Tversion`'s clear, so an unbounded table is a 17-byte-per-descriptor
+  exhaustion inlet; upstream leaves it unbounded because crosvm's server is
+  a separate minijailed process, whereas ours is IN the daemon and takes
+  SQLite, the IPC `accept`, and every other sandbox's control channel down
+  with it. A same-fid walk replaces in place and is never refused (the
+  kernel v9fs client re-uses fids that way); `attach` checks before its
+  `openat`, so a refused attach costs no descriptor. **The ceiling and the
+  descriptor budget are ONE change** — `MAX_P9_SHARES × 4096 = 16384`
+  against a typical 1024 soft `RLIMIT_NOFILE`, so the daemon raises its own
+  soft limit to the hard limit at startup and the shipped units set
+  `LimitNOFILE`; a ceiling above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
   refused at create on a host where Landlock cannot be armed, rather than
   served unconfined. The gate is `probe_landlock_support`
   (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset

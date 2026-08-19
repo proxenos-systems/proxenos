@@ -67,7 +67,7 @@
 //! policy), which broke every package install in a shared workspace (npm
 //! AND bun realize `node_modules/.bin` as symlinks — byzantion/9.5,
 //! `future/0049` §1). The vendored crate (`third_party/p9`,
-//! `p9-symlink-policy.patch`) implements it behind a default-OFF
+//! `p9-server-hardening.patch`) implements it behind a default-OFF
 //! `Config.allow_symlinks` knob; this call site is the only opt-in.
 //! Policy, enforced in the patched server BEFORE the syscall: absolute
 //! targets refuse `EACCES`; relative targets are walked lexically from
@@ -112,6 +112,25 @@ pub(super) const P9_SHARE_PORT_BASE: u32 = 52003;
 /// refusal ([`crate::backend::firecracker`]).
 pub(super) const MAX_P9_SHARES: u32 = 4;
 
+/// Per-connection ceiling on the 9p server's fid table (the vendored
+/// crate's `Config.max_fids`; upstream's default is unbounded).
+///
+/// Every fid owns a host `O_PATH` descriptor and the only removers are
+/// `Tclunk` and `Tversion`'s clear, so without a ceiling a hostile guest
+/// spends one host fd per 17-byte `Twalk(fid=0, newfid=k, nwname=0)` and
+/// never clunks. The upstream crate runs in a separate minijailed crosvm
+/// process where that is self-contained; here it runs IN the daemon, so
+/// exhaustion takes down SQLite opens, IPC `accept`, and every other
+/// sandbox's control channel with it.
+///
+/// 4096 is far above anything the real client asks for — the kernel v9fs
+/// client holds one fid per open file plus a handful for the mount. It is
+/// also the number [`MAX_P9_SHARES`] multiplies against for the descriptor
+/// budget: 4 × 4096 = 16384, which is why the daemon raises
+/// `RLIMIT_NOFILE` at startup — a ceiling above the process's own fd limit
+/// bounds nothing.
+pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
+
 /// Serve one accepted 9p connection to completion, rooted at
 /// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
 /// `{daemon-egid → 0}` so the root-running guest sees the operator's
@@ -134,20 +153,9 @@ pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
 /// escape tests can drive the real server as the unprivileged test user
 /// without depending on a specific euid.
 fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u32, gid: u32) {
-    let uid_map = std::collections::BTreeMap::from([(uid, 0u32)]);
-    let gid_map = std::collections::BTreeMap::from([(gid, 0u32)]);
     // Build the server FIRST — it opens /proc (O_PATH) at construction,
     // which the landlock restriction below would otherwise deny.
-    // `allow_symlinks` opts into the vendored crate's TSYMLINK containment
-    // policy (ADR 0027; the crate's default stays the upstream refusal) —
-    // the remaining Config fields keep `Server::new`'s exact defaults.
-    let mut server = match p9::Server::with_config(p9::Config {
-        root: share_root.into(),
-        uid_map,
-        gid_map,
-        allow_symlinks: true,
-        ..Default::default()
-    }) {
+    let mut server = match p9::Server::with_config(share_server_config(share_root, uid, gid)) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(
@@ -187,6 +195,27 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
                 break;
             }
         }
+    }
+}
+
+/// The 9p `Config` every share connection is served with. Extracted so the
+/// two non-default fields — both security-relevant, both opting out of the
+/// vendored crate's upstream-identical defaults — have exactly one
+/// definition that a test can read back.
+///
+/// `allow_symlinks` opts into the vendored TSYMLINK containment policy (ADR
+/// 0027; the crate's default stays upstream's unconditional refusal).
+/// `max_fids` opts into a real per-connection fid ceiling (the crate's
+/// default is unbounded). Every other field keeps `Server::new`'s exact
+/// default.
+fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
+    p9::Config {
+        root: share_root.into(),
+        uid_map: std::collections::BTreeMap::from([(uid, 0u32)]),
+        gid_map: std::collections::BTreeMap::from([(gid, 0u32)]),
+        allow_symlinks: true,
+        max_fids: P9_MAX_FIDS_PER_CONNECTION,
+        ..Default::default()
     }
 }
 
@@ -665,6 +694,145 @@ mod tests {
             "open refusal should be EACCES or ELOOP, got errno {}",
             le_u32(&rest)
         );
+    }
+
+    /// Serve a real `p9::Server` with the PRODUCTION config but WITHOUT the
+    /// landlock self-restriction.
+    ///
+    /// Only for asserting SERVER-LAYER properties — the vendored fid ceiling
+    /// — which are the crate's, not landlock's, and so must be provable on
+    /// every Linux lane rather than deferring on the host's LSM. Anything
+    /// asserting CONFINEMENT must go through [`serve_p9_connection`], which
+    /// is the landlocked path; that is the whole point of this file.
+    fn serve_server_layer_only(stream: StdUnixStream, share_root: &Path) {
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        let mut server = p9::Server::with_config(share_server_config(share_root, uid, gid))
+            .expect("p9 Server::with_config");
+        let mut reader = &stream;
+        let mut writer = &stream;
+        while server.handle_message(&mut reader, &mut writer).is_ok() {}
+    }
+
+    /// The production share config opts out of exactly two crate defaults,
+    /// both security-relevant. Pinned structurally so a future edit to
+    /// `share_server_config` that drops one is a red test rather than a
+    /// silent loss of the ceiling.
+    #[test]
+    fn share_server_config_opts_into_the_ceiling_and_the_symlink_policy() {
+        let cfg = share_server_config(Path::new("/tmp/share"), 1000, 1000);
+        assert_eq!(
+            cfg.max_fids, P9_MAX_FIDS_PER_CONNECTION,
+            "the served config must carry the fid ceiling, not the crate's unbounded default"
+        );
+        assert!(cfg.allow_symlinks, "ADR 0027 containment policy must be on");
+        assert_eq!(
+            p9::Config::default().max_fids,
+            usize::MAX,
+            "the vendored crate's DEFAULT must stay upstream-identical (unbounded)"
+        );
+    }
+
+    /// R3: the per-connection fid table is bounded, on BOTH insert paths.
+    ///
+    /// Pre-fix there was no ceiling anywhere: `Twalk(fid=0, newfid=k,
+    /// nwname=0)` is a 17-byte message that costs one HOST descriptor
+    /// (`do_walk`'s zero-name arm ends in `try_clone`, a `dup(2)` of the root
+    /// `O_PATH` fd), the only removers are `Tclunk` and `Tversion`'s clear,
+    /// and a hostile guest simply never clunks. `Tattach` is the second,
+    /// equally unbounded path — the PRD named only `walk`.
+    ///
+    /// A server-layer property, so it runs on every Linux lane (see
+    /// [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_fid_flood_refused_emfile() {
+        // The flood spends one host fd per fid, and the ceiling is 4096 — so
+        // the TEST process needs the same descriptor budget the daemon gives
+        // itself at startup. odin's session default is a 4096 soft limit
+        // against a 524288 hard limit, which would make the kernel, not the
+        // ceiling, refuse first.
+        let limits = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        let want = (P9_MAX_FIDS_PER_CONNECTION as u64) + 256;
+        let hard = limits.maximum.unwrap_or(u64::MAX);
+        if hard < want {
+            eprintln!(
+                "DEFERRED[nofile-budget]: p9_share_fid_flood_refused_emfile needs a \
+                 RLIMIT_NOFILE hard limit of {want}, this host allows {hard}"
+            );
+            return;
+        }
+        rustix::process::setrlimit(
+            rustix::process::Resource::Nofile,
+            rustix::process::Rlimit {
+                current: Some(hard),
+                maximum: limits.maximum,
+            },
+        )
+        .expect("raise RLIMIT_NOFILE soft to hard");
+
+        let root = tempfile::tempdir().unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.path().to_path_buf();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+
+        let mut c = Client::new(client_end);
+        handshake(&mut c); // Tattach fid 0 = root — the table now holds 1.
+
+        // Fill it to exactly the ceiling. Walk k brings the table to k+1, so
+        // the last one that fits is newfid = ceiling - 1.
+        for newfid in 1..P9_MAX_FIDS_PER_CONNECTION as u32 {
+            let (ty, rest) = walk(&mut c, 0, newfid, &[]);
+            assert_eq!(
+                ty,
+                RWALK,
+                "walk to newfid {newfid} is below the ceiling and must succeed \
+                 (rlerror {:?})",
+                (ty == RLERROR).then(|| le_u32(&rest))
+            );
+        }
+
+        // The next walk would GROW the table past the ceiling.
+        let (ty, rest) = walk(&mut c, 0, P9_MAX_FIDS_PER_CONNECTION as u32, &[]);
+        assert_eq!(
+            ty, RLERROR,
+            "the walk at the ceiling must be refused, got type {ty}"
+        );
+        assert_eq!(
+            le_u32(&rest),
+            libc::EMFILE as u32,
+            "the walk refusal at the ceiling must be EMFILE"
+        );
+
+        // A same-fid walk REPLACES in place and must keep working at the
+        // ceiling — that is how the kernel v9fs client re-uses a fid, so
+        // refusing it would break a real mount rather than an attacker.
+        let (ty, _) = walk(&mut c, 0, 0, &[]);
+        assert_eq!(
+            ty, RWALK,
+            "a same-fid walk must not be refused at the ceiling"
+        );
+
+        // Tattach counts against the same ceiling — the second unbounded
+        // insert path.
+        let mut b = Vec::new();
+        b.extend_from_slice(&(P9_MAX_FIDS_PER_CONNECTION as u32 + 1).to_le_bytes());
+        b.extend_from_slice(&NOFID.to_le_bytes());
+        put_str(&mut b, "");
+        put_str(&mut b, "proxenos_share_0");
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let (ty, rest) = c.rpc(TATTACH, 0, &b);
+        assert_eq!(
+            ty, RLERROR,
+            "attach at the ceiling must be refused, got type {ty}"
+        );
+        assert_eq!(
+            le_u32(&rest),
+            libc::EMFILE as u32,
+            "the attach refusal at the ceiling must be EMFILE"
+        );
+
+        drop(c);
+        server.join().unwrap();
     }
 
     /// R1 acceptance, and the ONE test in this file that never defers: when

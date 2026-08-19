@@ -1,14 +1,29 @@
-p9 0.3.2 — TSYMLINK under a target-containment policy (opt-in)
-===============================================================
+p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off)
+========================================================================
 
 Vendored interim patch, carried via [patch.crates-io] in the proxenos
-workspace Cargo.toml. Decision + threat model: ADR 0027. Drop this vendor
-when an upstream release (google/rust-p9) carries an equivalent opt-in
-knob; upstream HEAD as of 2026-07-21 still refuses TSYMLINK
-unconditionally, and the crate's home deployment (Crostini file sharing)
-deliberately chose refusal for its own share plane, so this vendor may be
-long-lived. The vendored crate keeps version 0.3.2, so the workspace's
-`p9 = "0.3"` requirement is satisfied.
+workspace Cargo.toml. The vendored crate keeps version 0.3.2, so the
+workspace's `p9 = "0.3"` requirement is satisfied.
+
+RENAMED from p9-symlink-policy.patch (repo-correctness M1/R3, 2026-08-19)
+when the second knob landed: scripts/check-third-party-drift.sh allows
+exactly ONE sibling <name>-*.patch per vendored crate, and a file named
+"symlink-policy" carrying a resource bound is precisely the drift that
+check exists to prevent.
+
+Both knobs default to upstream behaviour byte-for-byte; only proxenos's
+crates/proxenos-sandbox/src/backend/fc_shares.rs call site opts in.
+
+
+KNOB 1 — `Config.allow_symlinks` (default false): TSYMLINK under a
+target-containment policy. Decision + threat model: ADR 0027.
+------------------------------------------------------------------------
+
+Drop this half when an upstream release (google/rust-p9) carries an
+equivalent opt-in knob; upstream HEAD as of 2026-07-21 still refuses
+TSYMLINK unconditionally, and the crate's home deployment (Crostini file
+sharing) deliberately chose refusal for its own share plane, so this
+vendor may be long-lived.
 
 Bug (for proxenos's use, not upstream's): the server answers TSYMLINK
 with an unconditional EACCES ("symlinks are not allowed") -- a policy
@@ -19,10 +34,9 @@ by this crate over vsock into a Firecracker guest) fails on the first
 bin link. Measured at byzantion/9.5; docs/future/0049 section 1.
 
 Fix: Config gains `allow_symlinks: bool` (default FALSE -- default
-behavior is byte-for-byte upstream's; only proxenos's fc_shares.rs call
-site opts in). When enabled, symlink() implements TSYMLINK via
-symlinkat(2) on the parent fid's O_PATH dirfd (the mkdir idiom), under a
-containment policy enforced before the syscall:
+behavior is byte-for-byte upstream's). When enabled, symlink() implements
+TSYMLINK via symlinkat(2) on the parent fid's O_PATH dirfd (the mkdir
+idiom), under a containment policy enforced before the syscall:
 
   - absolute targets refuse EACCES;
   - relative targets are walked lexically from the link's parent
@@ -45,21 +59,63 @@ is creation-time and lexical -- a later rename of a link's parent
 directory can make a contained ".."-target escape on host-side
 resolution. The caller's own confinement (proxenos: the per-thread
 landlock in fc_shares.rs) remains the boundary for every operation the
-SERVER performs; behavioral tests live in
-proxenos-sandbox/src/backend/fc_shares.rs (this vendored crate's own
-test suite is workspace-excluded and does not run in the gate).
+SERVER performs.
 
 mknod stays refused. readlink was always implemented and is untouched.
 
-Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
 
---- a/src/server/mod.rs	2006-07-23 18:21:28
-+++ b/src/server/mod.rs	2026-07-21 15:49:25
-@@ -297,7 +297,33 @@
- 
+KNOB 2 — `Config.max_fids` (default usize::MAX): a per-connection ceiling
+on the fid table. Repo-correctness finding R3.
+------------------------------------------------------------------------
+
+Bug (for proxenos's use, not upstream's): the fid table is unbounded on
+BOTH of its insert paths, and every Fid owns a host O_PATH descriptor.
+
+  - walk(): a 17-byte Twalk(fid=0, newfid=k, nwname=0) inserts a Fid
+    whose `path` is a dup(2) of the root O_PATH fd (do_walk's zero-name
+    arm ends in `try_clone`), for any unused newfid;
+  - attach(): a client can Tattach distinct fids forever, each opening a
+    fresh root O_PATH fd.
+
+The only removers are clunk() and version()'s fids.clear(), and a hostile
+client simply never clunks. Upstream is written for crosvm, where the
+server runs as a separate minijailed process and descriptor exhaustion is
+self-contained. proxenos serves IN the daemon process, so exhaustion is
+daemon-wide -- SQLite opens, the IPC listener's accept(), and every other
+sandbox's control channel go with it.
+
+Fix: Config gains `max_fids: usize` (serde default usize::MAX, i.e.
+unbounded == upstream). Both insert paths refuse EMFILE before growing
+the table past the ceiling. Two deliberate non-refusals:
+
+  - a same-fid walk (fid == newfid) REPLACES an entry in place and is
+    never refused -- that is how the kernel v9fs client re-uses a fid, so
+    refusing it would break a real mount rather than an attacker;
+  - attach() checks BEFORE its openat, so a refused attach costs no
+    descriptor.
+
+EMFILE is the errno the client would have seen from the exhausted host
+anyway, so it needs no new client handling.
+
+A ceiling above the server process's own RLIMIT_NOFILE bounds nothing;
+the proxenos daemon raises its soft limit at startup to cover
+MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION. That half lives in the
+daemon, not here.
+
+
+Behavioral tests for both knobs live in
+crates/proxenos-sandbox/src/backend/fc_shares.rs -- this vendored crate's
+own test suite is workspace-excluded (root Cargo.toml `exclude`) and does
+not run in the gate.
+
+Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
+
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -298,6 +298,32 @@
      Err(io::Error::from_raw_os_error(libc::ENOENT))
  }
-+
+ 
 +// PROXENOS PATCH: read the canonical path of `fd` via the server's /proc
 +// handle (the open_fid/link idiom). Both the share root and a link's parent
 +// directory are read this way for the symlink-containment check, so the
@@ -67,7 +123,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
 +// path was spelled.
 +fn fd_path(proc: &File, fd: &File) -> io::Result<Vec<u8>> {
 +    let pathname = string_to_cstring(format!("self/fd/{}", fd.as_raw_fd()))?;
- 
++
 +    let mut buf = vec![0; libc::PATH_MAX as usize];
 +
 +    // Safe because this will only modify `buf` and we check the return value.
@@ -89,20 +145,45 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
  fn lookup(parent: &File, name: &CStr) -> io::Result<File> {
      // Safe because this doesn't modify any memory and we check the return value.
      let fd = syscall!(unsafe {
-@@ -378,6 +404,12 @@
+@@ -378,8 +404,37 @@
      pub gid_map: ServerGidMap,
  
      pub ascii_casefold: bool,
 +
-+    // PROXENOS PATCH (third_party/p9-symlink-policy.patch): opt-in TSYMLINK
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): opt-in TSYMLINK
 +    // support under a target-containment policy. Default false preserves the
 +    // upstream refusal byte-for-byte.
 +    #[serde(default)]
 +    pub allow_symlinks: bool,
++
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): a per-connection
++    // ceiling on the fid table. `usize::MAX` (the default) is upstream
++    // behaviour byte-for-byte; only the proxenos fc_shares.rs call site opts
++    // into a real bound.
++    //
++    // Every Fid owns an O_PATH fd and the ONLY removers are `clunk` and
++    // `version`'s `fids.clear()`, so an unbounded table is a host-fd
++    // exhaustion inlet: a 17-byte Twalk(fid=0, newfid=k, nwname=0) dups the
++    // root fd (do_walk's zero-name arm ends in `try_clone`), and a hostile
++    // client simply never clunks. Upstream is written for crosvm, where the
++    // server is a separate minijailed process and exhaustion is
++    // self-contained; here it runs IN the daemon, so exhaustion is
++    // daemon-wide (SQLite opens, IPC accept, other sandboxes' control
++    // channels).
++    #[serde(default = "max_fids_unbounded")]
++    pub max_fids: usize,
  }
  
++// PROXENOS PATCH (third_party/p9-server-hardening.patch): the serde default
++// for `max_fids` — unbounded, i.e. upstream.
++fn max_fids_unbounded() -> usize {
++    usize::MAX
++}
++
  impl FromStr for Config {
-@@ -401,6 +433,12 @@
+     type Err = &'static str;
+ 
+@@ -401,6 +456,17 @@
                          .map_err(|_| "`ascii_casefold` must be a boolean")?;
                      cfg.ascii_casefold = ascii_casefold;
                  }
@@ -112,18 +193,25 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
 +                        .map_err(|_| "`allow_symlinks` must be a boolean")?;
 +                    cfg.allow_symlinks = allow_symlinks;
 +                }
++                // PROXENOS PATCH (third_party/p9-server-hardening.patch)
++                "max_fids" => {
++                    let max_fids = value.parse().map_err(|_| "`max_fids` must be an integer")?;
++                    cfg.max_fids = max_fids;
++                }
                  _ => return Err("unrecognized option for p9 config"),
              }
          }
-@@ -416,6 +454,7 @@
+@@ -416,6 +482,9 @@
              uid_map: Default::default(),
              gid_map: Default::default(),
              ascii_casefold: false,
 +            allow_symlinks: false,
++            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
++            max_fids: max_fids_unbounded(),
          }
      }
  }
-@@ -423,6 +462,11 @@
+@@ -423,6 +492,11 @@
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
@@ -135,15 +223,17 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
  }
  
  impl Server {
-@@ -437,6 +481,7 @@
+@@ -437,6 +511,9 @@
              uid_map,
              gid_map,
              ascii_casefold: false,
 +            allow_symlinks: false,
++            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
++            max_fids: max_fids_unbounded(),
          })
      }
  
-@@ -459,6 +504,7 @@
+@@ -459,6 +536,7 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -151,27 +241,56 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposal pending).
          })
      }
  
-@@ -554,6 +600,12 @@
+@@ -538,6 +616,13 @@
  
+     fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
+         // TODO: Check attach parameters
++        // PROXENOS PATCH (third_party/p9-server-hardening.patch): bound the
++        // fid table. `attach` is as unbounded as `walk` — a client can Tattach
++        // distinct fids forever, each opening a fresh root O_PATH fd. Checked
++        // BEFORE the openat so a refused attach costs no descriptor.
++        if !self.fids.contains_key(&attach.fid) && self.fids.len() >= self.cfg.max_fids {
++            return Err(io::Error::from_raw_os_error(libc::EMFILE));
++        }
+         match self.fids.entry(attach.fid) {
+             btree_map::Entry::Vacant(entry) => {
+                 let root = CString::new(self.cfg.root.as_os_str().as_bytes())
+@@ -555,6 +640,12 @@
                  let root_path = unsafe { File::from_raw_fd(fd) };
                  let st = stat(&root_path)?;
-+
+ 
 +                // PROXENOS PATCH: keep a root fd for the symlink-containment
 +                // check. A re-attach overwrites it with an equivalent fd.
 +                if self.cfg.allow_symlinks {
 +                    self.root_fd = Some(root_path.try_clone()?);
 +                }
- 
++
                  let fid = Fid {
                      // Safe because we just opened this fd.
-@@ -777,9 +829,93 @@
+                     path: root_path,
+@@ -616,6 +707,14 @@
+             Ok(end) => {
+                 // Store the new fid if the full walk succeeded.
+                 if mds.len() == expected_len {
++                    // PROXENOS PATCH (third_party/p9-server-hardening.patch):
++                    // bound the fid table. Only a walk that GROWS it is
++                    // refused — `fid == newfid` replaces an entry in place,
++                    // which is how the kernel v9fs client re-uses a fid, and
++                    // must keep working at the ceiling.
++                    if walk.fid != walk.newfid && self.fids.len() >= self.cfg.max_fids {
++                        return Err(io::Error::from_raw_os_error(libc::EMFILE));
++                    }
+                     let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
+                     self.fids.insert(
+                         walk.newfid,
+@@ -777,9 +876,93 @@
          })
      }
  
 -    fn symlink(&mut self, _symlink: &Tsymlink) -> io::Result<Rsymlink> {
 -        // symlinks are not allowed.
 -        Err(io::Error::from_raw_os_error(libc::EACCES))
-+    // PROXENOS PATCH (third_party/p9-symlink-policy.patch): TSYMLINK under a
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): TSYMLINK under a
 +    // target-containment policy, opt-in via `Config.allow_symlinks`.
 +    //
 +    // Policy: absolute targets refuse EACCES; relative targets are walked

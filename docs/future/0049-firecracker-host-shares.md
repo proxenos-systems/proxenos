@@ -55,7 +55,7 @@ still exited 0). The harness role sidestepped it by staying guest scratch
 (byzantion/9.5); a project's own install in a SHARED WORKSPACE did not.
 
 **The fix (ADR 0027).** A vendored `p9` (`third_party/p9`,
-`p9-symlink-policy.patch`, via `[patch.crates-io]` — the arcbox-vz precedent)
+`p9-server-hardening.patch`, via `[patch.crates-io]` — the arcbox-vz precedent)
 implements `TSYMLINK` behind a default-off `Config.allow_symlinks` knob (on for
 the `fc_shares.rs` call site only), under QEMU-virtfs-style **`passthrough`
 with a target-containment check**: absolute targets and relative targets that
