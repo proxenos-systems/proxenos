@@ -881,6 +881,28 @@ See also `docs/architecture/sandboxing.md`,
   trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
   env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
   sufficient and intentionally minimal.
+- **Every egress connection is bounded in time before its decision and in count for
+  its whole life.** The `CONNECT` head read carries ONE wall-clock budget
+  (`HEAD_READ_DEADLINE = 30s`, `egress/mod.rs`) rather than a per-read timer, because
+  `MAX_HEAD_BYTES` is a SIZE bound that a client sending nothing (or one byte an hour)
+  never reaches — pre-hardening such a client pinned a descriptor and a task for the
+  daemon's lifetime, leaving no audit or `network_connections` trace because both are
+  written after the parse. Elapsing is a plain drop: the connection never reached a
+  decision, so no audit kind is minted and none is needed. Separately the proxy serves at
+  most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
+  acquired at the top of `proxy::serve` — the single point every transport funnels through
+  (Linux UDS, macOS vsock 52001, Firecracker `v.sock_52001`, Windows HvSocket), so the
+  bound cannot drift per backend. The permit is held for the connection's WHOLE life,
+  tunnel included, because `copy_bidirectional` is unbounded in time too; a connection
+  past the cap is dropped without a status line rather than queued, since queueing would
+  leave the queued connections holding the descriptors the cap exists to bound. The Linux
+  UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound, and
+  under EMFILE the first thing to break is the daemon's IPC accept loop, not egress. The
+  sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
+  `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
+  workload refused at the cap means the number is wrong, not the rule — raise
+  `MAX_INFLIGHT_EGRESS` against the daemon's descriptor budget, never remove the
+  semaphore.
 - **v1.0 egress is CONNECT-passthrough only; MITM deep-audit is deferred to v1.x and
   refused at sandbox-create.** The proxy reads the `CONNECT host:port` line, enforces
   policy by hostname, then splices bytes (`copy_bidirectional`) — it **never terminates

@@ -10,6 +10,8 @@
 // pipe; see `windows_seam`). Each uses `Listener::bind` / `Connection::connect`
 // / `default_socket_path`, which are `cfg(unix)`.
 #[cfg(unix)]
+mod accept_resilience;
+#[cfg(unix)]
 mod discovery_file;
 #[cfg(unix)]
 mod peer_mismatch;

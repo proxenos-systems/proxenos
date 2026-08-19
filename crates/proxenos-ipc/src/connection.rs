@@ -79,6 +79,7 @@ impl Connection {
             cid: Some(cid),
             vm_id: None,
             mesh_id: None,
+            sid: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -111,6 +112,7 @@ impl Connection {
             cid: Some(peer_cid),
             vm_id: None,
             mesh_id: None,
+            sid: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -158,6 +160,7 @@ impl Connection {
             cid: Some(cid),
             vm_id: None,
             mesh_id: None,
+            sid: None,
         };
         Self::from_parts(stream, peer)
     }
@@ -189,6 +192,7 @@ impl Connection {
             cid: None,
             vm_id: None,
             mesh_id: None,
+            sid: None,
         };
         Ok(Self::from_parts(client, peer))
     }
@@ -228,6 +232,7 @@ impl Connection {
             cid: None,
             vm_id: Some(vm_id),
             mesh_id: None,
+            sid: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -255,6 +260,7 @@ impl Connection {
             cid: None,
             vm_id: None,
             mesh_id: Some(mesh_id),
+            sid: None,
         };
         Self::from_parts(stream, peer)
     }

@@ -7,17 +7,26 @@
 //! platform-specific readers live behind `cfg`: `read_peer_info` reads UID+PID
 //! from a UDS via `rustix` on Linux (`SO_PEERCRED`) / `libc` on macOS
 //! (`getpeereid` + best-effort `LOCAL_PEERPID`), and `read_named_pipe_client`
-//! reads the client PID from a named-pipe server on Windows
-//! (`GetNamedPipeClientProcessId`; the pipe ACL is the access boundary, so
-//! there is no UID check). [`verify_uid`] is a pure function so the rejection
-//! logic is unit-testable without a socket.
+//! reads the client PID **and the client's SID** from a named-pipe server on
+//! Windows (`GetNamedPipeClientProcessId` +
+//! `ImpersonateNamedPipeClient`/`GetTokenInformation(TokenUser)`). NT has no
+//! UID, so there is no UID comparison on that transport: the pipe's DACL is
+//! the access boundary, and — since R39 — the host listener actually HAS one
+//! (`Listener::bind_pipe` scopes it to the daemon's own SID + `LocalSystem`).
+//! [`verify_uid`] is a pure function so the rejection logic is unit-testable
+//! without a socket.
 
 use crate::error::IpcError;
 use proxenos_types::Guid;
 use std::io;
 
 /// Verified credentials for a connected peer.
-#[derive(Debug, Clone, Copy)]
+///
+/// `Clone`, not `Copy`, since the `sid` field: a Windows SID is a
+/// variable-length string with no sensible fixed-size inline form, and the
+/// alternative — a ~190-byte array copied on every attribution read — is worse
+/// than one small allocation per accepted connection.
+#[derive(Debug, Clone)]
 pub struct PeerInfo {
     /// Peer's user ID, verified against the daemon's own UID before the
     /// connection is yielded by the listener.
@@ -65,6 +74,25 @@ pub struct PeerInfo {
     /// unconditionally (not feature-gated) so the frozen attribution surface
     /// is identical with and without the `mesh` feature.
     pub mesh_id: Option<[u8; 32]>,
+
+    /// Peer's Windows security identifier, in SDDL string form
+    /// (`S-1-5-21-...`), read off the client's token via
+    /// `ImpersonateNamedPipeClient` (R39). `Some` for a named-pipe peer on the
+    /// Windows host listener; `None` on every other transport and on every
+    /// non-Windows target.
+    ///
+    /// This is the field `uid` could not be. `IdentityStore`'s contract
+    /// (`identity/src/lib.rs`: "Decimal UID on Unix, SID on Windows") cannot
+    /// be met from a `u32`, so before this field every Windows peer
+    /// stringified the `uid: 0` placeholder and collapsed onto ONE `"0"` owner
+    /// record regardless of which account connected. Consumers that build an
+    /// `OsUserInfo` MUST prefer this when present; the Unix path is unchanged
+    /// byte for byte.
+    ///
+    /// Unconditional and not `cfg`-gated, matching how `vm_id` (v1.0/phase-12)
+    /// and `mesh_id` (ADR 0015) joined this struct: the frozen attribution
+    /// surface is one shape on every target.
+    pub sid: Option<Box<str>>,
 }
 
 /// Compares two UIDs. Pure; not the syscall path. Unix-only (the Windows
@@ -99,6 +127,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         cid: None,
         vm_id: None,
         mesh_id: None,
+        sid: None,
     })
 }
 
@@ -125,6 +154,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         cid: None,
         vm_id: None,
         mesh_id: None,
+        sid: None,
     })
 }
 
@@ -160,14 +190,20 @@ pub(crate) fn current_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
-/// Read the connected client's PID from a named-pipe server handle (Windows).
+/// Read the connected client's PID and SID from a named-pipe server handle
+/// (Windows).
 ///
 /// The named-pipe analog of [`read_peer_info`]: `GetNamedPipeClientProcessId`
-/// fills `pid`. NT has no UID concept reachable here — the named pipe's ACL is
-/// the access boundary (the listener performs no UID check), so `uid` is the
-/// `0` placeholder (documented on [`PeerInfo::uid`], same as the vsock path)
-/// and `cid`/`vm_id` are `None` (the host listener is not a per-sandbox
-/// channel).
+/// fills `pid`, and the client's token — reached by impersonating it — fills
+/// `sid` (R39). NT has no UID concept reachable here, so `uid` stays the `0`
+/// placeholder (documented on [`PeerInfo::uid`], same as the vsock path) and
+/// `cid`/`vm_id` are `None` (the host listener is not a per-sandbox channel);
+/// `sid` is what carries identity on this transport, and the pipe's DACL —
+/// scoped by [`crate::Listener::bind_pipe`] — is what carries access.
+///
+/// A SID that cannot be read is an ERROR, not a `None`: the caller drops the
+/// connection. Falling back to "unknown" would re-create the exact defect this
+/// closes — every peer collapsing onto one owner record.
 #[cfg(windows)]
 pub(crate) fn read_named_pipe_client(
     server: &tokio::net::windows::named_pipe::NamedPipeServer,
@@ -185,20 +221,97 @@ pub(crate) fn read_named_pipe_client(
     if ok == 0 {
         return Err(IpcError::PeerCred(io::Error::last_os_error()));
     }
+    let sid = read_named_pipe_client_sid(handle).map_err(IpcError::PeerCred)?;
     Ok(PeerInfo {
         uid: 0,
         pid: Some(client_pid as i32),
         cid: None,
         vm_id: None,
         mesh_id: None,
+        sid: Some(sid.into_boxed_str()),
     })
 }
 
-// Cross-platform: the `PeerInfo` shape (incl. the v1.0/phase-12 `vm_id` field
-// and the ADR 0015 `mesh_id` field) must hold on every target so the frozen
-// attribution surface needs no trait change. Runs in the normal gate on
-// macOS/Linux/Windows, with or without the `mesh` feature (the field is
-// unconditional by design).
+/// Restores the calling thread's own token on drop.
+///
+/// Impersonation is a THREAD property, so a missed `RevertToSelf` would leave
+/// a runtime worker thread running as the last client that connected — a far
+/// worse bug than the one being fixed. The guard makes that unrepresentable:
+/// every path out of [`read_named_pipe_client_sid`], including a panic, runs
+/// it. Nothing between the impersonation and this guard's drop may `await`,
+/// which is why the reader is a synchronous fn.
+#[cfg(windows)]
+struct ImpersonationGuard;
+
+#[cfg(windows)]
+impl Drop for ImpersonationGuard {
+    fn drop(&mut self) {
+        // SAFETY: `RevertToSelf` takes no arguments and restores this thread's
+        // primary token. It is safe to call whether or not impersonation is
+        // active; we only construct this guard after a successful
+        // `ImpersonateNamedPipeClient`.
+        unsafe {
+            windows_sys::Win32::Security::RevertToSelf();
+        }
+    }
+}
+
+/// The connected client's SID, as a string, from a named-pipe server handle.
+///
+/// `ImpersonateNamedPipeClient` is the documented primitive for this
+/// (`docs/future/0032` names it), and it is what makes the answer
+/// non-spoofable: unlike a PID -> `OpenProcess` -> token walk it cannot race
+/// process-id reuse, and it needs no rights on the client process.
+///
+/// The token is IDENTIFICATION level, not impersonation: tokio's
+/// `ClientOptions` opens with `SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT`
+/// by default, precisely so a server cannot act AS its clients. That level is
+/// enough to query `TokenUser` and deliberately not enough to do anything
+/// else with the token, which is exactly the authority this needs.
+#[cfg(windows)]
+fn read_named_pipe_client_sid(
+    handle: std::os::windows::io::RawHandle,
+) -> Result<String, io::Error> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Pipes::ImpersonateNamedPipeClient;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+    // SAFETY: `handle` is a live, connected named-pipe server handle borrowed
+    // for this call. A zero (FALSE) return signals failure and leaves the
+    // thread un-impersonated.
+    let ok = unsafe { ImpersonateNamedPipeClient(handle) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _revert = ImpersonationGuard;
+
+    let mut token: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
+    // SAFETY: `GetCurrentThread` returns a pseudo-handle that needs no close.
+    // `OpenThreadToken` writes an owned token handle into `token` (closed
+    // below) on success. `open_as_self = TRUE` so the open is access-checked
+    // against this PROCESS's token rather than the identification-level
+    // impersonation token we just adopted — without it the open fails for a
+    // client of lower privilege.
+    let ok = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `token` is a valid handle opened with `TOKEN_QUERY` just above.
+    let sid = unsafe { crate::pipe_security::token_user_sid_string(token) };
+    // SAFETY: `token` was opened by `OpenThreadToken` and is closed exactly
+    // once here.
+    unsafe {
+        CloseHandle(token);
+    }
+    sid
+}
+
+// Cross-platform: the `PeerInfo` shape (the v1.0/phase-12 `vm_id` field, the
+// ADR 0015 `mesh_id` field, and the R39 `sid` field) must hold on every target
+// so the frozen attribution surface needs no trait change. Runs in the normal
+// gate on macOS/Linux/Windows, with or without the `mesh` feature (the fields
+// are unconditional by design).
 #[cfg(test)]
 mod shape_tests {
     use super::PeerInfo;
@@ -213,6 +326,7 @@ mod shape_tests {
             cid: None,
             vm_id: Some(g),
             mesh_id: None,
+            sid: None,
         };
         let without = PeerInfo {
             uid: 0,
@@ -220,6 +334,7 @@ mod shape_tests {
             cid: None,
             vm_id: None,
             mesh_id: None,
+            sid: None,
         };
         assert_eq!(with.vm_id, Some(g));
         assert!(without.vm_id.is_none());
@@ -235,10 +350,33 @@ mod shape_tests {
             cid: None,
             vm_id: None,
             mesh_id: Some(id),
+            sid: None,
         };
         assert_eq!(mesh.mesh_id, Some(id));
         // A mesh peer is neither a vsock nor an HvSocket peer.
         assert!(mesh.cid.is_none() && mesh.vm_id.is_none());
+        // ...and carries no SID: that is the Windows named-pipe transport's.
+        assert!(mesh.sid.is_none());
+    }
+
+    #[test]
+    fn carries_a_sid() {
+        let sid = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        let pipe = PeerInfo {
+            uid: 0,
+            pid: Some(1234),
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: Some(sid.into()),
+        };
+        assert_eq!(pipe.sid.as_deref(), Some(sid));
+        // The SID rides ALONGSIDE the uid placeholder rather than in it —
+        // that is the whole reason the field exists.
+        assert_eq!(pipe.uid, 0);
+        // Cloning keeps it: `PeerInfo` gave up `Copy` for this field, so the
+        // clone must be the thing callers get.
+        assert_eq!(pipe.clone().sid, pipe.sid);
     }
 }
 

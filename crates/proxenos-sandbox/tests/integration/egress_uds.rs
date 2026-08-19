@@ -58,6 +58,18 @@ struct Harness {
 }
 
 async fn build_harness() -> Harness {
+    build_harness_inner(None).await
+}
+
+/// A harness whose proxy carries test-sized connection limits (the
+/// `with_limits_for_tests` seam): a millisecond head-read deadline and a
+/// single-digit in-flight cap, so the bounds can be driven without a
+/// 30-second sleep or a 257-socket fixture.
+async fn build_harness_with_limits(head_read_deadline: Duration, inflight: usize) -> Harness {
+    build_harness_inner(Some((head_read_deadline, inflight))).await
+}
+
+async fn build_harness_inner(limits: Option<(Duration, usize)>) -> Harness {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -68,12 +80,16 @@ async fn build_harness() -> Harness {
     )) as Arc<dyn CapabilityEngine>;
     let attribution = Arc::new(Attribution::new());
     let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
-    let proxy = Arc::new(EgressProxy::new(
+    let mut proxy = EgressProxy::new(
         engine.clone(),
         audit.clone(),
         attribution.clone(),
         sandbox_store.clone(),
-    ));
+    );
+    if let Some((head_read_deadline, inflight)) = limits {
+        proxy = proxy.with_limits_for_tests(head_read_deadline, inflight);
+    }
+    let proxy = Arc::new(proxy);
     let socket_path = tmp.path().join("egress.sock");
     Harness {
         _tmp: tmp,
@@ -224,6 +240,33 @@ async fn connect_and_request(
     (client, status)
 }
 
+/// `connect_and_request` for a connection that may be REFUSED: the proxy can
+/// drop it either before our write lands (EPIPE) or after (EOF on read), and
+/// which one we see is a scheduling race, not a behavioural difference.
+/// Returns the status line, or the empty string for either shape of refusal —
+/// so an assertion can distinguish "refused" from "answered" without racing.
+async fn connect_and_request_tolerant(socket: &std::path::Path, host: &str, port: u16) -> String {
+    let mut client = UnixStream::connect(socket).await.unwrap();
+    let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    if client.write_all(req.as_bytes()).await.is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match client.read(&mut byte).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    text.lines().next().unwrap_or("").to_string()
+}
+
 /// Read the full response head (through the terminating CRLFCRLF, or to
 /// EOF) and return the first line. Consuming the whole head leaves the
 /// stream positioned at the start of the tunnel body, so a subsequent
@@ -267,6 +310,50 @@ async fn wait_for_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> Vec<AuditEntry>
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("timed out waiting for audit kind {kind}");
+}
+
+/// Seed identity, issue a session-bound `NetworkPolicy` capability over
+/// `echo_port`, register the sandbox's policy + this process's PID, and bind
+/// the UDS listener. Returns the sandbox id and the accept-loop handle (drop
+/// it to stop accepting).
+async fn arm_one_sandbox(h: &Harness, echo_port: u16) -> (SandboxId, tokio::task::JoinHandle<()>) {
+    let sandbox_id = SandboxId(Uuid::new_v4());
+    let (user, session) = seed_user_session(&h.store).await;
+    let policy = one_dest_policy(echo_port);
+    let cap = h
+        .engine
+        .issue(
+            CapabilityGrant::NetworkPolicy(policy.clone()),
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "egress-test".into(),
+        )
+        .await
+        .unwrap();
+    seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
+    h.attribution
+        .register_pid(std::process::id() as i32, sandbox_id)
+        .await;
+    h.proxy
+        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .await;
+    let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    (sandbox_id, accept)
+}
+
+/// Wait (generously, on the TEST's own clock — never the proxy's) for the
+/// proxy to close `client`, and report whether it did. A separate budget from
+/// the deadline under test on purpose: this asserts that the close HAPPENS,
+/// and the harness's limit is an order of magnitude larger so a slow machine
+/// reports a real failure rather than a flake.
+async fn closed_by_proxy(client: &mut UnixStream) -> bool {
+    let mut buf = [0u8; 64];
+    matches!(
+        tokio::time::timeout(Duration::from_secs(10), client.read(&mut buf)).await,
+        Ok(Ok(0))
+    )
 }
 
 // =============================================================================
@@ -563,4 +650,127 @@ async fn revocation_between_connections_denies_next_and_records_both() {
     );
     assert_eq!(denied.bytes_uploaded, 0);
     assert_eq!(denied.bytes_downloaded, 0);
+}
+
+// -----------------------------------------------------------------------------
+// Connection hygiene: the head-read deadline and the in-flight cap
+// -----------------------------------------------------------------------------
+
+/// A client that connects and never sends is dropped once the head-read
+/// deadline elapses. Pre-fix `read_head` awaits `client.read` forever —
+/// `MAX_HEAD_BYTES` is a SIZE bound and is only consulted after a byte
+/// arrives — so this hangs until the test's own 10 s budget expires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn silent_client_is_dropped_at_the_head_read_deadline() {
+    let h = build_harness_with_limits(Duration::from_millis(150), 8).await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _accept) = arm_one_sandbox(&h, echo_port).await;
+
+    let mut client = UnixStream::connect(&h.socket_path).await.unwrap();
+    assert!(
+        closed_by_proxy(&mut client).await,
+        "a client that sends nothing must be dropped at the head-read deadline"
+    );
+}
+
+/// The same deadline for a client that DRIPS: a partial head with no
+/// terminator never reaches `MAX_HEAD_BYTES`, so only the deadline can end
+/// it. This is the ordering the size cap structurally cannot cover.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partial_head_without_terminator_is_dropped_at_the_deadline() {
+    let h = build_harness_with_limits(Duration::from_millis(150), 8).await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _accept) = arm_one_sandbox(&h, echo_port).await;
+
+    let mut client = UnixStream::connect(&h.socket_path).await.unwrap();
+    client.write_all(b"CONNECT localho").await.unwrap();
+    assert!(
+        closed_by_proxy(&mut client).await,
+        "a partial CONNECT head must be dropped at the head-read deadline"
+    );
+}
+
+/// The control for both cases above: a client that sends its head promptly is
+/// served normally under the SAME millisecond deadline. Without this, a
+/// `read_head` that simply always failed would satisfy the two tests above —
+/// the deadline has to discriminate on head-read time, not on connecting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prompt_client_is_served_under_the_same_deadline() {
+    let h = build_harness_with_limits(Duration::from_millis(150), 8).await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _accept) = arm_one_sandbox(&h, echo_port).await;
+
+    let (mut client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(
+        status.contains("200"),
+        "a prompt CONNECT must still be served, got: {status:?}"
+    );
+    // And the deadline does not later reap an established tunnel: it bounds
+    // the head read alone, so the splice must survive well past it.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    client.write_all(b"still open").await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut echoed = Vec::new();
+    client.read_to_end(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"still open");
+}
+
+/// Two concurrent tunnels under a cap of two: the control arm. Both are
+/// served, which is what makes the refusal below attributable to the cap
+/// rather than to anything else about a second connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_connections_are_served_up_to_the_inflight_cap() {
+    let h = build_harness_with_limits(Duration::from_secs(5), 2).await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _accept) = arm_one_sandbox(&h, echo_port).await;
+
+    let (_first, first_status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(first_status.contains("200"), "first: {first_status:?}");
+    let (_second, second_status) =
+        connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(second_status.contains("200"), "second: {second_status:?}");
+}
+
+/// One permit, two connections: the first holds an established tunnel, so the
+/// second is dropped before its head is read. Pre-fix every accepted
+/// connection got a task and a descriptor with no bound at all, so the second
+/// was served and this assertion fails on the 200.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connection_past_the_inflight_cap_is_refused() {
+    let h = build_harness_with_limits(Duration::from_secs(5), 1).await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _accept) = arm_one_sandbox(&h, echo_port).await;
+
+    // Hold the only permit with an established tunnel.
+    let (mut held, held_status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(held_status.contains("200"), "held: {held_status:?}");
+
+    // The next connection is accepted by the kernel but refused by the proxy:
+    // no status line, immediate close.
+    let refused_status = connect_and_request_tolerant(&h.socket_path, "localhost", echo_port).await;
+    assert_eq!(
+        refused_status, "",
+        "a connection past the cap must be dropped without a status line"
+    );
+
+    // The permit is released when the connection ends, not leaked: close the
+    // tunnel and the next connection is served again. Retried on the test's
+    // own clock because the release trails `emit_closed`'s audit write.
+    held.shutdown().await.unwrap();
+    let mut drained = Vec::new();
+    held.read_to_end(&mut drained).await.unwrap();
+    drop(held);
+    let mut served_again = false;
+    for _ in 0..100 {
+        let status = connect_and_request_tolerant(&h.socket_path, "localhost", echo_port).await;
+        if status.contains("200") {
+            served_again = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        served_again,
+        "the in-flight permit must be released when the connection ends"
+    );
 }

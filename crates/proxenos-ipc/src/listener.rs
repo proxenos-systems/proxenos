@@ -19,9 +19,19 @@
 //! **Named pipe** (v1.0/phase-12 M12.1, Windows) is the host-listener analog of
 //! the UDS: the daemon serves `\\.\pipe\proxenos`, standing up the next pipe
 //! instance ahead of each accept (closing the `ERROR_PIPE_BUSY` window). NT has
-//! no UID concept reachable here — the pipe's ACL is the access boundary — so
-//! there is no UID check; the client PID is read via
-//! `GetNamedPipeClientProcessId` for attribution.
+//! no UID concept reachable here, so there is no UID comparison: the pipe's
+//! DACL is the access boundary, and [`Listener::bind_pipe`] scopes it to the
+//! daemon's own user SID + `LocalSystem` (R39 — before that the host pipe took
+//! the OS DEFAULT DACL, which grants `Everyone` read, while four places in this
+//! crate described the ACL as the boundary). The client PID **and SID** are
+//! read via `GetNamedPipeClientProcessId` + `ImpersonateNamedPipeClient` for
+//! attribution.
+//!
+//! All three accept paths are resilient to transient `accept(2)` failures: a
+//! peer that vanishes between readiness and accept, a signal, or a momentarily
+//! exhausted descriptor table must never take the listener down or turn its
+//! loop into a spin. tokio clears readiness only on `WouldBlock`, so an
+//! unabsorbed error re-polls to the same error immediately.
 //!
 //! The transports share one `Listener` type with a cfg-gated enum inner;
 //! `accept()` dispatches and constructs the right `PeerInfo` per transport. UDS
@@ -47,6 +57,54 @@ use std::os::unix::fs::PermissionsExt;
 use tokio::net::UnixListener;
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+/// How long a Unix accept loop waits before retrying after DESCRIPTOR
+/// exhaustion (`EMFILE` / `ENFILE` / `ENOBUFS` / `ENOMEM`).
+///
+/// tokio (1.52) clears a resource's readiness ONLY on `WouldBlock`, so an
+/// `accept(2)` that fails for any other reason leaves readiness set and the
+/// next poll returns the same error immediately. Without a pause that is a hot
+/// loop at full CPU, one log line per iteration, for as long as the condition
+/// lasts. The coop budget forces a yield roughly every 128 iterations, so it
+/// starves the runtime rather than deadlocking it — which is worse to
+/// diagnose, not better.
+#[cfg(unix)]
+const ACCEPT_EXHAUSTION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What an `accept(2)` error means for the accept loop.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcceptFault {
+    /// Per-connection and transient — the peer went away between the kernel's
+    /// readiness signal and our `accept`, or a signal interrupted the call.
+    /// The listener is fine; take the next connection.
+    RetryNow,
+    /// Resource exhaustion. The listener is fine and the condition is expected
+    /// to clear, but retrying immediately would spin (see
+    /// `ACCEPT_EXHAUSTION_BACKOFF`).
+    Backoff,
+    /// The listener itself is broken (a closed or invalid descriptor, an
+    /// unbound socket). Retrying cannot help; propagate so the caller can
+    /// stop rather than loop forever.
+    Fatal,
+}
+
+/// Classify an `accept(2)` failure. Pure, so the mapping is unit-testable
+/// without exhausting a real descriptor table.
+#[cfg(unix)]
+fn classify_accept_error(e: &std::io::Error) -> AcceptFault {
+    match e.raw_os_error() {
+        Some(libc::EMFILE) | Some(libc::ENFILE) | Some(libc::ENOBUFS) | Some(libc::ENOMEM) => {
+            AcceptFault::Backoff
+        }
+        _ => match e.kind() {
+            std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::Interrupted => {
+                AcceptFault::RetryNow
+            }
+            _ => AcceptFault::Fatal,
+        },
+    }
+}
 
 /// Create one named-pipe server instance, optionally with a scoped security
 /// descriptor. `first` claims the name (the first instance); successors pass
@@ -205,10 +263,30 @@ impl Listener {
     /// instance for the first accept.
     ///
     /// No on-disk artifact is created; the pipe name *is* the address and the
-    /// pipe ACL is the access boundary (NT has no UID check).
+    /// pipe's DACL is the access boundary (NT has no UID check). That DACL is
+    /// SCOPED — [`pipe_security::host_pipe_sddl`] over the calling process's
+    /// own user SID plus `LocalSystem`, applied to the first instance and to
+    /// every successor minted on accept.
+    ///
+    /// R39: this used to pass `None`, taking the OS default named-pipe DACL,
+    /// which grants `Everyone` read — so any local account could open the
+    /// daemon's control socket, on the transport that is the UDS peer-cred
+    /// check's only Windows counterpart. The scoping is done HERE rather than
+    /// at the daemon call site so no caller can accidentally get the default
+    /// again; [`Self::bind_pipe_scoped`] remains for a pipe that needs a
+    /// different principal set (the M12.5b helper).
+    ///
+    /// Fails if the process's own SID cannot be read — the daemon must not
+    /// come up serving a pipe it could not scope.
     #[cfg(windows)]
     pub fn bind_pipe(name: impl Into<std::ffi::OsString>) -> Result<Self, IpcError> {
-        Self::bind_pipe_inner(name.into(), None)
+        let name = name.into();
+        let sid =
+            crate::pipe_security::current_process_user_sid().map_err(|source| IpcError::Bind {
+                path: PathBuf::from(&name),
+                source,
+            })?;
+        Self::bind_pipe_scoped(name, &crate::pipe_security::host_pipe_sddl(&sid))
     }
 
     /// Bind a Windows named-pipe host listener with a **scoped** security
@@ -217,8 +295,10 @@ impl Listener {
     /// successor minted on accept, so only the granted principals may connect.
     ///
     /// This is the M12.5b helper <-> daemon pipe — the project's first named-pipe
-    /// trust boundary. (`bind_pipe` keeps the OS-default ACL for the existing host
-    /// listener; the pipe name is the address, the ACL is the access boundary.)
+    /// trust boundary, and since R39 the primitive [`Self::bind_pipe`] builds
+    /// on as well. Use this directly only when the principal set differs from
+    /// the host listener's (daemon SID + `LocalSystem`); `bind_pipe` is the
+    /// right call for an ordinary host pipe.
     #[cfg(windows)]
     pub fn bind_pipe_scoped(
         name: impl Into<std::ffi::OsString>,
@@ -263,10 +343,16 @@ impl Listener {
     /// first successful accept; per-connection authorization runs through the
     /// kernel's `SandboxControlHello` nonce check downstream.
     ///
-    /// **Named pipe**: no UID check (the pipe ACL is the boundary). Waits for a
-    /// client on the idle instance, immediately stands up the next instance,
-    /// and attributes the client by PID; a client whose PID can't be read is
-    /// dropped + counted and the loop continues.
+    /// Both Unix arms absorb transient and exhaustion `accept(2)` failures
+    /// (see `absorb_accept_error`) and propagate only faults a retry
+    /// cannot fix — so the caller's loop never hot-spins on a descriptor
+    /// table that is momentarily full.
+    ///
+    /// **Named pipe**: no UID check — the pipe's scoped DACL is the boundary
+    /// (see `bind_pipe`). Waits for a client on the idle instance,
+    /// immediately stands up the next instance, and attributes the client by
+    /// PID **and SID**; a client whose credentials can't be read is dropped +
+    /// counted and the loop continues (never attributed to a placeholder).
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
             #[cfg(unix)]
@@ -281,7 +367,13 @@ impl Listener {
     #[cfg(unix)]
     async fn accept_unix(&self, inner: &UnixListener) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
-            let (stream, _addr) = inner.accept().await?;
+            let (stream, _addr) = match inner.accept().await {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    self.absorb_accept_error(e, "uds").await?;
+                    continue;
+                }
+            };
             let peer = match peer::read_peer_info(&stream) {
                 Ok(p) => p,
                 Err(e) => {
@@ -301,7 +393,7 @@ impl Listener {
                 drop(stream);
                 continue;
             }
-            return Ok((peer, Connection::from_parts(stream, peer)));
+            return Ok((peer.clone(), Connection::from_parts(stream, peer)));
         }
     }
 
@@ -310,15 +402,61 @@ impl Listener {
         &self,
         inner: &AsyncVsockListener,
     ) -> Result<(PeerInfo, Connection), IpcError> {
-        let (stream, addr) = inner.accept().await?;
-        let peer = PeerInfo {
-            uid: 0,
-            pid: None,
-            cid: Some(addr.cid()),
-            vm_id: None,
-            mesh_id: None,
-        };
-        Ok((peer, Connection::from_parts(stream, peer)))
+        loop {
+            let (stream, addr) = match inner.accept().await {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    self.absorb_accept_error(e, "vsock").await?;
+                    continue;
+                }
+            };
+            let peer = PeerInfo {
+                uid: 0,
+                pid: None,
+                cid: Some(addr.cid()),
+                vm_id: None,
+                mesh_id: None,
+                sid: None,
+            };
+            return Ok((peer.clone(), Connection::from_parts(stream, peer)));
+        }
+    }
+
+    /// Absorb a non-fatal `accept(2)` error on a Unix listener: log it, count
+    /// it, and pause for descriptor exhaustion so the caller's retry is not a
+    /// spin. Returns `Err` only for a fault retrying cannot fix, which the
+    /// caller propagates.
+    ///
+    /// The named-pipe arm was hardened against this same class in `69193ee`
+    /// ("keep the named-pipe listener resilient to transient accept errors")
+    /// and the two Unix arms were left propagating — a HALF-fixed class, which
+    /// is exactly why a reviewer who reads only `accept_pipe` concludes it was
+    /// addressed. Both Unix arms now share this one body.
+    #[cfg(unix)]
+    async fn absorb_accept_error(
+        &self,
+        e: std::io::Error,
+        transport: &'static str,
+    ) -> Result<(), IpcError> {
+        match classify_accept_error(&e) {
+            AcceptFault::RetryNow => {
+                tracing::warn!(transport, error = %e, "transient accept error; continuing");
+                self.rejected.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            AcceptFault::Backoff => {
+                tracing::warn!(
+                    transport,
+                    error = %e,
+                    backoff_ms = ACCEPT_EXHAUSTION_BACKOFF.as_millis() as u64,
+                    "accept failed on resource exhaustion; backing off"
+                );
+                self.rejected.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(ACCEPT_EXHAUSTION_BACKOFF).await;
+                Ok(())
+            }
+            AcceptFault::Fatal => Err(IpcError::Io(e)),
+        }
     }
 
     #[cfg(windows)]
@@ -367,7 +505,7 @@ impl Listener {
                 .expect("named-pipe listener mutex poisoned") = Some(next);
 
             match peer::read_named_pipe_client(&server) {
-                Ok(peer) => return Ok((peer, Connection::from_parts(server, peer))),
+                Ok(peer) => return Ok((peer.clone(), Connection::from_parts(server, peer))),
                 Err(e) => {
                     tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
@@ -431,9 +569,19 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 /// Default named-pipe address for the daemon's host listener on Windows:
 /// `\\.\pipe\proxenos`.
 ///
-/// SID-namespacing the name (per-user vs session-0) is deferred to
-/// v1.0/phase-12 M12.5, where the Windows service model is resolved; M12.1
-/// ships the single well-known name.
+/// The name is a single well-known string, NOT SID-namespaced. M12.1 deferred
+/// namespacing to M12.5 "where the Windows service model is resolved"; M12.5
+/// shipped as the privileged-helper split and never revisited this pipe, so
+/// that deferral stood stale until R39 — which resolves the security half a
+/// different way. Access is now gated by the pipe's DACL
+/// ([`Listener::bind_pipe`], scoped to the daemon's own SID + `LocalSystem`),
+/// which is what a SID-namespaced name would have been standing in for.
+///
+/// What remains is a COEXISTENCE question, not a security one: two daemons run
+/// by two users on one machine contend for the single name, and the second
+/// bind fails with the first-instance error rather than serving its own user.
+/// Namespacing the name would fix that; nothing about it is load-bearing for
+/// access control any more.
 #[cfg(windows)]
 pub fn default_pipe_name() -> std::ffi::OsString {
     std::ffi::OsString::from(r"\\.\pipe\proxenos")
@@ -470,4 +618,54 @@ fn write_discovery_file(path: &Path, socket_path: &Path) -> Result<(), IpcError>
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+// The pure `accept(2)` fault mapping. The socket-level behaviour (a real
+// `EMFILE` absorbed and recovered from) is
+// `tests/integration/accept_resilience.rs`.
+#[cfg(all(test, unix))]
+mod accept_fault_tests {
+    use super::{AcceptFault, classify_accept_error};
+    use std::io::Error;
+
+    #[test]
+    fn exhaustion_errnos_back_off() {
+        for errno in [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM] {
+            assert_eq!(
+                classify_accept_error(&Error::from_raw_os_error(errno)),
+                AcceptFault::Backoff,
+                "errno {errno} is descriptor/memory exhaustion, not a broken listener"
+            );
+        }
+    }
+
+    #[test]
+    fn per_connection_faults_retry_immediately() {
+        for errno in [libc::ECONNABORTED, libc::EINTR] {
+            assert_eq!(
+                classify_accept_error(&Error::from_raw_os_error(errno)),
+                AcceptFault::RetryNow,
+                "errno {errno} is per-connection; the listener is fine"
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_listener_is_fatal() {
+        // A closed or invalid listener descriptor: retrying cannot help, and
+        // absorbing it would loop forever.
+        for errno in [libc::EBADF, libc::EINVAL, libc::ENOTSOCK] {
+            assert_eq!(
+                classify_accept_error(&Error::from_raw_os_error(errno)),
+                AcceptFault::Fatal,
+                "errno {errno} means the listener itself is broken"
+            );
+        }
+        // And an error with no errno at all stays fatal rather than being
+        // silently absorbed.
+        assert_eq!(
+            classify_accept_error(&Error::other("synthetic")),
+            AcceptFault::Fatal
+        );
+    }
 }

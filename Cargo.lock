@@ -5696,6 +5696,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "libc",
  "prost",
+ "proxenos-hcs",
  "proxenos-mesh-cert",
  "proxenos-proto",
  "proxenos-types",

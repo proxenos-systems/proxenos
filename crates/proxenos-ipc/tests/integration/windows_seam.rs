@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Windows IPC-seam behavior tests (v1.0/phase-12 M12.1).
+//! Windows IPC-seam behavior tests (v1.0/phase-12 M12.1, R39).
 //!
 //! Exercises the `cfg(windows)` transport seam against the real OS:
 //!  1. the named-pipe host `Listener` round-trip + `GetNamedPipeClientProcessId`
-//!     PID attribution, and
-//!  2. `Connection::from_owned_hvsocket` over a loopback TCP socketpair — a real
+//!     PID attribution and `ImpersonateNamedPipeClient` SID attribution,
+//!  2. the DACL the host listener actually binds, read back off the live pipe
+//!     object — the assertion that "scoped" is a property of the pipe rather
+//!     than of the string we passed, and
+//!  3. `Connection::from_owned_hvsocket` over a loopback TCP socketpair — a real
 //!     `AF_HYPERV` socket needs the `proxenos-hcs` `HvSocketListener` (M12.2);
 //!     the socketpair proves the constructor + `PeerInfo.vm_id` wiring + the
 //!     async-stream adoption without it.
@@ -56,6 +59,22 @@ async fn named_pipe_roundtrip_attributes_client_pid() {
         );
         assert!(peer.cid.is_none(), "named-pipe peer carries no vsock CID");
         assert!(peer.vm_id.is_none(), "host listener carries no VmId");
+        // R39: and a REAL SID, not the `uid: 0` placeholder that used to be
+        // the whole of a Windows peer's identity. The connecting client is
+        // this process, so the SID it carries is this process's user.
+        assert_eq!(
+            peer.sid.as_deref(),
+            Some(
+                proxenos_hcs::current_user_sid()
+                    .expect("current user SID")
+                    .as_str()
+            ),
+            "named-pipe peer must carry the connecting client's real SID"
+        );
+        assert_eq!(
+            peer.uid, 0,
+            "the uid placeholder is unchanged; the SID is the identity"
+        );
         let req: Option<PingRequest> = conn.recv().await.expect("recv");
         assert!(req.is_some(), "expected a PingRequest");
         conn.send(&PingResponse {
@@ -116,4 +135,144 @@ async fn from_owned_hvsocket_roundtrip_over_tcp_socketpair() {
         .expect("send resp");
     let resp: PingResponse = client.recv().await.expect("recv").expect("frame");
     assert_eq!(resp.daemon_version, "hvsocket-test");
+}
+
+/// R39: the host listener's pipe object carries a PROTECTED DACL naming
+/// exactly `LocalSystem` and the daemon's own user — read back off the live
+/// pipe, not merely asserted about the SDDL string we handed to Windows.
+///
+/// Pre-fix `bind_pipe` passed `security: None` and the kernel applied the
+/// DEFAULT named-pipe security descriptor, which grants `Everyone` (`WD`)
+/// generic read/write on the pipe instance. That is what made "the pipe ACL is
+/// the access boundary" — asserted in four places in `proxenos-ipc` — false
+/// for the one pipe that fronts the daemon's whole IPC surface.
+#[tokio::test]
+async fn host_pipe_dacl_names_only_the_daemon_user_and_system() {
+    if !opt_in() {
+        eprintln!("skipping host_pipe_dacl: set PROXENOS_RUN_WINDOWS_IPC_TESTS=1");
+        return;
+    }
+    let name = unique_pipe_name();
+    let listener = Listener::bind_pipe(name.clone()).expect("bind_pipe");
+
+    // Read the DACL back off the live pipe object, before anything else
+    // connects: the readback opens the pipe for READ_CONTROL, which consumes
+    // the one idle instance `bind_pipe` stood up. (Connecting a client first
+    // makes it fail with ERROR_PIPE_BUSY — observed, not guessed.) The
+    // listener is dropped straight after; this asserts the descriptor, not
+    // traffic.
+    let sddl = read_dacl_sddl(&name).expect("read the pipe's DACL");
+    drop(listener);
+
+    let own = proxenos_hcs::current_user_sid().expect("current user SID");
+    eprintln!("host pipe DACL: {sddl}");
+
+    // The damning ones first, so a regression's failure line names the actual
+    // exposure. The OS default named-pipe descriptor — what this pipe carried
+    // before R39, read back on Mjolnir — is
+    //   D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;BA)(A;;FR;;;WD)(A;;FR;;;AN)
+    // i.e. FILE_GENERIC_READ for Everyone AND for Anonymous, unprotected.
+    assert!(
+        !sddl.contains(";WD)"),
+        "Everyone (WD) must NOT be granted: {sddl}"
+    );
+    assert!(
+        !sddl.contains(";AN)"),
+        "Anonymous (AN) must NOT be granted: {sddl}"
+    );
+    assert!(
+        sddl.starts_with("D:P"),
+        "the DACL must be protected so no inherited ACE can widen it: {sddl}"
+    );
+    // And the two principals that MUST be there, so the fix cannot degenerate
+    // into "deny everyone, ourselves included".
+    assert!(sddl.contains(";SY)"), "LocalSystem must be granted: {sddl}");
+    assert!(
+        sddl.contains(&format!(";{own})")),
+        "the daemon's own SID {own} must be granted: {sddl}"
+    );
+}
+
+/// Read a named pipe's DACL back as an SDDL string.
+///
+/// Test-only Win32. Opens the pipe for `READ_CONTROL` only — which consumes
+/// the listener's idle instance, so nothing else may be connected — then
+/// `GetSecurityInfo(SE_KERNEL_OBJECT)` on that handle and
+/// `ConvertSecurityDescriptorToStringSecurityDescriptorW` to get back the same
+/// grammar `bind_pipe` fed in. Reading through the HANDLE rather than by name
+/// matters for the pre-fix comparison: a pipe created with NULL security
+/// attributes has no DACL that `GetNamedSecurityInfoW(SE_FILE_OBJECT)` will
+/// return (it answers ERROR_INVALID_PARAMETER), whereas the kernel-object
+/// query returns the default descriptor verbatim — so the discriminating run
+/// prints the ACEs that were actually there instead of an errno.
+fn read_dacl_sddl(pipe_name: &str) -> Result<String, std::io::Error> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+    /// `READ_CONTROL` from winnt.h — the standard right needed to read an
+    /// object's security descriptor, and nothing else. Frozen NT ABI; declared
+    /// locally for the same reason `file_acl.rs` declares its access masks
+    /// (windows-sys files them under a module enabled for nothing else).
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const SDDL_REVISION_1: u32 = 1;
+
+    let pipe = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL)
+        .open(pipe_name)?;
+
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: the handle is borrowed from `pipe`, which outlives the call. On
+    // success the function LocalAlloc's a security descriptor into `sd`, which
+    // we own and free exactly once below; the four optional out-pointers are
+    // null because only the DACL is requested.
+    let rc = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(std::io::Error::from_raw_os_error(rc as i32));
+    }
+
+    let mut wstr: *mut u16 = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    // SAFETY: `sd` is the descriptor returned above and is still alive. On
+    // success the function LocalAlloc's a NUL-terminated string into `wstr`,
+    // freed exactly once below.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut wstr,
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        let e = std::io::Error::last_os_error();
+        // SAFETY: `sd` was LocalAlloc'd by GetSecurityInfo.
+        unsafe { LocalFree(sd.cast()) };
+        return Err(e);
+    }
+    // SAFETY: `wstr` is a NUL-terminated UTF-16 buffer of `len` code units
+    // (excluding the terminator) produced by the call above.
+    let out = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(wstr, len as usize)) };
+    // SAFETY: both allocations came from Win32 LocalAlloc and are freed once.
+    unsafe {
+        LocalFree(wstr.cast());
+        LocalFree(sd.cast());
+    }
+    Ok(out)
 }

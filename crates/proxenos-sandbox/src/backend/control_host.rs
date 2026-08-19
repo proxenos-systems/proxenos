@@ -761,6 +761,20 @@ pub(crate) async fn send_handshake_error(
         .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
 }
 
+/// Wall-clock budget for the FIRST frame on an accepted control-channel
+/// connection.
+///
+/// The per-sandbox control listener is guest-reachable: on Linux the guest
+/// dials the bind-mounted UDS, on the VM tiers it dials the per-VM vsock /
+/// HvSocket port. A peer that connects and then says nothing held the
+/// accepting task, its descriptor and (on the VM tiers) the accept loop for
+/// the daemon's lifetime — the same shape as the egress proxy's head read,
+/// one connection per sandbox rather than unbounded, and still guest-driven.
+/// One budget for the whole read, not per byte. Generous: the entrypoint
+/// sends its hello as its first act after connecting, so only a peer that is
+/// broken or hostile can reach this.
+const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Read the first frame off an accepted control-channel connection,
 /// require a `SandboxControlHello` bound to THIS listener's
 /// `sandbox_id`, and decode it. The caller (a per-backend
@@ -777,19 +791,33 @@ pub(crate) async fn send_handshake_error(
 /// string and MUST stay byte-identical per backend: `"this listener"`
 /// (Linux UDS) / `"this listener's VM"` (AVF) / `"this listener's
 /// UVM"` (HCS).
+///
+/// The first read carries `CONTROL_HELLO_DEADLINE`; elapsing drops the
+/// connection without a wire response, the same as a peer that closes before
+/// speaking. Every other rejection below still sends its exact per-copy wire
+/// string first.
 pub(crate) async fn read_bound_control_hello(
     conn: &mut Connection,
     sandbox_id: SandboxId,
     listener_label: &'static str,
 ) -> Result<SandboxControlHello, SandboxError> {
-    let frame: ipc::ClientFrame = match conn.recv().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
+    let first = tokio::time::timeout(CONTROL_HELLO_DEADLINE, conn.recv::<ipc::ClientFrame>()).await;
+    let frame: ipc::ClientFrame = match first {
+        Ok(Ok(Some(f))) => f,
+        Ok(Ok(None)) => {
             return Err(SandboxError::Backend(
                 "peer closed before first frame".into(),
             ));
         }
-        Err(e) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+        Ok(Err(e)) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+        // Nothing was said, so there is nothing to answer and no
+        // `request_id` to answer it on: drop, exactly as the peer-closed arm
+        // above does. No wire string changes.
+        Err(_) => {
+            return Err(SandboxError::Backend(
+                "peer sent no first frame within the control-hello deadline".into(),
+            ));
+        }
     };
     let hello = match frame.body {
         Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
@@ -1039,6 +1067,58 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// A peer that connects to its per-sandbox control listener and then
+    /// says nothing is dropped once `CONTROL_HELLO_DEADLINE` elapses.
+    ///
+    /// `start_paused` drives the 30 s budget in zero wall-clock time: with
+    /// the read pending and nothing else runnable, tokio advances the clock
+    /// to the timer. Pre-fix `conn.recv()` awaits the silent peer forever and
+    /// this test hangs rather than failing — which is the shape of the defect.
+    #[tokio::test(start_paused = true)]
+    async fn silent_peer_is_dropped_at_the_control_hello_deadline() {
+        let (mut daemon, _guest) = conn_pair();
+        // `_guest` is held open and silent: a peer that closed would take the
+        // "peer closed before first frame" arm instead, which is a different
+        // rejection and was never the defect.
+        let err = read_bound_control_hello(&mut daemon, SandboxId(Uuid::new_v4()), "this listener")
+            .await
+            .expect_err("a silent peer must not be waited on forever");
+        assert!(
+            err.to_string().contains("control-hello deadline"),
+            "expected the deadline rejection, got: {err}"
+        );
+    }
+
+    /// The control for the case above, under the SAME paused clock: a peer
+    /// that sends its hello promptly is read normally. Without this a
+    /// `read_bound_control_hello` that simply always failed would satisfy the
+    /// deadline test, so this is what makes the deadline discriminate on
+    /// silence rather than on being called.
+    #[tokio::test(start_paused = true)]
+    async fn prompt_peer_is_read_under_the_same_deadline() {
+        let (mut daemon, mut guest) = conn_pair();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        guest
+            .send(&ipc::ClientFrame {
+                request_id: 77,
+                body: Some(ipc::client_frame::Body::SandboxControlHello(
+                    ipc::SandboxControlHello {
+                        sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                        nonce: vec![3u8; 32],
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+
+        let hello = read_bound_control_hello(&mut daemon, sandbox_id, "this listener")
+            .await
+            .expect("a prompt hello must still be read");
+        assert_eq!(hello.sandbox_id, sandbox_id);
+        assert_eq!(hello.request_id, 77);
+        assert_eq!(hello.nonce, [3u8; 32]);
     }
 
     /// Happy path through the shared host with a stub attributor:

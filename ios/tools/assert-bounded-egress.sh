@@ -11,13 +11,17 @@
 # exception, and this script is what keeps it scoped:
 #
 #   1. exactly ONE file in the app target may speak the network, and it must be
-#      EntitlementClient.swift;
+#      EntitlementClient.swift — checked over EVERY .swift file under the
+#      target, recursively, plus a second pass over the synchronous-fetch
+#      idioms that name no URLSession;
 #   2. no App Transport Security exception anywhere — a build that could reach
 #      a plaintext or otherwise-weakened origin defeats (1) by widening what
 #      that one client may talk to;
-#   3. the eight ceremony and signing files are BYTE-UNCHANGED against the
-#      merge base — the claim "the signing paths were not touched" proven by
-#      diff rather than asserted in a commit message.
+#   3. the ceremony and signing files listed in SIGNING_FILES are
+#      BYTE-UNCHANGED against the merge base — the claim "the signing paths
+#      were not touched" proven by diff rather than asserted in a commit
+#      message. (The count is interpolated from the array at run time; it has
+#      drifted in prose three times, so it is never written out here.)
 #
 # HONEST LIMIT: there is no iOS CI lane. This is runbook-invoked, and its output
 # belongs in the commit body of any change to ios/. It is a tripwire for
@@ -55,8 +59,25 @@ SIGNING_FILES=(
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
 # deprecated and would never be reached for by new code, which is exactly why
-# they belong here.
-NETWORK_SYMBOLS='URLSession|URLRequest|NWConnection|NWBrowser|NWListener|CFStream|NSURLConnection|Network\.framework|socket\('
+# they belong here. `CFURL` joins them for the same reason: the C-level URL
+# loading surface spells nothing else on this list.
+NETWORK_SYMBOLS='URLSession|URLRequest|NWConnection|NWBrowser|NWListener|CFStream|NSURLConnection|Network\.framework|socket\(|CFURL'
+
+# The synchronous-fetch idioms. For an http(s) URL these perform a real
+# network fetch while naming no URLSession, so they matched none of the
+# patterns above — that is the gap. They are NOT by themselves an egress
+# finding, because they are also the ordinary way to read a local file, so
+# they get their own check with an explicit allow-list rather than being
+# folded into NETWORK_SYMBOLS (which would fail this repo today, on a file-URL
+# read, and would then be relaxed by whoever hit it first).
+AMBIGUOUS_FETCH_SYMBOLS='Data\(contentsOf:|String\(contentsOf:|NSData\(contentsOf:|NSString\(contentsOf:'
+
+# Files permitted to use the idioms above, besides EXPECTED_CLIENT. Each was
+# read and confirmed to pass a FILE url. This allow-list is safe precisely
+# because every entry is also in SIGNING_FILES: check 3 fails on any edit to
+# them, so "allowed here" cannot quietly become "and now it fetches https".
+# A NEW file adopting the idiom is a FAIL that a human must justify.
+FILE_URL_READERS='CeremonyRequest.swift'
 
 # The ATS vehicle and the leaf keys it can carry. `NSAppTransportSecurity` is
 # the parent `invariants.md` names, and it is load-bearing on its own: the
@@ -73,14 +94,65 @@ pass() { printf 'PASS  %s\n' "$*"; }
 bad()  { printf 'FAIL  %s\n' "$*"; fail=1; }
 
 # --- 1. exactly one network-bearing file ------------------------------------
-matches="$(grep -lE "$NETWORK_SYMBOLS" "$APP_DIR"/*.swift 2>/dev/null || true)"
+# RECURSIVE. The original form globbed "$APP_DIR"/*.swift — one level deep —
+# so the day someone groups Swift files into a subdirectory, every file in it
+# leaves the scan entirely and this check keeps printing the same PASS. That
+# is a wider hole than any missing symbol: it is silent, and it widens by
+# itself rather than by anyone writing network code.
+#
+# The premise first, the same discipline check 2 already applies: a scan that
+# walks the wrong paths, or a pattern that matches nothing, prints exactly the
+# PASS a correct one does — and that PASS is quoted in commit bodies as
+# evidence. So assert (a) that the pattern DOES match the file we know speaks
+# the network, and (b) that the walk reaches at least every tracked .swift
+# file under the target, before believing any count below.
+swift_files="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' 2>/dev/null || true)"
+swift_scanned="$(printf '%s' "$swift_files" | grep -c . || true)"
+swift_tracked="$(git ls-files "$APP_DIR" 2>/dev/null | grep -c '\.swift$' || true)"
+
+if [ -f "$APP_DIR/$EXPECTED_CLIENT" ] \
+  && grep -qE "$NETWORK_SYMBOLS" "$APP_DIR/$EXPECTED_CLIENT" 2>/dev/null; then
+  note "self-test: the network-symbol pattern matches $EXPECTED_CLIENT"
+else
+  bad "self-test: the network-symbol pattern does NOT match $APP_DIR/$EXPECTED_CLIENT — either the file moved or the pattern is broken; the counts below cannot be trusted"
+fi
+
+if [ "$swift_tracked" -gt 0 ] && [ "$swift_scanned" -ge "$swift_tracked" ]; then
+  note "self-test: the walk reached $swift_scanned .swift file(s) (>= $swift_tracked tracked)"
+else
+  bad "self-test: the walk reached $swift_scanned .swift file(s) but git tracks $swift_tracked under $APP_DIR — files are escaping the scan; the counts below cannot be trusted"
+fi
+
+matches="$(printf '%s\n' "$swift_files" | while read -r f; do
+  [ -n "$f" ] && grep -lE "$NETWORK_SYMBOLS" "$f" 2>/dev/null
+done || true)"
 count="$(printf '%s' "$matches" | grep -c . || true)"
 
 if [ "$count" -eq 1 ] && [ "$(basename "$matches")" = "$EXPECTED_CLIENT" ]; then
-  pass "exactly one network-bearing file: $EXPECTED_CLIENT"
+  pass "exactly one network-bearing file in $swift_scanned scanned: $EXPECTED_CLIENT"
 else
-  bad "expected exactly one network-bearing file ($EXPECTED_CLIENT); found $count"
+  bad "expected exactly one network-bearing file ($EXPECTED_CLIENT); found $count in $swift_scanned scanned"
   printf '%s\n' "$matches" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
+# --- 1b. the synchronous-fetch idioms are confined ---------------------------
+# Same walk, second pattern, allow-list instead of a count: these idioms are
+# legitimate on a file URL and lethal on an https one, and grep cannot tell
+# them apart — so the assertion is WHICH files may contain them.
+fetch_unexpected="$(printf '%s\n' "$swift_files" | while read -r f; do
+  [ -n "$f" ] || continue
+  grep -qE "$AMBIGUOUS_FETCH_SYMBOLS" "$f" 2>/dev/null || continue
+  b="$(basename "$f")"
+  [ "$b" = "$EXPECTED_CLIENT" ] && continue
+  printf '%s\n' "$FILE_URL_READERS" | tr ' ' '\n' | grep -qx "$b" && continue
+  printf '%s\n' "$f"
+done || true)"
+
+if [ -z "$fetch_unexpected" ]; then
+  pass "synchronous-fetch idioms confined to $EXPECTED_CLIENT + the file-url readers ($FILE_URL_READERS)"
+else
+  bad "synchronous-fetch idiom in a file that is neither $EXPECTED_CLIENT nor an allow-listed file-url reader"
+  printf '%s\n' "$fetch_unexpected" | while read -r m; do [ -n "$m" ] && note "$m"; done
 fi
 
 # --- 2. no ATS exception ----------------------------------------------------
