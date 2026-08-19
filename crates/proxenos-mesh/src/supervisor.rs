@@ -1985,38 +1985,63 @@ impl SupervisorCore {
     /// derived targets from `AuthorizedSet` ∩ directory entries advertising
     /// `presence` (byzantion/2.1; full-mesh this phase — the recorded
     /// trigger for smarter topology is fleet-scale pain / phase-4 routing).
-    /// Never self, never a non-member (membership re-checked per-candidate
-    /// in `reconcile_redials`, as always). Every composed relay hint —
-    /// static AND derived — passes the ceiling chokepoint before it can
-    /// reach a dial (byzantion/5.3).
+    /// Never self, never a non-member. Every composed relay hint — static AND
+    /// derived — passes the ceiling chokepoint before it can reach a dial
+    /// (byzantion/5.3).
+    ///
+    /// **Membership gates a DERIVED candidate here, before the chokepoint
+    /// (M8/R28).** It used to gate only downstream, in `reconcile_redials`,
+    /// so every row of the coordinator-supplied `directory` — a remote map
+    /// replaced wholesale, with no membership filter and no size cap —
+    /// reached `filter_relay_hint` first and could insert into the
+    /// `stripped_hint_warned` dedup set. That set's only prune fires inside
+    /// `try_install`'s `Installed` arm, so in steady state (no epoch advance)
+    /// it never runs: a coordinator rotating fabricated 32-byte endpoint ids
+    /// with an out-of-ceiling `relay_url` added a fresh entry — and a fresh
+    /// unbounded WARN line — on every poll tick, forever. Filtering here
+    /// bounds the dedup set by membership exactly like `mint_for_peer`'s
+    /// call site already is. `reconcile_redials` keeps its own check: it is
+    /// the pre-dial re-read, and a peer can be revoked between the two.
+    ///
+    /// STATIC peers are deliberately NOT filtered here — they are
+    /// operator-configured and bounded by the config file, and dropping them
+    /// from the target list would hide an operator's own typo behind silence
+    /// rather than behind `reconcile_redials`'s refusal.
     fn dial_targets(&mut self) -> Vec<StaticPeer> {
         let mut targets = self.static_peers.clone();
         let mut seen: HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
-        for (id, entry) in &self.directory {
-            if *id == self.local_id || seen.contains(id) || !entry.presence {
-                continue;
+        {
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            for (id, entry) in &self.directory {
+                if *id == self.local_id || seen.contains(id) || !entry.presence || !set.contains(id)
+                {
+                    continue;
+                }
+                seen.insert(*id);
+                targets.push(StaticPeer {
+                    id: *id,
+                    relay_url: entry.relay_url.clone(),
+                    hints: vec![],
+                });
             }
-            seen.insert(*id);
-            targets.push(StaticPeer {
-                id: *id,
-                relay_url: entry.relay_url.clone(),
-                hints: vec![],
-            });
-        }
-        // A coordinator-serving seat derives dials from its OWN serving
-        // directory too (byzantion/5.4): members that publish TO it are
-        // dial targets even when it polls no upstream. Client-directory and
-        // static entries win the same-peer conflict (already `seen`).
-        for (id, presence, relay_url) in self.serving_directory_view() {
-            if id == self.local_id || seen.contains(&id) || !presence {
-                continue;
+            // A coordinator-serving seat derives dials from its OWN serving
+            // directory too (byzantion/5.4): members that publish TO it are
+            // dial targets even when it polls no upstream. Client-directory
+            // and static entries win the same-peer conflict (already `seen`).
+            for (id, presence, relay_url) in self.serving_directory_view() {
+                if id == self.local_id || seen.contains(&id) || !presence || !set.contains(&id) {
+                    continue;
+                }
+                seen.insert(id);
+                targets.push(StaticPeer {
+                    id,
+                    relay_url,
+                    hints: vec![],
+                });
             }
-            seen.insert(id);
-            targets.push(StaticPeer {
-                id,
-                relay_url,
-                hints: vec![],
-            });
         }
         for target in &mut targets {
             target.relay_url = self.filter_relay_hint(target.id, target.relay_url.take());
@@ -7557,15 +7582,147 @@ mod tests {
         assert!(m.hints.is_empty(), "the directory carries NO addresses");
         assert!(find(id_self).is_none(), "never self-dial");
         assert!(find(id_n).is_none(), "no presence advertised = no dial");
-        // X is a candidate at the target layer but MEMBERSHIP gates the
-        // dial: after a reconcile pass, no dial state exists for X (and one
-        // does for M).
+        // X advertises presence but is NOT a member. Since M8/R28 membership
+        // gates a DERIVED candidate at the TARGET layer (so a hostile
+        // directory cannot grow the `relay_hint_stripped` dedup set), and
+        // `reconcile_redials` still re-reads membership pre-dial — the two
+        // checks are the target bound and the revoked-while-backing-off
+        // re-check, not a duplicate.
+        assert!(
+            find(id_x).is_none(),
+            "a non-member never reaches the target layer"
+        );
         sup.core.reconcile_redials();
         assert!(
             !sup.core.redial.contains_key(&id_x),
             "a non-member is never dialed, presence or not"
         );
         assert!(sup.core.redial.contains_key(&id_m));
+    }
+
+    /// M8/R28 — a coordinator-supplied directory cannot grow the
+    /// `relay_hint_stripped` dedup set without bound.
+    ///
+    /// `self.directory` is replaced wholesale from a remote listing with no
+    /// membership filter and no size cap. Pre-fix, `dial_targets` handed EVERY
+    /// row to `filter_relay_hint` before any authorization check (the check
+    /// lived downstream in `reconcile_redials`), so an out-of-ceiling
+    /// `relay_url` on a fabricated 32-byte endpoint id inserted a
+    /// `(peer, epoch)` entry — and emitted a WARN — per row. The set's only
+    /// prune fires inside `try_install`'s `Installed` arm, so in steady state
+    /// it never runs and a coordinator rotating ids grew it every tick,
+    /// forever.
+    #[tokio::test]
+    async fn a_hostile_directory_cannot_grow_the_stripped_hint_dedup_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_self = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let id_m = [1u8; 32];
+        let root = MeshRoot::generate();
+        // Membership is self + M. The ceiling authorizes ONLY dir.example, so
+        // every fabricated peer's hint is out-of-ceiling and would strip.
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_m, "00000000-0000-4000-8000-0000000000d2"),
+        ];
+        let snap1 =
+            snapshot_bytes_with_relays(&root, 1, &members, &[("dir", "https://dir.example")]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let entry = |id: [u8; 32], relay: Option<&str>| coord::NodeAddr {
+            endpoint_id: id.to_vec(),
+            services: vec!["presence".to_string()],
+            relay_url: relay.map(String::from),
+            published_at_unix: 1,
+        };
+
+        // Ten "poll ticks", each carrying a fresh batch of fabricated
+        // non-member peers with an out-of-ceiling relay hint — the exact
+        // shape a hostile or compromised coordinator can drive forever.
+        for round in 0..10u8 {
+            let mut entries = vec![entry(id_m, Some("https://dir.example"))];
+            for i in 0..50u8 {
+                let mut fake = [0u8; 32];
+                fake[0] = 0x80 | round;
+                fake[1] = i;
+                entries.push(entry(fake, Some("https://evil.example")));
+            }
+            sup.core.on_event(Event::DirectoryListing { entries });
+            let targets = sup.core.dial_targets();
+            assert!(
+                sup.core.stripped_hint_warned.is_empty(),
+                "round {round}: {} dedup entries — membership must gate a \
+                 derived candidate BEFORE the ceiling chokepoint",
+                sup.core.stripped_hint_warned.len()
+            );
+            assert_eq!(
+                targets.len(),
+                1,
+                "round {round}: only the MEMBER derives a dial target"
+            );
+            assert_eq!(targets[0].id, id_m);
+            assert_eq!(
+                targets[0].relay_url.as_deref(),
+                Some("https://dir.example"),
+                "round {round}: the member's in-ceiling hint still passes verbatim"
+            );
+        }
+
+        assert!(
+            sup.core.stripped_hint_warned.is_empty(),
+            "500 fabricated non-member rows across 10 rounds left {} dedup \
+             entries; membership must gate BEFORE the ceiling chokepoint",
+            sup.core.stripped_hint_warned.len()
+        );
+    }
+
+    /// The bound on R28's fix: a MEMBER whose hint is out-of-ceiling is still
+    /// stripped, still warned once per (peer, epoch), and still dialed on its
+    /// remaining paths — strip-not-refuse is unchanged.
+    #[tokio::test]
+    async fn a_members_out_of_ceiling_hint_still_strips_exactly_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_self = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let id_m = [1u8; 32];
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_m, "00000000-0000-4000-8000-0000000000d2"),
+        ];
+        let snap1 =
+            snapshot_bytes_with_relays(&root, 1, &members, &[("dir", "https://dir.example")]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        sup.core.on_event(Event::DirectoryListing {
+            entries: vec![coord::NodeAddr {
+                endpoint_id: id_m.to_vec(),
+                services: vec!["presence".to_string()],
+                relay_url: Some("https://evil.example".into()),
+                published_at_unix: 1,
+            }],
+        });
+        for _ in 0..5 {
+            let targets = sup.core.dial_targets();
+            assert_eq!(targets.len(), 1, "the member is still a dial target");
+            assert_eq!(
+                targets[0].relay_url, None,
+                "an out-of-ceiling hint STRIPS; the dial proceeds without it"
+            );
+        }
+        assert_eq!(
+            sup.core.stripped_hint_warned.len(),
+            1,
+            "once per (peer, epoch), not once per pass"
+        );
     }
 
     /// The one-gate arbitration table: exact sequences, exact outcomes,
