@@ -156,6 +156,12 @@ async fn run(mut ctx: Context) {
         ctx.gate
             .wall_clock_kill_started
             .store(true, Ordering::Release);
+        // Unlike `destroy`, this site needs no PID-reuse guard (R16):
+        // `ctx.child` is owned here and has not been `wait()`ed, so the
+        // kernel cannot have reaped the PID, and it therefore cannot
+        // have been recycled. `destroy` has no such ownership — the
+        // supervisor may already have reaped the corpse — which is why
+        // it goes through `killpg_if_identity_matches`.
         super::firecracker::killpg_sigkill(ctx.pgid);
         // Reap the corpse so the kill leaves no zombie.
         let _ = ctx.child.wait().await;
