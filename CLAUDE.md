@@ -460,7 +460,7 @@ back into this file.
 - External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
   marshaling-only; the committed mesh-cert vectors are the cross-language
   conformance contract.
-- Proxenos Root's egress is BOUNDED and the eight ceremony/signing files stay
+- Proxenos Root's egress is BOUNDED and the nine ceremony/signing files stay
   byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
 - The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
   the structural `existing`/`new` split, phone-allocated uuids, REQUIRED

@@ -2573,7 +2573,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **The ceremony and signing paths stay byte-unchanged**, proven by diff
     rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
     `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`.
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
@@ -3214,8 +3214,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   absent witness ⇒ `restoreUnreconciled`: signing refuses until the
   operator confirms the fleet's installed epoch from a trusted seat;
   the confirmation is transient (never persisted, never in the replay
-  digest). Fresh root creation writes an explicit epoch-0 / grant-seq-0
-  baseline before any ceremony; an existing root with neither blob nor
+  digest). Fresh root creation writes an epoch-0 baseline before any
+  ceremony (its grants plane absent = never signed, the seq-0 reading);
+  an existing root with neither blob nor
   anchor is therefore TOTAL LOSS, not fresh provision, and signing
   refuses until the operator independently confirms BOTH signer-owned
   last-signed counters (epoch + grant seq). Those values reconstruct the
