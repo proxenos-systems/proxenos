@@ -152,6 +152,15 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test (nextest, serial-sandboxes enforced)
+        # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
+        # self-skip into a hard failure. The 9p share-confinement tests are the
+        # only assertions standing behind ADR 0026's fail-closed property, and a
+        # silent skip on the one lane that must run them is exactly how the M1
+        # fail-open stayed green for a phase. These runners demonstrably enforce
+        # landlock today — the confinement assertions pass here — so a deferral
+        # is a regression in the lane, not a property of the host.
+        env:
+          PROXENOS_REQUIRE_LANDLOCK: "1"
         run: cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are

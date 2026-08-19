@@ -1339,7 +1339,14 @@ async fn landlock_blocks_etc_write() {
     let _serial = serial_guard().await;
     use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
     if probe_landlock_support() == LandlockSupport::Unavailable {
-        eprintln!("skipping landlock_blocks_etc_write: this host cannot arm a landlock ruleset");
+        // Same deferral contract as the 9p share tests (fc_shares.rs):
+        // greppable, and a hard failure on lanes that must not defer.
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+             ruleset — refusing to defer landlock_blocks_etc_write"
+        );
+        eprintln!("DEFERRED[landlock-unenforceable]: landlock_blocks_etc_write");
         return;
     }
     let Some(report) = exec_probe("etc-write", |_spec| {}).await else {

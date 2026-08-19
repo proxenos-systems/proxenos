@@ -48,11 +48,18 @@
 //! — the LSM's own answer via `landlock_create_ruleset(2)`, NOT a
 //! `/proc/sys/kernel/osrelease` parse, which passed a ≥ 5.19 kernel with
 //! the LSM compiled out and then served it unconfined). The
-//! `restrict_thread_to_share_root` call below still warns loudly on
-//! `NotEnforced` as a belt-and-suspenders signal that the create-time
-//! gate was bypassed. The escape tests assert the confinement
-//! empirically against the real server on every Linux lane — the crate's
-//! property is verified, never trusted.
+//! `restrict_thread_to_share_root` call below is the SECOND half of that
+//! property, not a signal: it returns `Err` on every arm where the
+//! ruleset is not in force — `set_no_new_privs` failing, the build
+//! failing, or `NotEnforced` — and the caller then **closes the
+//! connection without reading a single frame**. It accepts
+//! `FullyEnforced` AND `PartiallyEnforced`, because on a v1-only kernel
+//! best-effort drops rights whose absence is more restrictive, not less
+//! (see `probe_landlock_support`); the match is exhaustive over
+//! `RulesetStatus`'s named variants ON PURPOSE, so a future variant is a
+//! compile error rather than a silent accept. The escape tests assert the
+//! confinement empirically against the real server on every Linux lane —
+//! the crate's property is verified, never trusted.
 //!
 //! ## Symlink creation: admitted under a containment policy (ADR 0027)
 //!
@@ -82,6 +89,7 @@
 //! calls it; the listener, mux, and token grammar are unchanged. This is
 //! deliberate — keep it stateless.
 
+use landlock::RulesetStatus;
 use proxenos_types::SandboxId;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
@@ -152,7 +160,18 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
     };
     // Self-restrict THIS thread to the share root before reading the
     // first frame (the sole fs-confinement boundary — see the module doc).
-    restrict_thread_to_share_root(share_root);
+    // FAIL CLOSED: on any arm where the ruleset is not in force we drop the
+    // stream instead of entering the serve loop, so the guest's mount fails
+    // rather than being answered by an unconfined daemon-euid server.
+    if let Err(e) = restrict_thread_to_share_root(share_root) {
+        tracing::error!(
+            share_root = %share_root.display(),
+            error = %e,
+            "9p share confinement could not be armed; CLOSING the connection \
+             unserved (the create-time gate should have refused this sandbox)"
+        );
+        return;
+    }
 
     // `&UnixStream` is both `Read` and `Write`; handle_message reads one
     // Tframe and writes one Rframe per call. Loop until the guest closes
@@ -174,14 +193,19 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
 /// Restrict the calling thread to `share_root` via Landlock — the whole
 /// filesystem confinement for a 9p share (the p9 crate self-confines
 /// nothing; module doc). Best-effort ABI v5, matching the entrypoint's
-/// `apply_landlock_from_env` posture. Warns loudly on `NotEnforced`: in
-/// production the create-time gate refuses a writable `Bind` when
-/// Landlock is unavailable, so reaching a non-enforced ruleset here means
-/// that gate was bypassed.
-fn restrict_thread_to_share_root(share_root: &Path) {
+/// `apply_landlock_from_env` posture.
+///
+/// `Err` means the ruleset is NOT in force and the caller must close the
+/// connection unserved. Every failure arm returns `Err`, including the two
+/// that used to `warn!` and fall through to the serve loop
+/// (`RulesetStatus::NotEnforced`, and a build error). Reaching one at all
+/// means the create-time gate was bypassed — in production
+/// `probe_landlock_support` refuses the writable `Bind` before a listener
+/// is ever bound.
+fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, String> {
     use landlock::{
         ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
-        RulesetCreatedAttr, RulesetStatus,
+        RulesetCreatedAttr,
     };
 
     // Landlock requires no_new_privs on the calling thread. It is
@@ -189,14 +213,8 @@ fn restrict_thread_to_share_root(share_root: &Path) {
     // affect other daemon threads; the serving thread never execs, so NNP is
     // harmless here beyond satisfying landlock_restrict_self. rustix's safe
     // wrapper keeps this crate's 9p path `unsafe`-free.
-    if let Err(e) = rustix::thread::set_no_new_privs(true) {
-        tracing::warn!(
-            error = %e,
-            "set_no_new_privs failed; serving 9p share WITHOUT landlock confinement \
-             (the create-time gate should have refused this)"
-        );
-        return;
-    }
+    rustix::thread::set_no_new_privs(true)
+        .map_err(|e| format!("set_no_new_privs (landlock_restrict_self requires it): {e}"))?;
 
     let abi = ABI::V5;
     // Full RW + traversal on the share root only — the thread serves
@@ -218,17 +236,23 @@ fn restrict_thread_to_share_root(share_root: &Path) {
             .map_err(|e| format!("restrict_self: {e}"))?;
         Ok(status.ruleset)
     };
-    match restrict() {
-        Ok(RulesetStatus::NotEnforced) => tracing::warn!(
-            abi = "landlock ABI v5 (kernel >= 5.19 for the v2 floor)",
-            "landlock NOT enforced on this kernel; 9p share served WITHOUT filesystem \
-             confinement (the create-time gate should have refused this)"
-        ),
-        Ok(_) => {}
-        Err(e) => tracing::warn!(
-            error = %e,
-            "landlock ruleset build failed; 9p share served WITHOUT filesystem confinement"
-        ),
+    // Exhaustive over the named variants ON PURPOSE — a new `RulesetStatus`
+    // variant must be a compile error here, not a silent accept. The old
+    // catch-all `Ok(_) => {}` is exactly how `PartiallyEnforced` came to be
+    // accepted without anyone deciding it should be.
+    match restrict()? {
+        // Every requested right is in force.
+        RulesetStatus::FullyEnforced => Ok(RulesetStatus::FullyEnforced),
+        // Best-effort dropped rights the kernel does not know (a v1/v2-era
+        // kernel under our ABI-v5 request). ACCEPTED, deliberately: the
+        // dropped rights make the domain MORE restrictive, never less —
+        // see `probe_landlock_support` for why v1 is the real floor.
+        RulesetStatus::PartiallyEnforced => Ok(RulesetStatus::PartiallyEnforced),
+        // No ruleset is in force at all. This is the arm that used to warn
+        // and serve.
+        RulesetStatus::NotEnforced => {
+            Err("landlock reported NotEnforced: no ruleset is in force on this host".to_string())
+        }
     }
 }
 
@@ -390,11 +414,39 @@ mod tests {
     }
 
     /// Whether this host can arm a Landlock ruleset — the LSM's own
-    /// answer, not a kernel-version parse. The confinement asserts below
-    /// test landlock's property, so they gate on landlock's availability.
+    /// answer, not a kernel-version parse.
     fn landlock_available() -> bool {
         use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
         probe_landlock_support() == LandlockSupport::Enforcing
+    }
+
+    /// Defer a test that CANNOT run where landlock is unavailable, and say
+    /// so in a greppable way. Returns `true` when the caller should return.
+    ///
+    /// Since the serving thread became fail-closed, every test that drives
+    /// the real server needs this: without landlock the connection is
+    /// closed unserved, which is correct behaviour and not a test failure.
+    /// But "this host cannot run this test" and "this test passed" must
+    /// never look the same, which is exactly what the old bare `eprintln`
+    /// self-skips did — the pre-fix suite was green on precisely the hosts
+    /// where the fail-open was live.
+    ///
+    /// `PROXENOS_REQUIRE_LANDLOCK=1` turns the deferral into a hard
+    /// failure. Set it on lanes that must not defer — CI's Linux job does,
+    /// and those runners demonstrably enforce landlock today (the
+    /// confinement assertions are green there).
+    #[must_use]
+    fn defer_without_landlock(what: &str) -> bool {
+        if landlock_available() {
+            return false;
+        }
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+             ruleset — refusing to defer {what}"
+        );
+        eprintln!("DEFERRED[landlock-unenforceable]: {what}");
+        true
     }
 
     fn put_str(b: &mut Vec<u8>, s: &str) {
@@ -497,6 +549,9 @@ mod tests {
     /// probe (like the youki tests); the rest run on every Linux lane.
     #[test]
     fn p9_server_serves_in_root_and_confines_escapes() {
+        if defer_without_landlock("p9_server_serves_in_root_and_confines_escapes") {
+            return;
+        }
         // `base/share` is the attach root; `base/victim.txt` is its sibling
         // (reached via `..`), both inside one tempdir so nothing leaks.
         let base = tempfile::tempdir().unwrap();
@@ -572,15 +627,8 @@ mod tests {
         // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
         // attach root. Either the walk or the open is refused EACCES — never
         // a successful out-of-root read.
-        if landlock_available() {
-            assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
-            assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
-        } else {
-            eprintln!(
-                "landlock v2 unavailable: skipping the 9p escape-confinement asserts \
-                 (production refuses the writable Bind at create on this kernel)"
-            );
-        }
+        assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
+        assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
 
         drop(c); // EOF → the server thread exits.
         server.join().unwrap();
@@ -619,20 +667,83 @@ mod tests {
         );
     }
 
+    /// R1 acceptance, and the ONE test in this file that never defers: when
+    /// the serving thread cannot arm its confinement, the connection is
+    /// CLOSED — never served.
+    ///
+    /// The failure is forced through the `PathFd::new` arm (a share root
+    /// that does not exist), which needs no special kernel state, so this
+    /// runs and asserts on EVERY Linux lane including hosts where landlock
+    /// works fine. That matters: every other confinement assertion here
+    /// self-skips exactly where the fail-open was live, which is why the
+    /// pre-fix suite was structurally incapable of catching it.
+    ///
+    /// Pre-fix, `restrict_thread_to_share_root` warned and fell through to
+    /// `handle_message`, which answers `Tversion` happily — `version` never
+    /// touches the share root — so the client got a full `Rversion` frame
+    /// from a completely unconfined daemon-euid server.
+    #[test]
+    fn p9_share_closed_when_confinement_cannot_be_armed() {
+        let base = tempfile::tempdir().unwrap();
+        let missing_root = base.path().join("no-such-share-root");
+        assert!(!missing_root.exists(), "the share root must not exist");
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = missing_root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+
+        client_end
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        // A well-formed Tversion — the exact frame the pre-fix server
+        // answered.
+        let mut body = Vec::new();
+        body.extend_from_slice(&65536u32.to_le_bytes());
+        put_str(&mut body, "9P2000.L");
+        let mut frame = Vec::with_capacity(7 + body.len());
+        frame.extend_from_slice(&((7 + body.len()) as u32).to_le_bytes());
+        frame.push(TVERSION);
+        frame.extend_from_slice(&NOTAG.to_le_bytes());
+        frame.extend_from_slice(&body);
+
+        // Racy by nature: the server may already have dropped the socket, in
+        // which case the WRITE fails (EPIPE) rather than the read returning
+        // EOF. Both are the connection being closed unserved; a reply is not.
+        let wrote = (&client_end).write_all(&frame);
+        let mut buf = [0u8; 64];
+        let read = if wrote.is_ok() {
+            (&client_end).read(&mut buf)
+        } else {
+            Ok(0)
+        };
+        match read {
+            Ok(0) | Err(_) => {}
+            Ok(n) => panic!(
+                "the 9p share server ANSWERED {n} bytes with no filesystem confinement \
+                 armed (type {}, bytes {:02x?})",
+                buf[4],
+                &buf[..n]
+            ),
+        }
+
+        server.join().unwrap();
+    }
+
     /// The landlock layer in isolation: a self-restricted thread reads an
     /// in-root file but is refused an out-of-root path. Gated on the ABI
     /// probe, matching the youki-tier tests.
     #[test]
     fn landlock_confines_the_serving_thread() {
-        if !landlock_available() {
-            eprintln!("landlock unavailable: skipping the direct landlock-layer test");
+        if defer_without_landlock("landlock_confines_the_serving_thread") {
             return;
         }
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("inside.txt"), b"ok").unwrap();
         let root_path = root.path().to_path_buf();
         std::thread::spawn(move || {
-            restrict_thread_to_share_root(&root_path);
+            restrict_thread_to_share_root(&root_path)
+                .expect("landlock is available here — the ruleset must arm");
             assert!(
                 std::fs::File::open(root_path.join("inside.txt")).is_ok(),
                 "in-root open should succeed under the ruleset"
@@ -661,6 +772,12 @@ mod tests {
     /// needs a worker of its own.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn accept_loop_serves_a_connection() {
+        // Needs a guard now: the serving thread is fail-closed, so on a
+        // landlock-less host the connection closes and the handshake below
+        // would fail for a CORRECT reason.
+        if defer_without_landlock("accept_loop_serves_a_connection") {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("hello.txt"), b"hi").unwrap();
         let sockdir = tempfile::tempdir().unwrap();
@@ -694,10 +811,15 @@ mod tests {
     /// The vendored TSYMLINK containment policy (ADR 0027), driven against
     /// the REAL server: a contained relative target is created and reads
     /// back; absolute targets, root-escaping targets, out-of-root parent
-    /// fids, and malformed names are all refused BEFORE the syscall. Purely
-    /// lexical, so it runs on every Linux lane (no landlock gate).
+    /// fids, and malformed names are all refused BEFORE the syscall. The
+    /// POLICY is purely lexical, but the test drives the real server, which
+    /// is now fail-closed — so it needs the landlock deferral even though
+    /// the property it asserts does not.
     #[test]
     fn p9_share_symlink_policy_contains_targets() {
+        if defer_without_landlock("p9_share_symlink_policy_contains_targets") {
+            return;
+        }
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("share");
         std::fs::create_dir(&root).unwrap();
@@ -823,8 +945,7 @@ mod tests {
     /// asserts).
     #[test]
     fn p9_share_symlink_rename_toctou_still_confined() {
-        if !landlock_available() {
-            eprintln!("landlock unavailable: skipping the symlink-rename TOCTOU test");
+        if defer_without_landlock("p9_share_symlink_rename_toctou_still_confined") {
             return;
         }
         let base = tempfile::tempdir().unwrap();
