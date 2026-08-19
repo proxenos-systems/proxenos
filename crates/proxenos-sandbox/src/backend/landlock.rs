@@ -34,12 +34,16 @@
 //! daemon's RO-rootfs mount is an independent filesystem-confinement
 //! backstop, so a non-enforced ruleset is tolerated only there; the
 //! rootless daemon (the default) has no such mount and so fails closed
-//! rather than serve execs unconfined. The
-//! [`KernelFeatures::landlock_v2`](super::kernel_features::KernelFeatures)
-//! probe (kernel **5.19+** is the ABI-V2 floor) lets the daemon surface a
-//! startup warning; it does not relax the entrypoint's fail-closed gate.
-//! The apply + the `rootfs_is_read_only()` backstop live in
-//! `proxenos-agent-entrypoint` (`linux.rs`, `apply_landlock_from_env`).
+//! rather than serve execs unconfined. The apply + the
+//! `rootfs_is_read_only()` backstop live in `proxenos-agent-entrypoint`
+//! (`linux.rs`, `apply_landlock_from_env`).
+//!
+//! This tier reads NO host-side landlock probe. The daemon's one
+//! landlock probe
+//! ([`probe_landlock_support`](super::kernel_features::probe_landlock_support))
+//! belongs to the Firecracker 9p share plane, where the daemon's own
+//! thread does the restricting; here the restricting happens in the
+//! guest, so the guest is what has to answer for it.
 
 use crate::spec::{Mount as SbMount, SandboxSpec};
 use std::path::PathBuf;

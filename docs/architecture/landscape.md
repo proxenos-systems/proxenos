@@ -314,10 +314,13 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   confidence*, inferred from their docs).
 - **Landlock** (`backend/landlock.rs`) — already integrated at ABI V2:
   RO/RW path partitioning applied by `proxenos-agent-entrypoint` (PID 1)
-  via `landlock_create_ruleset` / `restrict_self`, gated by
-  `KernelFeatures::landlock_v2` with graceful degradation on <5.19. Not a
-  gap. Hardening opportunity: ratchet the ABI (v3 truncate, v4 net, v5
-  ioctl-dev, v6 scoping) — tracked in `docs/future/0007-landlock-abi-ratchet.md`.
+  via `landlock_create_ruleset` / `restrict_self`, fail-closed at the
+  entrypoint (a non-enforced ruleset exits 64 unless `/` is mounted RO).
+  The Firecracker 9p share plane has its own, separate gate —
+  `probe_landlock_support` refuses a writable `Bind` at create on a host
+  that cannot arm a ruleset. Not a gap. Hardening opportunity: ratchet the
+  ABI (v3 truncate, v4 net, v5 ioctl-dev, v6 scoping) — tracked in
+  `docs/future/0007-landlock-abi-ratchet.md`.
 - **cgroups v2** (`/proxenos/<id>`, `memory.events` OOM detection),
   **user namespaces** (uid-0-inside → daemon-uid-outside), and a
   **capability-gated `CONNECT` egress proxy** with per-connection

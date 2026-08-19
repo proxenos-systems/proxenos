@@ -131,8 +131,14 @@ written from the header's prior-art read and are corrected here against the
   defense-in-depth below a crate floor — asserted by our own symlink/`..`
   escape tests against the real server on every Linux lane (verified, never
   trusted). Because the daemon process is not namespaced, the backend
-  **fails closed**: a writable `Bind` is refused at create on a host without
-  Landlock v2 rather than served unconfined.
+  **fails closed**: a writable `Bind` is refused at create on a host where a
+  Landlock ruleset cannot be armed, rather than served unconfined. AS-BUILT
+  CORRECTION (the M1 repo-correctness fix): the shipped 9.3 gate read
+  `KernelFeatures::landlock_v2`, i.e. `kernel_at_least(5, 19)` — a version
+  parse, so a ≥ 5.19 kernel with the LSM unavailable passed it and was served
+  unconfined. The gate is now `probe_landlock_support`, which asks the LSM;
+  the floor is ABI v1 (5.13), which is what the confinement actually rests
+  on. See `docs/architecture/invariants.md` §"Writable host `Bind`s".
 - **The serving thread is a dedicated `std::thread`, not `spawn_blocking`**
   (operator-ruled at the 9.2 security review): the thread landlock-self-
   restricts to its share root before the first frame, and landlock applies
@@ -264,7 +270,8 @@ independently droppable; the shares half is not.
   sandbox, and — the AS-BUILT load-bearing point (decision 2) — a
   **per-thread landlock restriction to the share root that IS the
   filesystem confinement** (the crate self-confines nothing), asserted by
-  our own escape tests every lane, fail-closed on landlock-less kernels.
+  our own escape tests every lane, fail-closed where a ruleset cannot be
+  armed (the M1 correction — see decision 2).
   The sidecar isolation upgrade is a recorded revisit whose real value is
   address-space isolation (memory-corruption RCE containment), not the
   same-uid blast-radius the rootless posture already nullifies.

@@ -12,14 +12,28 @@
 //! caches the result; later milestones (4.4b's seccomp/landlock,
 //! 4.4d's reconciliation) consult the cache rather than re-probing.
 //!
-//! The probes are *advisory*: a `false` result for `idmapped_mounts`
-//! falls back to user-namespace-only mapping (slower but
-//! functionally equivalent); a `false` for `landlock_v2` skips
-//! landlock entirely (mount-namespace + seccomp still constrain the
-//! sandbox). Only `cgroup_v2` and `user_namespaces` are hard
-//! requirements: the backend's `create` returns
+//! The [`KernelFeatures`] probes are *advisory*: a `false` result for
+//! `idmapped_mounts` falls back to user-namespace-only mapping (slower
+//! but functionally equivalent). Only `cgroup_v2` and `user_namespaces`
+//! are hard requirements: the backend's `create` returns
 //! [`SandboxError::FeatureUnsupported`](crate::SandboxError) early
 //! if either is missing.
+//!
+//! ## Landlock is NOT one of them
+//!
+//! [`probe_landlock_support`] is a **separate, non-advisory** probe and
+//! deliberately does not live on [`KernelFeatures`]. It answers a
+//! security question — may the Firecracker tier serve a writable host
+//! `Bind`, whose ONLY filesystem confinement is the 9p serving thread's
+//! per-thread Landlock ruleset (`backend::fc_shares`) — so it must
+//! observe the LSM itself rather than infer it. A `landlock_v2: bool`
+//! field probed by parsing `/proc/sys/kernel/osrelease` used to sit
+//! here; it was written for the youki tier (where landlock is
+//! defence-in-depth beneath a mount namespace) and later reused as the
+//! 9p tier's gate, where a version parse is not a safety property: a
+//! ≥ 5.19 kernel with the LSM compiled out, absent from the boot `lsm=`
+//! list, or blocked by an outer seccomp filter passed the gate and was
+//! then served unconfined.
 
 use std::path::Path;
 
@@ -45,10 +59,6 @@ pub struct KernelFeatures {
     /// the mount source. Soft: falls back to plain user-namespace
     /// remapping when absent.
     pub idmapped_mounts: bool,
-    /// Landlock LSM v2 or higher (kernel 5.19+ for v2). Layered
-    /// filesystem restriction on top of mount namespaces. Soft:
-    /// skipped if absent.
-    pub landlock_v2: bool,
 }
 
 impl KernelFeatures {
@@ -63,7 +73,6 @@ impl KernelFeatures {
             cgroup_v2: probe_cgroup_v2(),
             user_namespaces: probe_user_namespaces(),
             idmapped_mounts: probe_idmapped_mounts(),
-            landlock_v2: probe_landlock_v2(),
         }
     }
 }
@@ -122,13 +131,57 @@ fn probe_idmapped_mounts() -> bool {
     kernel_at_least(5, 12)
 }
 
-/// Landlock v2 became default-enabled in 5.19. Earlier kernels may
-/// have v1 (5.13–5.18); the backend's ruleset uses v2-specific
-/// access modes, so we require 5.19+ to enable it. Falls back to
-/// "no landlock" otherwise — sandboxing relies on mount namespace
-/// and seccomp at that point.
-fn probe_landlock_v2() -> bool {
-    kernel_at_least(5, 19)
+/// Whether this host can actually arm a Landlock ruleset.
+///
+/// Not a kernel-version reading: the answer is what the LSM itself
+/// returns, so "the kernel is new enough" and "Landlock works here"
+/// stop being the same claim. See [`probe_landlock_support`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandlockSupport {
+    /// `landlock_create_ruleset(2)` accepted a ruleset carrying the
+    /// full ABI-v1 filesystem access set. The LSM is present, enabled,
+    /// and reachable from this process.
+    Enforcing,
+    /// Landlock is unreachable here — compiled out (`ENOSYS`), absent
+    /// from the boot `lsm=` list (`EOPNOTSUPP`), or blocked by an outer
+    /// sandbox's seccomp filter. Anything whose confinement rests on
+    /// Landlock must refuse rather than proceed.
+    Unavailable,
+}
+
+/// Probe Landlock by building a ruleset, not by parsing a version.
+///
+/// **ABI v1 (kernel 5.13) is the floor**, not v2. The 9p share server's
+/// confinement rests entirely on the v1 access bits: `Refer`'s absence
+/// is *more* restrictive (a v1 domain denies every cross-directory
+/// `rename`/`link` outright), `Truncate` is reachable only through an
+/// open the v1 bits already gate, and the server issues no `ioctl`. A
+/// v1-only kernel therefore confines a share correctly, and the serving
+/// thread's `BestEffort` ruleset reports `PartiallyEnforced` there —
+/// enforced, not unenforced.
+///
+/// Two real syscalls through the same crate wrapper that does the
+/// enforcing: the ABI version query, then `landlock_create_ruleset`
+/// with the v1 attribute set. `CompatLevel::HardRequirement` is what
+/// makes the answer a probe — a downgrade becomes an `Err` instead of a
+/// silently narrower ruleset. It deliberately stops at `create()`:
+/// `restrict_self()` would require `PR_SET_NO_NEW_PRIVS`, which a probe
+/// must never set on a daemon thread (this one is called from
+/// `FirecrackerBackend::new`, on the daemon's own runtime).
+pub fn probe_landlock_support() -> LandlockSupport {
+    use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
+
+    match Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .and_then(|r| r.create())
+    {
+        Ok(_ruleset_fd) => LandlockSupport::Enforcing,
+        Err(e) => {
+            tracing::debug!(error = %e, "landlock unavailable on this host");
+            LandlockSupport::Unavailable
+        }
+    }
 }
 
 /// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` and
@@ -163,6 +216,27 @@ mod tests {
     #[test]
     fn probes_run_without_panicking() {
         let _ = KernelFeatures::probe();
+        let _ = probe_landlock_support();
+    }
+
+    /// The probe is a pure observation: repeated calls agree, and it
+    /// leaks no fd (the `RulesetCreated` it builds owns the ruleset fd
+    /// and drops it), so the daemon may call it per `create` if it ever
+    /// needs to.
+    ///
+    /// This cannot assert the *interesting* property — that the answer
+    /// is the LSM's rather than the version parse's — because every
+    /// Linux lane this suite runs on is ≥ 5.19, where both answers
+    /// agree. Separating them is what the backend seam is for; see
+    /// `create_refuses_writable_bind_when_landlock_is_unenforceable`.
+    #[test]
+    fn landlock_probe_is_a_repeatable_observation() {
+        let first = probe_landlock_support();
+        assert_eq!(
+            first,
+            probe_landlock_support(),
+            "the probe must be a pure observation — two calls, one answer"
+        );
     }
 
     #[test]

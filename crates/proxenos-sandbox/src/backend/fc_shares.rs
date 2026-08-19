@@ -42,13 +42,17 @@
 //! daemon process is not namespaced, so a serving thread that fails to
 //! arm landlock would have full daemon-euid filesystem reach from a
 //! hostile guest. The backend therefore **fails closed**: it refuses a
-//! writable `Bind` at create-time on a kernel without Landlock v2 (the
-//! [`crate::backend::kernel_features`] probe), so this function never
-//! serves unconfined in production. The `restrict_thread_to_share_root`
-//! call below still warns loudly on `NotEnforced` as a belt-and-suspenders
-//! signal that the create-time gate was bypassed. The escape tests assert
-//! the confinement empirically against the real server on every Linux
-//! lane — the crate's property is verified, never trusted.
+//! writable `Bind` at create-time on a host where Landlock cannot be
+//! armed
+//! ([`probe_landlock_support`](crate::backend::kernel_features::probe_landlock_support)
+//! — the LSM's own answer via `landlock_create_ruleset(2)`, NOT a
+//! `/proc/sys/kernel/osrelease` parse, which passed a ≥ 5.19 kernel with
+//! the LSM compiled out and then served it unconfined). The
+//! `restrict_thread_to_share_root` call below still warns loudly on
+//! `NotEnforced` as a belt-and-suspenders signal that the create-time
+//! gate was bypassed. The escape tests assert the confinement
+//! empirically against the real server on every Linux lane — the crate's
+//! property is verified, never trusted.
 //!
 //! ## Symlink creation: admitted under a containment policy (ADR 0027)
 //!
@@ -385,6 +389,14 @@ mod tests {
         }
     }
 
+    /// Whether this host can arm a Landlock ruleset — the LSM's own
+    /// answer, not a kernel-version parse. The confinement asserts below
+    /// test landlock's property, so they gate on landlock's availability.
+    fn landlock_available() -> bool {
+        use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+        probe_landlock_support() == LandlockSupport::Enforcing
+    }
+
     fn put_str(b: &mut Vec<u8>, s: &str) {
         b.extend_from_slice(&(s.len() as u16).to_le_bytes());
         b.extend_from_slice(s.as_bytes());
@@ -560,7 +572,7 @@ mod tests {
         // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
         // attach root. Either the walk or the open is refused EACCES — never
         // a successful out-of-root read.
-        if crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
+        if landlock_available() {
             assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
             assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
         } else {
@@ -612,8 +624,8 @@ mod tests {
     /// probe, matching the youki-tier tests.
     #[test]
     fn landlock_confines_the_serving_thread() {
-        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
-            eprintln!("landlock v2 unavailable: skipping the direct landlock-layer test");
+        if !landlock_available() {
+            eprintln!("landlock unavailable: skipping the direct landlock-layer test");
             return;
         }
         let root = tempfile::tempdir().unwrap();
@@ -811,8 +823,8 @@ mod tests {
     /// asserts).
     #[test]
     fn p9_share_symlink_rename_toctou_still_confined() {
-        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
-            eprintln!("landlock v2 unavailable: skipping the symlink-rename TOCTOU test");
+        if !landlock_available() {
+            eprintln!("landlock unavailable: skipping the symlink-rename TOCTOU test");
             return;
         }
         let base = tempfile::tempdir().unwrap();

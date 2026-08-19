@@ -2005,8 +2005,25 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
   (a self-restricted pooled thread poisons the pool); serving threads are
   bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
-  the peers. **Fail-closed:** a writable `Bind` is refused at create on a host
-  without Landlock v2 (kernel ≥ 5.19) rather than served unconfined. The
+  the peers. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
+  refused at create on a host where Landlock cannot be armed, rather than
+  served unconfined. The gate is `probe_landlock_support`
+  (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset
+  build stopping at `create()`, i.e. the two real `landlock_create_ruleset(2)`
+  calls, through the same crate wrapper that does the enforcing. It is
+  DELIBERATELY not a kernel-version reading: the predicate was
+  `kernel_at_least(5, 19)` until the M1 correction, so a ≥ 5.19 kernel with
+  the LSM compiled out, absent from the boot `lsm=` list, or blocked by an
+  outer seccomp filter passed the gate and was then served unconfined — while
+  every confinement test self-skipped on exactly those hosts. **ABI v1 (5.13)
+  is the floor, not v2:** confinement rests entirely on the v1 access bits
+  (`Refer`'s absence denies ALL cross-directory rename/link — more
+  restrictive, not less; `Truncate` is reachable only through an open the v1
+  bits already gate; the server issues no `ioctl`). The probe is taken ONCE at
+  `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
+  the `#[doc(hidden)]` injection seam that makes the refusal testable, and it
+  is a constructor rather than an env var ON PURPOSE — an env override on this
+  gate would be a production-reachable bypass of the boundary it holds. The
   uid/gid map is `{daemon-euid/egid → 0}` (the root-running guest sees the
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an

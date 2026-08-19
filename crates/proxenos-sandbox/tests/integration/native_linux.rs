@@ -1337,10 +1337,9 @@ async fn seccomp_blocks_keyctl() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_write() {
     let _serial = serial_guard().await;
-    use proxenos_sandbox::backend::kernel_features::KernelFeatures;
-    let kf = KernelFeatures::probe();
-    if !kf.landlock_v2 {
-        eprintln!("skipping landlock_blocks_etc_write: kernel lacks landlock V2 (<5.19)");
+    use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+    if probe_landlock_support() == LandlockSupport::Unavailable {
+        eprintln!("skipping landlock_blocks_etc_write: this host cannot arm a landlock ruleset");
         return;
     }
     let Some(report) = exec_probe("etc-write", |_spec| {}).await else {

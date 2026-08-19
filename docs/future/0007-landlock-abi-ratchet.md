@@ -11,12 +11,40 @@
 > ([`docs/architecture/landscape.md`](../architecture/landscape.md)).
 > **Owner:** founder
 
+## Amended 2026-08-19 (repo-correctness M1) — the probe touch-point is done
+
+One of the three touch-points below has since moved, and this item's
+account of the fail-open question was stale in BOTH directions. Recorded
+here rather than closing the item: the **ABI ratchet itself is untouched**
+and stays Open.
+
+- `KernelFeatures::landlock_v2` **no longer exists.** It was
+  `kernel_at_least(5, 19)` — a `/proc/sys/kernel/osrelease` parse — and the
+  Firecracker 9p share plane had adopted it as a security gate, so a
+  ≥ 5.19 kernel with the LSM compiled out, absent from the boot `lsm=`
+  list, or blocked by an outer seccomp filter passed the gate and was then
+  served an unconfined 9P2000.L server at daemon-euid. It is replaced by
+  `probe_landlock_support` (`backend/kernel_features.rs`), which asks the
+  LSM via `landlock_create_ruleset(2)`. That is the third touch-point's
+  "generalizes from a single 5.19 bool" — done, in the *availability*
+  direction. The *max-supported-ABI* direction it also contemplates is
+  still open and is the ratchet's business.
+- The floor for the 9p tier is recorded as **ABI v1 (5.13), not v2**:
+  confinement rests on the v1 access bits alone. That is a fact about the
+  share server, not a change to `backend/landlock.rs`'s V2 pin.
+- **The fail-open/fail-closed bullet below was wrong when written.** The
+  entrypoint has been fail-closed since the v1.0/8r doc fix — a
+  `NotEnforced` ruleset is `Err` → `exit(64)` unless `/` is mounted
+  read-only (`linux.rs::apply_landlock_from_env`,
+  `rootfs_is_read_only`). The bullet is corrected in place below and
+  re-scoped to what is genuinely still open there: the RO-rootfs
+  exemption.
+
 ## Summary
 
 `backend/landlock.rs` pins the ruleset to **ABI V2** — RW paths get
-`AccessFs::from_all(ABI::V2)`, and `KernelFeatures::landlock_v2`
-(`backend/kernel_features.rs`) probes only the 5.19 floor. Newer Landlock
-ABIs add access modes that Proxenos currently leaves on the table:
+`AccessFs::from_all(ABI::V2)`. Newer Landlock ABIs add access modes that
+Proxenos currently leaves on the table:
 
 - **ABI v3 (kernel 6.2):** `LANDLOCK_ACCESS_FS_TRUNCATE` — control
   `ftruncate` on otherwise-RO handles.
@@ -33,19 +61,23 @@ The `landlock` crate already supports a **best-effort / compatibility**
 builder: request the highest ABI and let it degrade gracefully on older
 kernels. Moving from a pinned V2 to best-effort-highest means newer
 kernels automatically gain the above, while old kernels keep today's
-behavior. Proxenos's existing graceful-skip pattern (the entrypoint logs
-and continues when Landlock is unavailable) is preserved.
+behavior. Proxenos's existing handling on older kernels is preserved: the
+per-mode negotiation degrades, and total unavailability stays the
+entrypoint's fail-closed refusal.
 
 ## Touch-points (must move in lockstep)
 
 - `backend/landlock.rs::compute_paths` — RW grant is `from_all(ABI::V2)`;
   becomes a best-effort highest-ABI access set.
 - `proxenos-agent-entrypoint` (`src/linux.rs`) — the `restrict_self`
-  application site; must request the ratcheted ABI and keep the
-  log-and-continue fallback.
-- `backend/kernel_features.rs::landlock_v2` — generalizes from a single
-  5.19 bool toward a max-supported-ABI probe (or stays a floor and lets
-  the `landlock` crate's compat layer do the per-mode negotiation).
+  application site; must request the ratcheted ABI and keep the EXISTING
+  fail-closed handling (`NotEnforced` → `exit(64)` unless `/` is RO). The
+  "log-and-continue fallback" this bullet used to name has not been the
+  behaviour since the v1.0/8r doc fix.
+- `backend/kernel_features.rs::probe_landlock_support` — answers
+  availability only (see the amendment above). If the ratchet wants a
+  max-supported-ABI reading, that is a second, additive probe; do NOT
+  regrow a version parse here.
 
 ## Secondary considerations
 
@@ -53,10 +85,15 @@ and continues when Landlock is unavailable) is preserved.
   proxy remains the policy/audit point; Landlock v4 would additionally
   deny raw TCP at the kernel for sandboxes in `NetworkingMode::None`.
   Decide whether that is worth the per-kernel-version branching.
-- **Fail-open vs fail-closed:** today Landlock unavailability is fail-open
-  (entrypoint continues without it). Consider fail-closed in production
-  when a policy explicitly demands FS confinement. This is a policy
-  decision, not a mechanical change — left open here.
+- **The remaining fail-open surface is the RO-rootfs exemption, not the
+  entrypoint:** the entrypoint already refuses to proceed on a
+  `NotEnforced` ruleset (`exit(64)`) — but only when `/` is writable. A
+  root daemon whose rootfs mount is read-only is admitted with no landlock
+  at all, on the reasoning that the mount is the equivalent confinement.
+  Whether that equivalence holds under the ratcheted access set (it does
+  not cover `Truncate` on a v1/v2 kernel, and covers nothing at all for
+  the writable tmpfs surfaces) is the open policy question. The 9p share
+  plane has NO such exemption — it refuses at create.
 
 ## Recommendation
 

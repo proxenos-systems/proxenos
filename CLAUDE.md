@@ -341,8 +341,9 @@ back into this file.
   reconcile is identity-checked `killpg` then orphan; no `unsafe`.
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
   typed); each connection serves on a dedicated landlocked thread — the SOLE
-  fs boundary, fail-closed on landlock-less kernels; symlink policy per ADR
-  0027 via the vendored `p9`.
+  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
+  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
+  vendored `p9`.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR

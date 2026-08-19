@@ -57,6 +57,7 @@ use crate::backend::control_host::{
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
+use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -417,6 +418,14 @@ pub struct FirecrackerBackend {
     /// egress/inference muxes handshake-free (ADR 0023 decision 2).
     next_cid: Arc<AtomicU32>,
     control: ControlHost,
+    /// Whether this host can arm a Landlock ruleset — the create-time
+    /// gate for a writable host `Bind` (whose only filesystem
+    /// confinement is the 9p serving thread's per-thread ruleset; see
+    /// [`super::fc_shares`]). Probed ONCE, at construction, through
+    /// [`probe_landlock_support`]; injectable via
+    /// [`Self::new_with_landlock`] so the refusal is testable on a host
+    /// where Landlock does work.
+    landlock: LandlockSupport,
 }
 
 impl std::fmt::Debug for FirecrackerBackend {
@@ -429,7 +438,27 @@ impl std::fmt::Debug for FirecrackerBackend {
 
 impl FirecrackerBackend {
     /// Construct a new backend rooted at the deps' `state_dir`.
+    /// Probes Landlock once, here — see [`Self::new_with_landlock`].
     pub fn new(deps: FirecrackerBackendDeps) -> Self {
+        Self::new_with_landlock(deps, probe_landlock_support())
+    }
+
+    /// [`Self::new`] with the Landlock answer supplied rather than
+    /// probed — the seam that makes the create-time refusal for a
+    /// writable `Bind` testable.
+    ///
+    /// It exists because the property under test is "what happens when
+    /// Landlock is unavailable", and a host where it *is* available
+    /// cannot be asked that question any other way: the probe reports
+    /// the running kernel, and the acceptance test lives in a separate
+    /// crate (so `#[cfg(test)]` is not reachable from it).
+    ///
+    /// **Deliberately not an environment variable.** An env override on
+    /// a security gate is a production-reachable bypass of the very
+    /// boundary the gate exists to hold; a `#[doc(hidden)]` constructor
+    /// is reachable only by code that was compiled against it.
+    #[doc(hidden)]
+    pub fn new_with_landlock(deps: FirecrackerBackendDeps, landlock: LandlockSupport) -> Self {
         Self {
             state_dir: deps.state_dir,
             store: deps.store,
@@ -443,6 +472,7 @@ impl FirecrackerBackend {
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
+            landlock,
         }
     }
 
@@ -523,12 +553,14 @@ impl FirecrackerBackend {
         // Fail-closed on a landlock-less host: the p9 crate does not
         // confine paths itself (ADR 0026 as-built — it is designed to run
         // inside a minijail), so the daemon's per-thread landlock is the
-        // sole filesystem-confinement boundary for a share. A host without
-        // Landlock v2 cannot serve a writable share safely, so it is
-        // refused at create rather than served unconfined. Probed once, up
-        // front, only when a Bind is present.
-        let landlock_v2_for_shares = spec.mounts.iter().any(|m| matches!(m, Mount::Bind { .. }))
-            && crate::backend::kernel_features::KernelFeatures::probe().landlock_v2;
+        // sole filesystem-confinement boundary for a share. A host that
+        // cannot arm a Landlock ruleset cannot serve a writable share
+        // safely, so it is refused at create rather than served
+        // unconfined. The answer is the LSM's own — `self.landlock` was
+        // built by `landlock_create_ruleset(2)` at construction, NOT by
+        // parsing a kernel version (which passed this gate on a >= 5.19
+        // kernel with the LSM off and then served unconfined).
+        let landlock_for_shares = self.landlock == LandlockSupport::Enforcing;
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;
         // Each writable Bind: (share index, host root). Bound + served
@@ -559,12 +591,17 @@ impl FirecrackerBackend {
                             super::fc_shares::MAX_P9_SHARES
                         )));
                     }
-                    if !landlock_v2_for_shares {
+                    if !landlock_for_shares {
                         return Err(SandboxError::FeatureUnsupported(
-                            "writable host Bind shares require Landlock v2 (kernel >= 5.19) on \
-                             the Linux micro-VM tier: the daemon's 9p share server relies on a \
+                            "writable host Bind shares require a working Landlock LSM on the \
+                             Linux micro-VM tier: the daemon's 9p share server relies on a \
                              per-thread landlock restriction for filesystem confinement, so a \
-                             host without it is refused rather than served unconfined"
+                             host without it is refused rather than served unconfined. \
+                             landlock_create_ruleset(2) failed on this host — the LSM is \
+                             compiled out, absent from the boot `lsm=` list, or blocked by an \
+                             outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
+                             specific cause; keep writable-Bind recipes on the container tier \
+                             until it is resolved"
                                 .to_string(),
                         ));
                     }
