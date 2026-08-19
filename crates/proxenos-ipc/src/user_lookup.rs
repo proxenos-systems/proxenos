@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! OS-user resolution by UID, used by the daemon to populate
-//! `OsUserInfo.username` / `display_name` for newly verified peer
-//! connections.
+//! OS-user resolution, used by the daemon to populate `OsUserInfo.username` /
+//! `display_name` for newly verified peer connections. Two entry points, one
+//! per identity shape: [`lookup_local_user`] by UID (Unix) and
+//! [`lookup_local_user_by_sid`] by SID (Windows, R39). Each is a hard `None`
+//! on the other platform, so the caller branches on what the peer carries
+//! rather than on `cfg`.
 //!
 //! Lives in this crate (rather than `proxenos-kernel` or `proxenos-daemon`)
 //! because the project README's `unsafe` allowlist permits it here:
 //! `proxenos-ipc` already houses the `getpeereid` / `LOCAL_PEERPID` libc
-//! calls in `peer.rs`. Co-locating the `getpwuid_r` call keeps every
-//! libc-touching site in one crate.
+//! calls in `peer.rs`. Co-locating the `getpwuid_r` call — and its Windows
+//! twin, `LookupAccountSidW` — keeps every OS-identity site in one crate.
 
 #[cfg(unix)]
 use std::ffi::CStr;
@@ -93,11 +96,107 @@ pub fn lookup_local_user(uid: u32) -> Option<OsUserName> {
     })
 }
 
-/// Non-Unix fallback: there is no `getpwuid_r` analog, and the daemon
-/// already synthesises a fallback name from the peer id (the named-pipe
-/// peer carries no uid). Always `None`, so the daemon uses that path.
+/// Non-Unix fallback: there is no `getpwuid_r` analog and a named-pipe peer
+/// carries no uid, so a uid on this platform is only ever the `0` placeholder.
+/// Always `None`; the Windows path is [`lookup_local_user_by_sid`].
 #[cfg(not(unix))]
 pub fn lookup_local_user(_uid: u32) -> Option<OsUserName> {
+    None
+}
+
+/// Resolve a Windows SID string to its account name and display name, via
+/// `ConvertStringSidToSidW` + `LookupAccountSidW` (R39) — the `getpwuid_r`
+/// analog for the transport that has SIDs instead of UIDs.
+///
+/// `username` is `DOMAIN\name` when the account is domain-qualified and
+/// `name` when it is not; `display_name` is the same string (NT has no GECOS
+/// field, and the friendly display name lives in a directory this must not
+/// depend on). Returns `None` when the SID does not resolve — an account
+/// deleted since it connected, or a SID from another machine — and the daemon
+/// synthesises a fallback rather than failing the connection, exactly as the
+/// Unix arm does on `ENOENT`.
+#[cfg(windows)]
+pub fn lookup_local_user_by_sid(sid: &str) -> Option<OsUserName> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows_sys::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
+
+    let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a valid NUL-terminated UTF-16 buffer alive for the
+    // call. On success the function LocalAlloc's a SID into `psid`, which we
+    // own and free exactly once below; on failure it returns 0 and leaves
+    // `psid` null.
+    let mut psid: PSID = std::ptr::null_mut();
+    let ok = unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut psid) };
+    if ok == 0 || psid.is_null() {
+        return None;
+    }
+
+    let mut name_len: u32 = 0;
+    let mut domain_len: u32 = 0;
+    let mut use_kind: SID_NAME_USE = 0;
+    // SAFETY: the first call sizes both out-buffers; it is expected to fail
+    // with ERROR_INSUFFICIENT_BUFFER and only the two lengths are written.
+    unsafe {
+        LookupAccountSidW(
+            std::ptr::null(),
+            psid,
+            std::ptr::null_mut(),
+            &mut name_len,
+            std::ptr::null_mut(),
+            &mut domain_len,
+            &mut use_kind,
+        );
+    }
+    if name_len == 0 {
+        // SAFETY: `psid` was LocalAlloc'd by ConvertStringSidToSidW above.
+        unsafe { LocalFree(psid.cast()) };
+        return None;
+    }
+
+    let mut name = vec![0u16; name_len as usize];
+    let mut domain = vec![0u16; domain_len.max(1) as usize];
+    // SAFETY: both buffers are sized by the call above and owned here; `psid`
+    // is still valid. A zero (FALSE) return signals failure.
+    let ok = unsafe {
+        LookupAccountSidW(
+            std::ptr::null(),
+            psid,
+            name.as_mut_ptr(),
+            &mut name_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut use_kind,
+        )
+    };
+    // SAFETY: `psid` was LocalAlloc'd by ConvertStringSidToSidW and is freed
+    // exactly once here; nothing below reads it.
+    unsafe { LocalFree(psid.cast()) };
+    if ok == 0 {
+        return None;
+    }
+
+    let name = String::from_utf16_lossy(&name[..name_len as usize]);
+    if name.is_empty() {
+        return None;
+    }
+    let domain = String::from_utf16_lossy(&domain[..domain_len as usize]);
+    let qualified = if domain.is_empty() {
+        name
+    } else {
+        format!("{domain}\\{name}")
+    };
+    Some(OsUserName {
+        display_name: qualified.clone(),
+        username: qualified,
+    })
+}
+
+/// Non-Windows fallback: SIDs exist only on Windows, and no peer on any other
+/// transport carries one. Always `None`, so the caller's Unix branch is the
+/// live one there.
+#[cfg(not(windows))]
+pub fn lookup_local_user_by_sid(_sid: &str) -> Option<OsUserName> {
     None
 }
 

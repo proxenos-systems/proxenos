@@ -56,7 +56,9 @@ use proxenos_credentials::{
     credential_kind_str, operation_from_str,
 };
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
-use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
+use proxenos_ipc::{
+    Connection, IpcError, OsUserName, PeerInfo, lookup_local_user, lookup_local_user_by_sid,
+};
 use proxenos_pools::codec as pool_codec;
 use proxenos_pools::{BackendInstance, CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
@@ -150,13 +152,29 @@ impl Kernel {
     }
 }
 
+/// The `uid_or_sid` an [`OsUserInfo`] carries for this peer: the peer's real
+/// Windows SID when the transport supplied one, the decimal UID otherwise.
+///
+/// `IdentityStore`'s documented contract is "Decimal UID on Unix, SID on
+/// Windows" — and before R39 the Windows half was unmeetable, because a SID
+/// does not fit `PeerInfo.uid: u32`. Every Windows peer therefore stringified
+/// the `0` placeholder and every account on the machine collapsed onto ONE
+/// owner record. Pure, so the contract is asserted on every target rather than
+/// only where a named pipe exists.
+fn uid_or_sid_for(peer: &PeerInfo) -> String {
+    match peer.sid.as_deref() {
+        Some(sid) => sid.to_string(),
+        None => peer.uid.to_string(),
+    }
+}
+
 /// Drive one connection's session lifecycle to completion.
 pub async fn handle_connection(
     kernel: Arc<Kernel>,
     mut conn: Connection,
     shutdown: CancellationToken,
 ) -> Result<(), KernelError> {
-    let peer = *conn.peer();
+    let peer = conn.peer().clone();
 
     // 1. Mandatory OpenSession handshake.
     let first = match conn.recv::<proto::ClientFrame>().await? {
@@ -195,12 +213,27 @@ pub async fn handle_connection(
     };
 
     // 2. Resolve OS user identity for this peer.
-    let name = lookup_local_user(peer.uid).unwrap_or_else(|| OsUserName {
-        username: format!("user-{}", peer.uid),
-        display_name: format!("UID {}", peer.uid),
+    //
+    // R39: a Windows named-pipe peer carries a real SID and no uid, so the
+    // branch is on what the transport supplied, not on `cfg` — see
+    // `uid_or_sid_for`. Every Unix peer takes the same path it always did.
+    let uid_or_sid = uid_or_sid_for(&peer);
+    let name = match peer.sid.as_deref() {
+        Some(sid) => lookup_local_user_by_sid(sid),
+        None => lookup_local_user(peer.uid),
+    }
+    .unwrap_or_else(|| match peer.sid.as_deref() {
+        Some(sid) => OsUserName {
+            username: format!("user-{sid}"),
+            display_name: format!("SID {sid}"),
+        },
+        None => OsUserName {
+            username: format!("user-{}", peer.uid),
+            display_name: format!("UID {}", peer.uid),
+        },
     });
     let os_user = OsUserInfo {
-        uid_or_sid: peer.uid.to_string(),
+        uid_or_sid: uid_or_sid.clone(),
         username: name.username,
         display_name: name.display_name,
     };
@@ -210,7 +243,7 @@ pub async fn handle_connection(
         Ok(u) => u,
         Err(IdentityError::AutoCreateRefused) => {
             tracing::error!(
-                peer_uid = peer.uid,
+                peer = %uid_or_sid,
                 "auto-create refused; should be unreachable under peer-cred verification"
             );
             send_error(
@@ -687,5 +720,51 @@ async fn run_dispatch(
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
             }
         }
+    }
+}
+
+// The `OsUserInfo.uid_or_sid` contract (`identity/src/lib.rs`: "Decimal UID on
+// Unix, SID on Windows"). Pure and cross-platform on purpose: the defect it
+// pins is Windows-only but the rule is not, and a Mjolnir-only test would let
+// a regression land green on every other lane.
+#[cfg(test)]
+mod os_identity_tests {
+    use super::uid_or_sid_for;
+    use proxenos_ipc::PeerInfo;
+
+    fn peer(uid: u32, sid: Option<&str>) -> PeerInfo {
+        PeerInfo {
+            uid,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: sid.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_unix_peer_is_its_decimal_uid() {
+        assert_eq!(uid_or_sid_for(&peer(501, None)), "501");
+        assert_eq!(uid_or_sid_for(&peer(0, None)), "0");
+    }
+
+    #[test]
+    fn a_peer_carrying_a_sid_is_that_sid_not_the_uid_placeholder() {
+        // The named-pipe transport supplies `uid: 0` as a placeholder AND a
+        // real SID. Reading the placeholder is the defect: every account on
+        // the machine collapses onto one "0" owner record.
+        let sid = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        assert_eq!(uid_or_sid_for(&peer(0, Some(sid))), sid);
+    }
+
+    #[test]
+    fn two_accounts_do_not_collapse_onto_one_identity() {
+        let a = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        let b = "S-1-5-21-720390108-2935705586-3133287330-1001";
+        assert_ne!(
+            uid_or_sid_for(&peer(0, Some(a))),
+            uid_or_sid_for(&peer(0, Some(b)))
+        );
     }
 }

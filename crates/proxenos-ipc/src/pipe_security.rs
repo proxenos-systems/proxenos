@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Named-pipe security descriptor from an SDDL string (v1.0/phase-12 M12.5b,
-//! Windows).
+//! Named-pipe security descriptors, and the SIDs that go in them (v1.0/phase-12
+//! M12.5b + R39, Windows).
 //!
-//! The helper <-> daemon control pipe is the project's first named-pipe trust
-//! boundary, so unlike the default-ACL host listener it is created with a SCOPED
-//! security descriptor (CONNECT restricted to the per-user daemon's SID + the
-//! helper / `LocalSystem`). This wraps the
+//! BOTH named pipes this project serves are created with a SCOPED security
+//! descriptor: the M12.5b helper <-> daemon control pipe
+//! ([`crate::Listener::bind_pipe_scoped`], CONNECT restricted to the per-user
+//! daemon's SID + `LocalSystem`), and — since R39 — the daemon's own host
+//! listener ([`crate::Listener::bind_pipe`], the same two principals via
+//! [`host_pipe_sddl`]). The host listener previously took the OS DEFAULT
+//! named-pipe DACL, which grants `Everyone` read; four places in this crate
+//! asserted "the pipe ACL is the access boundary" while no ACL had ever been
+//! constructed for it.
+//!
+//! [`PipeSecurity`] wraps the
 //! `ConvertStringSecurityDescriptorToSecurityDescriptorW` ->
 //! `SECURITY_ATTRIBUTES` path; the owned descriptor lives as long as the listener
 //! (each accepted pipe instance is recreated with it) and is freed with
 //! `LocalFree` on drop.
 //!
-//! All `unsafe` Win32 FFI in this crate stays here + `peer.rs` + `file_acl.rs`
-//! (`proxenos-ipc` is one of the allowed-`unsafe` crates).
+//! All `unsafe` Win32 FFI in this crate stays here + `peer.rs` +
+//! `user_lookup.rs` + `file_acl.rs` (`proxenos-ipc` is one of the
+//! allowed-`unsafe` crates).
 
 use std::ffi::c_void;
 use std::io;
 
-use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
@@ -93,3 +101,123 @@ impl Drop for PipeSecurity {
 // kernel during CreateNamedPipe; there is no interior mutability.
 unsafe impl Send for PipeSecurity {}
 unsafe impl Sync for PipeSecurity {}
+
+/// Build the scoped SDDL for the daemon's HOST named pipe: a protected (`P`,
+/// no inherited ACEs) DACL granting full access to `LocalSystem` (`SY`) and to
+/// `owner_sid`, and to nobody else.
+///
+/// The twin of `proxenos_hcs_helper::sddl::helper_pipe_sddl` and deliberately
+/// the same shape — one string, one place, no builder. Duplicated rather than
+/// shared because `proxenos-ipc` must not depend on the helper crate (the
+/// helper depends on this one) and a one-line `format!` is not worth a third
+/// crate.
+///
+/// `SY` is granted for the same reason the helper pipe grants it: a
+/// `LocalSystem` service (an installer, a future supervisor) must be able to
+/// reach the daemon without the DACL naming a human account. Elevation is NOT
+/// a separate case — an elevated process runs with the SAME user SID, so
+/// `owner_sid` covers both postures, exactly as the M12.5b HvSocket bind SDDL
+/// concluded.
+pub(crate) fn host_pipe_sddl(owner_sid: &str) -> String {
+    format!("D:P(A;;FA;;;SY)(A;;FA;;;{owner_sid})")
+}
+
+/// The current process token's user SID as a string (e.g. `S-1-5-21-...`).
+///
+/// A deliberate ~30-line duplicate of `proxenos_hcs::current_user_sid`:
+/// `proxenos-ipc` cannot depend on `proxenos-hcs` (that crate is the
+/// Windows-only HCS/WinSock binding and takes a dev-dependency on THIS crate),
+/// and the alternative — a fifth crate holding one Win32 token query — buys
+/// nothing. Same reasoning that put a second `SDDL_REVISION_1` in
+/// `file_acl.rs`.
+pub(crate) fn current_process_user_sid() -> io::Result<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle needing no close.
+    // `OpenProcessToken` writes an owned token handle into `token` on success,
+    // which is closed exactly once below.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let result = token_user_sid_string(token);
+        CloseHandle(token);
+        result
+    }
+}
+
+/// Read a token's `TokenUser` SID and stringify it.
+///
+/// Shared by [`current_process_user_sid`] (the daemon's own token, for the
+/// pipe DACL) and by `peer::read_named_pipe_client_sid` (the CLIENT's token,
+/// reached by impersonation, for attribution) — the two halves of R39, so the
+/// SID in the DACL and the SID in `PeerInfo` are produced by one function and
+/// cannot disagree in format.
+///
+/// # Safety
+/// `token` must be a valid token handle opened with `TOKEN_QUERY`.
+pub(crate) unsafe fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_USER, TokenUser};
+
+    unsafe {
+        let mut len: u32 = 0;
+        // First call sizes the buffer (returns 0 + ERROR_INSUFFICIENT_BUFFER).
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u8; len as usize];
+        if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token_user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut wstr: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(token_user.User.Sid, &mut wstr) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut n = 0usize;
+        while *wstr.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(wstr, n));
+        LocalFree(wstr.cast());
+        Ok(sid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_pipe_sddl_is_protected_and_never_world() {
+        let sid = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        let s = host_pipe_sddl(sid);
+        assert_eq!(s, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"));
+        // Protected: no inherited ACEs can widen it.
+        assert!(s.starts_with("D:P"));
+        // Never World / Everyone (`WD`), never Authenticated Users (`AU`) —
+        // the OS default named-pipe DACL grants both, which is the defect.
+        assert!(!s.contains(";WD)"));
+        assert!(!s.contains(";AU)"));
+        // Exactly two ACEs: LocalSystem and the owner.
+        assert_eq!(s.matches("(A;;").count(), 2);
+    }
+
+    #[test]
+    fn a_real_process_sid_round_trips_into_the_sddl() {
+        let sid = current_process_user_sid().expect("the current process has a user SID");
+        assert!(
+            sid.starts_with("S-1-"),
+            "expected an SDDL SID string, got {sid}"
+        );
+        assert!(host_pipe_sddl(&sid).contains(&sid));
+        // And the descriptor actually parses — an SDDL string that Windows
+        // refuses would fail the bind at startup rather than here.
+        PipeSecurity::from_sddl(&host_pipe_sddl(&sid)).expect("SDDL must parse");
+    }
+}

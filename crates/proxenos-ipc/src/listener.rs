@@ -19,9 +19,13 @@
 //! **Named pipe** (v1.0/phase-12 M12.1, Windows) is the host-listener analog of
 //! the UDS: the daemon serves `\\.\pipe\proxenos`, standing up the next pipe
 //! instance ahead of each accept (closing the `ERROR_PIPE_BUSY` window). NT has
-//! no UID concept reachable here — the pipe's ACL is the access boundary — so
-//! there is no UID check; the client PID is read via
-//! `GetNamedPipeClientProcessId` for attribution.
+//! no UID concept reachable here, so there is no UID comparison: the pipe's
+//! DACL is the access boundary, and [`Listener::bind_pipe`] scopes it to the
+//! daemon's own user SID + `LocalSystem` (R39 — before that the host pipe took
+//! the OS DEFAULT DACL, which grants `Everyone` read, while four places in this
+//! crate described the ACL as the boundary). The client PID **and SID** are
+//! read via `GetNamedPipeClientProcessId` + `ImpersonateNamedPipeClient` for
+//! attribution.
 //!
 //! All three accept paths are resilient to transient `accept(2)` failures: a
 //! peer that vanishes between readiness and accept, a signal, or a momentarily
@@ -259,10 +263,30 @@ impl Listener {
     /// instance for the first accept.
     ///
     /// No on-disk artifact is created; the pipe name *is* the address and the
-    /// pipe ACL is the access boundary (NT has no UID check).
+    /// pipe's DACL is the access boundary (NT has no UID check). That DACL is
+    /// SCOPED — [`pipe_security::host_pipe_sddl`] over the calling process's
+    /// own user SID plus `LocalSystem`, applied to the first instance and to
+    /// every successor minted on accept.
+    ///
+    /// R39: this used to pass `None`, taking the OS default named-pipe DACL,
+    /// which grants `Everyone` read — so any local account could open the
+    /// daemon's control socket, on the transport that is the UDS peer-cred
+    /// check's only Windows counterpart. The scoping is done HERE rather than
+    /// at the daemon call site so no caller can accidentally get the default
+    /// again; [`Self::bind_pipe_scoped`] remains for a pipe that needs a
+    /// different principal set (the M12.5b helper).
+    ///
+    /// Fails if the process's own SID cannot be read — the daemon must not
+    /// come up serving a pipe it could not scope.
     #[cfg(windows)]
     pub fn bind_pipe(name: impl Into<std::ffi::OsString>) -> Result<Self, IpcError> {
-        Self::bind_pipe_inner(name.into(), None)
+        let name = name.into();
+        let sid =
+            crate::pipe_security::current_process_user_sid().map_err(|source| IpcError::Bind {
+                path: PathBuf::from(&name),
+                source,
+            })?;
+        Self::bind_pipe_scoped(name, &crate::pipe_security::host_pipe_sddl(&sid))
     }
 
     /// Bind a Windows named-pipe host listener with a **scoped** security
@@ -271,8 +295,10 @@ impl Listener {
     /// successor minted on accept, so only the granted principals may connect.
     ///
     /// This is the M12.5b helper <-> daemon pipe — the project's first named-pipe
-    /// trust boundary. (`bind_pipe` keeps the OS-default ACL for the existing host
-    /// listener; the pipe name is the address, the ACL is the access boundary.)
+    /// trust boundary, and since R39 the primitive [`Self::bind_pipe`] builds
+    /// on as well. Use this directly only when the principal set differs from
+    /// the host listener's (daemon SID + `LocalSystem`); `bind_pipe` is the
+    /// right call for an ordinary host pipe.
     #[cfg(windows)]
     pub fn bind_pipe_scoped(
         name: impl Into<std::ffi::OsString>,
@@ -318,14 +344,15 @@ impl Listener {
     /// kernel's `SandboxControlHello` nonce check downstream.
     ///
     /// Both Unix arms absorb transient and exhaustion `accept(2)` failures
-    /// (see [`Self::absorb_accept_error`]) and propagate only faults a retry
+    /// (see `absorb_accept_error`) and propagate only faults a retry
     /// cannot fix — so the caller's loop never hot-spins on a descriptor
     /// table that is momentarily full.
     ///
-    /// **Named pipe**: no UID check (the pipe ACL is the boundary). Waits for a
-    /// client on the idle instance, immediately stands up the next instance,
-    /// and attributes the client by PID; a client whose PID can't be read is
-    /// dropped + counted and the loop continues.
+    /// **Named pipe**: no UID check — the pipe's scoped DACL is the boundary
+    /// (see `bind_pipe`). Waits for a client on the idle instance,
+    /// immediately stands up the next instance, and attributes the client by
+    /// PID **and SID**; a client whose credentials can't be read is dropped +
+    /// counted and the loop continues (never attributed to a placeholder).
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
             #[cfg(unix)]
@@ -366,7 +393,7 @@ impl Listener {
                 drop(stream);
                 continue;
             }
-            return Ok((peer, Connection::from_parts(stream, peer)));
+            return Ok((peer.clone(), Connection::from_parts(stream, peer)));
         }
     }
 
@@ -389,8 +416,9 @@ impl Listener {
                 cid: Some(addr.cid()),
                 vm_id: None,
                 mesh_id: None,
+                sid: None,
             };
-            return Ok((peer, Connection::from_parts(stream, peer)));
+            return Ok((peer.clone(), Connection::from_parts(stream, peer)));
         }
     }
 
@@ -477,7 +505,7 @@ impl Listener {
                 .expect("named-pipe listener mutex poisoned") = Some(next);
 
             match peer::read_named_pipe_client(&server) {
-                Ok(peer) => return Ok((peer, Connection::from_parts(server, peer))),
+                Ok(peer) => return Ok((peer.clone(), Connection::from_parts(server, peer))),
                 Err(e) => {
                     tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
@@ -541,9 +569,19 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 /// Default named-pipe address for the daemon's host listener on Windows:
 /// `\\.\pipe\proxenos`.
 ///
-/// SID-namespacing the name (per-user vs session-0) is deferred to
-/// v1.0/phase-12 M12.5, where the Windows service model is resolved; M12.1
-/// ships the single well-known name.
+/// The name is a single well-known string, NOT SID-namespaced. M12.1 deferred
+/// namespacing to M12.5 "where the Windows service model is resolved"; M12.5
+/// shipped as the privileged-helper split and never revisited this pipe, so
+/// that deferral stood stale until R39 — which resolves the security half a
+/// different way. Access is now gated by the pipe's DACL
+/// ([`Listener::bind_pipe`], scoped to the daemon's own SID + `LocalSystem`),
+/// which is what a SID-namespaced name would have been standing in for.
+///
+/// What remains is a COEXISTENCE question, not a security one: two daemons run
+/// by two users on one machine contend for the single name, and the second
+/// bind fails with the first-instance error rather than serving its own user.
+/// Namespacing the name would fix that; nothing about it is load-bearing for
+/// access control any more.
 #[cfg(windows)]
 pub fn default_pipe_name() -> std::ffi::OsString {
     std::ffi::OsString::from(r"\\.\pipe\proxenos")

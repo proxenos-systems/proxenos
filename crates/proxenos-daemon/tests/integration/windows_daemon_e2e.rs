@@ -118,8 +118,12 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
     // Let the helper bind its pipe before proxd first delegates (at create()).
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    // A FRESH state-dir so the uid-0 named-pipe peer is seeded as the owner
-    // (a dir already holding a user with a different uid_or_sid refuses it — R4).
+    // A FRESH state-dir so this test account's named-pipe peer is seeded as the
+    // owner (a dir already holding a user with a different uid_or_sid refuses
+    // it — R4). Since R39 that identity is the connecting account's real SID,
+    // not the uid-0 placeholder, which makes the freshness requirement
+    // stronger, not weaker: a state dir seeded by another account now refuses
+    // rather than silently sharing one owner record.
     let state_dir = TempDir::new().context("create tempdir")?;
     let proxd = Command::new(daemon_bin)
         .arg("--state-dir")
