@@ -38,12 +38,14 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityEngine, NetworkPolicy};
 use proxenos_types::{CapabilityId, SandboxId, SessionId};
 #[cfg(unix)]
 use tokio::net::UnixListener;
+use tokio::sync::Semaphore;
 #[cfg(unix)]
 use tokio::task::JoinHandle;
 
@@ -65,6 +67,30 @@ use crate::attribution::Attribution;
 // Windows; the M12.4 HvSocket egress data-plane will reference it then.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+
+/// Wall-clock budget for reading a client's entire `CONNECT` head.
+///
+/// `MAX_HEAD_BYTES` bounds the head's SIZE but not the time spent
+/// collecting it: a client that connects and sends nothing (or one byte an
+/// hour) never trips the size check and pins its fd plus a task for the
+/// daemon's lifetime. ONE budget covers the whole head read rather than each
+/// `read`, so a slow drip cannot renew it. Generous enough that no real
+/// proxy-aware client can hit it — the in-guest relay writes the `CONNECT`
+/// line as soon as it has one.
+const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Upper bound on egress connections served concurrently across every
+/// sandbox on this daemon.
+///
+/// The Linux UDS listener is SHARED by every container sandbox, so without a
+/// cap one sandbox's connection flood exhausts the daemon's whole descriptor
+/// table — and the first thing to break is the IPC accept loop, not egress.
+/// Shape borrowed from `proxenos-ipc`'s `MAX_INFLIGHT_HANDSHAKES`; the number
+/// is larger because an egress connection is a long-lived tunnel rather than
+/// a handshake: 256 tunnels cost ~512 descriptors (client + upstream), which
+/// leaves headroom under a 1024 soft `RLIMIT_NOFILE` for the SQLite pool, the
+/// listeners, and the per-sandbox control channels.
+const MAX_INFLIGHT_EGRESS: usize = 256;
 
 /// Errors from binding or running the egress proxy.
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +128,15 @@ pub struct EgressProxy {
     attribution: Arc<Attribution>,
     registry: PolicyRegistry,
     store: Arc<crate::store::SandboxStore>,
+    /// Wall-clock budget for one connection's `CONNECT` head read. A field
+    /// rather than a bare constant so a test can drive the elapsed path in
+    /// milliseconds; production always gets [`HEAD_READ_DEADLINE`].
+    pub(super) head_read_deadline: Duration,
+    /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
+    /// Acquired at the top of `proxy::serve` — the one place every transport
+    /// funnels through — and held for the connection's whole life, tunnel
+    /// included.
+    pub(super) inflight: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for EgressProxy {
@@ -130,7 +165,25 @@ impl EgressProxy {
             attribution,
             registry: PolicyRegistry::new(),
             store,
+            head_read_deadline: HEAD_READ_DEADLINE,
+            inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
         }
+    }
+
+    /// Replace the connection limits with test-sized ones.
+    ///
+    /// A deliberate injection seam, not configuration: the production limits
+    /// are measured in seconds and hundreds of connections, and a test that
+    /// waited them out would be a 30-second sleep or a 257-socket fixture.
+    /// Deliberately NOT an environment variable — the limits are a resource
+    /// boundary, and a production-reachable override of a boundary is the
+    /// boundary's bypass. Call immediately after [`new`](Self::new), before
+    /// the proxy is shared.
+    #[doc(hidden)]
+    pub fn with_limits_for_tests(mut self, head_read_deadline: Duration, inflight: usize) -> Self {
+        self.head_read_deadline = head_read_deadline;
+        self.inflight = Arc::new(Semaphore::new(inflight));
+        self
     }
 
     /// Register a sandbox's egress policy.
@@ -180,6 +233,11 @@ impl EgressProxy {
     /// and that connection dropped without disturbing the loop. The
     /// returned [`JoinHandle`] owns the accept loop — drop or `abort` it
     /// to stop accepting.
+    ///
+    /// The loop itself is deliberately uncapped: the in-flight bound lives
+    /// one level down, in `proxy::serve`, which every transport funnels
+    /// through — so the three per-VM accept loops inherit the same cap
+    /// without repeating it (and cannot drift from it).
     ///
     /// Unix-only: the UDS transport (`UnixListener` + `0600` perms) has no
     /// Windows analogue. The Windows backend (v1.0/phase-12) uses per-VM

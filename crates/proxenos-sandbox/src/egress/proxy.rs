@@ -91,6 +91,25 @@ pub(super) async fn serve<S>(proxy: &EgressProxy, sandbox_id: SandboxId, mut cli
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // 1b. Take an in-flight permit. Held for the connection's WHOLE life
+    //     (this binding outlives the tunnel below), because the authorized
+    //     splice is unbounded in time too — capping only the head read would
+    //     bound nothing. `try_acquire`, not `acquire`: queueing here would
+    //     leave the queued connections holding their descriptors, which is
+    //     the resource the cap exists to bound. Refusal drops the connection
+    //     without a status line — nothing has been read yet, so there is no
+    //     request to answer, and the client sees EOF.
+    let _permit = match proxy.inflight.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            tracing::warn!(
+                sandbox_id = %sandbox_id.0,
+                "egress connection refused: in-flight cap reached; dropping"
+            );
+            return;
+        }
+    };
+
     // 2. Load the sandbox's registered egress policy.
     let reg = match proxy.registry.get(sandbox_id).await {
         Some(reg) => reg,
@@ -104,7 +123,7 @@ where
     };
 
     // 3. Read and parse the CONNECT request line.
-    let head = match read_head(&mut client).await {
+    let head = match read_head(&mut client, proxy.head_read_deadline).await {
         Ok(head) => head,
         Err(e) => {
             tracing::warn!(error = %e, sandbox_id = %sandbox_id.0, "failed to read CONNECT head");
@@ -279,7 +298,28 @@ where
 /// Read the request head up to and including the terminating
 /// `\r\n\r\n`. Reads one byte at a time so we never consume any tunnel
 /// bytes that follow the header block.
-async fn read_head<S: AsyncRead + Unpin>(client: &mut S) -> std::io::Result<String> {
+///
+/// `deadline` is ONE wall-clock budget for the entire head, not a per-read
+/// timeout: a client dripping a byte at a time would renew a per-read timer
+/// forever while `MAX_HEAD_BYTES` — a size bound, reached only once bytes
+/// actually arrive — never fires. Elapsing maps to `TimedOut`, which `serve`
+/// handles like any other head-read error: log and drop. No audit kind is
+/// needed because the connection never reaches a decision.
+async fn read_head<S: AsyncRead + Unpin>(
+    client: &mut S,
+    deadline: std::time::Duration,
+) -> std::io::Result<String> {
+    tokio::time::timeout(deadline, read_head_inner(client))
+        .await
+        .unwrap_or_else(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "CONNECT head not completed within the read deadline",
+            ))
+        })
+}
+
+async fn read_head_inner<S: AsyncRead + Unpin>(client: &mut S) -> std::io::Result<String> {
     let mut buf = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
     loop {
