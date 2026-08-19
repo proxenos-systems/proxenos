@@ -534,15 +534,33 @@ genuinely-unkillable-equivalent / platform-cfg'd shapes:
 **A finding, not a fix — `proxenos-audit` doc-vs-impl drift on
 `since_sequence`.** `AuditQuery.since_sequence`'s doc comment
 (`crates/proxenos-audit/src/lib.rs:111`) promises strictly-greater
-(`sequence > since_sequence`); the SQLite impl filters `sequence >= ?`
-(`sqlite.rs:161`) and the store's own test pins the INCLUSIVE semantics
-(`query_filter_by_since_sequence_and_limit` expects `entries[0].sequence ==
-3` for `since_sequence: Some(3)`). Behaviour is self-consistent and shipped
-as inclusive; the doc comment is the drifted artifact. Surfaced by the new
-dispatch filter test, which now queries from `min_seq + 1` so it
-discriminates the field-deletion mutant under either reading. Left un-fixed
-under the M5 no-src-changes rule; the one-line doc-comment fix belongs to an
-ordinary housekeeping commit.
+(`sequence > since_sequence`); the SQLite impl filtered `sequence >= ?`
+(`sqlite.rs:161`) and the store's own test pinned the INCLUSIVE semantics
+(`query_filter_by_since_sequence_and_limit` expected `entries[0].sequence ==
+3` for `since_sequence: Some(3)`). Surfaced by the new dispatch filter test,
+which queries from `min_seq + 1` so it discriminates the field-deletion mutant
+under either reading. Left un-fixed under the M5 no-src-changes rule.
+
+> **RETRACTED, 2026-08-19 (repo-correctness hardening, R10b).** This note
+> concluded "behaviour is self-consistent and shipped as inclusive; the doc
+> comment is the drifted artifact", and recommended fixing the DOC. That
+> conclusion was wrong, because this note examined only the store and its own
+> test — not the two cursor consumers. `app/src-tauri/src/audit.rs:44-46`
+> (`query_all_of_kind`) and `app/src/lib/panes/PoolsPane.svelte:122-127`
+> (`pollFeed`) both advance to the LAST sequence received and re-query, i.e.
+> both are written to the EXCLUSIVE contract; `route_decisions_recent`'s own
+> doc (`audit.rs:54`) states it a third time. Under the inclusive SQL every
+> poll re-delivered the cursor entry, and `PoolsPane.svelte:485` renders the
+> feed through a KEYED `{#each feed as d (d.sequence)}` — Svelte 5.56.8 throws
+> `each_key_duplicate` on both branches (not dev-gated), and the app declares
+> no `svelte:boundary` anywhere. So the inclusive reading was not a harmless
+> doc drift: it was a hard, deterministic crash of the Pools pane on the second
+> poll against any daemon with `route.decided` history. The SQL is now `>` and
+> `query_filter_by_since_sequence_and_limit` was flipped to match, with a new
+> `paging_by_the_last_sequence_never_re_delivers_a_row` pinning the consumers'
+> actual loop. The lesson worth keeping: "self-consistent" was established over
+> the store plus its own test, and the contract's real users were two crates
+> away.
 
 Part A also landed two pieces of shared infrastructure the Part B modules
 build on: every new test reads responses through a bounded (5 s) recv — a
