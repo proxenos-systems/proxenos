@@ -325,6 +325,9 @@ back into this file.
 - Hosted pools are always `Resident`; credential failure IS probe failure
   (retry ONCE); resolved secrets never reach logs/errors/audit; no static
   price tables.
+- Destructive-empty binds EVERY adapter, and a PARTIAL catalog is the same
+  fault: no probe client follows a redirect, and every non-terminal pagination
+  exit is an `Err`.
 - The local engines are `Local`; LM Studio / vLLM / llama.cpp are dual-flavor
   — admitted on BOTH `flavor_admits_kind` arms and routing without
   `allow_hosted` (guard tests each); per-adapter probe rules are normative in

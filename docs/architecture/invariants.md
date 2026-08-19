@@ -990,6 +990,23 @@ See also `docs/architecture/sandboxing.md`,
   as a short `Option<&Secret>` borrow and lives otherwise only in the resolver's
   `Zeroizing` cache — never in a log, error, audit payload, or panic message (the
   credentials-section plaintext rules apply end-to-end).
+- **The destructive-empty rule binds the HOSTED adapters too, and a PARTIAL
+  catalog is the same fault as an empty one** (repo-correctness hardening,
+  R30/N2). `reconcile_one_backend` has exactly one no-churn branch — the
+  `!result.reachable` one; its reachable path removes every pool the probe did
+  not name, unconditionally. So the guard has to live in the adapter. Both
+  hosted adapters now `Err` on an empty model list, exactly as `vllm.rs` and
+  `llamacpp.rs` already did: their response structs are allow-unknown with
+  `#[serde(default)]` fields, so ANY 200 JSON body — an error envelope, `{}`,
+  another host's page after a redirect — otherwise parses to a zero-model
+  catalog and deletes the operator's pools. On Anthropic's cursor pagination
+  the same reasoning makes every non-terminal exit an `Err`: `has_more: true`
+  with an absent/empty `last_id` is an INCOMPLETE read (never a last page), a
+  cursor that does not advance is refused rather than followed (the 10 s
+  `PROBE_TIMEOUT` is per-request, not per-loop, so nothing else would stop the
+  spin inside the daemon's single reconcile task), and the follow is capped at
+  `MAX_PAGES = 32`. Pools preserved via `record_backend_probe(false)` in every
+  one of those cases.
 - **LM Studio is a `Local`, dual-flavor backend** (v1.0/phase-9). `BackendKind::
   LmStudio` is `SovereigntyClass::Local` and `flavor_admits_kind` admits it on
   **both** `ApiFlavor` arms — because LM Studio serves a native Anthropic

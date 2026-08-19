@@ -26,6 +26,9 @@
 //! with genuine zero cost vectors (the first probe-derived cost-aware routing
 //! input). `free_tier_quota_tok` stays `None` (OpenRouter free tiers are
 //! request-rate-limited, not token-quota'd). The list is not paginated.
+//!
+//! An EMPTY `data[]` is a fault, not "zero pools" — the destructive-empty rule
+//! (`reconcile_one_backend` removes every pool the probe did not name).
 
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
 use async_trait::async_trait;
@@ -98,6 +101,19 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
             .json()
             .await
             .map_err(|e| malformed(format!("invalid JSON: {e}")))?;
+        // The destructive-empty rule (vllm.rs / llamacpp.rs implement the same
+        // one): a reachable provider that lists nothing is a FAULT, never "zero
+        // pools" — `reconcile_one_backend`'s reachable path removes every pool
+        // the probe did not name, unconditionally. `data` is
+        // `#[serde(default)]` on an allow-unknown struct, so ANY 200 JSON body
+        // — an error envelope, `{}`, another host's page after a redirect —
+        // otherwise parses to an empty catalog and deletes the operator's
+        // OpenRouter pools.
+        if list.data.is_empty() {
+            return Err(malformed(
+                "reachable but listed no models; refusing to report an empty pool set".to_string(),
+            ));
+        }
 
         Ok(ProbeResult {
             reachable: true,

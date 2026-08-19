@@ -379,6 +379,17 @@ adapter requests the max page size (`limit=1000`) and still follows
 continuation pages — the stitch is fixture-proven against live two-page
 captures.
 
+**Every non-terminal exit from the follow is an `Err`** (repo-correctness
+hardening, R30). A probe that reports a partial catalog is destructive:
+`reconcile_one_backend` removes every pool the probe did not name, and its only
+no-churn branch is the `!reachable` one. So `has_more: true` with an
+absent/empty `last_id` is an INCOMPLETE read rather than a last page; a cursor
+that does not advance is refused rather than followed (`PROBE_TIMEOUT` is
+per-request, not per-loop, so a fixed cursor would otherwise spin the daemon's
+single reconcile task forever); and the follow is capped at `MAX_PAGES = 32`.
+An empty stitched catalog is the same fault — the destructive-empty rule the
+local adapters already implemented and this one did not.
+
 The facts mapping carries a **grounding-forced revision** (approved at 5.3):
 the design notes assumed the catalog reports no context window, but the live
 API returns per-model `max_input_tokens` and a `capabilities` tree — so
@@ -405,7 +416,8 @@ providers omit:
 A vanilla provider (enrichment absent) yields `None` context, zero cost, Text
 modality — correct, not a failure. Free-tier OpenRouter models arrive with
 genuine zero cost vectors — the first probe-derived cost-aware routing input
-(phase-6's consumer).
+(phase-6's consumer). An **empty** `data[]` is an `Err`, not zero pools
+(repo-correctness hardening, N2 — the same destructive-empty rule).
 
 ### Hosted pool semantics
 
