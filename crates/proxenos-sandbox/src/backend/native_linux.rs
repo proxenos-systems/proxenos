@@ -1006,7 +1006,8 @@ impl NativeLinuxBackend {
     ///   (crash mid-create, or a recycled PID that is not our
     ///   container) → best-effort cgroup-scoped kill via the
     ///   cgroup's `cgroup.kill`, **only when that cgroup is
-    ///   identity-checked as ours** ([`reconcile_kill_target`]) →
+    ///   identity-checked as ours** (`reconcile_kill_target` — plain
+    ///   text; the helper is module-private) →
     ///   `"backend_unreachable"` either way.
     ///
     /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, AND

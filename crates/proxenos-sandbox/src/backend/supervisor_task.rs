@@ -21,8 +21,10 @@
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
 //! exits silently — `destroy()` owns the row and audit emission.
 //! Otherwise the task runs the SAME host-side teardown `destroy()`
-//! runs, via [`native_linux::HostState::teardown`](super::native_linux::HostState::teardown)
-//! (R20): the two exit paths leave identical post-conditions.
+//! runs, via `native_linux::HostState::teardown` (plain text — that
+//! item is crate-internal, so an intra-doc link would not resolve in
+//! public docs) (R20): the two exit paths leave identical
+//! post-conditions.
 //!
 //! 4.4b cannot recover the init's exit code or terminating signal:
 //! libcontainer's `with_detach(true)` reparents the init to PID 1
