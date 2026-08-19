@@ -380,6 +380,8 @@ back into this file.
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
   append-only.
+- ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
+  three planes, request AND response; the over-cap refusal is flavor-shaped.
 
 ### Control-plane app + distribution
 - The app is an ordinary IPC client (Principle 17, no authority); Rust↔TS DTO

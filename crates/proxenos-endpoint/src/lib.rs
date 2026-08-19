@@ -32,7 +32,7 @@ mod state;
 use std::net::SocketAddr;
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -75,6 +75,19 @@ pub fn router(state: EndpointState) -> Router {
         .route("/v1/models", get(models::list_models))
         .route("/v1/embeddings", post(handlers::embeddings))
         .route("/healthz", get(handlers::health))
+        // The body cap. Without this layer axum's 2 MiB `DefaultBodyLimit`
+        // governed BOTH ingresses that reach this router — the loopback host
+        // listener and every per-sandbox `ChannelListener` — while the mesh
+        // serving plane beside them accepted 64 MiB. The same vision request
+        // therefore served over the fleet and 413'd on the sandbox channel,
+        // ~32x smaller, with a plain-text body emitted by the extractor before
+        // any handler ran (so: no routing, no `route.decided`, no flavor-shaped
+        // JSON error). One constant now governs all three
+        // (`proxenos_types::MAX_REQUEST_BODY_BYTES`), and `dispatch`'s handlers
+        // take the extractor rejection by value to shape the 413 per flavor.
+        .layer(DefaultBodyLimit::max(
+            proxenos_types::MAX_REQUEST_BODY_BYTES,
+        ))
         .with_state(state)
 }
 

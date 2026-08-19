@@ -34,6 +34,7 @@ use proxenos_pools::{
     BackendInstance, BackendKind, Pool, PoolId, Reachability, Residency, SovereigntyClass,
 };
 use proxenos_routing::{ApiFlavor, InFlightGuard};
+use proxenos_types::MAX_REQUEST_BODY_BYTES;
 use serde_json::Value;
 
 use crate::state::EndpointState;
@@ -609,12 +610,35 @@ pub(crate) async fn serve_resolved(
             guard,
         ))
     } else {
-        let bytes = resp.bytes().await.map_err(|e| {
-            tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
-            ServeError::UpstreamBodyRead("backend response body read failed".to_string())
-        })?;
+        // Accumulate with a cumulative cap rather than `resp.bytes()`, which
+        // is unbounded. Same bound as every other inference body on this seat
+        // (`proxenos_types::MAX_REQUEST_BODY_BYTES`). Lower risk than the
+        // mesh-peer arm — the source is an operator-registered, loopback-only
+        // backend — but a compromised local engine is precisely the threat the
+        // dispatch redirect policy exists for, so the shape is the same.
+        // `UpstreamBodyRead` is deliberate: the response BEGAN, so this is
+        // never failed over (decision 6).
+        let mut collected: Vec<u8> = Vec::new();
+        let mut chunks = resp.bytes_stream();
+        while let Some(chunk) = chunks.next().await {
+            let bytes = chunk.map_err(|e| {
+                tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
+                ServeError::UpstreamBodyRead("backend response body read failed".to_string())
+            })?;
+            if collected.len().saturating_add(bytes.len()) > MAX_REQUEST_BODY_BYTES {
+                tracing::warn!(
+                    cap = MAX_REQUEST_BODY_BYTES,
+                    backend = %backend.id.0,
+                    "endpoint dispatch: backend response body exceeded the cap; refusing"
+                );
+                return Err(ServeError::UpstreamBodyRead(
+                    "backend response body exceeded the maximum size".to_string(),
+                ));
+            }
+            collected.extend_from_slice(&bytes);
+        }
         // `guard` drops at the end of this function (the buffered body is read).
-        ServeBody::Buffered(bytes)
+        ServeBody::Buffered(Bytes::from(collected))
     };
     Ok(ServeReply {
         status,

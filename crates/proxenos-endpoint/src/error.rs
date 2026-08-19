@@ -76,6 +76,23 @@ impl EndpointError {
         Self::new(flavor, StatusCode::FORBIDDEN, "permission_error", message)
     }
 
+    /// `413` — the request body exceeded
+    /// [`proxenos_types::MAX_REQUEST_BODY_BYTES`]. Emitted in place of axum's
+    /// plain-text `DefaultBodyLimit` rejection so an over-cap request still
+    /// gets the flavor-shaped JSON body an SDK can parse.
+    ///
+    /// `invalid_request_error` is faithful in both flavors (it is the same
+    /// discriminant [`Self::bad_request`] uses; neither API defines a distinct
+    /// payload-size type).
+    pub fn payload_too_large(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+        Self::new(
+            flavor,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid_request_error",
+            message,
+        )
+    }
+
     /// `502` — every candidate backend was unreachable (the failover chain was
     /// walked to exhaustion before the first response byte).
     pub fn bad_gateway(flavor: ApiFlavor, message: impl Into<String>) -> Self {

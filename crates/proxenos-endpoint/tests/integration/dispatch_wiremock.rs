@@ -760,6 +760,102 @@ async fn dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim() {
     stop(shutdown, handle).await;
 }
 
+/// Repo-correctness hardening R7: the router applied NO `DefaultBodyLimit`
+/// layer, so axum's 2 MiB default governed both ingresses that reach it — the
+/// loopback host listener and every per-sandbox `ChannelListener` — while the
+/// mesh serving plane beside them accepted 64 MiB. The same vision request
+/// therefore served over the fleet and 413'd on the sandbox channel, ~32×
+/// smaller.
+///
+/// The rejection also came from the extractor, BEFORE any handler ran: a
+/// plain-text body, no routing, no `route.decided`, and nothing an SDK could
+/// parse.
+///
+/// 3 MiB is the discriminating size — over the old default, well under the
+/// shared cap. (The 413 half is asserted on the channel attribution below,
+/// where the ingress is a duplex stream and the oversize body costs nothing
+/// to transfer.)
+#[tokio::test]
+async fn a_three_mib_body_serves_rather_than_hitting_axums_two_mib_default() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_big", "type": "message", "content": []
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // ~3 MiB of body — a modest vision payload, and over axum's 2 MiB default.
+    let filler = "x".repeat(3 * 1024 * 1024);
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({
+            "model": "test-alias",
+            "messages": [{"role": "user", "content": filler}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "a 3 MiB body must serve — the endpoint's cap is the fleet-wide one, \
+         not axum's 2 MiB default"
+    );
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+    stop(shutdown, handle).await;
+}
+
+/// The other half of R7: an over-cap body must still get the FLAVOR-shaped
+/// JSON error. axum's `DefaultBodyLimit` rejection is produced by the `Bytes`
+/// extractor, before the handler body runs, and renders as a plain-text
+/// `Failed to buffer the request body` — unparseable by either SDK. The
+/// handlers therefore take `Result<Bytes, BytesRejection>` and shape it, which
+/// is the only place the route's flavor is still known.
+#[tokio::test]
+async fn an_over_cap_body_is_a_flavor_shaped_413() {
+    let h = Harness::new().await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // Just past the shared cap. No backend is registered — the request must die
+    // at the extractor, long before routing.
+    let oversize = vec![b'x'; proxenos_types::MAX_REQUEST_BODY_BYTES + 64 * 1024];
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(oversize)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 413);
+    let body: serde_json::Value = resp.json().await.expect("a JSON body, not plain text");
+    // Anthropic flavor (the route decides it).
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("64 MiB"),
+        "the message names the limit: {body}"
+    );
+
+    stop(shutdown, handle).await;
+}
+
 // Streaming (`stream: true`) became live in 7.3 — covered in `streaming.rs`.
 
 /// Decode every `route.decided` payload in the harness audit log.

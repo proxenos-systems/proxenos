@@ -771,7 +771,90 @@ impl MeshInferenceDialer for FakeDialer {
     }
 }
 
+/// A dialer that answers 200 and then emits `count` chunks of `chunk_bytes`
+/// each — a peer that keeps writing. The chunks are refcount clones of one
+/// buffer, so driving past the cap costs one allocation, not the full volume.
+struct FloodDialer {
+    chunk_bytes: usize,
+    count: usize,
+}
+
+#[async_trait::async_trait]
+impl MeshInferenceDialer for FloodDialer {
+    async fn dial_inference(
+        &self,
+        _request: MeshInferenceRequest,
+    ) -> Result<MeshInferenceResponse, MeshDialError> {
+        let chunk = axum::body::Bytes::from(vec![b'x'; self.chunk_bytes]);
+        let items: Vec<Result<axum::body::Bytes, ByteStreamError>> =
+            (0..self.count).map(|_| Ok(chunk.clone())).collect();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        Ok(MeshInferenceResponse {
+            status: 200,
+            headers,
+            body: stream::iter(items).boxed(),
+        })
+    }
+}
+
 const ODIN_UUID: &str = "0d3f-odin-device-uuid";
+
+/// Repo-correctness hardening R8: the requester-side buffer for a mesh peer's
+/// NON-STREAMED response had no cumulative bound at all. The only limit on the
+/// path was `coord::MAX_FRAME_LEN` (4 MiB) PER FRAME, and
+/// `MAX_REQUEST_BODY_BYTES` guarded the serving side's REQUEST direction only —
+/// so an admitted seat that kept emitting `InfChunk`s grew `collected` on the
+/// requester until it ran out of memory. The bytes are peer-controlled: they
+/// arrive over `proxenos/inference/1` from the serving seat.
+///
+/// The refusal is the same 502 the mid-buffer error arm returns — the response
+/// began, so it is never failed over (decision 6).
+#[tokio::test]
+async fn a_remote_response_past_the_cap_is_a_502_not_an_unbounded_buffer() {
+    let h = Harness::new().await;
+    let remote_bid = bid(9);
+    let remote_pid = pid(9);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(remote_pid, "odin-flood-model", (0.0, 0.0))],
+    );
+    // 1 MiB chunks, enough of them to pass the 64 MiB cap.
+    let dialer = Arc::new(FloodDialer {
+        chunk_bytes: 1024 * 1024,
+        count: (proxenos_types::MAX_REQUEST_BODY_BYTES / (1024 * 1024)) + 4,
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer);
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("odin-flood-model", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        502,
+        "an over-cap remote response is refused, not buffered"
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("exceeded the maximum size"),
+        "the 502 names the cause: {body}"
+    );
+    // The in-flight guard still balanced on the refusal path.
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
 
 #[tokio::test]
 async fn divert_forwards_verbatim_and_relays_the_reply() {

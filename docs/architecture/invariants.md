@@ -1499,6 +1499,22 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   status, headers that matter, body, SSE stream — pass through
   byte-for-byte. No cross-flavor translation in v1 (the flavor hard-filter
   with `FilterStage::Flavor` near-miss attribution is the honest answer).
+- **ONE inference body-size cap, shared by all three planes**
+  (`proxenos_types::MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024`;
+  repo-correctness hardening, R7/R8). It lives in `proxenos-types` because the
+  planes that must agree cannot see each other: `proxenos-endpoint` is
+  CI-forbidden from depending on `proxenos-mesh`, and `proxenos-mesh` is
+  feature-gated off in the default build. Enforced at three points — the mesh
+  serving plane's `InfChunk` accumulator (request direction), the endpoint
+  router's `DefaultBodyLimit` (BOTH ingresses: the loopback host listener AND
+  every per-sandbox `ChannelListener`, which had axum's 2 MiB default and so
+  refused ~32× smaller than the plane beside them), and the requester-side
+  buffer for a mesh peer's non-streamed RESPONSE (which had no cumulative bound
+  at all — only the 4 MiB per-frame `MAX_FRAME_LEN`, on peer-controlled bytes).
+  The endpoint's over-cap refusal carries the FLAVOR-shaped JSON error, not
+  axum's plain-text 413: the handlers take the extractor rejection by value,
+  because the extractor runs before any handler body and is the last place the
+  route's flavor is known. The local buffered arm carries the same cap.
 - **No mid-stream failover, ever.** Failover walks the ranked chain on
   connection failure **before the first response byte** only; once a response
   has begun — any status, mid-stream death included — it returns verbatim (a

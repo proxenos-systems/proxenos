@@ -376,6 +376,29 @@ impl FromStr for Guid {
     }
 }
 
+/// Cap on ONE inference request or response body, in bytes — the workspace's
+/// single inference body-size bound.
+///
+/// It lives here, in the identifier crate every other crate already depends on,
+/// because the three planes that must agree on it cannot see each other:
+/// `proxenos-endpoint` is CI-forbidden from depending on `proxenos-mesh` (the
+/// grant-plane dependency guard), and `proxenos-mesh` is feature-gated off in
+/// the default build. Three enforcement points:
+///
+/// - the mesh serving plane's `InfChunk` accumulator (the request direction,
+///   where this bound started life);
+/// - the endpoint router's `DefaultBodyLimit` — the loopback host listener AND
+///   every per-sandbox `ChannelListener`, both of which had axum's 2 MiB
+///   default and so refused ~32× smaller than the plane beside them, with a
+///   plain-text 413 emitted by the extractor before any handler ran;
+/// - the requester-side buffer for a mesh peer's non-streamed RESPONSE, which
+///   had no cumulative bound at all (only the 4 MiB per-frame `MAX_FRAME_LEN`).
+///
+/// The peer or client is an admitted fleet member or a loopback caller, so this
+/// is a sanity bound against a runaway writer, not an authorization surface;
+/// vision payloads sit comfortably inside it.
+pub const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+
 /// Lowercase hex encoding of `bytes` — the workspace's ONE implementation of
 /// the `{b:02x}` render (hash digests, nonces, endpoint ids, fingerprints).
 /// Writing to a `String` is infallible, so this never errors.
