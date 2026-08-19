@@ -856,6 +856,97 @@ async fn a_remote_response_past_the_cap_is_a_502_not_an_unbounded_buffer() {
     shutdown.cancel();
 }
 
+/// Repo-correctness hardening R12: `build_snapshot` computed `unique_models`
+/// from the LOCAL pool list and populated `class_overrides` BEFORE
+/// `merge_fleet` appended the peers' pools. The engine then looks the override
+/// up by `pool.model_variant_id`, so a model that exists ONLY on a peer never
+/// had an entry.
+///
+/// The impact is total rather than partial: `derive.rs:31-35` documents that
+/// `total_params` is `None` for every current adapter — "real classification
+/// flows through the override table" — and `evaluate_pool`'s
+/// `AliasTarget::Class(floor)` arm returns `Err(FilterStage::TargetMatch)` on
+/// `None` UNCONDITIONALLY. So the four seeded class aliases
+/// (`proxenos/small|mid|large|frontier`) could never select a fleet pool. A
+/// hard filter, not a scoring nuance.
+///
+/// This drives the real `build_snapshot` through the router, which is the
+/// point: `remote_table.rs::any_and_class_targets_admit_remote_pools_floor_unchanged`
+/// asserts the same admission but injects the override straight into the
+/// snapshot via `SnapshotBuilder::class(..)`, bypassing the builder where the
+/// defect lives — it MASKS R12 rather than pinning it.
+#[tokio::test]
+async fn a_class_floor_alias_selects_a_remote_only_model_via_its_override() {
+    let h = Harness::new().await;
+    let remote_bid = bid(7);
+    let remote_pid = pid(7);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(remote_pid, "odin-only-model", (0.0, 0.0))],
+    );
+    // The operator classifies the peer's model. The fixture's 8B `total_params`
+    // would otherwise derive `Mid`, which does not clear a Frontier floor.
+    h.pools
+        .set_class_override(
+            "odin-only-model",
+            Some(proxenos_pools::CapabilityClass::Frontier),
+            h.actor,
+        )
+        .await
+        .unwrap();
+    // A class-FLOOR alias, the shape of the four seeded `proxenos/*` aliases.
+    use proxenos_routing::RouteAliasRegistry as _;
+    h.aliases
+        .set_alias(
+            proxenos_routing::RouteAlias {
+                name: "frontier-alias".to_string(),
+                target: proxenos_routing::AliasTarget::Class(
+                    proxenos_pools::CapabilityClass::Frontier,
+                ),
+                policy: None,
+                allow_hosted: false,
+            },
+            h.actor,
+        )
+        .await
+        .unwrap();
+
+    let dialer = Arc::new(FakeDialer {
+        behavior: DialBehavior::Ok(vec![Ok(br#"{"ok":"remote"}"#)]),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer.clone());
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("frontier-alias", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the class floor must admit the remote-only model the operator classified"
+    );
+    let rec = dialer
+        .recorded
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the remote candidate was dialed");
+    assert_eq!(rec.model_variant_id, "odin-only-model");
+
+    shutdown.cancel();
+}
+
 #[tokio::test]
 async fn divert_forwards_verbatim_and_relays_the_reply() {
     let h = Harness::new().await;

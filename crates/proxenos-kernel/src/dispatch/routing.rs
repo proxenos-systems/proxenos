@@ -143,25 +143,11 @@ pub(crate) async fn handle_route_dry_run(
             Ok(bs) => bs.into_iter().map(|b| (b.id, b)).collect(),
             Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
         };
-    // One get_class_override per UNIQUE model_variant_id among the routable
-    // pools (the override follows the model, not the pool).
-    let unique_models: BTreeSet<String> =
-        pools.iter().map(|p| p.model_variant_id.clone()).collect();
-    let mut class_overrides: BTreeMap<String, CapabilityClass> = BTreeMap::new();
-    for model in &unique_models {
-        match pool_registry.get_class_override(model).await {
-            Ok(Some(c)) => {
-                class_overrides.insert(model.clone(), c);
-            }
-            Ok(None) => {}
-            Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
-        }
-    }
     let aliases: BTreeMap<String, RouteAlias> = match alias_registry.list_aliases().await {
         Ok(list) => list.into_iter().map(|a| (a.name.clone(), a)).collect(),
         Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
     };
-    let mut snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    let mut snapshot = RegistrySnapshot::new(pools, backends, BTreeMap::new(), aliases);
     // byzantion/4.2: merge the fleet view when the operator opted in
     // (`use_fleet_inference`). An empty view merges to a no-op, so the
     // opt-out dry-run is byte-identical to the pre-fleet one.
@@ -169,6 +155,26 @@ pub(crate) async fn handle_route_dry_run(
         && handle.route_merge
     {
         snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
+    }
+    // One get_class_override per UNIQUE model_variant_id among the routable
+    // pools — LOCAL AND REMOTE, so the lookup runs AFTER the fleet merge
+    // (repo-correctness hardening, R12; the same edit as the endpoint's
+    // `build_snapshot`). The override follows the model, not the pool, and a
+    // remote-only model that never got one is unclassified — which
+    // `evaluate_pool`'s `AliasTarget::Class(floor)` arm rejects unconditionally.
+    let unique_models: BTreeSet<String> = snapshot
+        .pools
+        .iter()
+        .map(|p| p.model_variant_id.clone())
+        .collect();
+    for model in &unique_models {
+        match pool_registry.get_class_override(model).await {
+            Ok(Some(c)) => {
+                snapshot.class_overrides.insert(model.clone(), c);
+            }
+            Ok(None) => {}
+            Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+        }
     }
 
     // Decide over the (read-only, empty in 6.3) RouterState.

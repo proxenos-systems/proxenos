@@ -948,6 +948,12 @@ See also `docs/architecture/sandboxing.md`,
   with phase-6's facts→class default, must never claim high capability from missing
   information — an unclassified model gets the conservative class, never `Frontier` by
   default. The override table never rewrites pool rows; reclassification edits only the table.
+  **The override is read for REMOTE models too** (repo-correctness hardening,
+  R12): both snapshot builders look `class_overrides` up AFTER `merge_fleet`,
+  over the merged pool set, because the override follows the MODEL and a
+  peer-only model would otherwise have no entry — which, with `total_params`
+  `None` on every current adapter, left every remote model unclassified and
+  made the four seeded class aliases structurally unable to select a fleet pool.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)

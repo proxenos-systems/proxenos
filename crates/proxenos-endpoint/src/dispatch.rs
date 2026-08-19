@@ -439,19 +439,6 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
         .into_iter()
         .map(|b| (b.id, b))
         .collect();
-    let unique_models: BTreeSet<String> =
-        pools.iter().map(|p| p.model_variant_id.clone()).collect();
-    let mut class_overrides = BTreeMap::new();
-    for model in &unique_models {
-        if let Some(c) = state
-            .pool_registry
-            .get_class_override(model)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            class_overrides.insert(model.clone(), c);
-        }
-    }
     let aliases = state
         .alias_registry
         .list_aliases()
@@ -460,12 +447,37 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
         .into_iter()
         .map(|a| (a.name.clone(), a))
         .collect();
-    let mut snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    let mut snapshot = RegistrySnapshot::new(pools, backends, BTreeMap::new(), aliases);
     // byzantion/4.2: merge the fleet view when the operator opted in
     // (`use_fleet_inference` — the daemon passes `Some` iff set). An empty
     // view merges to a no-op.
     if let Some(fleet) = &state.fleet_view {
         snapshot.merge_fleet(&fleet.read(time::OffsetDateTime::now_utc()));
+    }
+    // AFTER the merge (repo-correctness hardening, R12). The override follows
+    // the MODEL, not the pool, and `unique_models` used to be computed over the
+    // LOCAL pool list only — so a model that exists ONLY on a peer never had an
+    // entry and fell through to the facts table. `derive.rs` documents that
+    // `total_params` is `None` for every current adapter, i.e. real
+    // classification flows through this table, and `evaluate_pool`'s
+    // `AliasTarget::Class(floor)` arm rejects `None` unconditionally. Net: the
+    // four seeded class aliases (`proxenos/small|mid|large|frontier`) could
+    // never select a fleet pool at all. One extra `get_class_override` per
+    // remote-only model is the whole cost.
+    let unique_models: BTreeSet<String> = snapshot
+        .pools
+        .iter()
+        .map(|p| p.model_variant_id.clone())
+        .collect();
+    for model in &unique_models {
+        if let Some(c) = state
+            .pool_registry
+            .get_class_override(model)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            snapshot.class_overrides.insert(model.clone(), c);
+        }
     }
     Ok(snapshot)
 }

@@ -120,6 +120,17 @@ model with neither is **unclassified** and is *excluded* from class-floored
 selection — the conservative default never claims capability from absent
 information. Exact-model and `Model(..)`-alias requests bypass class entirely.
 
+**The override lookup runs AFTER the fleet merge, over the merged pool set**
+(repo-correctness hardening, R12). Both snapshot builders — the endpoint's
+`build_snapshot` and the kernel's `route_dry_run` — used to compute their
+unique-model set from the LOCAL pools and populate `class_overrides` before
+`merge_fleet` appended the peers' rows, so a model that exists only on a peer
+never had an entry. Since params are `None` for every current adapter, that
+made every remote-only model unclassified, and the class-floor filter rejects
+unclassified unconditionally: the four seeded `proxenos/{small,mid,large,frontier}`
+aliases could not select a fleet pool at all. A hard filter, not a scoring
+nuance. The cost of the fix is one `get_class_override` per remote-only model.
+
 ## The scorer seam and the weight tables
 
 Scoring sits behind the [`RouteScorer`](../../crates/proxenos-routing/src/scorer.rs)
