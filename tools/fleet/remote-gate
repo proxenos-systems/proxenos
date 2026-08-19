@@ -9,6 +9,9 @@
 #   tools/fleet/remote-gate fast       # inner-loop gate (fmt, clippy, nextest)
 #   tools/fleet/remote-gate <args...>  # passed straight to scripts/gate.sh
 #
+# Gates serialize against other heavy work on the box via tools/fleet/fleet-lock.sh
+# (exit 75 = the box was busy, distinct from a red gate). FLEET_LOCK=0 opts out.
+#
 # Config: copy tools/fleet/fleet.env.example -> tools/fleet/fleet.env (gitignored)
 # and set FLEET_LINUX_HOST etc. See tools/fleet/README.md.
 set -euo pipefail
@@ -29,6 +32,9 @@ source "$env_file"
 : "${FLEET_LINUX_DIR:=fleet/proxenos}"   # remote sync dir, relative to remote $HOME
 : "${FLEET_TOOLCHAIN_ENV:=}"             # file sourced on the remote (toolchain on PATH)
 : "${FLEET_BASE_IMAGE:=}"                # optional prebuilt rootfs path for the youki container tests
+: "${FLEET_LOCK:=1}"                     # 1 = serialize this gate against other heavy work on the box
+: "${FLEET_LOCK_WAIT:=3600}"             # seconds to wait for a busy box before refusing
+: "${FLEET_LOCK_ETA:=45}"                # minutes, for the blurb other waiters read
 
 # Prefer GNU rsync: macOS ships BSD openrsync, which mishandles --filter.
 rsync_bin="$(command -v rsync || true)"
@@ -83,10 +89,23 @@ for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 base_img=""
 [[ -n "$FLEET_BASE_IMAGE" ]] && base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"${FLEET_BASE_IMAGE}\";"
 
-echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}"
+# Serialize against other heavy work on the box. A full gate saturates it by
+# definition, so the lock is ON by default here — this is the one caller that
+# never has to judge whether its command is "heavy". `FLEET_LOCK=0` opts out for
+# an operator who knows the box is theirs. Light commands (ls, grep, tailing a
+# log) must NEVER be wrapped; making them queue behind a 40-minute gate is worse
+# than the contention it avoids. See tools/fleet/fleet-lock.sh.
+lock=""
+if [[ "$FLEET_LOCK" != 0 ]]; then
+  lock="tools/fleet/fleet-lock.sh --wait $(printf '%q' "$FLEET_LOCK_WAIT") \
+        --eta $(printf '%q' "$FLEET_LOCK_ETA") \
+        --name $(printf '%q' "gate${remote_args:-} (${USER:-?}@$(hostname -s 2>/dev/null || echo mac))") --"
+fi
+
+echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}${lock:+  (serialized)}"
 # -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
 # No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
 # from any native checkout, and overriding it makes tests that look for fixture
 # build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
 exec ssh -tt "$FLEET_LINUX_HOST" \
-  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} ${base_img} exec scripts/gate.sh${remote_args}"
+  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} ${base_img} exec ${lock} scripts/gate.sh${remote_args}"
