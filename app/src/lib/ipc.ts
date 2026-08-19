@@ -278,14 +278,18 @@ export function proxdRestart(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_restart");
 }
 
-/** Launch-default state of the loopback inference listener, read from
- * `config.toml`. (v1.0/8r — the endpoint is safe-and-visible by default.) */
+/** Launch-default state of the loopback inference listener, read from the
+ * CONNECTED daemon's `config.toml`. (v1.0/8r — the endpoint is
+ * safe-and-visible by default.) Rejects with code `disconnected` when there
+ * is no session. */
 export function endpointListenStatus(): Promise<EndpointListenStatus> {
   return invoke<EndpointListenStatus>("endpoint_listen_status");
 }
 
 /** Turn the launch-default loopback inference listener on/off (edits
- * `http_listen` in config.toml); applies on the daemon's next restart. */
+ * `http_listen` in the CONNECTED daemon's config.toml); applies on that
+ * daemon's next restart. Rejects with code `disconnected` when there is no
+ * session. */
 export function endpointListenSet(
   enabled: boolean,
 ): Promise<EndpointListenStatus> {
