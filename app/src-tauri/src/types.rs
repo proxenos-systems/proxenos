@@ -653,8 +653,11 @@ pub struct ProxdRefreshState {
 
 /// Launch-default state of the loopback inference listener, for the Settings
 /// pane's disclosure + OFF switch (v1.0/8r, Finding A). Read from / written to
-/// `http_listen` in `<state_dir>/config.toml`; a change applies on the daemon's
-/// next (re)start (there is no runtime reload).
+/// `http_listen` in the CONNECTED daemon's `<state_dir>/config.toml` (the
+/// session's resolved state dir, never the default dir blindly — the same rule
+/// the `[mesh].relay_selection` surface follows); a change applies on that
+/// daemon's next (re)start (there is no runtime reload). Disconnected is a
+/// refusal, so the pane renders the section inert rather than toggling.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct EndpointListenStatus {
