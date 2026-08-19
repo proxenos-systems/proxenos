@@ -76,6 +76,7 @@ use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
@@ -872,6 +873,18 @@ impl NativeWindowsVmBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        // R19: unregister the egress policy up front (idempotent) so it
+        // happens even when the supervisor already reaped the `active`
+        // entry and we early-return below — the same placement, for the
+        // same reason, as the three sibling backends. `create` registers
+        // the policy for a `DnsAllowList` sandbox; this backend was the
+        // one twin that never unregistered it, so `PolicyRegistry`'s map
+        // grew for the daemon's lifetime and `is_registered(dead_id)`
+        // stayed true.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+
         let active = match self.active_vms.write().await.remove(&sandbox_id) {
             Some(a) => a,
             None => return Ok(()),
@@ -938,14 +951,80 @@ impl NativeWindowsVmBackend {
         Ok(())
     }
 
-    /// Reconcile Windows-UVM sandboxes at daemon startup. HCS compute systems do
-    /// not survive daemon-process exit, so any live `kind = 'native_windows_vm'`
-    /// row at boot is an orphan, marked `Orphaned` with the existing append-only
-    /// `"daemon_restart"` reason — identical in shape to the AVF twin.
+    /// Reconcile Windows-UVM sandboxes at daemon startup: ask the helper to shut
+    /// every survivor down, THEN orphan the rows (`Orphaned` /
+    /// `"daemon_restart"`).
+    ///
+    /// R15: the shutdown pass is not optional, and the premise that used to
+    /// justify omitting it — "HCS compute systems do not survive daemon-process
+    /// exit" — has been FALSE since M12.5b. The daemon no longer holds the
+    /// `ComputeSystem` handle; the AutoStart LocalSystem `proxenos-hcs-helper`
+    /// service does, across connections, with no daemon-disconnect hook and no
+    /// heartbeat. A proxd restart therefore left every UVM running while
+    /// reconcile wrote `Orphaned` rows about them, and nothing on the machine
+    /// could ever shut them down again.
+    ///
+    /// Shape follows the Firecracker sibling (the other backend whose children
+    /// outlive the daemon): kill pass first, shared orphan body second. Identity
+    /// comes from the `uvm_<guid>` `backend_handle` `create` persists;
+    /// `ShutdownUvm` on an unknown id is a documented no-op in the helper, so a
+    /// helper that also restarted is safe.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
+        for (sandbox_id, vm_id) in uvm_shutdown_targets(&active) {
+            tracing::info!(
+                sandbox_id = %sandbox_id,
+                vm_id = %vm_id,
+                "windows reconcile: asking the helper to shut down a surviving UVM"
+            );
+            if let Err(e) = self.helper.shutdown_uvm(vm_id).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    vm_id = %vm_id,
+                    error = format!("{e:#}"),
+                    "windows reconcile: helper shutdown failed; orphaning the row anyway"
+                );
+            }
+        }
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
+}
+
+/// The `(sandbox_id, vm_id)` pairs `reconcile_at_startup` asks the helper to shut
+/// down: every surviving row whose `backend_handle` parses as `uvm_<guid>`
+/// (the format `create` persists).
+///
+/// A row with a missing or unparseable handle names no UVM this daemon can
+/// address, so it is orphaned without a shutdown request rather than guessed
+/// at. Pure, so the selection is testable without a pipe (R15).
+fn uvm_shutdown_targets(active: &[SandboxRecord]) -> Vec<(SandboxId, Guid)> {
+    active
+        .iter()
+        .filter_map(|record| {
+            let handle = record.backend_handle.as_deref()?;
+            let rest = handle.strip_prefix("uvm_").or_else(|| {
+                tracing::warn!(
+                    sandbox_id = %record.sandbox.id,
+                    backend_handle = %handle,
+                    "windows reconcile: backend_handle is not a `uvm_<guid>`; orphaning \
+                     without a shutdown request"
+                );
+                None
+            })?;
+            match Guid::from_str(rest) {
+                Ok(vm_id) => Some((record.sandbox.id, vm_id)),
+                Err(_) => {
+                    tracing::warn!(
+                        sandbox_id = %record.sandbox.id,
+                        backend_handle = %handle,
+                        "windows reconcile: backend_handle carries an unparseable GUID; \
+                         orphaning without a shutdown request"
+                    );
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 impl super::NativeSandboxBackend for NativeWindowsVmBackend {
@@ -1259,9 +1338,33 @@ mod tests {
         pool: sqlx::SqlitePool,
         capabilities: Arc<dyn CapabilityEngine>,
         backend: Arc<NativeWindowsVmBackend>,
+        /// The egress proxy the backend was wired with, when any — the
+        /// handle a test needs to observe policy registration (R19).
+        egress: Option<Arc<EgressProxy>>,
+    }
+
+    /// [`test_env`] wired to a caller-supplied helper client, for the
+    /// reconcile test that needs a RECORDING helper on a private pipe
+    /// rather than the unreachable placeholder (R15).
+    async fn test_env_with_helper(tmp: &TempDir, helper: HelperClient) -> TestEnv {
+        test_env_inner(tmp, Some(helper), false).await
+    }
+
+    /// [`test_env`] wired to a real [`EgressProxy`], for the destroy test
+    /// that observes policy unregistration (R19).
+    async fn test_env_with_egress(tmp: &TempDir) -> TestEnv {
+        test_env_inner(tmp, None, true).await
     }
 
     async fn test_env(tmp: &TempDir) -> TestEnv {
+        test_env_inner(tmp, None, false).await
+    }
+
+    async fn test_env_inner(
+        tmp: &TempDir,
+        helper: Option<HelperClient>,
+        with_egress: bool,
+    ) -> TestEnv {
         let store = Store::open(tmp.path()).await.unwrap();
         let pool = store.pool().clone();
         let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
@@ -1273,11 +1376,21 @@ mod tests {
             capabilities.clone(),
             audit.clone(),
         ));
+        let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
+        let attribution = Arc::new(Attribution::new());
+        let egress = with_egress.then(|| {
+            Arc::new(EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+                sandbox_store.clone(),
+            ))
+        });
         let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
             state_dir: tmp.path().to_path_buf(),
-            store: Arc::new(SandboxStore::new(pool.clone())),
-            audit,
-            attribution: Arc::new(Attribution::new()),
+            store: sandbox_store.clone(),
+            audit: audit.clone(),
+            attribution: attribution.clone(),
             broker,
             guest_kernel: tmp.path().join("bzImage"),
             // The synthetic handshake tests drive a loopback `Connection` and never
@@ -1287,17 +1400,19 @@ mod tests {
             // real HvSocket bind, so the production default suffices (no `BA`).
             control_service_principals:
                 NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec(),
-            egress: None,
+            egress: egress.clone(),
             inference: None,
             // Unused by the synthetic handshake tests (they drive a loopback
             // `Connection` directly, never create/start/shutdown a UVM); a
             // placeholder pipe the test never connects to.
-            helper: HelperClient::new(r"\\.\pipe\proxenos-hcs-helper-unit-test"),
+            helper: helper
+                .unwrap_or_else(|| HelperClient::new(r"\\.\pipe\proxenos-hcs-helper-unit-test")),
         }));
         TestEnv {
             pool,
             capabilities,
             backend,
+            egress,
         }
     }
 
@@ -1610,6 +1725,248 @@ mod tests {
         assert!(store.list_active_native_windows().await.unwrap().is_empty());
     }
 
+    /// R15 (repo-correctness hardening): a daemon restart must leave no live UVM.
+    ///
+    /// The helper is an AutoStart LocalSystem service that holds every
+    /// `ComputeSystem` handle ACROSS connections, with no daemon-disconnect hook
+    /// and no heartbeat. Reconcile used to write `Orphaned` rows and ask for
+    /// nothing, so every UVM kept running with no reachable shutdown path — while
+    /// its own doc comment asserted the opposite ("HCS compute systems do not
+    /// survive daemon-process exit"), true only before M12.5b moved the handle
+    /// into the helper.
+    ///
+    /// The real `run_helper` cannot be the observation point: its `ShutdownUvm`
+    /// handler treats an unknown `vm_id` as already-gone and answers ok, which is
+    /// byte-identical to never having been asked. So this stands up a RECORDING
+    /// helper on a private pipe and asserts the exact request set.
+    #[tokio::test]
+    async fn reconcile_asks_the_helper_to_shut_down_surviving_uvms() {
+        use proxenos_ipc::Listener;
+        use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
+
+        let pipe = format!(
+            r"\\.\pipe\proxenos-reconcile-shutdown-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        );
+        let listener = Listener::bind_pipe(pipe.clone()).expect("bind recording helper pipe");
+        let recorded: Arc<tokio::sync::Mutex<Vec<Guid>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let server = {
+            let recorded = Arc::clone(&recorded);
+            tokio::spawn(async move {
+                // One request per connection, as the real helper serves.
+                while let Ok((_peer, mut conn)) = listener.accept().await {
+                    let Ok(Some(req)) = conn.recv::<HelperRequest>().await else {
+                        continue;
+                    };
+                    let request_id = req.request_id;
+                    if let Some(helper_request::Body::Shutdown(sd)) = req.body
+                        && let Ok(vm_id) = Guid::from_str(&sd.vm_id)
+                    {
+                        recorded.lock().await.push(vm_id);
+                    }
+                    let _ = conn
+                        .send(&HelperResponse {
+                            request_id,
+                            ok: true,
+                            error: String::new(),
+                        })
+                        .await;
+                }
+            })
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "reconcile-shutdown-test".into(),
+            )
+            .await
+            .unwrap();
+
+        // One survivor with a real handle, and one whose handle is missing —
+        // the latter names no UVM, so it must be orphaned WITHOUT a request
+        // rather than guessed at.
+        let survivor = SandboxId(Uuid::new_v4());
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        seed_windows_sandbox_row_with_handle(
+            &env.pool,
+            survivor,
+            user,
+            session,
+            &cap.id.0.to_string(),
+            Some(format!("uvm_{vm_id}")),
+        )
+        .await;
+        let handleless = SandboxId(Uuid::new_v4());
+        seed_windows_sandbox_row_with_handle(
+            &env.pool,
+            handleless,
+            user,
+            session,
+            &cap.id.0.to_string(),
+            None,
+        )
+        .await;
+
+        let report = env.backend.reconcile_at_startup().await.unwrap();
+        assert_eq!(report.probed, 2);
+        assert_eq!(report.orphaned_terminated, 2);
+
+        assert_eq!(
+            *recorded.lock().await,
+            vec![vm_id],
+            "reconcile must ask the helper to shut down exactly the survivors it can \
+             identify — the handleless row names no UVM"
+        );
+
+        server.abort();
+    }
+
+    /// The selector reconcile drives, pinned directly: only a well-formed
+    /// `uvm_<guid>` handle yields a shutdown target.
+    #[test]
+    fn uvm_shutdown_targets_admits_only_well_formed_handles() {
+        let good_id = SandboxId(Uuid::new_v4());
+        let good_vm = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let rows = vec![
+            reconcile_row(good_id, Some(format!("uvm_{good_vm}"))),
+            reconcile_row(SandboxId(Uuid::new_v4()), None),
+            reconcile_row(SandboxId(Uuid::new_v4()), Some("uvm_not-a-guid".into())),
+            // The Firecracker handle format, which names nothing here.
+            reconcile_row(SandboxId(Uuid::new_v4()), Some("fc_1234_5678".into())),
+        ];
+        assert_eq!(uvm_shutdown_targets(&rows), vec![(good_id, good_vm)]);
+    }
+
+    /// A minimal `SandboxRecord` for the selector test.
+    fn reconcile_row(id: SandboxId, backend_handle: Option<String>) -> SandboxRecord {
+        use crate::spec::ResourceLimits;
+        SandboxRecord {
+            sandbox: Sandbox {
+                id,
+                kind: SandboxKind::NativeWindowsVm,
+                name: "row".into(),
+                owner_user: UserId(Uuid::new_v4()),
+                owning_task: None,
+                created_by_session: SessionId(Uuid::new_v4()),
+                authorizing_capability: CapabilityId(Uuid::new_v4()),
+                created_at: OffsetDateTime::now_utc(),
+                terminated_at: None,
+                termination_reason: None,
+                limits: ResourceLimits {
+                    memory_bytes: 1,
+                    cpu_millicores: 1,
+                    pids_max: None,
+                    wall_time: std::time::Duration::from_secs(1),
+                    wasm_fuel: None,
+                    wasm_epoch_deadline_ms: None,
+                },
+            },
+            spec_payload: vec![],
+            limits_payload: vec![],
+            wasm_module_id: None,
+            backend_handle,
+            effective_cpu_millicores: 1,
+            label: "row".into(),
+            network_policy_capability_id: None,
+            network_policy_blob: None,
+        }
+    }
+
+    /// R19 (repo-correctness hardening): `destroy` unregisters the sandbox's
+    /// egress policy, as all three sibling backends do. This backend registered
+    /// at create and never unregistered, so `PolicyRegistry`'s map grew for the
+    /// daemon's lifetime and `is_registered(dead_id)` stayed true.
+    ///
+    /// Asserted on the `None` early-return path deliberately: that is the path
+    /// the supervisor leaves behind, and the sibling backends put the
+    /// unregistration above the map removal precisely so it is still covered.
+    #[tokio::test]
+    async fn destroy_unregisters_the_egress_policy_even_with_no_active_entry() {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+
+        let tmp = TempDir::new().unwrap();
+        let env = test_env_with_egress(&tmp).await;
+        let egress = env
+            .egress
+            .clone()
+            .expect("the fixture wires an egress proxy");
+        let (user, session) = seed_user_session(&env.pool).await;
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "egress-unregister-test".into(),
+            )
+            .await
+            .unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_windows_sandbox_row(&env.pool, sandbox_id, user, session, &cap.id.0.to_string()).await;
+
+        let policy = NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse("127.0.0.1").unwrap(),
+                    vec![443],
+                    vec![Protocol::Https],
+                )
+                .unwrap(),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        egress
+            .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+            .await;
+        assert!(egress.is_registered(sandbox_id).await);
+
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                proxenos_capabilities::CheckContext {
+                    calling_task: None,
+                    calling_session: session,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy".into(),
+                },
+            )
+            .await
+            .unwrap();
+        env.backend
+            .destroy(pass, sandbox_id, "test".into())
+            .await
+            .expect("destroy is idempotent when the active entry is already gone");
+
+        assert!(
+            !egress.is_registered(sandbox_id).await,
+            "the Windows twin must unregister the egress policy like its three siblings"
+        );
+    }
+
     /// users + auth_methods + sessions fixture rows (the attach_channel seeding,
     /// verbatim in shape).
     async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
@@ -1673,13 +2030,35 @@ mod tests {
         session: SessionId,
         authorizing_capability: &str,
     ) {
+        seed_windows_sandbox_row_with_handle(
+            pool,
+            sandbox,
+            owner,
+            session,
+            authorizing_capability,
+            None,
+        )
+        .await;
+    }
+
+    /// As above, with the `backend_handle` `create` persists
+    /// (`uvm_<guid>`) — the identity reconcile needs to ask the helper
+    /// to shut a survivor down.
+    async fn seed_windows_sandbox_row_with_handle(
+        pool: &sqlx::SqlitePool,
+        sandbox: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        authorizing_capability: &str,
+        backend_handle: Option<String>,
+    ) {
         let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
         sqlx::query(
             "INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, \
                 authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, \
-                created_at, label) \
+                created_at, label, backend_handle) \
              VALUES (?, 'native_windows_vm', 'reconcile-test-uvm', ?, ?, ?, ?, ?, 1000, ?, \
-                'reconcile-test')",
+                'reconcile-test', ?)",
         )
         .bind(sandbox.0.to_string())
         .bind(owner.0.to_string())
@@ -1688,6 +2067,7 @@ mod tests {
         .bind(Vec::<u8>::new())
         .bind(Vec::<u8>::new())
         .bind(&now)
+        .bind(backend_handle)
         .execute(pool)
         .await
         .unwrap();
