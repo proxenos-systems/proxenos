@@ -163,6 +163,31 @@ pub(crate) unsafe fn token_user_sid_string(token: HANDLE) -> io::Result<String> 
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_USER, TokenUser};
 
+    // SAFETY: `token` is a live handle opened with `TOKEN_QUERY` — the
+    // caller's obligation under this fn's `# Safety` clause, upheld by
+    // `current_process_user_sid` (OpenProcessToken) and by
+    // `peer::read_named_pipe_client_sid` (OpenThreadToken), each of which
+    // closes it only after this returns.
+    //
+    // `GetTokenInformation` is called in the documented size-then-fill shape:
+    // the first call passes a null buffer and length 0, is EXPECTED to fail,
+    // and writes only `len`; a zero `len` means it failed for some other
+    // reason and we bail before allocating. The second call gets a buffer we
+    // own of exactly `len` bytes.
+    //
+    // `token_user` reinterprets that filled buffer as the `TOKEN_USER` the
+    // API just wrote there, and `User.Sid` points INTO `buf` rather than to a
+    // separate allocation — so `buf` must outlive the
+    // `ConvertSidToStringSidW` call that reads through it, and it does (it
+    // lives to the end of the block).
+    //
+    // On success `ConvertSidToStringSidW` LocalAlloc's a NUL-terminated
+    // UTF-16 string into `wstr`; that terminator is what bounds the walk
+    // below, and the slice is built from the count found strictly before it.
+    // `from_utf16_lossy` COPIES, so the `LocalFree` that follows cannot
+    // invalidate the returned `String`. `wstr` is freed exactly once, on the
+    // only path that reaches a non-null value — the failure arm leaves it
+    // null, so there is nothing to free and nothing leaked.
     unsafe {
         let mut len: u32 = 0;
         // First call sizes the buffer (returns 0 + ERROR_INSUFFICIENT_BUFFER).

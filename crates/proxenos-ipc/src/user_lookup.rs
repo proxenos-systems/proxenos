@@ -122,11 +122,11 @@ pub fn lookup_local_user_by_sid(sid: &str) -> Option<OsUserName> {
     use windows_sys::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
 
     let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut psid: PSID = std::ptr::null_mut();
     // SAFETY: `wide` is a valid NUL-terminated UTF-16 buffer alive for the
     // call. On success the function LocalAlloc's a SID into `psid`, which we
     // own and free exactly once below; on failure it returns 0 and leaves
     // `psid` null.
-    let mut psid: PSID = std::ptr::null_mut();
     let ok = unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut psid) };
     if ok == 0 || psid.is_null() {
         return None;

@@ -303,6 +303,8 @@ back into this file.
 - v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
   the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
   refused at sandbox-create (`future/0013`).
+- Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
+  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in `proxy::serve`.
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference); a further data-plane port needs the same documented
   justification.
