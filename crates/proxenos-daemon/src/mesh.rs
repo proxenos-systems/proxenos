@@ -223,10 +223,15 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
             None,
             None,
         ),
-        MeshEvent::SnapshotRejected { reason, source } => build_event(
+        MeshEvent::SnapshotRejected {
+            reason,
+            source,
+            suppressed,
+        } => build_event(
             audit_proto::MeshSnapshotRejectedPayload {
                 reason,
                 source: source.to_string(),
+                suppressed,
             },
             None,
             None,
@@ -484,6 +489,7 @@ mod tests {
         let ev = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),
             source: "file",
+            suppressed: 0,
         });
         assert_eq!(ev.kind, "mesh.snapshot_rejected");
         let p = audit_proto::MeshSnapshotRejectedPayload::decode(ev.payload.as_slice()).unwrap();
@@ -491,6 +497,18 @@ mod tests {
             (p.reason.as_str(), p.source.as_str()),
             ("verify: nope", "file")
         );
+        // R27's honesty clause rides the same kind as an append-only field,
+        // and `0` encodes to nothing — a steady-state row is byte-identical
+        // to a pre-0.24.1 writer's.
+        assert_eq!(p.suppressed, 0);
+        let ev_suppressed = audit_event_for(MeshEvent::SnapshotRejected {
+            reason: "verify: nope".into(),
+            source: "file",
+            suppressed: 17,
+        });
+        let p = audit_proto::MeshSnapshotRejectedPayload::decode(ev_suppressed.payload.as_slice())
+            .unwrap();
+        assert_eq!(p.suppressed, 17, "the rolled-up count reaches the chain");
 
         let ev = audit_event_for(MeshEvent::PeerRemoved {
             peer: [0x11; 32],

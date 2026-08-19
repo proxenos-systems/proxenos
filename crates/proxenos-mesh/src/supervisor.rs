@@ -29,7 +29,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use iroh::RelayUrl;
@@ -170,6 +170,11 @@ pub enum MeshEvent {
         reason: String,
         /// `"file"` | `"coordinator"` | `"publish"` (append-only).
         source: &'static str,
+        /// Rejections on this source that were logged but NOT put on the
+        /// chain since the previous row (M8/R27 — the emission bound). `0`
+        /// is the steady state and encodes to nothing on the wire, so a
+        /// throttled deployment's rows are byte-identical to today's.
+        suppressed: u32,
     },
     /// A peer left the set at an epoch advance — ONCE per peer per epoch
     /// (the install-time old ∖ new diff), never per connection.
@@ -1060,11 +1065,147 @@ pub(crate) struct SupervisorCore {
     coordinator_sessions: HashSet<MeshId>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
+    /// The R27 emission bound on `snapshot_rejected` audit rows. Loop-owned;
+    /// the `Mutex` is the shape [`InstallGate`] wants (uncontended in
+    /// practice — every install runs on the supervisor task).
+    rejection_throttle: Mutex<RejectionThrottle>,
     next_conn_id: u64,
     tx: mpsc::Sender<Event>,
     tasks: JoinSet<()>,
     #[cfg(test)]
     tap: Option<mpsc::UnboundedSender<TapEvent>>,
+}
+
+/// Rejection rows one source may put on the durable audit chain between two
+/// refills — a refill is one supervisor poll tick (M8/R27).
+///
+/// Small on purpose: a rejection is a forensic breadcrumb, not a metric, and
+/// the file source — the only one an operator drives — is already tick-deduped
+/// upstream. At the default 5 s poll interval the sustained ceiling is
+/// 4 rows / 5 s / source, i.e. bounded by the POLL INTERVAL instead of by the
+/// sender's bandwidth, which is the whole point; the unconditional
+/// `tracing::warn` still reports every single refusal.
+///
+/// Public because the cross-persona install-gate parity suite in
+/// `proxenos-agora` asserts against it exactly — a fuzzy "at least one row"
+/// assertion there would stop pinning the bound.
+pub const REJECTION_ROWS_PER_SOURCE_PER_TICK: u32 = 4;
+
+/// What [`RejectionThrottle::admit`] decided for one refusal.
+#[derive(Debug, PartialEq, Eq)]
+enum Emission {
+    /// Put a row on the chain, carrying the rows suppressed since the last
+    /// emitted one so the chain never under-reports silently.
+    Emit {
+        /// Rejections suppressed on this source since the previous row.
+        suppressed: u32,
+    },
+    /// Log only — the chain keeps what it already has.
+    Silent,
+}
+
+/// Per-source budget for [`RejectionThrottle`].
+#[derive(Debug)]
+struct SourceBudget {
+    /// Fingerprint of the last EMITTED `(candidate bytes, reason)` pair.
+    last: Option<u64>,
+    /// Emissions left before the next refill.
+    remaining: u32,
+    /// Rejections suppressed since the last emitted row.
+    suppressed: u32,
+}
+
+impl Default for SourceBudget {
+    fn default() -> Self {
+        Self {
+            last: None,
+            remaining: REJECTION_ROWS_PER_SOURCE_PER_TICK,
+            suppressed: 0,
+        }
+    }
+}
+
+/// Bounds the durable audit rows a snapshot flood can append — AT THE SHARED
+/// GATE, not per caller (M8/R27).
+///
+/// Every refused candidate used to append one hash-chained SQLite row through
+/// `proxenos-daemon`'s `audit_pump`, and TWO of the gate's sources are
+/// remote-driven and unbounded: `coordinator::session` re-runs `poll_once` on
+/// every server-pushed `Notify`, and `coord_server::serve_conn` serves one
+/// `dispatch` per stream forever. A member publishing garbage, or a
+/// coordinator answering `Newer{garbage}`, therefore drove one row per round
+/// trip at wire rate — and `proxenos-audit`/`proxenos-store` have no
+/// retention, prune or vacuum path at all, so that is a permanent disk fill
+/// plus a growing `verify_chain` full-scan cost.
+///
+/// Only the FILE source was safe, via `on_tick`'s `last_snapshot_bytes`
+/// dedup. This generalises exactly that shape to all three:
+///
+/// - a **hash memo** per source, so identical garbage re-sent (the common
+///   accidental case: a coordinator stuck on one corrupt artifact) costs ONE
+///   row, not one per round trip; and
+/// - a **budget** that refills on the supervisor tick, so distinct garbage
+///   cannot outrun the memo. Tick-driven rather than wall-clock so the bound
+///   is deterministic and testable without a sleeping test.
+///
+/// The `tracing::warn` at each refusal site stays UNCONDITIONAL: log volume
+/// is cheap, the hash chain is not.
+///
+/// Placed on the gate deliberately. `GrantSetSource::{Coordinator, Publish}`
+/// (`proxenos-daemon/src/grants/install.rs`) are `#[allow(dead_code)]`
+/// placeholders today, so the grant plane adds no remote-driven append yet —
+/// but when gortyn/2-3 wires those distribution paths it inherits R27 verbatim
+/// on three more append-only kinds unless the bound lives at the shared gate.
+#[derive(Debug, Default)]
+struct RejectionThrottle {
+    file: SourceBudget,
+    coordinator: SourceBudget,
+    publish: SourceBudget,
+}
+
+impl RejectionThrottle {
+    fn slot(&mut self, source: SnapshotSource) -> &mut SourceBudget {
+        match source {
+            SnapshotSource::File => &mut self.file,
+            SnapshotSource::Coordinator => &mut self.coordinator,
+            SnapshotSource::Publish => &mut self.publish,
+        }
+    }
+
+    /// Decide whether this refusal earns a chain row.
+    fn admit(&mut self, source: SnapshotSource, bytes: &[u8], reason: &str) -> Emission {
+        // A 64-bit non-cryptographic fingerprint is the right strength here:
+        // a collision suppresses one FORENSIC row (the install itself still
+        // failed closed, and the `suppressed` counter still counts it), while
+        // retaining the candidate bytes per source would hand the flooder a
+        // memory lever instead of a disk one.
+        let fingerprint = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut h);
+            reason.hash(&mut h);
+            h.finish()
+        };
+        let slot = self.slot(source);
+        if slot.last == Some(fingerprint) || slot.remaining == 0 {
+            slot.suppressed = slot.suppressed.saturating_add(1);
+            return Emission::Silent;
+        }
+        slot.remaining -= 1;
+        slot.last = Some(fingerprint);
+        Emission::Emit {
+            suppressed: std::mem::take(&mut slot.suppressed),
+        }
+    }
+
+    /// Refill every source's budget — once per supervisor poll tick. The
+    /// `suppressed` tallies deliberately survive: they belong to the next
+    /// emitted row, whenever that is.
+    fn refill(&mut self) {
+        for slot in [&mut self.file, &mut self.coordinator, &mut self.publish] {
+            slot.remaining = REJECTION_ROWS_PER_SOURCE_PER_TICK;
+        }
+    }
 }
 
 /// The ONE install gate's borrowed context: shared by
@@ -1079,6 +1220,30 @@ struct InstallGate<'a> {
     root_pub: &'a [u8],
     policy: VerifierPolicy,
     events: Option<&'a mpsc::UnboundedSender<MeshEvent>>,
+    /// The R27 emission bound. Shared with the boot install so a corrupt
+    /// snapshot file cannot double-report across the boot/tick seam.
+    throttle: &'a Mutex<RejectionThrottle>,
+}
+
+/// Route one refusal through the R27 throttle and onto the event feed.
+/// The caller's `tracing::warn` is unconditional and happens first.
+fn emit_rejection(gate: &InstallGate<'_>, bytes: &[u8], source: SnapshotSource, reason: String) {
+    let verdict = gate
+        .throttle
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .admit(source, bytes, &reason);
+    if let Emission::Emit { suppressed } = verdict
+        && let Some(tx) = gate.events
+    {
+        // An unbounded send fails only when the daemon-side receiver is gone
+        // (shutdown); nothing to do but keep running.
+        let _ = tx.send(MeshEvent::SnapshotRejected {
+            reason,
+            source: source.as_str(),
+            suppressed,
+        });
+    }
 }
 
 /// Decode + verify + install-iff-greater — the ONE install gate; the file
@@ -1113,10 +1278,7 @@ fn install_snapshot(
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
-            emit(MeshEvent::SnapshotRejected {
-                reason: format!("decode: {e}"),
-                source: source.as_str(),
-            });
+            emit_rejection(&gate, bytes, source, format!("decode: {e}"));
             return InstallDisposition::Invalid {
                 reason: format!("decode: {e}"),
             };
@@ -1127,10 +1289,7 @@ fn install_snapshot(
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
-                emit(MeshEvent::SnapshotRejected {
-                    reason: format!("verify: {e}"),
-                    source: source.as_str(),
-                });
+                emit_rejection(&gate, bytes, source, format!("verify: {e}"));
                 return InstallDisposition::Invalid {
                     reason: format!("verify: {e}"),
                 };
@@ -1162,10 +1321,12 @@ fn install_snapshot(
             // it holds strictly newer than the client's claim — a
             // refusal here is a genuinely stale channel.
             tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
-            emit(MeshEvent::SnapshotRejected {
-                reason: format!("rollback_refused: current={current} candidate={cand}"),
-                source: source.as_str(),
-            });
+            emit_rejection(
+                &gate,
+                bytes,
+                source,
+                format!("rollback_refused: current={current} candidate={cand}"),
+            );
             return InstallDisposition::RollbackRefused {
                 current,
                 candidate: cand,
@@ -1269,6 +1430,13 @@ impl SupervisorCore {
             // (still-bad) file must not re-log every tick.
             self.last_snapshot_bytes = Some(bytes);
         }
+        // R27: the rejection budget refills exactly once per tick, so a
+        // wire-rate flood on either remote source is bounded by the poll
+        // interval rather than by the attacker's send rate.
+        self.rejection_throttle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refill();
         self.sweep();
         self.reconcile_redials();
         self.reconcile_coordinator_clients();
@@ -1542,6 +1710,7 @@ impl SupervisorCore {
                 root_pub: &self.root_pub,
                 policy: self.policy,
                 events: self.events.as_ref(),
+                throttle: &self.rejection_throttle,
             },
             bytes,
             source,
@@ -3257,6 +3426,9 @@ impl MeshSupervisor {
         // exactly once: the core remembers these bytes and the first tick's
         // re-read dedups.
         let boot_bytes = std::fs::read(&cfg.snapshot_path).ok();
+        // Shared with the core below so a corrupt snapshot file cannot
+        // double-report across the boot/first-tick seam (R27).
+        let rejection_throttle = Mutex::new(RejectionThrottle::default());
         if let Some(bytes) = &boot_bytes {
             install_snapshot(
                 InstallGate {
@@ -3267,6 +3439,7 @@ impl MeshSupervisor {
                     root_pub: &root_pub,
                     policy: cfg.policy,
                     events: cfg.events.as_ref(),
+                    throttle: &rejection_throttle,
                 },
                 bytes,
                 SnapshotSource::File,
@@ -3389,6 +3562,7 @@ impl MeshSupervisor {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: cfg.entitlement_refresh,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle,
             events: cfg.events,
             a2a_handler: cfg.a2a_handler,
             inference_handler: cfg.inference_handler,
@@ -5221,6 +5395,7 @@ mod tests {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -5348,6 +5523,7 @@ mod tests {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -6514,6 +6690,7 @@ mod tests {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -6650,6 +6827,7 @@ mod tests {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -6890,6 +7068,7 @@ mod tests {
             forced_refresh_at: HashMap::new(),
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -7494,10 +7673,12 @@ mod tests {
                 MeshEvent::SnapshotRejected {
                     reason: "rollback_refused: current=3 candidate=2".into(),
                     source: "file",
+                    suppressed: 0,
                 },
                 MeshEvent::SnapshotRejected {
                     reason: "rollback_refused: current=3 candidate=3".into(),
                     source: "coordinator",
+                    suppressed: 0,
                 },
                 MeshEvent::SnapshotInstalled {
                     epoch: 5,
@@ -7543,8 +7724,153 @@ mod tests {
             Ok(MeshEvent::SnapshotRejected {
                 source: "coordinator",
                 ref reason,
+                suppressed: 0,
             }) if reason.starts_with("decode: ")
         ));
+    }
+
+    /// M8/R27 — the emission bound at the SHARED gate.
+    ///
+    /// Pre-fix, `install_snapshot` emitted one `SnapshotRejected` per refused
+    /// candidate on every arm, and two of the three sources are remote-driven
+    /// and unbounded (`coordinator::session` re-polls on every server-pushed
+    /// `Notify`; `coord_server::serve_conn` serves one dispatch per stream
+    /// forever). Since `proxenos-daemon`'s `audit_pump` turns each event into
+    /// one hash-chained SQLite row and nothing in proxenos-audit/-store ever
+    /// prunes, that is a permanent disk fill at wire rate.
+    ///
+    /// Three properties, all deterministic (tick-driven, no wall clock):
+    /// identical garbage costs ONE row however often it is re-sent; distinct
+    /// garbage is capped per source between ticks; the sources have
+    /// independent budgets.
+    #[tokio::test]
+    async fn rejection_rows_are_bounded_per_source_and_deduped_at_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_a = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let members = [(id_a, "00000000-0000-4000-8000-0000000000da")];
+        let paths = write_paths(dir.path(), &root, &snapshot_bytes(&root, 1, &members, &[]));
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        cfg.events = Some(ev_tx);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+        // Drain the boot install.
+        while ev_rx.try_recv().is_ok() {}
+
+        fn drain(rx: &mut mpsc::UnboundedReceiver<MeshEvent>) -> Vec<(&'static str, u32)> {
+            let mut rejects = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                if let MeshEvent::SnapshotRejected {
+                    source, suppressed, ..
+                } = ev
+                {
+                    rejects.push((source, suppressed));
+                }
+            }
+            rejects
+        }
+
+        // (1) The SAME garbage, 50 times, all on the coordinator source.
+        for _ in 0..50 {
+            sup.core
+                .try_install(b"garbage-alpha", SnapshotSource::Coordinator);
+        }
+        assert_eq!(
+            drain(&mut ev_rx),
+            vec![("coordinator", 0)],
+            "identical garbage is ONE chain row however often it is re-sent"
+        );
+
+        // (2) DISTINCT garbage cannot outrun the memo: the per-tick budget
+        //     caps it, and the first row after the flood carries the rolled-up
+        //     suppressed count so the chain never under-reports silently.
+        //     Tick first so the whole budget is available and the cap is the
+        //     asserted number rather than a leftover.
+        sup.core.on_tick(None);
+        for i in 0..50u32 {
+            sup.core.try_install(
+                format!("garbage-{i}").as_bytes(),
+                SnapshotSource::Coordinator,
+            );
+        }
+        let rows = drain(&mut ev_rx);
+        assert_eq!(
+            rows.len(),
+            REJECTION_ROWS_PER_SOURCE_PER_TICK as usize,
+            "at most one budget's worth of rows between two ticks, got {rows:?}"
+        );
+        assert_eq!(
+            rows[0],
+            ("coordinator", 49),
+            "the first row carries the 49 identical re-sends suppressed in (1)"
+        );
+
+        // (3) The budget is PER SOURCE: the coordinator flood above left the
+        //     publish source untouched.
+        sup.core
+            .try_install(b"garbage-publish", SnapshotSource::Publish);
+        assert_eq!(drain(&mut ev_rx), vec![("publish", 0)]);
+
+        // (4) The refill is the supervisor tick, so the bound is the poll
+        //     interval rather than the attacker's send rate.
+        sup.core
+            .try_install(b"garbage-post-flood", SnapshotSource::Coordinator);
+        assert!(
+            drain(&mut ev_rx).is_empty(),
+            "the coordinator budget is still spent before the tick"
+        );
+        sup.core.on_tick(None);
+        sup.core
+            .try_install(b"garbage-after-tick", SnapshotSource::Coordinator);
+        assert_eq!(
+            drain(&mut ev_rx),
+            vec![("coordinator", 47)], // 46 from the flood + garbage-post-flood
+            "the tick refills, and the row reports everything suppressed since"
+        );
+    }
+
+    /// The throttle's own table — the arms the gate test cannot isolate.
+    #[test]
+    fn rejection_throttle_memo_and_budget_table() {
+        let mut t = RejectionThrottle::default();
+        // First refusal emits; an identical one is silent and does NOT spend
+        // budget (so a stuck coordinator never exhausts it).
+        assert_eq!(
+            t.admit(SnapshotSource::Coordinator, b"a", "verify: x"),
+            Emission::Emit { suppressed: 0 }
+        );
+        for _ in 0..1000 {
+            assert_eq!(
+                t.admit(SnapshotSource::Coordinator, b"a", "verify: x"),
+                Emission::Silent
+            );
+        }
+        // Same bytes, DIFFERENT reason is a different fact and emits.
+        assert_eq!(
+            t.admit(SnapshotSource::Coordinator, b"a", "decode: x"),
+            Emission::Emit { suppressed: 1000 }
+        );
+        // Spend the rest of the budget on distinct candidates, then starve.
+        for i in 0..(REJECTION_ROWS_PER_SOURCE_PER_TICK - 2) {
+            assert!(matches!(
+                t.admit(SnapshotSource::Coordinator, &[i as u8], "verify: x"),
+                Emission::Emit { .. }
+            ));
+        }
+        assert_eq!(
+            t.admit(SnapshotSource::Coordinator, b"zzz", "verify: x"),
+            Emission::Silent
+        );
+        // A refill restores the budget but NOT the suppressed tally, which
+        // belongs to the next emitted row.
+        t.refill();
+        assert_eq!(
+            t.admit(SnapshotSource::Coordinator, b"yyy", "verify: x"),
+            Emission::Emit { suppressed: 1 }
+        );
     }
 
     // ---- byzantion/5.4: the embedded coordinator ----
@@ -7568,6 +7894,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id,
+            rejection_throttle: Mutex::new(RejectionThrottle::default()),
             directory: HashMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
@@ -9294,6 +9621,7 @@ mod tests {
                 keepalive: KeepaliveConfig::default(),
                 static_peers: vec![],
                 local_id: c.local_id,
+                rejection_throttle: Mutex::new(RejectionThrottle::default()),
                 directory: HashMap::new(),
                 coord: None,
                 coord_clients: HashMap::new(),
