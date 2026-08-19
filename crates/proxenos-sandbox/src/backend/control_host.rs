@@ -248,11 +248,18 @@ impl ControlHost {
                 .send_credential_env(hello.sandbox_id, pending, &outgoing)
                 .await
         {
+            // R25: the error names how many of how many were delivered, so
+            // this line is interpretable against the `handle.used` audit
+            // entries the resolution already wrote. Still non-fatal: the
+            // handshake is post-create and asynchronous, so there is no
+            // create call left to fail — the sandbox runs with whatever env
+            // was delivered.
             tracing::warn!(
                 backend = self.backend_name,
                 sandbox_id = %hello.sandbox_id,
                 error = %e,
-                "credential delivery failed; agent will see env vars as unset"
+                "credential delivery incomplete; the agent will see the undelivered env \
+                 vars as unset"
             );
         }
 
@@ -275,16 +282,43 @@ impl ControlHost {
     /// `CredentialEnv` frame, and push it onto the
     /// LiveControlChannel's outgoing mpsc. The owner task handles
     /// the post-send scrub.
+    ///
+    /// **Partial resolution DELIVERS what it resolved (R25).** The loop is not
+    /// transactional and cannot be made so here: each
+    /// `use_handle_from_sandbox` irreversibly burns a `use_count_limit` slot
+    /// and audits `handle.used` before the next entry is attempted. Pre-fix a
+    /// failure at entry N `?`-returned, so entries 0..N-1 were SPENT and
+    /// AUDITED while the frame was never sent — and the caller had already
+    /// taken the `pending_credentials` entry, so there was no retry. The
+    /// sandbox booted with EVERY credential env var unset while the audit
+    /// trail said the handles were used: an uninterpretable trail plus a
+    /// silent, unrecoverable failure.
+    ///
+    /// So on a failure at entry N this now:
+    ///
+    /// 1. stops — entry N+1 is never spent after N failed;
+    /// 2. sends the entries 0..N-1 that WERE resolved, because those uses are
+    ///    already charged and audited and dropping them converts a charged use
+    ///    into nothing at all;
+    /// 3. returns the error, naming how many of how many were delivered, so
+    ///    the caller's log says what the audit trail means.
+    ///
+    /// A true fix for the burn needs a broker-side reservation
+    /// (resolve-all-then-charge), which is a broker design change, not a
+    /// sandbox-layer one, and is out of scope here.
     async fn send_credential_env(
         &self,
         sandbox_id: SandboxId,
         pending: PendingCredentials,
         outgoing: &mpsc::Sender<SandboxControlFrame>,
     ) -> Result<(), SandboxError> {
+        let total = pending.entries.len();
         let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(pending.entries.len());
+            Vec::with_capacity(total);
+        let mut failure: Option<(String, SandboxError)> = None;
+
         for entry in pending.entries {
-            let secret = self
+            let resolved = self
                 .broker
                 .use_handle_from_sandbox(
                     entry.handle_id,
@@ -293,29 +327,61 @@ impl ControlHost {
                     sandbox_id,
                 )
                 .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
-            let value = std::str::from_utf8(secret.as_bytes())
-                .map_err(|_| {
-                    SandboxError::Backend(
-                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
-                    )
-                })?
-                .to_string();
-            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                name: entry.name,
-                value,
-            });
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))
+                .and_then(|secret| {
+                    std::str::from_utf8(secret.as_bytes())
+                        .map(|v| v.to_string())
+                        .map_err(|_| {
+                            SandboxError::Backend(
+                                "credential bytes are not valid UTF-8 (cannot deliver as env)"
+                                    .into(),
+                            )
+                        })
+                });
+            match resolved {
+                Ok(value) => entries.push(proxenos_proto::sandbox_control::CredentialEntry {
+                    name: entry.name,
+                    value,
+                }),
+                Err(e) => {
+                    // Stop here: never spend entry N+1 after N failed.
+                    failure = Some((entry.name, e));
+                    break;
+                }
+            }
         }
 
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::CredentialEnv(
-                proxenos_proto::sandbox_control::CredentialEnv { entries },
-            )),
-        };
-        outgoing
-            .send(frame)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        let delivered = entries.len();
+        // Deliver what was resolved even on the failure path — those uses are
+        // already charged and audited.
+        if !entries.is_empty() {
+            let frame = SandboxControlFrame {
+                body: Some(ScfBody::CredentialEnv(
+                    proxenos_proto::sandbox_control::CredentialEnv { entries },
+                )),
+            };
+            outgoing
+                .send(frame)
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        }
+
+        if let Some((name, error)) = failure {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %sandbox_id,
+                failed_entry = %name,
+                delivered,
+                total,
+                error = %error,
+                "credential resolution failed partway; delivered the entries already charged \
+                 and stopped — the remaining handles were NOT spent"
+            );
+            return Err(SandboxError::Backend(format!(
+                "credential resolution failed at {name:?} after delivering {delivered} of \
+                 {total} entries: {error}"
+            )));
+        }
         Ok(())
     }
 
@@ -1249,6 +1315,200 @@ mod tests {
 
         // Only after delivery is the channel exposed.
         assert!(th.host.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// R25 (repo-correctness hardening): a partial credential resolution
+    /// DELIVERS what it resolved, and spends nothing after the failure.
+    ///
+    /// The loop is not transactional: each `use_handle_from_sandbox`
+    /// irreversibly burns a `use_count_limit` slot and audits `handle.used`
+    /// before the next entry is attempted. Pre-fix a failure at entry N
+    /// `?`-returned, so entries 0..N-1 were SPENT and AUDITED while the frame
+    /// was never sent — and the caller had already taken the
+    /// `pending_credentials` entry, so there was no retry. The sandbox booted
+    /// with EVERY credential env var unset while the audit trail said the
+    /// handles were used.
+    ///
+    /// Three entries: the first resolves, the second is revoked, the third
+    /// must never be touched.
+    #[tokio::test]
+    async fn a_partial_credential_resolution_delivers_what_it_resolved() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+
+        let manage_pass = th
+            .capabilities
+            .check(
+                th.capabilities
+                    .issue(
+                        CapabilityGrant::CredentialManage,
+                        CapabilityBinding::Session(session_id),
+                        user_id,
+                        session_id,
+                        None,
+                        "test.cred_manage".into(),
+                    )
+                    .await
+                    .unwrap()
+                    .id,
+                &CapabilityGrant::CredentialManage,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.enroll".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let credential = th
+            .host
+            .broker
+            .enroll(
+                manage_pass,
+                user_id,
+                "test-provider".into(),
+                CredentialKind::Generic,
+                "test-label".into(),
+                vec![],
+                Secret::new(b"shared-secret-bytes".to_vec()),
+                None,
+                session_id,
+            )
+            .await
+            .unwrap();
+
+        // Three handles over the one credential, one per env name.
+        let names = ["FIRST", "SECOND", "THIRD"];
+        let mut handles = Vec::new();
+        for name in names {
+            let operation = CredentialOperation::EnvInject(name.to_string());
+            let grant = CapabilityGrant::CredentialUse {
+                credential_ids: vec![credential.id],
+                operations: vec![operation.clone()],
+            };
+            let use_pass = th
+                .capabilities
+                .check(
+                    th.capabilities
+                        .issue(
+                            grant.clone(),
+                            CapabilityBinding::Session(session_id),
+                            user_id,
+                            session_id,
+                            None,
+                            "test.cred_use".into(),
+                        )
+                        .await
+                        .unwrap()
+                        .id,
+                    &grant,
+                    CheckContext {
+                        calling_task: None,
+                        calling_session: session_id,
+                        calling_sandbox: None,
+                        operation_summary: "test.issue_handle".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let handle = th
+                .host
+                .broker
+                .issue_handle(
+                    use_pass,
+                    credential.id,
+                    None,
+                    Some(session_id),
+                    vec![operation.clone()],
+                    std::time::Duration::from_secs(60),
+                    Some(1),
+                    session_id,
+                )
+                .await
+                .unwrap();
+            handles.push((name, handle, operation));
+        }
+
+        // Make the SECOND fail.
+        th.host
+            .broker
+            .revoke_handle(handles[1].1.id, "test.partial".into(), session_id)
+            .await
+            .unwrap();
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &handles[0].1.authorizing_capability.to_string(),
+        )
+        .await;
+
+        let pending = PendingCredentials {
+            owning_task: None,
+            entries: handles
+                .iter()
+                .map(|(name, handle, operation)| PendingCredentialEntry {
+                    name: (*name).to_string(),
+                    handle_id: handle.id,
+                    operation: operation.clone(),
+                })
+                .collect(),
+        };
+
+        let (tx, mut rx) = mpsc::channel::<SandboxControlFrame>(4);
+        let err = th
+            .host
+            .send_credential_env(sandbox_id, pending, &tx)
+            .await
+            .expect_err("a revoked handle must surface as an error");
+
+        // 1. What resolved was DELIVERED — those uses are already charged.
+        let frame = rx.try_recv().expect(
+            "the entries already charged must still reach the guest; pre-fix the frame was \
+             never sent and the sandbox saw every credential env var unset",
+        );
+        let Some(ScfBody::CredentialEnv(env)) = frame.body else {
+            panic!("expected a CredentialEnv frame");
+        };
+        assert_eq!(env.entries.len(), 1);
+        assert_eq!(env.entries[0].name, "FIRST");
+        assert_eq!(env.entries[0].value, "shared-secret-bytes");
+
+        // 2. Nothing after the failure was spent.
+        let third = th
+            .host
+            .broker
+            .get_handle(handles[2].1.id)
+            .await
+            .unwrap()
+            .expect("the third handle still exists");
+        assert_eq!(
+            third.use_count, 0,
+            "entry N+1 must never be spent after entry N failed"
+        );
+
+        // 3. And the charge on the first is real, which is exactly why it had
+        //    to be delivered.
+        let first = th
+            .host
+            .broker
+            .get_handle(handles[0].1.id)
+            .await
+            .unwrap()
+            .expect("the first handle still exists");
+        assert_eq!(first.use_count, 1);
+
+        // 4. And the error says what the audit trail means.
+        let rendered = err.to_string();
+        assert!(
+            rendered.contains("1 of 3"),
+            "the error must say how many of how many were delivered: {rendered}"
+        );
     }
 
     /// A `LiveControlChannel` whose `outgoing` is already FULL, so the
