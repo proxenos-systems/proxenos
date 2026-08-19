@@ -141,8 +141,10 @@ async fn live_llama_cpp_probe_reports_a_generative_pool() {
     );
     for p in &result.pools {
         assert!(
-            !p.model_variant_id.contains('/'),
-            "model_variant_id must be a basename, never a server path: {}",
+            !p.model_variant_id.contains(['/', '\\', ':']),
+            "model_variant_id must be a basename, never a server path \
+             (repo-correctness hardening R31 widened this to the Windows \
+             separator and the drive-letter colon): {}",
             p.model_variant_id
         );
         assert!(

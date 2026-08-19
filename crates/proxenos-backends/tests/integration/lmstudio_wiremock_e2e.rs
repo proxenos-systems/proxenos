@@ -173,6 +173,74 @@ async fn ensure_loaded_memoizes_a_confirmed_load() {
     );
 }
 
+/// Repo-correctness hardening R32: the load memo/slot was keyed by MODEL
+/// ALONE, while ONE `LmStudioAdapter` is constructed at daemon startup and
+/// shared by every LM Studio backend (the reconcile task, `calibrate_pool` and
+/// the endpoint's `ensure_loaded` all hold the same `Arc`).
+///
+/// So a confirmed load on server A suppressed both the live re-check AND the
+/// load POST for the same model key on server B for the whole `LOAD_MEMO_TTL`,
+/// and the client then got B's model-not-loaded error with no failover — a
+/// response had begun.
+///
+/// The trigger is two LM Studio servers on one node, which ADR 0012 forces to
+/// be two ports of the same loopback host. Real, if uncommon.
+#[tokio::test]
+async fn a_confirmed_load_on_one_server_does_not_suppress_another() {
+    // Server A: the model is already loaded (WARM reports live instances).
+    let a = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&a)
+        .await;
+    // Server B: the SAME model key, but nothing loaded — it must be asked, and
+    // then loaded.
+    let cold = r#"{"models":[{"type":"llm","publisher":"qwen",
+        "key":"qwen/qwen3.6-35b-a3b","display_name":"Qwen3.6 35B A3B",
+        "max_context_length":262144,"loaded_instances":[]}]}"#;
+    let b = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(cold))
+        .mount(&b)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/models/load"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"status":"loaded"}"#))
+        .mount(&b)
+        .await;
+
+    let adapter = LmStudioAdapter::new().unwrap();
+    adapter
+        .ensure_loaded(&format!("{}/v1", a.uri()), None, "qwen/qwen3.6-35b-a3b")
+        .await
+        .unwrap();
+    adapter
+        .ensure_loaded(&format!("{}/v1", b.uri()), None, "qwen/qwen3.6-35b-a3b")
+        .await
+        .unwrap();
+
+    let b_reqs = b.received_requests().await.unwrap();
+    assert_eq!(
+        b_reqs
+            .iter()
+            .filter(|r| r.url.path() == "/api/v1/models")
+            .count(),
+        1,
+        "server B must still be asked — A's memo says nothing about B"
+    );
+    assert_eq!(
+        b_reqs
+            .iter()
+            .filter(|r| r.url.path() == "/api/v1/models/load")
+            .count(),
+        1,
+        "server B must still be LOADED — otherwise the client gets B's \
+         model-not-loaded error with no failover"
+    );
+}
+
 #[tokio::test]
 async fn ensure_loaded_loads_a_paged_out_model() {
     // The model is reported NOT loaded (gemma-4-e2b has zero instances in WARM) →

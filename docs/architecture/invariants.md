@@ -1073,6 +1073,13 @@ See also `docs/architecture/sandboxing.md`,
   transport, routing, and audit are reused unchanged (audit kinds stay 43). The
   live field shapes were re-grounded against a live instance (the design-notes
   decisions 2 & 3 described the older `/api/v0` form — see the dated amendment).
+  The `ensure_loaded` load slot + memo is keyed by **`(origin, model)`**, never
+  model alone (repo-correctness hardening, R32): ONE `LmStudioAdapter` is built
+  at startup and shared by the reconcile task, `calibrate_pool` and the
+  endpoint, so a model-only key let a confirmed load on one LM Studio server
+  suppress both the live re-check and the load POST for the same model key on a
+  second one — and made the per-model mutex cross-server, so a cold load on the
+  first blocked the second for up to `LOAD_TIMEOUT`.
   Subsystem treatment: `docs/architecture/backends.md`.
 - **vLLM is a `Local`, dual-flavor backend** (the byzantion-arc `0.19.1` patch
   item; the kind reserved since v1.0/phase-1, activated here with ZERO wire
@@ -1157,7 +1164,12 @@ See also `docs/architecture/sandboxing.md`,
   pool. The probe attaches `Bearer` when a credential is configured (the
   optional `--api-key`); 401 → `Unauthorized` → the reconcile retry-once;
   keyless is the default loopback posture. Destructive-empty holds: a reachable
-  server listing nothing is an `Err`, never zero pools. Kinds stay 51; no IPC
+  server listing nothing is an `Err`, never zero pools. `derive_variant_id`
+  splits on **both** separators (`rsplit(['/', '\\'])`; repo-correctness
+  hardening R31) — a Windows-seat server reports `C:\Users\<name>\models\M.gguf`,
+  and a `/`-only split stored the whole path (operator username included) as the
+  `model_variant_id`, which `pool_cross_node_proto` copies verbatim into the
+  projection served to every mesh peer. Kinds stay 51; no IPC
   tag, migration, or dep. Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated

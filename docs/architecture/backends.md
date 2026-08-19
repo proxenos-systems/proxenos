@@ -300,7 +300,11 @@ correlated by id.
   `model_variant_id` is the basename minus `.gguf`. Safe because the server
   ignores the request's `model` field when serving a single model — the only
   deployment v1 claims. A multi-model router deployment is out of scope; the
-  revisit trigger is someone running one.
+  revisit trigger is someone running one. The split takes **both** separators
+  (`rsplit(['/', '\\'])`, repo-correctness hardening R31): a llama.cpp server
+  on the Windows seat reports `C:\Users\<name>\models\M.gguf`, and splitting
+  on `/` alone stored the whole path — operator username included — which
+  `pool_cross_node_proto` then copied verbatim to every mesh peer.
 - **Context is the SERVED window.** `meta` offers `n_ctx` (what this instance
   accepts, set by `-c`) and `n_ctx_train` (what the model was trained for).
   Reporting the latter would promise capacity the running server rejects, so
