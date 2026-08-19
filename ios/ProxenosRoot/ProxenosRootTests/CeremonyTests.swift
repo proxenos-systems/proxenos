@@ -196,12 +196,12 @@ struct MonotonicGuard {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], installedEpoch: 8),
                 signer: SoftwareSigner(), store: store,
-                confirmedLastSignedEpoch: 5)
+                confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         }
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], installedEpoch: 5),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
     }
 
@@ -542,8 +542,8 @@ struct MonotonicGuard {
         #expect(store.baseline == nil)
     }
 
-    /// The loss path with the manual confirmation signs confirmed + 1 and
-    /// starts a fresh ledger.
+    /// The loss path with BOTH manual counter confirmations signs epoch + 1
+    /// and starts a fresh ledger without resetting the grant counter.
     @Test func confirmedEpochSignsNextAndRebuildsBaseline() throws {
         let store = InMemoryBaselineStore(baseline: nil)
         let req = request(new: [newMember("11")], installedEpoch: 5)
@@ -551,7 +551,7 @@ struct MonotonicGuard {
             request: req,
             signer: SoftwareSigner(),
             store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
         #expect(store.baseline?.lastSignedEpoch == 6)
         #expect(store.baseline?.signedRequestDigests == [req.canonicalDigest: 6])
@@ -619,7 +619,7 @@ struct MonotonicGuard {
 
         let artifacts = try CeremonyEngine.sign(
             request: req, signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
         #expect(!store.corrupt)
         #expect(try store.load()?.lastSignedEpoch == 6)
@@ -1569,8 +1569,9 @@ struct AnchorSeededRecovery {
         #expect(rebuilt.tombstones?.map(\.uuid) == [retired])
     }
 
-    /// With no anchor either, recovery stays exactly the manual loss path:
-    /// a confirmed epoch signs, no confirmation refuses `baselineMissing`.
+    /// With no anchor either, recovery stays the manual loss path: BOTH
+    /// signer-owned counters must be confirmed; no epoch refuses
+    /// `baselineMissing`, and an epoch alone refuses the missing grant seq.
     @Test func bareRecoveryWithoutAnchorStaysManual() throws {
         let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 5))
         store.corruptBaselineBlob()
@@ -1580,10 +1581,16 @@ struct AnchorSeededRecovery {
                 request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
                 signer: SoftwareSigner(), store: store)
         }
+        #expect(throws: CeremonyError.grantSeqConfirmationMissing) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
+                signer: SoftwareSigner(), store: store,
+                confirmedLastSignedEpoch: 5)
+        }
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
     }
 
@@ -1749,7 +1756,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "fresh", installedEpoch: 0),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 0)
+            confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 1)
     }
 }

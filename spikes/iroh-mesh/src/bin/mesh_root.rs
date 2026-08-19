@@ -57,6 +57,8 @@ use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
 use rand_core::{OsRng, RngCore};
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_VALIDITY_SECS: u64 = 30 * 24 * 3600;
@@ -422,14 +424,6 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         }
     };
 
-    if args.out.exists() {
-        println!(
-            "{}: existing — preserved byte-identical (the on-device replay \
-             check re-imports that exact artifact; delete it to compose fresh)",
-            args.out.display()
-        );
-        return Ok(());
-    }
     let mut id_bytes = [0u8; 16];
     OsRng.fill_bytes(&mut id_bytes);
     let request = ceremony_request_v5(
@@ -440,7 +434,15 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         &new,
         &args.relays,
     );
-    std::fs::write(&args.out, serde_json::to_vec_pretty(&request)?)?;
+    let request_bytes = serde_json::to_vec_pretty(&request)?;
+    if !write_new_file(&args.out, &request_bytes)? {
+        println!(
+            "{}: existing — preserved byte-identical (the on-device replay \
+             check re-imports that exact artifact; delete it to compose fresh)",
+            args.out.display()
+        );
+        return Ok(());
+    }
     println!(
         "wrote {} (version 5, installed_epoch {installed_epoch}, {} existing, \
          {} new, {} relays{}, grants {}, fresh ceremony_id)",
@@ -455,6 +457,20 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         },
     );
     Ok(())
+}
+
+/// Create one ceremony artifact exactly once. `create_new` makes the
+/// never-overwrite promise atomic across concurrent composers and refuses an
+/// existing symlink as an existing path too; an `exists()` precheck cannot.
+fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            file.write_all(bytes)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn parse_provision_args(mut args: std::env::Args) -> Args {
@@ -590,4 +606,26 @@ fn provision(args: Args) -> anyhow::Result<()> {
          (it dies with this process)"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_new_file;
+    use rand_core::{OsRng, RngCore as _};
+
+    #[test]
+    fn ceremony_artifact_creation_never_overwrites() {
+        let mut nonce = [0u8; 16];
+        OsRng.fill_bytes(&mut nonce);
+        let path = std::env::temp_dir().join(format!(
+            "proxenos-mesh-root-create-new-{}-{}",
+            std::process::id(),
+            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+
+        assert!(write_new_file(&path, b"first ceremony").unwrap());
+        assert!(!write_new_file(&path, b"second ceremony").unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first ceremony");
+        std::fs::remove_file(path).unwrap();
+    }
 }

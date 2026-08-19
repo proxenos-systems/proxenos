@@ -106,6 +106,8 @@ enum GrantVector {
 }
 
 struct GrantVectorConformance {
+    private enum WireReadError: Error { case malformed }
+
     private func vectors() throws -> URL {
         URL(fileURLWithPath: try #require(vectorsDir))
     }
@@ -116,6 +118,56 @@ struct GrantVectorConformance {
 
     private func rootKey() throws -> P256.Signing.PublicKey {
         try P256.Signing.PublicKey(x963Representation: try file("root-pub.sec1"))
+    }
+
+    /// Minimal test-only protobuf framing: extract the repeated
+    /// length-delimited field without decoding its record bodies. The
+    /// production decoder stays Rust-owned; this only recovers the committed
+    /// set's opaque encoded records so the CURRENT Swift builder can be
+    /// compared byte-for-byte without regenerating any fixture.
+    private func lengthDelimitedFields(_ wantedTag: UInt64, from payload: Data) throws -> [Data] {
+        let bytes = Array(payload)
+        var index = 0
+        var found: [Data] = []
+
+        func varint() throws -> UInt64 {
+            var value: UInt64 = 0
+            for shift in stride(from: 0, through: 63, by: 7) {
+                guard index < bytes.count else { throw WireReadError.malformed }
+                let byte = bytes[index]
+                index += 1
+                value |= UInt64(byte & 0x7f) << UInt64(shift)
+                if byte & 0x80 == 0 { return value }
+            }
+            throw WireReadError.malformed
+        }
+
+        while index < bytes.count {
+            let key = try varint()
+            let tag = key >> 3
+            switch key & 0x7 {
+            case 0:
+                _ = try varint()
+            case 1:
+                guard bytes.count - index >= 8 else { throw WireReadError.malformed }
+                index += 8
+            case 2:
+                let length = try varint()
+                guard length <= UInt64(Int.max) else { throw WireReadError.malformed }
+                let count = Int(length)
+                guard count <= bytes.count - index else { throw WireReadError.malformed }
+                if tag == wantedTag {
+                    found.append(Data(bytes[index..<(index + count)]))
+                }
+                index += count
+            case 5:
+                guard bytes.count - index >= 4 else { throw WireReadError.malformed }
+                index += 4
+            default:
+                throw WireReadError.malformed
+            }
+        }
+        return found
     }
 
     private func expectSignature(
@@ -157,6 +209,32 @@ struct GrantVectorConformance {
                 rawRepresentation: try file("\(stem)-sig.bin"))
             #expect(!key.isValidSignature(ecdsa, for: payload), "\(stem): bare payload")
         }
+    }
+
+    /// The committed Swift trio binds the CURRENT Swift set builder and
+    /// assembler, not merely the three committed files to one another. The
+    /// opaque records are read from the frozen signing payload in-place;
+    /// this arm is read-only and never invokes the fixture producer.
+    @Test(.enabled(if: vectorsDir != nil))
+    func swiftSetRebuildsThroughTheCurrentWrapperByteExact() throws {
+        let signing = try file("swift-grant-v1-set-signing-bytes.bin")
+        #expect(signing.starts(with: GrantVector.setLabel))
+        let payload = Data(signing.dropFirst(GrantVector.setLabel.count))
+        let records = try lengthDelimitedFields(4, from: payload)
+        #expect(records.count == 3)
+
+        let rebuiltSigning = try MeshCertFFI.grantSetSigningBytes(
+            seq: GrantVector.setSeq,
+            issuedAtUnix: GrantVector.setIssuedAt,
+            refreshIntervalSecs: GrantVector.setRefreshSecs,
+            encodedRecords: records,
+            rootPublicKeyX963: try file("swift-v3-root-pub.sec1"))
+        #expect(rebuiltSigning == signing)
+
+        let rebuiltSet = try MeshCertFFI.assembleGrantSet(
+            signingBytes: signing,
+            signatureRS64: try file("swift-grant-v1-set-sig.bin"))
+        #expect(rebuiltSet == (try file("swift-grant-v1-set.bin")))
     }
 
     /// The committed set stem: its scoped payload is INEXPRESSIBLE on the

@@ -3214,11 +3214,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   absent witness ⇒ `restoreUnreconciled`: signing refuses until the
   operator confirms the fleet's installed epoch from a trusted seat;
   the confirmation is transient (never persisted, never in the replay
-  digest), and a phone with no records skips the gate (fresh provision
-  + total loss unchanged). On the loss path, a request carrying
-  `existing` members refuses — only the all-new identity-reset shape
-  signs from a confirmed epoch (no trust-the-composer recovery,
-  decision 9).
+  digest). Fresh root creation writes an explicit epoch-0 / grant-seq-0
+  baseline before any ceremony; an existing root with neither blob nor
+  anchor is therefore TOTAL LOSS, not fresh provision, and signing
+  refuses until the operator independently confirms BOTH signer-owned
+  last-signed counters (epoch + grant seq). Those values reconstruct the
+  lost phone record; neither comes from the request. On every loss path,
+  a request carrying `existing` members refuses — only the all-new
+  identity-reset shape signs (no trust-the-composer recovery, decision
+  9).
   Proxenos Root accepts v5 ONLY (v1–v4 → `unsupportedVersion`, loudly,
   naming the version — a stale composer refuses by version, and the
   fleet's composers refuse to emit anything older).
@@ -3229,7 +3233,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   normally) or `{"op":"replace", installed_seq,
   refresh_interval_secs?, records[]}` where `records` is the COMPLETE
   desired standing set (revocation by omission; `[]` legal =
-  revoke-everything, gated on an ENGINE-enforced acknowledgment).
+  revoke-everything, gated on an ENGINE-enforced acknowledgment even
+  when recovery lost the inventory and its prior count is unknown).
   Decoding IS the validation, one level deeper than v4: every level
   enumerates its present keys and refuses an unknown one BY NAME; the
   signer-owned fields (`seq`, `issued_at`, `issued_at_unix`,
@@ -3264,8 +3269,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `knownUserIDs`, the anchor's `lastSignedGrantSeq` arm, the
   revoked-ids display memory) follows the Codable-OPTIONAL precedent;
   anchor regression on the grant seq is the same LOUD identity event;
-  recovery seeds seq continuity from the anchor with the inventory
-  honestly lost under the rebuilt banner. The approval surface is a
+  recovery seeds seq continuity from the anchor — or from the
+  independently confirmed last-signed seq on bare total loss — with the
+  inventory honestly lost under the rebuilt banner. The approval surface is a
   DIFF against the phone's own baseline (REVOKED first and always
   expanded; counts on the approve button; field-level old → new rows
   on CHANGED cards; the three PRD-verbatim duties — the

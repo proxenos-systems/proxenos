@@ -459,7 +459,8 @@ enum BaselineStoreError: Error, LocalizedError, Equatable {
         switch self {
         case .corrupt:
             return "The stored ceremony baseline exists but cannot be read — treat this "
-                + "as baseline loss and confirm the last-signed epoch manually."
+                + "as baseline loss and confirm the last-signed epoch and grant-set "
+                + "sequence manually."
         case .regressed(let reason):
             return "The stored ceremony baseline went BACKWARDS: \(reason). This is an "
                 + "identity event — a partial restore or a tampered record, never "

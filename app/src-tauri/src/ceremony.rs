@@ -632,12 +632,11 @@ mod tests {
             uuids,
             [UUID_MAC, UUID_ODIN, UUID_FRIGG, UUID_AGORA, UUID_PUB],
         );
-        // Exactly the six top-level keys and exactly the three
-        // existing-member keys; `installed_epoch` rides from the tag-98
-        // read, and the ceiling-only compose leaves `new` PRESENT and
-        // empty — never absent (a stale composer must stay
+        // Exactly the SEVEN v5 top-level keys (v4's six plus `grants`) and
+        // exactly the three existing-member keys; `installed_epoch` rides
+        // from the tag-98 read, and the ceiling-only compose leaves `new`
+        // PRESENT and empty — never absent (a stale composer must stay
         // distinguishable on-device).
-        // Exactly the SEVEN v5 top-level keys (v4's six plus `grants`).
         assert_eq!(v.as_object().unwrap().len(), 7);
         assert_eq!(v["existing"][0].as_object().unwrap().len(), 3);
         assert_eq!(v["installed_epoch"], 11);

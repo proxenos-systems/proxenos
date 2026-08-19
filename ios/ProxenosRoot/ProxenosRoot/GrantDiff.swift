@@ -66,9 +66,10 @@ struct GrantDiff: Equatable {
         let changed: [ChangedRow]
         /// Collapsed to a count by the view.
         let unchanged: [GrantBaselineRecord]
-        /// `records: []` against a non-empty baseline — the state whose
-        /// approval needs the explicit revoke-everything acknowledgment
-        /// (engine-enforced; the view surfaces the toggle on this flag).
+        /// `records: []` against a non-empty OR honestly-lost rebuilt
+        /// inventory — the state whose approval needs the explicit
+        /// revoke-everything acknowledgment (engine-enforced; the view
+        /// surfaces the toggle on this flag).
         let revokesEverything: Bool
         /// Subject identifiers the phone has never pinned — the `NEW user
         /// identifier` badge's membership set (pinned in `knownUserIDs`
@@ -133,7 +134,8 @@ struct GrantDiff: Equatable {
                 },
                 changed: changed.sorted { byteOrdered($0.id, $1.id) },
                 unchanged: sortedByID(unchanged),
-                revokesEverything: requested.isEmpty && !priorRecords.isEmpty,
+                revokesEverything: requested.isEmpty
+                    && (!priorRecords.isEmpty || inventoryRebuilt),
                 newUserIdentifiers: Set(
                     requested.map(\.subjectUser).filter { known[$0] == nil })),
             inventoryRebuilt: inventoryRebuilt)
@@ -459,17 +461,22 @@ struct GrantCard: Equatable {
             rows.append(
                 contentsOf: verbatimListRows(label: "sshsig namespace", sshsigNamespaces))
         case .inferenceEgress(let providerScopes, let anyRequestClass, let requestClasses):
+            let providers = providerScopes.map(\.provider)
+            let endpointHosts = providerScopes.filter { !$0.anyEndpointHost }
+                .map(\.endpointHost)
             for scope in providerScopes {
                 rows.append(
-                    Row(label: "provider", value: scope.provider, emphasis: .monospace))
+                    contentsOf: verbatimValueRows(
+                        label: "provider", value: scope.provider, peers: providers))
                 if scope.anyEndpointHost {
                     rows.append(
                         Row(label: "endpoint host", value: "ANY endpoint host",
                             emphasis: .anyBadge))
                 } else {
                     rows.append(
-                        Row(label: "endpoint host", value: scope.endpointHost,
-                            emphasis: .monospace))
+                        contentsOf: verbatimValueRows(
+                            label: "endpoint host", value: scope.endpointHost,
+                            peers: endpointHosts))
                 }
                 if scope.anyModel {
                     if anyRequestClass {
@@ -511,25 +518,32 @@ struct GrantCard: Equatable {
     /// WARNING row directly beneath it; same-set confusable pairs get
     /// the `looks like:` flag.
     private static func verbatimListRows(label: String, _ values: [String]) -> [Row] {
+        values.flatMap { verbatimValueRows(label: label, value: $0, peers: values) }
+    }
+
+    /// The scalar twin of `verbatimListRows`: providers and endpoint hosts
+    /// are individual fields rather than list members, but carry exactly the
+    /// same non-ASCII and cross-scope confusable duties.
+    private static func verbatimValueRows(
+        label: String, value: String, peers: [String]
+    ) -> [Row] {
         var rows: [Row] = []
-        for value in values {
-            if let twin = escapedTwin(value) {
-                rows.append(Row(label: label, value: value, emphasis: .monospaceNonASCII))
-                rows.append(
-                    Row(
-                        label: label,
-                        value: "contains non-ASCII characters — exact scalars: \(twin)",
-                        emphasis: .warning))
-            } else {
-                rows.append(Row(label: label, value: value, emphasis: .monospace))
-            }
-            if let lookalike = confusablePeer(of: value, in: values) {
-                rows.append(
-                    Row(
-                        label: label,
-                        value: "“\(value)” looks like: “\(lookalike)”",
-                        emphasis: .warning))
-            }
+        if let twin = escapedTwin(value) {
+            rows.append(Row(label: label, value: value, emphasis: .monospaceNonASCII))
+            rows.append(
+                Row(
+                    label: label,
+                    value: "contains non-ASCII characters — exact scalars: \(twin)",
+                    emphasis: .warning))
+        } else {
+            rows.append(Row(label: label, value: value, emphasis: .monospace))
+        }
+        if let lookalike = confusablePeer(of: value, in: peers) {
+            rows.append(
+                Row(
+                    label: label,
+                    value: "“\(value)” looks like: “\(lookalike)”",
+                    emphasis: .warning))
         }
         return rows
     }
@@ -663,6 +677,9 @@ extension GrantDiff {
         var counts: [String] = []
         if !change.added.isEmpty { counts.append("\(change.added.count) added") }
         if !change.revoked.isEmpty { counts.append("\(change.revoked.count) REVOKED") }
+        if change.revokesEverything && change.revoked.isEmpty {
+            counts.append("ALL grants REVOKED (prior count unknown)")
+        }
         if !change.changed.isEmpty { counts.append("\(change.changed.count) changed") }
         let summary = counts.isEmpty ? "inventory unchanged" : counts.joined(separator: ", ")
         return "\(base) · grant set seq \(change.newSeq) — \(summary)"

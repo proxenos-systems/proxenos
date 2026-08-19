@@ -279,9 +279,16 @@ struct ContentView: View {
             .keyboardType(.numberPad)
             .font(.body.monospaced())
 
+            TextField(
+                "Last-signed grant-set seq (0 only if none was ever signed)",
+                text: $model.confirmedLastGrantSeqText
+            )
+            .keyboardType(.numberPad)
+            .font(.body.monospaced())
+
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I verified the last-signed epoch independently"
+                    "I verified the last-signed epoch and grant-set seq independently"
                 )
                 .font(.footnote)
             }
@@ -418,9 +425,13 @@ struct ContentView: View {
                 // ENGINE refuses without it; this is its UI half.
                 Toggle(isOn: $model.revokeAllAcknowledged) {
                     Text(
-                        "I understand this ceremony revokes EVERY standing grant "
-                            + "(\(change.revoked.count)) — fleet-wide revocation "
-                            + "by omission")
+                        grantDiff.inventoryRebuilt
+                            ? "I understand this ceremony revokes EVERY standing grant "
+                                + "(the rebuilt inventory cannot show the prior count) — "
+                                + "fleet-wide revocation by omission"
+                            : "I understand this ceremony revokes EVERY standing grant "
+                                + "(\(change.revoked.count)) — fleet-wide revocation "
+                                + "by omission")
                     .font(.footnote.bold())
                 }
             }
@@ -800,13 +811,35 @@ final class CeremonyModel {
     /// from the store itself, so no UI state reaches the engine.
     var recoveredBaseline: Baseline?
     var diff: MembershipDiff?
-    /// The grant-plane diff (Chunk E) — computed beside the membership
-    /// diff from the same effective baseline, rendered as its own screen
-    /// section (Membership → Relays → Grant plane).
-    var grantDiff: GrantDiff?
+    /// The manually reconstructed baseline on bare total loss. BOTH
+    /// signer-owned counters come from independently verified records; the
+    /// grant inventory remains honestly unknown under the rebuilt marker.
+    private var manuallyRecoveredBaseline: Baseline? {
+        guard baseline == nil, recoveredBaseline == nil,
+            let epoch = UInt64(confirmedEpochText),
+            let grantSeq = UInt64(confirmedLastGrantSeqText)
+        else { return nil }
+        return CeremonyEngine.recoveryBaseline(
+            anchor: nil, confirmedLastSignedEpoch: epoch,
+            confirmedLastSignedGrantSeq: grantSeq)
+    }
+
+    private var approvalBaseline: Baseline? {
+        baseline ?? recoveredBaseline ?? manuallyRecoveredBaseline
+    }
+
+    /// The grant-plane diff (Chunk E), recomputed as the operator types the
+    /// bare-loss floors so the displayed seq is exactly what sign will use.
+    var grantDiff: GrantDiff? {
+        guard let request else { return nil }
+        return GrantDiff.compute(
+            baseline: approvalBaseline?.grants,
+            knownUserIDs: approvalBaseline?.knownUserIDs,
+            grants: request.grants)
+    }
     /// The engine-enforced revoke-everything acknowledgment's UI half —
-    /// surfaced only when the request's empty record list revokes a
-    /// non-empty standing set.
+    /// surfaced when the request's empty record list revokes a non-empty
+    /// standing set OR a rebuilt inventory whose prior count is unknown.
     var revokeAllAcknowledged = false
     /// The identities allocated at IMPORT (aligned with `request.new`) so
     /// the approver SEES what they approve; sign binds exactly these.
@@ -815,11 +848,20 @@ final class CeremonyModel {
     /// composer's untrusted suggestions until the operator confirms or
     /// edits them.
     var editedPetnames: [String] = []
-    /// Refusals the engine will enforce, surfaced at import — floor
-    /// violations, unknown or tombstoned existing members. Non-empty
-    /// disables signing.
-    var preflightRefusals: [String] = []
+    /// Refusals the engine will enforce, recomputed over the exact recovery
+    /// seed the approval surface shows. Non-empty disables signing.
+    var preflightRefusals: [String] {
+        guard let request else { return [] }
+        let effective = approvalBaseline
+        return CeremonyEngine.preflight(
+            request: request, baseline: effective,
+            recovering: baseline == nil && effective != nil)
+    }
     var confirmedEpochText = ""
+    /// The signer-owned grant counter on bare total loss, independently
+    /// recovered from operator records. This is distinct from the fleet's
+    /// currently installed grant floor: a signed set may not be installed.
+    var confirmedLastGrantSeqText = ""
     var lossConfirmed = false
     /// Whether the restore witness was present at import. `false` beside
     /// any prior records means this phone was likely restored from a
@@ -854,7 +896,9 @@ final class CeremonyModel {
     /// On the loss path the explicit confirmation toggle must be set; with
     /// a stored baseline there is nothing extra to satisfy.
     var lossPathSatisfied: Bool {
-        baseline != nil || lossConfirmed
+        baseline != nil
+            || (lossConfirmed && recoveredBaseline != nil)
+            || (lossConfirmed && manuallyRecoveredBaseline != nil)
     }
 
     /// The restore-reconciliation state (session H): prior records beside
@@ -874,9 +918,9 @@ final class CeremonyModel {
                 && UInt64(confirmedGrantSeqText) != nil && restoreConfirmed)
     }
 
-    /// Satisfied unless the request revokes a non-empty standing set —
-    /// then the explicit toggle must be on (the engine refuses anyway;
-    /// this keeps the button honest).
+    /// Satisfied unless the request revokes every standing grant — including
+    /// an honestly-lost rebuilt inventory — then the explicit toggle must be
+    /// on (the engine refuses anyway; this keeps the button honest).
     var revokeAllSatisfied: Bool {
         !(grantDiff?.change?.revokesEverything ?? false) || revokeAllAcknowledged
     }
@@ -942,10 +986,6 @@ final class CeremonyModel {
                 existing: loaded.existing,
                 new: loaded.new,
                 requestedRelays: loaded.relays)
-            grantDiff = GrantDiff.compute(
-                baseline: effective?.grants,
-                knownUserIDs: effective?.knownUserIDs,
-                grants: loaded.grants)
             revokeAllAcknowledged = false
             // Allocate every new member's identity NOW so the diff shows
             // the exact uuids approval will bind (ADR 0030: the phone
@@ -962,14 +1002,12 @@ final class CeremonyModel {
             }
             allocatedNewUUIDs = allocated
             editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
-            preflightRefusals = CeremonyEngine.preflight(
-                request: loaded, baseline: effective,
-                recovering: baseline == nil && recoveredBaseline != nil)
             witnessIntact = store.restoreWitnessPresent()
             confirmedInstalledText = ""
             confirmedGrantSeqText = ""
             restoreConfirmed = false
             confirmedEpochText = ""
+            confirmedLastGrantSeqText = ""
             lossConfirmed = false
             // Deliberately NOT touching signedExports (future/0044): an
             // import — including a refused replay — never takes an
@@ -978,9 +1016,7 @@ final class CeremonyModel {
         } catch {
             request = nil
             diff = nil
-            grantDiff = nil
             recoveredBaseline = nil
-            preflightRefusals = []
             lastError = presentableDescription(error)
         }
     }
@@ -1006,6 +1042,9 @@ final class CeremonyModel {
                 signer: signer,
                 store: store,
                 confirmedLastSignedEpoch: confirmed,
+                confirmedLastSignedGrantSeq:
+                    baseline == nil && recoveredBaseline == nil
+                    ? UInt64(confirmedLastGrantSeqText) : nil,
                 confirmedInstalledEpoch: restoreReconciliationNeeded
                     ? UInt64(confirmedInstalledText) : nil,
                 confirmedInstalledGrantSeq: restoreReconciliationNeeded
@@ -1055,12 +1094,11 @@ final class CeremonyModel {
             // rows that provoked it.
             self.request = nil  // `guard let request` shadows the property
             diff = nil
-            grantDiff = nil
             revokeAllAcknowledged = false
             allocatedNewUUIDs = []
             editedPetnames = []
-            preflightRefusals = []
             confirmedEpochText = ""
+            confirmedLastGrantSeqText = ""
             lossConfirmed = false
             // The save that recorded this ceremony re-armed the witness.
             witnessIntact = store.restoreWitnessPresent()

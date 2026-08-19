@@ -971,7 +971,7 @@ pub unsafe extern "C" fn pxm_grant_record_signing_bytes_inference_egress_v1(
             arg_string_column(model_ptrs, model_lens, model_total),
             arg_string_column(request_class_ptrs, request_class_lens, request_class_count),
         );
-        let (providers, any_hosts, hosts, any_models, model_counts, mut models, request_classes) =
+        let (providers, any_hosts, hosts, any_models, model_counts, models, request_classes) =
             match parts {
                 (
                     Ok(providers),
@@ -1001,19 +1001,32 @@ pub unsafe extern "C" fn pxm_grant_record_signing_bytes_inference_egress_v1(
         // The flattened column must be consumed EXACTLY: a mismatched total
         // would silently shift every later scope's model set — refused here,
         // before any crate call, as the marshaling error it is.
-        if model_counts.iter().sum::<usize>() != model_total {
+        let Some(counted_models) = model_counts
+            .iter()
+            .try_fold(0usize, |total, &count| total.checked_add(count))
+        else {
+            return PXM_ERR_INVALID_ARGUMENT;
+        };
+        if counted_models != model_total {
             return PXM_ERR_INVALID_ARGUMENT;
         }
         let mut provider_scopes = Vec::with_capacity(scope_count);
+        let mut model_cursor = 0usize;
         for i in 0..scope_count {
-            let scope_models: Vec<String> = models.drain(..model_counts[i]).collect();
+            let Some(model_end) = model_cursor.checked_add(model_counts[i]) else {
+                return PXM_ERR_INVALID_ARGUMENT;
+            };
+            let Some(scope_models) = models.get(model_cursor..model_end) else {
+                return PXM_ERR_INVALID_ARGUMENT;
+            };
             provider_scopes.push(ProviderScopeV1 {
                 provider: providers[i].clone(),
                 any_endpoint_host: any_hosts[i],
                 endpoint_host: hosts[i].clone(),
                 any_model: any_models[i],
-                models: scope_models,
+                models: scope_models.to_vec(),
             });
+            model_cursor = model_end;
         }
         let binding = Binding::InferenceEgressV1(InferenceEgressBindingV1 {
             provider_scopes,
@@ -2130,6 +2143,56 @@ mod tests {
             ),
             Err(PXM_ERR_INVALID_ARGUMENT)
         );
+        // Counts are caller-controlled `size_t`s. Their sum must refuse on
+        // overflow rather than panic across the extern-C boundary (or wrap
+        // and reach an oversized slice in an optimized build).
+        {
+            let id = "egr-overflow";
+            let (provider_ptrs, provider_lens) = col(&["anthropic", "openai_compatible"]);
+            let any_hosts = [1u8, 1];
+            let (host_ptrs, host_lens) = col(&["", ""]);
+            let any_models = [1u8, 1];
+            let model_counts = [usize::MAX, 1];
+            let mut out: *mut u8 = std::ptr::null_mut();
+            let mut out_len: usize = 0;
+            // SAFETY: every non-empty array describes live Rust data; the
+            // flattened model column is deliberately empty and valid at 0.
+            let code = unsafe {
+                pxm_grant_record_signing_bytes_inference_egress_v1(
+                    id.as_ptr(),
+                    id.len(),
+                    SUBJECT_USER.as_ptr(),
+                    SUBJECT_USER.len(),
+                    DEVICE_X.as_ptr(),
+                    DEVICE_X.len(),
+                    NBF,
+                    EXP,
+                    false,
+                    0,
+                    false,
+                    provider_ptrs.as_ptr(),
+                    provider_lens.as_ptr(),
+                    any_hosts.as_ptr(),
+                    host_ptrs.as_ptr(),
+                    host_lens.as_ptr(),
+                    any_models.as_ptr(),
+                    model_counts.as_ptr(),
+                    2,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    true,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    &mut out,
+                    &mut out_len,
+                )
+            };
+            assert_eq!(code, PXM_ERR_INVALID_ARGUMENT);
+            assert!(out.is_null());
+            assert_eq!(out_len, 0);
+        }
 
         // Set-level refusals.
         let record_bytes =

@@ -146,12 +146,16 @@ enum CeremonyEngine {
     /// recovery); tombstone uuids keep retirement detectable, their
     /// petnames display-only and gone. Membership is NOT recoverable (the
     /// anchor deliberately holds none), so recovery ceremonies remain the
-    /// all-`new` identity-reset shape. `nil` when there is no anchor and
-    /// no confirmation either.
+    /// all-`new` identity-reset shape. On bare total loss, BOTH human
+    /// confirmations reconstruct the lost signer-owned counters; `nil`
+    /// when there is no anchor and neither confirmation is present.
     static func recoveryBaseline(
-        anchor: BaselineAnchor?, confirmedLastSignedEpoch: UInt64?
+        anchor: BaselineAnchor?, confirmedLastSignedEpoch: UInt64?,
+        confirmedLastSignedGrantSeq: UInt64? = nil
     ) -> Baseline? {
-        guard anchor != nil || confirmedLastSignedEpoch != nil else { return nil }
+        guard anchor != nil || confirmedLastSignedEpoch != nil
+            || confirmedLastSignedGrantSeq != nil
+        else { return nil }
         let seed = anchor ?? .empty
         var rebuilt = Baseline(
             lastSignedEpoch: max(seed.lastSignedEpoch, confirmedLastSignedEpoch ?? 0),
@@ -168,7 +172,9 @@ enum CeremonyEngine {
         // (no reuse, no skip) while the INVENTORY is honestly lost — the
         // rebuilt marker keeps the diff under the "removals cannot be
         // shown" banner until a signed replace set restores authority.
-        if let grantSeq = seed.lastSignedGrantSeq {
+        if let grantSeq = [seed.lastSignedGrantSeq, confirmedLastSignedGrantSeq]
+            .compactMap({ $0 }).max()
+        {
             rebuilt.grants = GrantPlaneBaseline(
                 lastSignedSeq: grantSeq,
                 records: [],
@@ -241,6 +247,7 @@ enum CeremonyEngine {
         signer: RootSigner,
         store: BaselineStore,
         confirmedLastSignedEpoch: UInt64? = nil,
+        confirmedLastSignedGrantSeq: UInt64? = nil,
         confirmedInstalledEpoch: UInt64? = nil,
         confirmedInstalledGrantSeq: UInt64? = nil,
         revokeAllAcknowledged: Bool = false,
@@ -276,9 +283,9 @@ enum CeremonyEngine {
         // case the decision-16 anchor cannot see, because both its items
         // move together. The composer's `installed_epoch` is untrusted
         // (Principle 17), so in exactly this state the floor requires a
-        // human-confirmed value; a phone with no records at all has
-        // nothing to roll back and skips the gate (fresh + total-loss
-        // paths unchanged).
+        // human-confirmed value. Bare total loss is handled separately
+        // below: both signer-owned counters must be reconstructed before
+        // the save can re-arm the witness.
         if (blobPresent || anchor != nil), !store.restoreWitnessPresent(),
             confirmedInstalledEpoch == nil || confirmedInstalledGrantSeq == nil
         {
@@ -287,11 +294,23 @@ enum CeremonyEngine {
         if stored == nil && !request.existing.isEmpty {
             throw CeremonyError.existingMembersWithoutBaseline
         }
+        if stored == nil, anchor == nil, confirmedLastSignedEpoch == nil {
+            throw CeremonyError.baselineMissing
+        }
+        // With neither blob nor anchor, the operator's trusted records are
+        // the ONLY remaining copy of BOTH signer-owned counters. Restoring
+        // only the epoch and then saving would re-arm the witness while
+        // silently resetting the grant counter to zero, permanently
+        // stranding this root behind any set the fleet already installed.
+        if stored == nil, anchor == nil, confirmedLastSignedGrantSeq == nil {
+            throw CeremonyError.grantSeqConfirmationMissing
+        }
         guard
             let baseline = stored
                 ?? Self.recoveryBaseline(
                     anchor: anchor,
-                    confirmedLastSignedEpoch: confirmedLastSignedEpoch)
+                    confirmedLastSignedEpoch: confirmedLastSignedEpoch,
+                    confirmedLastSignedGrantSeq: confirmedLastSignedGrantSeq)
         else {
             throw CeremonyError.baselineMissing
         }
@@ -377,8 +396,14 @@ enum CeremonyEngine {
                 }
             }
             let priorRecords = baseline.grants?.records ?? []
-            if replace.records.isEmpty, !priorRecords.isEmpty, !revokeAllAcknowledged {
-                throw CeremonyError.revokeAllUnacknowledged(revoking: priorRecords.count)
+            let inventoryUnknown = baseline.grants?.rebuiltFromAnchorAtSeq != nil
+            if replace.records.isEmpty, !revokeAllAcknowledged {
+                if !priorRecords.isEmpty {
+                    throw CeremonyError.revokeAllUnacknowledged(revoking: priorRecords.count)
+                }
+                if inventoryUnknown {
+                    throw CeremonyError.revokeAllUnacknowledgedUnknownInventory
+                }
             }
         }
 
@@ -660,11 +685,13 @@ enum CeremonyError: Error, LocalizedError, Equatable {
     case allocationMismatch(expected: Int, got: Int)
     case allocatedNotCanonical(String)
     case restoreUnreconciled
+    case grantSeqConfirmationMissing
     case grantSeqBehindFleet(signing: UInt64, installed: UInt64)
     case grantSeatNotInCeremony(grantID: String, uuid: String)
     case grantSeatTombstoned(grantID: String, uuid: String)
     case grantSeatLeavingFleet(grantID: String, uuid: String)
     case revokeAllUnacknowledged(revoking: Int)
+    case revokeAllUnacknowledgedUnknownInventory
 
     var errorDescription: String? {
         switch self {
@@ -719,6 +746,11 @@ enum CeremonyError: Error, LocalizedError, Equatable {
                 + "of a seat you trust — and its installed grant-set seq from the "
                 + "Grants pane (0 if no set is installed) — and enter both to "
                 + "continue — the app never guesses."
+        case .grantSeqConfirmationMissing:
+            return "This phone has no record of the last grant-set sequence it signed. "
+                + "Read that sequence from independent records (0 only if no set has ever "
+                + "been signed) and enter it with the last-signed epoch — the app never "
+                + "guesses or resets a signer-owned counter."
         case .grantSeqBehindFleet(let signing, let installed):
             return "This phone would sign grant set seq \(signing) but the fleet "
                 + "already runs installed grant seq \(installed) — this phone's "
@@ -745,6 +777,11 @@ enum CeremonyError: Error, LocalizedError, Equatable {
                 + "currently authorized) — an empty record list is fleet-wide "
                 + "revocation by omission. Confirm the revoke-everything "
                 + "acknowledgment to proceed; nothing was signed."
+        case .revokeAllUnacknowledgedUnknownInventory:
+            return "This request revokes EVERY standing grant, but this phone's rebuilt "
+                + "record cannot show how many are currently authorized — an empty "
+                + "record list is still fleet-wide revocation by omission. Confirm the "
+                + "revoke-everything acknowledgment to proceed; nothing was signed."
         }
     }
 }

@@ -473,19 +473,67 @@ struct GrantAnchorAndRecovery {
                     lastSignedSeq: 5, records: [], rebuiltFromAnchorAtSeq: 5))
 
         // The recovery ceremony (all-new, the identity-reset shape) signs
-        // the NEXT seq — a zero-record set needs no acknowledgment against
-        // the honestly-empty rebuilt inventory.
+        // the NEXT seq — but the honestly-lost inventory means an empty set
+        // may revoke standing grants the phone can no longer enumerate.
+        #expect(throws: CeremonyError.revokeAllUnacknowledgedUnknownInventory) {
+            _ = try signNow(
+                grantRequest(
+                    new: [enrollingMember("11")], installedEpoch: 17,
+                    grants: .replace(
+                        .init(installedSeq: 5, refreshIntervalSecs: nil, records: []))),
+                store: store)
+        }
         let artifacts = try signNow(
             grantRequest(
                 new: [enrollingMember("11")], installedEpoch: 17,
                 grants: .replace(
                     .init(installedSeq: 5, refreshIntervalSecs: nil, records: []))),
-            store: store)
+            store: store, revokeAllAcknowledged: true)
         #expect(artifacts.epoch == 18)
         #expect(artifacts.grantSetSeq == 6)
         let persisted = try store.load()?.grants
         #expect(persisted?.lastSignedSeq == 6)
         #expect(persisted?.rebuiltFromAnchorAtSeq == nil)
+    }
+
+    /// With both baseline items gone, the operator's independently verified
+    /// grant counter reconstructs signer continuity; a stale request floor
+    /// cannot trick the phone into restarting at seq 1.
+    @Test func bareRecoveryRestoresTheGrantCounterBeforeSigning() throws {
+        let store = InMemoryBaselineStore()
+        let request = grantRequest(
+            new: [enrollingMember("11")], installedEpoch: 17,
+            grants: .replace(
+                .init(installedSeq: 0, refreshIntervalSecs: nil, records: [])))
+        #expect(throws: CeremonyError.grantSeqConfirmationMissing) {
+            _ = try CeremonyEngine.sign(
+                request: request, signer: SoftwareSigner(), store: store,
+                confirmedLastSignedEpoch: 17,
+                now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        }
+        let artifacts = try CeremonyEngine.sign(
+            request: request, signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 17, confirmedLastSignedGrantSeq: 5,
+            revokeAllAcknowledged: true,
+            now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        #expect(artifacts.epoch == 18)
+        #expect(artifacts.grantSetSeq == 6)
+        #expect(store.baseline?.grants?.lastSignedSeq == 6)
+    }
+
+    /// Even op `none` must record the recovered counter before the save
+    /// re-arms the witness; otherwise the first later replace would restart.
+    @Test func bareRecoveryCarriesTheGrantCounterThroughOpNone() throws {
+        let store = InMemoryBaselineStore()
+        let artifacts = try CeremonyEngine.sign(
+            request: grantRequest(
+                new: [enrollingMember("11")], installedEpoch: 17, grants: .none),
+            signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 17, confirmedLastSignedGrantSeq: 5,
+            now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        #expect(artifacts.grantSet == nil)
+        #expect(store.baseline?.grants?.lastSignedSeq == 5)
+        #expect(store.baseline?.grants?.rebuiltFromAnchorAtSeq == 5)
     }
 }
 
@@ -625,6 +673,12 @@ struct GrantDiffModel {
         #expect(diff.inventoryRebuilt)
         #expect(diff.change?.added.map(\.id) == ["adm-mac"])
         #expect(diff.change?.revoked == [])
+
+        let empty = GrantDiff.compute(
+            baseline: GrantPlaneBaseline(
+                lastSignedSeq: 5, records: [], rebuiltFromAnchorAtSeq: 5),
+            knownUserIDs: nil, grants: replace([]))
+        #expect(empty.change?.revokesEverything == true)
     }
 
     /// The NEW-user badge's membership: a subject the phone never pinned

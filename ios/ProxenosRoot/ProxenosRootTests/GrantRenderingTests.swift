@@ -45,6 +45,7 @@ private func card(
 }
 
 private func egress(
+    provider: String = "openai_compatible",
     anyEndpointHost: Bool = false, endpointHost: String = "api.groq.com",
     anyModel: Bool = false, models: [String] = [],
     anyRequestClass: Bool = false, requestClasses: [String] = []
@@ -54,7 +55,7 @@ private func egress(
         binding: .inferenceEgress(
             providerScopes: [
                 .init(
-                    provider: "openai_compatible", anyEndpointHost: anyEndpointHost,
+                    provider: provider, anyEndpointHost: anyEndpointHost,
                     endpointHost: anyEndpointHost ? "" : endpointHost,
                     anyModel: anyModel, models: models)
             ],
@@ -291,6 +292,30 @@ struct GrantFreeFormRendering {
         let distinct = card(egress(models: ["m1", "m2"], requestClasses: ["small"]))
         #expect(distinct.rows.filter { $0.value.contains("looks like:") }.isEmpty)
     }
+
+    /// Scalar provider/host fields carry the same warning contract as list
+    /// members; neither can bypass the red verbatim row + escaped twin.
+    @Test func providerAndEndpointHostCarryTheEscapeTwin() {
+        // Both leading characters are U+0430 CYRILLIC SMALL LETTER A.
+        let rows = card(
+            egress(provider: "аnthropic", endpointHost: "аpi.example.com"))
+            .rows
+        for (label, value, escaped) in [
+            ("provider", "аnthropic", "\\u{430}nthropic"),
+            ("endpoint host", "аpi.example.com", "\\u{430}pi.example.com"),
+        ] {
+            #expect(
+                rows.contains(
+                    GrantCard.Row(
+                        label: label, value: value, emphasis: .monospaceNonASCII)))
+            #expect(
+                rows.contains(
+                    GrantCard.Row(
+                        label: label,
+                        value: "contains non-ASCII characters — exact scalars: \(escaped)",
+                        emphasis: .warning)))
+        }
+    }
 }
 
 struct GrantSetLevelRows {
@@ -335,6 +360,17 @@ struct GrantSetLevelRows {
             GrantDiff.approveTitle(epoch: 12, diff: untouched)
                 == "Approve & sign epoch 12")
         #expect(GrantDiff.approveTitle(epoch: 12, diff: nil) == "Approve & sign epoch 12")
+
+        let rebuiltRevoke = GrantDiff.compute(
+            baseline: GrantPlaneBaseline(
+                lastSignedSeq: 7, records: [], rebuiltFromAnchorAtSeq: 7),
+            knownUserIDs: nil,
+            grants: .replace(
+                .init(installedSeq: 7, refreshIntervalSecs: nil, records: [])))
+        #expect(
+            GrantDiff.approveTitle(epoch: 12, diff: rebuiltRevoke)
+                == "Approve & sign epoch 12 · grant set seq 8 — "
+                + "ALL grants REVOKED (prior count unknown)")
     }
 }
 

@@ -28,11 +28,15 @@ standing `verify_snapshot`/`dump_members` pair.
   `lastSignedSeq + 1`; the composer's `installed_seq` (and, post-restore,
   the operator's typed reconciliation value) only FLOOR it —
   refuse-never-skip-ahead, the epoch discipline on a second counter. A
-  lying composer causes refusals, never adoption.
+  lying composer causes refusals, never adoption. On bare TOTAL LOSS
+  (neither baseline nor anchor), independently verified operator records
+  reconstruct BOTH lost signer-owned counters — last epoch and last grant
+  seq — before the first save can re-arm the restore witness.
 - **`records` is the COMPLETE desired standing set.** Revocation is by
   omission; a corrected set must carry every grant still wanted, not only
   the changed one. `records: []` is legal — fleet-wide revoke-everything —
-  and gated on the phone's explicit acknowledgment toggle.
+  and gated on the phone's explicit acknowledgment toggle, including
+  recovery when the phone can no longer enumerate the prior count.
 - **Delivery is per-seat files; nothing distributes the set for you.** The
   coordinator carries membership snapshots, NOT grant sets (carriage is a
   recorded future); the set reaches each proxd seat as a file at
@@ -168,6 +172,10 @@ deltas read wider than intended (a hostile composer's widening renders
 here — that is what the rows are for); a NEW-user badge on a subject that
 should already be known; a revoke-everything toggle appearing at all when
 the manifest was not `records: []`.
+
+On a rebuilt-inventory recovery, `records: []` still presents the
+revoke-everything toggle with the prior count named as unknown. The rebuilt
+banner does not substitute for that acknowledgment.
 
 Face ID → sign → export **both** artifacts (`snapshot-$NEW_EPOCH.bin` +
 `grant-set-$SEQ.bin` share the epoch's row) → AirDrop back. A signing
