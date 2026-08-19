@@ -54,14 +54,12 @@ pub struct MlxAdapter {
 }
 
 impl MlxAdapter {
-    /// Construct an adapter with a timeout-bounded HTTP client. Fails only if the
+    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
+    /// client (`crate::probe_client`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (a catastrophic environment fault,
     /// surfaced at daemon startup rather than panicking).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        let http = crate::probe_client(PROBE_TIMEOUT)?;
         Ok(Self { http })
     }
 

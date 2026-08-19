@@ -333,10 +333,9 @@ impl Harness {
         default_preset: PolicyPreset,
         adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]>,
     ) -> EndpointState {
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(2))
-            .build()
-            .unwrap();
+        // The PRODUCTION constructor — so every dispatch test runs against the
+        // daemon's real redirect policy rather than a rig-local client.
+        let http = proxenos_endpoint::dispatch_client().unwrap();
         EndpointState::new(
             self.pools.clone() as Arc<dyn PoolRegistry>,
             self.aliases.clone() as Arc<dyn RouteAliasRegistry>,

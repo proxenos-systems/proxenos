@@ -71,18 +71,13 @@ pub struct LmStudioAdapter {
 }
 
 impl LmStudioAdapter {
-    /// Construct an adapter with a timeout-bounded HTTP client. Fails only if the
+    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
+    /// client (`crate::probe_client`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (a catastrophic environment fault,
     /// surfaced at daemon startup rather than panicking).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
-        let load_http = reqwest::Client::builder()
-            .timeout(LOAD_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        let http = crate::probe_client(PROBE_TIMEOUT)?;
+        let load_http = crate::probe_client(LOAD_TIMEOUT)?;
         Ok(Self {
             http,
             load_http,

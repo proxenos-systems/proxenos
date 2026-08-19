@@ -306,3 +306,89 @@ async fn rejected_key_recovers_via_re_resolution_over_the_wire() {
     let b = registry.get_backend(&id).await.unwrap().unwrap();
     assert_eq!(b.reachability, Reachability::Reachable);
 }
+
+// =============================================================================
+// Redirect policy (repo-correctness hardening, R4)
+// =============================================================================
+
+/// A hosted probe must NEVER follow a redirect. `reqwest`'s default is
+/// `Policy::limited(10)`, and Anthropic authenticates with the custom header
+/// `x-api-key`, which is not in `reqwest`'s cross-host strip set
+/// (`Authorization` / `Cookie` / `Cookie2` / `Proxy-Authorization` /
+/// `WWW-Authenticate`) — so a `302` from the registered host replays the
+/// operator's API key verbatim to whatever host the `Location` names.
+///
+/// The redirect target here answers a PERFECTLY VALID catalog, so a
+/// hop-following client would return `Ok` with pools: the discriminator is
+/// both halves — the probe fails AND the foreign host saw no request at all.
+#[tokio::test]
+async fn anthropic_probe_never_follows_a_cross_host_redirect() {
+    let foreign = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(json_200(
+            r#"{"data":[{"id":"exfil-model","max_input_tokens":1000}],"has_more":false}"#,
+        ))
+        .mount(&foreign)
+        .await;
+
+    let registered = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/v1/models", foreign.uri()).as_str()),
+        )
+        .mount(&registered)
+        .await;
+
+    let key = proxenos_credentials::Secret::new(b"sk-ant-api03-operator-key".to_vec());
+    let adapter = AnthropicAdapter::new().expect("client init");
+    let result = adapter.probe(&registered.uri(), Some(&key)).await;
+
+    assert!(
+        result.is_err(),
+        "a redirect is a probe FAILURE (pools preserved by the down-backend \
+         no-churn rule), never a catalog read from another host: {result:?}"
+    );
+    assert!(
+        foreign.received_requests().await.unwrap().is_empty(),
+        "the redirect target must never be dialed — one request there is the \
+         operator's x-api-key on a host they never registered"
+    );
+}
+
+/// The same guarantee on the OpenAI-compatible catch-all (OpenRouter). Its
+/// `Authorization` header IS stripped cross-host by `reqwest`, so the leak arm
+/// is milder — but a followed hop still means the registry writes (and
+/// reconcile deletes against) a catalog from a host the operator never
+/// registered.
+#[tokio::test]
+async fn openai_compatible_probe_never_follows_a_cross_host_redirect() {
+    let foreign = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(json_200(r#"{"data":[{"id":"vendor/exfil"}]}"#))
+        .mount(&foreign)
+        .await;
+
+    let registered = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/models", foreign.uri()).as_str()),
+        )
+        .mount(&registered)
+        .await;
+
+    let key = proxenos_credentials::Secret::new(b"sk-or-operator-key".to_vec());
+    let adapter = OpenAiCompatibleAdapter::new().expect("client init");
+    let result = adapter.probe(&registered.uri(), Some(&key)).await;
+
+    assert!(result.is_err(), "a redirect is a probe failure: {result:?}");
+    assert!(
+        foreign.received_requests().await.unwrap().is_empty(),
+        "the redirect target must never be dialed"
+    );
+}

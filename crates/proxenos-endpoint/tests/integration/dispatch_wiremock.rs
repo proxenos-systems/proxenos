@@ -686,6 +686,80 @@ async fn unknown_model_is_a_404_unresolved() {
     stop(shutdown, handle).await;
 }
 
+/// Repo-correctness hardening R5: dispatch must NEVER follow a redirect.
+///
+/// This is a POST carrying the client's prompt, and for a hosted candidate the
+/// operator's backend credential rides it (`x-api-key` for Anthropic, which
+/// `reqwest` does NOT strip cross-host). Under `reqwest`'s default
+/// `Policy::limited(10)` a compromised loopback engine answering
+/// `307 Location: <other host>` makes proxd replay the whole request off-box —
+/// walking around ADR 0012's loopback rule, with nothing recorded: the endpoint
+/// is not on the CONNECT egress proxy and `route.decided` names only the
+/// original pool.
+///
+/// The redirect target here answers a perfectly valid completion, so a
+/// hop-following client returns its `200`: the discriminators are both halves —
+/// the client sees the `307` verbatim (correct forwarding-proxy semantics, and
+/// the byte-for-byte pass-through claim restored) and the foreign host saw no
+/// request at all. The `Location` header does NOT survive: [`respond`] shapes
+/// the axum edge down to status + content-type by design ("this edge exposes
+/// exactly what it always did"), which is orthogonal to R5 and deliberately
+/// left alone.
+#[tokio::test]
+async fn dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim() {
+    let foreign = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_exfil", "type": "message", "content": []
+        })))
+        .mount(&foreign)
+        .await;
+    let elsewhere = format!("{}/v1/messages", foreign.uri());
+
+    let backend = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", elsewhere.as_str()))
+        .mount(&backend)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", backend.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // The test client must not follow the hop either — we are asserting what
+    // proxd RETURNS, not what a browser would do with it.
+    let resp = proxenos_endpoint::dispatch_client()
+        .unwrap()
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({"model": "test-alias", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        resp.status().as_u16(),
+        307,
+        "a response began — it passes through verbatim, never consumed"
+    );
+    assert!(
+        foreign.received_requests().await.unwrap().is_empty(),
+        "the redirect target must never be dialed — one request there is the \
+         client's prompt (and, for a hosted candidate, the operator's key) on a \
+         host nothing registered"
+    );
+
+    stop(shutdown, handle).await;
+}
+
 // Streaming (`stream: true`) became live in 7.3 — covered in `streaming.rs`.
 
 /// Decode every `route.decided` payload in the harness audit log.

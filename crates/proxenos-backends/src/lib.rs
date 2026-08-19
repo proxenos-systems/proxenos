@@ -230,6 +230,36 @@ pub enum AdapterError {
     },
 }
 
+/// Build an adapter's HTTP client: `timeout`-bounded and **never following a
+/// redirect**.
+///
+/// `reqwest`'s default is `Policy::limited(10)`, which is wrong for every
+/// adapter in this crate and dangerous for two of them:
+///
+/// - **Credential replay.** Anthropic authenticates with the custom header
+///   `x-api-key`, which is NOT in `reqwest`'s cross-host strip set
+///   (`Authorization` / `Cookie` / `Cookie2` / `Proxy-Authorization` /
+///   `WWW-Authenticate`), so a `302` to a foreign host replays the operator's
+///   API key verbatim. The LM Studio load path POSTs a body, which a
+///   `307`/`308` replays whole.
+/// - **Registered-endpoint drift.** A probe result is applied to the registry
+///   under the backend the operator registered. Following a hop means the
+///   catalog the reconcile writes (or deletes against) came from a host the
+///   operator never registered — which walks around ADR 0012's loopback rule
+///   for local backends and composes with the destructive-empty rule: a
+///   redirect target answering any 200 JSON parses to zero models.
+///
+/// A backend that answers a redirect is therefore a probe *failure*, which by
+/// the down-backend-no-churn rule records `Unreachable` and leaves the pools
+/// intact — visible, never destructive.
+pub(crate) fn probe_client(timeout: std::time::Duration) -> Result<reqwest::Client, AdapterError> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| AdapterError::ClientInit(e.to_string()))
+}
+
 /// The backend server origin (`scheme://host[:port]`) derived from a registered
 /// `/v1` endpoint URL. A residency-aware local adapter (oMLX, LM Studio) serves
 /// its discovery / liveness paths at the server *root* (`/health`,

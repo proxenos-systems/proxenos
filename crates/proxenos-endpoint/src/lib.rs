@@ -58,7 +58,7 @@ pub use serve::{
     ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
     ServeTarget, resolve_serve_target, serve_target,
 };
-pub use state::EndpointState;
+pub use state::{EndpointState, dispatch_client};
 // The wire flavor lives in the routing crate (the filter owner); re-exported here
 // so the endpoint's public error surface (`EndpointError`) is self-contained.
 pub use proxenos_routing::ApiFlavor;

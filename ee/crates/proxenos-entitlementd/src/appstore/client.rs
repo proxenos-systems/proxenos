@@ -297,9 +297,15 @@ impl AppStoreServerApi {
             Environment::Sandbox => SANDBOX_BASE_URL,
             Environment::Xcode => return Err(ClientError::NoXcodeEnvironment),
         };
+        // No redirect following: `base_url` is the ONE host this client may
+        // reach (pinned by the wiring test below), and the signed-JWT POSTs
+        // would replay their body on a `307`/`308`. `reqwest`'s default is
+        // `Policy::limited(10)` — the workspace rule is that a client carrying
+        // a credential never follows a hop.
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
             .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             credentials,
