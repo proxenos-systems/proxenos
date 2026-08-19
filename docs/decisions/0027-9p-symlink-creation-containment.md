@@ -62,8 +62,12 @@ precedent: the published crate vendored verbatim (LICENSE + provenance
 retained, version stays 0.3.2 so the `p9 = "0.3"` requirement is
 satisfied, workspace-`exclude`d so the gate never lints third-party
 code), one patched file (`src/server/mod.rs`), and a sibling
-`third_party/p9-symlink-policy.patch` carrying the rationale header +
-unified diff. `p9_wire_format_derive` stays a registry dep — untouched,
+`third_party/p9-server-hardening.patch` carrying the rationale header +
+unified diff. (That file was `p9-symlink-policy.patch` until the
+repo-correctness M1 batch added a second knob — a per-connection
+`max_fids` ceiling; `scripts/check-third-party-drift.sh` allows exactly
+one sibling patch per vendored crate, so the two share one file and it is
+named for the crate, not for one of its knobs.) `p9_wire_format_derive` stays a registry dep — untouched,
 not vendored.
 
 The patch adds `Config.allow_symlinks: bool`, **default false** — the
@@ -199,7 +203,7 @@ arcbox-vz precedent already carries `unsafe`); named here, not slid past.
 - The workspace carries a vendored dependency with a security-relevant
   local patch. Bounded: one file, one leaf method + one config field,
   default-off, diff-documented, exit condition recorded. Review burden
-  on future `p9` bumps: re-apply `p9-symlink-policy.patch`, re-run the
+  on future `p9` bumps: re-apply `p9-server-hardening.patch`, re-run the
   escape suite (which never trusted the crate anyway).
 - Host-side tools remain the operator's own responsibility outside the
   share root only insofar as the residual above — the honest statement

@@ -33,6 +33,7 @@ use proxenos_sandbox::backend::FirecrackerBackend;
 use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
 };
+use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::inference::{
     BoxedInferenceStream, InferenceChannelHandle, InferenceConnectionSink,
@@ -172,7 +173,31 @@ async fn build_deps() -> FixtureDeps {
 }
 
 async fn build_fixture() -> Fixture {
-    build_fixture_with(build_deps().await, PathBuf::from(FAKE_VMM), None, None)
+    build_fixture_with(
+        build_deps().await,
+        PathBuf::from(FAKE_VMM),
+        None,
+        None,
+        probe_landlock_support(),
+    )
+}
+
+/// [`build_fixture`] with the Landlock answer forced through the backend's
+/// `new_with_landlock` seam, so the writable-`Bind` create gate can be
+/// exercised in BOTH directions on any Linux host — the probe otherwise
+/// reports only whatever the running kernel happens to be.
+///
+/// Forcing [`LandlockSupport::Enforcing`] serves nothing unconfined even on
+/// a Landlock-less host: these are fake-VMM tests, so no guest ever dials
+/// the share mux and `serve_p9_connection` is never entered.
+async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
+    build_fixture_with(
+        build_deps().await,
+        PathBuf::from(FAKE_VMM),
+        None,
+        None,
+        landlock,
+    )
 }
 
 /// The byzantion/8.4 wired fixture: the fake VMM plus a REAL
@@ -188,7 +213,13 @@ async fn build_wired_fixture() -> Fixture {
         deps.sandbox_store.clone(),
     ));
     let sink = Arc::new(RecordingSink::default());
-    build_fixture_with(deps, PathBuf::from(FAKE_VMM), Some(egress), Some(sink))
+    build_fixture_with(
+        deps,
+        PathBuf::from(FAKE_VMM),
+        Some(egress),
+        Some(sink),
+        probe_landlock_support(),
+    )
 }
 
 /// Assemble a [`Fixture`] from a dep set + the VMM binary and the
@@ -201,19 +232,23 @@ fn build_fixture_with(
     firecracker_binary: PathBuf,
     egress: Option<Arc<EgressProxy>>,
     sink: Option<Arc<RecordingSink>>,
+    landlock: LandlockSupport,
 ) -> Fixture {
-    let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
-        state_dir: deps.state_dir.clone(),
-        store: deps.sandbox_store.clone(),
-        audit: deps.audit.clone(),
-        attribution: deps.attribution,
-        broker: deps.broker,
-        firecracker_binary,
-        guest_kernel: deps.guest_kernel,
-        guest_rootdisk: deps.guest_rootdisk,
-        egress: egress.clone(),
-        inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
-    }));
+    let backend = Arc::new(FirecrackerBackend::new_with_landlock(
+        FirecrackerBackendDeps {
+            state_dir: deps.state_dir.clone(),
+            store: deps.sandbox_store.clone(),
+            audit: deps.audit.clone(),
+            attribution: deps.attribution,
+            broker: deps.broker,
+            firecracker_binary,
+            guest_kernel: deps.guest_kernel,
+            guest_rootdisk: deps.guest_rootdisk,
+            egress: egress.clone(),
+            inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
+        },
+        landlock,
+    ));
 
     Fixture {
         _tmp: deps.tmp,
@@ -373,7 +408,13 @@ async fn build_live_fixture() -> Option<Fixture> {
         deps.sandbox_store.clone(),
     ));
     let sink = Arc::new(RecordingSink::default());
-    Some(build_fixture_with(deps, binary, Some(egress), Some(sink)))
+    Some(build_fixture_with(
+        deps,
+        binary,
+        Some(egress),
+        Some(sink),
+        probe_landlock_support(),
+    ))
 }
 
 impl Fixture {
@@ -1092,9 +1133,10 @@ async fn control_mux_rejects_wrong_nonce() {
 /// landlock RW set, and binds the share mux (`v.sock_52003`) before start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_ro_bind_refused_writable_bind_accepted() {
-    use proxenos_sandbox::backend::kernel_features::KernelFeatures;
-
-    let fx = build_fixture().await;
+    // Landlock forced ON through the seam: the acceptance arm is about the
+    // 9p share wiring, not about this host's LSM, so it must run on every
+    // Linux lane rather than self-skipping where landlock is unavailable.
+    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
 
     // A read-only Bind is refused (naming the phase-9 PRD), before any
     // spawn — no row written. This arm is independent of landlock.
@@ -1129,18 +1171,10 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         "a refused read-only Bind create must leave no row"
     );
 
-    // A writable Bind is served as a 9p share — but only on a Landlock-v2
-    // host (fail-closed: the per-thread landlock is the sole fs confinement
-    // for a share). On an older kernel the writable Bind is itself refused,
-    // so the acceptance arm has nothing to prove; skip it there.
-    if !KernelFeatures::probe().landlock_v2 {
-        eprintln!(
-            "landlock v2 unavailable: skipping the writable-Bind acceptance arm \
-             (production refuses it at create on this kernel)"
-        );
-        return;
-    }
-
+    // A writable Bind is served as a 9p share. Fail-closed: the per-thread
+    // landlock is the sole fs confinement for a share, so a host that cannot
+    // arm one refuses instead — that direction is
+    // `create_refuses_writable_bind_when_landlock_is_unenforceable`.
     let host_share = fx.state_dir.join("share-host");
     std::fs::create_dir_all(&host_share).unwrap();
     let mut rw_spec = native_vm_spec();
@@ -1182,6 +1216,90 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         "the 9p share mux (v.sock_52003) must be bound before start"
     );
 
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+}
+
+/// M1 / R1 acceptance (`docs/prds/repo-correctness-hardening.md`): with
+/// Landlock unavailable, a writable host `Bind` is REFUSED at create — no
+/// unconfined 9P2000.L server is ever spawned.
+///
+/// This is the assertion the pre-fix suite was structurally incapable of
+/// making. The create-time gate read `KernelFeatures::probe().landlock_v2`
+/// — `kernel_at_least(5, 19)`, a `/proc/sys/kernel/osrelease` parse — inline
+/// inside `create`, so on the ≥ 5.19 hosts every lane runs on it was
+/// unconditionally `true` and no test could force it `false`. Meanwhile the
+/// confinement tests all self-skipped when landlock was genuinely missing.
+/// Green everywhere, and a ≥ 5.19 host with the LSM off served a hostile
+/// guest an unconfined server at daemon-euid.
+///
+/// The refusal is bounded: it is per-writable-`Bind`, not per-sandbox — the
+/// no-`Bind` arm below is what pins that, and it is what makes the fix
+/// deployable rather than an outage on Landlock-less hosts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Unavailable).await;
+
+    let host_share = fx.state_dir.join("share-host");
+    std::fs::create_dir_all(&host_share).unwrap();
+    let mut rw_spec = native_vm_spec();
+    rw_spec.mounts = vec![Mount::Bind {
+        host: host_share.clone(),
+        guest: "/workspace".into(),
+        readonly: false,
+    }];
+    let err = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            rw_spec,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("Landlock")),
+        "expected a typed Landlock refusal for a writable Bind, got {err:?}"
+    );
+
+    // The refusal fires before SandboxId allocation, so there is no row, no
+    // per-sandbox dir, and — the property that matters — no share listener
+    // and no serving thread.
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused writable Bind must leave no row"
+    );
+    let fc_dir = fx.state_dir.join("fc");
+    assert!(
+        !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+        "a refused writable Bind must bind no share mux (no per-sandbox dir)"
+    );
+
+    // Bounded, not a blanket outage: the SAME Landlock-less backend still
+    // creates a sandbox with no writable Bind. Only the share plane — whose
+    // sole filesystem boundary is the landlock the host cannot arm — is
+    // refused.
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a spec with no writable Bind must still create without landlock");
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
         .await

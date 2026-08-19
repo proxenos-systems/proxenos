@@ -20,5 +20,14 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
+# The Landlock availability probe for the micro-VM tier's writable-share
+# advisory. Already a workspace dependency (proxenos-sandbox links it), so
+# this is graph-neutral. This binary is deliberately backend-crate-free —
+# the Windows-arm precedent — so it duplicates the ~10-line probe rather
+# than importing `proxenos_sandbox::backend::kernel_features`, exactly as
+# it already duplicates FIRECRACKER_PINNED_VERSION_LINE.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+
 [lints]
 workspace = true

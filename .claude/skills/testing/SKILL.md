@@ -134,6 +134,18 @@ there. Check `panoptest list` names the suites you expect before trusting a run.
   cgroup v2. On Ubuntu CI:
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first. A
   prebuilt rootfs can be supplied via `PROXENOS_PREBUILT_BASE_IMAGE`.
+- **Landlock deferrals are greppable and can be forbidden.** The Firecracker
+  9p share tests drive a fail-closed server, so on a host that cannot arm a
+  Landlock ruleset the connection is (correctly) closed and the test cannot
+  run. Those tests print `DEFERRED[landlock-unenforceable]: <test>` and
+  return. Set **`PROXENOS_REQUIRE_LANDLOCK=1`** to turn every such deferral
+  into a hard failure — CI's Linux job sets it, and so should any lane whose
+  job is to prove the confinement. Grep the token to see what a run actually
+  skipped.
+  **`p9_share_closed_when_confinement_cannot_be_armed` never defers** — it
+  forces the failure through a nonexistent share root, so it asserts the
+  fail-closed property on every Linux lane regardless of the host's LSM. If
+  you are looking for the one test that proves the 9p boundary, that is it.
 - macOS AVF tests are **opt-in** behind `PROXENOS_LIVE_AVF_TESTS` (they boot real
   microVMs — slow). The default `nextest`/`gate.sh` run skips them in milliseconds.
   Run them with `scripts/gate.sh avf` (focused AVF suite) or

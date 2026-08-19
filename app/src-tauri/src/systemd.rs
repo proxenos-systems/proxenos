@@ -213,6 +213,7 @@ fn unit_contents(proxd: &Path) -> String {
          ExecStart=\"{path}\"\n\
          Restart=on-failure\n\
          RestartSec=2\n\
+         LimitNOFILE=65536\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -456,6 +457,11 @@ mod tests {
         assert!(s.contains("WantedBy=default.target"));
         assert!(s.starts_with("[Unit]"));
         assert!(s.contains("Type=simple"));
+        // R3: the 9p share plane's fid ceiling is a bound on the daemon's own
+        // descriptors (MAX_P9_SHARES x P9_MAX_FIDS_PER_CONNECTION per
+        // sandbox). The daemon raises its own soft limit at startup; this
+        // raises the hard ceiling that raise is bounded by.
+        assert!(s.contains("LimitNOFILE=65536"));
     }
 
     #[test]

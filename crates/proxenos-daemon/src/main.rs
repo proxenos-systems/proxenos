@@ -707,6 +707,15 @@ async fn main() -> anyhow::Result<()> {
             use proxenos_sandbox::backend::firecracker::{
                 FirecrackerBackend, FirecrackerBackendDeps, probe_host,
             };
+            // R3: the 9p share plane's per-connection fid ceiling is a bound
+            // on THIS process's descriptors — one host fd per fid. A ceiling
+            // above our own RLIMIT_NOFILE bounds nothing (we would hit EMFILE
+            // daemon-wide first: the SQLite pool, the IPC accept, every other
+            // sandbox's control channel). Raise the soft limit toward the
+            // budget before the tier is offered. Best-effort: a host that
+            // cannot get there is a WARN naming the number, not a startup
+            // refusal.
+            proxenos_sandbox::backend::raise_nofile_soft_limit();
             let fc_binary: std::path::PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
                 .map(std::path::PathBuf::from)
                 .or_else(|| {
