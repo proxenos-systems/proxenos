@@ -44,7 +44,16 @@ use zeroize::Zeroize;
 /// One value per active sandbox post-handshake. Cloning the
 /// outgoing-frame sender is cheap (mpsc Sender is Clone) so
 /// concurrent `exec_in` calls share access.
-#[derive(Debug)]
+///
+/// The whole handle is `Clone` for the same reason: every field is an
+/// `mpsc::Sender` or an `Arc`, so a clone shares the SAME owner task
+/// and the SAME registration maps. That lets `ControlHost`'s
+/// exec/attach paths lift a channel out of the `live_control_channels`
+/// map and DROP the read guard before doing anything that can block —
+/// tokio's `RwLock` is write-preferring, so a reader parked on a full
+/// bounded channel would otherwise queue `destroy`'s writer and, behind
+/// it, every subsequent reader for the whole backend (R21).
+#[derive(Debug, Clone)]
 pub struct LiveControlChannel {
     /// Cloneable send handle into the owner task. The backend's
     /// `exec_in` and `signal` push frames here.
@@ -388,16 +397,25 @@ async fn owner_task(
     active_attaches.lock().await.clear();
 }
 
+/// Route an `ExecOutput` chunk to its live exec slot.
+///
+/// The slot's sender is CLONED OUT and the mutex dropped before the
+/// bounded `send` is awaited (R21/N5). Holding it across the send let a
+/// stalled exec consumer block the owner task's inbound arm, which
+/// stops its outbound drain, which fills `outgoing` — the mechanism
+/// that parks `attach_in` and wedges the backend's control plane.
 async fn route_exec_output(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, out: ExecOutput) {
-    let execs = active_execs.lock().await;
-    let Some(slot) = execs.get(&out.exec_id) else {
-        return;
-    };
     let stdout_disc = proxenos_proto::sandbox_control::exec_output::Stream::Stdout as i32;
-    let tx = if out.stream == stdout_disc {
-        &slot.stdout_tx
-    } else {
-        &slot.stderr_tx
+    let tx = {
+        let execs = active_execs.lock().await;
+        let Some(slot) = execs.get(&out.exec_id) else {
+            return;
+        };
+        if out.stream == stdout_disc {
+            slot.stdout_tx.clone()
+        } else {
+            slot.stderr_tx.clone()
+        }
     };
     let _ = tx.send(out.chunk).await;
 }
@@ -405,15 +423,21 @@ async fn route_exec_output(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, 
 /// Route a `PtyOutput` chunk to its live attach slot. No slot means
 /// output racing teardown (trailing bytes after a `PtyClose` /
 /// after the exit) — dropped deliberately; the consumer is gone.
+///
+/// Sender cloned out and the mutex dropped before the bounded send —
+/// see [`route_exec_output`] (R21/N5).
 async fn route_pty_output(
     active_attaches: &Arc<Mutex<HashMap<i64, ActiveAttach>>>,
     out: PtyOutput,
 ) {
-    let attaches = active_attaches.lock().await;
-    let Some(slot) = attaches.get(&out.exec_id) else {
-        return;
+    let event_tx = {
+        let attaches = active_attaches.lock().await;
+        let Some(slot) = attaches.get(&out.exec_id) else {
+            return;
+        };
+        slot.event_tx.clone()
     };
-    let _ = slot.event_tx.send(AttachEvent::Output(out.chunk)).await;
+    let _ = event_tx.send(AttachEvent::Output(out.chunk)).await;
 }
 
 /// Route an `ExitFrame` to whichever table owns the exec_id (the two
@@ -437,5 +461,121 @@ async fn route_exit_frame(
         && let Some(tx) = slot.exit_tx.take()
     {
         let _ = tx.send(exit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// N5 (repo-correctness hardening): the routing helpers must not
+    /// hold their registration mutex across the bounded send.
+    ///
+    /// This is the mechanism that makes R21 reachable. `owner_task`'s
+    /// inbound arm calls `route_exec_output`/`route_pty_output`; if
+    /// either parks WITH the mutex held, the owner task stops draining
+    /// `outgoing_rx`, `outgoing` (bounded 64) fills, and every
+    /// `exec_in`/`attach_in`/`signal` on that sandbox parks on the
+    /// send. Holding the mutex additionally blocks `exec_in`'s slot
+    /// registration and `cleanup_active_exec`, so a single stalled
+    /// consumer freezes the channel's whole bookkeeping surface.
+    ///
+    /// Saturate a slot's stream sender, park the router on it, and
+    /// assert the map is still lockable.
+    #[tokio::test]
+    async fn route_exec_output_parked_on_a_full_slot_still_releases_the_map() {
+        let (stdout_tx, _stdout_rx_keepalive) = mpsc::channel::<Vec<u8>>(1);
+        stdout_tx.send(b"prime".to_vec()).await.unwrap();
+        let (stderr_tx, _stderr_rx) = mpsc::channel::<Vec<u8>>(1);
+        let (exit_tx, _exit_rx) = oneshot::channel::<ExitFrame>();
+
+        let active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        active_execs.lock().await.insert(
+            7,
+            ActiveExec {
+                stdout_tx,
+                stderr_tx,
+                exit_tx: Some(exit_tx),
+            },
+        );
+
+        let routing = tokio::spawn({
+            let active_execs = Arc::clone(&active_execs);
+            async move {
+                route_exec_output(
+                    &active_execs,
+                    ExecOutput {
+                        exec_id: 7,
+                        stream: proxenos_proto::sandbox_control::exec_output::Stream::Stdout as i32,
+                        chunk: b"blocked".to_vec(),
+                    },
+                )
+                .await;
+            }
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !routing.is_finished(),
+            "the router must still be parked on the full slot for this test to mean anything"
+        );
+
+        let locked =
+            tokio::time::timeout(std::time::Duration::from_secs(2), active_execs.lock()).await;
+        assert!(
+            locked.is_ok(),
+            "a router parked on a full stream channel must not hold active_execs — exec_in's \
+             registration and cleanup_active_exec both take it"
+        );
+
+        routing.abort();
+    }
+
+    /// The `route_pty_output` twin of the above.
+    #[tokio::test]
+    async fn route_pty_output_parked_on_a_full_slot_still_releases_the_map() {
+        let (event_tx, _event_rx_keepalive) = mpsc::channel::<AttachEvent>(1);
+        event_tx
+            .send(AttachEvent::Output(b"prime".to_vec()))
+            .await
+            .unwrap();
+        let (exit_tx, _exit_rx) = oneshot::channel::<ExitFrame>();
+
+        let active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        active_attaches.lock().await.insert(
+            9,
+            ActiveAttach {
+                event_tx,
+                exit_tx: Some(exit_tx),
+            },
+        );
+
+        let routing = tokio::spawn({
+            let active_attaches = Arc::clone(&active_attaches);
+            async move {
+                route_pty_output(
+                    &active_attaches,
+                    PtyOutput {
+                        exec_id: 9,
+                        chunk: b"blocked".to_vec(),
+                    },
+                )
+                .await;
+            }
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!routing.is_finished(), "the router must still be parked");
+
+        let locked =
+            tokio::time::timeout(std::time::Duration::from_secs(2), active_attaches.lock()).await;
+        assert!(
+            locked.is_ok(),
+            "a router parked on a full attach channel must not hold active_attaches"
+        );
+
+        routing.abort();
     }
 }

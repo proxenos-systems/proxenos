@@ -33,7 +33,9 @@
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
+use crate::backend::control_host::PendingCredentials;
 use crate::backend::gate::ExitGate;
+use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use proxenos_audit::{AuditLog, AuditLogExt};
@@ -67,6 +69,16 @@ pub(super) struct Context {
     pub cid: u32,
     pub live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred to post-handshake
+    /// delivery. Cleared here so an unobserved exit leaves none behind
+    /// (R20) — before this, only `destroy()` cleared them, on any of
+    /// the four backends.
+    pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// Egress proxy, when wired. The sandbox's policy registration is
+    /// removed here so an unobserved exit does not leak it — the three
+    /// `unregister_sandbox_policy` call sites used to be in `destroy()`
+    /// ONLY, which every backend acknowledged in a comment (R20).
+    pub egress: Option<Arc<EgressProxy>>,
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::firecracker::ActiveVm>>>,
     /// The per-sandbox socket dir (`<state_dir>/fc/<id>`), removed
     /// best-effort on supervisor-owned termination.
@@ -156,6 +168,12 @@ async fn run(mut ctx: Context) {
         ctx.gate
             .wall_clock_kill_started
             .store(true, Ordering::Release);
+        // Unlike `destroy`, this site needs no PID-reuse guard (R16):
+        // `ctx.child` is owned here and has not been `wait()`ed, so the
+        // kernel cannot have reaped the PID, and it therefore cannot
+        // have been recycled. `destroy` has no such ownership — the
+        // supervisor may already have reaped the corpse — which is why
+        // it goes through `killpg_if_identity_matches`.
         super::firecracker::killpg_sigkill(ctx.pgid);
         // Reap the corpse so the kill leaves no zombie.
         let _ = ctx.child.wait().await;
@@ -204,6 +222,13 @@ async fn run(mut ctx: Context) {
         .await
         .remove(&ctx.sandbox_id);
     let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    ctx.pending_credentials
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
 
     let when = OffsetDateTime::now_utc();
     let _ = ctx

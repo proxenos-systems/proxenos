@@ -28,10 +28,13 @@
 //! - [`registry`] — the [`SandboxRegistry`] supervisor trait. The
 //!   shape is final; implementations land in 4.7 by composing the
 //!   backends below.
-//! - [`backend`] — marker traits [`NativeSandboxBackend`] and
-//!   [`WasmSandboxBackend`]. Method surfaces are deliberately empty
-//!   in 4.1 — the concrete implementers (Linux/youki in 4.4, macOS
-//!   VM in 4.5, Wasmtime in 4.6) finalize them when they land.
+//! - [`backend`] — traits [`NativeSandboxBackend`] and
+//!   [`WasmSandboxBackend`]. Surfaces were deliberately empty in 4.1;
+//!   the concrete implementers (Linux/youki in 4.4, macOS VM in 4.5,
+//!   Wasmtime in 4.6) finalized them when they landed.
+//!   `NativeSandboxBackend` since gained ONE method beyond `name()` —
+//!   `teardown_snapshot`, an observation, not an operation
+//!   (repo-correctness hardening, M6).
 //! - [`wasm`] — the [`WasmRuntime`] trait (full surface from PRD),
 //!   the [`DaemonBridge`] marker trait (host-function shapes are an
 //!   implementation detail of the 4.6 Wasmtime impl), and stub

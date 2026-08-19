@@ -994,18 +994,32 @@ fn read_proc_cmdline() -> String {
 /// Parse a kernel command line into key/value pairs.
 ///
 /// Tokens are whitespace-separated. Each token is split on its
-/// first `=`; a token with no `=` yields an empty value. Repeated
-/// keys: last write wins (matches the kernel's own boolean-flag
-/// override semantics).
+/// first `=`; a token with no `=` yields an empty value.
+///
+/// Repeated keys resolve by NAMESPACE (R24, repo-correctness hardening):
+///
+/// - **`proxenos.*` keys: FIRST write wins.** Every legitimate `proxenos.*`
+///   token is emitted by the backend BEFORE the attacker-influenceable
+///   `proxenos.env.<i>` carry, so a forged duplicate appended later loses.
+///   This is defence in DEPTH, not the fix: the fix is host-side, refusing a
+///   literal that could forge a token at all (`validate_cmdline_env_literal`).
+///   It has to be, because this cannot defend `init=` — the kernel consumes
+///   that before the entrypoint exists.
+/// - **every other key: last write wins**, matching the kernel's own
+///   boolean-flag override semantics for the tokens the kernel itself reads.
 fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
-    s.split_whitespace()
-        .filter_map(|tok| {
-            let mut split = tok.splitn(2, '=');
-            let k = split.next()?;
-            let v = split.next().unwrap_or("");
-            Some((k, v))
-        })
-        .collect()
+    let mut out: HashMap<&str, &str> = HashMap::new();
+    for tok in s.split_whitespace() {
+        let mut split = tok.splitn(2, '=');
+        let Some(k) = split.next() else { continue };
+        let v = split.next().unwrap_or("");
+        if k.starts_with("proxenos.") {
+            out.entry(k).or_insert(v);
+        } else {
+            out.insert(k, v);
+        }
+    }
+    out
 }
 
 /// `proxenos.transport` values that select the kernel-cmdline VM identity
@@ -2253,8 +2267,35 @@ mod tests {
 
     #[test]
     fn parse_cmdline_repeated_key_last_wins() {
+        // Non-`proxenos.*` keys keep the kernel's own override semantics.
         let m = parse_cmdline("foo=a foo=b foo=c");
         assert_eq!(m.get("foo"), Some(&"c"));
+    }
+
+    /// R24 (repo-correctness hardening): a `proxenos.*` key resolves to its
+    /// FIRST occurrence, so a token forged by an appended duplicate loses.
+    ///
+    /// The daemon emits every legitimate `proxenos.*` token before the
+    /// `proxenos.env.<i>` carry, which is the only attacker-influenceable
+    /// part of the line. Pre-fix this parsed last-wins, so
+    /// `proxenos.seccomp=off` appended by a spec env value whose text
+    /// contained a space silently disabled the whole in-guest MAC stack
+    /// (no_new_privs + landlock + the seccomp allow-list, ADR 0023
+    /// decision 5).
+    #[test]
+    fn a_repeated_proxenos_key_resolves_to_the_first_write() {
+        let forged = "proxenos.sandbox_id=real proxenos.seccomp=allowlist \
+                      proxenos.transport=vsock proxenos.env.0=X=y \
+                      proxenos.seccomp=off proxenos.transport=uds \
+                      proxenos.sandbox_id=attacker";
+        let m = parse_cmdline(forged);
+        assert_eq!(m.get("proxenos.seccomp"), Some(&"allowlist"));
+        assert_eq!(m.get("proxenos.transport"), Some(&"vsock"));
+        assert_eq!(m.get("proxenos.sandbox_id"), Some(&"real"));
+        assert!(
+            is_vm_transport(&m),
+            "a forged proxenos.transport must not knock the guest off the VM path"
+        );
     }
 
     #[test]

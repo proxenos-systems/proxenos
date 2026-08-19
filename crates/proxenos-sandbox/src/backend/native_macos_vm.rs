@@ -262,6 +262,29 @@ pub struct NativeMacOsVmBackend {
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
+    /// Serializes AVF VM STARTS within this daemon process (R23).
+    ///
+    /// `arcbox-vz 0.1.6`'s `VirtualMachine::start` routes every
+    /// invocation's completion through ONE process-global
+    /// `OnceLock<Mutex<Option<oneshot::Sender<..>>>>`
+    /// (`third_party/arcbox-vz/src/vm.rs`), so a second concurrent
+    /// start overwrites the first's sender: start A gets a SPURIOUS
+    /// "Start operation cancelled" for a VM that in fact started, and
+    /// A's real completion is later delivered to B — a spurious
+    /// SUCCESS for a VM whose state was never confirmed. The daemon
+    /// permits exactly that: `SubmitLaunchRecipe` detaches a task per
+    /// submission, so two back-to-back submissions on ONE session
+    /// produce two concurrent `create()` calls in one address space.
+    /// Nothing else serialized them — the `avf-vms` nextest group and
+    /// `PROXENOS_TEST_VM_CONCURRENCY` are test-harness-only, and every
+    /// live macOS test spawns its own `proxd` subprocess, so the suite
+    /// structurally masks the bug.
+    ///
+    /// Starts are seconds-long but rare, and the collision window is
+    /// the whole VM boot. This is the daemon-side MITIGATION with zero
+    /// vendor divergence; the durable fix is a per-call sender in the
+    /// vendored crate.
+    avf_start_lock: Arc<tokio::sync::Mutex<()>>,
     /// Monotonically-increasing CID allocator. Starts at 3
     /// (Decision 4: CIDs 0, 1, 2 are reserved). Process-local;
     /// daemon restart resets to 3 — reconcile marks all surviving
@@ -300,6 +323,7 @@ impl NativeMacOsVmBackend {
             egress: deps.egress,
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
+            avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
@@ -494,6 +518,65 @@ impl NativeMacOsVmBackend {
         }
     }
 
+    /// Take this backend's AVF start slot; `create()` holds the
+    /// returned guard across [`Self::start_vm_async`] and drops it the
+    /// moment the start resolves (R23). See
+    /// [`avf_start_lock`](Self::avf_start_lock) for why the vendored
+    /// crate cannot take two concurrent starts.
+    ///
+    /// A separate method rather than an inline `lock().await` so the
+    /// non-overlap property is exercisable without a VM — see
+    /// `avf_start_slots_never_overlap`.
+    async fn acquire_avf_start_slot(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        Arc::clone(&self.avf_start_lock).lock_owned().await
+    }
+
+    /// The rollback EVERY `create()` failure arm after the vsock
+    /// pre-registration must run: drop the attribution + pending-map
+    /// entries and STOP the VM.
+    ///
+    /// Extracted because the arms drifted (R22): the start-failure arm
+    /// was the only one of five that never stopped the VM it had just
+    /// started. That matters most precisely where it fired — the start
+    /// error includes `start_vm_async`'s 30 s timeout, where the VM may
+    /// be running and merely slow, and R23's cross-talk manufactures a
+    /// spurious start error for a VM that started fine. The
+    /// `sandboxes` row is inserted ~200 lines LATER, so a VM left
+    /// running here has no row for reconcile to find and no handle
+    /// anyone holds: it survives until proxd exits.
+    ///
+    /// `stop_vm_async` is best-effort with its own 12 s timeout and
+    /// refuses politely (via `can_stop`) for a VM that never reached
+    /// Running, so calling it on every arm is safe.
+    async fn rollback_started_vm(
+        &self,
+        sandbox_id: SandboxId,
+        cid: u32,
+        vm: &arcbox_vz::VirtualMachine,
+    ) {
+        self.rollback_pre_start_registrations(sandbox_id, cid).await;
+        let _ = Self::stop_vm_async(vm).await;
+    }
+
+    /// The VM-free half of [`Self::rollback_started_vm`]: drop the
+    /// vsock attribution and both pending maps `create()` populated
+    /// BEFORE the start, so a fast-handshaking guest could not race
+    /// them. Split out because it is the half a host without the AVF
+    /// entitlement can actually test.
+    async fn rollback_pre_start_registrations(&self, sandbox_id: SandboxId, cid: u32) {
+        self.attribution.unregister_vsock(cid).await;
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+    }
+
     /// Best-effort stop with a 12-second outer timeout (longer
     /// than arcbox-vz's internal 10s poll-for-Stopped timeout, so
     /// the inner error path runs preferentially). Used by
@@ -555,6 +638,8 @@ impl NativeMacOsVmBackend {
         for entry in &spec.env {
             match &entry.value {
                 EnvValue::Literal(v) => {
+                    // R24: refuse before it can reach a kernel command line.
+                    super::validate_cmdline_env_literal(&entry.name, v)?;
                     literal_env.push(format!("{}={v}", entry.name));
                 }
                 EnvValue::Credential {
@@ -705,6 +790,8 @@ impl NativeMacOsVmBackend {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
+        // R24: bound the assembled command line before the VM exists.
+        super::check_kernel_cmdline_budget(&cmdline)?;
 
         let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
             &spec,
@@ -751,19 +838,16 @@ impl NativeMacOsVmBackend {
             );
         }
 
-        if let Err(e) = Self::start_vm_async(&vm).await {
-            // Roll back pre-start registrations.
-            self.attribution.unregister_vsock(cid).await;
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
+        // R23: one AVF start at a time within this process. The guard
+        // is dropped as soon as the start resolves — it bounds the
+        // vendored crate's process-global completion sender, nothing
+        // else about the sandbox's lifetime.
+        let started = {
+            let _start_slot = self.acquire_avf_start_slot().await;
+            Self::start_vm_async(&vm).await
+        };
+        if let Err(e) = started {
+            self.rollback_started_vm(sandbox_id, cid, &vm).await;
             self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
@@ -812,18 +896,7 @@ impl NativeMacOsVmBackend {
                 Ok(l) => l,
                 Err(e) => {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                         .await;
                     return Err(err);
@@ -833,18 +906,7 @@ impl NativeMacOsVmBackend {
                 let err = SandboxError::Backend(
                     "avf vm has no socket devices after start (config bug)".into(),
                 );
-                self.attribution.unregister_vsock(cid).await;
-                self.control
-                    .pending_nonces
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                self.control
-                    .pending_credentials
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                let _ = Self::stop_vm_async(&vm).await;
+                self.rollback_started_vm(sandbox_id, cid, &vm).await;
                 self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                     .await;
                 return Err(err);
@@ -871,18 +933,7 @@ impl NativeMacOsVmBackend {
                 Err(detail) => {
                     let err =
                         SandboxError::Backend(format!("avf egress listener install: {detail}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(
                         &spec,
                         "avf_egress_listener_install",
@@ -913,18 +964,7 @@ impl NativeMacOsVmBackend {
                 Err(detail) => {
                     let err =
                         SandboxError::Backend(format!("avf inference listener install: {detail}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(
                         &spec,
                         "avf_inference_listener_install",
@@ -965,18 +1005,7 @@ impl NativeMacOsVmBackend {
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
-            self.attribution.unregister_vsock(cid).await;
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
-            let _ = Self::stop_vm_async(&vm).await;
+            self.rollback_started_vm(sandbox_id, cid, &vm).await;
             return Err(insert_err);
         }
 
@@ -993,6 +1022,8 @@ impl NativeMacOsVmBackend {
             cid,
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
+            pending_credentials: self.control.pending_credentials.clone(),
+            egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
         });
         let listener_task = tokio::spawn(run_vsock_listener_loop(
@@ -1265,6 +1296,29 @@ impl NativeMacOsVmBackend {
 impl super::NativeSandboxBackend for NativeMacOsVmBackend {
     fn name(&self) -> &'static str {
         "native_macos_vm"
+    }
+
+    async fn teardown_snapshot(&self, sandbox_id: SandboxId) -> super::TeardownSnapshot {
+        super::TeardownSnapshot {
+            active_entry: self.active_vms.read().await.contains_key(&sandbox_id),
+            live_control_channel: self.control.has_live_control_channel(sandbox_id).await,
+            pending_nonce: self
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_credentials: self
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            egress_policy: match &self.egress {
+                Some(egress) => Some(egress.is_registered(sandbox_id).await),
+                None => None,
+            },
+        }
     }
 }
 
@@ -1662,6 +1716,112 @@ mod tests {
         let guest =
             unsafe { Connection::from_owned_vsock_fd(guest_half.into_raw_fd(), 0) }.unwrap();
         (daemon, guest)
+    }
+
+    /// R23 mitigation (repo-correctness hardening): AVF starts are
+    /// serialized within a daemon process.
+    ///
+    /// `arcbox-vz 0.1.6`'s `VirtualMachine::start` routes every
+    /// invocation's completion through ONE process-global sender, so a
+    /// second concurrent start overwrites the first's: A gets a
+    /// spurious "Start operation cancelled" for a VM that started, and
+    /// A's real completion is later delivered to B. Two
+    /// `SubmitLaunchRecipe` jobs on ONE session reach that, since each
+    /// submission is a detached task.
+    ///
+    /// This drives the exact primitive `create()` holds across
+    /// `start_vm_async` and asserts the observed concurrency never
+    /// exceeds one. It cannot boot a VM (no entitlement on a plain
+    /// gate host), which is precisely why the slot acquisition is its
+    /// own method.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn avf_start_slots_never_overlap() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let inflight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let backend = Arc::clone(&backend);
+            let inflight = Arc::clone(&inflight);
+            let peak = Arc::clone(&peak);
+            tasks.push(tokio::spawn(async move {
+                let slot = backend.acquire_avf_start_slot().await;
+                let now = inflight.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                peak.fetch_max(now, AtomicOrdering::SeqCst);
+                // Stand in for the seconds-long real start.
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                inflight.fetch_sub(1, AtomicOrdering::SeqCst);
+                drop(slot);
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+
+        assert_eq!(
+            peak.load(AtomicOrdering::SeqCst),
+            1,
+            "arcbox-vz 0.1.6 cannot take two concurrent starts — its completion sender is a \
+             process-global OnceLock and the second start drops the first's"
+        );
+    }
+
+    /// R22 (repo-correctness hardening), the testable half: the
+    /// create-path rollback drops every registration `create()` made
+    /// before the start.
+    ///
+    /// The other half — STOPPING the VM — is what R22 was actually
+    /// about and cannot be asserted without a live AVF VM; it is
+    /// guaranteed structurally instead, by every failure arm calling
+    /// one `rollback_started_vm`.
+    #[tokio::test]
+    async fn create_rollback_drops_every_pre_start_registration() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 11u32;
+
+        backend.attribution.register_vsock(cid, sandbox_id).await;
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [3u8; 32]);
+        backend.control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                owning_task: None,
+                entries: vec![],
+            },
+        );
+
+        backend
+            .rollback_pre_start_registrations(sandbox_id, cid)
+            .await;
+
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending nonce must not survive a failed create"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending credentials must not survive a failed create"
+        );
     }
 
     /// Happy path: matching nonce AND matching CID attribution -> the daemon

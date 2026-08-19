@@ -505,6 +505,9 @@ async fn wait_pid_gone(pid: i32, timeout: Duration) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_spawns_configures_and_destroy_reaps() {
     let fx = build_fixture().await;
+    // M6 acceptance: capture BEFORE create so the accept loops this sandbox
+    // spawns are outside the baseline.
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let sandbox = fx
         .backend
         .create(
@@ -548,6 +551,13 @@ async fn create_spawns_configures_and_destroy_reaps() {
     assert!(record.sandbox.terminated_at.is_some());
     // The per-sandbox socket dir is cleaned up.
     assert!(!dir.exists(), "the sandbox dir must be removed on destroy");
+
+    // M6 acceptance (repo-correctness hardening): the cross-backend parity
+    // clause. This is the tier that is HERMETIC — the fake VMM needs no KVM
+    // and no guest image — so this arm runs in the everyday gate on every
+    // Linux host, and the parity assertion is never entirely unexercised.
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
+    baseline.assert_returned("native_linux_vm").await;
 }
 
 /// byzantion/8.2: the backend must PUT the in-guest-MAC-stack tokens on the

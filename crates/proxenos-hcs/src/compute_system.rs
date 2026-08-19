@@ -153,6 +153,20 @@ impl ComputeSystem {
                 &mut system,
             )
         };
+        // R18: adopt the handle BEFORE any fallible step. HCS populates
+        // `system` on the synchronous dispatch, so both the `hr < 0` arm
+        // and — far worse — `op.wait`'s error/timeout arm used to return
+        // with a live `HCS_SYSTEM` that no `ComputeSystem` owned, so
+        // `Drop`/`close_handle` could never run for it. On the
+        // CREATE_TIMEOUT_MS (60 s) expiry the create can still complete
+        // afterwards, producing a fully live Hyper-V UVM whose only
+        // handle has been leaked: the elevated helper inserts into its
+        // `VmMap` only on `Ok`, and the daemon errors out before writing
+        // the `sandboxes` row, so nothing on the machine can ever shut
+        // it down again. Adopting first makes `?`-propagation close the
+        // handle, which terminates the UVM via
+        // `ShouldTerminateOnLastHandleClosed`.
+        let adopted = Self::adopt(system);
         if hr < 0 {
             return Err(HcsError::Hcs {
                 context: "HcsCreateComputeSystem",
@@ -161,15 +175,25 @@ impl ComputeSystem {
             });
         }
         op.wait("HcsCreateComputeSystem", CREATE_TIMEOUT_MS)?;
-        if system.is_null() {
+        if adopted.system.is_none() {
             return Err(HcsError::Handle {
                 context: "HcsCreateComputeSystem",
                 detail: "succeeded but returned a null handle",
             });
         }
-        Ok(Self {
-            system: Some(system),
-        })
+        Ok(adopted)
+    }
+
+    /// Take ownership of a raw, possibly-null compute-system handle.
+    ///
+    /// The ONLY constructor of a `ComputeSystem` from a raw handle, and
+    /// deliberately infallible: a null handle yields an owning value
+    /// with nothing to close, so the caller can adopt unconditionally
+    /// before it has decided whether the operation succeeded (R18).
+    fn adopt(system: HCS_SYSTEM) -> Self {
+        Self {
+            system: (!system.is_null()).then_some(system),
+        }
     }
 
     /// Start (boot) the compute system. Blocks on the start operation.
@@ -214,6 +238,8 @@ impl ComputeSystem {
 
     fn close_handle(&mut self) {
         if let Some(system) = self.system.take() {
+            #[cfg(test)]
+            CLOSED_HANDLES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             // SAFETY: system is a valid handle, taken exactly once (Option::take).
             unsafe {
                 HcsCloseComputeSystem(system);
@@ -232,5 +258,68 @@ impl ComputeSystem {
 impl Drop for ComputeSystem {
     fn drop(&mut self) {
         self.close_handle();
+    }
+}
+
+/// Count of compute-system handles actually closed. The ONLY
+/// observation seam over `HcsCloseComputeSystem`, which returns nothing
+/// and has no queryable side effect from this process (R18).
+#[cfg(test)]
+static CLOSED_HANDLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_guid() -> Guid {
+        Guid::from_bytes(*uuid::Uuid::new_v4().as_bytes())
+    }
+
+    /// R18 (repo-correctness hardening): `create` must never return an
+    /// error while a compute-system handle it caused to exist is still
+    /// outstanding.
+    ///
+    /// Measured on Mjolnir (the Windows fleet box), UNELEVATED: HCS
+    /// answers a malformed document by populating `system` with a
+    /// NON-NULL handle and then failing the operation. So the leak is
+    /// not confined to the exotic timeout arm the finding described —
+    /// any refused create leaked a handle, on every Windows host, with
+    /// no privilege needed to reach it. That is what makes this test
+    /// discriminate: the counter is 1 after the fix and 0 before it.
+    ///
+    /// HONEST LIMIT, stated rather than implied: this reaches the
+    /// refusal arms, not the `CREATE_TIMEOUT_MS` expiry — the arm that
+    /// can leave a fully LIVE UVM behind, not merely a handle. Making
+    /// HCS hang for 60 s on demand is not something this process can
+    /// arrange, so that arm rests on the type change alone: `system` is
+    /// no longer a raw pointer at any point after the FFI call returns,
+    /// so no `?` between here and `Ok` can step past it.
+    #[test]
+    fn create_failure_never_leaves_a_handle_unowned() {
+        use std::sync::atomic::Ordering;
+
+        let before = CLOSED_HANDLES.load(Ordering::SeqCst);
+        let err = match ComputeSystem::create(test_guid(), "{\"not\": \"a compute system\"}") {
+            Ok(cs) => {
+                cs.close();
+                panic!("a malformed compute-system document must be refused");
+            }
+            Err(e) => e,
+        };
+
+        // The refusal must be HCS's, not a panic or a null-handle
+        // misclassification.
+        assert!(
+            matches!(err, HcsError::Hcs { .. } | HcsError::Handle { .. }),
+            "unexpected error shape: {err:?}"
+        );
+
+        let closed = CLOSED_HANDLES.load(Ordering::SeqCst) - before;
+        assert_eq!(
+            closed, 1,
+            "create must adopt whatever handle it produced (even a null one) so the failure \
+             path closes it — pre-fix no ComputeSystem was ever constructed and the handle \
+             leaked with the UVM it may have created"
+        );
     }
 }

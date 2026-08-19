@@ -297,14 +297,43 @@ pub(super) fn killpg_sigkill(pgid: i32) {
     }
 }
 
+/// [`killpg_sigkill`] gated on the handle still naming the process it
+/// was minted for (R16). Returns whether the signal was sent.
+///
+/// Being process-GROUP-scoped is not on its own a PID-reuse guard: a
+/// recycled PID that has since become a group leader (a shell, a
+/// daemon, another VMM spawn) is signalled along with its whole group.
+/// Every kill in this backend therefore goes through the same
+/// identity check reconcile has always used — `/proc/<pid>/stat`
+/// field 22 equal to the value recorded at spawn.
+pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> bool {
+    if !handle.identity_matches() {
+        tracing::warn!(
+            context,
+            pid = handle.pid,
+            "firecracker: VMM handle no longer identifies its process (reaped and the PID \
+             recycled); not signalling"
+        );
+        return false;
+    }
+    killpg_sigkill(handle.pid);
+    true
+}
+
 /// Per-sandbox runtime state after a successful `create()` — the
 /// `native_macos_vm::ActiveVm` twin, with the VMM handle replaced by
 /// the process-group id + persisted-handle pair (the child itself is
 /// owned by the supervisor task, which must `wait()` it — see
 /// `super::fc_supervisor_task`).
 pub(super) struct ActiveVm {
-    /// The VMM's process group (== its PID; spawned `process_group(0)`).
-    pgid: i32,
+    /// The VMM's identity handle — `pid` (== its process group;
+    /// spawned `process_group(0)`) plus the `/proc` start-time that
+    /// distinguishes it from a recycled PID. `destroy` signals through
+    /// [`killpg_if_identity_matches`], never the bare pid: the
+    /// supervisor owns the `Child` and `wait()`s it, so by the time
+    /// `destroy` runs the PID may already have been reaped and reused
+    /// (R16).
+    handle: FcHandle,
     /// Allocated guest CID.
     cid: u32,
     /// Coordinates the wall-clock supervisor vs. `destroy()`.
@@ -636,7 +665,11 @@ impl FirecrackerBackend {
         let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
         for entry in &spec.env {
             match &entry.value {
-                EnvValue::Literal(v) => literal_env.push(format!("{}={v}", entry.name)),
+                EnvValue::Literal(v) => {
+                    // R24: refuse before it can reach a kernel command line.
+                    super::validate_cmdline_env_literal(&entry.name, v)?;
+                    literal_env.push(format!("{}={v}", entry.name));
+                }
                 EnvValue::Credential {
                     handle_id,
                     operation,
@@ -711,6 +744,8 @@ impl FirecrackerBackend {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
+        // R24: bound the assembled command line before the VM exists.
+        super::check_kernel_cmdline_budget(&cmdline)?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
         // VMM exists (plain UDS paths need no VM — even simpler than
@@ -1004,6 +1039,8 @@ impl FirecrackerBackend {
             cid,
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
+            pending_credentials: self.control.pending_credentials.clone(),
+            egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
             vmm_cgroup,
@@ -1077,7 +1114,7 @@ impl FirecrackerBackend {
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
-                pgid,
+                handle,
                 cid,
                 gate,
                 supervisor,
@@ -1188,7 +1225,7 @@ impl FirecrackerBackend {
         let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
 
         active.abort_accept_tasks();
-        killpg_sigkill(active.pgid);
+        killpg_if_identity_matches(active.handle, "destroy");
 
         self.attribution.unregister_vsock(active.cid).await;
         self.control
@@ -1250,13 +1287,12 @@ impl FirecrackerBackend {
                 );
                 continue;
             };
-            if handle.identity_matches() {
+            if killpg_if_identity_matches(handle, "reconcile") {
                 tracing::info!(
                     sandbox_id = %record.sandbox.id,
                     pgid = handle.pid,
-                    "firecracker reconcile: killing surviving VMM process group"
+                    "firecracker reconcile: killed surviving VMM process group"
                 );
-                killpg_sigkill(handle.pid);
             }
             let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
             // byzantion/8.4: reap the root-mode VMM cgroup directory,
@@ -1273,6 +1309,29 @@ impl FirecrackerBackend {
 impl super::NativeSandboxBackend for FirecrackerBackend {
     fn name(&self) -> &'static str {
         "native_linux_vm"
+    }
+
+    async fn teardown_snapshot(&self, sandbox_id: SandboxId) -> super::TeardownSnapshot {
+        super::TeardownSnapshot {
+            active_entry: self.active_vms.read().await.contains_key(&sandbox_id),
+            live_control_channel: self.control.has_live_control_channel(sandbox_id).await,
+            pending_nonce: self
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_credentials: self
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            egress_policy: match &self.egress {
+                Some(egress) => Some(egress.is_registered(sandbox_id).await),
+                None => None,
+            },
+        }
     }
 }
 
@@ -1519,6 +1578,65 @@ mod tests {
     fn read_proc_starttime_of_dead_pid_is_none() {
         // PID 0 is the kernel's; /proc/0/stat does not exist.
         assert_eq!(read_proc_starttime(0), None);
+    }
+
+    /// R16 (repo-correctness hardening): `destroy` signals the VMM's
+    /// process group through `killpg_if_identity_matches`, which
+    /// refuses a handle whose `/proc` start-time no longer matches.
+    /// The supervisor owns the `Child` and `wait()`s it, so by the
+    /// time `destroy` runs the PID may already have been reaped and
+    /// reused by an unrelated process-group leader.
+    ///
+    /// Both arms are driven against a real child in its OWN process
+    /// group, so the stale arm proves no signal was delivered (the
+    /// child is still alive) and the fresh arm proves the primitive
+    /// still works. Deliberately not the test process itself — a
+    /// pre-fix splice would SIGKILL the runner.
+    #[test]
+    fn destroy_kill_refuses_a_stale_handle_and_still_kills_a_live_one() {
+        use std::os::unix::process::CommandExt;
+
+        let spawn_group_leader = || {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("30");
+            cmd.process_group(0);
+            cmd.spawn().expect("spawn sleep")
+        };
+
+        // Stale handle: right pid, wrong start-time (the recycled-PID
+        // shape). Nothing may be signalled.
+        let mut stale_child = spawn_group_leader();
+        let stale_pid = stale_child.id() as i32;
+        let real = read_proc_starttime(stale_pid).expect("child /proc stat readable");
+        let stale = FcHandle {
+            pid: stale_pid,
+            starttime: real.wrapping_add(1),
+        };
+        assert!(
+            !killpg_if_identity_matches(stale, "test"),
+            "a stale handle must not be signalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            PathBuf::from(format!("/proc/{stale_pid}")).exists(),
+            "the process behind a stale handle must survive destroy"
+        );
+        let _ = stale_child.kill();
+        let _ = stale_child.wait();
+
+        // Fresh handle: the guard must not have disarmed the kill.
+        let mut live_child = spawn_group_leader();
+        let live_pid = live_child.id() as i32;
+        let fresh = FcHandle {
+            pid: live_pid,
+            starttime: read_proc_starttime(live_pid).expect("child /proc stat readable"),
+        };
+        assert!(
+            killpg_if_identity_matches(fresh, "test"),
+            "a matching handle must still be signalled"
+        );
+        let status = live_child.wait().expect("reap");
+        assert!(!status.success(), "the live child was SIGKILLed");
     }
 
     #[test]

@@ -721,8 +721,20 @@ See also `docs/architecture/sandboxing.md`,
   `"daemon_restart"`; init PID alive + `Container::load` fails (crash mid-create, or
   a recycled PID that is not our container) → best-effort cgroup-scoped kill via
   `cgroup.kill`, reason `"backend_unreachable"`. Kills are ALWAYS cgroup-scoped,
-  never a raw `kill(pid)`, so a recycled PID owned by an unrelated process can never
-  be signalled. Every row is marked `TerminationReason::Orphaned` regardless of
+  never a raw `kill(pid)` — **and the cgroup itself is identity-checked, not merely
+  derived from the PID.** Being cgroup-scoped is not on its own sufficient: the
+  `backend_unreachable` arm is reached precisely when the stored PID may have been
+  recycled, so the cgroup read out of `/proc/<pid>/cgroup` can be an unrelated
+  process's (a service unit, a login session, or the daemon's own delegated
+  subtree), and writing its `cgroup.kill` SIGKILLs that whole subtree.
+  `reconcile_kill_target` therefore admits the derived path only when a path
+  component equals the sandbox id (root `cgroupfs`: `/sys/fs/cgroup/proxenos/<id>`)
+  or `proxenos-<id>.scope` (rootless `systemd`), the two shapes `build_linux`
+  creates; otherwise the row is orphaned with NO kill, same reason. A sandbox id is
+  a v4 UUID, so component equality is an exact identity match. (Repo-correctness
+  hardening R14 — the pre-fix code derived and wrote unconditionally, and this
+  paragraph asserted the guarantee verbatim without the code implementing it.)
+  Every row is marked `TerminationReason::Orphaned` regardless of
   reason (the three strings are `SandboxOrphanReconciledPayload.reason` audit
   values, not termination reasons). This deliberately deviates from the phase-4
   PRD's "alive + healthy → keep" acceptance: a kept survivor would be unmanageable
