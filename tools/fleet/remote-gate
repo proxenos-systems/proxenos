@@ -46,10 +46,24 @@ fi
 ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""
 
 echo ">> sync  ${repo_root}  ->  ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
-"$rsync_bin" -az --delete \
+# `--checksum`, and a post-sync mtime bump, because `-a` PRESERVES the local
+# mtime: a file edited before the remote's last build finished arrives looking
+# OLDER than the artifact built from different content, cargo calls it fresh,
+# and the gate silently tests the PREVIOUS build. Observed twice during the
+# repo-correctness batch (2026-08-19) — once a remote run reported a clean pass
+# from a binary that did not contain the two tests being added, caught only
+# because the test COUNT did not move. A green gate that measured the wrong
+# tree is worse than a red one, so pay the checksum scan and the rebuild.
+# `.git` (no slash): a worktree's .git is a FILE, and `--exclude '.git/'`
+# matches only directories.
+"$rsync_bin" -az --delete --checksum \
   --filter=':- .gitignore' \
-  --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
+  --exclude '.git' --exclude 'target/' --exclude 'third_party/*/target/' \
+  --exclude 'app/src-tauri/gen' \
   "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+ssh "${FLEET_LINUX_HOST}" \
+  "cd \"${FLEET_LINUX_DIR}\" && find . -path ./target -prune -o -type f -print0 \
+   | xargs -0 touch"
 
 # Build the remote command. Single-quoted env values (e.g. $HOME) are expanded by
 # the REMOTE shell, not locally.

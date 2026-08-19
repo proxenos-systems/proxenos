@@ -77,8 +77,9 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **57**; workspace version **0.24.0** (the
-gortyn/phase-1 close). The full version history — every phase close and
+Registered audit kinds total **57**; workspace version **0.24.1** (the
+repo-correctness hardening batch — eight PRs, one patch; the `0.18.1`
+precedent). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -89,11 +90,20 @@ Deliberate pre-1.0 compromises (memory-backend gating, the launch-at-login
 operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release; detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
-Separately unscheduled and blocking nothing:
 [`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-— 40 confirmed repo-wide findings from the 2026-08-01 audit, **1 critical + 6
-high**, zero milestones implemented; the critical (fail-open landlock in the FC
-9p share server) is byzantion/9.3 code and still live.
+is **CLOSED at `0.24.1`**: all 40 audited findings plus six the re-verification
+sweep added (N1–N6) are fixed or explicitly deferred with reasoning, across
+eight PRs. Re-verification against this tree moved the severity totals the
+audit recorded — **1 critical + 11 high**, not 1 + 6 (R39, R23 and R-M4-subset
+came in higher). The critical, the fail-open landlock gate in the Firecracker
+9p share server, is FIXED: the create-time predicate now asks the LSM rather
+than parsing a kernel version, and the serving thread closes the connection
+instead of serving unconfined. Two items stay open by decision, not oversight
+— R23's durable half (an `unsafe` ObjC rewrite in a vendored crate, severable
+by design; the reachable defect is closed by the shipped mitigation) and N6
+(a registered-but-never-emitted audit kind, a governance question against the
+append-only-kinds invariant). Both are recorded in the PRD's deferred
+section.
 
 ## Naming conventions
 

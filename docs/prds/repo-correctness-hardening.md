@@ -1,8 +1,13 @@
 # Repo-wide correctness hardening — PRD
 
-> **Status:** OPEN — authored 2026-08-01 from an adversarial audit run on
-> `byzantion/phase-10`. Not scheduled against a phase; the milestones below are
-> independently landable and deliberately ordered by blast radius.
+> **Status:** **CLOSED at `0.24.1`** (2026-08-19). Authored 2026-08-01 from an
+> adversarial audit run on `byzantion/phase-10`; executed against `0.24.0` after
+> a full re-verification sweep. Eight PRs off `main`, one patch bump. The
+> as-built close is the "Close — as built" section at the end of this file;
+> **read that first, then the milestone bodies below as the audit narrative that
+> produced them.** The milestone text is deliberately NOT rewritten in place —
+> it is the record of what was found, and several of its claims were corrected
+> by execution rather than by editing. Every correction is named in the close.
 > **Scope note:** defects OUTSIDE the phase-10 delta. Phase-10's own findings are
 > a separate worklist that folds into that branch.
 > **Related:** [architecture/invariants.md](../architecture/invariants.md),
@@ -643,3 +648,162 @@ second.
       including the redirect step the change closes.
 - [x] The Disclosure line names where each user-visible change is disclosed, and
       says explicitly which items are invisible.
+
+---
+
+## Close — as built (2026-08-19, `0.24.1`)
+
+Eight PRs off `main`, none stacked, each independently revertible. One patch
+bump (the `0.18.1` precedent: a multi-fix batch on one patch, never per PR).
+
+**Scope delivered:** all 40 audited repo-wide findings, plus six the
+re-verification sweep added (N1–N6). **38 fixed, 2 deferred by decision.**
+
+### What re-verification changed before a line was written
+
+The audit ran on `byzantion/phase-10` at `0.22.0`; execution happened at
+`0.24.0`, two phase closes later, so every finding was re-verified against the
+tree first — 13 read-only verifiers, one per milestone group, each returning a
+verdict per finding with the quoted current source under it.
+
+**Nothing had decayed: 40/40 still live, zero already-fixed.** But the sweep
+moved a lot that this PRD's body still states the old way:
+
+| | This PRD says | Actually |
+|---|---|---|
+| Severity totals | 1 critical + 6 high | **1 critical + 11 high** — R39, R23 and R-M4-subset came in higher |
+| M4 reachability | "operator-issued grants only; no shipped recipe uses the empty form" | **The app emits it on every recipe destination** (`RecipesPane.svelte:186`/`:806` hard-code `ports: []`, no ports input, `:789` renders "443") |
+| M4 tracking | untracked | a **duplicate of `docs/future/0060`**, which defers the *decision*, not the defect. 0060 is now closed, with its wrong reachability paragraph corrected |
+| R1 | "no create-time refusal" | a typed refusal already existed; the defect was its **predicate** |
+| R1 arms | two fail-open arms | **four** — including `Ok(_) => {}` silently accepting `PartiallyEnforced`, which nobody had named |
+| R1 floor | Landlock **v2** (5.19) | **v1 (5.13)**. The old predicate was wrong twice: wrong in kind *and* over-strict by one ABI |
+| R3 | one unbounded insert path (`walk`) | **two** — `attach` is as unbounded |
+| R6 | "persistent per-peer serving outage", high | **medium** — each mesh request dials fresh, so it drops one request and leaks one zombie registration to the QUIC idle timeout |
+| R10b | "the same entry accumulates" | **a hard crash** — `PoolsPane` uses a keyed `{#each}` and Svelte 5.56.8 throws `each_key_duplicate` on both arms, not dev-gated, with no `svelte:boundary` anywhere. 2.5 s after connecting to any daemon with `route.decided` history |
+| R23 | "needs verification — may be a latent trap" | **live**: there is no daemon-side AVF serialization at all; the only VM-concurrency knobs in the tree are test-harness-only |
+| R24 | "`proxenos.*` token spoofing", medium | **arbitrary kernel-cmdline injection** — the literal lands on a Linux kernel command line and the guest parses `split_whitespace` + last-write-wins, so one space in a spec env value forges `init=/bin/sh`, which replaces PID 1 before the entrypoint exists |
+| M7 lane | "needs a Linux devbox" | **macOS-provable** — `egress_uds.rs` is hermetic and unprivileged. Group D never used the devbox |
+
+**Six defects the audit missed**, found by the sweep and folded into their
+group's PR: **N1** (voucher-refresh client posts the root public key with no
+redirect policy), **N2** (M9/R30's degenerate-empty defect on the OpenRouter
+catch-all), **N3** (a second NaN inlet in `CostVector::validate`), **N4**
+(M7a's no-deadline shape on every per-sandbox control listener), **N5** (a
+mutex held across a bounded send — the mechanism that makes R21 reachable),
+**N6** (a registered audit kind with no producer — raised, not fixed).
+
+### PR map
+
+| PR | Group | Milestones / findings |
+|---|---|---|
+| #229 | A — the critical | M1: R1, R3, DOC1 |
+| #228 | G — the M4 gate | M4: R-M4-subset, R-M4-doc; `future/0060` closed |
+| #230 | B — endpoint / backends / creds | M2 (R4, R5), M2b, M3 (R6–R10b), M5's R12, M9 (R30–R32), N1, N2 |
+| #232 | E — small independents | M5 (R11, R13), M8 (R27–R29), M10 (R33–R35), N3 |
+| #231 | F — the app | M11 (R36–R38), the M4 app rider |
+| #233 | C — sandbox lifecycle | M6 (R14–R25), N5, the cross-backend parity assertion |
+| #234 | D — connection hygiene | M7 (M7a, M7b), M12 (R39, R41–R43), N4 |
+| — | close | this section, the `0.24.1` bump, `CLAUDE.md`, `release-engineering-followups.md` |
+
+### Deferred by decision — not oversight
+
+1. **R23's durable half** (the `arcbox-vz` per-call start-completion sender).
+   Severable by design, and severed on **risk**, not on effort or severity:
+   it is `unsafe` ObjC block-ABI work in a vendored tree deliberately outside
+   the workspace lint gate — no clippy, no tests, no `cargo doc` — and getting
+   per-call block lifetime wrong is a use-after-free at VM start. The
+   *reachable* defect is closed by the shipped mitigation: `VirtualMachine::start`
+   has exactly one call site in the workspace, now under a start lock, and the
+   vendored static is process-global, so in-process coverage is complete for
+   `proxd`. **R23 stays OPEN here with the crate bug documented**, per the
+   honest-close rule.
+2. **N6 — `SessionExpiredPayload` is registered and constructed by no
+   production code.** It counts toward the CI-checked 57. Implementing a
+   session-expiry sweep is a feature; a registered kind with no producer is a
+   governance question against the append-only-kinds invariant. Raised, not
+   fixed, deliberately.
+
+### Smaller items each group deferred with reasoning
+
+- **B:** the `cred-cred-*` orphan sweep (unreachable now that `account_for` is
+  idempotent; keyring v3 exposes no enumeration — stale plaintext, no wrong
+  behaviour; a release-note candidate). `load_slots` never evicts (bounded by
+  the catalog union; hygiene only).
+- **C:** the ~200-line window between an AVF start and the `sandboxes` insert
+  (a plain crash there leaves an untracked VM; wants an insert-before-start
+  restructure). The gap between `MAX_KERNEL_CMDLINE_BYTES = 4096` and the
+  kernel's own 2048. A broker-side credential reservation — R25 makes a charged
+  use *deliver*, it does not make resolution atomic.
+- **D:** R41's mechanism is not what the sweep recorded. Measured against a raw
+  tokio `UnixListener`, a failed `accept` *consumes* the readiness edge, so the
+  spin is arrival-driven rather than a hot loop — and a worse, unrecorded
+  defect surfaced with it: freeing a descriptor does **not** revive the
+  listener, so a queued peer is stranded until another client connects. Low
+  severity, self-heals on reconnect, needs a ~20-line rustix rewrite.
+- **F:** the vitest purchase was **declined** — `docs/prds/repo-correctness-hardening.md`
+  says "No new dependencies", and buying a test framework for the lowest-severity
+  finding in the last-ordered milestone inverts this PRD's own blast-radius
+  ordering. R38 is still fixed, at its cause in Rust. The defensible purchase,
+  if wanted later, is its own PR justified by `app/src/lib/format.ts` (14 pure
+  functions, zero tests, three panes, no mocking and no Svelte transform).
+- **E:** a `panoptest integrity-file` sweep over `main.rs` for R34's wiring,
+  declined on the effort-vs-severity rule.
+- **Pre-existing, swept for but not fixed:** `crates/proxenos-ipc/src/user_lookup.rs:42`
+  — `libc::passwd = unsafe { std::mem::zeroed() }` in the Unix `getpwuid_r` arm
+  carries no `// SAFETY:` comment, which CLAUDE.md requires per block. Unchanged
+  since `9942129` and untouched by this batch. Left alone deliberately: the file
+  belongs to a group that had already closed, and editing it from the close PR
+  would manufacture a merge conflict for a comment. A one-line sweep candidate.
+
+### Where an honest test was impossible, and what stands in for it
+
+The house rule is that a named test is not proof — splice the fix out and watch
+it fail. Every fixed finding carries a quoted pre-fix failure in its commit
+body. Five could not satisfy it literally, and say so rather than papering over:
+
+- **R16** (pgid recycling) and **R22** (a deterministic AVF start failure) —
+  no honest end-to-end test; pure-fn tests plus a structural substitute.
+- **R18** turned out *better* than expected: measured on Mjolnir,
+  `HcsCreateComputeSystem` with a malformed document returns a **non-null
+  handle** and then fails the operation, so every refused create leaked a
+  handle — not just the timeout arm. That made a "no honest test possible" item
+  into a real runtime test.
+- **R37** — after the fix `status_from` has no filesystem input at all, so
+  `registered` *cannot* be file existence. Structural impossibility is the
+  guarantee, plus a live devbox demonstration: after `systemctl --user disable`
+  the unit file is byte-identical and present while `is-enabled` returns 1.
+- **R38's TS half** — no test is possible without the declined dependency. The
+  Rust reorder removes the only reachable trigger.
+
+### Two things the run itself surfaced, both fixed here
+
+- **`ee/Cargo.lock` was stale on `main`** — it pinned `proxenos-mesh-cert 0.23.0`
+  against a `0.24.0` workspace, so `cargo metadata --locked` in `ee/` exited
+  101. CI's `ee` job does not pass `--locked`, so it was green and the breakage
+  was latent for any reproducible or offline `ee` build. Refreshed by this
+  commit's bump.
+- **`tools/fleet/remote-gate` could report a green gate from the PREVIOUS
+  build.** `rsync -a` preserves the local mtime, so a file edited before the
+  remote's last build finished arrives looking *older* than an artifact built
+  from different content; cargo calls it fresh and skips the rebuild. It bit
+  twice during this batch — once a remote run reported a clean pass from a
+  binary that did not contain the two tests being added, caught only because
+  the test *count* did not move. Now `--checksum` plus a post-sync mtime bump,
+  in both `remote-gate` and `remote-sh`. (`--exclude '.git/'` was also wrong for
+  worktrees, where `.git` is a file.)
+
+### Verification
+
+Every PR: `scripts/gate.sh` full on macOS, and on native Linux where the
+surface `cfg`-outs there. Mjolnir for the Windows arms (M6's HCS half, M12's
+R39). `check-third-party-drift.sh` where a vendored tree moved. Every panoptest
+run passed `root` + `expected_branch` from its own worktree and asserted
+`root_source: "call"` — recorded in each PR body, because a fork that omits it
+gets a real run with a confident verdict about a different checkout.
+
+M4 additionally got a mutation sweep on `policy.rs`: 46 generated, **45 caught,
+0 missed**, 1 unviable. M1's equivalent was attempted and abandoned — see
+`feedback` in the PR: `cargo mutants` on `proxenos-sandbox` runs
+`assets/base-image/build.sh` (a podman image build) in *every* mutant tree, and
+at `-j 8` it wedged the devbox. M1 rests on seven independent hand-splices plus
+a four-cell matrix that varies Landlock availability at the LSM itself.

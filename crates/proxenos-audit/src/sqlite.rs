@@ -64,7 +64,8 @@ impl SqliteAuditLog {
         if stored.as_slice() != GENESIS_HASH {
             panic!(
                 "genesis audit row's stored entry_hash does not match GENESIS_HASH. \
-                 Either migration 0002's entry_hash literal is out of sync with the \
+                 Either the genesis entry_hash literal in \
+                 proxenos-store/migrations/0001_initial.sql is out of sync with the \
                  const, or the row has been tampered with. \
                  stored = {}, expected = {}",
                 hex(&stored),

@@ -28,9 +28,16 @@ if [[ "${1:-}" != "--no-sync" ]]; then
   [[ -x /opt/homebrew/bin/rsync ]] && "$rsync_bin" --version 2>/dev/null | grep -qi openrsync && rsync_bin=/opt/homebrew/bin/rsync
   ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""   # rsync won't create missing parents
   echo ">> sync ${repo_root} -> ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
-  "$rsync_bin" -az --delete --filter=':- .gitignore' \
-    --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
+  # See remote-gate for why --checksum + the mtime bump: `-a` preserves the
+  # local mtime and can leave cargo reusing an artifact built from other
+  # content.
+  "$rsync_bin" -az --delete --checksum --filter=':- .gitignore' \
+    --exclude '.git' --exclude 'target/' --exclude 'third_party/*/target/' \
+    --exclude 'app/src-tauri/gen' \
     "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+  ssh "${FLEET_LINUX_HOST}" \
+    "cd \"${FLEET_LINUX_DIR}\" && find . -path ./target -prune -o -type f -print0 \
+     | xargs -0 touch"
 fi
 
 toolchain=""
