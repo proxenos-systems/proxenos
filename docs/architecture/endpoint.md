@@ -142,7 +142,10 @@ Per request (`dispatch.rs`):
    append-only `requestor_context` payload field and `actor_sandbox` on the
    envelope (kinds stay 43 — a payload field, not a kind).
 5. **The model rewrite — the only body mutation.** `model` becomes the
-   selected pool's `model_variant_id`; everything else forwards verbatim.
+   selected pool's `model_variant_id`; everything else forwards verbatim. The
+   body must be a JSON **object** (`[]`/`1`/`"x"`/`true`/`null` all parse and
+   are all `malformed`), and the rewrite is total — `as_object_mut()`, never
+   `IndexMut`, which panics on a non-object.
 6. **Forward**: the surviving client headers forward verbatim (live-found at
    the hosted run: Claude Code's `anthropic-beta` headers gate fields it also
    puts in the body — dropping them 400s a valid request at the real API);

@@ -154,8 +154,12 @@ pub enum ServeError {
     /// `in_flight >= concurrency_budget` with a budget > 0 (fast-reject
     /// `saturated`; an unbounded budget of 0 NEVER fast-rejects).
     Saturated,
-    /// The request body is not valid JSON (wire reason `malformed` — the
+    /// The request body is not a JSON OBJECT (wire reason `malformed` — the
     /// envelope-string reuse; the serving seat must parse to rewrite).
+    ///
+    /// Semantic, not just syntactic: `[]`, `1`, `"x"`, `true` and `null` all
+    /// parse and are all refused, because the `model` rewrite is only defined
+    /// on an object and the mesh plane hands this core a peer's body verbatim.
     MalformedBody,
     /// The backend's bind-time credential could not be resolved (or is not
     /// valid UTF-8). Before-first-byte: a failover walks on. Wire reason
@@ -345,7 +349,17 @@ pub async fn serve_target(
     if budget > 0 && state.router_state.in_flight(&target.backend.id) >= budget {
         return Err(ServeError::Saturated);
     }
+    // The gate is SEMANTIC, not just syntactic. `[]`, `1`, `"x"` and `true` are
+    // all valid JSON, and the mesh plane hands this function a peer's body
+    // VERBATIM — the local axum path 400s earlier only incidentally, because
+    // `Value::get("model")` on a non-object is `None`. Without the
+    // `is_object()` check a non-object reaches `serve_resolved`'s
+    // `out_body["model"] = ...`, whose `IndexMut<&str>` PANICS for every
+    // non-object except `Null`, unwinding the spawned `serve_inference_conn`.
     let parsed: Value = serde_json::from_slice(body).map_err(|_| ServeError::MalformedBody)?;
+    if !parsed.is_object() {
+        return Err(ServeError::MalformedBody);
+    }
     serve_resolved(
         state,
         &target.pool,
@@ -543,8 +557,20 @@ pub(crate) async fn serve_resolved(
     // On the mesh path this is the ONE rewrite total: the requester forwarded
     // the client body verbatim, so the serving seat's rewrite is the first
     // and last.
+    //
+    // TOTAL, not `IndexMut`. `serde_json::Value`'s `IndexMut<&str>` panics for
+    // every non-object except `Null` (which it silently promotes), so writing
+    // through it would make this function's safety depend on a caller-side
+    // gate. `as_object_mut()` makes the failure a typed refusal here, which
+    // holds for any future caller too.
     let mut out_body = body.clone();
-    out_body["model"] = Value::String(pool.model_variant_id.clone());
+    let Some(obj) = out_body.as_object_mut() else {
+        return Err(ServeError::MalformedBody);
+    };
+    obj.insert(
+        "model".to_string(),
+        Value::String(pool.model_variant_id.clone()),
+    );
 
     // Hold the in-flight counter raised for this attempt. The guard rides the
     // reply: it drops (decrementing) when the buffered response is read, or —

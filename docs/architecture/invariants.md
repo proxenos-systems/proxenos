@@ -1483,7 +1483,16 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   verbatim, both directions — headers included.** Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
-  owns its own validation). Client request headers forward verbatim minus the
+  owns its own validation). **The body must be a JSON OBJECT, and that gate is
+  semantic rather than syntactic** (repo-correctness hardening, R6): `[]`, `1`,
+  `"x"`, `true` and `null` all parse, and `serve_target` refuses each as
+  `malformed`. The rewrite itself is TOTAL — `as_object_mut()`, never
+  `IndexMut<&str>`, which panics on every non-object except `Null` (and
+  silently promotes that one) — so the property does not rest on a caller-side
+  gate. The mesh serving plane hands the core a peer's collected body verbatim,
+  so a caller-side gate is exactly what cannot be relied on; the local axum
+  path refused these bodies only incidentally, because `Value::get("model")` on
+  a non-object is `None`. Client request headers forward verbatim minus the
   ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
   `anthropic-beta` 400s a body the client validly beta-gated);
   `anthropic-version` defaults only when the client sent none. Responses —

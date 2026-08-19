@@ -330,6 +330,21 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
     assert_eq!(h.router_state.in_flight(&b0), 1000);
 }
 
+/// The `malformed` gate is SEMANTIC, not just syntactic (repo-correctness
+/// hardening, R6).
+///
+/// `b"not json"` is the syntax case, and it was the only one covered. But `[]`,
+/// `1`, `"x"` and `true` all PARSE — and the mesh plane hands `serve_target` a
+/// peer's collected body verbatim, with no object check anywhere on that path.
+/// Each of those reached `serve_resolved`'s `out_body["model"] = ...`, whose
+/// `serde_json::Value: IndexMut<&str>` panics for every non-object except
+/// `Null`. The panic unwound the spawned `serve_inference_conn`; the supervisor
+/// reap only warn-logs it, so each malformed request dropped one request and
+/// left one zombie registration until the QUIC idle timeout.
+///
+/// `null` is included as the non-panicking sibling — `IndexMut` would have
+/// silently PROMOTED it to an object, so pre-fix it produced a forwarded
+/// request rather than a refusal. It must refuse too.
 #[tokio::test]
 async fn malformed_body_rejects_without_touching_the_backend() {
     let h = Harness::new().await;
@@ -345,19 +360,39 @@ async fn malformed_body_rejects_without_touching_the_backend() {
     let p = pool_id_of(&h, &b).await;
     let state = h.state(PolicyPreset::PreferLocal);
     let target = resolve_serve_target(&state, &p).await.unwrap();
-    let got = serve_target(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &axum::body::Bytes::from_static(b"not json"),
-        ServeConsumer::MeshDispatch,
-    )
-    .await;
-    assert!(matches!(got, Err(ServeError::MalformedBody)));
-    assert!(server.received_requests().await.unwrap().is_empty());
-    assert_eq!(h.router_state.in_flight(&b), 0);
+
+    for body in [
+        &b"not json"[..],
+        b"[]",
+        b"1",
+        b"\"x\"",
+        b"true",
+        b"null",
+        b"[{\"model\":\"m-json\"}]",
+    ] {
+        let got = serve_target(
+            &state,
+            &target,
+            ApiFlavor::OpenAiCompatible,
+            false,
+            &HeaderMap::new(),
+            &axum::body::Bytes::copy_from_slice(body),
+            ServeConsumer::MeshDispatch,
+        )
+        .await;
+        assert!(
+            matches!(got, Err(ServeError::MalformedBody)),
+            "body {:?} must be refused as malformed, got {:?}",
+            String::from_utf8_lossy(body),
+            got.map(|r| r.status)
+        );
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "body {:?} reached the backend",
+            String::from_utf8_lossy(body)
+        );
+        assert_eq!(h.router_state.in_flight(&b), 0);
+    }
 }
 
 #[tokio::test]
