@@ -20,7 +20,7 @@
 //! that reports a PARTIAL catalog is destructive: `reconcile_one_backend`
 //! removes every pool the probe did not name, and its only no-churn branch is
 //! the `!reachable` one. So `has_more` with no usable cursor, a cursor that
-//! does not advance, and a follow past [`MAX_PAGES`] are all faults — as is a
+//! does not advance, and a follow past `MAX_PAGES` are all faults — as is a
 //! reachable provider that lists nothing at all (the destructive-empty rule the
 //! local adapters already implement).
 //!
