@@ -603,9 +603,10 @@ The signing scalar is test-only and deliberately public.
 Needed whenever a change moves the bytes the shim produces. Run it **once, at
 the end of a change set**: `produceSwiftFixture` builds its root with a fresh
 `SoftwareSigner()` per run, so unlike the Rust half (fixed scalar, RFC 6979,
-fully deterministic) it is **not idempotent** — every run rewrites all six
-files with a new root key and new signatures. Two runs means two unrelated
-binary diffs.
+fully deterministic) it is **not idempotent** — every run rewrites all NINE
+files (the six `swift-v3-*` plus the `swift-grant-v1-*` trio below, which
+shares the same run's root) with a new root key and new signatures. Two runs
+means two unrelated binary diffs.
 
 No Secure Enclave and no phone are involved; it is an Xcode run on a Mac.
 
@@ -640,8 +641,45 @@ therefore not evidence the fixtures were rewritten.
 **Verify by the skip count, never the exit code.** A correct run reports
 `0 skipped`; the env-gated arms are `produceSwiftFixture`,
 `VectorConformance/*`, and `SubscribeBindTests/signingBytesMatchTheRustVector`.
-Then confirm with `git status` that all six `swift-v3-*` files actually moved.
+Then confirm with `git status` that all nine `swift-*` fixture files (six
+`swift-v3-*` + the `swift-grant-v1-*` trio) actually moved.
 
-Finally, re-run the Rust gate: `golden_vectors_pin_the_v3_encoding` and
-`swift_v3_capability_fixture_is_byte_identical_and_production_valid` are what
-prove the two halves still agree.
+Finally, re-run the Rust gate: `golden_vectors_pin_the_v3_encoding`,
+`swift_v3_capability_fixture_is_byte_identical_and_production_valid`, and
+`swift_grant_v1_set_is_byte_identical_and_production_valid` are what prove
+the two halves still agree.
+
+## The `swift-grant-v1-*` trio (gortyn/1.1 Chunk E — additive)
+
+The grant plane's Swift-produced conformance fixture, written by the SAME
+`produceSwiftFixture` run as the `swift-v3-*` files (one software root per
+run — `swift-v3-root-pub.sec1` is this set's authority key). Three files,
+the corpus stem shape, names deliberately OUTSIDE the `grant-*` inventory
+glob (the corpus check still pins exactly thirteen stems / 39 files):
+
+| File | Contents |
+|---|---|
+| `swift-grant-v1-set-signing-bytes.bin` | The set SIGNING BYTES verbatim (`proxenos-grant-set-v1\0 \|\| payload`) as the shim returned them — Swift stays marshaling-dumb |
+| `swift-grant-v1-set-sig.bin` | The 64-byte raw `r\|\|s` CryptoKit signature over them |
+| `swift-grant-v1-set.bin` | The assembled `GrantSet` a fleet seat would install |
+
+The set carries the three launch-v1 acceptance records rebuilt on-simulator
+from the SHARED `GrantVector` literals (ios/ProxenosRoot/ProxenosRootTests/
+GrantVectorTests.swift — the same literals the read-only conformance arms
+byte-compare against the frozen corpus), each signed by the run's software
+root through the FFI's structured-fields builders. Set fields mirror the A3
+manifest's affirmative values — `seq = 23`, `issued_at_unix =
+1_800_000_123`, `refresh_interval_secs = 86_400` — with two deliberate
+differences from `grant-set-v1`: NO `scope_device_uuid` (structurally
+inexpressible on the phone ABI — one set per fleet), and the records in the
+phone engine's canonical byte-sort by grant id rather than the A3 set's
+class order.
+
+The default Rust gate
+(`swift_grant_v1_set_is_byte_identical_and_production_valid`) reassembles
+the committed halves byte-identically, verifies the set under the
+production verifier for BOTH manifest seats (no scope = fleet-wide — the
+committed scoped set refuses the neighbour, this one accepts it), and
+byte-compares each embedded record payload against the committed
+`grant-*-v1-payload.bin` — the echo-only contract pinned from committed
+files on both sides.

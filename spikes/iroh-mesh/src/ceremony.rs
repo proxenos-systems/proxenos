@@ -1,14 +1,19 @@
-//! The ceremony-request composers. [`ceremony_request_v4`] (gortyn/1.1,
-//! ADR 0030 decision 5) is the LIVE contract: the structural
-//! `existing`/`new` member split — a caller-selected UUID on a new member
-//! is inexpressible, not merely invalid — plus the REQUIRED
-//! `installed_epoch` anti-rollback floor. [`ceremony_request_v3`]
-//! (byzantion/5.2) stays frozen as the closed milestone's record, exactly
-//! as m24's v1 composer stays in `m24.rs`; a v1–v3 file no longer imports
-//! on-device (`unsupportedVersion` — the version guard doing its designed
-//! job). Schema-wide posture carried from v3's `relays` lesson: every
-//! collection key is REQUIRED, may be empty — absence stays
-//! distinguishable from empty so a stale composer refuses loudly.
+//! The ceremony-request composers. [`ceremony_request_v5`] (gortyn/1.1
+//! Chunk E, ADR 0029 decision 5's rail) is the LIVE contract: v4 plus the
+//! REQUIRED `grants` block — a closed `op` discriminant (`none` /
+//! `replace`), never null, never absence-as-meaning, so a stale v4
+//! composer refuses loudly on-device rather than composing a ceremony
+//! that silently cannot touch the grant plane. [`ceremony_request_v4`]
+//! (ADR 0030 decision 5: the structural `existing`/`new` member split —
+//! a caller-selected UUID on a new member is inexpressible, not merely
+//! invalid — plus the REQUIRED `installed_epoch` anti-rollback floor)
+//! stays frozen as the closed milestone's record, exactly as
+//! [`ceremony_request_v3`] (byzantion/5.2) and m24's v1 composer before
+//! it; a v1–v4 file no longer imports on-device (`unsupportedVersion` —
+//! the version guard doing its designed job). Schema-wide posture carried
+//! from v3's `relays` lesson: every collection key is REQUIRED, may be
+//! empty — absence stays distinguishable from empty so a stale composer
+//! refuses loudly.
 
 /// The v3 ceremony-request JSON: full desired membership — each member
 /// carrying `name` + `endpoint_id` + `capability_pubkey` (32-byte hex,
@@ -120,6 +125,39 @@ pub fn ceremony_request_v4(
             })
             .collect::<Vec<_>>(),
     })
+}
+
+/// The v5 ceremony-request JSON (gortyn/1.1 Chunk E): **v4 plus the grant
+/// block, every v4 key and validation verbatim** — built by mutating v4's own
+/// output so the two composers structurally cannot drift. The new REQUIRED
+/// `grants` key carries [`crate::grants::GrantsBlock`]'s rendering (`op`
+/// discriminant, closed: `none` / `replace`); its absence on-device means a
+/// stale composer and refuses (the relays lesson, applied again).
+///
+/// serde_json's default map is a BTreeMap, so serialization is alphabetical
+/// and `grants` lands between `existing` and `installed_epoch` — pinned by
+/// test because the phone-side reader documentation cites that position.
+///
+/// The signer-owned fields stay signer-owned: `installed_seq` inside a
+/// `replace` block is the anti-rollback FLOOR read from the installed
+/// artifact (the `installed_epoch` twin — refuse-never-skip-ahead on the
+/// phone), while the sequence actually signed is the phone's
+/// `last_signed_seq + 1`, which no request field can carry.
+pub fn ceremony_request_v5(
+    ceremony_id: &str,
+    existing: &[(String, String, String)],
+    grants: &crate::grants::GrantsBlock,
+    installed_epoch: u64,
+    new: &[(String, String, Option<String>)],
+    relays: &[(String, String, Option<String>)],
+) -> serde_json::Value {
+    let mut request = ceremony_request_v4(ceremony_id, existing, installed_epoch, new, relays);
+    request["version"] = 5.into();
+    request
+        .as_object_mut()
+        .expect("a ceremony request is an object")
+        .insert("grants".into(), grants.to_v5_json());
+    request
 }
 
 /// The proposed-petname bound (ADR 0030 decision 6's frozen-scalar duty,
@@ -367,12 +405,99 @@ mod tests {
         }
     }
 
+    // --- the v5 contract (gortyn/1.1 Chunk E — the grant block) ---
+
+    #[test]
+    fn ceremony_request_v5_stacks_the_grants_block_on_v4() {
+        let existing = vec![(UUID_MAC.to_string(), "aa".repeat(32), "c1".repeat(32))];
+        let req = ceremony_request_v5(
+            "id-1",
+            &existing,
+            &crate::grants::GrantsBlock::None,
+            11,
+            &[],
+            &[],
+        );
+        // Exactly the v4 keys plus `grants` — seven — with every v4 key
+        // carried verbatim (v5 is BUILT from v4's own output).
+        assert_eq!(req["version"], 5);
+        assert_eq!(req.as_object().unwrap().len(), 7);
+        assert_eq!(req["ceremony_id"], "id-1");
+        assert_eq!(req["installed_epoch"], 11);
+        assert_eq!(req["existing"][0]["uuid"], UUID_MAC);
+        assert!(req["new"].as_array().unwrap().is_empty());
+        assert!(req["relays"].as_array().unwrap().is_empty());
+        // `op: none` is exactly one key — never null, never absent.
+        assert_eq!(req["grants"], serde_json::json!({ "op": "none" }));
+
+        // The documented alphabetical position: between `existing` and
+        // `installed_epoch` in the serialized bytes (serde_json's BTreeMap).
+        let bytes = serde_json::to_string_pretty(&req).unwrap();
+        let pos = |needle: &str| bytes.find(needle).expect(needle);
+        assert!(pos("\"existing\"") < pos("\"grants\""));
+        assert!(pos("\"grants\"") < pos("\"installed_epoch\""));
+    }
+
+    #[test]
+    fn v5_replace_block_renders_the_full_shape() {
+        use proxenos_grants::{Binding, SshAdmissionBindingV1};
+        let record = crate::grants::GrantRecordRow {
+            grant_id: "adm-odin".into(),
+            subject_user: "123e4567-e89b-12d3-a456-426614174000".into(),
+            seat_device_uuid: UUID_MAC.into(),
+            class: proxenos_grants::GrantClass::SshAdmission,
+            binding: Binding::SshAdmissionV1(SshAdmissionBindingV1 {
+                dialer_device_uuids: vec!["00000000-0000-4000-8000-00000000bee2".into()],
+                target_services: vec!["ssh".into()],
+            }),
+            not_before_unix: 1_800_000_000,
+            expires_at_unix: 1_800_000_000 + 86_400,
+            use_count: None,
+            human_in_loop: false,
+        };
+        let block = crate::grants::GrantsBlock::Replace {
+            installed_seq: 7,
+            refresh_interval_secs: Some(604_800),
+            records: vec![record],
+        };
+        let req = ceremony_request_v5("id-2", &[], &block, 12, &[], &[]);
+        let grants = req["grants"].as_object().unwrap();
+        assert_eq!(grants.len(), 4);
+        assert_eq!(grants["op"], "replace");
+        assert_eq!(grants["installed_seq"], 7);
+        assert_eq!(grants["refresh_interval_secs"], 604_800);
+        let record = &grants["records"][0];
+        // Exactly the eight record keys (use_count omitted when absent),
+        // each named for its GrantRecordPayload / binding-struct field.
+        assert_eq!(record.as_object().unwrap().len(), 8);
+        assert_eq!(record["class"], "ssh-admission");
+        assert_eq!(record["binding"].as_object().unwrap().len(), 2);
+        assert_eq!(
+            record["binding"]["dialer_device_uuids"][0],
+            "00000000-0000-4000-8000-00000000bee2"
+        );
+
+        // Without a declared cadence the key is OMITTED (absence ≠ zero).
+        let no_cadence = crate::grants::GrantsBlock::Replace {
+            installed_seq: 0,
+            refresh_interval_secs: None,
+            records: vec![],
+        };
+        let req = ceremony_request_v5("id-3", &[], &no_cadence, 12, &[], &[]);
+        assert_eq!(req["grants"].as_object().unwrap().len(), 3);
+        assert!(req["grants"]["records"].as_array().unwrap().is_empty());
+    }
+
     // --- the compose-side installed-set machinery ---
 
     #[test]
     fn installed_members_structurally_decodes_epoch_and_member_material() {
         use prost::Message as _;
         let root = proxenos_mesh_cert::MeshRoot::generate();
+        // A REAL prime-order capability key: mint refuses a weak/non-canonical
+        // tag-9 slot since 0e53326, so a raw byte pattern no longer mints.
+        let capability = proxenos_mesh_cert::CapabilityKey::from_seed(&[2u8; 32]);
+        let capability_hex = crate::snapshot::hex_encode(&capability.public_bytes());
         let cert = root
             .mint(proxenos_mesh_cert::CertPayload {
                 endpoint_id: [1u8; 32].to_vec(),
@@ -383,7 +508,7 @@ mod tests {
                 allowed_routes: vec![],
                 not_after_unix: 2_000_000_000,
                 format_version: 0,
-                capability_pubkey: [2u8; 32].to_vec(),
+                capability_pubkey: capability.public_bytes().to_vec(),
                 transport_key_kind: 0,
                 not_before_unix: 0,
                 key_provenance: 0,
@@ -395,7 +520,7 @@ mod tests {
         assert_eq!(epoch, 7);
         assert_eq!(
             members,
-            vec![(UUID_MAC.to_string(), "01".repeat(32), "02".repeat(32))],
+            vec![(UUID_MAC.to_string(), "01".repeat(32), capability_hex)],
         );
     }
 

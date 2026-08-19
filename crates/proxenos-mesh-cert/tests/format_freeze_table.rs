@@ -1287,6 +1287,77 @@ fn swift_v3_capability_fixture_is_byte_identical_and_production_valid() {
     assert_eq!(payload.device_uuid, "00000000-0000-4000-8000-737769667463");
     assert_eq!(payload.capability_pubkey, fixture_capability_pub(0xD3));
 }
+
+/// The Swift-produced GRANT-SET fixture (gortyn/1.1 Chunk E): the phone's
+/// grant path — structured fields marshaled through the FFI into this
+/// crate's builders, signed by the run's software root, assembled
+/// on-simulator — produces a set the PRODUCTION verifier accepts, whose
+/// record payloads are byte-identical to the committed A3 acceptance
+/// payloads (both sides read committed files, so the echo-only contract is
+/// pinned corpus-to-corpus), and whose set-level fields carry the
+/// manifest's affirmative values with NO scope — structurally
+/// inexpressible on the phone ABI (one set per fleet), which is exactly
+/// what the fleet-wide acceptance below demonstrates.
+#[test]
+fn swift_grant_v1_set_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v3-root-pub.sec1")[..];
+    let signing = include_bytes!("vectors/swift-grant-v1-set-signing-bytes.bin").to_vec();
+    let sig = include_bytes!("vectors/swift-grant-v1-set-sig.bin").to_vec();
+    let committed = &include_bytes!("vectors/swift-grant-v1-set.bin")[..];
+
+    // The committed halves reassemble to the committed artifact
+    // byte-for-byte (label validated + stripped by the production
+    // assembler).
+    let set = assemble_grant_set(GRANT_SET_PROFILE_V1, signing, sig).unwrap();
+    assert_eq!(set.encode_to_vec().as_slice(), committed);
+
+    // The production verifier accepts it — for the manifest seat AND the
+    // neighbouring one: no scope means fleet-wide, unlike the scoped
+    // committed grant-set-v1 (which refuses the neighbour with exactly
+    // ScopeMismatch).
+    let decoded = GrantSet::decode(committed).unwrap();
+    for seat in [GRANT_VECTOR_SEAT, GRANT_VECTOR_WRONG_SEAT] {
+        let verified = verify_grant_set(&decoded, swift_pub, seat).unwrap();
+        assert_eq!(verified.seq(), GRANT_VECTOR_SET_SEQ);
+        assert_eq!(verified.issued_at_unix(), GRANT_VECTOR_SET_ISSUED_AT);
+        assert_eq!(
+            verified.refresh_interval_secs(),
+            Some(GRANT_VECTOR_SET_REFRESH_SECS)
+        );
+        assert_eq!(verified.scope_device_uuid(), None);
+        assert_eq!(verified.dropped_unverifiable(), 0);
+        assert!(verified.dropped_duplicate_ids().is_empty());
+        assert_eq!(
+            verified
+                .records()
+                .iter()
+                .map(|r| r.grant_id())
+                .collect::<Vec<_>>(),
+            [
+                "vector-grant-inference-egress",
+                "vector-grant-ssh-admission",
+                "vector-grant-ssh-signing"
+            ],
+            "the phone engine's canonical byte-sort by grant id — not the \
+             A3 set's class order"
+        );
+    }
+
+    // Record-payload parity with the committed acceptance stems: the
+    // Swift-marshaled structured fields produced EXACTLY the payload bytes
+    // the frozen corpus pins.
+    let payload = GrantSetPayload::decode(set.payload.as_slice()).unwrap();
+    assert_eq!(payload.authority_key_sec1.as_slice(), swift_pub);
+    assert_eq!(payload.records.len(), 3);
+    let expected: [&str; 3] = [
+        "grant-inference-egress-v1-payload.bin",
+        "grant-ssh-admission-v1-payload.bin",
+        "grant-ssh-signing-v1-payload.bin",
+    ];
+    for (record, name) in payload.records.iter().zip(expected) {
+        assert_eq!(record.payload, grant_stem_file(name), "{name}");
+    }
+}
 // =============================================================================
 
 // =============================================================================

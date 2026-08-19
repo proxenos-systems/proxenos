@@ -2573,7 +2573,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **The ceremony and signing paths stay byte-unchanged**, proven by diff
     rather than asserted: `CeremonyEngine`, `CeremonyRequest`, `RootSigner`,
     `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`.
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
@@ -3184,8 +3184,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   carry an unknown-payload-field ACCEPTANCE fixture so second
   implementations inherit the rule
   (`crates/proxenos-grants/tests/vectors/README.md`).
-- The ceremony request schema is **version 4 (gortyn/1.1, ADR 0030
-  decision 5)**: membership splits STRUCTURALLY into `existing` (a
+- The ceremony request schema is **version 5 (gortyn/1.1 Chunk E — the
+  v4 device-identity split of ADR 0030 decision 5, verbatim, plus the
+  REQUIRED grant block below)**: membership splits STRUCTURALLY into `existing` (a
   canonical device UUID + keys — accepted only against the phone's own
   baseline, tombstones refused by name) and `new` (keys + an optional
   `proposed_petname`, bounded by the frozen scalar rule + 64 UTF-8
@@ -3213,29 +3214,92 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   absent witness ⇒ `restoreUnreconciled`: signing refuses until the
   operator confirms the fleet's installed epoch from a trusted seat;
   the confirmation is transient (never persisted, never in the replay
-  digest), and a phone with no records skips the gate (fresh provision
-  + total loss unchanged). On the loss path, a request carrying
-  `existing` members refuses — only the all-new identity-reset shape
-  signs from a confirmed epoch (no trust-the-composer recovery,
-  decision 9).
-  Proxenos Root accepts v4 ONLY (v1–v3 → `unsupportedVersion`, loudly,
-  naming the version). Relay entries pre-validate on-phone as a MIRROR
+  digest). Fresh root creation writes an epoch-0 baseline before any
+  ceremony (its grants plane absent = never signed, the seq-0 reading);
+  an existing root with neither blob nor
+  anchor is therefore TOTAL LOSS, not fresh provision, and signing
+  refuses until the operator independently confirms BOTH signer-owned
+  last-signed counters (epoch + grant seq). Those values reconstruct the
+  lost phone record; neither comes from the request. On every loss path,
+  a request carrying `existing` members refuses — only the all-new
+  identity-reset shape signs (no trust-the-composer recovery, decision
+  9).
+  Proxenos Root accepts v5 ONLY (v1–v4 → `unsupportedVersion`, loudly,
+  naming the version — a stale composer refuses by version, and the
+  fleet's composers refuse to emit anything older).
+  **The v5 grant block** (`grants`) is REQUIRED — never null, never
+  absence-as-meaning (a missing key is a stale composer, refused): a
+  CLOSED `op` discriminant, `{"op":"none"}` (the plane structurally
+  untouched — no set signed, `lastSignedSeq` unmoved, membership signs
+  normally) or `{"op":"replace", installed_seq,
+  refresh_interval_secs?, records[]}` where `records` is the COMPLETE
+  desired standing set (revocation by omission; `[]` legal =
+  revoke-everything, gated on an ENGINE-enforced acknowledgment even
+  when recovery lost the inventory and its prior count is unknown).
+  Decoding IS the validation, one level deeper than v4: every level
+  enumerates its present keys and refuses an unknown one BY NAME; the
+  signer-owned fields (`seq`, `issued_at`, `issued_at_unix`,
+  `scope_device_uuid`) refuse by PRESENCE with their own reasons — the
+  phone signs at `lastSignedSeq + 1` from its OWN baseline, stamps its
+  own clock, and the one-set-per-fleet scope is structurally
+  inexpressible end to end (no scope parameter exists on the grant
+  ABI). Every mint rule is mirrored pre-validation (id grammar,
+  canonical UUIDs, the closed class vocabulary with
+  `privileged-command` refused as codec-less, windows under the
+  MIRRORED per-class ceilings, `human_in_loop` REQUIRED never
+  defaulted, binding sets sorted strictly ascending BY UTF-8 BYTES and
+  refused-not-repaired, wildcard pair rules, the `endpoint_host`
+  composition triple, JSON-safe integers, the record ceiling); the
+  crate re-enforces authoritatively at mint. The grant-seq floor is
+  the epoch floor's twin (`grantSeqBehindFleet`,
+  refuse-never-skip-ahead against max(request `installed_seq`, the
+  human's reconciliation value)); a record binds a seat this ceremony
+  signs as `existing` (tombstoned and leaving seats refuse by name; a
+  `new` member is unnameable); the restore-reconciliation gate demands
+  BOTH human floors (epoch from the Fleet pane + grant seq from the
+  Grants pane) — a same-device restore rolls the grant records back
+  with the membership records, and the recording save re-arms the
+  witness, so the grant floor reconciles at the first post-restore
+  ceremony whatever the op. The v5 replay digest appends the grant
+  block after the relays (LP(op); for replace BE64(installed_seq) ‖
+  refresh presence(+BE64) ‖ BE64(count) ‖ record entries sorted by
+  entry bytes, every field folded with presence bytes and counted-LP
+  binding blocks in prost-tag order) — a delta in ANY grant field is a
+  DIFFERENT ceremony, and the v5 domain prefix separates all prior
+  ledger entries. The baseline's grant record (`grants` +
+  `knownUserIDs`, the anchor's `lastSignedGrantSeq` arm, the
+  revoked-ids display memory) follows the Codable-OPTIONAL precedent;
+  anchor regression on the grant seq is the same LOUD identity event;
+  recovery seeds seq continuity from the anchor — or from the
+  independently confirmed last-signed seq on bare total loss — with the
+  inventory honestly lost under the rebuilt banner. The approval surface is a
+  DIFF against the phone's own baseline (REVOKED first and always
+  expanded; counts on the approve button; field-level old → new rows
+  on CHANGED cards; the three PRD-verbatim duties — the
+  dynamic-pointer row, the cadence row, the "any principal, including
+  agents" subject line — pinned by the committed render fixture
+  `grant-approval-render-v1.json`); ONE `.userPresence` evaluation
+  covers certs + snapshot + grant records + set, and the signed
+  `grant-set-<seq>.bin` exports beside the snapshot under the same
+  drops-together persistence. Relay entries pre-validate on-phone as a MIRROR
   of the mint rules — canonical https URL (non-empty host, no trailing
   dot, no userinfo/query/fragment), non-empty unique names, unique
   NORMALIZED URLs (lowercased host, default port dropped — the
   parsed-equality approximation); the crate re-validates
   authoritatively at mint through the shim, which force-stamps the
   relay roles (the phone check is UX-loud pre-validation, never the
-  enforcement). The v4 replay digest folds — after the ceremony id —
-  the REQUIRED `installed_epoch` (8-byte BE; the floor is part of what
-  the ledger remembers) and three COUNT-prefixed sorted blocks:
-  `existing` (uuid + both keys), `new` (proposed petname + both keys —
-  the imported artifact's bytes are the ceremony; on-phone petname
-  edits land in the petname map, never rewrite the ledger), then the
-  relay entries — all under the version-interpolated domain prefix, so
-  v4 digests can never collide with v1–v3 ledger entries, a delta in
-  ANY of epoch/petname/relays/which-array is a DIFFERENT ceremony, and
-  count prefixes make the block boundaries unambiguous. Relay diffs render as their
+  enforcement). The v4-era digest construction (kept VERBATIM under
+  v5, before the appended grant block above) folds — after the
+  ceremony id — the REQUIRED `installed_epoch` (8-byte BE; the floor
+  is part of what the ledger remembers) and three COUNT-prefixed
+  sorted blocks: `existing` (uuid + both keys), `new` (proposed
+  petname + both keys — the imported artifact's bytes are the
+  ceremony; on-phone petname edits land in the petname map, never
+  rewrite the ledger), then the relay entries — all under the
+  version-interpolated domain prefix, so no version's digests can
+  collide with an earlier version's ledger entries, a delta in ANY of
+  epoch/petname/relays/which-array is a DIFFERENT ceremony, and count
+  prefixes make the block boundaries unambiguous. Relay diffs render as their
   OWN rows, never member churn (adds/removes/changes keyed by the
   stable name — URL rotation under a name is a change, not
   remove+re-add; an empty requested ceiling shows the explicit
@@ -3278,9 +3342,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
   tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
-  the unchanged membership): it emits the same v4 schema — `existing[]`
+  the unchanged membership): it emits the same v5 schema — `existing[]`
   verbatim from tag 98 plus the tag-98 `installed_epoch`, `new` always
-  present-and-empty, never a petname — under the same mint-mirror
+  present-and-empty, never a petname, and `grants` pinned to
+  `{"op":"none"}` (other ops INEXPRESSIBLE by construction: the app
+  stays mesh-cert- and grants-free; the spike CLI is the only grant
+  composer) — under the same mint-mirror
   validation and the same explicit-LAN-only discipline;
   `spikes/iroh-mesh` remains the reference implementation and composer
   parity is fixture-pinned in the app core's tests. The phone's diff +
@@ -3380,6 +3447,13 @@ The seat-side half of the factor-grant plane: how a signed grant set is
 installed, what the seat records about it, how the three enforcement points
 turn a verdict into a refusal, and how an operator reads it back. The grant
 *format* rules stay in §Mesh — this section is the plane that consumes them.
+**The ceremony rail is the plane's ONLY production mint path** (gortyn/1.1
+Chunk E): a real set exists solely because the phone signed a v5 ceremony's
+`replace` block — the spike CLI composes, the phone's diff approves, the
+engine signs at its own `lastSignedSeq + 1`, and delivery is a per-seat
+file at `[grants].set_path` per the grant-ceremony runbook
+(`docs/prds/gortyn/phase-1-grant-ceremony-runbook.md`); no seat-side or
+daemon path mints a set, and `dev_software` signing stays test-rig-only.
 
 - **Enforcement posture is three-valued and defaults OFF.** `[grants].enforce`
   is `off` | `audit` | `on`; an absent table means `off`, which computes no

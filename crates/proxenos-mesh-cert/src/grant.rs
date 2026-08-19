@@ -1618,6 +1618,13 @@ pub fn assemble_grant_record(
 // test-side and never assembles through here): at that point assemble becomes
 // the first ingress for a second implementation's bytes, and should gain the
 // scan.
+//
+// The seam went LIVE at gortyn/1.1 Chunk E — ECHO-ONLY, so the trigger did
+// not fire: the phone's grant path (ios/mesh-cert-ffi) marshals structured
+// fields into `encode_binding` + `grant_record_signing_bytes` inside this
+// crate and Swift signs the returned bytes opaquely; no second encoder's
+// output enters here. The trigger above stays armed for a TRUE second
+// encoder (one that constructs signing bytes off-crate).
 fn assemble_grant_record_with_profiles(
     profile: GrantProfile,
     signing_bytes: Vec<u8>,

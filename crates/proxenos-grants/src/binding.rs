@@ -43,6 +43,7 @@
 //! value change.
 
 use std::collections::BTreeSet;
+use std::net::Ipv6Addr;
 
 use prost::Message;
 use proxenos_mesh_cert::{
@@ -505,6 +506,67 @@ impl InferenceEgressBindingV1 {
         }
         Ok(())
     }
+}
+
+/// The [`ProviderScopeV1::endpoint_host`] string a seat will actually match —
+/// the arming-runbook §2 triple, applied compose-side:
+///
+/// 1. the URL's host only — never the scheme, path, or userinfo;
+/// 2. lowercased;
+/// 3. no port, and no brackets on an IPv6 literal.
+///
+/// So `https://API.Example.com:443/v1` and `API.Example.com` both yield
+/// `api.example.com`, and `[::1]:8080` yields `::1`. `None` means no host is
+/// derivable from `input` at all.
+///
+/// The compose-side twin of the daemon's `egress_endpoint_host`, which derives
+/// the seat's side of the equality from the registered `endpoint_url`. Both go
+/// through `url::Url`, so everything the parser normalizes — IDNA to punycode,
+/// IPv4 forms to the dotted quad, IPv6 compression — is normalized identically
+/// on both sides by construction. That parity is the whole point: a
+/// one-character disagreement between the composed binding and the seat's
+/// derivation is a silent, total hosted-inference outage that renders as a
+/// perfectly correct grant on every screen that shows it.
+///
+/// A composer applies this **refuse-with-suggestion**: input that differs from
+/// its own canonical form refuses with the canonical form as the fix, and the
+/// suggestion is always a fixpoint of this function, so one correction ends
+/// the loop.
+///
+/// Unlike the daemon twin's, the lowercase arm here is load-bearing, not
+/// documented-redundant: an input carrying a non-special scheme keeps its
+/// host's case through the parser (an opaque host), and only rule 2 restores
+/// the canonical form.
+pub fn canonical_endpoint_host(input: &str) -> Option<String> {
+    // A bare or bracketed IPv6 literal without a port. `url::Url` refuses the
+    // bracketless form outright, so it is detected directly — but the URL
+    // parser still SERIALIZES it, because its WHATWG text and `Ipv6Addr`'s
+    // `Display` disagree on IPv4-mapped addresses, and the seat's side of the
+    // equality is the URL parser's.
+    let unbracketed = input
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(input);
+    let rehosted;
+    let url_input = if unbracketed.parse::<Ipv6Addr>().is_ok() {
+        rehosted = format!("http://[{unbracketed}]");
+        rehosted.as_str()
+    } else if input.contains("://") {
+        input
+    } else {
+        // Authority-shaped input (the common case: a bare host, perhaps with a
+        // port or a stray path). A synthetic special scheme supplies the URL
+        // shape so the parser applies its full host normalization.
+        rehosted = format!("http://{input}");
+        rehosted.as_str()
+    };
+    let url = url::Url::parse(url_input).ok()?;
+    let host = url.host_str()?;
+    Some(
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase(),
+    )
 }
 
 /// Decode and validate one record profile's binding bytes.

@@ -14,32 +14,51 @@
 //! non-member endpoint the "unauthorized refused at the relay" criterion
 //! dials with.
 //!
-//! `compose-request` (byzantion/3.3; v4 as of gortyn/1.1 — ADR 0030
-//! decision 5) composes the ceremony request the REAL phone root signs,
-//! against the INSTALLED snapshot artifact (`--installed`, structurally
-//! decoded, deliberately verification-free — the composer is untrusted by
-//! design and the phone's baseline diff is the gate). The REQUIRED
-//! `installed_epoch` anti-rollback floor comes from that artifact.
-//! Members split structurally: `--existing <uuid>` carries an installed
-//! member forward (canonical shape + installed membership checked
-//! compose-side as a convenience; keys verbatim from the installed cert),
-//! `--new <petname>` enrolls a fresh seat (keys read-or-generated in
-//! `--artifacts` — the throwaway-seat path; the phone allocates the UUID).
-//! `--transition` is the one-time flag-day mode (decision 12 step c):
-//! EVERY installed member re-enrolls as `new`, keys verbatim, its retiring
-//! name as the proposed petname. The relay ceiling discipline is
-//! unchanged: `--relay 'name=url[|region]'` per entry, or `--lan-only`
-//! for the deliberate empty set — composing with NEITHER refuses, so a
-//! forgotten ceiling can't silently cut the fleet's relay (the phone's
-//! diff screen is the second gate).
+//! `compose-request` (byzantion/3.3; v5 as of gortyn/1.1 Chunk E — the
+//! grant block on ADR 0030's v4 rail) composes the ceremony request the
+//! REAL phone root signs, against the INSTALLED snapshot artifact
+//! (`--installed`, structurally decoded, deliberately verification-free —
+//! the composer is untrusted by design and the phone's baseline diff is
+//! the gate). The REQUIRED `installed_epoch` anti-rollback floor comes
+//! from that artifact. Members split structurally: `--existing <uuid>`
+//! carries an installed member forward (canonical shape + installed
+//! membership checked compose-side as a convenience; keys verbatim from
+//! the installed cert), `--new <petname>` enrolls a fresh seat (keys
+//! read-or-generated in `--artifacts` — the throwaway-seat path; the
+//! phone allocates the UUID). `--transition` is the one-time flag-day
+//! mode (decision 12 step c): EVERY installed member re-enrolls as `new`,
+//! keys verbatim, its retiring name as the proposed petname. The relay
+//! ceiling discipline is unchanged: `--relay 'name=url[|region]'` per
+//! entry, or `--lan-only` for the deliberate empty set — composing with
+//! NEITHER refuses, so a forgotten ceiling can't silently cut the fleet's
+//! relay (the phone's diff screen is the second gate).
+//!
+//! The grant plane rides the same unstated-intent-refuses discipline,
+//! twice: `--grants <grants.json>` XOR `--grants-none`, and — with a
+//! manifest — `--installed-grants <grant-set.bin>` XOR
+//! `--no-installed-grants` (the bootstrap ceremony, floor 0). The
+//! manifest is the COMPLETE desired standing set (revocation is by
+//! omission); every binding is validated through the production codecs,
+//! every pinned endpoint host through `canonical_endpoint_host`
+//! refuse-with-suggestion, and an in-place edit of an installed grant_id
+//! must pass the production `mint_compare` narrow-only rule — a widening
+//! is expressed as omit + new id, never an edit. `--transition` composes
+//! only with `--grants-none`: grants name seats, and a transition
+//! ceremony's seats are all `new`.
 
 use iroh_mesh_spike::ceremony::{
-    ceremony_request_v4, installed_members, petname_error, resolve_existing, transition_new_entries,
+    ceremony_request_v5, installed_members, petname_error, resolve_existing, transition_new_entries,
+};
+use iroh_mesh_spike::grants::{
+    GrantsBlock, check_seats_in_existing, enforce_narrow_only, installed_grant_records,
+    parse_grants_manifest,
 };
 use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
 use rand_core::{OsRng, RngCore};
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_VALIDITY_SECS: u64 = 30 * 24 * 3600;
@@ -51,6 +70,8 @@ fn usage() -> ! {
        mesh-root compose-request --installed <snapshot.bin> --out <file>\n\
          (--relay 'name=url[|region]'... | --lan-only)\n\
          (--transition | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
+         (--grants <grants.json> (--installed-grants <grant-set.bin> | --no-installed-grants)\n\
+          | --grants-none)\n\
          \n\
          provision emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
          <name>.capability.key + <name>.capability.pub per device (strangers get\n\
@@ -61,7 +82,7 @@ fn usage() -> ! {
          --device values must be canonical device UUIDs — mint refuses anything\n\
          else at runtime.\n\
          \n\
-         compose-request writes a VERSION-4 ceremony request (fresh ceremony_id;\n\
+         compose-request writes a VERSION-5 ceremony request (fresh ceremony_id;\n\
          installed_epoch read from --installed, the anti-rollback floor) against\n\
          the INSTALLED snapshot, structurally decoded — the phone is the gate.\n\
          --existing carries an installed member forward (uuid must be canonical\n\
@@ -69,10 +90,17 @@ fn usage() -> ! {
          under a proposed petname (keys read-or-generated in --artifacts; the\n\
          phone allocates the UUID). --transition is the one-time flag-day mode:\n\
          every installed member re-enrolls as new, keys verbatim, its retiring\n\
-         name as the proposed petname. The ceiling must be explicit: repeat\n\
-         --relay per entry, or pass --lan-only for the deliberate empty set —\n\
-         neither refuses. An existing --out file is preserved byte-identical\n\
-         (the on-device replay check re-imports that exact artifact)."
+         name as the proposed petname (grants compose only with --grants-none\n\
+         there — a transition's seats are all new). The ceiling must be\n\
+         explicit: repeat --relay per entry, or pass --lan-only for the\n\
+         deliberate empty set — neither refuses. The grant plane must be\n\
+         stated the same way: --grants <grants.json> (the COMPLETE desired\n\
+         standing set — revocation is by omission) or --grants-none (the\n\
+         plane untouched); with a manifest, state the floor: --installed-grants\n\
+         <grant-set.bin> (seq + the narrow-only parents read structurally) or\n\
+         --no-installed-grants (the bootstrap ceremony). An existing --out\n\
+         file is preserved byte-identical (the on-device replay check\n\
+         re-imports that exact artifact)."
     );
     std::process::exit(2);
 }
@@ -102,6 +130,18 @@ struct ComposeArgs {
     /// The deliberate empty ceiling. Exactly one of `--relay.../--lan-only`
     /// shapes is required — an unstated ceiling refuses at parse.
     lan_only: bool,
+    /// The grants manifest (the complete desired standing set). Exactly one
+    /// of `--grants`/`--grants-none` is required — the ceiling discipline,
+    /// applied to the grant plane.
+    grants: Option<std::path::PathBuf>,
+    /// The deliberate grants-untouched ceremony (`{"op":"none"}`).
+    grants_none: bool,
+    /// The installed `grant-set.bin` — the `installed_seq` floor and the
+    /// narrow-only parents. With `--grants`, exactly one of this and
+    /// `--no-installed-grants` is required.
+    installed_grants: Option<std::path::PathBuf>,
+    /// The bootstrap ceremony: no set installed anywhere yet, floor 0.
+    no_installed_grants: bool,
 }
 
 /// One `--relay` value: `name=url[|region]`.
@@ -128,6 +168,10 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     let mut out = None;
     let mut relays = Vec::new();
     let mut lan_only = false;
+    let mut grants = None;
+    let mut grants_none = false;
+    let mut installed_grants = None;
+    let mut no_installed_grants = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
@@ -139,6 +183,10 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
             "--out" => out = Some(value().into()),
             "--relay" => relays.push(parse_relay(&value())),
             "--lan-only" => lan_only = true,
+            "--grants" => grants = Some(value().into()),
+            "--grants-none" => grants_none = true,
+            "--installed-grants" => installed_grants = Some(value().into()),
+            "--no-installed-grants" => no_installed_grants = true,
             _ => usage(),
         }
     }
@@ -163,6 +211,25 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     if relays.is_empty() != lan_only {
         usage();
     }
+    // The grant plane must be STATED the same way: a manifest or an explicit
+    // none — a forgotten flag must not compose a plane-untouched ceremony.
+    if grants.is_some() == grants_none {
+        usage();
+    }
+    // With a manifest, the installed floor must be stated too: the artifact,
+    // or the explicit bootstrap. Without one, neither belongs.
+    if grants.is_some() {
+        if installed_grants.is_some() == no_installed_grants {
+            usage();
+        }
+    } else if installed_grants.is_some() || no_installed_grants {
+        usage();
+    }
+    // A transition ceremony's seats are all `new`, and a grant on a new
+    // member is inexpressible — so grants compose only with --grants-none.
+    if transition && grants.is_some() {
+        usage();
+    }
     ComposeArgs {
         installed,
         artifacts,
@@ -172,6 +239,10 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
         out,
         relays,
         lan_only,
+        grants,
+        grants_none,
+        installed_grants,
+        no_installed_grants,
     }
 }
 
@@ -297,7 +368,74 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         (existing, new)
     };
 
-    if args.out.exists() {
+    let grants_block = if args.grants_none {
+        println!("grants: none — the grant plane is structurally untouched by this ceremony");
+        GrantsBlock::None
+    } else {
+        let manifest_path = args.grants.as_ref().expect("checked at parse");
+        let manifest_bytes = std::fs::read(manifest_path)
+            .map_err(|e| anyhow::anyhow!("read {}: {e}", manifest_path.display()))?;
+        let manifest = parse_grants_manifest(&manifest_bytes)?;
+        let (installed_seq, installed_records) = match &args.installed_grants {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+                let (seq, records) = installed_grant_records(&bytes)?;
+                println!(
+                    "{}: installed grant seq {seq}, {} record(s) (structural decode — \
+                     the phone's floor and the narrow-only parents)",
+                    path.display(),
+                    records.len()
+                );
+                (seq, records)
+            }
+            // The bootstrap ceremony — no set is installed anywhere, so the
+            // floor is 0 and there are no narrow-only parents.
+            None => {
+                debug_assert!(args.no_installed_grants, "checked at parse");
+                println!(
+                    "grants: bootstrap ceremony (--no-installed-grants) — installed_seq floor 0"
+                );
+                (0, Vec::new())
+            }
+        };
+        check_seats_in_existing(&manifest.records, &existing)?;
+        enforce_narrow_only(&manifest.records, &installed_records)?;
+        let edited_in_place = manifest
+            .records
+            .iter()
+            .filter(|row| installed_records.iter().any(|p| p.grant_id == row.grant_id))
+            .count();
+        println!(
+            "grants: replace — {} record(s), installed_seq floor {installed_seq}, {} in-place \
+             narrowing(s) checked through mint_compare; revocation is by omission ({} installed \
+             id(s) not carried forward)",
+            manifest.records.len(),
+            edited_in_place,
+            installed_records
+                .iter()
+                .filter(|p| !manifest.records.iter().any(|r| r.grant_id == p.grant_id))
+                .count(),
+        );
+        GrantsBlock::Replace {
+            installed_seq,
+            refresh_interval_secs: manifest.refresh_interval_secs,
+            records: manifest.records,
+        }
+    };
+
+    let mut id_bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut id_bytes);
+    let request = ceremony_request_v5(
+        &uuid_v4(id_bytes),
+        &existing,
+        &grants_block,
+        installed_epoch,
+        &new,
+        &args.relays,
+    );
+    let request_bytes = serde_json::to_vec_pretty(&request)?;
+    if !write_new_file(&args.out, &request_bytes)? {
         println!(
             "{}: existing — preserved byte-identical (the on-device replay \
              check re-imports that exact artifact; delete it to compose fresh)",
@@ -305,26 +443,34 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         );
         return Ok(());
     }
-    let mut id_bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut id_bytes);
-    let request = ceremony_request_v4(
-        &uuid_v4(id_bytes),
-        &existing,
-        installed_epoch,
-        &new,
-        &args.relays,
-    );
-    std::fs::write(&args.out, serde_json::to_vec_pretty(&request)?)?;
     println!(
-        "wrote {} (version 4, installed_epoch {installed_epoch}, {} existing, \
-         {} new, {} relays{}, fresh ceremony_id)",
+        "wrote {} (version 5, installed_epoch {installed_epoch}, {} existing, \
+         {} new, {} relays{}, grants {}, fresh ceremony_id)",
         args.out.display(),
         existing.len(),
         new.len(),
         args.relays.len(),
-        if args.lan_only { " — LAN-only" } else { "" }
+        if args.lan_only { " — LAN-only" } else { "" },
+        match &grants_block {
+            GrantsBlock::None => "none".to_string(),
+            GrantsBlock::Replace { records, .. } => format!("replace({} records)", records.len()),
+        },
     );
     Ok(())
+}
+
+/// Create one ceremony artifact exactly once. `create_new` makes the
+/// never-overwrite promise atomic across concurrent composers and refuses an
+/// existing symlink as an existing path too; an `exists()` precheck cannot.
+fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            file.write_all(bytes)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn parse_provision_args(mut args: std::env::Args) -> Args {
@@ -460,4 +606,26 @@ fn provision(args: Args) -> anyhow::Result<()> {
          (it dies with this process)"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_new_file;
+    use rand_core::{OsRng, RngCore as _};
+
+    #[test]
+    fn ceremony_artifact_creation_never_overwrites() {
+        let mut nonce = [0u8; 16];
+        OsRng.fill_bytes(&mut nonce);
+        let path = std::env::temp_dir().join(format!(
+            "proxenos-mesh-root-create-new-{}-{}",
+            std::process::id(),
+            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+
+        assert!(write_new_file(&path, b"first ceremony").unwrap());
+        assert!(!write_new_file(&path, b"second ceremony").unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first ceremony");
+        std::fs::remove_file(path).unwrap();
+    }
 }

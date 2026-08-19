@@ -1,0 +1,428 @@
+{
+  "_comment": "The grant-approval render fixture (gortyn/1.1 Chunk E, M6): structured inputs beside the EXACT canonical row strings the phone's approval surface shows for them. The renderer under test is Swift (GrantCard/GrantDiff in ios/ProxenosRoot; consumer RenderFixtureConformance/theRenderFixtureRowsMatchTheViewModel) — no Rust approval-renderer exists, so the Rust side (render_fixture.rs) validates only the INPUTS against the binding codecs. Emphasis vocabulary: plain | monospace | monospaceNonASCII | badge | anyBadge | dynamicPointer | warning. Seat lines embed the 4-word confirmation words (SHA-256 over the domain-labeled uuid); windows render in fixed UTC.",
+  "set_rows": {
+    "cadence_declared": {
+      "refresh_interval_secs": 604800,
+      "row": "This set declares a refresh cadence of 7 days"
+    },
+    "cadence_absent": "No declared refresh cadence",
+    "scope_row": "Complete for: the whole fleet (every seat)",
+    "untouched_row": "Grant plane: not touched by this ceremony",
+    "seq_row": { "old_seq": 7, "new_seq": 8, "row": "Grant set: seq 7 → 8" }
+  },
+  "cards": [
+    {
+      "name": "egress-dynamic-pointer",
+      "record": {
+        "grant_id": "egr-dynamic",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "inference-egress",
+        "binding": {
+          "provider_scopes": [
+            {
+              "provider": "anthropic",
+              "any_endpoint_host": true,
+              "endpoint_host": "",
+              "any_model": true,
+              "models": []
+            }
+          ],
+          "any_request_class": false,
+          "request_classes": ["small"]
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1800003600,
+        "use_count": 500,
+        "human_in_loop": true
+      },
+      "petnames": { "00000000-0000-4000-8000-0000000000da": "odin" },
+      "is_new_user": true,
+      "previously_revoked_at_seq": null,
+      "rows": [
+        { "label": "grant", "value": "egr-dynamic", "emphasis": "monospace" },
+        { "label": "class", "value": "inference-egress", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "odin · …0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "subject",
+          "value": "NEW user identifier — first appearance on this phone",
+          "emphasis": "warning"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "budget",
+          "value": "500 uses — spent per ATTEMPT, not per request",
+          "emphasis": "plain"
+        },
+        {
+          "label": "human in loop",
+          "value": "Requires a live human decision per use — no channel exists yet, so this grant DENIES until one does",
+          "emphasis": "warning"
+        },
+        { "label": "provider", "value": "anthropic", "emphasis": "monospace" },
+        {
+          "label": "endpoint host",
+          "value": "ANY endpoint host",
+          "emphasis": "anyBadge"
+        },
+        {
+          "label": "models",
+          "value": "▶ MODELS: DYNAMIC — whatever models this seat now or later labels *small*",
+          "emphasis": "dynamicPointer"
+        },
+        { "label": "request class", "value": "small", "emphasis": "monospace" }
+      ]
+    },
+    {
+      "name": "egress-verbatim-confusables",
+      "record": {
+        "grant_id": "egr-models",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "inference-egress",
+        "binding": {
+          "provider_scopes": [
+            {
+              "provider": "openai_compatible",
+              "any_endpoint_host": false,
+              "endpoint_host": "api.groq.com",
+              "any_model": false,
+              "models": ["claude", "claude-日本", "clаude"]
+            }
+          ],
+          "any_request_class": false,
+          "request_classes": ["large"]
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1803974400,
+        "use_count": null,
+        "human_in_loop": false
+      },
+      "petnames": {},
+      "is_new_user": false,
+      "previously_revoked_at_seq": 4,
+      "rows": [
+        { "label": "grant", "value": "egr-models", "emphasis": "monospace" },
+        { "label": "class", "value": "inference-egress", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "…0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-03-02 08:00 UTC (46 days)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "LONG-LIVED — over half the inference-egress ceiling (90 days)",
+          "emphasis": "warning"
+        },
+        { "label": "budget", "value": "Unbounded", "emphasis": "plain" },
+        {
+          "label": "human in loop",
+          "value": "No per-use human decision required",
+          "emphasis": "plain"
+        },
+        {
+          "label": "history",
+          "value": "Previously revoked at set seq 4 — re-approving re-arms it",
+          "emphasis": "warning"
+        },
+        {
+          "label": "provider",
+          "value": "openai_compatible",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "endpoint host",
+          "value": "api.groq.com",
+          "emphasis": "monospace"
+        },
+        { "label": "model", "value": "claude", "emphasis": "monospace" },
+        {
+          "label": "model",
+          "value": "“claude” looks like: “clаude”",
+          "emphasis": "warning"
+        },
+        {
+          "label": "model",
+          "value": "claude-日本",
+          "emphasis": "monospaceNonASCII"
+        },
+        {
+          "label": "model",
+          "value": "contains non-ASCII characters — exact scalars: claude-\\u{65E5}\\u{672C}",
+          "emphasis": "warning"
+        },
+        {
+          "label": "model",
+          "value": "clаude",
+          "emphasis": "monospaceNonASCII"
+        },
+        {
+          "label": "model",
+          "value": "contains non-ASCII characters — exact scalars: cl\\u{430}ude",
+          "emphasis": "warning"
+        },
+        {
+          "label": "model",
+          "value": "“clаude” looks like: “claude”",
+          "emphasis": "warning"
+        },
+        { "label": "request class", "value": "large", "emphasis": "monospace" }
+      ]
+    },
+    {
+      "name": "signing-wildcards",
+      "record": {
+        "grant_id": "sign-wild",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "ssh-signing",
+        "binding": {
+          "allow_self_requester": true,
+          "requester_device_uuids": [],
+          "key_fingerprints": [
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ],
+          "kinds": ["sshsig", "userauth"],
+          "any_user": true,
+          "users": [],
+          "any_destination": true,
+          "dest_hostkey_fingerprints": [],
+          "allow_unbound_destination": false,
+          "sshsig_namespaces": ["file", "git"]
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1800003600,
+        "use_count": null,
+        "human_in_loop": true
+      },
+      "petnames": { "00000000-0000-4000-8000-0000000000da": "odin" },
+      "is_new_user": false,
+      "previously_revoked_at_seq": null,
+      "rows": [
+        { "label": "grant", "value": "sign-wild", "emphasis": "monospace" },
+        { "label": "class", "value": "ssh-signing", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "odin · …0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
+          "emphasis": "plain"
+        },
+        { "label": "budget", "value": "Unbounded", "emphasis": "plain" },
+        {
+          "label": "human in loop",
+          "value": "Requires a live human decision per use — no channel exists yet, so this grant DENIES until one does",
+          "emphasis": "warning"
+        },
+        {
+          "label": "requester",
+          "value": "the seat itself (self-requester)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "key",
+          "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "emphasis": "monospace"
+        },
+        { "label": "kind", "value": "sshsig", "emphasis": "monospace" },
+        { "label": "kind", "value": "userauth", "emphasis": "monospace" },
+        { "label": "users", "value": "ANY user", "emphasis": "anyBadge" },
+        {
+          "label": "destination",
+          "value": "ANY destination",
+          "emphasis": "anyBadge"
+        },
+        { "label": "sshsig namespace", "value": "file", "emphasis": "monospace" },
+        { "label": "sshsig namespace", "value": "git", "emphasis": "monospace" }
+      ]
+    },
+    {
+      "name": "egress-any-model",
+      "record": {
+        "grant_id": "egr-any",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "inference-egress",
+        "binding": {
+          "provider_scopes": [
+            {
+              "provider": "anthropic",
+              "any_endpoint_host": false,
+              "endpoint_host": "api.anthropic.com",
+              "any_model": true,
+              "models": []
+            }
+          ],
+          "any_request_class": true,
+          "request_classes": []
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1800003600,
+        "use_count": 7,
+        "human_in_loop": false
+      },
+      "petnames": {},
+      "is_new_user": false,
+      "previously_revoked_at_seq": null,
+      "rows": [
+        { "label": "grant", "value": "egr-any", "emphasis": "monospace" },
+        { "label": "class", "value": "inference-egress", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "…0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "budget",
+          "value": "7 uses — spent per ATTEMPT, not per request",
+          "emphasis": "plain"
+        },
+        {
+          "label": "human in loop",
+          "value": "No per-use human decision required",
+          "emphasis": "plain"
+        },
+        { "label": "provider", "value": "anthropic", "emphasis": "monospace" },
+        {
+          "label": "endpoint host",
+          "value": "api.anthropic.com",
+          "emphasis": "monospace"
+        },
+        { "label": "models", "value": "ANY model", "emphasis": "anyBadge" },
+        {
+          "label": "request classes",
+          "value": "ANY request class",
+          "emphasis": "anyBadge"
+        }
+      ]
+    },
+    {
+      "name": "signing-unbound",
+      "record": {
+        "grant_id": "sign-unbound",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "ssh-signing",
+        "binding": {
+          "allow_self_requester": false,
+          "requester_device_uuids": [
+            "00000000-0000-4000-8000-00000000bee2",
+            "00000000-0000-4000-8000-00000000cafe"
+          ],
+          "key_fingerprints": [
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ],
+          "kinds": ["userauth"],
+          "any_user": false,
+          "users": ["git"],
+          "any_destination": false,
+          "dest_hostkey_fingerprints": [
+            "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+          ],
+          "allow_unbound_destination": true,
+          "sshsig_namespaces": []
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1800003600,
+        "use_count": null,
+        "human_in_loop": false
+      },
+      "petnames": { "00000000-0000-4000-8000-00000000bee2": "frigg" },
+      "is_new_user": false,
+      "previously_revoked_at_seq": null,
+      "rows": [
+        { "label": "grant", "value": "sign-unbound", "emphasis": "monospace" },
+        { "label": "class", "value": "ssh-signing", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "…0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
+          "emphasis": "plain"
+        },
+        { "label": "budget", "value": "Unbounded", "emphasis": "plain" },
+        {
+          "label": "human in loop",
+          "value": "No per-use human decision required",
+          "emphasis": "plain"
+        },
+        {
+          "label": "requester",
+          "value": "frigg · …00000000bee2 · lithium-hydrogen-item-delaware",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "requester",
+          "value": "…00000000cafe · eight-michigan-comet-mountain",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "key",
+          "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "emphasis": "monospace"
+        },
+        { "label": "kind", "value": "userauth", "emphasis": "monospace" },
+        { "label": "user", "value": "git", "emphasis": "monospace" },
+        {
+          "label": "destination",
+          "value": "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "destination",
+          "value": "UNBOUND destination allowed — no host-key binding",
+          "emphasis": "anyBadge"
+        }
+      ]
+    }
+  ]
+}

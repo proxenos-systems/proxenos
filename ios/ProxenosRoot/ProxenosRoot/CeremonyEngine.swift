@@ -26,6 +26,13 @@ enum CeremonyEngine {
         let certCount: Int
         /// The uuids this ceremony allocated, aligned with `request.new`.
         let allocatedUUIDs: [String]
+        /// The encoded root-signed GrantSet, when this ceremony carried a
+        /// `replace` op — `grant-set-<seq>.bin` on export. `nil` = op
+        /// `none`: the grant plane structurally untouched.
+        let grantSet: Data?
+        /// The seq the grant set was signed at (the engine's
+        /// `lastSignedSeq + 1`, never a composer value).
+        let grantSetSeq: UInt64?
     }
 
     /// The refusals a baseline-bearing import can already see, computed
@@ -44,6 +51,8 @@ enum CeremonyEngine {
                 refusals.append(
                     CeremonyError.existingMembersWithoutBaseline.errorDescription ?? "")
             }
+            refusals.append(
+                contentsOf: grantRefusals(request: request, baseline: nil))
             return refusals
         }
         if recovering && !request.existing.isEmpty {
@@ -75,6 +84,51 @@ enum CeremonyEngine {
                 }
             }
         }
+        refusals.append(contentsOf: grantRefusals(request: request, baseline: baseline))
+        return refusals
+    }
+
+    /// The grant-plane refusals `sign` will enforce, as preflight rows:
+    /// the seq floor against the REQUEST's `installed_seq` (the human's
+    /// reconciliation value is sign-time-only) and the per-record seat
+    /// rules. The revoke-everything acknowledgment is deliberately NOT
+    /// here — it is an approval-surface toggle, not an import-visible
+    /// defect.
+    private static func grantRefusals(
+        request: CeremonyRequest, baseline: Baseline?
+    ) -> [String] {
+        guard case .replace(let replace) = request.grants else { return [] }
+        var refusals: [String] = []
+        let grantSigning = (baseline?.grants?.lastSignedSeq ?? 0) + 1
+        if grantSigning <= replace.installedSeq {
+            refusals.append(
+                CeremonyError.grantSeqBehindFleet(
+                    signing: grantSigning, installed: replace.installedSeq
+                ).errorDescription ?? "")
+        }
+        let existingUUIDs = Set(request.existing.map(\.uuid))
+        let memberUUIDs = Set((baseline?.members ?? []).map(\.name))
+        let tombstoned = Set((baseline?.tombstones ?? []).map(\.uuid))
+        for record in replace.records {
+            if tombstoned.contains(record.seatDeviceUUID) {
+                refusals.append(
+                    CeremonyError.grantSeatTombstoned(
+                        grantID: record.grantID, uuid: record.seatDeviceUUID
+                    ).errorDescription ?? "")
+            } else if existingUUIDs.contains(record.seatDeviceUUID) {
+                continue
+            } else if memberUUIDs.contains(record.seatDeviceUUID) {
+                refusals.append(
+                    CeremonyError.grantSeatLeavingFleet(
+                        grantID: record.grantID, uuid: record.seatDeviceUUID
+                    ).errorDescription ?? "")
+            } else {
+                refusals.append(
+                    CeremonyError.grantSeatNotInCeremony(
+                        grantID: record.grantID, uuid: record.seatDeviceUUID
+                    ).errorDescription ?? "")
+            }
+        }
         return refusals
     }
 
@@ -92,12 +146,16 @@ enum CeremonyEngine {
     /// recovery); tombstone uuids keep retirement detectable, their
     /// petnames display-only and gone. Membership is NOT recoverable (the
     /// anchor deliberately holds none), so recovery ceremonies remain the
-    /// all-`new` identity-reset shape. `nil` when there is no anchor and
-    /// no confirmation either.
+    /// all-`new` identity-reset shape. On bare total loss, BOTH human
+    /// confirmations reconstruct the lost signer-owned counters; `nil`
+    /// when there is no anchor and neither confirmation is present.
     static func recoveryBaseline(
-        anchor: BaselineAnchor?, confirmedLastSignedEpoch: UInt64?
+        anchor: BaselineAnchor?, confirmedLastSignedEpoch: UInt64?,
+        confirmedLastSignedGrantSeq: UInt64? = nil
     ) -> Baseline? {
-        guard anchor != nil || confirmedLastSignedEpoch != nil else { return nil }
+        guard anchor != nil || confirmedLastSignedEpoch != nil
+            || confirmedLastSignedGrantSeq != nil
+        else { return nil }
         let seed = anchor ?? .empty
         var rebuilt = Baseline(
             lastSignedEpoch: max(seed.lastSignedEpoch, confirmedLastSignedEpoch ?? 0),
@@ -108,6 +166,19 @@ enum CeremonyEngine {
             rebuilt.tombstones = seed.tombstoneUUIDs.sorted().map {
                 Baseline.Tombstone(uuid: $0, lastPetname: nil)
             }
+        }
+        // The grant plane's continuity (Chunk E): the anchor holds the seq
+        // high-water only, so recovery keeps the anti-brick counter alive
+        // (no reuse, no skip) while the INVENTORY is honestly lost — the
+        // rebuilt marker keeps the diff under the "removals cannot be
+        // shown" banner until a signed replace set restores authority.
+        if let grantSeq = [seed.lastSignedGrantSeq, confirmedLastSignedGrantSeq]
+            .compactMap({ $0 }).max()
+        {
+            rebuilt.grants = GrantPlaneBaseline(
+                lastSignedSeq: grantSeq,
+                records: [],
+                rebuiltFromAnchorAtSeq: grantSeq)
         }
         return rebuilt
     }
@@ -133,21 +204,38 @@ enum CeremonyEngine {
     /// quietly bumped epoch; the MAX matters both ways: the composer's
     /// claim keeps refusing upward, and in the witness-absent state the
     /// human's number restores the downward guarantee the
-    /// composer-controlled integer cannot provide) → existing-membership
-    /// + tombstone checks → UUID allocation (this phone's,
-    /// `SecRandomCopyBytes`; a collision with baseline ∪ tombstones
-    /// refuses — the allocator-bug backstop) → mint/sign → persist the
-    /// advanced baseline (petname map + tombstones included; the save
-    /// re-arms the witness) → only then return. A failed persist drops
-    /// the artifacts (a signed snapshot never leaves the device
+    /// composer-controlled integer cannot provide) → the GRANT-seq floor
+    /// (the same rule on the grant plane's counter: refuse when
+    /// `lastSignedSeq + 1 <= max(request installed_seq,
+    /// confirmedInstalledGrantSeq)`, never skip ahead) →
+    /// existing-membership + tombstone checks → the grant-seat rules
+    /// (every record must bind a seat this ceremony signs as `existing`;
+    /// tombstoned and leaving seats refuse by name) → the
+    /// revoke-everything acknowledgment (an empty record set against a
+    /// non-empty baseline is fleet-wide revocation by omission — it needs
+    /// the explicit flag, engine-enforced, never UI-only) → UUID
+    /// allocation (this phone's, `SecRandomCopyBytes`; a collision with
+    /// baseline ∪ tombstones refuses — the allocator-bug backstop) →
+    /// mint/sign certs → snapshot → the grant records + set (sorted by
+    /// grant id; `seq = lastSignedSeq + 1`, `issued_at` = this phone's
+    /// clock — one contiguous signing batch, so a single `.userPresence`
+    /// evaluation covers certs + snapshot + records + set) → persist the
+    /// advanced baseline (petname map + tombstones + the grant plane's
+    /// semantic inventory included; the save re-arms the witness) → only
+    /// then return. A failed persist drops the artifacts — the grant set
+    /// rides the same return (a signed set never leaves the device
     /// unrecorded); a cancelled presence evaluation fails before the
     /// baseline moves.
     ///
-    /// `confirmedInstalledEpoch` is the reconciliation value — human-typed
-    /// from a trusted seat's Fleet pane, transient, never persisted and
-    /// never part of the replay digest (it is not part of the ceremony
-    /// bytes). It is REQUIRED exactly when records exist but the restore
-    /// witness is absent.
+    /// `confirmedInstalledEpoch` and `confirmedInstalledGrantSeq` are the
+    /// reconciliation values — human-typed from a trusted seat's Fleet
+    /// and Grants panes, transient, never persisted and never part of the
+    /// replay digest (they are not part of the ceremony bytes). BOTH are
+    /// REQUIRED exactly when records exist but the restore witness is
+    /// absent: a same-device restore rolls the grant records back with
+    /// the membership records, and this ceremony's save re-arms the
+    /// witness — the restore evidence is consumed NOW, whatever the op,
+    /// so the grant floor must be reconciled now too.
     ///
     /// `allocatedNewUUIDs` lets the UI allocate at import so the approver
     /// SEES the identities they approve — sign then binds exactly those;
@@ -159,7 +247,10 @@ enum CeremonyEngine {
         signer: RootSigner,
         store: BaselineStore,
         confirmedLastSignedEpoch: UInt64? = nil,
+        confirmedLastSignedGrantSeq: UInt64? = nil,
         confirmedInstalledEpoch: UInt64? = nil,
+        confirmedInstalledGrantSeq: UInt64? = nil,
+        revokeAllAcknowledged: Bool = false,
         allocatedNewUUIDs: [String]? = nil,
         newMemberPetnames: [String?]? = nil,
         now: Date = Date(),
@@ -192,22 +283,34 @@ enum CeremonyEngine {
         // case the decision-16 anchor cannot see, because both its items
         // move together. The composer's `installed_epoch` is untrusted
         // (Principle 17), so in exactly this state the floor requires a
-        // human-confirmed value; a phone with no records at all has
-        // nothing to roll back and skips the gate (fresh + total-loss
-        // paths unchanged).
+        // human-confirmed value. Bare total loss is handled separately
+        // below: both signer-owned counters must be reconstructed before
+        // the save can re-arm the witness.
         if (blobPresent || anchor != nil), !store.restoreWitnessPresent(),
-            confirmedInstalledEpoch == nil
+            confirmedInstalledEpoch == nil || confirmedInstalledGrantSeq == nil
         {
             throw CeremonyError.restoreUnreconciled
         }
         if stored == nil && !request.existing.isEmpty {
             throw CeremonyError.existingMembersWithoutBaseline
         }
+        if stored == nil, anchor == nil, confirmedLastSignedEpoch == nil {
+            throw CeremonyError.baselineMissing
+        }
+        // With neither blob nor anchor, the operator's trusted records are
+        // the ONLY remaining copy of BOTH signer-owned counters. Restoring
+        // only the epoch and then saving would re-arm the witness while
+        // silently resetting the grant counter to zero, permanently
+        // stranding this root behind any set the fleet already installed.
+        if stored == nil, anchor == nil, confirmedLastSignedGrantSeq == nil {
+            throw CeremonyError.grantSeqConfirmationMissing
+        }
         guard
             let baseline = stored
                 ?? Self.recoveryBaseline(
                     anchor: anchor,
-                    confirmedLastSignedEpoch: confirmedLastSignedEpoch)
+                    confirmedLastSignedEpoch: confirmedLastSignedEpoch,
+                    confirmedLastSignedGrantSeq: confirmedLastSignedGrantSeq)
         else {
             throw CeremonyError.baselineMissing
         }
@@ -233,6 +336,27 @@ enum CeremonyEngine {
                 signing: epoch, installed: effectiveInstalled)
         }
 
+        // The grant plane's twin floor (ADR 0029 — the anti-brick
+        // control): this phone signs exactly `lastSignedSeq + 1` from its
+        // OWN baseline; a `replace` op's `installed_seq` (untrusted, safe
+        // only upward) and the human's reconciliation value floor it the
+        // same MAX way. Refuse, never skip ahead — a lying composer
+        // causes refusals, never adoption; op `none` carries no composer
+        // claim, so outside the witness-absent state its floor is
+        // vacuously satisfied.
+        let grantSeq = (baseline.grants?.lastSignedSeq ?? 0) + 1
+        let requestInstalledGrantSeq: UInt64
+        switch request.grants {
+        case .none: requestInstalledGrantSeq = 0
+        case .replace(let replace): requestInstalledGrantSeq = replace.installedSeq
+        }
+        let effectiveInstalledGrantSeq = max(
+            requestInstalledGrantSeq, confirmedInstalledGrantSeq ?? 0)
+        guard grantSeq > effectiveInstalledGrantSeq else {
+            throw CeremonyError.grantSeqBehindFleet(
+                signing: grantSeq, installed: effectiveInstalledGrantSeq)
+        }
+
         // `existing` must name CURRENT baseline members: a tombstoned
         // identity refuses by name (G5's revival, detected), and an
         // unknown one refuses too (no trust-the-composer path).
@@ -244,6 +368,42 @@ enum CeremonyEngine {
             }
             guard memberUUIDs.contains(member.uuid) else {
                 throw CeremonyError.existingNotInBaseline(member.uuid)
+            }
+        }
+
+        // The grant-seat rules: a record binds a seat this ceremony signs
+        // as `existing` — a `new` member is structurally unnameable (its
+        // uuid does not exist until allocation), a tombstoned seat is the
+        // retired-identity refusal one plane over, and a seat this very
+        // ceremony removes cannot carry a standing grant out the door.
+        // Then the revoke-everything acknowledgment: `records: []`
+        // against a non-empty baseline is fleet-wide revocation by
+        // omission — legal, and loud by construction.
+        if case .replace(let replace) = request.grants {
+            let existingUUIDs = Set(request.existing.map(\.uuid))
+            for record in replace.records {
+                if tombstoned.contains(record.seatDeviceUUID) {
+                    throw CeremonyError.grantSeatTombstoned(
+                        grantID: record.grantID, uuid: record.seatDeviceUUID)
+                }
+                guard existingUUIDs.contains(record.seatDeviceUUID) else {
+                    if memberUUIDs.contains(record.seatDeviceUUID) {
+                        throw CeremonyError.grantSeatLeavingFleet(
+                            grantID: record.grantID, uuid: record.seatDeviceUUID)
+                    }
+                    throw CeremonyError.grantSeatNotInCeremony(
+                        grantID: record.grantID, uuid: record.seatDeviceUUID)
+                }
+            }
+            let priorRecords = baseline.grants?.records ?? []
+            let inventoryUnknown = baseline.grants?.rebuiltFromAnchorAtSeq != nil
+            if replace.records.isEmpty, !revokeAllAcknowledged {
+                if !priorRecords.isEmpty {
+                    throw CeremonyError.revokeAllUnacknowledged(revoking: priorRecords.count)
+                }
+                if inventoryUnknown {
+                    throw CeremonyError.revokeAllUnacknowledgedUnknownInventory
+                }
             }
         }
 
@@ -350,6 +510,44 @@ enum CeremonyEngine {
             signingBytes: snapshotSigningBytes,
             signatureRS64: try signer.sign(snapshotSigningBytes))
 
+        // The grant set (Chunk E), in the SAME contiguous signing batch:
+        // records sorted by grant id (UTF-8 byte order — the crate's
+        // canonical order discipline), each marshaled field-by-field into
+        // the gate-covered crate (which validates, canonicalizes, and
+        // labels — the binding bytes first exist INSIDE the returned
+        // signing bytes), then the set over the encoded records at the
+        // engine's seq with this phone's clock. Op `none` signs nothing
+        // here and `lastSignedSeq` does not move.
+        var grantSet: Data?
+        var grantSetSeq: UInt64?
+        var grantSetIssuedAt: UInt64?
+        if case .replace(let replace) = request.grants {
+            let sortedRecords = replace.records.sorted {
+                Array($0.grantID.utf8).lexicographicallyPrecedes(Array($1.grantID.utf8))
+            }
+            var encodedRecords: [Data] = []
+            for record in sortedRecords {
+                let signingBytes = try grantRecordSigningBytes(record)
+                encodedRecords.append(
+                    try MeshCertFFI.assembleGrantRecord(
+                        grantClass: record.grantClass.wireDiscriminant,
+                        signingBytes: signingBytes,
+                        signatureRS64: try signer.sign(signingBytes)))
+            }
+            let issuedAt = UInt64(now.timeIntervalSince1970)
+            let setSigningBytes = try MeshCertFFI.grantSetSigningBytes(
+                seq: grantSeq,
+                issuedAtUnix: issuedAt,
+                refreshIntervalSecs: replace.refreshIntervalSecs,
+                encodedRecords: encodedRecords,
+                rootPublicKeyX963: issuer)
+            grantSet = try MeshCertFFI.assembleGrantSet(
+                signingBytes: setSigningBytes,
+                signatureRS64: try signer.sign(setSigningBytes))
+            grantSetSeq = grantSeq
+            grantSetIssuedAt = issuedAt
+        }
+
         // Advance the record: membership, the petname map (removed
         // members' names move onto their tombstones — a transition-era
         // name-shaped identifier records ITSELF as the last petname, it
@@ -379,6 +577,40 @@ enum CeremonyEngine {
         next.tombstones = nextTombstones
         next.signedRequestDigests[digest] = epoch
         next.relays = request.relays
+        // The grant plane's record advances only on `replace`: the
+        // SEMANTIC inventory (sorted by grant id, like the signed set),
+        // the seq, the cadence, the issue instant — plus the
+        // revoked-by-omission memory (ids that left the standing set,
+        // stamped with the revoking seq; a re-entering id leaves it) and
+        // the pinned subject identifiers (the NEW-user badge's memory).
+        // A signed replace set is authoritative again, so the
+        // rebuilt-from-anchor marker clears here.
+        if case .replace(let replace) = request.grants, let signedSeq = grantSetSeq {
+            let semantic = replace.records.map(GrantBaselineRecord.init).sorted {
+                Array($0.grantID.utf8).lexicographicallyPrecedes(Array($1.grantID.utf8))
+            }
+            let standingIDs = Set(semantic.map(\.grantID))
+            var revokedIDs = baseline.grants?.revokedIDs ?? [:]
+            for prior in baseline.grants?.records ?? []
+            where !standingIDs.contains(prior.grantID) {
+                revokedIDs[prior.grantID] = signedSeq
+            }
+            for id in standingIDs {
+                revokedIDs.removeValue(forKey: id)
+            }
+            next.grants = GrantPlaneBaseline(
+                lastSignedSeq: signedSeq,
+                records: semantic,
+                refreshIntervalSecs: replace.refreshIntervalSecs,
+                lastIssuedAtUnix: grantSetIssuedAt,
+                rebuiltFromAnchorAtSeq: nil,
+                revokedIDs: revokedIDs.isEmpty ? nil : revokedIDs)
+            var known = baseline.knownUserIDs ?? [:]
+            for record in semantic where known[record.subjectUser] == nil {
+                known[record.subjectUser] = String(signedSeq)
+            }
+            next.knownUserIDs = known.isEmpty ? baseline.knownUserIDs : known
+        }
         try store.save(next)
 
         return Artifacts(
@@ -386,7 +618,60 @@ enum CeremonyEngine {
             rootPublicKeyX963: issuer,
             snapshot: snapshot,
             certCount: encodedCerts.count,
-            allocatedUUIDs: allocated)
+            allocatedUUIDs: allocated,
+            grantSet: grantSet,
+            grantSetSeq: grantSetSeq)
+    }
+
+    /// One record's SIGNING BYTES: the decoded value's fields marshaled
+    /// per class through the shim into the crate's builders — marshaling
+    /// only; every rule is enforced crate-side, and the phone's decode
+    /// pre-validated the same rules so these calls refuse only on a
+    /// phone-internal bug.
+    private static func grantRecordSigningBytes(
+        _ record: CeremonyRequest.GrantRecord
+    ) throws -> Data {
+        let header = MeshCertFFI.FFIGrantRecordHeader(
+            grantID: record.grantID,
+            subjectUser: record.subjectUser,
+            seatDeviceUUID: record.seatDeviceUUID,
+            notBeforeUnix: record.notBeforeUnix,
+            expiresAtUnix: record.expiresAtUnix,
+            useCount: record.useCount,
+            humanInLoop: record.humanInLoop)
+        switch record.binding {
+        case .sshAdmission(let binding):
+            return try MeshCertFFI.grantRecordSigningBytesSSHAdmission(
+                header: header,
+                dialerDeviceUUIDs: binding.dialerDeviceUUIDs,
+                targetServices: binding.targetServices)
+        case .sshSigning(let binding):
+            return try MeshCertFFI.grantRecordSigningBytesSSHSigning(
+                header: header,
+                allowSelfRequester: binding.allowSelfRequester,
+                requesterDeviceUUIDs: binding.requesterDeviceUUIDs,
+                keyFingerprints: binding.keyFingerprints,
+                kinds: binding.kinds,
+                anyUser: binding.anyUser,
+                users: binding.users,
+                anyDestination: binding.anyDestination,
+                destHostkeyFingerprints: binding.destHostkeyFingerprints,
+                allowUnboundDestination: binding.allowUnboundDestination,
+                sshsigNamespaces: binding.sshsigNamespaces)
+        case .inferenceEgress(let binding):
+            return try MeshCertFFI.grantRecordSigningBytesInferenceEgress(
+                header: header,
+                providerScopes: binding.providerScopes.map {
+                    MeshCertFFI.FFIProviderScope(
+                        provider: $0.provider,
+                        anyEndpointHost: $0.anyEndpointHost,
+                        endpointHost: $0.endpointHost,
+                        anyModel: $0.anyModel,
+                        models: $0.models)
+                },
+                anyRequestClass: binding.anyRequestClass,
+                requestClasses: binding.requestClasses)
+        }
     }
 }
 
@@ -400,6 +685,13 @@ enum CeremonyError: Error, LocalizedError, Equatable {
     case allocationMismatch(expected: Int, got: Int)
     case allocatedNotCanonical(String)
     case restoreUnreconciled
+    case grantSeqConfirmationMissing
+    case grantSeqBehindFleet(signing: UInt64, installed: UInt64)
+    case grantSeatNotInCeremony(grantID: String, uuid: String)
+    case grantSeatTombstoned(grantID: String, uuid: String)
+    case grantSeatLeavingFleet(grantID: String, uuid: String)
+    case revokeAllUnacknowledged(revoking: Int)
+    case revokeAllUnacknowledgedUnknownInventory
 
     var errorDescription: String? {
         switch self {
@@ -449,9 +741,47 @@ enum CeremonyError: Error, LocalizedError, Equatable {
             return "This phone's ceremony records exist but their restore witness is "
                 + "missing — this phone was likely RESTORED from a backup (or its "
                 + "passcode was removed), so the records may be stale: a stale "
-                + "baseline also means stale tombstones. Read the fleet's currently-"
-                + "installed epoch from the Fleet pane of a seat you trust and enter "
-                + "it to continue — the app never guesses."
+                + "baseline also means stale tombstones and a stale grant record. "
+                + "Read the fleet's currently-installed epoch from the Fleet pane "
+                + "of a seat you trust — and its installed grant-set seq from the "
+                + "Grants pane (0 if no set is installed) — and enter both to "
+                + "continue — the app never guesses."
+        case .grantSeqConfirmationMissing:
+            return "This phone has no record of the last grant-set sequence it signed. "
+                + "Read that sequence from independent records (0 only if no set has ever "
+                + "been signed) and enter it with the last-signed epoch — the app never "
+                + "guesses or resets a signer-owned counter."
+        case .grantSeqBehindFleet(let signing, let installed):
+            return "This phone would sign grant set seq \(signing) but the fleet "
+                + "already runs installed grant seq \(installed) — this phone's "
+                + "grant records are BEHIND the fleet. That means a restored or "
+                + "rolled-back baseline, and signing is refused rather than skipped "
+                + "ahead (a stale record also means a stale grant inventory, so the "
+                + "diff would mislead). Resolve the records: restore a backup taken "
+                + "at the current seq, or run an identity reset."
+        case .grantSeatNotInCeremony(let grantID, let uuid):
+            return "Grant \(grantID) names seat \(uuid), which is not part of this "
+                + "ceremony's membership — a grant can only bind a seat this "
+                + "ceremony signs as an existing member."
+        case .grantSeatTombstoned(let grantID, let uuid):
+            return "Grant \(grantID) names seat \(uuid), which is RETIRED "
+                + "(tombstoned) — a retired identity cannot hold a grant. A "
+                + "returning machine enrolls as new and gets its grants under its "
+                + "fresh identity."
+        case .grantSeatLeavingFleet(let grantID, let uuid):
+            return "Grant \(grantID) names seat \(uuid), which this ceremony "
+                + "REMOVES from the fleet — a grant cannot bind a seat that is "
+                + "leaving. Drop the grant, or keep the seat."
+        case .revokeAllUnacknowledged(let revoking):
+            return "This request revokes EVERY standing grant (\(revoking) "
+                + "currently authorized) — an empty record list is fleet-wide "
+                + "revocation by omission. Confirm the revoke-everything "
+                + "acknowledgment to proceed; nothing was signed."
+        case .revokeAllUnacknowledgedUnknownInventory:
+            return "This request revokes EVERY standing grant, but this phone's rebuilt "
+                + "record cannot show how many are currently authorized — an empty "
+                + "record list is still fleet-wide revocation by omission. Confirm the "
+                + "revoke-everything acknowledgment to proceed; nothing was signed."
         }
     }
 }

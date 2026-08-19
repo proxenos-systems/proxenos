@@ -71,6 +71,14 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # untouched.
 proxenos-capabilities = { path = "../../crates/proxenos-capabilities" }
 
+# gortyn/1.1 Chunk E: the compose-side grant machinery — the v5 grants
+# manifest validates every binding through the PRODUCTION codecs
+# (encode_binding/decode_binding, canonical_endpoint_host) and the in-place
+# edit rule calls the production mint_compare (its first production caller;
+# G5's honesty note closes here). Spike-only path dep; the root workspace is
+# untouched.
+proxenos-grants = { path = "../../crates/proxenos-grants" }
+
 [[bin]]
 name = "proxd-mesh-probe"
 path = "src/bin/proxd_mesh_probe.rs"

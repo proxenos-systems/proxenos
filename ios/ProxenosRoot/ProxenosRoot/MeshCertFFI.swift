@@ -41,6 +41,37 @@ enum MeshCertFFIError: Error, Equatable {
     /// byzantion/5.2; unreachable from this app's own flow (the bytes go
     /// straight from builder to signer to assembler).
     case signingBytesLabel
+
+    // --- the grant surface (gortyn/1.1 Chunk E) ---
+    // Every case below should be UNREACHABLE from an imported v5 request:
+    // the on-phone decode refuses each condition BY NAME before anything
+    // reaches this ABI, and the crate re-enforces authoritatively here.
+
+    /// A grant-record buffer did not decode as an encoded GrantRecord.
+    case badGrantRecordBytes
+    /// The structured binding fields refuse under the production codec —
+    /// a malformed/empty required dimension, an over-ceiling set, a bad
+    /// fingerprint grammar, an unknown vocabulary value, or an ambiguous
+    /// wildcard/set pair.
+    case invalidBinding
+    /// `use_count` present and zero — a grant that authorizes nothing.
+    case zeroUseCount
+    /// The validity window is empty, inverted, or over the format maximum.
+    case validityWindowExceedsMax
+    /// `refresh_interval_secs` present and zero — stale at birth.
+    case zeroRefreshInterval
+    /// The set seq exceeds the JSON-safe wire ceiling (transport
+    /// hardening; the anti-brick control is the engine's baseline + 1).
+    case seqOutOfRange
+    /// The record payload refuses the format's shape rules (non-canonical
+    /// grant_id/UUID, oversized binding, empty window, zero seq).
+    case malformedGrant
+    /// The class/version pair names nothing this shim may mint/assemble.
+    case unsupportedGrantProfile
+    /// More records than the format ceiling.
+    case tooManyGrantRecords
+    /// Two records in one set share a grant_id.
+    case duplicateGrantID
     case unknown(Int32)
 
     init(code: Int32) {
@@ -54,6 +85,16 @@ enum MeshCertFFIError: Error, Equatable {
         case PXM_ERR_SIGNING_BYTES_LABEL: self = .signingBytesLabel
         case PXM_ERR_NON_CANONICAL_DEVICE_UUID: self = .nonCanonicalDeviceUUID
         case PXM_ERR_WEAK_CAPABILITY_KEY: self = .weakCapabilityKey
+        case PXM_ERR_BAD_GRANT_RECORD_BYTES: self = .badGrantRecordBytes
+        case PXM_ERR_INVALID_BINDING: self = .invalidBinding
+        case PXM_ERR_ZERO_USE_COUNT: self = .zeroUseCount
+        case PXM_ERR_VALIDITY_WINDOW_EXCEEDS_MAX: self = .validityWindowExceedsMax
+        case PXM_ERR_ZERO_REFRESH_INTERVAL: self = .zeroRefreshInterval
+        case PXM_ERR_SEQ_OUT_OF_RANGE: self = .seqOutOfRange
+        case PXM_ERR_MALFORMED_GRANT: self = .malformedGrant
+        case PXM_ERR_UNSUPPORTED_GRANT_PROFILE: self = .unsupportedGrantProfile
+        case PXM_ERR_TOO_MANY_GRANT_RECORDS: self = .tooManyGrantRecords
+        case PXM_ERR_DUPLICATE_GRANT_ID: self = .duplicateGrantID
         default: self = .unknown(code)
         }
     }
@@ -275,5 +316,256 @@ enum MeshCertFFI {
         let data = Data(bytes: ptr, count: Int(len))
         pxm_buf_free(ptr, len)
         return data
+    }
+
+    // MARK: - The grant surface (gortyn/1.1 Chunk E)
+
+    /// The record-level fields every grant class shares. `useCount` crosses
+    /// as `(has, value)` — zero is a REFUSED value, never a sentinel.
+    struct FFIGrantRecordHeader {
+        let grantID: String
+        let subjectUser: String
+        let seatDeviceUUID: String
+        let notBeforeUnix: UInt64
+        let expiresAtUnix: UInt64
+        let useCount: UInt32?
+        let humanInLoop: Bool
+    }
+
+    /// One inference-egress provider scope, mirroring the wire struct
+    /// field-for-field — marshaling only: the wildcard/emptiness pair
+    /// rules are the production codec's, enforced inside the shim call.
+    struct FFIProviderScope {
+        let provider: String
+        let anyEndpointHost: Bool
+        let endpointHost: String
+        let anyModel: Bool
+        let models: [String]
+    }
+
+    /// EVERY string for one grant call, flattened into ONE backing buffer
+    /// with per-column entries — the FlatColumn idiom generalized, so all
+    /// inner pointers derive inside a single unsafe scope (six columns
+    /// would otherwise need a dozen nested ones).
+    private struct GrantColumns {
+        private let flat: [UInt8]
+        private let entries: [[(offset: Int, len: Int)]]
+
+        init(_ columns: [[String]]) {
+            var flat: [UInt8] = []
+            var entries: [[(offset: Int, len: Int)]] = []
+            for column in columns {
+                var rows: [(offset: Int, len: Int)] = []
+                for string in column {
+                    let bytes = Array(string.utf8)
+                    rows.append((offset: flat.count, len: bytes.count))
+                    flat.append(contentsOf: bytes)
+                }
+                entries.append(rows)
+            }
+            self.flat = flat
+            self.entries = entries
+        }
+
+        func withPointers<R>(
+            _ body: ([[UnsafePointer<UInt8>?]], [[size_t]]) -> R
+        ) -> R {
+            flat.withUnsafeBufferPointer { buffer in
+                let pointers = entries.map { rows in
+                    rows.map { row in buffer.baseAddress.map { $0 + row.offset } }
+                }
+                let lens = entries.map { rows in rows.map { size_t($0.len) } }
+                return body(pointers, lens)
+            }
+        }
+    }
+
+    /// The canonical, ready-to-sign SSH-ADMISSION grant-record SIGNING
+    /// BYTES. The binding crosses as structured fields — the Rust core
+    /// validates + canonicalizes them and prefixes the class label, so the
+    /// binding bytes first exist INSIDE the returned message. Reattach the
+    /// signature with [`assembleGrantRecord`] (class 1).
+    static func grantRecordSigningBytesSSHAdmission(
+        header: FFIGrantRecordHeader,
+        dialerDeviceUUIDs: [String],
+        targetServices: [String]
+    ) throws -> Data {
+        let columns = GrantColumns([
+            [header.grantID], [header.subjectUser], [header.seatDeviceUUID],
+            dialerDeviceUUIDs, targetServices,
+        ])
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = columns.withPointers { pointers, lens in
+            pxm_grant_record_signing_bytes_ssh_admission_v1(
+                pointers[0][0], lens[0][0],
+                pointers[1][0], lens[1][0],
+                pointers[2][0], lens[2][0],
+                header.notBeforeUnix, header.expiresAtUnix,
+                header.useCount != nil, header.useCount ?? 0,
+                header.humanInLoop,
+                pointers[3], lens[3], size_t(dialerDeviceUUIDs.count),
+                pointers[4], lens[4], size_t(targetServices.count),
+                &outPtr, &outLen)
+        }
+        return try takeBuffer(code, outPtr, outLen)
+    }
+
+    /// The canonical, ready-to-sign SSH-SIGNING grant-record SIGNING
+    /// BYTES — all ten binding dimensions structured, one parameter per
+    /// wire tag. Reattach with [`assembleGrantRecord`] (class 2).
+    static func grantRecordSigningBytesSSHSigning(
+        header: FFIGrantRecordHeader,
+        allowSelfRequester: Bool,
+        requesterDeviceUUIDs: [String],
+        keyFingerprints: [String],
+        kinds: [String],
+        anyUser: Bool,
+        users: [String],
+        anyDestination: Bool,
+        destHostkeyFingerprints: [String],
+        allowUnboundDestination: Bool,
+        sshsigNamespaces: [String]
+    ) throws -> Data {
+        let columns = GrantColumns([
+            [header.grantID], [header.subjectUser], [header.seatDeviceUUID],
+            requesterDeviceUUIDs, keyFingerprints, kinds, users,
+            destHostkeyFingerprints, sshsigNamespaces,
+        ])
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = columns.withPointers { pointers, lens in
+            pxm_grant_record_signing_bytes_ssh_signing_v1(
+                pointers[0][0], lens[0][0],
+                pointers[1][0], lens[1][0],
+                pointers[2][0], lens[2][0],
+                header.notBeforeUnix, header.expiresAtUnix,
+                header.useCount != nil, header.useCount ?? 0,
+                header.humanInLoop,
+                allowSelfRequester,
+                pointers[3], lens[3], size_t(requesterDeviceUUIDs.count),
+                pointers[4], lens[4], size_t(keyFingerprints.count),
+                pointers[5], lens[5], size_t(kinds.count),
+                anyUser,
+                pointers[6], lens[6], size_t(users.count),
+                anyDestination,
+                pointers[7], lens[7], size_t(destHostkeyFingerprints.count),
+                allowUnboundDestination,
+                pointers[8], lens[8], size_t(sshsigNamespaces.count),
+                &outPtr, &outLen)
+        }
+        return try takeBuffer(code, outPtr, outLen)
+    }
+
+    /// The canonical, ready-to-sign INFERENCE-EGRESS grant-record SIGNING
+    /// BYTES. Scopes cross as scope-level columns plus ONE flattened model
+    /// column with per-scope counts (the shim refuses a count/total
+    /// mismatch before any crate call). Reattach with
+    /// [`assembleGrantRecord`] (class 3).
+    static func grantRecordSigningBytesInferenceEgress(
+        header: FFIGrantRecordHeader,
+        providerScopes: [FFIProviderScope],
+        anyRequestClass: Bool,
+        requestClasses: [String]
+    ) throws -> Data {
+        let flatModels = providerScopes.flatMap(\.models)
+        let columns = GrantColumns([
+            [header.grantID], [header.subjectUser], [header.seatDeviceUUID],
+            providerScopes.map(\.provider),
+            providerScopes.map(\.endpointHost),
+            flatModels,
+            requestClasses,
+        ])
+        let anyHostFlags: [UInt8] = providerScopes.map { $0.anyEndpointHost ? 1 : 0 }
+        let anyModelFlags: [UInt8] = providerScopes.map { $0.anyModel ? 1 : 0 }
+        let modelCounts: [size_t] = providerScopes.map { size_t($0.models.count) }
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = columns.withPointers { pointers, lens in
+            pxm_grant_record_signing_bytes_inference_egress_v1(
+                pointers[0][0], lens[0][0],
+                pointers[1][0], lens[1][0],
+                pointers[2][0], lens[2][0],
+                header.notBeforeUnix, header.expiresAtUnix,
+                header.useCount != nil, header.useCount ?? 0,
+                header.humanInLoop,
+                pointers[3], lens[3],
+                anyHostFlags,
+                pointers[4], lens[4],
+                anyModelFlags,
+                modelCounts,
+                size_t(providerScopes.count),
+                pointers[5], lens[5], size_t(flatModels.count),
+                anyRequestClass,
+                pointers[6], lens[6], size_t(requestClasses.count),
+                &outPtr, &outLen)
+        }
+        return try takeBuffer(code, outPtr, outLen)
+    }
+
+    /// The ENCODED GrantRecord from the exact signing bytes and the
+    /// 64-byte `r||s` signature (class = the wire discriminant: 1
+    /// ssh-admission, 2 ssh-signing, 3 inference-egress; the crate
+    /// validates + strips the class label).
+    static func assembleGrantRecord(
+        grantClass: UInt32, signingBytes: Data, signatureRS64: Data
+    ) throws -> Data {
+        let signing = [UInt8](signingBytes)
+        let signature = [UInt8](signatureRS64)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = signing.withUnsafeBufferPointer { pb in
+            signature.withUnsafeBufferPointer { sb in
+                pxm_assemble_grant_record_v1(
+                    grantClass,
+                    pb.baseAddress, size_t(pb.count),
+                    sb.baseAddress, size_t(sb.count),
+                    &outPtr, &outLen)
+            }
+        }
+        return try takeBuffer(code, outPtr, outLen)
+    }
+
+    /// The canonical, ready-to-sign GRANT-SET SIGNING BYTES over the
+    /// ENCODED GrantRecords. NO scope parameter exists on this ABI (one
+    /// set per fleet — a scoped set is structurally inexpressible); `seq`
+    /// is the ENGINE'S `lastSignedSeq + 1`, never a composer value.
+    static func grantSetSigningBytes(
+        seq: UInt64,
+        issuedAtUnix: UInt64,
+        refreshIntervalSecs: UInt64?,
+        encodedRecords: [Data],
+        rootPublicKeyX963: Data
+    ) throws -> Data {
+        var flat: [UInt8] = []
+        var offsets: [Int] = []
+        for record in encodedRecords {
+            offsets.append(flat.count)
+            flat.append(contentsOf: record)
+        }
+        let lens: [size_t] = encodedRecords.map { size_t($0.count) }
+        let rootPub = [UInt8](rootPublicKeyX963)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = flat.withUnsafeBufferPointer { buffer in
+            rootPub.withUnsafeBufferPointer { rp in
+                let pointers: [UnsafePointer<UInt8>?] = offsets.map { offset in
+                    buffer.baseAddress.map { $0 + offset }
+                }
+                return pxm_grant_set_signing_bytes_v1(
+                    seq, issuedAtUnix,
+                    refreshIntervalSecs != nil, refreshIntervalSecs ?? 0,
+                    pointers, lens, size_t(encodedRecords.count),
+                    rp.baseAddress, size_t(rp.count),
+                    &outPtr, &outLen)
+            }
+        }
+        return try takeBuffer(code, outPtr, outLen)
+    }
+
+    /// The ENCODED GrantSet from the exact signing bytes and the 64-byte
+    /// `r||s` signature over them.
+    static func assembleGrantSet(signingBytes: Data, signatureRS64: Data) throws -> Data {
+        try assemble(signingBytes, signatureRS64, pxm_assemble_grant_set_v1)
     }
 }

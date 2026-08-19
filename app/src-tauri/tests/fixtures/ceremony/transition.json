@@ -1,6 +1,9 @@
 {
   "ceremony_id": "f4b2e9c0-0000-4000-8000-000000000000",
   "existing": [],
+  "grants": {
+    "op": "none"
+  },
   "installed_epoch": 11,
   "new": [
     {
@@ -36,5 +39,5 @@
       "url": "https://fsn1.relay.proxenos.systems"
     }
   ],
-  "version": 4
+  "version": 5
 }

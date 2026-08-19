@@ -27,7 +27,7 @@ exclude = ["third_party/arcbox-vz", "third_party/p9"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.23.0"
+version = "0.24.0"
 edition = "2024"
 rust-version = "1.91"
 license = "AGPL-3.0-only"

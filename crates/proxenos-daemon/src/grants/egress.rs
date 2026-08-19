@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_endpoint::{EgressAuthorizer, EgressOp, EgressVerdict};
-use proxenos_grants::{ClassOperation, DenyReason, Verdict};
+use proxenos_grants::{ClassOperation, DenyReason, Verdict, canonical_endpoint_host};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit as audit_proto;
 
@@ -58,11 +58,11 @@ pub(crate) const ENFORCEMENT_POINT: &str = "inference_egress";
 /// "unreachable" is a property of today's registration path rather than of
 /// this function.
 pub(crate) fn egress_endpoint_host(endpoint_url: &str) -> Option<String> {
-    url::Url::parse(endpoint_url).ok()?.host_str().map(|h| {
-        h.trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase()
-    })
+    // Preserve the registration contract: the daemon accepts only a full
+    // URL here (the compose helper also accepts a bare host for operator
+    // convenience), then share the exact host normalization implementation.
+    url::Url::parse(endpoint_url).ok()?;
+    canonical_endpoint_host(endpoint_url)
 }
 
 /// The seat's `inference-egress` enforcement point.

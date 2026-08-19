@@ -1,0 +1,158 @@
+# M1.1-e — the first real-fleet grant ceremony (runbook execution transcript)
+# 2026-08-18/19 UTC · operator: Dustin Douglas · driver: Claude Fable 5 session
+# Runbook: docs/prds/gortyn/phase-1-grant-ceremony-runbook.md (fa1cd24, NORMATIVE)
+# Tree: gortyn/1.1-chunk-e @ fa1cd24 (compose + verify tools); seats @ merged main f67d672
+
+## §1 Preconditions
+
+- Fleet daemon refresh (pre-ceremony, ordinary selfhost lane — restarts BEFORE any
+  ceremony step; the no-restart rule binds the install step only): mac-dev
+  f6e9108→f67d672, odin-dev 1846f90→f67d672, frigg 1846f90→f67d672, Mac app
+  5c136ab-dirty→f67d672 (the Grants pane's first shipped build on this seat).
+  lkg NOT promoted anywhere (rollback levers retained). Evidence:
+  ~/grant-evidence/seat-updates.md. Rationale: the running fleet predated
+  chunk C/D's plane (odin-dev/frigg had NO grants module; the app predated
+  tag-99's pane). Stopped seats (mac, odin, mjolnir) left at their staged
+  binaries — file drops only, read-back deferred to next start.
+- fleet status (tag 98) before: installed_epoch 18, 8 members
+  (M1.1-e-tag98-before-mac-dev.json). snapshot-18.bin archive byte-identical
+  to mac-dev's live boot file (cmp).
+- Subject uuid from the seat's audit chain: 656beaca-4a21-4808-9da1-ead65b06bdec
+  (user.created row, username "dustin"). NOTE: query-audit returns rows
+  OLDEST-first; the runbook's "any recent row" recipe still lands on the
+  authoritative user.created row.
+- [grants] posture absent (= off) on every seat; Bitwarden vault unlocked;
+  ~/grant-evidence staged.
+
+## §2 Phone preflight
+
+- Real-device deploy via Xcode from the chunk-e worktree (first real-SE +
+  Face-ID exercise of the grant path; all prior Chunk-E testing simulator).
+  XCFramework rebuilt at fa1cd24; ios/tools/assert-bounded-egress.sh green
+  (9-file pin set).
+- Root fingerprint 9ed016bec53df028 on both surfaces (app QR sheet; seat-side
+  shasum of root-pub.sec1). Signed-artifacts list intact, newest row epoch 18.
+
+## §3 Compose (Mac, spike composer @ fa1cd24)
+
+- Manifest ~/grant-evidence/grants.json: ONE inference-egress record
+  "offload-hosted-fallback-mac-dev" — subject 656beaca…, seat mac-dev
+  (47a22b92…), provider anthropic, endpoint_host api.anthropic.com,
+  model claude-haiku-4-5, ANY request class (deliberate), window
+  2026-08-18T22:59:16Z + 30d (under the 45d LONG-LIVED threshold),
+  use_count 500, human_in_loop false; set cadence 2592000s (30d).
+  Content decision: the as-built egress gate covers a seat's own dispatch to
+  a non-Local backend only; this names the hosted-fallback lane (inert until
+  an anthropic backend is registered; enforcement off everywhere regardless).
+- t0 = 2026-08-18T23:35:22Z (~/grant-evidence/t0.txt; compose command
+  timestamp). Composer output: version 5, installed_epoch 18, 8 existing,
+  0 new, relay ceiling fsn1, grants replace(1 record), floor 0
+  (--no-installed-grants, bootstrap), fresh ceremony_id.
+- RUNBOOK ERRATUM found at compose: the §3 example's "not_before_unix": 0
+  contradicts its own ceiling comment — the composer refuses that literal
+  example (window > the 90d class ceiling). Manifest used not_before = now.
+
+## §4 Phone: approve + sign
+
+- AirDrop request.json → phone. Import rendered: baseline epoch 18/8 members
+  → will sign 19; membership + relay ceiling unchanged; 8 unchanged;
+  Grant set: seq 0 → 1; 30d cadence row; whole-fleet scope row; Newly
+  authorized (1) with the full card (seat petname+words, subject line with
+  NEW-user badge — expected first appearance; window; budget "spent per
+  ATTEMPT"; bindings dimension by dimension; amber ANY-request-class badge);
+  no REVOKED/CHANGED rows; approve button carried the counts.
+  Screenshots: M1.1-e-phone-approval-{top,bottom}.png (M5d's deferred
+  real-device visual evidence, discharged here).
+- THE M5c RESTORE GATE FIRED on the real device: "ceremony records exist,
+  but their restore witness is missing". Cause consistent with the witness
+  concept being introduced by the chunk-E build deployed the same day over
+  records written by pre-witness builds (no actual phone restore reported;
+  passcode intact). Resolved per the app's own copy — both human floors read
+  from a trusted seat, NOT the request: epoch 18 from the Mac app's Fleet
+  pane, grant-set seq 0 from the Grants pane ("Nothing is installed"),
+  typed + attested via the toggle. Screenshot: M1.1-e-phone-reconciliation.png.
+  This is the restore-reconciliation path's first real-device firing;
+  refuse-never-skip-ahead floors held (phone's own baseline agreed: 18/never).
+- Face ID sign → exported snapshot-19.bin + grant-set-1.bin (+ root-pub.sec1,
+  byte-identical to the seat's standing copy). issued_at_unix 1787096972
+  (23:49:32Z). No keychain retry needed.
+
+## §5 Offline verify (before ANY install)
+
+- verify_snapshot snapshot-19.bin <seat root-pub> production:
+  epoch 19, member_count 8, policy production, verified TRUE.
+- verify_grant_set grant-set-1.bin <seat root-pub> 47a22b92…:
+  verified TRUE, seq 1, scope_device_uuid null (fleet-wide), record_count 1,
+  dropped_unverifiable 0, dropped_duplicate_ids [], refresh 2592000, record
+  fields == approval screen (M1.1-e-verify-set-1.json). As-built note: the
+  tool echoes record headers, not binding dimensions — bindings confirmed on
+  the approval surface and the Grants pane read-back.
+- sha256: snapshot-19.bin 1599a77f…bf3b · grant-set-1.bin 96aab298…3524
+  (~/grant-evidence/artifact-hashes.txt). Both archived to ~/m24-artifacts/.
+
+## §6 Per-seat install + read-back (atomic cp-beside + mv; ZERO restarts)
+
+- mac-dev (compose host): files dropped 23:52:37Z. Audit rows (one poll tick):
+  mesh.snapshot_installed 23:52:41.468Z; grant.set_installed 23:52:41.465Z
+  seq 33803 ← **t_end**. tag 98 after: installed_epoch 19, 8 members
+  (M1.1-e-tag98-after-mac-dev.json).
+- COORDINATOR PROPAGATION (unplanned, correct): mac-dev's install re-fed the
+  agora; fsn1 notify_pushed; odin-dev AND frigg RAM-installed epoch 19 at
+  23:52:43Z source=coordinator — BEFORE their file drops arrived. The file
+  drops remain the durable boot half (the de-auth floor discipline).
+- odin-dev: files dropped 23:53:56Z. Journal: snapshot_installed epoch=19
+  members=8 source=coordinator @23:52:43.457Z; grant_set_installed seq=1
+  issued_at=1787096972 records=1 dropped_unverifiable=0 dropped_duplicate_ids=0
+  revoked=0 seat="c41d6486…" source=file @23:53:57.419Z.
+- frigg: files dropped 23:54:29Z. Journal: snapshot_installed epoch=19
+  source=coordinator @23:52:43.507Z; grant_set_installed seq=1 (same field
+  shape) seat="6060a0f4…" source=file @23:54:31.798Z.
+  (frigg's proxenos-dogfood.service is a --user unit; system-scope journal
+  reads come back empty — read with journalctl --user.)
+- Stopped seats, files dropped (read-back deferred to next start; their
+  staged 1846f90 binaries predate the grants module): mac
+  ~/m24-fleet/mac/state/mesh/ · odin ~/m24/state/mesh/ · mjolnir
+  C:\Users\dustin\m74\state\mesh\ (both artifacts each).
+- fsn1 (agora): boot-file refresh ONLY, operator-executed (install -o proxenos
+  -g proxenos -m 0600 + systemctl RELOAD) @00:04:03Z: "SIGHUP: boot snapshot
+  already current epoch=19" (RAM already at 19 from the re-feed; boot file now
+  durably matches) + "epoch floors cleared forgotten=1". NO grant set on fsn1,
+  by design.
+- Grants pane read-back (tag 99, the third leg on the compose host): the pane
+  correctly rendered the empty state pre-install ("Nothing is installed",
+  posture off, seat owner 656beaca, machine 47a22b92, 90d freshness);
+  post-install read-back (M1.1-e-grants-pane-seq1.png): Sequence 1, signed
+  16m before the read, effective limit 30d ("the signer's cadence is
+  tighter"), scope fleet-wide, format version 1; the record row in-window
+  (ends in 29d), limit 500; decoded binding constraints render every
+  dimension — provider anthropic, endpoint api.anthropic.com, model
+  claude-haiku-4-5, request classes "any — resolved against this machine's
+  live model class table at request time" (the dynamic-pointer copy); the
+  spent-count deferral renders its own copy ("How many have been spent is
+  not available to this read") per operator decision 3.
+  PANE COPY ERRATUM: "No enforcement point is wired in this build yet" is
+  stale (chunk C wired the egress gate); operative claim still true under
+  posture off.
+
+## §7 Durability + phone backup
+
+- All six proxd seats hold both artifacts; archive holds both + verify JSON +
+  hashes; fsn1 boot file at epoch 19.
+- Phone backup taken AFTER fleet convergence, at epoch 19 / grant seq 1
+  (operator-confirmed).
+
+## G6.human_mediated_baseline (the named metric)
+
+- ONE clock, ONE machine (mac-dev is the compose host and a seat):
+  t0 2026-08-18T23:35:22Z (compose) → t_end 2026-08-18T23:52:41Z
+  (grant.set_installed) = **17 min 19 s ≈ 17.3 minutes** — minutes, not
+  seconds, as expected for the human-mediated file ceremony; the <10 s budget
+  belongs to the live-factor-channel phase.
+- Included in the span (honest accounting): AirDrop both directions, the
+  operator reading every approval row on-device, the M5c restore-gate
+  reconciliation (reading both floors from trusted-seat panes + typing them),
+  Face ID, export, offline verify (§5 BEFORE any install), and the first
+  seat's install tick.
+- Other seats' spread, recorded separately (never mixed into the metric):
+  odin-dev grant-set +76 s, frigg +110 s after t_end (sequential manual
+  drops); snapshot RAM-convergence via coordinator push was +2 s fleet-wide.

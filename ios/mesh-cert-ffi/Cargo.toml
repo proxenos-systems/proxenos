@@ -27,6 +27,12 @@ crate-type = ["staticlib", "lib"]
 
 [dependencies]
 proxenos-mesh-cert = { path = "../../crates/proxenos-mesh-cert" }
+# gortyn/1.1 Chunk E: the grant surface's binding codecs — every binding
+# dimension crosses this ABI as structured fields and `encode_binding`
+# validates + canonicalizes them INSIDE the shim call, so the prost binding
+# bytes first exist inside the returned signing bytes (the phone never
+# encodes; the shim stays marshaling-only).
+proxenos-grants = { path = "../../crates/proxenos-grants" }
 # The ABI moves ENCODED certs/snapshots (prost bytes) across the boundary —
 # the same encoding lib the crate itself commits to; no new encoding enters.
 prost = "0.13"

@@ -196,12 +196,12 @@ struct MonotonicGuard {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], installedEpoch: 8),
                 signer: SoftwareSigner(), store: store,
-                confirmedLastSignedEpoch: 5)
+                confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         }
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], installedEpoch: 5),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
     }
 
@@ -542,8 +542,8 @@ struct MonotonicGuard {
         #expect(store.baseline == nil)
     }
 
-    /// The loss path with the manual confirmation signs confirmed + 1 and
-    /// starts a fresh ledger.
+    /// The loss path with BOTH manual counter confirmations signs epoch + 1
+    /// and starts a fresh ledger without resetting the grant counter.
     @Test func confirmedEpochSignsNextAndRebuildsBaseline() throws {
         let store = InMemoryBaselineStore(baseline: nil)
         let req = request(new: [newMember("11")], installedEpoch: 5)
@@ -551,7 +551,7 @@ struct MonotonicGuard {
             request: req,
             signer: SoftwareSigner(),
             store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
         #expect(store.baseline?.lastSignedEpoch == 6)
         #expect(store.baseline?.signedRequestDigests == [req.canonicalDigest: 6])
@@ -619,7 +619,7 @@ struct MonotonicGuard {
 
         let artifacts = try CeremonyEngine.sign(
             request: req, signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
         #expect(!store.corrupt)
         #expect(try store.load()?.lastSignedEpoch == 6)
@@ -1037,19 +1037,22 @@ struct RequestVersionTable {
     private static let goodRelay =
         #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu-fsn1"}"#
 
-    /// `{"version": 4, "ceremony_id": "c-1", "installed_epoch": 7, <rest>}`
-    /// — the well-formed preamble every table case composes against.
-    private static func v4(_ rest: String) -> String {
-        #"{"version": 4, "ceremony_id": "c-1", "installed_epoch": 7, "# + rest + "}"
+    /// `{"version": 5, "ceremony_id": "c-1", "installed_epoch": 7,
+    /// "grants": {"op": "none"}, <rest>}` — the well-formed preamble every
+    /// table case composes against (v5: the grants key is REQUIRED).
+    private static func v5(_ rest: String) -> String {
+        #"{"version": 5, "ceremony_id": "c-1", "installed_epoch": 7, "grants": {"op": "none"}, "#
+            + rest + "}"
     }
 
     private static let bothArrays =
         #""existing": ["# + goodExisting + #"], "new": ["# + goodNew + "]"
 
-    @Test func version4Parses() throws {
+    @Test func version5Parses() throws {
         let parsed = try decode(
-            Self.v4(Self.bothArrays + #", "relays": ["# + Self.goodRelay + "]"))
-        #expect(parsed.version == 4)
+            Self.v5(Self.bothArrays + #", "relays": ["# + Self.goodRelay + "]"))
+        #expect(parsed.version == 5)
+        #expect(parsed.grants == .none)
         #expect(parsed.ceremonyID == "c-1")
         #expect(parsed.installedEpoch == 7)
         #expect(parsed.existing.count == 1)
@@ -1067,19 +1070,19 @@ struct RequestVersionTable {
     /// proposal nil; the empty ceiling and a region-less relay parse.
     @Test func emptyArmsAndOptionalFieldsParse() throws {
         let ceilingOnly = try decode(
-            Self.v4(
+            Self.v5(
                 #""existing": ["# + Self.goodExisting + #"], "new": [], "relays": []"#))
         #expect(ceilingOnly.new.isEmpty)
 
         let transition = try decode(
-            Self.v4(
+            Self.v5(
                 #""existing": [], "new": ["#
                     + Self.newJSON(endpoint: "22", capability: "c2") + #"], "relays": []"#))
         #expect(transition.existing.isEmpty)
         #expect(transition.new[0].proposedPetname == nil)
 
         let regionless = try decode(
-            Self.v4(
+            Self.v5(
                 Self.bothArrays
                     + #", "relays": [{"name": "hel1", "url": "https://hel1.example.com"}]"#))
         #expect(regionless.relays[0].region == nil)
@@ -1097,13 +1100,13 @@ struct RequestVersionTable {
         let epoch = #""installed_epoch": 7, "#
         let relays = #", "relays": []"#
         func existingCase(_ memberJSON: String) -> String {
-            Self.v4(#""existing": ["# + memberJSON + #"], "new": []"# + relays)
+            Self.v5(#""existing": ["# + memberJSON + #"], "new": []"# + relays)
         }
         func newCase(_ memberJSON: String) -> String {
-            Self.v4(#""existing": [], "new": ["# + memberJSON + "]" + relays)
+            Self.v5(#""existing": [], "new": ["# + memberJSON + "]" + relays)
         }
         func relayCase(_ relayJSON: String) -> String {
-            Self.v4(Self.bothArrays + #", "relays": ["# + relayJSON + "]")
+            Self.v5(Self.bothArrays + #", "relays": ["# + relayJSON + "]")
         }
         let cases: [(json: String, expected: CeremonyRequestError)] = [
             (
@@ -1123,27 +1126,31 @@ struct RequestVersionTable {
                 .unsupportedVersion(3)
             ),
             (
-                #"{"version": 5, "# + cid + epoch + Self.bothArrays + relays + "}",
-                .unsupportedVersion(5)
+                #"{"version": 4, "# + cid + epoch + Self.bothArrays + relays + "}",
+                .unsupportedVersion(4)
             ),
             (
-                #"{"version": 4, "# + epoch + Self.bothArrays + relays + "}",
+                #"{"version": 6, "# + cid + epoch + Self.bothArrays + relays + "}",
+                .unsupportedVersion(6)
+            ),
+            (
+                #"{"version": 5, "# + epoch + Self.bothArrays + relays + "}",
                 .missingCeremonyID
             ),
             (
-                #"{"version": 4, "# + cid + Self.bothArrays + relays + "}",
+                #"{"version": 5, "# + cid + Self.bothArrays + relays + "}",
                 .missingInstalledEpoch
             ),
             (
-                Self.v4(#""new": []"# + relays),
+                Self.v5(#""new": []"# + relays),
                 .missingExisting
             ),
             (
-                Self.v4(#""existing": []"# + relays),
+                Self.v5(#""existing": []"# + relays),
                 .missingNew
             ),
             (
-                Self.v4(#""existing": [], "new": []"# + relays),
+                Self.v5(#""existing": [], "new": []"# + relays),
                 .empty
             ),
             // The canonical-UUID grammar on existing: uppercase, compact,
@@ -1167,7 +1174,7 @@ struct RequestVersionTable {
                 .nonCanonicalExistingUUID("odin-dev")
             ),
             (
-                Self.v4(
+                Self.v5(
                     #""existing": ["# + Self.goodExisting + ", "
                         + Self.existingJSON(Self.uuidA, endpoint: "33", capability: "c3")
                         + #"], "new": []"# + relays),
@@ -1235,21 +1242,21 @@ struct RequestVersionTable {
                 .capabilityEqualsEndpoint("x")
             ),
             (
-                Self.v4(
+                Self.v5(
                     #""existing": ["# + Self.goodExisting + #"], "new": ["#
                         + Self.newJSON(endpoint: "11", capability: "c9", petname: "x")
                         + "]" + relays),
                 .duplicateEndpointID("x")
             ),
             (
-                Self.v4(
+                Self.v5(
                     #""existing": ["# + Self.goodExisting + #"], "new": ["#
                         + Self.newJSON(endpoint: "99", capability: "c1", petname: "x")
                         + "]" + relays),
                 .duplicateCapabilityKey("x")
             ),
             // The v3 relay rules, carried forward verbatim.
-            (Self.v4(Self.bothArrays), .missingRelays),
+            (Self.v5(Self.bothArrays), .missingRelays),
             (
                 relayCase(#"{"name": "", "url": "https://r.example.com"}"#),
                 .badRelayName
@@ -1290,7 +1297,8 @@ struct RequestVersionTable {
     @Test func versionRefusalNamesTheRequiredVersion() {
         let text = presentableDescription(CeremonyRequestError.unsupportedVersion(3))
         #expect(text.contains("version 3"))
-        #expect(text.contains("understands version 4"))
+        #expect(text.contains("understands version 5"))
+        #expect(text.contains("versions 1–4 are refused"))
     }
 
     /// The missing-installed_epoch refusal names the floor — the loud
@@ -1327,6 +1335,38 @@ struct BaselineCompat {
         #expect(decoded.relays == nil)
         #expect(decoded.petnames == nil)
         #expect(decoded.tombstones == nil)
+        #expect(decoded.grants == nil)
+        #expect(decoded.knownUserIDs == nil)
+    }
+
+    /// The additive Chunk-E growth: a pre-Chunk-E stored baseline (the
+    /// full gortyn-era shape, hand-written) decodes with the grant plane
+    /// nil; a grant-bearing baseline round-trips, recorded-EMPTY records
+    /// staying distinguishable from never-signed nil.
+    @Test func preChunkEBaselineDecodesWithNilGrantPlane() throws {
+        let preE = #"{"lastSignedEpoch": 12, "members": ["#
+            + #"{"name": "mac", "endpoint_id": ""# + String(repeating: "11", count: 32)
+            + #""}], "signedRequestDigests": {"abc": 7}, "#
+            + #""relays": [{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "#
+            + #""region": "eu-fsn1"}], "petnames": {"u": "odin"}, "#
+            + #""tombstones": [{"uuid": "old", "lastPetname": "old"}]}"#
+        let decoded = try JSONDecoder().decode(Baseline.self, from: Data(preE.utf8))
+        #expect(decoded.grants == nil)
+        #expect(decoded.knownUserIDs == nil)
+
+        var granted = decoded
+        granted.grants = GrantPlaneBaseline(
+            lastSignedSeq: 3,
+            records: [],
+            refreshIntervalSecs: 604_800,
+            lastIssuedAtUnix: 1_800_000_000,
+            revokedIDs: ["gone": 2])
+        granted.knownUserIDs = ["123e4567-e89b-12d3-a456-426614174000": "1"]
+        let decodedGranted = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(granted))
+        #expect(decodedGranted == granted)
+        #expect(decodedGranted.grants?.records == [])
+        #expect(decodedGranted.grants != nil)
     }
 
     /// Round-trip: a baseline carrying the full gortyn/1.1 record —
@@ -1529,8 +1569,9 @@ struct AnchorSeededRecovery {
         #expect(rebuilt.tombstones?.map(\.uuid) == [retired])
     }
 
-    /// With no anchor either, recovery stays exactly the manual loss path:
-    /// a confirmed epoch signs, no confirmation refuses `baselineMissing`.
+    /// With no anchor either, recovery stays the manual loss path: BOTH
+    /// signer-owned counters must be confirmed; no epoch refuses
+    /// `baselineMissing`, and an epoch alone refuses the missing grant seq.
     @Test func bareRecoveryWithoutAnchorStaysManual() throws {
         let store = AnchorBackedBaselineStore.healthy(baseline(epoch: 5))
         store.corruptBaselineBlob()
@@ -1540,10 +1581,16 @@ struct AnchorSeededRecovery {
                 request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
                 signer: SoftwareSigner(), store: store)
         }
+        #expect(throws: CeremonyError.grantSeqConfirmationMissing) {
+            _ = try CeremonyEngine.sign(
+                request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
+                signer: SoftwareSigner(), store: store,
+                confirmedLastSignedEpoch: 5)
+        }
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "no-anchor", installedEpoch: 5),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 5)
+            confirmedLastSignedEpoch: 5, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 6)
     }
 
@@ -1628,7 +1675,7 @@ struct RestoreReconciliation {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "fork", installedEpoch: 16),
                 signer: SoftwareSigner(), store: store,
-                confirmedInstalledEpoch: 18)
+                confirmedInstalledEpoch: 18, confirmedInstalledGrantSeq: 0)
         }
     }
 
@@ -1642,7 +1689,7 @@ struct RestoreReconciliation {
             _ = try CeremonyEngine.sign(
                 request: request(new: [newMember("11")], id: "over", installedEpoch: 18),
                 signer: SoftwareSigner(), store: store,
-                confirmedInstalledEpoch: 16)
+                confirmedInstalledEpoch: 16, confirmedInstalledGrantSeq: 0)
         }
     }
 
@@ -1655,7 +1702,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "current", installedEpoch: 17),
             signer: SoftwareSigner(), store: store,
-            confirmedInstalledEpoch: 17)
+            confirmedInstalledEpoch: 17, confirmedInstalledGrantSeq: 0)
         #expect(artifacts.epoch == 18)
         #expect(store.witnessData != nil, "the recording save re-armed the witness")
         #expect(try store.load()?.lastSignedEpoch == 18)
@@ -1696,7 +1743,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "gate", installedEpoch: 16),
             signer: signer, store: store,
-            confirmedInstalledEpoch: 17)
+            confirmedInstalledEpoch: 17, confirmedInstalledGrantSeq: 0)
         #expect(artifacts.epoch == 18)
     }
 
@@ -1709,7 +1756,7 @@ struct RestoreReconciliation {
         let artifacts = try CeremonyEngine.sign(
             request: request(new: [newMember("11")], id: "fresh", installedEpoch: 0),
             signer: SoftwareSigner(), store: store,
-            confirmedLastSignedEpoch: 0)
+            confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0)
         #expect(artifacts.epoch == 1)
     }
 }

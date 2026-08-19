@@ -1,9 +1,9 @@
 //! Regenerate the composer-parity fixtures from the REFERENCE
-//! implementation (`ceremony::ceremony_request_v4` — gortyn/1.1, ADR 0030
-//! decision 5). The app core's composer (`app/src-tauri/src/ceremony.rs`)
-//! pins BYTE-identical output against these files in its tests; the app
-//! never imports spike code, so this example is the one bridge — run it
-//! whenever a fixture input changes:
+//! implementation (`ceremony::ceremony_request_v5` — gortyn/1.1 Chunk E:
+//! the grant block on ADR 0030's v4 rail). The app core's composer
+//! (`app/src-tauri/src/ceremony.rs`) pins BYTE-identical output against
+//! these files in its tests; the app never imports spike code, so this
+//! example is the one bridge — run it whenever a fixture input changes:
 //!
 //!   cd spikes/iroh-mesh && cargo run --example gen_ceremony_fixtures
 //!
@@ -11,17 +11,22 @@
 //! (five fleet-shaped members, synthetic hex keys, `installed_epoch` 11,
 //! the spike test's fixed ceremony id). Bytes are
 //! `serde_json::to_vec_pretty`, exactly as the compose CLI (`mesh_root.rs`)
-//! writes a real request. The four ceiling cases emit the app's
-//! ceiling-only shape (all `existing`, empty `new`); `transition.json`
-//! pins the one-time flag-day shape (all `new`, petnames = the retiring
-//! names — what `compose-request --transition` emits for B4).
+//! writes a real request. Every fixture carries `grants: {"op":"none"}` —
+//! the ONLY grant block the app can express (its composer stays
+//! ceiling-only and grants-free; the spike CLI is the grant composer
+//! seat). The four ceiling cases emit the app's ceiling-only shape (all
+//! `existing`, empty `new`); `transition.json` pins the one-time flag-day
+//! shape (all `new`, petnames = the retiring names — what
+//! `compose-request --transition` emits, which also composes only with
+//! `--grants-none`).
 //!
 //! Member UUIDs are SYNTHETIC patterned literals whose tails spell the old
 //! mnemonic names in ASCII hex — committed test constants, never how real
 //! allocation works (the phone's CSPRNG mints real identities; ADR 0030
 //! decisions 2–3).
 
-use iroh_mesh_spike::ceremony::ceremony_request_v4;
+use iroh_mesh_spike::ceremony::ceremony_request_v5;
+use iroh_mesh_spike::grants::GrantsBlock;
 
 const FIXTURE_ID: &str = "f4b2e9c0-0000-4000-8000-000000000000";
 const FIXTURE_EPOCH: u64 = 11;
@@ -81,16 +86,24 @@ fn main() {
     );
     std::fs::create_dir_all(out_dir).expect("create fixture dir");
     for (file, relays) in ceiling_cases {
-        let request = ceremony_request_v4(FIXTURE_ID, &existing, FIXTURE_EPOCH, &[], &relays);
+        let request = ceremony_request_v5(
+            FIXTURE_ID,
+            &existing,
+            &GrantsBlock::None,
+            FIXTURE_EPOCH,
+            &[],
+            &relays,
+        );
         let bytes = serde_json::to_vec_pretty(&request).expect("serialize");
         let path = format!("{out_dir}/{file}");
         std::fs::write(&path, bytes).expect("write fixture");
         println!("wrote {path}");
     }
 
-    let transition = ceremony_request_v4(
+    let transition = ceremony_request_v5(
         FIXTURE_ID,
         &[],
+        &GrantsBlock::None,
         FIXTURE_EPOCH,
         &transition_new,
         &[relay("fsn1", FSN1, Some("eu-fsn1"))],

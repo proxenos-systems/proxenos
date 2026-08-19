@@ -243,6 +243,12 @@ pub fn fold_offline(obs: &[PeerObs]) -> OfflineFold {
 /// posture + bootstrap-window rows). Still nothing about the fetcher:
 /// `gate_reason` is the relay's own UNTRUSTED refusal text about the SEAT,
 /// bounded and classified at display.
+///
+/// Re-pinned again at gortyn/1.1 Chunk E: `QueryMeshStatusResponse` gained
+/// `local_capability_pubkey` at 5d9979f (key-binding confirmation words —
+/// the SEAT'S OWN capability key, so the app can render the seat-side words
+/// for the rotation-approval comparison). Still nothing about the fetcher:
+/// tag 98 is a local read and the field describes the answering seat itself.
 pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>> {
     BTreeMap::from([
         (
@@ -256,6 +262,7 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
                 "relays",
                 "peers",
                 "coordinator",
+                "local_capability_pubkey",
             ],
         ),
         (
