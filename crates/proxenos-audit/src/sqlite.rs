@@ -163,7 +163,9 @@ impl AuditLog for SqliteAuditLog {
             // sequence received and re-queries, so an inclusive bound
             // re-delivers the cursor entry on every poll. The `as i64` cast is
             // deliberate and unchanged (sqlite has no unsigned type; the
-            // column is signed and monotonic from 1).
+            // column is signed and monotonic from 0 — the genesis row, inserted
+            // with `sequence` literal 0 by
+            // `proxenos-store/migrations/0001_initial.sql`).
             qb.push(" AND sequence > ").push_bind(seq as i64);
         }
         if let Some(kind) = filter.event_kind.as_deref() {
@@ -513,7 +515,9 @@ mod tests {
             );
         }
 
-        // 0 is the genesis row `SqliteAuditLog::open` writes.
+        // 0 is the genesis row — inserted by
+        // `proxenos-store/migrations/0001_initial.sql`, and only VERIFIED (not
+        // written) by `SqliteAuditLog::open`.
         assert_eq!(
             seen,
             vec![0, 1, 2, 3, 4, 5, 6],

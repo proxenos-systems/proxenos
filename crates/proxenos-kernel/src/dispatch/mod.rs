@@ -139,10 +139,12 @@ impl Kernel {
         };
         // Wire `0` is the proto3 default and means NO LOWER BOUND — the same
         // sentinel shape as `limit == 0` above. The store's bound is EXCLUSIVE
-        // (`sequence > since_sequence`), and the genesis entry IS sequence 0, so
-        // mapping the sentinel to `Some(0)` would silently drop genesis from
-        // every "give me everything" query. A caller paging forward passes the
-        // last sequence it received, which is never 0 for a real cursor.
+        // (`sequence > since_sequence`), and the genesis entry IS sequence 0 —
+        // `proxenos-store/migrations/0001_initial.sql` inserts it with that
+        // literal — so mapping the sentinel to `Some(0)` would silently drop
+        // genesis from every "give me everything" query. A caller paging
+        // forward passes the last sequence it received, which is never 0 for a
+        // real cursor.
         let since_sequence = (since_sequence != 0).then_some(since_sequence);
         let entries = self
             .audit
