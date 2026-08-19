@@ -20,6 +20,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello,
@@ -102,7 +103,7 @@ fn split_env(env: &[EnvEntry]) -> (Vec<String>, Vec<PendingCredentialEntry>) {
 /// is complete) or by the supervisor task when an unobserved exit
 /// is detected.
 #[derive(Debug)]
-struct ActiveSandbox {
+pub(super) struct ActiveSandbox {
     bundle_path: PathBuf,
     container_root: PathBuf,
     init_pid: i32,
@@ -121,6 +122,78 @@ struct ActiveSandbox {
     inference_task: Option<JoinHandle<()>>,
     /// Path of this sandbox's control socket, unlinked by `destroy()`.
     control_socket_path: PathBuf,
+}
+
+/// Handles to every host-side resource a sandbox owns OUTSIDE
+/// libcontainer: its [`ActiveSandbox`] entry (the listener +
+/// inference accept tasks and the control-socket directory), the
+/// three [`ControlHost`] maps, and its egress-policy registration.
+///
+/// Exists so `destroy()` and the supervisor task tear down exactly the
+/// same set (R17/R20). Before this, only `destroy()` cleaned any of
+/// it: an unobserved container exit left a live inference accept loop
+/// holding the sandbox's `InferenceChannelHandle`, a stale
+/// `live_control_channels` entry (so `exec_in` on a dead sandbox
+/// reached a dead channel instead of `not_found`), the control-socket
+/// directory, and the egress-policy registration — for the daemon's
+/// whole lifetime.
+///
+/// Every field is an `Arc`, so cloning is a handle lift.
+#[derive(Clone)]
+pub(super) struct HostState {
+    active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
+    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
+    egress: Option<Arc<EgressProxy>>,
+}
+
+impl std::fmt::Debug for HostState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostState").finish_non_exhaustive()
+    }
+}
+
+impl HostState {
+    /// Release every host-side resource for `sandbox_id` and return
+    /// its [`ActiveSandbox`] entry if one was still registered.
+    /// Idempotent: a second call (or a call after the other path
+    /// already ran) finds empty maps and does nothing.
+    ///
+    /// The egress unregistration is FIRST and unconditional — per the
+    /// pre-existing `destroy()` comment it must happen even when the
+    /// `active` entry is already gone, or the proxy's registry leaks a
+    /// dead sandbox's policy.
+    pub(super) async fn teardown(&self, sandbox_id: SandboxId) -> Option<ActiveSandbox> {
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        let active = self.active.write().await.remove(&sandbox_id);
+        if let Some(active) = &active {
+            // ADR 0007: stop the per-sandbox control listener. The task
+            // may already have returned after the handshake; abort() is
+            // then a no-op.
+            active.listener_task.abort();
+            // v1.0/phase-7: aborting drops the sandbox's
+            // InferenceChannelHandle, which drains and shuts down the
+            // daemon-side inference server for this sandbox.
+            if let Some(inference_task) = &active.inference_task {
+                inference_task.abort();
+            }
+            // The per-sandbox control directory holds daemon.sock, for
+            // DnsAllowList the hard-linked egress.sock (v1.0/3.4), and
+            // for broker-targeted recipes inference.sock (v1.0/phase-7).
+            if let Some(dir) = active.control_socket_path.parent() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+        // Defense-in-depth: a sandbox torn down before its handshake
+        // completes would otherwise leak these entries.
+        self.pending_nonces.write().await.remove(&sandbox_id);
+        self.pending_credentials.write().await.remove(&sandbox_id);
+        self.live_control_channels.write().await.remove(&sandbox_id);
+        active
+    }
 }
 
 /// Constructor inputs for [`NativeLinuxBackend::new`]. Bundled
@@ -245,6 +318,19 @@ impl NativeLinuxBackend {
             inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
+        }
+    }
+
+    /// Handles to this backend's host-side per-sandbox state, for the
+    /// shared teardown `destroy()` and the supervisor task both run
+    /// (R17/R20). Cloning is five `Arc` clones.
+    pub(super) fn host_state(&self) -> HostState {
+        HostState {
+            active: Arc::clone(&self.active),
+            pending_nonces: Arc::clone(&self.control.pending_nonces),
+            pending_credentials: Arc::clone(&self.control.pending_credentials),
+            live_control_channels: Arc::clone(&self.control.live_control_channels),
+            egress: self.egress.clone(),
         }
     }
 
@@ -670,6 +756,7 @@ impl NativeLinuxBackend {
             audit: self.audit.clone(),
             attribution: self.attribution.clone(),
             actor_user: owner,
+            host: self.host_state(),
         });
 
         // 4.4d: drop the disk-resident credential copy. libcontainer
@@ -801,19 +888,12 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // Unregister the egress policy up front (idempotent) so it
-        // happens even when the supervisor already reaped the `active`
-        // entry on an unobserved exit and we early-return below. Keeps
-        // the proxy's in-memory registry from leaking a dead sandbox's
-        // policy. (The unobserved-exit path itself does not yet
-        // unregister — harmless, since attribution drops the dead pid's
-        // connections; a follow-up may thread egress into the
-        // supervisor for parity with `attribution.unregister_pid`.)
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
-
-        let active = match self.active.write().await.remove(&sandbox_id) {
+        // ONE shared teardown of the host-side state, run by this path
+        // and by the supervisor's unobserved-exit path alike (R17/R20).
+        // It unregisters the egress policy first and unconditionally,
+        // so that still happens when the supervisor already reaped the
+        // `active` entry and we early-return below.
+        let active = match self.host_state().teardown(sandbox_id).await {
             Some(a) => a,
             None => {
                 // Already gone — supervisor task or a prior
@@ -834,27 +914,48 @@ impl NativeLinuxBackend {
         // becomes a no-op below.
         let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
 
-        // Best-effort SIGKILL + wait.
-        let mut container = Container::load(active.container_root.clone())
-            .map_err(|e| SandboxError::Backend(format!("libcontainer load: {e}")))?;
-        let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGKILL")
-                .expect("SIGKILL is a valid signal name"),
-            true,
-        );
+        // Best-effort SIGKILL + wait. `Container::load` FAILING IS NOT
+        // FATAL (R17): the wall-clock supervisor arm removes the
+        // libcontainer state dir before this path can run, and a crash
+        // mid-create leaves the same hole — a `?` here returned Err
+        // with the `active` entry already taken, so the listener and
+        // inference tasks, the control sockets, the three control-host
+        // maps and the egress registration leaked PERMANENTLY (a retry
+        // hit the `None` early-return above). The state was already
+        // released by `teardown` before this point, so the only thing a
+        // missing container costs is the kill — and a container whose
+        // state is gone has nothing left to kill.
+        match Container::load(active.container_root.clone()) {
+            Ok(mut container) => {
+                let _ = container.kill(
+                    libcontainer::signal::Signal::try_from("SIGKILL")
+                        .expect("SIGKILL is a valid signal name"),
+                    true,
+                );
 
-        // Wait for /proc/<pid> to disappear so libcontainer.delete
-        // sees Stopped status. Cap the wait at 5 seconds — if the
-        // init isn't dead by then, force-delete and accept the leak.
-        let proc_path = PathBuf::from(format!("/proc/{}", active.init_pid));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while proc_path.exists() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                // Wait for /proc/<pid> to disappear so
+                // libcontainer.delete sees Stopped status. Cap the wait
+                // at 5 seconds — if the init isn't dead by then,
+                // force-delete and accept the leak.
+                let proc_path = PathBuf::from(format!("/proc/{}", active.init_pid));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while proc_path.exists() && std::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+
+                // delete(force=true) tears down cgroups + state
+                // regardless of container status — libcontainer's
+                // `force` arm.
+                let _ = container.delete(true);
+            }
+            Err(e) => tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "destroy: libcontainer state absent (wall-clock supervisor already \
+                 deleted it, or the daemon crashed mid-create); host-side teardown \
+                 completed regardless"
+            ),
         }
-
-        // delete(force=true) tears down cgroups + state regardless
-        // of container status — libcontainer's `force` arm.
-        let _ = container.delete(true);
 
         // Persist termination + cleanup.
         let when = OffsetDateTime::now_utc();
@@ -862,45 +963,11 @@ impl NativeLinuxBackend {
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
         self.attribution.unregister_pid(active.init_pid).await;
-        // ADR 0007: stop the per-sandbox control listener + unlink its
-        // socket. The task may already have returned after the
-        // handshake; abort() is then a no-op.
-        active.listener_task.abort();
-        // v1.0/phase-7: stop the inference accept loop. Aborting drops
-        // the sandbox's InferenceChannelHandle, which drains and shuts
-        // down the daemon-side inference server for this sandbox.
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
-        // Remove the per-sandbox control directory (holds daemon.sock,
-        // for DnsAllowList the hard-linked egress.sock — v1.0/3.4 — and
-        // for broker-targeted recipes inference.sock — v1.0/phase-7).
-        if let Some(dir) = active.control_socket_path.parent() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        // The accept tasks, control-socket dir, three control-host maps
+        // and the egress registration were released by `teardown`
+        // above; only the on-disk bundle + container state remain.
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
-
-        // Defense-in-depth: clear any pending nonce or pending
-        // credentials. Normally these are consumed by
-        // `accept_control_handshake` before destroy ever fires, but
-        // a sandbox destroyed before handshake completes would
-        // otherwise leak these entries.
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .live_control_channels
-            .write()
-            .await
-            .remove(&sandbox_id);
 
         // sandbox.destroyed audit.
         let owner = self
@@ -1471,6 +1538,424 @@ mod tests {
             inference: None,
         }));
         (backend, tmp, store)
+    }
+
+    /// Sets its flag when dropped. Spawned into a never-completing
+    /// task, it is the observable signal that the task was ABORTED:
+    /// aborting drops the future, which drops this.
+    struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A never-completing task standing in for a real accept loop,
+    /// plus its `started` and `dropped` flags.
+    ///
+    /// `started` matters: a task that has been spawned but never
+    /// POLLED is not what an accept loop looks like, and aborting one
+    /// does not promptly drop its future on the current-thread test
+    /// runtime — a fixture that skipped the wait would be testing a
+    /// different thing and would flake. Callers must await
+    /// [`await_started`] before exercising teardown.
+    fn pending_task_with_flags() -> (
+        JoinHandle<()>,
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let started_inner = Arc::clone(&started);
+        let dropped_inner = Arc::clone(&dropped);
+        let task = tokio::spawn(async move {
+            let _guard = DropFlag(dropped_inner);
+            started_inner.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<()>().await
+        });
+        (task, started, dropped)
+    }
+
+    /// Yield until every flag reads true, or panic. Deterministic —
+    /// the flags are set by the observed party, never inferred from a
+    /// timeout.
+    async fn await_flags(flags: &[&Arc<std::sync::atomic::AtomicBool>], what: &str) {
+        for _ in 0..2000 {
+            if flags
+                .iter()
+                .all(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    /// A real backend plus the identity/capability rows `destroy()`
+    /// needs to persist a termination and audit it.
+    #[allow(clippy::type_complexity)]
+    async fn teardown_fixture() -> (
+        Arc<NativeLinuxBackend>,
+        tempfile::TempDir,
+        proxenos_store::Store,
+        CapabilityCheckPass,
+        UserId,
+        SessionId,
+        CapabilityId,
+    ) {
+        use proxenos_audit::SqliteAuditLog;
+        use proxenos_capabilities::{
+            CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+            CheckContext,
+        };
+        use proxenos_credentials::{Broker, BrokerImpl, backend::MemoryBackend};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+        use proxenos_store::Store;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "1000".into(),
+                username: "teardown-test".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "teardown-test".into(),
+                    version: "0".into(),
+                    host: "h".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                None,
+                "test.sandbox_lifecycle".into(),
+            )
+            .await
+            .unwrap();
+        let pass = capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            rootfs_path: tmp.path().join("base-image"),
+            host_uid: 1000,
+            host_gid: 1000,
+            sandbox_socket_dir: tmp.path().join("sandbox-sockets"),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            egress: None,
+            egress_socket_path: None,
+            inference: None,
+        }));
+        (backend, tmp, store, pass, user.id, session.id, cap.id)
+    }
+
+    /// The full host-side footprint a live sandbox owns: a `sandboxes`
+    /// row, an `ActiveSandbox` entry with two never-ending accept
+    /// tasks, a real control-socket directory, a pending nonce, a
+    /// pending credential, and a live control channel.
+    ///
+    /// `container_root` deliberately does NOT exist — the shape the
+    /// wall-clock supervisor arm leaves behind (`handle_wall_clock`
+    /// does `remove_dir_all(container_root)` before finalizing) and the
+    /// shape a crash mid-create leaves.
+    async fn register_live_sandbox(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        cap: CapabilityId,
+    ) -> (
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+        PathBuf,
+    ) {
+        use crate::spec::ResourceLimits;
+
+        backend
+            .store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    id: sandbox_id,
+                    kind: SandboxKind::NativeLinux,
+                    name: "teardown-test".into(),
+                    owner_user: owner,
+                    owning_task: None,
+                    created_by_session: session,
+                    authorizing_capability: cap,
+                    created_at: OffsetDateTime::now_utc(),
+                    terminated_at: None,
+                    termination_reason: None,
+                    limits: ResourceLimits {
+                        memory_bytes: 64 * 1024 * 1024,
+                        cpu_millicores: 500,
+                        pids_max: Some(64),
+                        wall_time: std::time::Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: Some("1".into()),
+                effective_cpu_millicores: 500,
+                label: "teardown".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
+
+        let control_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
+        std::fs::create_dir_all(&control_dir).unwrap();
+        std::fs::write(control_dir.join("daemon.sock"), b"").unwrap();
+
+        let (listener_task, listener_started, listener_dropped) = pending_task_with_flags();
+        let (inference_task, inference_started, inference_dropped) = pending_task_with_flags();
+        // A live sandbox's accept loops are RUNNING; make the fixture
+        // match before anything tears them down.
+        await_flags(
+            &[&listener_started, &inference_started],
+            "the accept-loop stand-ins to start",
+        )
+        .await;
+
+        backend.active.write().await.insert(
+            sandbox_id,
+            ActiveSandbox {
+                bundle_path: backend.bundle_path(sandbox_id),
+                container_root: backend.container_root(sandbox_id),
+                init_pid: 1,
+                gate: Arc::new(ExitGate::default()),
+                listener_task,
+                inference_task: Some(inference_task),
+                control_socket_path: control_dir.join("daemon.sock"),
+            },
+        );
+
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [9u8; 32]);
+        backend.control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                entries: vec![],
+                owning_task: None,
+            },
+        );
+        backend.control.live_control_channels.write().await.insert(
+            sandbox_id,
+            LiveControlChannel {
+                outgoing: tokio::sync::mpsc::channel(1).0,
+                active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            },
+        );
+
+        (listener_dropped, inference_dropped, control_dir)
+    }
+
+    /// Assert that NONE of the host-side per-sandbox state survives.
+    async fn assert_host_state_released(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        listener_dropped: &Arc<std::sync::atomic::AtomicBool>,
+        inference_dropped: &Arc<std::sync::atomic::AtomicBool>,
+        control_dir: &Path,
+        who: &str,
+    ) {
+        use std::sync::atomic::Ordering as AtomicOrdering;
+        // An abort is observed when the runtime drops the future, which
+        // is a later scheduling point, not the abort() call itself.
+        // Bounded yield-loop rather than a fixed sleep.
+        for _ in 0..2000 {
+            if listener_dropped.load(AtomicOrdering::SeqCst)
+                && inference_dropped.load(AtomicOrdering::SeqCst)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+
+        assert!(
+            !backend.active.read().await.contains_key(&sandbox_id),
+            "{who}: the ActiveSandbox entry must be gone"
+        );
+        assert!(
+            listener_dropped.load(AtomicOrdering::SeqCst),
+            "{who}: the control listener accept task must be aborted"
+        );
+        assert!(
+            inference_dropped.load(AtomicOrdering::SeqCst),
+            "{who}: the inference accept task must be aborted — it owns the sandbox's \
+             InferenceChannelHandle"
+        );
+        assert!(
+            !control_dir.exists(),
+            "{who}: the control-socket directory must be removed"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the pending nonce must be cleared"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the pending credentials must be cleared"
+        );
+        assert!(
+            !backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the live control channel must be removed — otherwise exec_in on a dead \
+             sandbox reaches a dead channel instead of not_found"
+        );
+    }
+
+    /// R17 (repo-correctness hardening): `destroy()` must complete its
+    /// host-side teardown even when the libcontainer state is gone.
+    ///
+    /// Pre-fix, `Container::load` was `?`-propagated, so `destroy()`
+    /// returned `Err` having ALREADY taken the `ActiveSandbox` entry
+    /// out of the map — before aborting the listener and inference
+    /// tasks, removing the control-socket directory, clearing
+    /// `pending_nonces`/`pending_credentials`/`live_control_channels`,
+    /// or unregistering the PID. A retry then hit the
+    /// `None => return Ok(())` arm, so the leak was PERMANENT for the
+    /// daemon's lifetime. The trigger is ordinary: the wall-clock
+    /// supervisor arm removes the container state dir, and any later
+    /// `destroy()` lands here.
+    #[tokio::test]
+    async fn destroy_completes_host_teardown_when_libcontainer_state_is_gone() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        assert!(
+            !backend.container_root(sandbox_id).exists(),
+            "the premise of this test is that libcontainer state is absent"
+        );
+
+        backend
+            .destroy(pass, sandbox_id, "test".into())
+            .await
+            .expect("destroy must succeed — a container whose state is gone has nothing to kill");
+
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "destroy",
+        )
+        .await;
+    }
+
+    /// R20 (repo-correctness hardening): an UNOBSERVED container exit
+    /// must release the same host-side state `destroy()` releases.
+    ///
+    /// Pre-fix, `finalize_termination` marked the row terminated,
+    /// unregistered the PID and emitted the audit — and cleared NONE of
+    /// the rest. The inference accept loop stayed live holding the
+    /// sandbox's `InferenceChannelHandle`, the `live_control_channels`
+    /// entry stayed installed, the control sockets stayed on disk and
+    /// the egress policy stayed registered, for the daemon's lifetime.
+    ///
+    /// This drives the shared `HostState::teardown` the supervisor's
+    /// `finalize_termination` now calls, on the same fixture, so the
+    /// two exit paths are asserted against one post-condition.
+    #[tokio::test]
+    async fn an_unobserved_exit_releases_the_same_host_state_destroy_does() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        // Through the REAL supervisor path, not the shared helper it
+        // calls — the wiring is the half R20 was missing.
+        supervisor_task::finalize_termination_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+        )
+        .await;
+
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "unobserved exit",
+        )
+        .await;
+
+        // Idempotent: the two paths race, and whichever arrives second
+        // must be a no-op rather than a panic.
+        assert!(backend.host_state().teardown(sandbox_id).await.is_none());
     }
 
     /// ADR 0007 security property: the per-sandbox control listener

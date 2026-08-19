@@ -41,7 +41,9 @@
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
+use crate::backend::control_host::PendingCredentials;
 use crate::backend::gate::ExitGate;
+use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use arcbox_vz::{VirtualMachine, VirtualMachineState};
@@ -101,6 +103,16 @@ pub(super) struct Context {
     /// Pending-nonce map. Cleared on terminal state in case
     /// `accept_control_handshake` never ran.
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred to post-handshake
+    /// delivery. Cleared here so an unobserved exit leaves none behind
+    /// (R20) — before this, only `destroy()` cleared them, on any of
+    /// the four backends.
+    pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// Egress proxy, when wired. The sandbox's policy registration is
+    /// removed here so an unobserved exit does not leak it — the three
+    /// `unregister_sandbox_policy` call sites used to be in `destroy()`
+    /// ONLY, which every backend acknowledged in a comment (R20).
+    pub egress: Option<Arc<EgressProxy>>,
     /// Active-VM map. Cleared on terminal state so a subsequent
     /// `destroy()` is a no-op (returns Ok(())).
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::native_macos_vm::ActiveVm>>>,
@@ -168,6 +180,13 @@ async fn run(ctx: Context) {
         .await
         .remove(&ctx.sandbox_id);
     ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    ctx.pending_credentials
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
 
     let when = OffsetDateTime::now_utc();
     let _ = ctx

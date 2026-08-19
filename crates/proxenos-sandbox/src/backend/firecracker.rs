@@ -996,6 +996,8 @@ impl FirecrackerBackend {
             cid,
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
+            pending_credentials: self.control.pending_credentials.clone(),
+            egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
             vmm_cgroup,
