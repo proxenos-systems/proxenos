@@ -88,6 +88,8 @@ pub mod windows_uvm_supervisor_task;
 // use (`crate::backend::ReconcileReport`) is unchanged.
 pub use control_host::ReconcileReport;
 #[cfg(target_os = "linux")]
+pub use fc_shares::raise_nofile_soft_limit;
+#[cfg(target_os = "linux")]
 pub use firecracker::FirecrackerBackend;
 #[cfg(target_os = "linux")]
 pub use native_linux::NativeLinuxBackend;

@@ -131,6 +131,114 @@ pub(super) const MAX_P9_SHARES: u32 = 4;
 /// bounds nothing.
 pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
 
+/// Descriptors the 9p share plane may legitimately hold for ONE sandbox:
+/// one host fd per fid, [`MAX_P9_SHARES`] shares each holding up to
+/// [`P9_MAX_FIDS_PER_CONNECTION`] fids.
+///
+/// This is the number that makes the fid ceiling mean something. A ceiling
+/// above the serving process's own `RLIMIT_NOFILE` bounds nothing: the
+/// daemon would hit `EMFILE` daemon-wide — the SQLite pool, the IPC
+/// listener's `accept`, every other sandbox's control channel — long
+/// before the p9 server refused a single `Twalk`. The ceiling and the
+/// descriptor budget are ONE change.
+pub(super) const NOFILE_SHARE_PLANE_BUDGET: u64 =
+    MAX_P9_SHARES as u64 * P9_MAX_FIDS_PER_CONNECTION as u64;
+
+/// The soft `RLIMIT_NOFILE` the daemon asks for at startup — four
+/// sandboxes' worth of fully-saturated share planes
+/// (4 × [`NOFILE_SHARE_PLANE_BUDGET`] = 65536) with the rest of the
+/// daemon's descriptors riding in the same budget. Deliberately a
+/// concrete number rather than "the hard limit": a hard limit is often
+/// `RLIM_INFINITY`, and asking for infinity is both meaningless as a
+/// budget and rejected outright on some platforms.
+pub(super) const NOFILE_TARGET: u64 = 4 * NOFILE_SHARE_PLANE_BUDGET;
+
+/// What soft `RLIMIT_NOFILE` should the daemon set, given the current
+/// `(soft, hard)`? `None` means leave it alone. `None` for either input
+/// means "unlimited" (rustix's representation).
+///
+/// Pure, so the policy is testable without touching the process — the
+/// syscall half is [`raise_nofile_soft_limit`]. Never raises the hard
+/// limit (that needs `CAP_SYS_RESOURCE`, an authority the daemon
+/// deliberately does not hold) and never lowers anything.
+pub(super) fn nofile_soft_target(soft: Option<u64>, hard: Option<u64>) -> Option<u64> {
+    let want = match hard {
+        Some(h) => NOFILE_TARGET.min(h),
+        None => NOFILE_TARGET,
+    };
+    match soft {
+        // Already unlimited — nothing to raise.
+        None => None,
+        Some(s) if s >= want => None,
+        Some(_) => Some(want),
+    }
+}
+
+/// The daemon must ask for at least one sandbox's worth of share
+/// descriptors, or the fid ceiling is decorative. A compile-time
+/// assertion, not a test: it is a relation between two constants, and
+/// clippy rightly refuses a runtime `assert!` on a constant value.
+const _: () = assert!(NOFILE_TARGET >= NOFILE_SHARE_PLANE_BUDGET);
+
+/// Raise this process's soft `RLIMIT_NOFILE` toward `NOFILE_TARGET`
+/// (65536), bounded by the hard limit. Returns the resulting soft limit
+/// (`None` = unlimited).
+///
+/// The 9p share plane holds one host descriptor per fid, so its
+/// per-connection fid ceiling is only a bound if the process's own
+/// descriptor limit is above `MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION`
+/// (16384 for one sandbox). Below that, the daemon hits `EMFILE`
+/// daemon-wide — the SQLite pool, the IPC listener's `accept`, every other
+/// sandbox's control channel — before the p9 server refuses anything.
+///
+/// Best-effort by design: a host whose hard limit sits below that budget
+/// gets a WARN naming the number, not a refusal to start — the share plane
+/// is one tier of one backend, and the daemon has plenty to do without it.
+/// Never raises the hard limit (that needs `CAP_SYS_RESOURCE`, an authority
+/// the daemon deliberately does not hold) and never lowers anything.
+pub fn raise_nofile_soft_limit() -> Option<u64> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let before = getrlimit(Resource::Nofile);
+    if let Some(want) = nofile_soft_target(before.current, before.maximum) {
+        let r = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(want),
+                maximum: before.maximum,
+            },
+        );
+        match r {
+            Ok(()) => tracing::info!(
+                soft_before = ?before.current,
+                soft_after = want,
+                hard = ?before.maximum,
+                budget = NOFILE_SHARE_PLANE_BUDGET,
+                "raised RLIMIT_NOFILE for the 9p share plane"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                soft = ?before.current,
+                hard = ?before.maximum,
+                "could not raise RLIMIT_NOFILE; the 9p share fid ceiling may be \
+                 above this process's descriptor limit"
+            ),
+        }
+    }
+
+    let after = getrlimit(Resource::Nofile).current;
+    if after.is_some_and(|s| s < NOFILE_SHARE_PLANE_BUDGET) {
+        tracing::warn!(
+            soft = ?after,
+            budget = NOFILE_SHARE_PLANE_BUDGET,
+            "RLIMIT_NOFILE is below one sandbox's 9p share-plane budget; a guest \
+             can exhaust the daemon's descriptors before the per-connection fid \
+             ceiling refuses anything. Raise LimitNOFILE on the service unit."
+        );
+    }
+    after
+}
+
 /// Serve one accepted 9p connection to completion, rooted at
 /// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
 /// `{daemon-egid → 0}` so the root-running guest sees the operator's
@@ -730,6 +838,97 @@ mod tests {
             p9::Config::default().max_fids,
             usize::MAX,
             "the vendored crate's DEFAULT must stay upstream-identical (unbounded)"
+        );
+    }
+
+    /// The soft-limit policy, table-driven — the whole point is the
+    /// clamping, which the syscall half cannot express.
+    #[test]
+    fn nofile_soft_target_raises_only_upward_and_never_past_the_hard_limit() {
+        struct Case {
+            soft: Option<u64>,
+            hard: Option<u64>,
+            want: Option<u64>,
+            why: &'static str,
+        }
+        let cases = [
+            Case {
+                soft: Some(1024),
+                hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "the common systemd shape: raise to the target",
+            },
+            Case {
+                soft: Some(4096),
+                hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "odin's session default: still below the target",
+            },
+            Case {
+                soft: Some(1024),
+                hard: Some(8192),
+                want: Some(8192),
+                why: "a low hard limit CLAMPS the request — never raise the hard limit",
+            },
+            Case {
+                soft: Some(NOFILE_TARGET),
+                hard: Some(524_288),
+                want: None,
+                why: "already at the target: leave it alone",
+            },
+            Case {
+                soft: Some(200_000),
+                hard: Some(524_288),
+                want: None,
+                why: "already above the target: never lower it",
+            },
+            Case {
+                soft: None,
+                hard: Some(524_288),
+                want: None,
+                why: "soft already unlimited: nothing to do",
+            },
+            Case {
+                soft: Some(1024),
+                hard: None,
+                want: Some(NOFILE_TARGET),
+                why: "unlimited hard limit: ask for the target, NOT for infinity",
+            },
+        ];
+        for c in cases {
+            assert_eq!(
+                nofile_soft_target(c.soft, c.hard),
+                c.want,
+                "soft={:?} hard={:?}: {}",
+                c.soft,
+                c.hard,
+                c.why
+            );
+        }
+    }
+
+    /// The syscall half actually moves the process limit, and is
+    /// idempotent. nextest gives each test its own process; under a plain
+    /// `cargo test` fallback the raise is monotonic, so sharing is safe.
+    #[test]
+    fn raise_nofile_soft_limit_reaches_the_target_and_is_idempotent() {
+        let hard = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+        let expected = match hard {
+            Some(h) => NOFILE_TARGET.min(h),
+            None => NOFILE_TARGET,
+        };
+        let after = raise_nofile_soft_limit();
+        match after {
+            None => {} // unlimited — nothing to assert
+            Some(s) => assert!(
+                s >= expected,
+                "soft limit {s} should have reached {expected} (hard {hard:?})"
+            ),
+        }
+        assert_eq!(
+            after,
+            raise_nofile_soft_limit(),
+            "the raise must be idempotent"
         );
     }
 
