@@ -377,19 +377,102 @@ fn virtualization_linux() -> Result<()> {
         }
     }
 
+    // (3) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
+    // without it; what it gates is writable host `Bind` shares, which the
+    // daemon refuses at create on a host that cannot arm a ruleset (the 9p
+    // share server's per-thread landlock is that plane's SOLE filesystem
+    // confinement — ADR 0026). So a landlock-less host loses one feature,
+    // not the tier, and reporting it as a tier failure would be wrong.
+    let armed = landlock_can_be_armed();
+    println!(
+        "  landlock: {}",
+        if armed {
+            "a ruleset arms (OK — writable host Bind shares available)"
+        } else {
+            "CANNOT be armed (advisory — see below)"
+        }
+    );
+
     if failures.is_empty() {
         println!("OK: the Linux micro-VM (Firecracker) sandbox tier is available on this host.");
+        if let Some(advisory) = landlock_share_advisory(armed) {
+            println!("{advisory}");
+        }
         Ok(())
     } else {
         println!("FAIL: the micro-VM tier is NOT available:");
         for f in &failures {
             println!("  - {f}");
         }
+        if let Some(advisory) = landlock_share_advisory(armed) {
+            println!("{advisory}");
+        }
         anyhow::bail!(
             "micro-VM tier prerequisites unmet ({} issue(s))",
             failures.len()
         )
     }
+}
+
+/// Can this host arm a Landlock ruleset?
+///
+/// A DUPLICATE of `proxenos_sandbox::backend::kernel_features::
+/// probe_landlock_support` — keep the two in lockstep. This binary is
+/// deliberately backend-crate-free (the Windows-arm precedent), the same
+/// reason `FIRECRACKER_PINNED_VERSION_LINE` is duplicated above.
+///
+/// ABI **v1** (kernel 5.13) is the floor, not v2: the 9p share server's
+/// confinement rests entirely on the v1 access bits. `HardRequirement` is
+/// what makes this a probe rather than a best-effort build — a compat
+/// downgrade becomes an `Err` instead of a silently narrower ruleset. It
+/// stops at `create()` on purpose: `restrict_self()` would need
+/// `PR_SET_NO_NEW_PRIVS`, which a diagnostic must not set on itself.
+///
+/// NOT a kernel-version read. `/proc/sys/kernel/osrelease` says nothing
+/// about whether the LSM is compiled in, present in the boot `lsm=` list,
+/// or reachable through an outer sandbox's seccomp filter — and a version
+/// parse standing in for this question is exactly the defect this check
+/// exists to surface (repo-correctness M1/R1).
+#[cfg(target_os = "linux")]
+fn landlock_can_be_armed() -> bool {
+    use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
+
+    Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .and_then(|r| r.create())
+        .is_ok()
+}
+
+/// The operator-facing advisory for a host that cannot arm Landlock.
+/// `None` when it can. Pure, so the WORDING is testable — the point of the
+/// check is that an operator who hits the create-time refusal can find out
+/// why, so the text has to name the condition, the scope, and the remedy.
+#[cfg(target_os = "linux")]
+fn landlock_share_advisory(armed: bool) -> Option<String> {
+    if armed {
+        return None;
+    }
+    Some(
+        "ADVISORY: Landlock cannot be armed on this host, so WRITABLE host Bind \
+         shares are refused at sandbox-create on the micro-VM tier.\n  \
+         Why: the 9p share server's per-thread Landlock restriction is that \
+         plane's SOLE filesystem confinement (ADR 0026) — the p9 crate confines \
+         no paths itself — so serving a share here would give a guest \
+         daemon-euid filesystem reach. It is refused rather than served \
+         unconfined.\n  \
+         Scope: per writable Bind, NOT per sandbox. Everything else on the \
+         micro-VM tier still works, and read-only recipes and the container tier \
+         are unaffected.\n  \
+         Causes: the Landlock LSM is compiled out of the running kernel \
+         (CONFIG_SECURITY_LANDLOCK), absent from the boot `lsm=` list, or \
+         blocked by an outer sandbox's seccomp filter (running proxd inside a \
+         container is the common one).\n  \
+         Remedy: add `landlock` to the kernel `lsm=` boot parameter, or run the \
+         daemon outside the confining container. Kernel 5.13+ is enough — ABI v1 \
+         is the floor."
+            .to_string(),
+    )
 }
 
 /// The Windows probe body: the capability checks that form the gate (1 + 2) plus
@@ -647,5 +730,55 @@ Mandatory Label\\High Mandatory Level   Label            S-1-16-12288";
                 "drivers/winhvr.sys",
             ]
         );
+    }
+
+    /// The advisory is the ONLY place an operator learns why a writable
+    /// Bind was refused, so its wording is the deliverable — pin it.
+    /// Silence on a capable host matters just as much: a diagnostic that
+    /// warns about landlock on every host teaches operators to ignore it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn landlock_advisory_names_the_condition_scope_and_remedy() {
+        assert_eq!(
+            landlock_share_advisory(true),
+            None,
+            "a host that CAN arm a ruleset must get no advisory at all"
+        );
+        let text = landlock_share_advisory(false).expect("a landlock-less host must be told");
+        for needle in [
+            // the condition, in the words the refusal uses
+            "Landlock cannot be armed",
+            "WRITABLE host Bind",
+            "refused at sandbox-create",
+            // the scope — the fix is bounded, and an operator who thinks the
+            // whole tier died will revert rather than remediate
+            "per writable Bind, NOT per sandbox",
+            // the three real causes, none of which is a kernel version
+            "compiled out",
+            "lsm=",
+            "seccomp",
+            // the remedy, and the actual floor (v1 / 5.13, not 5.19)
+            "5.13",
+        ] {
+            assert!(
+                text.contains(needle),
+                "the landlock advisory must mention {needle:?}; got:\n{text}"
+            );
+        }
+        assert!(
+            !text.contains("5.19"),
+            "the advisory must NOT name 5.19 — that was the wrong predicate this \
+             whole batch removes; ABI v1 (5.13) is the floor"
+        );
+    }
+
+    /// The probe must run and answer without panicking on whatever host the
+    /// gate is on. It cannot assert WHICH answer — that is a property of the
+    /// host, and asserting it would make the test a host detector.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn landlock_probe_answers_without_panicking() {
+        let first = landlock_can_be_armed();
+        assert_eq!(first, landlock_can_be_armed(), "the probe must be stable");
     }
 }

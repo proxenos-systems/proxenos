@@ -5578,6 +5578,7 @@ version = "0.24.0"
 dependencies = [
  "anyhow",
  "clap",
+ "landlock",
  "proxenos-credentials",
  "tokio",
  "tracing",
