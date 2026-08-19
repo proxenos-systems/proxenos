@@ -368,11 +368,19 @@ impl ControlHost {
         let wall_time_ms = command.wall_time.as_millis() as u64;
 
         // Register active-exec slot BEFORE sending the request.
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+        // Lift the channel out and drop the read guard BEFORE taking
+        // `active_execs` — that mutex is held by the owner task's
+        // routing path across a bounded send, so holding the
+        // write-preferring `live_control_channels` read lock over it
+        // is a narrower instance of R21.
+        let ch = {
             let channels = self.live_control_channels.read().await;
-            let Some(ch) = channels.get(&sandbox_id) else {
-                return Err(SandboxError::NotFound);
-            };
+            channels.get(&sandbox_id).cloned()
+        };
+        let Some(ch) = ch else {
+            return Err(SandboxError::NotFound);
+        };
+        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
             let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
             let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
             let (exit_tx, exit_rx) = oneshot::channel();
@@ -547,8 +555,18 @@ impl ControlHost {
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
         let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
-        let Some(ch) = channels.get(&sandbox_id) else {
+        // Lift the channel out and DROP the read guard before
+        // `start_attach`, which awaits an audit write and a bounded(64)
+        // `outgoing.send`. tokio's `RwLock` is write-preferring, so a
+        // reader parked on a full channel queues `destroy`'s writer and
+        // every later reader behind it — one sandbox's non-draining
+        // consumer would wedge the whole backend's control plane (R21).
+        // This is the shape `signal` and `exec_in` already use.
+        let ch = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).cloned()
+        };
+        let Some(ch) = ch else {
             return Err(SandboxError::NotFound);
         };
         ch.start_attach(
@@ -609,9 +627,15 @@ impl ControlHost {
         self.audit.append_or_log(event).await;
     }
 
+    /// Drop an exec's routing slot. The channel is lifted out and the
+    /// read guard dropped before `active_execs` is taken — same
+    /// reasoning as `exec_in` (R21).
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
-        if let Some(ch) = channels.get(&sandbox_id) {
+        let ch = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).cloned()
+        };
+        if let Some(ch) = ch {
             ch.active_execs.lock().await.remove(&exec_id);
         }
     }
@@ -1225,5 +1249,146 @@ mod tests {
 
         // Only after delivery is the channel exposed.
         assert!(th.host.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// A `LiveControlChannel` whose `outgoing` is already FULL, so the
+    /// next `send` parks forever. The receiver is returned and must be
+    /// kept alive — dropping it closes the channel and `send` would
+    /// return `Err` instead of parking, which is the opposite of what
+    /// the wedge test needs to reproduce.
+    async fn saturated_channel() -> (LiveControlChannel, mpsc::Receiver<SandboxControlFrame>) {
+        let (tx, rx) = mpsc::channel::<SandboxControlFrame>(1);
+        tx.send(SandboxControlFrame { body: None })
+            .await
+            .expect("prime the channel to capacity");
+        (
+            LiveControlChannel {
+                outgoing: tx,
+                active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            },
+            rx,
+        )
+    }
+
+    /// Issue a `SandboxExec` capability and check it, yielding the
+    /// `CapabilityCheckPass` the exec/attach doors require. Only
+    /// `pass.capability_id()` is read on these paths.
+    async fn exec_pass(
+        th: &TestHost,
+        user_id: UserId,
+        session_id: SessionId,
+    ) -> CapabilityCheckPass {
+        let grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["*".into()],
+        };
+        let cap = th
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                "test.sandbox_exec".into(),
+            )
+            .await
+            .unwrap();
+        th.capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.attach".into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    /// R21 (repo-correctness hardening): `attach_in` must not hold the
+    /// `live_control_channels` READ lock across the bounded `outgoing`
+    /// send inside `start_attach`.
+    ///
+    /// tokio's `RwLock` is write-preferring, so a reader parked on a
+    /// full channel queues `destroy`'s writer — and every subsequent
+    /// reader queues behind THAT writer. One sandbox whose exec
+    /// consumer stopped draining therefore wedges the entire backend's
+    /// control plane, not just itself. The consumer stall is easy to
+    /// reach: `route_pty_output`/`route_exec_output` park the owner
+    /// task, the owner task stops draining `outgoing_rx`, and
+    /// `outgoing` fills (N5, fixed in the same commit).
+    ///
+    /// Reproduces it directly: saturate `outgoing`, park `attach_in`
+    /// on it, then assert the teardown path's write-lock take still
+    /// completes.
+    #[tokio::test]
+    async fn attach_in_on_a_full_channel_does_not_block_the_teardown_writer() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        // `sandboxes.authorizing_capability` FK-references
+        // `capabilities`, so the pass has to exist before the row.
+        let pass = exec_pass(&th, user_id, session_id).await;
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &pass.capability_id().to_string(),
+        )
+        .await;
+
+        let (ch, _rx_keepalive) = saturated_channel().await;
+        th.host
+            .live_control_channels
+            .write()
+            .await
+            .insert(sandbox_id, ch);
+        let host = Arc::new(th.host);
+        let attaching = tokio::spawn({
+            let host = Arc::clone(&host);
+            async move {
+                host.attach_in(
+                    pass,
+                    sandbox_id,
+                    AttachCommand {
+                        argv: vec!["/bin/sh".into()],
+                        env: vec![],
+                        cwd: None,
+                        term: "xterm".into(),
+                        rows: 24,
+                        cols: 80,
+                    },
+                )
+                .await
+            }
+        });
+
+        // Let the attach reach (and park on) the saturated send.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(
+            !attaching.is_finished(),
+            "the attach must still be parked on the full channel for this test to mean anything"
+        );
+
+        // The teardown path every backend's destroy() runs.
+        let acquired = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            host.live_control_channels.write(),
+        )
+        .await;
+        assert!(
+            acquired.is_ok(),
+            "a parked attach_in must not block destroy()'s write lock — the whole backend's \
+             control plane wedges behind that writer"
+        );
+        drop(acquired);
+
+        attaching.abort();
     }
 }

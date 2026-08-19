@@ -1420,7 +1420,10 @@ mod tests {
             &PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/session-690.scope"),
             id
         ));
-        assert!(!cgroup_belongs_to_sandbox(&PathBuf::from("/sys/fs/cgroup"), id));
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup"),
+            id
+        ));
         // another live sandbox's cgroup is not ours either
         assert!(!cgroup_belongs_to_sandbox(
             &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{other}")),
