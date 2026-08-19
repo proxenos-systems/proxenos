@@ -402,10 +402,40 @@ See also `docs/architecture/credentials.md`,
   startup reconciliation cleans up the orphan. Reversing this order creates a
   window where metadata says a credential exists but the backend has no entry —
   exactly the orphan that reconciliation has to clean up.
+- **`IssueHandleRequest.ttl_seconds` is range-checked at the dispatch door, and
+  the broker's expiry arithmetic is CHECKED** (repo-correctness hardening, R9).
+  The wire field is a `uint64` with no bound of its own, while every sibling
+  field on that request has a `bad_request` arm. Unbounded it reached
+  `OffsetDateTime + Duration`, which is `checked_add(..).expect(..)` — a panic in
+  the dispatch connection task, which also skips the session cleanup — and
+  `ttl.as_secs() as i64` wraps negative at 2^63, minting a handle that is
+  already expired rather than refusing it. The door refuses past
+  `MAX_HANDLE_TTL_SECONDS` (ten years); the broker independently refuses an
+  out-of-range or past `expires_at` as `InvalidInput`, so it is total for any
+  caller. Not reachable unprivileged — the `check_supplied_capability` gate runs
+  first — but a panicking dispatch handler is never an acceptable answer to
+  wire input.
 - **`use_handle` re-validates `authorizing_capability` on every call.** Catches
   post-issuance revocation/expiry/attenuation of the underlying `CredentialUse`
   capability. The validation order (load handle → binding check → operation check →
   engine.check on the cap → atomic increment → backend get) is load-bearing.
+- **The backend reference is OPAQUE to the broker, so the account derivation is
+  the backend's and is IDEMPOTENT** (repo-correctness hardening, M2b).
+  `Broker::enroll` persists `put`'s RETURN value as `backend_ref.reference`, so
+  every later call — `rotate`, `get`, `delete`, the reconcile probe — hands the
+  backend a string it already formatted. `KeyringBackend::account_for` therefore
+  returns its input unchanged when it already carries the `cred-` prefix, and
+  ALL FOUR call sites go through it. Applying the prefix a second time makes
+  `rotate` write to `cred-cred-<uuid>` — a fresh keychain item — while `get` and
+  `delete` keep resolving the original account with the OLD bytes, and `rotate`
+  still returns `Ok` and audits `credential.rotated`. The orphan is invisible to
+  reconciliation, which probes `get(&backend_ref.reference)` and never
+  enumerates accounts. The rule must NOT be re-implemented broker-side: the
+  broker knowing the prefix is what makes the reference non-opaque.
+  `MemoryBackend::put` is identity, which is why the whole default suite is
+  green either way — the pure guard is
+  `keyring.rs::account_for_is_idempotent_so_a_rotate_reuses_the_enrolled_account`,
+  deliberately NOT keyring-gated.
 - **Service-name segregation.** Production code uses keyring service name
   `"proxenos"`. The `#[ignore]`-gated test suite uses `"proxenos-test"`.
   `proxenos-doctor clean-test` operates only on `"proxenos-test"`. Both constants
@@ -930,6 +960,12 @@ See also `docs/architecture/sandboxing.md`,
   with phase-6's facts→class default, must never claim high capability from missing
   information — an unclassified model gets the conservative class, never `Frontier` by
   default. The override table never rewrites pool rows; reclassification edits only the table.
+  **The override is read for REMOTE models too** (repo-correctness hardening,
+  R12): both snapshot builders look `class_overrides` up AFTER `merge_fleet`,
+  over the merged pool set, because the override follows the MODEL and a
+  peer-only model would otherwise have no entry — which, with `total_params`
+  `None` on every current adapter, left every remote model unclassified and
+  made the four seeded class aliases structurally unable to select a fleet pool.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)
@@ -1002,6 +1038,23 @@ See also `docs/architecture/sandboxing.md`,
   as a short `Option<&Secret>` borrow and lives otherwise only in the resolver's
   `Zeroizing` cache — never in a log, error, audit payload, or panic message (the
   credentials-section plaintext rules apply end-to-end).
+- **The destructive-empty rule binds the HOSTED adapters too, and a PARTIAL
+  catalog is the same fault as an empty one** (repo-correctness hardening,
+  R30/N2). `reconcile_one_backend` has exactly one no-churn branch — the
+  `!result.reachable` one; its reachable path removes every pool the probe did
+  not name, unconditionally. So the guard has to live in the adapter. Both
+  hosted adapters now `Err` on an empty model list, exactly as `vllm.rs` and
+  `llamacpp.rs` already did: their response structs are allow-unknown with
+  `#[serde(default)]` fields, so ANY 200 JSON body — an error envelope, `{}`,
+  another host's page after a redirect — otherwise parses to a zero-model
+  catalog and deletes the operator's pools. On Anthropic's cursor pagination
+  the same reasoning makes every non-terminal exit an `Err`: `has_more: true`
+  with an absent/empty `last_id` is an INCOMPLETE read (never a last page), a
+  cursor that does not advance is refused rather than followed (the 10 s
+  `PROBE_TIMEOUT` is per-request, not per-loop, so nothing else would stop the
+  spin inside the daemon's single reconcile task), and the follow is capped at
+  `MAX_PAGES = 32`. Pools preserved via `record_backend_probe(false)` in every
+  one of those cases.
 - **LM Studio is a `Local`, dual-flavor backend** (v1.0/phase-9). `BackendKind::
   LmStudio` is `SovereigntyClass::Local` and `flavor_admits_kind` admits it on
   **both** `ApiFlavor` arms — because LM Studio serves a native Anthropic
@@ -1038,6 +1091,13 @@ See also `docs/architecture/sandboxing.md`,
   transport, routing, and audit are reused unchanged (audit kinds stay 43). The
   live field shapes were re-grounded against a live instance (the design-notes
   decisions 2 & 3 described the older `/api/v0` form — see the dated amendment).
+  The `ensure_loaded` load slot + memo is keyed by **`(origin, model)`**, never
+  model alone (repo-correctness hardening, R32): ONE `LmStudioAdapter` is built
+  at startup and shared by the reconcile task, `calibrate_pool` and the
+  endpoint, so a model-only key let a confirmed load on one LM Studio server
+  suppress both the live re-check and the load POST for the same model key on a
+  second one — and made the per-model mutex cross-server, so a cold load on the
+  first blocked the second for up to `LOAD_TIMEOUT`.
   Subsystem treatment: `docs/architecture/backends.md`.
 - **vLLM is a `Local`, dual-flavor backend** (the byzantion-arc `0.19.1` patch
   item; the kind reserved since v1.0/phase-1, activated here with ZERO wire
@@ -1122,7 +1182,12 @@ See also `docs/architecture/sandboxing.md`,
   pool. The probe attaches `Bearer` when a credential is configured (the
   optional `--api-key`); 401 → `Unauthorized` → the reconcile retry-once;
   keyless is the default loopback posture. Destructive-empty holds: a reachable
-  server listing nothing is an `Err`, never zero pools. Kinds stay 51; no IPC
+  server listing nothing is an `Err`, never zero pools. `derive_variant_id`
+  splits on **both** separators (`rsplit(['/', '\\'])`; repo-correctness
+  hardening R31) — a Windows-seat server reports `C:\Users\<name>\models\M.gguf`,
+  and a `/`-only split stored the whole path (operator username included) as the
+  `model_variant_id`, which `pool_cross_node_proto` copies verbatim into the
+  projection served to every mesh peer. Kinds stay 51; no IPC
   tag, migration, or dep. Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
@@ -1461,13 +1526,38 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   verbatim, both directions — headers included.** Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
-  owns its own validation). Client request headers forward verbatim minus the
+  owns its own validation). **The body must be a JSON OBJECT, and that gate is
+  semantic rather than syntactic** (repo-correctness hardening, R6): `[]`, `1`,
+  `"x"`, `true` and `null` all parse, and `serve_target` refuses each as
+  `malformed`. The rewrite itself is TOTAL — `as_object_mut()`, never
+  `IndexMut<&str>`, which panics on every non-object except `Null` (and
+  silently promotes that one) — so the property does not rest on a caller-side
+  gate. The mesh serving plane hands the core a peer's collected body verbatim,
+  so a caller-side gate is exactly what cannot be relied on; the local axum
+  path refused these bodies only incidentally, because `Value::get("model")` on
+  a non-object is `None`. Client request headers forward verbatim minus the
   ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
   `anthropic-beta` 400s a body the client validly beta-gated);
   `anthropic-version` defaults only when the client sent none. Responses —
   status, headers that matter, body, SSE stream — pass through
   byte-for-byte. No cross-flavor translation in v1 (the flavor hard-filter
   with `FilterStage::Flavor` near-miss attribution is the honest answer).
+- **ONE inference body-size cap, shared by all three planes**
+  (`proxenos_types::MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024`;
+  repo-correctness hardening, R7/R8). It lives in `proxenos-types` because the
+  planes that must agree cannot see each other: `proxenos-endpoint` is
+  CI-forbidden from depending on `proxenos-mesh`, and `proxenos-mesh` is
+  feature-gated off in the default build. Enforced at three points — the mesh
+  serving plane's `InfChunk` accumulator (request direction), the endpoint
+  router's `DefaultBodyLimit` (BOTH ingresses: the loopback host listener AND
+  every per-sandbox `ChannelListener`, which had axum's 2 MiB default and so
+  refused ~32× smaller than the plane beside them), and the requester-side
+  buffer for a mesh peer's non-streamed RESPONSE (which had no cumulative bound
+  at all — only the 4 MiB per-frame `MAX_FRAME_LEN`, on peer-controlled bytes).
+  The endpoint's over-cap refusal carries the FLAVOR-shaped JSON error, not
+  axum's plain-text 413: the handlers take the extractor rejection by value,
+  because the extractor runs before any handler body and is the last place the
+  route's flavor is known. The local buffered arm carries the same cap.
 - **No mid-stream failover, ever.** Failover walks the ranked chain on
   connection failure **before the first response byte** only; once a response
   has begun — any status, mid-stream death included — it returns verbatim (a

@@ -39,6 +39,7 @@ const SMOKE_ACCOUNTS: &[&str] = &[
     "smoke-overwrite",
     "smoke-binary",
     "smoke-delete-idempotent",
+    "smoke-rotate",
 ];
 
 /// Top-level CLI for the doctor.

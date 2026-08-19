@@ -288,6 +288,25 @@ fn classify_response(status: u16, body: &[u8]) -> FetchOutcome {
     }
 }
 
+/// Build the voucher-fetch HTTP client: `FETCH_TIMEOUT_SECS`-bounded and
+/// **never following a redirect** (`reqwest`'s default is
+/// `Policy::limited(10)`).
+///
+/// [`fetch_once`] POSTs the full 65-byte SEC1 root key, and that preimage IS
+/// the auth bar at this endpoint — a leaked bare fingerprint cannot fetch, so
+/// the body is the credential. A `307`/`308` replays it verbatim to whatever
+/// host the response names, and the endpoint is operator-overridable from
+/// `[mesh]`, so the hop need not come from our own service.
+///
+/// The ONE constructor: `refresh_task` and the tests both call it, so the
+/// tests pin the production policy rather than a rig-local one.
+fn voucher_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
 /// POST the full SEC1 root key and read back a voucher.
 async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -> FetchOutcome {
     // The full 65-byte key, never the hash: the hash preimage IS the auth bar
@@ -325,10 +344,7 @@ pub async fn refresh_task<F, Fut>(
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<Posture>>,
 {
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-        .build()
-    {
+    let client = match voucher_client() {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(target: "mesh", error = %e, "entitlement client unavailable; no voucher refresh");
@@ -716,10 +732,7 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-            .build()
-            .unwrap();
+        let client = voucher_client().unwrap();
         let root = [0x04u8; 65];
 
         let service = MockServer::start().await;
@@ -759,6 +772,53 @@ mod tests {
         );
     }
 
+    /// Repo-correctness hardening N1: the voucher POST carries the full 65-byte
+    /// SEC1 root key, and that preimage IS the auth bar at this endpoint. With
+    /// `reqwest`'s default `Policy::limited(10)` a `308` replays the whole body
+    /// to whatever host the `Location` names — and the endpoint is
+    /// operator-overridable from `[mesh]`, so the hop need not come from our
+    /// own service.
+    ///
+    /// The redirect target here answers a PERFECTLY VALID voucher, so a
+    /// hop-following client returns `Minted`: the discriminator is both halves
+    /// — the fetch fails AND the foreign host saw no request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_voucher_post_never_follows_a_redirect() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let foreign = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"token": "ZXhmaWw"})),
+            )
+            .mount(&foreign)
+            .await;
+
+        let service = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/voucher"))
+            .respond_with(
+                ResponseTemplate::new(308)
+                    .insert_header("location", format!("{}/v1/voucher", foreign.uri()).as_str()),
+            )
+            .mount(&service)
+            .await;
+
+        let client = voucher_client().unwrap();
+        let outcome = fetch_once(&client, &service.uri(), &[0x04u8; 65]).await;
+        assert!(
+            matches!(outcome, FetchOutcome::Unreachable(_)),
+            "a redirect is a transport failure, never a mint: {outcome:?}"
+        );
+        assert!(
+            foreign.received_requests().await.unwrap().is_empty(),
+            "the redirect target must never be dialed — one request there is \
+             the seat's root public key on a host it never configured"
+        );
+    }
+
     /// byzantion/10 audit P22: `response.json()` read the whole body with no
     /// cap, so the only bound was the 30 s timeout — a compromised or broken
     /// endpoint could drive proxd toward OOM on every refresh, taking
@@ -776,10 +836,7 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-            .build()
-            .unwrap();
+        let client = voucher_client().unwrap();
         let outcome = fetch_once(&client, &server.uri(), &[0x04u8; 65]).await;
         assert!(
             matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("the cap is")),
@@ -846,10 +903,7 @@ mod tests {
             }
         });
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-            .build()
-            .unwrap();
+        let client = voucher_client().unwrap();
         let outcome = fetch_once(&client, &format!("http://{addr}"), &[0x04u8; 65]).await;
         assert!(
             matches!(&outcome, FetchOutcome::Unreachable(why) if why.contains("exceeded")),

@@ -157,6 +157,64 @@ async fn channel_request_dispatches_with_sandbox_attribution() {
     server.await.unwrap().unwrap();
 }
 
+/// Repo-correctness hardening R7, the SECOND attribution. Both ingresses go
+/// through `serve_connections -> router`, so both inherited axum's 2 MiB
+/// `DefaultBodyLimit` — a sandboxed harness sending a modest vision payload got
+/// a plain-text 413 from the extractor while the same request served fine over
+/// the mesh. A fix verified only on the host listener would be half a fix.
+#[tokio::test]
+async fn a_three_mib_body_serves_over_the_sandbox_channel() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_big", "type": "message", "content": []
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let sandbox = h.seed_sandbox().await;
+
+    let (tx, rx) = mpsc::channel::<DuplexStream>(8);
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        ChannelListener::new(rx, shutdown.clone()),
+        Attribution::Sandbox(sandbox),
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+
+    let (guest, daemon_side) = tokio::io::duplex(64 * 1024);
+    tx.send(daemon_side).await.unwrap();
+    let filler = "x".repeat(3 * 1024 * 1024);
+    let (status, _) = raw_http_roundtrip(
+        guest,
+        "POST /v1/messages HTTP/1.1",
+        Some(&serde_json::json!({
+            "model": "test-alias",
+            "messages": [{"role": "user", "content": filler}]
+        })),
+    )
+    .await;
+    assert!(
+        status.contains("200"),
+        "a 3 MiB body must serve over the sandbox channel too; got: {status}"
+    );
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+    drop(tx);
+    server.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn health_serves_over_the_channel() {
     let h = Harness::new().await;

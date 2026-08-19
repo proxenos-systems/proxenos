@@ -118,7 +118,9 @@ impl Kernel {
     /// async-jobs "the doors run the sync internals" precedent), so the mesh
     /// ingress differs from the local path only in how the grant arrives and
     /// how the requestor is attributed. The `MAX_QUERY_LIMIT` server cap
-    /// (10 000) is enforced here (`limit == 0` = the server default).
+    /// (10 000) is enforced here (`limit == 0` = the server default), and
+    /// `since_sequence == 0` is likewise the proto3 sentinel for "no lower
+    /// bound" — the store's bound is exclusive and genesis is sequence 0.
     pub async fn query_audit_wire(
         &self,
         since_sequence: u64,
@@ -135,10 +137,19 @@ impl Kernel {
         } else {
             Some(event_kind_filter)
         };
+        // Wire `0` is the proto3 default and means NO LOWER BOUND — the same
+        // sentinel shape as `limit == 0` above. The store's bound is EXCLUSIVE
+        // (`sequence > since_sequence`), and the genesis entry IS sequence 0 —
+        // `proxenos-store/migrations/0001_initial.sql` inserts it with that
+        // literal — so mapping the sentinel to `Some(0)` would silently drop
+        // genesis from every "give me everything" query. A caller paging
+        // forward passes the last sequence it received, which is never 0 for a
+        // real cursor.
+        let since_sequence = (since_sequence != 0).then_some(since_sequence);
         let entries = self
             .audit
             .query(AuditQuery {
-                since_sequence: Some(since_sequence),
+                since_sequence,
                 limit: Some(limit),
                 event_kind,
                 ..Default::default()

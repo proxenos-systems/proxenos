@@ -431,13 +431,12 @@ async fn main() -> anyhow::Result<()> {
     // tokens of it at sandbox-create time.
     let shutdown = CancellationToken::new();
 
-    // The dispatch client: a short connect timeout so a dead backend fails
-    // over quickly, but no overall timeout (a long generation is normal).
-    // Shared between the host listener and every per-sandbox channel server.
-    let dispatch_http = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .context("build the inference-dispatch HTTP client")?;
+    // The dispatch client, built by the endpoint's ONE constructor (short
+    // connect timeout, no overall timeout, no redirect following — see
+    // `proxenos_endpoint::dispatch_client`). Shared between the host listener
+    // and every per-sandbox channel server.
+    let dispatch_http =
+        proxenos_endpoint::dispatch_client().context("build the inference-dispatch HTTP client")?;
     // The backend adapters, built once and shared (the same `Arc`) between the
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched), the periodic
     // reconcile task, AND the inference endpoint's `ensure_loaded` (v1.0/0.10.5

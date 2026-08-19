@@ -52,6 +52,45 @@ fn set_alias_frame(req_id: u64, cap: &str, name: &str, model: &str) -> proto::Cl
     }
 }
 
+/// A class-FLOOR alias (the shape of the four seeded `proxenos/*` aliases),
+/// as opposed to [`set_alias_frame`]'s exact-model one.
+fn set_class_alias_frame(req_id: u64, cap: &str, name: &str, class: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SetRouteAlias(
+            proto::SetRouteAliasRequest {
+                capability_id: cap.into(),
+                alias: Some(routing_proto::RouteAliasProto {
+                    name: name.into(),
+                    target_kind: "class".into(),
+                    target_value: class.into(),
+                    policy: 0,
+                    allow_hosted: false,
+                }),
+            },
+        )),
+    }
+}
+
+fn set_class_override_frame(
+    req_id: u64,
+    cap: &str,
+    model: &str,
+    class: proxenos_proto::pools::CapabilityClassProto,
+) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SetClassOverride(
+            proto::SetClassOverrideRequest {
+                capability_id: cap.into(),
+                model_variant_id: model.into(),
+                clear: false,
+                class: class as i32,
+            },
+        )),
+    }
+}
+
 async fn dry_run_outcome(
     conn: &mut proxenos_ipc::Connection,
     req_id: u64,
@@ -450,6 +489,132 @@ async fn dry_run_merges_the_fleet_view_when_opted_in() {
             );
         }
         other => panic!("the merged fleet pool must decide: {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Repo-correctness hardening R12, the kernel twin of the endpoint's
+/// `build_snapshot` fix. `class_overrides` was populated from the LOCAL pool
+/// list BEFORE `merge_fleet` appended the peers' pools, so a remote-only model
+/// never had an entry — and `derive.rs` documents that `total_params` is `None`
+/// for every current adapter, so the facts fallback classifies nothing. With
+/// `evaluate_pool`'s `AliasTarget::Class(floor)` arm rejecting `None`
+/// unconditionally, the four seeded class aliases could never select a fleet
+/// pool from a dry run either.
+#[tokio::test]
+async fn dry_run_applies_a_class_override_to_a_remote_only_model() {
+    use proxenos_pools::{
+        Acceleration, BackendKind, CostVector, CrossNodeBackendView, ModelFacts, PagingPolicy,
+        Pool, Reachability, Residency, SovereigntyClass, TrustClassIsolation,
+    };
+    use std::str::FromStr as _;
+
+    let h = Harness::start_with_seams(HarnessSeams {
+        pool_registry: true,
+        route_alias_registry: true,
+        ..Default::default()
+    })
+    .await;
+
+    let bid = proxenos_types::BackendInstanceId::from_str("00000000-0000-4000-8000-0000000000ac")
+        .unwrap();
+    let view = std::sync::Arc::new(proxenos_pools::FleetView::new(
+        std::time::Duration::from_secs(30),
+    ));
+    view.ingest(
+        "dev-odin",
+        vec![CrossNodeBackendView {
+            id: bid,
+            node: proxenos_types::NodeId::from_str("odin").unwrap(),
+            kind: BackendKind::LmStudio,
+            paging_policy: PagingPolicy::DemandPaged,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            reachability: Reachability::Reachable,
+            concurrency_budget: 2,
+        }],
+        vec![Pool {
+            id: proxenos_types::PoolId::from_str("00000000-0000-4000-8000-0000000000bc").unwrap(),
+            backend_instance: bid,
+            node: proxenos_types::NodeId::from_str("odin").unwrap(),
+            model_variant_id: "m-remote-classed".to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                // The real-world shape: no adapter reports params, so the
+                // override table is the ONLY classifier.
+                total_params: None,
+                active_params: None,
+                context_window: Some(32_768),
+                modality: vec![],
+                quantization: None,
+                mtp_capable: false,
+                family: None,
+                size_bytes: None,
+            },
+            acceleration: Acceleration {
+                mtp_active: false,
+                draft_model: None,
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: 0.0,
+                output_usd_per_mtok: 0.0,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Evictable,
+            effective_throughput: None,
+            enabled: true,
+            last_probed_at: None,
+        }],
+        Some(12),
+        time::OffsetDateTime::now_utc(),
+    );
+    assert!(
+        h.kernel
+            .fleet_view
+            .set(proxenos_kernel::a2a::FleetViewHandle {
+                view,
+                route_merge: true,
+            })
+            .is_ok()
+    );
+
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "pool_manage").await;
+
+    // The operator classifies the peer's model, then routes through a class
+    // FLOOR — the two halves R12 kept from meeting.
+    conn.send(&set_class_override_frame(
+        3,
+        &cap,
+        "m-remote-classed",
+        proxenos_proto::pools::CapabilityClassProto::CapabilityClassLarge,
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(
+        recv_frame(&mut conn).await.body,
+        Some(proto::server_frame::Body::SetClassOverride(_))
+    ));
+    conn.send(&set_class_alias_frame(4, &cap, "big", "large"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        recv_frame(&mut conn).await.body,
+        Some(proto::server_frame::Body::SetRouteAlias(_))
+    ));
+
+    match dry_run_outcome(&mut conn, 5, &cap, "big", 0).await {
+        proto::route_dry_run_response::Outcome::Decided(d) => {
+            assert!(
+                !d.chain.is_empty(),
+                "the class floor must admit the classified remote-only model"
+            );
+            assert_eq!(d.chain[0].remote_device_uuid, "dev-odin");
+        }
+        other => panic!("a class floor must select the classified remote pool: {other:?}"),
     }
 
     drop(conn);

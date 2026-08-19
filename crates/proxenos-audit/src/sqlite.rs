@@ -159,7 +159,15 @@ impl AuditLog for SqliteAuditLog {
         qb.push(" FROM audit_entries WHERE 1=1");
 
         if let Some(seq) = filter.since_sequence {
-            qb.push(" AND sequence >= ").push_bind(seq as i64);
+            // EXCLUSIVE (`>`), as `AuditQuery::since_sequence`'s own doc states
+            // and as BOTH cursor consumers assume — each advances to the LAST
+            // sequence received and re-queries, so an inclusive bound
+            // re-delivers the cursor entry on every poll. The `as i64` cast is
+            // deliberate and unchanged (sqlite has no unsigned type; the
+            // column is signed and monotonic from 0 — the genesis row, inserted
+            // with `sequence` literal 0 by
+            // `proxenos-store/migrations/0001_initial.sql`).
+            qb.push(" AND sequence > ").push_bind(seq as i64);
         }
         if let Some(kind) = filter.event_kind.as_deref() {
             qb.push(" AND event_kind = ").push_bind(kind.to_string());
@@ -462,9 +470,61 @@ mod tests {
             .await
             .unwrap();
 
+        // EXCLUSIVE: sequence 3 is the cursor the caller already has.
+        // This test pinned the inclusive reading until the repo-correctness
+        // hardening pass (R10b); flipping it IS the regression evidence.
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].sequence, 3);
-        assert_eq!(entries[1].sequence, 4);
+        assert_eq!(entries[0].sequence, 4);
+        assert_eq!(entries[1].sequence, 5);
+    }
+
+    /// The cursor-consumer contract, stated as the loop both consumers run:
+    /// page, advance to the LAST sequence received, page again. Under the old
+    /// inclusive `>=` every poll re-delivered the cursor entry, so the pages
+    /// overlapped by exactly one row — and `PoolsPane`'s keyed `{#each}` threw
+    /// `each_key_duplicate` on the second poll.
+    #[tokio::test]
+    async fn paging_by_the_last_sequence_never_re_delivers_a_row() {
+        let (log, _store, _tmp) = fresh_log().await;
+        for i in 0..6 {
+            log.append(sample_event(&format!("k{i}"))).await.unwrap();
+        }
+
+        let mut seen: Vec<u64> = Vec::new();
+        let mut cursor: Option<u64> = None;
+        // Bounded: an INCLUSIVE bound makes this loop non-terminating once the
+        // cursor reaches the tail (the last page keeps re-delivering the cursor
+        // row forever). Fail fast and say why rather than hanging the gate.
+        for _ in 0..20 {
+            let page = log
+                .query(AuditQuery {
+                    since_sequence: cursor,
+                    limit: Some(2),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            if page.is_empty() {
+                break;
+            }
+            cursor = Some(page.last().unwrap().sequence);
+            seen.extend(page.iter().map(|e| e.sequence));
+            assert!(
+                seen.len() <= 7,
+                "the cursor is not advancing past rows — an INCLUSIVE lower \
+                 bound re-delivers the cursor entry on every poll: {seen:?}"
+            );
+        }
+
+        // 0 is the genesis row — inserted by
+        // `proxenos-store/migrations/0001_initial.sql`, and only VERIFIED (not
+        // written) by `SqliteAuditLog::open`.
+        assert_eq!(
+            seen,
+            vec![0, 1, 2, 3, 4, 5, 6],
+            "every row exactly once, in order — no duplicate keys for a keyed \
+             consumer to choke on"
+        );
     }
 
     #[tokio::test]

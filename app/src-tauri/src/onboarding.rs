@@ -91,8 +91,12 @@ pub async fn local_engine_probe(engine: String, endpoint: Option<String>) -> Loc
         .unwrap_or_else(|| default_endpoint.to_string());
     let url = format!("{endpoint}/v1/models");
 
+    // No redirect following: this probe reports whether the operator's typed
+    // endpoint is serving. Following a hop would report a DIFFERENT host's
+    // catalog under the address the operator is about to register.
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,

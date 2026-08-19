@@ -61,6 +61,34 @@ pub struct EndpointState {
     pub egress_authorizer: Option<Arc<dyn crate::egress_grant::EgressAuthorizer>>,
 }
 
+/// Build the HTTP client dispatch forwards with: a short connect timeout so a
+/// dead backend fails over quickly, no overall timeout (a long generation is
+/// normal), and — the load-bearing part — **no redirect following**.
+///
+/// `reqwest`'s default is `Policy::limited(10)`. Dispatch is a POST carrying
+/// the client's prompt AND, for a hosted candidate, the operator's backend
+/// credential (`x-api-key` for Anthropic, which is not in `reqwest`'s
+/// cross-host strip set). A backend answering `307`/`308` would therefore make
+/// `proxd` replay the whole request — body and key — to a host the operator
+/// never registered, walking around ADR 0012's loopback rule for a local
+/// backend and leaving no trace: the endpoint is not on the CONNECT egress
+/// proxy and `route.decided` names only the original pool.
+///
+/// With the policy set, [`crate::serve_target`]'s existing "a response began
+/// (any status) → pass it through verbatim" arm returns the `3xx` and its
+/// `Location` header unchanged — which IS the correct forwarding-proxy
+/// semantics, and restores the byte-for-byte pass-through claim a consumed
+/// redirect broke.
+///
+/// This is the ONE constructor; the daemon and both test rigs call it so the
+/// tests exercise the production policy rather than their own.
+pub fn dispatch_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
 impl EndpointState {
     /// Construct the dispatch state from the handles the daemon already holds
     /// (built from the kernel's fields).

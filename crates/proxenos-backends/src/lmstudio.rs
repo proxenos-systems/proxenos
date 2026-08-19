@@ -54,6 +54,15 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// under the reconcile interval that refreshes the advisory snapshot (v1.0/0.10.7).
 const LOAD_MEMO_TTL: Duration = Duration::from_secs(10);
 
+/// The load-slot map key: `(server origin, model_variant_id)`. The origin is
+/// part of it because one adapter instance is shared by every LM Studio backend
+/// (see [`LmStudioAdapter::load_slots`]).
+type LoadSlotKey = (String, String);
+
+/// One model's load slot on one server: the async mutex that serializes
+/// `ensure_loaded`, guarding the last confirmed-loaded instant.
+type LoadSlot = Arc<tokio::sync::Mutex<Option<Instant>>>;
+
 /// Adapter for an LM Studio backend.
 pub struct LmStudioAdapter {
     /// Probe + model-list client (short [`PROBE_TIMEOUT`]).
@@ -61,28 +70,35 @@ pub struct LmStudioAdapter {
     /// `/api/v1/models/load` client (long [`LOAD_TIMEOUT`]) — a cold load can take
     /// far longer than a probe (v1.0/0.10.7).
     load_http: reqwest::Client,
-    /// Per-model load coordination (v1.0/0.10.7). Each model's `tokio` mutex
-    /// serializes `ensure_loaded` for that model so a burst of concurrent
-    /// first-requests coalesces onto ONE load (LM Studio's `/load` is NOT
-    /// idempotent — a blind second POST spawns a duplicate `…:2` instance); the
-    /// guarded `Option<Instant>` memoizes the last confirmed-loaded time so
-    /// repeated dispatches skip the live re-check within [`LOAD_MEMO_TTL`].
-    load_slots: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Instant>>>>>,
+    /// Per-(origin, model) load coordination (v1.0/0.10.7). Each slot's `tokio`
+    /// mutex serializes `ensure_loaded` for that model ON THAT SERVER, so a
+    /// burst of concurrent first-requests coalesces onto ONE load (LM Studio's
+    /// `/load` is NOT idempotent — a blind second POST spawns a duplicate
+    /// `…:2` instance); the guarded `Option<Instant>` memoizes the last
+    /// confirmed-loaded time so repeated dispatches skip the live re-check
+    /// within [`LOAD_MEMO_TTL`].
+    ///
+    /// The ORIGIN is part of the key (repo-correctness hardening, R32). ONE
+    /// `LmStudioAdapter` is constructed at daemon startup and shared by every
+    /// LM Studio backend — the reconcile task, `calibrate_pool` and the
+    /// endpoint's `ensure_loaded` all hold the same `Arc`. Keyed by model
+    /// alone, a confirmed load on server A suppressed BOTH the live re-check
+    /// and the load POST for the same model key on server B for
+    /// [`LOAD_MEMO_TTL`], and the client then got B's model-not-loaded error
+    /// with no failover (a response had begun). Worse, the per-model mutex was
+    /// cross-server too: a slow cold load on A blocked B's `ensure_loaded` for
+    /// up to [`LOAD_TIMEOUT`].
+    load_slots: Mutex<HashMap<LoadSlotKey, LoadSlot>>,
 }
 
 impl LmStudioAdapter {
-    /// Construct an adapter with a timeout-bounded HTTP client. Fails only if the
+    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
+    /// client (`crate::probe_client`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (a catastrophic environment fault,
     /// surfaced at daemon startup rather than panicking).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
-        let load_http = reqwest::Client::builder()
-            .timeout(LOAD_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        let http = crate::probe_client(PROBE_TIMEOUT)?;
+        let load_http = crate::probe_client(LOAD_TIMEOUT)?;
         Ok(Self {
             http,
             load_http,
@@ -173,17 +189,19 @@ impl BackendAdapter for LmStudioAdapter {
     ) -> Result<(), AdapterError> {
         let origin = crate::origin(endpoint_url)?;
 
-        // Per-model coordination (v1.0/0.10.7): take (or create) this model's slot
-        // and hold its async lock across the whole check-then-load, so concurrent
-        // callers for the SAME model coalesce onto one load — LM Studio's `/load`
-        // is NOT idempotent (a second POST against an already-loading/loaded model
-        // spawns a duplicate `…:2` instance, wasting memory). Different models get
-        // different slots and never block each other. The brief std lock only
-        // touches the map and is dropped before the await.
+        // Per-(origin, model) coordination (v1.0/0.10.7): take (or create) this
+        // server's slot for this model and hold its async lock across the whole
+        // check-then-load, so concurrent callers for the SAME model on the SAME
+        // server coalesce onto one load — LM Studio's `/load` is NOT idempotent
+        // (a second POST against an already-loading/loaded model spawns a
+        // duplicate `…:2` instance, wasting memory). Different models — and the
+        // same model on a different server — get different slots and never
+        // block each other. The brief std lock only touches the map and is
+        // dropped before the await.
         let slot = {
             let mut slots = self.load_slots.lock().unwrap_or_else(|e| e.into_inner());
             slots
-                .entry(model_variant_id.to_string())
+                .entry((origin.clone(), model_variant_id.to_string()))
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
                 .clone()
         };

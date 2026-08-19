@@ -829,10 +829,12 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     let one = expect_query_audit(&mut conn, 3).await;
     assert_eq!(one.entries.len(), 1, "limit = 1 caps the page");
 
-    // since_sequence is a lower bound (INCLUSIVE at the store — its doc
-    // comment says strictly-greater, a drift recorded in future/0074):
-    // querying from min_seq + 1 excludes the earliest entry under either
-    // reading, and the latest is still present.
+    // since_sequence is an EXCLUSIVE lower bound (`sequence > since_sequence`,
+    // as `AuditQuery::since_sequence`'s doc says and as both app-side cursor
+    // consumers assume; the store's SQL was inclusive until the
+    // repo-correctness hardening pass, R10b). This assertion is deliberately
+    // reading-agnostic — querying from min_seq + 1 excludes the earliest entry
+    // either way — so it needed no change with the SQL fix.
     conn.send(&query_audit_filtered_frame(4, min_seq + 1, 0, ""))
         .await
         .unwrap();

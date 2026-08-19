@@ -277,8 +277,12 @@ back into this file.
   boundary.
 - Backend-first ordering for `enroll`/`rotate` (compensating delete if the
   metadata write fails after the backend write).
+- The backend reference is OPAQUE to the broker: `account_for` is the ONE
+  derivation, idempotent, and never re-implemented broker-side.
 - `use_handle` re-validates `authorizing_capability` on every call; the check
   order is load-bearing.
+- `ttl_seconds` is range-checked at the dispatch door and the broker's expiry
+  arithmetic is CHECKED — never a panic, never an already-expired mint.
 - Service-name segregation: prod `"proxenos"`, tests `"proxenos-test"`.
 - `credential.*` / `handle.*` kinds, `handle.use_denied` reasons, and the
   `credential.resolved` consumer set are append-only; `resolve_for_daemon` is
@@ -335,6 +339,9 @@ back into this file.
 - Hosted pools are always `Resident`; credential failure IS probe failure
   (retry ONCE); resolved secrets never reach logs/errors/audit; no static
   price tables.
+- Destructive-empty binds EVERY adapter, and a PARTIAL catalog is the same
+  fault: no probe client follows a redirect, and every non-terminal pagination
+  exit is an `Err`.
 - The local engines are `Local`; LM Studio / vLLM / llama.cpp are dual-flavor
   — admitted on BOTH `flavor_admits_kind` arms and routing without
   `allow_hosted` (guard tests each); per-adapter probe rules are normative in
@@ -386,6 +393,8 @@ back into this file.
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
   append-only.
+- ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
+  three planes, request AND response; the over-cap refusal is flavor-shaped.
 
 ### Control-plane app + distribution
 - The app is an ordinary IPC client (Principle 17, no authority); Rust↔TS DTO

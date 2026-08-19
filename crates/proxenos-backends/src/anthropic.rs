@@ -16,6 +16,14 @@
 //! catalog — tens of models — returns in one round-trip, and still follows
 //! `after_id` if the provider ever splits the response across pages.
 //!
+//! **Every non-terminal way out of the follow is an `Err`**, because a probe
+//! that reports a PARTIAL catalog is destructive: `reconcile_one_backend`
+//! removes every pool the probe did not name, and its only no-churn branch is
+//! the `!reachable` one. So `has_more` with no usable cursor, a cursor that
+//! does not advance, and a follow past `MAX_PAGES` are all faults — as is a
+//! reachable provider that lists nothing at all (the destructive-empty rule the
+//! local adapters already implement).
+//!
 //! ## Facts (grounding-forced revision, v1.0/phase-5)
 //!
 //! The phase-5 design notes assumed the response carries no context window; the
@@ -49,19 +57,24 @@ const PAGE_LIMIT: &str = "1000";
 /// The logical endpoint label used in error/audit context (never the secret).
 const MODELS_ENDPOINT: &str = "/v1/models";
 
+/// Hard cap on the pagination follow. At `limit=1000` the real catalog — tens
+/// of models — returns in one round-trip, so this is never reached by a
+/// well-behaved provider; it exists so a provider that keeps advertising
+/// `has_more` cannot spin the daemon's single reconcile task indefinitely. The
+/// per-request `PROBE_TIMEOUT` bounds each hop, not the loop.
+const MAX_PAGES: usize = 32;
+
 /// Adapter for an Anthropic native-API backend.
 pub struct AnthropicAdapter {
     http: reqwest::Client,
 }
 
 impl AnthropicAdapter {
-    /// Construct an adapter with a timeout-bounded HTTP client. Fails only if the
+    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
+    /// client (`crate::probe_client`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (surfaced at daemon startup).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        let http = crate::probe_client(PROBE_TIMEOUT)?;
         Ok(Self { http })
     }
 
@@ -136,20 +149,67 @@ impl BackendAdapter for AnthropicAdapter {
             })?;
         let models_url = format!("{}{MODELS_ENDPOINT}", endpoint_url.trim_end_matches('/'));
 
-        // Follow pagination forward until `has_more` is false (or the provider
-        // gives no usable cursor — stop rather than loop forever).
+        let malformed = |detail: String| AdapterError::MalformedResponse {
+            endpoint: MODELS_ENDPOINT.to_string(),
+            detail,
+        };
+
+        // Follow pagination forward until `has_more` is false. Every OTHER way
+        // out of this loop is an Err, because a probe that reports a PARTIAL
+        // catalog is destructive: `reconcile_one_backend` removes every pool the
+        // probe did not name, and its only no-churn branch is the
+        // `!result.reachable` one.
         let mut models: Vec<AnthropicModel> = Vec::new();
         let mut after_id: Option<String> = None;
+        let mut pages = 0usize;
         loop {
             let page = self
                 .fetch_page(&models_url, key, after_id.as_deref())
                 .await?;
-            let next = page.has_more.then_some(()).and(page.last_id.clone());
+            pages += 1;
+            let has_more = page.has_more;
+            let last_id = page.last_id.clone();
             models.extend(page.data);
-            match next {
-                Some(cursor) if !cursor.is_empty() => after_id = Some(cursor),
-                _ => break,
+            if !has_more {
+                break;
             }
+            // `has_more` with no usable cursor is an INCOMPLETE read, not a
+            // terminal page. Reporting the truncated set here would delete every
+            // model the unread pages hold.
+            let cursor = last_id.filter(|c| !c.is_empty()).ok_or_else(|| {
+                malformed(
+                    "`has_more` is true but no `last_id` cursor was returned; \
+                     the catalog read is incomplete"
+                        .to_string(),
+                )
+            })?;
+            // No progress: a fixed cursor spins the daemon's SINGLE reconcile
+            // task forever — the 10 s reqwest timeout is per-request, not
+            // per-loop, so nothing else would ever stop it.
+            if after_id.as_deref() == Some(cursor.as_str()) {
+                return Err(malformed(format!(
+                    "pagination cursor did not advance after {pages} pages"
+                )));
+            }
+            if pages >= MAX_PAGES {
+                return Err(malformed(format!(
+                    "catalog pagination exceeded {MAX_PAGES} pages; refusing an \
+                     unbounded follow"
+                )));
+            }
+            after_id = Some(cursor);
+        }
+
+        // The destructive-empty rule, which vllm.rs and llamacpp.rs already
+        // implement and this adapter did not: a reachable provider that lists
+        // nothing is a FAULT, never "zero pools". It is also the backstop that
+        // makes a redirected or otherwise-hijacked 200 harmless — every
+        // `ModelsPage` field is `#[serde(default)]` and unknown fields are
+        // allowed, so ANY 200 JSON body parses to `data: [], has_more: false`.
+        if models.is_empty() {
+            return Err(malformed(
+                "reachable but listed no models; refusing to report an empty pool set".to_string(),
+            ));
         }
 
         Ok(ProbeResult {

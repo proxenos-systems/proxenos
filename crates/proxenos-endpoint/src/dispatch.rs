@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
+use axum::extract::rejection::BytesRejection;
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
@@ -30,7 +31,7 @@ use proxenos_routing::{
     ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool, RegistrySnapshot,
     RouteCandidate, RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
 };
-use proxenos_types::{Requestor, SessionId};
+use proxenos_types::{MAX_REQUEST_BODY_BYTES, Requestor, SessionId};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -48,8 +49,12 @@ pub async fn messages(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
+    let body = match body_or_error(body, ApiFlavor::Anthropic) {
+        Ok(b) => b,
+        Err(e) => return e.into_response(),
+    };
     dispatch(state, attribution, ApiFlavor::Anthropic, headers, body).await
 }
 
@@ -58,8 +63,12 @@ pub async fn chat_completions(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
+    let body = match body_or_error(body, ApiFlavor::OpenAiCompatible) {
+        Ok(b) => b,
+        Err(e) => return e.into_response(),
+    };
     dispatch(
         state,
         attribution,
@@ -68,6 +77,37 @@ pub async fn chat_completions(
         body,
     )
     .await
+}
+
+/// Turn axum's `Bytes` extractor rejection into a FLAVOR-CORRECT error.
+///
+/// The `router`'s `DefaultBodyLimit` layer is enforced by the extractor, which
+/// runs BEFORE the handler body — so without this the caller gets axum's
+/// plain-text `413 Payload Too Large`, not the `{"error": ...}` /
+/// `{"type": "error", ...}` shape every other failure on this surface emits,
+/// and an SDK sees an unparseable body. Taking the rejection by value is the
+/// only place the route's flavor is still known.
+fn body_or_error(
+    body: Result<Bytes, BytesRejection>,
+    flavor: ApiFlavor,
+) -> Result<Bytes, EndpointError> {
+    body.map_err(|rejection| {
+        // Match on the rejection's OWN status rather than its variant shape:
+        // `BytesRejection` is a non-exhaustive composite whose nesting has
+        // moved across axum versions, and the status is the part of the
+        // contract that is stable.
+        if rejection.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+            EndpointError::payload_too_large(
+                flavor,
+                format!(
+                    "request body exceeds the {} MiB limit",
+                    MAX_REQUEST_BODY_BYTES / (1024 * 1024)
+                ),
+            )
+        } else {
+            EndpointError::bad_request(flavor, format!("request body unreadable: {rejection}"))
+        }
+    })
 }
 
 async fn dispatch(
@@ -340,7 +380,28 @@ async fn respond_remote(
         let mut frames = resp.body;
         while let Some(chunk) = frames.next().await {
             match chunk {
-                Ok(bytes) => collected.extend_from_slice(&bytes),
+                Ok(bytes) => {
+                    // The RESPONSE direction had no cumulative bound at all —
+                    // only `coord::MAX_FRAME_LEN` (4 MiB) PER FRAME, and the
+                    // serving side's `MAX_REQUEST_BODY_BYTES` guards the
+                    // request direction only. These bytes are peer-controlled
+                    // (they arrive over `proxenos/inference/1`), so an admitted
+                    // seat that keeps emitting `InfChunk`s grew this buffer
+                    // until the requester ran out of memory. Same 502 as the
+                    // mid-buffer error arm: the response began, so it is never
+                    // failed over.
+                    if collected.len().saturating_add(bytes.len()) > MAX_REQUEST_BODY_BYTES {
+                        tracing::warn!(
+                            cap = MAX_REQUEST_BODY_BYTES,
+                            "endpoint dispatch: remote response body exceeded the cap; refusing"
+                        );
+                        return Err(EndpointError::bad_gateway(
+                            flavor,
+                            "backend response body exceeded the maximum size",
+                        ));
+                    }
+                    collected.extend_from_slice(&bytes);
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "endpoint dispatch: reading remote response body failed");
                     return Err(EndpointError::bad_gateway(
@@ -378,19 +439,6 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
         .into_iter()
         .map(|b| (b.id, b))
         .collect();
-    let unique_models: BTreeSet<String> =
-        pools.iter().map(|p| p.model_variant_id.clone()).collect();
-    let mut class_overrides = BTreeMap::new();
-    for model in &unique_models {
-        if let Some(c) = state
-            .pool_registry
-            .get_class_override(model)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            class_overrides.insert(model.clone(), c);
-        }
-    }
     let aliases = state
         .alias_registry
         .list_aliases()
@@ -399,12 +447,37 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
         .into_iter()
         .map(|a| (a.name.clone(), a))
         .collect();
-    let mut snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    let mut snapshot = RegistrySnapshot::new(pools, backends, BTreeMap::new(), aliases);
     // byzantion/4.2: merge the fleet view when the operator opted in
     // (`use_fleet_inference` — the daemon passes `Some` iff set). An empty
     // view merges to a no-op.
     if let Some(fleet) = &state.fleet_view {
         snapshot.merge_fleet(&fleet.read(time::OffsetDateTime::now_utc()));
+    }
+    // AFTER the merge (repo-correctness hardening, R12). The override follows
+    // the MODEL, not the pool, and `unique_models` used to be computed over the
+    // LOCAL pool list only — so a model that exists ONLY on a peer never had an
+    // entry and fell through to the facts table. `derive.rs` documents that
+    // `total_params` is `None` for every current adapter, i.e. real
+    // classification flows through this table, and `evaluate_pool`'s
+    // `AliasTarget::Class(floor)` arm rejects `None` unconditionally. Net: the
+    // four seeded class aliases (`proxenos/small|mid|large|frontier`) could
+    // never select a fleet pool at all. One extra `get_class_override` per
+    // remote-only model is the whole cost.
+    let unique_models: BTreeSet<String> = snapshot
+        .pools
+        .iter()
+        .map(|p| p.model_variant_id.clone())
+        .collect();
+    for model in &unique_models {
+        if let Some(c) = state
+            .pool_registry
+            .get_class_override(model)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            snapshot.class_overrides.insert(model.clone(), c);
+        }
     }
     Ok(snapshot)
 }
