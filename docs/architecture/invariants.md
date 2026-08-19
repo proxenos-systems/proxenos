@@ -406,6 +406,23 @@ See also `docs/architecture/credentials.md`,
   post-issuance revocation/expiry/attenuation of the underlying `CredentialUse`
   capability. The validation order (load handle → binding check → operation check →
   engine.check on the cap → atomic increment → backend get) is load-bearing.
+- **The backend reference is OPAQUE to the broker, so the account derivation is
+  the backend's and is IDEMPOTENT** (repo-correctness hardening, M2b).
+  `Broker::enroll` persists `put`'s RETURN value as `backend_ref.reference`, so
+  every later call — `rotate`, `get`, `delete`, the reconcile probe — hands the
+  backend a string it already formatted. `KeyringBackend::account_for` therefore
+  returns its input unchanged when it already carries the `cred-` prefix, and
+  ALL FOUR call sites go through it. Applying the prefix a second time makes
+  `rotate` write to `cred-cred-<uuid>` — a fresh keychain item — while `get` and
+  `delete` keep resolving the original account with the OLD bytes, and `rotate`
+  still returns `Ok` and audits `credential.rotated`. The orphan is invisible to
+  reconciliation, which probes `get(&backend_ref.reference)` and never
+  enumerates accounts. The rule must NOT be re-implemented broker-side: the
+  broker knowing the prefix is what makes the reference non-opaque.
+  `MemoryBackend::put` is identity, which is why the whole default suite is
+  green either way — the pure guard is
+  `keyring.rs::account_for_is_idempotent_so_a_rotate_reuses_the_enrolled_account`,
+  deliberately NOT keyring-gated.
 - **Service-name segregation.** Production code uses keyring service name
   `"proxenos"`. The `#[ignore]`-gated test suite uses `"proxenos-test"`.
   `proxenos-doctor clean-test` operates only on `"proxenos-test"`. Both constants

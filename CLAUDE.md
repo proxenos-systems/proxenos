@@ -267,6 +267,8 @@ back into this file.
   boundary.
 - Backend-first ordering for `enroll`/`rotate` (compensating delete if the
   metadata write fails after the backend write).
+- The backend reference is OPAQUE to the broker: `account_for` is the ONE
+  derivation, idempotent, and never re-implemented broker-side.
 - `use_handle` re-validates `authorizing_capability` on every call; the check
   order is load-bearing.
 - Service-name segregation: prod `"proxenos"`, tests `"proxenos-test"`.

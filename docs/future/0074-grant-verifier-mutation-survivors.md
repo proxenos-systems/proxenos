@@ -336,6 +336,20 @@ instead so the ledger stays honest.
 (`delete`) — the ignore-gated real-keychain survivors documented above, no
 others.
 
+> **What the uncovered lines were actually hiding** (added by the
+> repo-correctness hardening effort, finding M2b). This ledger recorded the
+> *coverage* consequence of the `#[ignore]` gate correctly and then stopped
+> there. The uncovered `put` in fact carried a live defect: `account_for` was
+> unconditional, so `Broker::rotate` — which passes back the reference `put`
+> itself returned — wrote to `cred-cred-<uuid>` while every reader kept
+> resolving the original account with the OLD bytes. The lesson generalises:
+> "these lines are only reachable in a run mode we do not run" is a statement
+> about the sweep, never a statement that the lines are correct. The fix makes
+> the derivation idempotent inside the backend and adds a PURE, default-gate
+> guard (`account_for_is_idempotent_so_a_rotate_reuses_the_enrolled_account`)
+> so this class cannot hide behind the run-mode gap again. The three survivors
+> above are unchanged.
+
 ## `proxenos-kernel` — CLOSED (2026-08-17; 213 killed, 9 classified)
 
 ### The instrument-blocking hang (fixed, committed)
