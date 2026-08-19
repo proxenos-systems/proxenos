@@ -25,14 +25,17 @@
 //!
 //! ### Why this isn't on `NativeSandboxBackend`
 //!
-//! `crate::backend::NativeSandboxBackend` is a deliberately empty
-//! marker trait (just `name()`); the file's doc comment explicitly
-//! refuses speculative method additions. The control-channel handoff
-//! is unique to native (not WASM) backends, but the trait scope is
-//! "things that need to be plugged into the Kernel struct," which
-//! is broader than "shape every native backend has." The two are
-//! kept separate so 4.7's registry composition can compose them
-//! independently.
+//! `crate::backend::NativeSandboxBackend` is a near-empty marker
+//! trait (`name()` plus the `teardown_snapshot` OBSERVATION added by
+//! the repo-correctness-hardening effort); the file's doc comment
+//! explicitly refuses speculative method additions, and states the
+//! three-part bar that one addition cleared. The control-channel
+//! handoff is unique to native (not WASM) backends, but the trait
+//! scope is "things that need to be plugged into the Kernel struct,"
+//! which is broader than "shape every native backend has." The two
+//! are kept separate so 4.7's registry composition can compose them
+//! independently — and `accept_control_handshake` is an OPERATION,
+//! which is exactly what `NativeSandboxBackend` still refuses.
 
 use crate::error::SandboxError;
 use proxenos_ipc::Connection;

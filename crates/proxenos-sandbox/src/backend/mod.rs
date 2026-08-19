@@ -3,20 +3,30 @@
 
 //! Backend marker traits and the native-Linux concrete backend.
 //!
-//! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] are
+//! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] were
 //! deliberately *empty* in milestone 4.1 — the surfaces that
 //! implementers (Linux/youki in 4.4, macOS/AVF in 4.5, Wasmtime in
-//! 4.6) actually need are not yet decided. Placing the names here
-//! lets the [`SandboxRegistry`](crate::SandboxRegistry) composition
-//! that lands in 4.7 reference them by trait object today, without
-//! committing to method shapes the implementer hasn't yet
-//! discovered.
+//! 4.6) actually needed were not yet decided. Placing the names here
+//! let the [`SandboxRegistry`](crate::SandboxRegistry) composition
+//! that landed in 4.7 reference them without committing to method
+//! shapes the implementer hadn't yet discovered.
 //!
 //! This is the only "trait before a second implementer" exception
 //! in the crate, and it is justified by the PRD listing the trait
 //! names as a 4.1 deliverable. Method bodies arrive with their
 //! implementers; reviewers should reject any speculative method
 //! added here ahead of a concrete need.
+//!
+//! ONE method has since been added beyond `name()`, and the bar it
+//! cleared is the bar a second addition must clear (repo-correctness
+//! hardening, M6): [`NativeSandboxBackend::teardown_snapshot`] is an
+//! OBSERVATION, not an operation; all four backends already
+//! implemented it inherently and had drifted apart doing so; and it
+//! is the only shape in which a fifth backend fails to COMPILE until
+//! it declares what its teardown leaves behind. `create` / `destroy` /
+//! `reconcile_at_startup` deliberately did NOT move here — ADR 0023
+//! and the phase-8 ledger reject a `dyn` object trait for backend
+//! operations, and this trait is never used as a trait object.
 //!
 //! Milestone 4.4 lands the concrete native-Linux backend in
 //! `native_linux::NativeLinuxBackend` — a struct with inherent
@@ -103,15 +113,62 @@ use proxenos_proto::audit::{
 };
 use proxenos_types::SandboxId;
 
+/// What a backend still holds for a sandbox — the OBSERVATION every
+/// teardown path must leave empty.
+///
+/// Every field is "is this still there?", so a fully torn-down sandbox is
+/// `TeardownSnapshot::default()`. `egress_policy` is `None` when the backend
+/// has no egress proxy wired, which is a different statement from `Some(false)`
+/// and must not be conflated with it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TeardownSnapshot {
+    /// The backend's per-sandbox runtime entry (`active` / `active_vms`),
+    /// which owns the accept-loop task handles.
+    pub active_entry: bool,
+    /// A `LiveControlChannel` is still installed, so `exec_in` would reach a
+    /// dead channel instead of `not_found`.
+    pub live_control_channel: bool,
+    /// A pre-handshake nonce is still retained.
+    pub pending_nonce: bool,
+    /// Pre-handshake credential resolutions are still retained.
+    pub pending_credentials: bool,
+    /// An egress policy is still registered with the proxy. `None` = this
+    /// backend has no egress proxy wired.
+    pub egress_policy: Option<bool>,
+}
+
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native
 /// via `youki`) and milestone 4.5 (macOS native via Apple
 /// Virtualization Framework).
+///
+/// Beyond `name`, it carries exactly ONE method, and it is an OBSERVATION,
+/// not an operation: [`teardown_snapshot`](Self::teardown_snapshot). The trait
+/// deliberately does not grow `create`/`destroy`/`reconcile` — those stay
+/// inherent methods on the four concrete backends, per ADR 0023's rejection of
+/// a `dyn` object trait for operations, and this trait is never used as a
+/// trait object (adding an `async fn` would preclude that anyway).
+///
+/// Why it is here rather than in a test helper: it is the only shape in which
+/// a FIFTH backend fails to COMPILE until it declares what its teardown
+/// leaves behind. The repo-correctness-hardening effort found the four
+/// backends' teardown paths drifted apart four separate ways (R17, R19, R20,
+/// R22); a forcing function is the deliverable, not another test.
 pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend, surfaced in the audit
     /// trail's `backend_kind` column. Examples: `"native_linux"`,
     /// `"native_macos_vm"`.
     fn name(&self) -> &'static str;
+
+    /// What this backend still holds for `sandbox_id`.
+    ///
+    /// Observation only — it must take no locks a caller could not take, mutate
+    /// nothing, and be safe to call for a sandbox that never existed (which
+    /// reads as [`TeardownSnapshot::default`]).
+    fn teardown_snapshot(
+        &self,
+        sandbox_id: SandboxId,
+    ) -> impl std::future::Future<Output = TeardownSnapshot> + Send;
 }
 
 /// Marker trait for a WASM sandbox backend that wraps a

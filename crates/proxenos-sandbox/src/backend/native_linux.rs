@@ -1139,6 +1139,29 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
     fn name(&self) -> &'static str {
         "native_linux"
     }
+
+    async fn teardown_snapshot(&self, sandbox_id: SandboxId) -> super::TeardownSnapshot {
+        super::TeardownSnapshot {
+            active_entry: self.active.read().await.contains_key(&sandbox_id),
+            live_control_channel: self.control.has_live_control_channel(sandbox_id).await,
+            pending_nonce: self
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_credentials: self
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            egress_policy: match &self.egress {
+                Some(egress) => Some(egress.is_registered(sandbox_id).await),
+                None => None,
+            },
+        }
+    }
 }
 
 #[async_trait]

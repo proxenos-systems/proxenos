@@ -431,18 +431,25 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 async fn create_destroy_round_trip() {
     let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
-        eprintln!("skipping create_destroy_round_trip: {reason}");
+        // Routed through the parity reporter: this test carries the
+        // container tier's M6 parity arm, so a skip here means that arm
+        // covered nothing (PROXENOS_REQUIRE_LIFECYCLE_PARITY makes it fatal).
+        crate::lifecycle_parity::parity_skip("native_linux", reason);
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping create_destroy_round_trip: no prebuilt rootfs available \
-             (set PROXENOS_PREBUILT_BASE_IMAGE or run a host build first)"
+        crate::lifecycle_parity::parity_skip(
+            "native_linux",
+            "no prebuilt rootfs available (set PROXENOS_PREBUILT_BASE_IMAGE or run a \
+             host build first)",
         );
         return;
     };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
 
+    // M6 acceptance: capture BEFORE create so the accept loops this sandbox
+    // spawns are outside the baseline.
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let spec = fixture_spec();
     let create_result = harness
         .backend
@@ -492,6 +499,11 @@ async fn create_destroy_round_trip() {
         record.sandbox.termination_reason.is_some(),
         "expected termination_reason to be populated"
     );
+
+    // M6 acceptance (repo-correctness hardening): the cross-backend parity
+    // clause. Post-destroy the backend must hold NOTHING for the sandbox.
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
+    baseline.assert_returned("native_linux").await;
 }
 
 async fn reopen_pool(harness: &Harness) -> sqlx::SqlitePool {
