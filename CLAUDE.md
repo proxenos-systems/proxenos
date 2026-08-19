@@ -271,6 +271,8 @@ back into this file.
   derivation, idempotent, and never re-implemented broker-side.
 - `use_handle` re-validates `authorizing_capability` on every call; the check
   order is load-bearing.
+- `ttl_seconds` is range-checked at the dispatch door and the broker's expiry
+  arithmetic is CHECKED — never a panic, never an already-expired mint.
 - Service-name segregation: prod `"proxenos"`, tests `"proxenos-test"`.
 - `credential.*` / `handle.*` kinds, `handle.use_denied` reasons, and the
   `credential.resolved` consumer set are append-only; `resolve_for_daemon` is

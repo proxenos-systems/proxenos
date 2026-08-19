@@ -402,6 +402,19 @@ See also `docs/architecture/credentials.md`,
   startup reconciliation cleans up the orphan. Reversing this order creates a
   window where metadata says a credential exists but the backend has no entry —
   exactly the orphan that reconciliation has to clean up.
+- **`IssueHandleRequest.ttl_seconds` is range-checked at the dispatch door, and
+  the broker's expiry arithmetic is CHECKED** (repo-correctness hardening, R9).
+  The wire field is a `uint64` with no bound of its own, while every sibling
+  field on that request has a `bad_request` arm. Unbounded it reached
+  `OffsetDateTime + Duration`, which is `checked_add(..).expect(..)` — a panic in
+  the dispatch connection task, which also skips the session cleanup — and
+  `ttl.as_secs() as i64` wraps negative at 2^63, minting a handle that is
+  already expired rather than refusing it. The door refuses past
+  `MAX_HANDLE_TTL_SECONDS` (ten years); the broker independently refuses an
+  out-of-range or past `expires_at` as `InvalidInput`, so it is total for any
+  caller. Not reachable unprivileged — the `check_supplied_capability` gate runs
+  first — but a panicking dispatch handler is never an acceptable answer to
+  wire input.
 - **`use_handle` re-validates `authorizing_capability` on every call.** Catches
   post-issuance revocation/expiry/attenuation of the underlying `CredentialUse`
   capability. The validation order (load handle → binding check → operation check →

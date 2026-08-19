@@ -284,6 +284,48 @@ async fn issue_handle_writes_row_and_audits() {
     );
 }
 
+/// Repo-correctness hardening R9, the BROKER half (the kernel's dispatch door
+/// range-checks first; this makes the broker total for any caller).
+///
+/// Two arms, and they fail differently pre-fix:
+///
+/// - `u64::MAX` casts to `-1i64`, so `now + Duration::seconds(-1)` is in the
+///   PAST — an already-expired handle was minted and `Ok`'d, not refused.
+/// - Past `OffsetDateTime`'s year-9999 ceiling, `impl Add<Duration>` is
+///   `checked_add(..).expect("resulting value is out of range")` — a PANIC.
+#[tokio::test]
+async fn an_out_of_range_ttl_is_a_typed_refusal_never_an_expired_handle() {
+    let h = open_harness().await;
+    let cred = enroll_test_credential(&h, "ttl-range", b"token-bytes").await;
+
+    for ttl in [
+        Duration::from_secs(u64::MAX),
+        // Comfortably past year 9999 (~2.5e11 s from now) without wrapping i64.
+        Duration::from_secs(1 << 60),
+    ] {
+        let (pass, _cap_id) =
+            use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
+        let err = h
+            .broker
+            .issue_handle(
+                pass,
+                cred.id,
+                None,
+                Some(h.session),
+                vec![CredentialOperation::HttpAuthBearer],
+                ttl,
+                None,
+                h.session,
+            )
+            .await
+            .expect_err("an out-of-range ttl must refuse, never mint or panic");
+        assert!(
+            matches!(err, CredentialError::InvalidInput(m) if m.contains("ttl_seconds")),
+            "got {err:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn issue_handle_with_manage_pass_is_rejected() {
     // CredentialManage is not enough -- issue_handle requires
