@@ -241,6 +241,20 @@ fn is_active() -> bool {
     systemctl(&["is-active", "--quiet", UNIT_NAME]).is_ok()
 }
 
+/// Whether systemd reports the unit ENABLED — wired into
+/// `default.target.wants/`, i.e. it will actually start at login. That, not
+/// the unit file's existence, is what the Settings toggle claims: a hand
+/// `systemctl --user disable` (which the module doc above explicitly invites)
+/// removes only the wants symlink and LEAVES the unit file behind.
+///
+/// Fails CLOSED like `is_active`: no user manager, no D-Bus, no systemd at all
+/// ⇒ `false`. Under-reporting an installed unit is the safe direction — the
+/// alternative is telling the operator the daemon starts at login when
+/// nothing will start it.
+fn is_enabled() -> bool {
+    systemctl(&["is-enabled", "--quiet", UNIT_NAME]).is_ok()
+}
+
 /// Write a default `config.toml` (endpoint on) into the DEFAULT state dir if
 /// absent — the unit runs a bare proxd, which reads the default state dir, so
 /// that's where the launch defaults belong. An existing file is left untouched.
@@ -321,8 +335,14 @@ fn disable() -> Result<(), AppError> {
 }
 
 /// The launch-at-login state for the Settings toggle (Linux). `available` = a
-/// proxd resolved (installed or bundled); `registered` = the unit file exists;
-/// `running` = the unit is active.
+/// proxd resolved (installed or bundled); `registered` = systemd reports the
+/// unit ENABLED (it will start at login); `running` = the unit is active.
+///
+/// `registered` deliberately takes no filesystem input. It used to be a bare
+/// stat of the unit file, which `systemctl --user disable` leaves behind — so
+/// after a hand disable the toggle rendered checked and the pane said
+/// "registered (not currently running)" for a daemon that would never start.
+/// Both answers now come from systemd, the only thing that knows.
 #[tauri::command]
 pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     let proxd = resolve_proxd();
@@ -340,7 +360,7 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     });
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
-        registered: unit_path()?.exists(),
+        registered: is_enabled(),
         running: is_active(),
         proxd_path,
     })

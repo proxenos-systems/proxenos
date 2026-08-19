@@ -171,23 +171,26 @@ fn resolve_state_and_socket(state_dir: Option<String>) -> Result<(PathBuf, PathB
     Ok((state_dir, PathBuf::from(raw.trim())))
 }
 
-/// Connect to the daemon, open a session, and report the resulting
-/// status. Idempotent-by-replacement: an already-open session is
-/// closed first.
-#[tauri::command]
-pub async fn daemon_connect(
-    state: tauri::State<'_, DaemonState>,
+/// Connect, open a session, and INSTALL it into `slot`, closing whatever
+/// it replaces. Split out of the `daemon_connect` command so the ordering
+/// — the whole connect + handshake first, the swap only after it has
+/// succeeded — is expressible in a test without a Tauri `State`.
+///
+/// **The order is the contract.** Taking the slot up front (the previous
+/// shape) meant any failure past that point — a mistyped state-dir
+/// override, a daemon that isn't running — DESTROYED the working session
+/// the operator already had and left the Rust side session-less while the
+/// frontend still held the old `connected: true`. Connect-then-swap keeps
+/// a failed reconnect a no-op on the live session, which is the cause half
+/// of the stale-connected defect (R38).
+///
+/// Idempotent-by-replacement still holds: at most one session is ever in
+/// the slot, and the caller holds the lock across the whole operation, so
+/// two concurrent connects cannot interleave.
+async fn connect_into(
+    slot: &mut Option<DaemonSession>,
     state_dir: Option<String>,
 ) -> Result<DaemonStatus, AppError> {
-    let mut slot = state.session.lock().await;
-    if let Some(mut old) = slot.take() {
-        let _ = old
-            .round_trip(proto::client_frame::Body::CloseSession(
-                proto::CloseSessionRequest {},
-            ))
-            .await;
-    }
-
     let (resolved_state_dir, socket_path) = resolve_state_and_socket(state_dir)?;
     let conn = Connection::connect(&socket_path).await.map_err(|e| {
         AppError::local(
@@ -233,8 +236,30 @@ pub async fn daemon_connect(
     session.daemon_version = ping.daemon_version;
 
     let status = session.status();
-    *slot = Some(session);
+
+    // The new session is live: swap it in, then close the one it replaced.
+    // Best-effort — a daemon that has already gone away is not a failure of
+    // the connect that just succeeded.
+    if let Some(mut old) = slot.replace(session) {
+        let _ = old
+            .round_trip(proto::client_frame::Body::CloseSession(
+                proto::CloseSessionRequest {},
+            ))
+            .await;
+    }
     Ok(status)
+}
+
+/// Connect to the daemon, open a session, and report the resulting
+/// status. Idempotent-by-replacement: an already-open session is
+/// closed — but only once the replacement is live (see `connect_into`).
+#[tauri::command]
+pub async fn daemon_connect(
+    state: tauri::State<'_, DaemonState>,
+    state_dir: Option<String>,
+) -> Result<DaemonStatus, AppError> {
+    let mut slot = state.session.lock().await;
+    connect_into(&mut slot, state_dir).await
 }
 
 /// Report the current connection state. Pings an open session so a
@@ -337,5 +362,87 @@ mod tests {
         // The override dir round-trips: the session's config-file surface
         // targets the daemon actually connected to, never the default dir.
         assert_eq!(state_dir, dir.path());
+    }
+
+    /// A `DaemonSession` standing in for a live one: a real `Connection` to a
+    /// Unix socket. `Connection::connect` is handshake-free (a
+    /// `UnixStream::connect` plus a peer-cred read), so this is a genuine
+    /// session object — enough to prove whether the slot still holds it, which
+    /// is all these tests ask.
+    ///
+    /// The stub peer accepts and immediately drops its end, so a round trip
+    /// against this session fails fast on EOF rather than blocking. That
+    /// matters for the discriminate proof: under the PRE-FIX ordering these
+    /// tests reach `CloseSession` on the session they were meant to preserve,
+    /// and `round_trip` has no deadline — a stub that stayed silent would turn
+    /// the regression into a 6-minute nextest hang instead of a failed assert.
+    async fn live_session_stub(dir: &std::path::Path, id: &str) -> DaemonSession {
+        let socket = dir.join("stub.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+        let conn = Connection::connect(&socket).await.unwrap();
+        DaemonSession {
+            conn,
+            next_request_id: 0,
+            session_id: id.to_string(),
+            user_handle: "stub".into(),
+            capabilities_issued: 7,
+            socket_path: socket,
+            state_dir: dir.to_path_buf(),
+            daemon_version: "0.0.0-stub".into(),
+            cap_cache: HashMap::new(),
+        }
+    }
+
+    /// R38's cause. A reconnect that fails to RESOLVE its target must leave
+    /// the working session exactly where it was — the operator loses nothing
+    /// by mistyping a state-dir override, and the Rust slot never diverges
+    /// from what the frontend was told.
+    #[tokio::test]
+    async fn a_connect_that_cannot_resolve_leaves_the_live_session_in_place() {
+        let home = tempfile::tempdir().unwrap();
+        let mut slot = Some(live_session_stub(home.path(), "live-session").await);
+
+        // A state dir with no `socket-path` discovery file — the exact repro:
+        // a typo'd override in Settings, then "Apply & reconnect".
+        let bad = tempfile::tempdir().unwrap();
+        let err = connect_into(&mut slot, Some(bad.path().display().to_string()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("socket-path"));
+
+        assert_eq!(
+            slot.as_ref().map(|s| s.session_id.as_str()),
+            Some("live-session"),
+            "a failed connect must not destroy the session it was replacing"
+        );
+    }
+
+    /// The same guarantee one step later: the discovery file resolves, but
+    /// nothing is listening on the socket it names. `Connection::connect`
+    /// fails and the live session must still be there.
+    #[tokio::test]
+    async fn a_connect_that_cannot_dial_leaves_the_live_session_in_place() {
+        let home = tempfile::tempdir().unwrap();
+        let mut slot = Some(live_session_stub(home.path(), "live-session").await);
+
+        let bad = tempfile::tempdir().unwrap();
+        let dead = bad.path().join("no-such.sock");
+        std::fs::write(bad.path().join("socket-path"), dead.display().to_string()).unwrap();
+
+        let err = connect_into(&mut slot, Some(bad.path().display().to_string()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("connect to daemon at"));
+
+        assert_eq!(
+            slot.as_ref().map(|s| s.session_id.as_str()),
+            Some("live-session"),
+            "a failed dial must not destroy the session it was replacing"
+        );
     }
 }

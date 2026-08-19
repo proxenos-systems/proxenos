@@ -43,6 +43,20 @@ async function transition(op: () => Promise<DaemonStatus>) {
       ? await daemonCapabilities()
       : [];
   } catch (e) {
+    // Fail safe. The catch used to set only `error`, leaving `status` (and
+    // `capabilities`) at their previous values — so a failed reconnect left
+    // every `{#if daemon.status.connected}` pane rendering a live surface
+    // over a session the Rust side no longer had. DISCONNECTED is the only
+    // safe reading of a transition that threw: it can under-report a session
+    // that is in fact still alive (one Reconnect/Refresh away from re-syncing)
+    // but it can never over-report one that is gone.
+    //
+    // The reset stays INSIDE the catch. Hoisting it above the `await` would
+    // flash disconnected mid-flight on every successful transition and tear
+    // down each pane's connected-gated `$effect` — the layout shift the
+    // no-CLS rule bans.
+    daemon.status = DISCONNECTED;
+    daemon.capabilities = [];
     daemon.error = describeError(e);
   } finally {
     daemon.busy = false;
