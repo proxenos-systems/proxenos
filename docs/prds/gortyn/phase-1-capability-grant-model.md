@@ -1,7 +1,18 @@
 # PRD: gortyn/phase-1 — Capability grant model (factor-signed grant records)
 
-> **Status: OPEN** — scope authored 2026-08-06, vetted against the tree and
-> landed 2026-08-08. Owner: DD.
+> **Status: CLOSED (2026-08-19 — gortyn/1.1 Chunk E, the ceremony-v5 phone
+> increment; workspace `0.24.0`).** Scope authored 2026-08-06, vetted against
+> the tree and landed 2026-08-08; spike-closed at `0.23.0` (Chunk D, ADR 0029
+> Accepted on G1–G5); phase-closed at `0.24.0` on the real-fleet ceremony —
+> grant set seq 1 installed fleet-wide at epoch 19, G6's human-mediated
+> baseline EVALUATED at 17.3 minutes (`results/M1.1-d.jsonl`,
+> `results/transcripts/M1.1-e-*`). Chunk-E per-item close texts: the second
+> block at the end of §Spike gates. Deferred, named (honest-close): the live
+> factor channel (its own phase; the <10 s budget lives there), stale-ack
+> grace, scoped-set UX, recipe-hash words, the tag-99 spent-count read (its
+> trigger re-recorded in M7), the grant-wire acceptance proptest twin
+> (`future/0076`), and a Rust-side consumer for the committed render fixture
+> (the Swift suite consumes it today). Owner: DD.
 > [ADR 0029](../../decisions/0029-factor-signed-grant-records.md) is
 > **Accepted** (ratified 2026-08-18 at spike close — increment 0's gates
 > executed, `results/M1.1-d.jsonl`; designs are hypotheses until executed,
@@ -440,6 +451,68 @@ gesture and says so.
 >   (`g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back`).
 >   The human-mediated baseline (minutes, not seconds) is the deferred
 >   criterion, never averaged into the simulated number.
+
+> **CLOSED — the phase (2026-08-19, gortyn/1.1 Chunk E, `0.24.0`).** The
+> ceremony-v5 phone increment shipped whole — all three record classes, no
+> descopes (the pre-named descope candidate, ssh-signing composition, was
+> not needed) — and the runbook executed against the REAL fleet. Per-item:
+>
+> - **G6 (the deferred leg) — EVALUATED on the real phone:** compose t0
+>   2026-08-18T23:35:22Z → the compose host's `grant.set_installed` row
+>   23:52:41Z = **17.3 minutes**, one clock, one machine; cross-seat spread
+>   recorded separately (+76 s / +110 s; snapshot RAM-convergence via
+>   coordinator push +2 s). First real-SE + Face-ID exercise of the grant
+>   path; the M5c restore gate fired on-device (witness absent over
+>   pre-witness records) and was resolved by its designed both-floors
+>   reconciliation — inside the measured span. Evidence:
+>   `transcripts/M1.1-e-g6-grant-ceremony.txt` + the four PNGs + the
+>   verify/tag-98 JSONs; the M1.1-d.jsonl edit kept every other byte
+>   identical and both verdict-predicate forms were re-run (commit
+>   `d26eb28`).
+> - **M1 — `canonical_endpoint_host` + the external-seam proptests**
+>   (`proxenos-grants`; commit `81cf85b`): the arming-runbook §2 triple as
+>   ONE shared fn; spliced (lowercase arm removed) and the proptest failed.
+> - **M2 — the spike composer's v5 grant block + `mint_compare`'s
+>   production seat** (`17305a2`): the narrow-only edit rule enforced at
+>   compose (in-place edit ⇒ `mint_compare`; widening ⇒ omit + new id) —
+>   this discharges the G5 honesty note above: the comparison now HAS its
+>   intended production caller. Spliced (the call removed) and the refusal
+>   test failed.
+> - **M3 — the app composer stays `{"op":"none"}`** (`96ba746`; operator
+>   decision 1): ceiling-only composition, structurally grant-less.
+> - **M4/M5a — the FFI grant surface + Swift wrappers** (`b7cd3af`,
+>   `92dcdae`): marshaling-only per the standing shim invariant;
+>   `keyBindingWords` beside the words policy.
+> - **M5b — v5 decode + the grant replay-digest contribution** (`54e3545`):
+>   signer-owned fields refuse by presence; spliced (the digest fold) and
+>   the pin failed.
+> - **M5c — baseline / engine / `GrantDiff`** (`848511d`): the signer owns
+>   seq (floor refuse-never-skip-ahead), the approver owns the diff;
+>   `revokedIDs` added beyond the plan's field list for the
+>   previously-revoked-at-seq duty; the restore gate demands BOTH human
+>   floors. Both named splices RAN (seq-rule; removed-rows) — recorded in
+>   the commit body.
+> - **M5d — the approval surface** (`262f830`): three PRD-verbatim duties
+>   pinned; LONG-LIVED = over half the class ceiling and non-ASCII =
+>   red-highlighted verbatim + warning escape row (both operator-reviewed);
+>   `render(preimageOrigin:)` routes BOTH word families. Its deferred
+>   real-device visual evidence is discharged by M8's phone screenshots.
+> - **M6 — Swift conformance vectors** (`aee94df`): the frozen corpus
+>   re-derived ON-PHONE and byte-identical (146 tests, 145 pass + the
+>   producer's env-gated skip); the new Rust default gate
+>   `swift_grant_v1_set_is_byte_identical_and_production_valid`; the render
+>   fixture passed first run; the corpus stays exactly 39 `grant-*.bin`.
+> - **M7 — the grant-ceremony runbook + `verify_grant_set`** (`fa1cd24`):
+>   written BEFORE any fleet touch; `GrantDiff.swift` joined the
+>   bounded-egress pin set (nine files); the invariants/CLAUDE.md v5 lines;
+>   `future/0076` recorded.
+> - **M8 — the ceremony + close** (`d26eb28` + this commit): runbook
+>   errata found by execution fixed as-built (§3's `not_before_unix: 0`
+>   example refused by the composer's own ceiling lint; `query-audit`'s
+>   oldest-first order). Follow-up noted, not shipped here: the app Grants
+>   pane's "no enforcement point is wired" copy is stale since Chunk C.
+>   Read-back on the three stopped seats (mac/odin/mjolnir) is deferred to
+>   their next start — their staged binaries predate the plane.
 
 ## Threat model
 

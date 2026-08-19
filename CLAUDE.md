@@ -59,11 +59,17 @@ deep-dives named per entry live in `docs/architecture/`):
 - **9 — writable workspace** (`0.21.0`; ADRs 0026/0027).
 - **10 — billing & subscription** (`0.22.0`; ADR 0028) — `ee/` goes live.
 
-**Open: gortyn phases 1–3** (generation Γ — grant plane + fleet SSH;
-open-ended; PRDs in `docs/prds/gortyn/`). 1.1 chunks A–D shipped: the
-plane complete + spike-closed at 0.23.0 (ADR 0029 Accepted;
-`results/M1.1-d.jsonl`); Chunk E (the phone) remains. Fleet at epoch 18
-under UUIDs (ADR 0030 Accepted; `results/M1.1-b4.jsonl`).
+**Closed gortyn phases** (close texts: the PRD headers in
+`docs/prds/gortyn/`):
+
+- **1 — grant model** (`0.24.0`; ADRs 0029/0030) — chunks A–E, zero
+  descopes; the real-fleet ceremony installed grant seq 1 at epoch 19,
+  G6 evaluated (`results/M1.1-d.jsonl` + `transcripts/M1.1-e-*`).
+
+**Open: gortyn phases 2–3** (generation Γ — grant plane + fleet SSH;
+open-ended; PRDs in `docs/prds/gortyn/`). Next: 2 — ssh-stream-bridge.
+Fleet at epoch 19 under UUIDs, grant set seq 1 installed, enforcement
+off everywhere (arming is post-close, per the arming runbook).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -71,8 +77,8 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **57**; workspace version **0.23.0** (the
-gortyn/phase-1 spike close). The full version history — every phase close and
+Registered audit kinds total **57**; workspace version **0.24.0** (the
+gortyn/phase-1 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
