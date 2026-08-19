@@ -343,7 +343,11 @@ http_listen = \"127.0.0.1:9999\"
         // And disabling removes the key from the same file.
         set_in_file(&path, false).unwrap();
         assert!(!status_for(dir.path()).unwrap().enabled);
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("http_listen"));
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("http_listen")
+        );
     }
 
     /// Disabling against a state dir with no config.toml is already-off and
