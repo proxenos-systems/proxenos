@@ -819,15 +819,34 @@ async fn reconcile_orphans_dead_pid_as_pid_dead() {
 /// 4.7 orphan-all: a survivor whose init PID is alive but whose
 /// libcontainer state is absent (no real container backs the row)
 /// reconciles as `Orphaned` with audit reason `backend_unreachable`.
-/// The cgroup-scoped `cgroup.kill` write is a no-op (no such cgroup),
-/// so the unrelated process named by the PID — here the test process
-/// itself — is never signalled.
+///
+/// R14 (repo-correctness hardening): the PID here is a child THIS TEST
+/// owns, not `std::process::id()`. The old form fed the test runner's
+/// own pid to the arm that derives a `cgroup.kill` target from
+/// `/proc/<pid>/cgroup`, and the doc comment claiming the write was "a
+/// no-op (no such cgroup)" was false — the derivation succeeded and
+/// wrote `1` to the RUNNER'S real `cgroup.kill`, surviving only
+/// because an unprivileged, non-delegated session cannot write that
+/// file. Under a delegated subtree, as root, or in a rootful container
+/// it SIGKILLs the whole nextest process group.
+///
+/// This test asserts the reconcile CLASSIFICATION only. The assertion
+/// that reconcile refuses a cgroup it cannot prove is its own is the
+/// in-crate unit test
+/// `native_linux::tests::reconcile_refuses_to_kill_a_cgroup_that_is_not_ours`,
+/// which can look at the derived target directly.
 #[tokio::test(flavor = "multi_thread")]
 async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
     let _serial = serial_guard().await;
     let fx = reconcile_fixture().await;
-    let my_pid = std::process::id() as i32;
-    let id = insert_active_sandbox(&fx, Some(my_pid.to_string())).await;
+    // An alive PID that is NOT backed by libcontainer state, and that
+    // this test is responsible for reaping.
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn sleep");
+    let child_pid = child.id() as i32;
+    let id = insert_active_sandbox(&fx, Some(child_pid.to_string())).await;
 
     let report = fx.backend.reconcile_at_startup().await.unwrap();
     assert!(report.orphaned_terminated >= 1);
@@ -841,8 +860,11 @@ async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
         orphan_reason(&fx.audit, id).await.as_deref(),
         Some("backend_unreachable")
     );
-    // We did not kill the unrelated (alive) process.
-    assert!(PathBuf::from(format!("/proc/{my_pid}")).exists());
+    // The unrelated (alive) process was not signalled.
+    assert!(PathBuf::from(format!("/proc/{child_pid}")).exists());
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// 4.4d: replaces the no-op `credential_injection_smoke` from

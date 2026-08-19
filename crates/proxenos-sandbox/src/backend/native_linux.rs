@@ -938,9 +938,14 @@ impl NativeLinuxBackend {
     /// - init PID alive but libcontainer state is unreadable/absent
     ///   (crash mid-create, or a recycled PID that is not our
     ///   container) → best-effort cgroup-scoped kill via the
-    ///   cgroup's `cgroup.kill` → `"backend_unreachable"`.
+    ///   cgroup's `cgroup.kill`, **only when that cgroup is
+    ///   identity-checked as ours** ([`reconcile_kill_target`]) →
+    ///   `"backend_unreachable"` either way.
     ///
-    /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, so a
+    /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, AND
+    /// the cgroup is proved to be this sandbox's before it is written
+    /// — being cgroup-scoped is not sufficient on its own, since the
+    /// cgroup of a recycled PID is an unrelated process's. So a
     /// recycled PID now owned by an unrelated process can never be
     /// signalled. Every row is marked `TerminationReason::Orphaned`
     /// regardless of reason; the three strings above are
@@ -1011,16 +1016,28 @@ impl NativeLinuxBackend {
                     "daemon_restart"
                 }
                 (true, Err(_)) => {
-                    // pid_alive is true here, so `parsed_pid` is Some and
-                    // the process is still in its cgroup. Derive the real
-                    // cgroup fs path (root `/proxenos/<id>` or the rootless
-                    // systemd scope) from `/proc/<pid>/cgroup` and write
-                    // its `cgroup.kill`. Cgroup-scoped, so a recycled PID
-                    // outside our cgroup is never signalled.
+                    // pid_alive is true here, so `parsed_pid` is Some —
+                    // but this is exactly the arm reached when the PID
+                    // has been RECYCLED (alive, yet no libcontainer
+                    // state backs it), so the cgroup derived from
+                    // `/proc/<pid>/cgroup` may belong to an unrelated
+                    // process. `reconcile_kill_target` refuses any
+                    // cgroup that is not identifiably ours; when it
+                    // refuses we orphan the row without killing
+                    // anything. Reason is unchanged either way — the
+                    // row is unmanageable regardless.
                     if let Some(pid) = parsed_pid {
-                        let cgroup_kill =
-                            cgroup_fs_path_for_pid(pid, sandbox_id).join("cgroup.kill");
-                        let _ = std::fs::write(&cgroup_kill, "1");
+                        match reconcile_kill_target(pid, sandbox_id) {
+                            Some(cgroup_kill) => {
+                                let _ = std::fs::write(&cgroup_kill, "1");
+                            }
+                            None => tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                pid,
+                                "reconcile: pid is alive but its cgroup is not this sandbox's; \
+                                 orphaning without a kill (PID recycled)"
+                            ),
+                        }
                     }
                     "backend_unreachable"
                 }
@@ -1221,6 +1238,48 @@ fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}")))
 }
 
+/// True iff `cgroup_path` is a cgroup THIS daemon created for
+/// `sandbox_id`. Both shapes [`oci_spec::build_linux`] can produce
+/// name the sandbox id in a path component:
+///
+/// - **root** (`cgroupfs` driver): `/sys/fs/cgroup/proxenos/<id>` —
+///   component `<id>`.
+/// - **rootless** (`systemd` driver, `user.slice:proxenos:<id>`): a
+///   transient scope nested under `user@<uid>.service` whose unit name
+///   is `proxenos-<id>.scope` — component `proxenos-<id>.scope`.
+///
+/// A sandbox id is a v4 UUID, so an equal path component is an exact
+/// identity match, not a heuristic. Scanning every component (rather
+/// than only the leaf) keeps the check correct if the workload nests
+/// its own cgroups below ours.
+fn cgroup_belongs_to_sandbox(cgroup_path: &Path, sandbox_id: SandboxId) -> bool {
+    let id = sandbox_id.to_string();
+    let scope = format!("proxenos-{id}.scope");
+    cgroup_path.components().any(|c| {
+        let component = c.as_os_str();
+        component == std::ffi::OsStr::new(&id) || component == std::ffi::OsStr::new(&scope)
+    })
+}
+
+/// The `cgroup.kill` path reconcile may write for a *live but
+/// unbacked* `backend_handle` PID, or `None` when no kill is
+/// permitted.
+///
+/// `reconcile_at_startup`'s `(pid_alive, Container::load == Err)` arm
+/// is reached precisely when the stored PID may have been RECYCLED —
+/// alive, but with no libcontainer state to corroborate that it is
+/// ours. Deriving the cgroup from `/proc/<pid>/cgroup` and writing its
+/// `cgroup.kill` therefore SIGKILLs whatever unrelated cgroup that PID
+/// now lives in (a service unit, a login session, or the daemon's own
+/// subtree). So the derived path is admitted only when
+/// [`cgroup_belongs_to_sandbox`] confirms it names `sandbox_id`; the
+/// id-scoped `/sys/fs/cgroup/proxenos/<id>` fallback is ours by
+/// construction and always admitted.
+fn reconcile_kill_target(pid: i32, sandbox_id: SandboxId) -> Option<PathBuf> {
+    let cgroup = cgroup_fs_path_for_pid(pid, sandbox_id);
+    cgroup_belongs_to_sandbox(&cgroup, sandbox_id).then(|| cgroup.join("cgroup.kill"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1296,6 +1355,77 @@ mod tests {
         let (oci_env, pending) = split_env(&[]);
         assert!(oci_env.is_empty());
         assert!(pending.is_empty());
+    }
+
+    /// R14 (repo-correctness hardening): reconcile's `(pid alive,
+    /// libcontainer state absent)` arm is precisely the recycled-PID
+    /// case, so the cgroup it derives from `/proc/<pid>/cgroup` must be
+    /// proved ours before its `cgroup.kill` is written.
+    ///
+    /// This runs against the TEST RUNNER'S OWN live pid and its real
+    /// cgroup — the very shape that made
+    /// `tests/integration/native_linux.rs::reconcile_orphans_alive_survivor_as_backend_unreachable`
+    /// a self-DoS on any host where that file is writable (a delegated
+    /// subtree, root, or a rootful container). Pre-fix the target was
+    /// derived unconditionally, so this assertion is what discriminates.
+    #[test]
+    fn reconcile_refuses_to_kill_a_cgroup_that_is_not_ours() {
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let my_pid = std::process::id() as i32;
+        // Precondition: /proc/self/cgroup must actually resolve, or the
+        // id-scoped fallback (which IS ours) would trivially pass.
+        assert!(
+            super::super::cgroup_fs_path_for_pid(my_pid).is_some(),
+            "/proc/{my_pid}/cgroup must be readable for this test to discriminate"
+        );
+        assert_eq!(
+            reconcile_kill_target(my_pid, sandbox_id),
+            None,
+            "reconcile must never write cgroup.kill at a cgroup it cannot prove is its own"
+        );
+    }
+
+    /// The two cgroup shapes `oci_spec::build_linux` creates are both
+    /// recognized as ours, and neither an unrelated service unit nor a
+    /// DIFFERENT sandbox's cgroup is.
+    #[test]
+    fn cgroup_identity_admits_both_created_shapes_and_nothing_else() {
+        let id = SandboxId(Uuid::new_v4());
+        let other = SandboxId(Uuid::new_v4());
+
+        // root, cgroupfs driver
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{id}")),
+            id
+        ));
+        // rootless, systemd driver (`user.slice:proxenos:<id>`)
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!(
+                "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/proxenos-{id}.scope"
+            )),
+            id
+        ));
+        // a workload that nested its own cgroup below ours
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{id}/inner")),
+            id
+        ));
+
+        // the shapes a recycled PID actually lands in
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup/system.slice/sshd.service"),
+            id
+        ));
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/session-690.scope"),
+            id
+        ));
+        assert!(!cgroup_belongs_to_sandbox(&PathBuf::from("/sys/fs/cgroup"), id));
+        // another live sandbox's cgroup is not ours either
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{other}")),
+            id
+        ));
     }
 
     /// Build a minimal real backend (in-memory broker, sqlite store +
