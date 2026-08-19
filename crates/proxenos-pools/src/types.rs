@@ -317,6 +317,35 @@ pub struct ThroughputSample {
     pub measured_at_concurrency: u32,
 }
 
+impl ThroughputSample {
+    /// Reject a sample that cannot describe a measurement: a non-finite or
+    /// negative `tok_per_s`, or a zero `measured_at_concurrency` (`0` is the
+    /// proto sentinel).
+    ///
+    /// The finiteness arm is a routing-safety guard, not a tidiness one. The
+    /// wire type is a bare proto3 `float` (`ThroughputSampleProto.tok_per_s`),
+    /// so NaN and ±Inf are legal IEEE-754 bit patterns a fleet peer may send;
+    /// and a JSON bench result above `f32::MAX` becomes `+Inf` under serde's
+    /// `as` cast. Neither is caught downstream: `f32::clamp` returns `self`
+    /// when both comparisons are false, so a NaN survives normalization into
+    /// `RouteExplanation::total`, and `f64::total_cmp` — the ranking
+    /// comparator — is a totalOrder in which `+NaN` is the MAXIMUM. This is
+    /// the ingest half of the two-sided fix (the scorer holds the other).
+    pub fn validate(&self) -> Result<(), PoolError> {
+        if !self.tok_per_s.is_finite() || self.tok_per_s < 0.0 {
+            return Err(PoolError::InvalidDescriptor(
+                "effective_throughput.tok_per_s must be finite and >= 0",
+            ));
+        }
+        if self.measured_at_concurrency == 0 {
+            return Err(PoolError::InvalidDescriptor(
+                "effective_throughput.measured_at_concurrency must be >= 1",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A pool's cost vector. Local backends are ≈ free; hosted pricing lands in
 /// v1.0/phase-5.
 ///
@@ -332,9 +361,27 @@ pub struct CostVector {
 }
 
 impl CostVector {
-    /// Reject `Some(0)` for `free_tier_quota_tok` (`0` is the `None` sentinel
-    /// on the wire).
+    /// Reject a non-finite or negative price, and `Some(0)` for
+    /// `free_tier_quota_tok` (`0` is the `None` sentinel on the wire).
+    ///
+    /// The price arms exist for the same reason as
+    /// [`ThroughputSample::validate`]'s finiteness arm and close the SECOND
+    /// non-finite inlet on the same wire path: the proto fields are bare
+    /// `double`s, `blended_cost` folds them into the scorer, `min_cost` is
+    /// folded with `f64::min` (which IGNORES NaN, exactly as `f32::max` does
+    /// for throughput), and `cost_score`'s `clamp` returns `self` on a NaN.
+    /// Sanitizing throughput alone leaves the poisoning reachable.
     pub fn validate(&self) -> Result<(), PoolError> {
+        if !self.input_usd_per_mtok.is_finite() || self.input_usd_per_mtok < 0.0 {
+            return Err(PoolError::InvalidDescriptor(
+                "input_usd_per_mtok must be finite and >= 0",
+            ));
+        }
+        if !self.output_usd_per_mtok.is_finite() || self.output_usd_per_mtok < 0.0 {
+            return Err(PoolError::InvalidDescriptor(
+                "output_usd_per_mtok must be finite and >= 0",
+            ));
+        }
         reject_zero(
             self.free_tier_quota_tok == Some(0),
             "free_tier_quota_tok Some(0); use None",
@@ -506,8 +553,9 @@ impl Pool {
     /// Reject values that can't describe a real pool: an empty
     /// `model_variant_id`, a `Some("")`/whitespace `serving_variant` (it must
     /// be `None` for the plain pool so the proto mapping round-trips), an
-    /// `effective_throughput` measured at zero concurrency; then cascade
-    /// validation into the sub-descriptors.
+    /// `effective_throughput` that is not a measurement (non-finite/negative
+    /// `tok_per_s`, or zero concurrency); then cascade validation into the
+    /// sub-descriptors.
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.model_variant_id.trim().is_empty() {
             return Err(PoolError::InvalidDescriptor("model_variant_id is empty"));
@@ -519,12 +567,8 @@ impl Pool {
                 "serving_variant Some(\"\"); use None for the plain pool",
             ));
         }
-        if let Some(ts) = &self.effective_throughput
-            && ts.measured_at_concurrency == 0
-        {
-            return Err(PoolError::InvalidDescriptor(
-                "effective_throughput.measured_at_concurrency must be >= 1",
-            ));
+        if let Some(ts) = &self.effective_throughput {
+            ts.validate()?;
         }
         reject_blank(
             self.last_probed_at.as_deref(),
@@ -853,6 +897,47 @@ mod tests {
             measured_at_concurrency: 0,
         });
         assert!(p.validate().is_err());
+    }
+
+    /// M5/R11 — the ingest half. The wire type is a bare proto3 `float`, so a
+    /// fleet peer can put any IEEE-754 bit pattern in `tok_per_s`; every one
+    /// of these survives `f32::clamp` in the scorer (it returns `self` when
+    /// both comparisons are false) and poisons the ranking comparator.
+    #[test]
+    fn pool_rejects_non_finite_or_negative_throughput() {
+        for tok_per_s in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            let mut p = valid_pool();
+            p.effective_throughput = Some(ThroughputSample {
+                tok_per_s,
+                measured_at_concurrency: 1,
+            });
+            assert!(
+                p.validate().is_err(),
+                "tok_per_s = {tok_per_s} must be refused at ingest"
+            );
+        }
+    }
+
+    /// M5/N3 — the SECOND non-finite inlet on the same wire path. `min_cost`
+    /// is folded with `f64::min`, which ignores NaN exactly as `f32::max` does
+    /// for throughput, and `cost_score`'s `clamp` passes a NaN through.
+    #[test]
+    fn cost_vector_rejects_non_finite_or_negative_prices() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.5] {
+            let mut p = valid_pool();
+            p.cost_vector.input_usd_per_mtok = bad;
+            assert!(
+                p.validate().is_err(),
+                "input_usd_per_mtok = {bad} must be refused at ingest"
+            );
+
+            let mut p = valid_pool();
+            p.cost_vector.output_usd_per_mtok = bad;
+            assert!(
+                p.validate().is_err(),
+                "output_usd_per_mtok = {bad} must be refused at ingest"
+            );
+        }
     }
 
     #[test]

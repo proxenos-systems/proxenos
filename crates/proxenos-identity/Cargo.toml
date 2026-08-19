@@ -18,6 +18,10 @@ uuid.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
+# The compensating-delete failure path in `open_session` (M10/R33) — an
+# orphaned `sessions` row that nothing can close deserves a record. Already
+# transitive via proxenos-audit and sqlx, so making it direct is graph-neutral.
+tracing.workspace = true
 
 [dev-dependencies]
 proxenos-store.workspace = true

@@ -2910,7 +2910,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   events carry the append-only `source ∈ {file, coordinator, publish}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
-  `MeshEvent` feed, kernel-initiated); derived dialing from membership ∩
+  `MeshEvent` feed, kernel-initiated). `mesh.snapshot_rejected` EMISSION is
+  bounded at the gate, per source — a fingerprint memo of the last emitted
+  `(candidate bytes, reason)` plus a budget that refills on the supervisor
+  tick, with the rolled-up `suppressed` count riding the next emitted row so
+  the chain never under-reports silently. Two of the three sources are
+  remote-driven and unbounded (coordinator `Notify` re-polls, inbound
+  `Publish` per stream) and the audit chain has NO retention, prune, or
+  vacuum path, so an unbounded refusal row is a permanent disk fill plus a
+  growing `verify_chain` cost; the `tracing::warn` at each refusal stays
+  unconditional. The bound lives on the SHARED gate rather than per caller
+  precisely so the gortyn grant plane's `GrantSetSource::{Coordinator,
+  Publish}` inherit it when those distribution paths go live. Derived
+  dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets
   derive the same way — membership ∩ directory-`coord`, static

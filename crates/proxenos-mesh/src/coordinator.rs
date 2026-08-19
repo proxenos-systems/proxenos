@@ -30,7 +30,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport};
+use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshTransport};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -132,7 +132,7 @@ pub(crate) async fn client(
             })
             .await;
         session(
-            &conn, &authority, &self_addr, &installed, &ceiling, poll, &tx, &shutdown,
+            &conn, target.id, &authority, &self_addr, &installed, &ceiling, poll, &tx, &shutdown,
         )
         .await;
         let _ = tx
@@ -156,6 +156,7 @@ pub(crate) async fn client(
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
+    coordinator: MeshId,
     authority: &[u8],
     self_addr: &NodeAddr,
     installed: &Arc<RwLock<InstalledSnapshot>>,
@@ -182,7 +183,10 @@ async fn session(
             biased;
             _ = shutdown.cancelled() => return,
             _ = tick.tick() => {
-                if poll_once(conn, authority, installed, tx).await.is_err() {
+                if poll_once(conn, coordinator, authority, installed, tx)
+                    .await
+                    .is_err()
+                {
                     return;
                 }
                 if !published {
@@ -199,7 +203,10 @@ async fn session(
                 match read_frame::<_, Notify>(&mut stream).await {
                     Ok(n) => {
                         tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
-                        if poll_once(conn, authority, installed, tx).await.is_err() {
+                        if poll_once(conn, coordinator, authority, installed, tx)
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -249,6 +256,7 @@ async fn publish_self(
 /// query. `Err(())` = the connection is unusable; the caller redials.
 async fn poll_once(
     conn: &Arc<dyn MeshConn>,
+    coordinator: MeshId,
     authority: &[u8],
     installed: &Arc<RwLock<InstalledSnapshot>>,
     tx: &mpsc::Sender<Event>,
@@ -317,7 +325,10 @@ async fn poll_once(
     .await?;
     if let Some(coord_response::Body::Listing(l)) = resp.body
         && tx
-            .send(Event::DirectoryListing { entries: l.entries })
+            .send(Event::DirectoryListing {
+                source: coordinator,
+                entries: l.entries,
+            })
             .await
             .is_err()
     {

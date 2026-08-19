@@ -181,8 +181,8 @@ pub fn decide(
         })
         .collect();
     chain.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
+        rank_key(b.score)
+            .total_cmp(&rank_key(a.score))
             .then_with(|| a.pool_id.to_string().cmp(&b.pool_id.to_string()))
     });
 
@@ -191,6 +191,27 @@ pub fn decide(
         preset,
         chain,
     })
+}
+
+/// The ranking sort key for a candidate's `total`: a NON-FINITE score ranks
+/// BOTTOM, never first.
+///
+/// The chain is ordered with [`f64::total_cmp`], which is IEEE-754
+/// `totalOrder` — a total order over BIT PATTERNS in which `+NaN` is the
+/// maximum. A descending sort on raw totals therefore hands first place to any
+/// score that went non-finite, and `chain[0]` is what dispatch dials. The
+/// scorer sanitizes its own inputs (see `scorer::score`), so this is the
+/// structural backstop rather than the primary guard: it makes ranking safe
+/// for ANY [`RouteScorer`] — [`decide`] takes the scorer as a trait object and
+/// cannot assume the sanitization holds. Finite scores are compared exactly as
+/// before, so the neutrality pin is untouched; a bottom-ranked non-finite score
+/// still resolves deterministically through the pool-id tie-break.
+fn rank_key(score: f64) -> f64 {
+    if score.is_finite() {
+        score
+    } else {
+        f64::NEG_INFINITY
+    }
 }
 
 /// Run the hard filters against one pool in order, returning the scorer input on

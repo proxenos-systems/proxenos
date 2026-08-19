@@ -542,9 +542,17 @@ message MeshSnapshotInstalledPayload {
 // rollback door. `reason` is operational text ("decode: …", "verify: …",
 // "rollback_refused: …"); `source` is the append-only discriminant above.
 // Kernel-initiated, like mesh.snapshot_installed.
+//
+// Field 3 (`suppressed`) is the M8/R27 emission bound's honesty clause: two
+// of the gate's sources are remote-driven and unbounded, so rows are rate-
+// limited per source and this counts the refusals logged but NOT chained
+// since the previous row. `0` is the steady state and, being the proto3
+// default, encodes to nothing — a throttled deployment's rows stay
+// byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
   string source = 2;             // file | coordinator (append-only)
+  uint32 suppressed = 3;
 }
 
 // AUDITED: kind = "mesh.peer_removed"

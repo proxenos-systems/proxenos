@@ -167,13 +167,25 @@ impl RouteScorer for DefaultScorer {
         let w = weights(preset);
 
         // Pass 1 — the within-candidate normalization context.
+        //
+        // Both folds drop non-finite inputs before they can set the context.
+        // `f64::min` and `f32::max` IGNORE NaN (they return the other operand),
+        // so a NaN never wins either fold on its own — but a `+Inf` throughput
+        // becomes `max_tput` and then collapses every honest candidate's
+        // sub-score to 0.0 while yielding `Inf/Inf = NaN` for itself, and a
+        // `-Inf` cost becomes `min_cost` and zeroes every honest cost score.
+        // Filtering is the only way the context stays a real normalizer.
+        // Purely additive: for finite inputs both folds are unchanged, which
+        // is what keeps the ADR 0017 neutrality pin exact.
         let min_cost = candidates
             .iter()
             .map(|c| c.blended_cost)
+            .filter(|c| c.is_finite())
             .fold(f64::INFINITY, f64::min);
         let max_tput = candidates
             .iter()
             .filter_map(|c| c.throughput)
+            .filter(|t| t.is_finite())
             .fold(0.0_f32, f32::max);
         let size = SizeMetric::choose(candidates);
 
@@ -340,9 +352,16 @@ fn network_distance_score(c: &CandidateInput) -> f64 {
 /// when a free pool is present, which is exactly when paid peers should score
 /// `0` on cost).
 fn cost_score(blended: f64, min_cost: f64) -> f64 {
+    // A non-finite blended cost is not a price. Score it WORST rather than
+    // neutral — an unusable cost must never out-rank a real one — and do it
+    // before the `clamp`, which returns `self` when both comparisons are false
+    // and therefore passes a NaN straight into `total`.
+    if !blended.is_finite() {
+        return 0.0;
+    }
     if blended <= 0.0 {
         1.0
-    } else if min_cost <= 0.0 {
+    } else if !min_cost.is_finite() || min_cost <= 0.0 {
         0.0
     } else {
         (min_cost / blended).clamp(0.0, 1.0)
@@ -352,6 +371,13 @@ fn cost_score(blended: f64, min_cost: f64) -> f64 {
 fn throughput_score(throughput: Option<f32>, max_tput: f32) -> f64 {
     match throughput {
         None => 0.5,
+        // A non-finite sample is not a measurement: treat it exactly like an
+        // uncalibrated pool (the `None` idiom) instead of letting it through
+        // the `clamp`, which returns `self` on a NaN. Without this arm the NaN
+        // reaches `RouteExplanation::total`, and `f64::total_cmp` — the
+        // ranking comparator — is a totalOrder in which `+NaN` is the MAXIMUM,
+        // so the poisoned candidate ranks FIRST.
+        Some(v) if !v.is_finite() => 0.5,
         Some(v) if max_tput > 0.0 => f64::from((v / max_tput).clamp(0.0, 1.0)),
         Some(_) => 0.5,
     }

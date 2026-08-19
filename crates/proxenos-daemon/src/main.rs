@@ -1666,6 +1666,22 @@ async fn main() -> anyhow::Result<()> {
             } => {
                 spawn_accept(res, &kernel, &shutdown, &mut tasks);
             }
+            // M10/R34: reap finished connection tasks WHILE serving, not only
+            // in the post-`break` drain below. tokio's JoinSet retains a
+            // completed task's entry until it is joined, so without this arm a
+            // long-running daemon accumulated one entry per connection ever
+            // served, for the life of the process — the same set also holds
+            // the long-lived background tasks, so nothing else ever emptied
+            // it. Placed AFTER the accept arms so `biased` still prefers
+            // shutdown and then accepting; the `Some(..)` pattern disables the
+            // branch while the set is empty, so it cannot busy-spin (a bare
+            // `join_next()` on an empty JoinSet returns `None` immediately and
+            // would).
+            Some(res) = tasks.join_next() => {
+                if let Err(e) = res {
+                    tracing::warn!(error = %e, "connection task panicked or was cancelled");
+                }
+            }
         }
     }
 
@@ -1846,4 +1862,88 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
         "backend doctor probe ok"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod accept_loop_tests {
+    use std::time::Duration;
+    use tokio::task::JoinSet;
+
+    /// M10/R34 — the accept loop reaps its `JoinSet` WHILE it serves.
+    ///
+    /// tokio retains a completed task's entry until it is joined, and the
+    /// daemon's only reap used to be the post-`break` shutdown drain — while
+    /// the same set also holds the long-lived background tasks, so nothing
+    /// else ever emptied it. A long-running daemon therefore accumulated one
+    /// entry per connection ever served, for the life of the process.
+    ///
+    /// The loop itself lives in `main`, driven by a real listener and a real
+    /// signal handler, so the WIRING has no honest end-to-end test here; this
+    /// pins the two things about the one-line arm that can go wrong. `biased`
+    /// puts the arm last, so it is polled only when no work is ready — which
+    /// is exactly the moment a daemon has to give the entries back — and the
+    /// `Some(..)` pattern disables the branch while the set is EMPTY. A bare
+    /// `res = tasks.join_next()` would resolve to `None` immediately and spin
+    /// at the top of the select forever, starving the work arm; the loop
+    /// completing inside the timeout is that property's assertion.
+    #[tokio::test]
+    async fn the_join_next_arm_reaps_while_the_loop_still_serves() {
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let (work_tx, mut work_rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+        // Work arrives with gaps, like real connections: between items the
+        // work arm is pending and the reaping arm is the one that can run.
+        tokio::spawn(async move {
+            for i in 0..8u32 {
+                let _ = work_tx.send(i);
+                for _ in 0..4 {
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+
+        let mut accepted = 0u32;
+        let mut reaped_in_loop = 0u32;
+        let ran = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    biased;
+                    item = work_rx.recv() => match item {
+                        Some(_) => {
+                            accepted += 1;
+                            tasks.spawn(async {});
+                        }
+                        None => break,
+                    },
+                    Some(res) = tasks.join_next() => {
+                        res.expect("no task panicked");
+                        reaped_in_loop += 1;
+                    }
+                }
+            }
+        })
+        .await;
+
+        assert!(
+            ran.is_ok(),
+            "the loop must make progress — an always-ready reaping arm would \
+             spin at the top of a biased select and starve the work arm"
+        );
+        assert_eq!(accepted, 8, "every item was accepted");
+        assert!(
+            reaped_in_loop > 0,
+            "no task was reaped while the loop ran; entries accumulate for the \
+             life of the process"
+        );
+
+        // Whatever the loop had not reaped yet still drains, exactly as the
+        // daemon's post-`break` shutdown drain does.
+        let drained = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(res) = tasks.join_next().await {
+                res.expect("no task panicked");
+            }
+        })
+        .await;
+        assert!(drained.is_ok(), "the drain must not hang");
+        assert!(tasks.is_empty());
+    }
 }

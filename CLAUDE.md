@@ -491,7 +491,8 @@ back into this file.
   never widens; out-of-ceiling dial hints STRIP, never refuse.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
-  half never enters proxd.
+  half never enters proxd. `mesh.snapshot_rejected` emission is bounded
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,

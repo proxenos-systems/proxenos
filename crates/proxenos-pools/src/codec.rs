@@ -935,6 +935,52 @@ mod tests {
         assert_eq!(back, p);
     }
 
+    /// M5/R11 + N3, the reachability half: the fleet-peer ingest path. Peer
+    /// pool rows arrive as `PoolProto` bytes and decode through
+    /// [`proto_to_pool`], whose only sanitization is [`Pool::validate`] — and
+    /// the wire types are a bare proto3 `float` / `double`, on which NaN and
+    /// ±Inf are legal IEEE-754 bit patterns that survive prost verbatim. Every
+    /// case below is what an admitted-but-misbehaving peer can put on the
+    /// wire; each must be refused BEFORE it reaches the routing snapshot.
+    #[test]
+    fn peer_pool_rows_with_non_finite_numbers_are_refused_at_decode() {
+        let good = pool_to_proto(&sample_pool());
+        // Sanity: the untouched row decodes, so a refusal below is the
+        // poisoned field and not the fixture.
+        assert!(proto_to_pool(good.clone()).is_ok());
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0_f32] {
+            let mut p = good.clone();
+            p.effective_throughput = Some(proto::ThroughputSampleProto {
+                tok_per_s: bad,
+                measured_at_concurrency: 1,
+            });
+            let bytes = p.encode_to_vec();
+            assert!(
+                decode_pool(&bytes).is_err(),
+                "a peer row with tok_per_s = {bad} must not decode"
+            );
+        }
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0_f64] {
+            for field in 0..2 {
+                let mut p = good.clone();
+                let mut cv = p.cost_vector.expect("fixture has a cost vector");
+                if field == 0 {
+                    cv.input_usd_per_mtok = bad;
+                } else {
+                    cv.output_usd_per_mtok = bad;
+                }
+                p.cost_vector = Some(cv);
+                let bytes = p.encode_to_vec();
+                assert!(
+                    decode_pool(&bytes).is_err(),
+                    "a peer row with a {bad} price (field {field}) must not decode"
+                );
+            }
+        }
+    }
+
     #[test]
     fn roundtrip_cross_node_view() {
         // A bounded and an unbounded budget both round-trip; `0` is a real

@@ -8,8 +8,12 @@
 //! handshake, opens a session in the identity store, then dispatches
 //! subsequent client frames (`Ping`, `GetIdentity`, `QueryAudit`,
 //! `CloseSession`) until the client disconnects, the session is
-//! closed, or the supplied [`CancellationToken`] fires. On exit it
-//! always emits `session.closed` via the identity store.
+//! closed, or the supplied [`CancellationToken`] fires. Once
+//! `open_session` has returned, EVERY exit path — including a failure
+//! during the remaining setup — drops the session's jobs, revokes its
+//! session-bound capabilities, and emits `session.closed` via the
+//! identity store; `run_session` exists to make that structural rather
+//! than a property of where the `?`s happen to sit.
 //!
 //! ## Module layout (v1.0/8r — `docs/future/0023` Part B)
 //!
@@ -302,49 +306,27 @@ pub async fn handle_connection(
     let session = kernel.identity.open_session(&user, client).await?;
     let session_id = session.id;
 
-    // 5. Instantiate the user's session-bound capability templates.
-    //    Each template instantiation emits its own `capability.issued`
-    //    audit entry; we report the count to the client so it can decide
-    //    whether to call ListCapabilities for the IDs.
-    let bindings = kernel.identity.list_role_bindings(user.id).await?;
-    let role_ids: Vec<String> = bindings.iter().map(|rb| rb.role_id.clone()).collect();
-    let issued = kernel
-        .capabilities
-        .instantiate_session_capabilities(&role_ids, user.id, session_id)
-        .await?;
-
-    // 6. Send OpenSessionResponse echoing the handshake request_id.
-    let response = proto::OpenSessionResponse {
-        session_id: session.id.to_string(),
-        user_id: user.id.to_string(),
-        user_handle: user.handle.clone(),
-        bindings: bindings
-            .into_iter()
-            .map(|rb| proto::RoleBinding {
-                role_id: rb.role_id,
-                scope: rb.scope,
-            })
-            .collect(),
-        expires_at: session
-            .expires_at
-            .format(&Rfc3339)
-            .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
-        capabilities_issued: issued.len() as u32,
-    };
-    conn.send(&proto::ServerFrame {
-        request_id,
-        body: Some(proto::server_frame::Body::OpenSession(response)),
-    })
-    .await?;
-
-    // 7. Dispatch loop. `close_reason` is set on every exit path so the
-    //    final `close_session` records what caused the disconnect.
+    // 5-7. Everything from here on runs inside `run_session`, whose Result is
+    //    CAPTURED rather than `?`-propagated (M10/R33). Four `?`s used to sit
+    //    between the session-creating call above and the cleanup below — the
+    //    role-binding read, the template instantiation, the handshake
+    //    response write, and the dispatch loop — and each of the first three
+    //    returned with the `sessions` row open, its 7 session-bound
+    //    capabilities live, and its async jobs undropped, contradicting this
+    //    module's own "on exit it always emits session.closed". The everyday
+    //    driver is not an attacker: it is a client that dies between
+    //    `OpenSession` and the response, which AF_UNIX surfaces promptly as
+    //    EPIPE on the write.
+    //
+    //    `close_reason` is set on every exit path so the final `close_session`
+    //    records what caused the disconnect.
     let mut close_reason: &'static str = "client_disconnect";
-    let dispatch_result = run_dispatch(
+    let dispatch_result = run_session(
         &kernel,
         &mut conn,
         &user,
-        session_id,
+        &session,
+        request_id,
         &shutdown,
         &mut close_reason,
     )
@@ -386,6 +368,72 @@ pub async fn handle_connection(
     }
 
     dispatch_result
+}
+
+/// The close reason recorded when a session never reached its dispatch loop
+/// — the role-binding read, the template instantiation, or the handshake
+/// response write failed (M10/R33). Distinct from `client_disconnect` on
+/// purpose: an operator reading the chain must be able to tell a session that
+/// served requests and ended from one that never opened for business.
+const CLOSE_REASON_SETUP_FAILED: &str = "session_setup_failed";
+
+/// Session setup (the capability instantiation + the handshake response) and
+/// then the dispatch loop, separated from [`handle_connection`] so that its
+/// cleanup — job drop, capability revoke, `session.closed` — runs on EVERY
+/// exit path, not only on the ones that reach the loop.
+async fn run_session(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    user: &proxenos_identity::User,
+    session: &proxenos_identity::Session,
+    request_id: u64,
+    shutdown: &CancellationToken,
+    close_reason: &mut &'static str,
+) -> Result<(), KernelError> {
+    // Instantiate the user's session-bound capability templates. Each
+    // instantiation emits its own `capability.issued` audit entry; we report
+    // the count to the client so it can decide whether to call
+    // ListCapabilities for the IDs.
+    let setup = async {
+        let bindings = kernel.identity.list_role_bindings(user.id).await?;
+        let role_ids: Vec<String> = bindings.iter().map(|rb| rb.role_id.clone()).collect();
+        let issued = kernel
+            .capabilities
+            .instantiate_session_capabilities(&role_ids, user.id, session.id)
+            .await?;
+
+        // Send OpenSessionResponse echoing the handshake request_id.
+        let response = proto::OpenSessionResponse {
+            session_id: session.id.to_string(),
+            user_id: user.id.to_string(),
+            user_handle: user.handle.clone(),
+            bindings: bindings
+                .into_iter()
+                .map(|rb| proto::RoleBinding {
+                    role_id: rb.role_id,
+                    scope: rb.scope,
+                })
+                .collect(),
+            expires_at: session
+                .expires_at
+                .format(&Rfc3339)
+                .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
+            capabilities_issued: issued.len() as u32,
+        };
+        conn.send(&proto::ServerFrame {
+            request_id,
+            body: Some(proto::server_frame::Body::OpenSession(response)),
+        })
+        .await?;
+        Ok::<(), KernelError>(())
+    }
+    .await;
+    if let Err(e) = setup {
+        *close_reason = CLOSE_REASON_SETUP_FAILED;
+        return Err(e);
+    }
+
+    run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
 }
 
 /// Inner request loop, separated so the cleanup in

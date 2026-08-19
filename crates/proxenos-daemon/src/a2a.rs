@@ -25,7 +25,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use prost::Message as _;
 use proxenos_ipc::MeshId;
@@ -64,7 +64,13 @@ pub(crate) struct KernelA2aHandler {
     /// {op=query_pools}` (ledger entry 3): keyed by the VERIFIED issuer
     /// device UUID; in-memory, lost on restart — which is exactly the
     /// "(peer, boot)" key.
-    pools_served: Mutex<HashSet<String>>,
+    ///
+    /// A `tokio` mutex, not a `std` one, because the guard is deliberately
+    /// held ACROSS the audit append (M10/R35): the set membership and the
+    /// chain record have to be one atomic fact w.r.t. concurrent same-peer
+    /// requests, and a `std` guard cannot cross an `.await`. Serializing
+    /// per-peer serving is acceptable — `query_pools` is a low-cadence pull.
+    pools_served: tokio::sync::Mutex<HashSet<String>>,
 }
 
 impl KernelA2aHandler {
@@ -77,7 +83,7 @@ impl KernelA2aHandler {
             kernel,
             local_endpoint_id,
             serve_inference,
-            pools_served: Mutex::new(HashSet::new()),
+            pools_served: tokio::sync::Mutex::new(HashSet::new()),
         }
     }
 
@@ -328,15 +334,23 @@ impl KernelA2aHandler {
 
         // COALESCED serving audit (ledger entry 3): ONE mesh.a2a_served
         // {op=query_pools} per (peer, boot) — the boundary crossing lands
-        // on the chain without the pull cadence spamming it. Fail closed:
-        // an append failure takes the peer back OFF the set, so the next
-        // request re-attempts the audit before anything is served.
-        let first_serve = self
-            .pools_served
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(device_uuid.clone());
-        if first_serve {
+        // on the chain without the pull cadence spamming it.
+        //
+        // Fail closed, and ATOMICALLY so (M10/R35). The guard is held across
+        // the append, and the peer is inserted only once the append has
+        // succeeded. Previously the `std` guard was a temporary dropped at
+        // the end of the insert statement, so the set was unlocked for the
+        // whole `.await`: a second same-peer request arriving in that window
+        // read `first_serve == false`, skipped the audit entirely, and was
+        // SERVED — and if the first append then failed, the peer was removed
+        // and the chain never recorded a crossing that had already happened.
+        // `handle` is `&self` on an `Arc`-shared handler driven per stream,
+        // so concurrent same-peer requests are the normal shape, not a race
+        // to argue about. (Contrast `fleet.rs`'s `mesh.a2a_requested`, which
+        // already appends BEFORE it inserts — but is single-task `&mut self`
+        // and so had no window to close.)
+        let mut served_peers = self.pools_served.lock().await;
+        if !served_peers.contains(device_uuid) {
             let served = audit_proto::MeshA2aServedPayload {
                 issuer_device_uuid: device_uuid.clone(),
                 issuer_endpoint_id: hex(endpoint_id),
@@ -353,13 +367,11 @@ impl KernelA2aHandler {
                 .await
             {
                 tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.a2a_served; refusing");
-                self.pools_served
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(device_uuid);
                 return refused("internal");
             }
+            served_peers.insert(device_uuid.clone());
         }
+        drop(served_peers);
 
         A2aResponse {
             body: Some(a2a_response::Body::QueryPools(A2aQueryPoolsResult {
@@ -800,6 +812,216 @@ mod tests {
         Some(proxenos_mesh::a2a::a2a_request::Op::QueryAudit(
             proxenos_proto::ipc::QueryAuditLogRequest::default(),
         ))
+    }
+
+    // ---- M10/R35: the query_pools coalescing set vs its audit -------------
+
+    /// An [`AuditLog`] whose `append` announces that it has been entered and
+    /// then WAITS for a permit before answering. That gate is what makes the
+    /// R35 window observable without a sleep: the test knows, as a
+    /// happens-before rather than a timeout, that the first request is inside
+    /// its append when the second one starts.
+    struct GatedAudit {
+        entered: tokio::sync::mpsc::UnboundedSender<()>,
+        release: Arc<tokio::sync::Semaphore>,
+        inner: Arc<dyn AuditLog>,
+        fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLog for GatedAudit {
+        async fn append(
+            &self,
+            event: proxenos_audit::AuditEvent,
+        ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+            let _ = self.entered.send(());
+            self.release
+                .acquire()
+                .await
+                .expect("the test never closes the semaphore")
+                .forget();
+            if self.fail {
+                Err(proxenos_audit::AuditError::ChainBroken(0))
+            } else {
+                self.inner.append(event).await
+            }
+        }
+
+        async fn query(
+            &self,
+            filter: AuditQuery,
+        ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+            self.inner.query(filter).await
+        }
+
+        async fn verify_chain(
+            &self,
+            fast: bool,
+        ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+            self.inner.verify_chain(fast).await
+        }
+    }
+
+    /// `build_kernel`, but the KERNEL's audit handle (the one
+    /// `serve_query_pools` appends through) is the gated fake. The
+    /// sub-components keep the real log so seeding still works.
+    async fn kernel_with_gated_audit(
+        state_dir: &Path,
+        fail: bool,
+    ) -> (
+        Arc<Kernel>,
+        Store,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+        Arc<tokio::sync::Semaphore>,
+        Arc<dyn AuditLog>,
+    ) {
+        let (kernel, store) = build_kernel(state_dir).await;
+        let real = kernel.audit.clone();
+        let (entered_tx, entered_rx) = tokio::sync::mpsc::unbounded_channel();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let gated: Arc<dyn AuditLog> = Arc::new(GatedAudit {
+            entered: entered_tx,
+            release: release.clone(),
+            inner: real.clone(),
+            fail,
+        });
+        let kernel = Arc::new(Kernel::new(
+            kernel.identity.clone(),
+            gated,
+            kernel.capabilities.clone(),
+            kernel.broker.clone(),
+            None,
+            kernel.pool_registry.clone(),
+            None,
+            None,
+            Arc::new(proxenos_routing::RouterState::new()),
+            Arc::from(Vec::new()),
+            Arc::new(proxenos_credentials::CredentialResolver::new(
+                kernel.broker.clone(),
+            )),
+            proxenos_routing::PolicyPreset::PreferLocal,
+            proxenos_types::NodeId::local(),
+            "0.0.1-test",
+            None,
+        ));
+        (kernel, store, entered_rx, release, real)
+    }
+
+    fn fleet_peer(device: &str) -> Requestor {
+        Requestor::FleetPeer {
+            device_uuid: device.to_string(),
+            endpoint_id: [9u8; 32],
+            on_behalf_of: SessionId(uuid::Uuid::from_u128(1)),
+        }
+    }
+
+    async fn served_rows(audit: &Arc<dyn AuditLog>) -> usize {
+        audit
+            .query(AuditQuery {
+                event_kind: Some("mesh.a2a_served".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .len()
+    }
+
+    /// M10/R35 — the coalescing set is inserted into only once the chain
+    /// record is durable, so a second same-peer request can never be served
+    /// ahead of the audit that records the crossing.
+    ///
+    /// Pre-fix the `std::sync::Mutex` guard was a temporary dropped at the end
+    /// of the `let first_serve = …insert(…)` statement, leaving the set
+    /// unlocked for the whole `.append().await`. A request arriving in that
+    /// window read `first_serve == false`, skipped the audit entirely, and was
+    /// SERVED — and when the first append then failed, the peer was removed
+    /// again and the chain held no record of a crossing that had already
+    /// happened. `handle` is `&self` on an `Arc`-shared handler driven per
+    /// stream, so concurrent same-peer requests are the normal shape.
+    #[tokio::test]
+    async fn a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kernel, _store, mut entered, release, real) =
+            kernel_with_gated_audit(dir.path(), true).await;
+        let handler = Arc::new(KernelA2aHandler::new(kernel, [7u8; 32], true));
+
+        let h1 = handler.clone();
+        let first = tokio::spawn(async move {
+            h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
+                .await
+        });
+        // Happens-before, not a timeout: the first request is INSIDE its
+        // append when the second one is issued.
+        entered.recv().await.expect("first append entered");
+
+        let h2 = handler.clone();
+        let second = tokio::spawn(async move {
+            h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
+                .await
+        });
+
+        // Let the second request run its whole path while the first is still
+        // inside its append. This delay is not the happens-before — that came
+        // from `entered.recv()` above; it only gives the SECOND task room to
+        // reach the coalescing check. Its failure mode is one-directional: too
+        // short and pre-fix code passes spuriously; it can never make FIXED
+        // code flaky, because after the fix the second request is blocked on
+        // the guard no matter how long it is given.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // Two permits: the first append, and (post-fix) the second request's
+        // own append once it inherits the guard.
+        release.add_permits(2);
+        let a = first.await.unwrap();
+        let b = second.await.unwrap();
+
+        assert_eq!(refused_reason(&a), "internal");
+        assert_eq!(
+            refused_reason(&b),
+            "internal",
+            "the second request was served while the first request's audit \
+             was still in flight — and that append then failed"
+        );
+        assert_eq!(
+            served_rows(&real).await,
+            0,
+            "no crossing was recorded, so no crossing may be served"
+        );
+    }
+
+    /// The bound on the fix: the coalescing contract itself is unchanged —
+    /// concurrent same-peer requests are BOTH served off exactly ONE
+    /// `mesh.a2a_served` row (ledger entry 3's per-(peer, boot) rule).
+    #[tokio::test]
+    async fn concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kernel, _store, mut entered, release, real) =
+            kernel_with_gated_audit(dir.path(), false).await;
+        let handler = Arc::new(KernelA2aHandler::new(kernel, [7u8; 32], true));
+
+        let h1 = handler.clone();
+        let first = tokio::spawn(async move {
+            h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
+                .await
+        });
+        entered.recv().await.expect("first append entered");
+        let h2 = handler.clone();
+        let second = tokio::spawn(async move {
+            h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
+                .await
+        });
+        release.add_permits(2);
+
+        for r in [first.await.unwrap(), second.await.unwrap()] {
+            assert!(
+                matches!(r.body, Some(a2a_response::Body::QueryPools(_))),
+                "both requests are served: {r:?}"
+            );
+        }
+        assert_eq!(
+            served_rows(&real).await,
+            1,
+            "ONE mesh.a2a_served per (peer, boot), not one per request"
+        );
     }
 
     fn refused_reason(resp: &A2aResponse) -> &str {
