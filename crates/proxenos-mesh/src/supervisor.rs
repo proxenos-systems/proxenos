@@ -26,7 +26,7 @@
 //! — live-path attribution off `MeshConn::path()`, the relay analog of the
 //! revocation sweep.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -415,7 +415,11 @@ pub(crate) enum Event {
     CoordinatorSnapshot { bytes: Vec<u8> },
     /// A coordinator client's directory query result (advisory — feeds
     /// derived dialing only; NEVER authorization, admission, or identity).
+    /// `source` is the coordinator that answered: a listing replaces only
+    /// ITS OWN slice of the directory (M8/R29), so with several coordinator
+    /// clients the map is no longer whatever the last responder said.
     DirectoryListing {
+        source: MeshId,
         entries: Vec<crate::coord::NodeAddr>,
     },
     /// An outbound a2a call (byzantion/3.2 — the daemon's [`crate::A2aClient`]
@@ -944,9 +948,17 @@ pub(crate) struct SupervisorCore {
     static_peers: Vec<StaticPeer>,
     /// This endpoint's own id — derived dialing must never self-dial.
     local_id: MeshId,
-    /// The latest directory listing (advisory; replaced wholesale per
-    /// query result).
-    directory: HashMap<MeshId, DirEntry>,
+    /// The advisory directory, keyed by the COORDINATOR that supplied each
+    /// slice (M8/R29) and then by peer. A listing replaces only its own
+    /// source's slice: with N > 1 coordinator clients — static
+    /// `[[mesh.coordinators]]` entries AND every byzantion/5.4 derived
+    /// target — a single `self.directory = …` made the whole map whatever
+    /// the last responder said, on its own poll interval, so one lagging or
+    /// hostile coordinator could blank every other's rows. Consequence was
+    /// always churn/availability, never authority (membership gates at dial
+    /// and at admission), which is why this is a bounded map rather than a
+    /// trust decision. `BTreeMap` so the union below is deterministic.
+    directory: BTreeMap<MeshId, HashMap<MeshId, DirEntry>>,
     /// Retained for the coordinator clients (fetch claims + the
     /// send-me-yours answer). Written ONLY by `try_install` on success.
     installed: Arc<RwLock<InstalledSnapshot>>,
@@ -1075,6 +1087,13 @@ pub(crate) struct SupervisorCore {
     #[cfg(test)]
     tap: Option<mpsc::UnboundedSender<TapEvent>>,
 }
+
+/// Entries one coordinator's directory listing may contribute (M8/R29). A
+/// listing is remote-supplied and had no bound of any kind; the directory is
+/// advisory throughout (membership gates at dial AND at admission), so the
+/// cap only has to keep a listing from being a memory lever. Generous against
+/// any real fleet, which is bounded by the phone-rooted membership snapshot.
+const MAX_DIRECTORY_ENTRIES_PER_LISTING: usize = 512;
 
 /// Rejection rows one source may put on the durable audit chain between two
 /// refills — a refill is one supervisor poll tick (M8/R27).
@@ -1980,6 +1999,29 @@ impl SupervisorCore {
         }
     }
 
+    /// Every coordinator's directory slice, unioned by peer. Sources are
+    /// visited in `MeshId` order and the FIRST slice carrying a peer wins, so
+    /// the result is deterministic and one coordinator cannot silently
+    /// restate another's row for the same peer.
+    fn directory_union(&self) -> BTreeMap<MeshId, &DirEntry> {
+        let mut out: BTreeMap<MeshId, &DirEntry> = BTreeMap::new();
+        for slice in self.directory.values() {
+            for (peer, entry) in slice {
+                out.entry(*peer).or_insert(entry);
+            }
+        }
+        out
+    }
+
+    /// One peer's advisory directory row, under the same first-source-wins
+    /// rule as [`SupervisorCore::directory_union`].
+    fn directory_entry(&self, peer: &MeshId) -> Option<&DirEntry> {
+        self.directory
+            .values()
+            .find_map(|slice| slice.get(peer).map(|e| (peer, e)))
+            .map(|(_, e)| e)
+    }
+
     /// The current dial-target list: the static list (the manual override —
     /// operator hints/relay beat directory data for the same peer), then
     /// derived targets from `AuthorizedSet` ∩ directory entries advertising
@@ -2015,14 +2057,17 @@ impl SupervisorCore {
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            for (id, entry) in &self.directory {
-                if *id == self.local_id || seen.contains(id) || !entry.presence || !set.contains(id)
+            for (id, entry) in self.directory_union() {
+                if id == self.local_id
+                    || seen.contains(&id)
+                    || !entry.presence
+                    || !set.contains(&id)
                 {
                     continue;
                 }
-                seen.insert(*id);
+                seen.insert(id);
                 targets.push(StaticPeer {
-                    id: *id,
+                    id,
                     relay_url: entry.relay_url.clone(),
                     hints: vec![],
                 });
@@ -2090,9 +2135,9 @@ impl SupervisorCore {
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            for (id, entry) in &self.directory {
-                if entry.coord && *id != self.local_id && set.contains(id) {
-                    desired.insert(*id, entry.relay_url.clone());
+            for (id, entry) in self.directory_union() {
+                if entry.coord && id != self.local_id && set.contains(&id) {
+                    desired.insert(id, entry.relay_url.clone());
                 }
             }
             if let Some(coord) = &self.coord {
@@ -2113,6 +2158,7 @@ impl SupervisorCore {
 
         // Cancel clients whose target no longer qualifies…
         let sessions = &mut self.coordinator_sessions;
+        let directory = &mut self.directory;
         self.coord_clients.retain(|id, token| {
             if desired.contains_key(id) {
                 true
@@ -2120,8 +2166,12 @@ impl SupervisorCore {
                 tracing::info!(target: "mesh", coordinator = %hex(id), "derived coordinator dropped");
                 token.cancel();
                 // A cancelled task may exit without its disconnect edge —
-                // prune the advisory session entry with the client.
+                // prune the advisory session entry with the client. Its
+                // directory slice goes too (M8/R29): nothing will refresh it,
+                // and a dropped coordinator's stale rows must not keep
+                // deriving dials.
                 sessions.remove(id);
+                directory.remove(id);
                 false
             }
         });
@@ -2571,12 +2621,27 @@ impl SupervisorCore {
                 // nothing a tick would not have.
                 self.sweep();
             }
-            Event::DirectoryListing { entries } => {
-                // Advisory, replaced wholesale; malformed ids are dropped
-                // (the directory can never widen anything — membership
-                // gates at dial AND admission).
-                self.directory = entries
+            Event::DirectoryListing { source, entries } => {
+                // Advisory; malformed ids are dropped (the directory can
+                // never widen anything — membership gates at dial AND
+                // admission). Replaced per SOURCE, not wholesale (M8/R29),
+                // and length-capped: a listing is remote-supplied and had no
+                // bound of any kind.
+                let over = entries
+                    .len()
+                    .saturating_sub(MAX_DIRECTORY_ENTRIES_PER_LISTING);
+                if over > 0 {
+                    tracing::warn!(
+                        target: "mesh",
+                        coordinator = %hex(&source),
+                        dropped = over,
+                        cap = MAX_DIRECTORY_ENTRIES_PER_LISTING,
+                        "directory_listing_truncated"
+                    );
+                }
+                let slice: HashMap<MeshId, DirEntry> = entries
                     .into_iter()
+                    .take(MAX_DIRECTORY_ENTRIES_PER_LISTING)
                     .filter_map(|e| {
                         let id: MeshId = e.endpoint_id.as_slice().try_into().ok()?;
                         Some((
@@ -2590,9 +2655,16 @@ impl SupervisorCore {
                         ))
                     })
                     .collect();
+                if slice.is_empty() {
+                    // An empty listing is this coordinator saying "I know of
+                    // nobody" — it clears ITS slice and nothing else.
+                    self.directory.remove(&source);
+                } else {
+                    self.directory.insert(source, slice);
+                }
                 #[cfg(test)]
                 self.tap(TapEvent::Directory {
-                    ids: self.directory.keys().copied().collect(),
+                    ids: self.directory_union().keys().copied().collect(),
                 });
             }
             Event::A2aCall {
@@ -2746,8 +2818,7 @@ impl SupervisorCore {
                     .min_by(|a, b| a.total_cmp(b));
                 let path_changes = metrics.iter().map(|m| m.path_changes).max().unwrap_or(0);
                 let advertises_inference = self
-                    .directory
-                    .get(peer)
+                    .directory_entry(peer)
                     .map(|e| e.inference)
                     .unwrap_or(false);
                 Some(PeerStatus {
@@ -2923,8 +2994,7 @@ impl SupervisorCore {
                     path_kind,
                     relay_url,
                     advertises_inference: self
-                        .directory
-                        .get(id)
+                        .directory_entry(id)
                         .map(|e| e.inference)
                         .unwrap_or(false),
                 }
@@ -3066,8 +3136,7 @@ impl SupervisorCore {
         {
             Some(p) => (p.relay_url.clone(), p.hints.clone()),
             None => (
-                self.directory
-                    .get(&audience_endpoint)
+                self.directory_entry(&audience_endpoint)
                     .and_then(|e| e.relay_url.clone()),
                 vec![],
             ),
@@ -3572,7 +3641,7 @@ impl MeshSupervisor {
             keepalive: cfg.keepalive,
             static_peers: cfg.static_peers,
             local_id: endpoint_id,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             installed,
             ceiling,
             relay_selection: cfg.relay_selection,
@@ -4005,6 +4074,12 @@ mod tests {
     }
 
     /// Start a supervisor with the test tap installed.
+    /// A stand-in coordinator id for tests that model ONE directory source.
+    /// R29 keys the directory by the coordinator that answered; a test with a
+    /// single source keeps its pre-R29 semantics exactly (its own empty
+    /// listing still clears its own slice).
+    const TEST_COORD: MeshId = [0xc0; 32];
+
     async fn start_tapped(cfg: MeshConfig) -> (mpsc::UnboundedReceiver<TapEvent>, MeshSupervisor) {
         let mut sup = MeshSupervisor::start(cfg).await.unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
@@ -5399,7 +5474,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id: id_a,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -5527,7 +5602,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id: id_a,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -6694,7 +6769,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id: id_a,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -6734,6 +6809,7 @@ mod tests {
         };
         core.on_tick(Some(snap));
         let dir_entry = |relay: &str| Event::DirectoryListing {
+            source: TEST_COORD,
             entries: vec![crate::coord::NodeAddr {
                 endpoint_id: id_p.to_vec(),
                 services: vec!["presence".into()],
@@ -6831,7 +6907,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id: id_a,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -6906,6 +6982,7 @@ mod tests {
         core.registry.entry(id_x).or_default().push(x_entry);
         // The directory advertises inference for dev-d only.
         core.on_event(Event::DirectoryListing {
+            source: TEST_COORD,
             entries: vec![
                 crate::coord::NodeAddr {
                     endpoint_id: id_d.to_vec(),
@@ -7072,7 +7149,7 @@ mod tests {
             keepalive: inert_keepalive(),
             static_peers: vec![],
             local_id: id_a,
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -7559,6 +7636,7 @@ mod tests {
             published_at_unix: 1,
         };
         sup.core.on_event(Event::DirectoryListing {
+            source: TEST_COORD,
             entries: vec![
                 entry(id_self, vec!["presence"], None),
                 entry(id_m, vec!["presence"], Some("https://dir.example")),
@@ -7598,6 +7676,105 @@ mod tests {
             "a non-member is never dialed, presence or not"
         );
         assert!(sup.core.redial.contains_key(&id_m));
+    }
+
+    /// M8/R29 — one coordinator's listing replaces only ITS OWN slice.
+    ///
+    /// `Event::DirectoryListing` carried no source and the arm was a full
+    /// `self.directory = …`. Every coordinator client — static
+    /// `[[mesh.coordinators]]` entries AND every byzantion/5.4 derived target
+    /// — sends that event from its own `poll_once` on its own poll interval,
+    /// so with N > 1 the map was whatever the last responder said: coordinator
+    /// B's answer blanked coordinator A's rows until A polled again, and an
+    /// empty or lagging answer blanked the fleet's derived dialing outright.
+    /// Consequence is churn/availability, never authority (membership gates at
+    /// dial AND at admission) — which is why the fix is a bounded map, not a
+    /// trust decision.
+    #[tokio::test]
+    async fn a_second_coordinators_listing_replaces_only_its_own_directory_slice() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_self = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let (id_m, id_n) = ([1u8; 32], [2u8; 32]);
+        let (coord_a, coord_b) = ([0xa1u8; 32], [0xb2u8; 32]);
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_m, "00000000-0000-4000-8000-0000000000d2"),
+            (id_n, "00000000-0000-4000-8000-0000000000d3"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let entry = |id: [u8; 32]| coord::NodeAddr {
+            endpoint_id: id.to_vec(),
+            services: vec!["presence".to_string()],
+            relay_url: None,
+            published_at_unix: 1,
+        };
+        let target_ids = |core: &SupervisorCore| {
+            let mut ids: Vec<MeshId> = core.directory_union().keys().copied().collect();
+            ids.sort();
+            ids
+        };
+
+        // A knows about M.
+        sup.core.on_event(Event::DirectoryListing {
+            source: coord_a,
+            entries: vec![entry(id_m)],
+        });
+        assert_eq!(target_ids(&sup.core), vec![id_m]);
+
+        // B answers next and knows only about N. Pre-fix this REPLACED the
+        // whole map and M vanished from derived dialing until A polled again.
+        sup.core.on_event(Event::DirectoryListing {
+            source: coord_b,
+            entries: vec![entry(id_n)],
+        });
+        assert_eq!(
+            target_ids(&sup.core),
+            vec![id_m, id_n],
+            "each coordinator contributes its own slice; neither blanks the other"
+        );
+        let mut dialed: Vec<MeshId> = sup.core.dial_targets().iter().map(|t| t.id).collect();
+        dialed.sort();
+        assert_eq!(dialed, vec![id_m, id_n], "both members stay dialable");
+
+        // B goes empty — "I know of nobody". That clears B's slice and
+        // NOTHING else.
+        sup.core.on_event(Event::DirectoryListing {
+            source: coord_b,
+            entries: vec![],
+        });
+        assert_eq!(
+            target_ids(&sup.core),
+            vec![id_m],
+            "an empty listing clears only its own source"
+        );
+
+        // And a listing is length-capped: it is remote-supplied and had no
+        // bound of any kind.
+        let flood: Vec<coord::NodeAddr> = (0..(MAX_DIRECTORY_ENTRIES_PER_LISTING + 500))
+            .map(|i| {
+                let mut id = [0u8; 32];
+                id[0..8].copy_from_slice(&(i as u64).to_le_bytes());
+                id[31] = 0x7f; // never collides with id_m / id_n / self
+                entry(id)
+            })
+            .collect();
+        sup.core.on_event(Event::DirectoryListing {
+            source: coord_b,
+            entries: flood,
+        });
+        assert_eq!(
+            sup.core.directory.get(&coord_b).map(HashMap::len),
+            Some(MAX_DIRECTORY_ENTRIES_PER_LISTING),
+            "a listing contributes at most the cap"
+        );
     }
 
     /// M8/R28 — a coordinator-supplied directory cannot grow the
@@ -7651,7 +7828,10 @@ mod tests {
                 fake[1] = i;
                 entries.push(entry(fake, Some("https://evil.example")));
             }
-            sup.core.on_event(Event::DirectoryListing { entries });
+            sup.core.on_event(Event::DirectoryListing {
+                source: TEST_COORD,
+                entries,
+            });
             let targets = sup.core.dial_targets();
             assert!(
                 sup.core.stripped_hint_warned.is_empty(),
@@ -7703,6 +7883,7 @@ mod tests {
         let (_tap, mut sup) = start_tapped(cfg).await;
 
         sup.core.on_event(Event::DirectoryListing {
+            source: TEST_COORD,
             entries: vec![coord::NodeAddr {
                 endpoint_id: id_m.to_vec(),
                 services: vec!["presence".to_string()],
@@ -8052,7 +8233,7 @@ mod tests {
             static_peers: vec![],
             local_id,
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
-            directory: HashMap::new(),
+            directory: BTreeMap::new(),
             coord: None,
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
@@ -8949,6 +9130,7 @@ mod tests {
         // (excluded — static wins), a member (derived), a stranger whose
         // entry the advisory directory carries but membership refuses.
         core.on_event(Event::DirectoryListing {
+            source: TEST_COORD,
             entries: vec![
                 entry(id_self),
                 entry(id_static),
@@ -8972,7 +9154,10 @@ mod tests {
 
         // The derived target stops advertising: its client cancels; the
         // serving-directory one stays.
-        core.on_event(Event::DirectoryListing { entries: vec![] });
+        core.on_event(Event::DirectoryListing {
+            source: TEST_COORD,
+            entries: vec![],
+        });
         core.reconcile_coordinator_clients();
         let token = core.coord_clients.get(&id_srv).cloned();
         assert_eq!(
@@ -9779,7 +9964,7 @@ mod tests {
                 static_peers: vec![],
                 local_id: c.local_id,
                 rejection_throttle: Mutex::new(RejectionThrottle::default()),
-                directory: HashMap::new(),
+                directory: BTreeMap::new(),
                 coord: None,
                 coord_clients: HashMap::new(),
                 static_coordinator_ids: HashSet::new(),
