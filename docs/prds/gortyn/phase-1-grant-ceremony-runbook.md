@@ -60,10 +60,12 @@ standing `verify_snapshot`/`dump_members` pair.
 - [ ] Fleet healthy at the current epoch: `proxenos-test-client fleet
       status` shows the expected members and `installed_epoch`; capture it
       (it is also the compose input's cross-check).
-- [ ] The subject user uuid in hand: any recent audit row's `actor_user`
-      on the seat(s) the grants bind (`proxenos-test-client query-audit
-      --limit 5`). A grant's `subject_user` is the seat's local human
-      UserId — a wrong uuid authorizes nobody, visibly, in audit mode.
+- [ ] The subject user uuid in hand: an audit row's `actor_user` on the
+      seat(s) the grants bind (`proxenos-test-client query-audit --limit 5`
+      — the query returns OLDEST rows first, which lands on the
+      authoritative `user.created` row and its `username`). A grant's
+      `subject_user` is the seat's local human UserId — a wrong uuid
+      authorizes nobody, visibly, in audit mode.
 - [ ] Per-seat `[grants]` posture confirmed `off` (or absent) everywhere —
       this ceremony installs; the arming runbook arms.
 - [ ] Bitwarden vault UNLOCKED before any SSH; evidence dir staged
@@ -108,8 +110,9 @@ Write the grants manifest — the COMPLETE desired standing set:
         ],
         "any_request_class": false, "request_classes": ["small"]
       },
-      "not_before_unix": 0,
-      "expires_at_unix": 1234567890,      // ≤ the class ceiling from now
+      "not_before_unix": 1786402756,      // ≈ compose-time now, never 0 — the
+                                          // ceiling binds expires − not_before
+      "expires_at_unix": 1788994756,      // here +30 d; ≤ the class ceiling
       "use_count": 500,                   // optional; spent per ATTEMPT
       "human_in_loop": false
     }
@@ -200,7 +203,8 @@ interval, default 5 s):
    epoch-`$NEW_EPOCH` bytes (the standing per-epoch discipline).
 2. `grant-set.bin` → `[grants].set_path` (default
    `<state_dir>/mesh/grant-set.bin`) ← the seq-`$SEQ` bytes.
-3. Read back, ALL of:
+3. Read back, ALL of (`query-audit` prints OLDEST rows first — reach the
+   newest with a generous `--limit` and take the tail):
    - `query-audit --kind mesh.snapshot_installed` newest row at
      `$NEW_EPOCH`;
    - `query-audit --kind grant.set_installed` newest row at `seq=$SEQ`

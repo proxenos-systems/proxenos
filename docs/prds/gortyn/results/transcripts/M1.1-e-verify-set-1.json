@@ -1,0 +1,22 @@
+{
+  "dropped_duplicate_ids": [],
+  "dropped_unverifiable": 0,
+  "issued_at_unix": 1787096972,
+  "record_count": 1,
+  "records": [
+    {
+      "class": "inference-egress",
+      "expires_at_unix": 1789685956,
+      "grant_id": "offload-hosted-fallback-mac-dev",
+      "human_in_loop": false,
+      "not_before_unix": 1787093956,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 500
+    }
+  ],
+  "refresh_interval_secs": 2592000,
+  "scope_device_uuid": null,
+  "seq": 1,
+  "verified": true
+}
