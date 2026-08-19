@@ -607,19 +607,24 @@ pub struct LocalEngineProbe {
     pub error: Option<String>,
 }
 
-/// Launch-at-login (LaunchAgent) state for the Settings toggle
-/// (v1.0/8.6). `available` is false when the app isn't running from a
-/// `.app` bundle (a dev `cargo run`), so the toggle disables itself
-/// rather than register a dev binary.
+/// Launch-at-login state for the Settings toggle (v1.0/8.6) — the
+/// macOS LaunchAgent and the Linux systemd user service report through
+/// the same shape. `available` is false when the app isn't running from
+/// a `.app` bundle / has no resolvable `proxd` (a dev `cargo run`), so
+/// the toggle disables itself rather than register a dev binary.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct LaunchAgentStatus {
     /// Whether launch-at-login can be managed here (running from a
     /// bundle with a sibling `proxd`).
     pub available: bool,
-    /// Whether the LaunchAgent plist is installed (the toggle is on).
+    /// Whether the daemon is registered to start at login (the toggle is
+    /// on): on macOS the LaunchAgent plist is installed; on Linux systemd
+    /// reports the user unit ENABLED — not merely that the unit file
+    /// exists, which a hand `systemctl --user disable` leaves behind.
     pub registered: bool,
-    /// Whether launchd currently reports the agent loaded/running.
+    /// Whether the service manager currently reports the daemon
+    /// loaded/running (launchd `print`; systemd `is-active`).
     pub running: bool,
     /// The resolved bundled `proxd` path; `None` when not bundled.
     pub proxd_path: Option<String>,
