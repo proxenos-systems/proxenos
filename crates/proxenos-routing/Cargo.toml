@@ -21,6 +21,10 @@ prost.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+# Snapshot BUILD-time only (`merge_fleet`'s backend-id collision refusal) —
+# `decide` itself stays pure and silent. Already transitive via proxenos-audit
+# and sqlx, so making it direct is graph-neutral.
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -24,7 +24,7 @@
 //! point). Until 4.2 feeds the fleet view, only synthetic test snapshots
 //! populate the remote side.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use proxenos_pools::{
     BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, PeerFleetSlice, Pool,
@@ -182,15 +182,57 @@ impl RegistrySnapshot {
     /// place remote state enters a routing decision. Each slice's views land
     /// in [`RegistrySnapshot::remote_backends`] as [`RemoteBackendEntry`]
     /// (stamped with the slice's origin/presence/RTT) and its pools append
-    /// to [`RegistrySnapshot::pools`]. A view whose id collides with a LOCAL
-    /// backend is skipped — local state is authoritative (and
-    /// [`RegistrySnapshot::backend_ref_for`] would resolve it locally
-    /// anyway). `fleet_use_patterns` is untouched: the operator scope is a
-    /// separate input, not fleet-view state.
+    /// to [`RegistrySnapshot::pools`]. `fleet_use_patterns` is untouched: the
+    /// operator scope is a separate input, not fleet-view state.
+    ///
+    /// ## Backend-id collisions are FIRST-WRITER-WINS, on both axes
+    ///
+    /// A backend id in a [`CrossNodeBackendView`] is SELF-REPORTED by the
+    /// peer that published it, so a misbehaving member can claim an id it
+    /// does not own.
+    ///
+    /// - **vs. a LOCAL backend:** the view is skipped — local state is
+    ///   authoritative, and [`RegistrySnapshot::backend_ref_for`] resolves
+    ///   the id locally anyway. Pools still merge (they resolve to the local
+    ///   entry, which is the correct answer).
+    /// - **vs. ANOTHER PEER's view (M5/R13):** the view is skipped AND that
+    ///   slice's pools referencing the collided id are dropped. This arm used
+    ///   to be a plain `insert`, i.e. LAST-writer-wins — and because
+    ///   `FleetView::read` sorts slices by `device_uuid`, the lexicographically
+    ///   greatest uuid won deterministically while BOTH peers' pools stayed
+    ///   merged. Peer A's pool rows then resolved through `backend_ref_for` to
+    ///   peer B's entry and inherited B's `origin_device_uuid`, which
+    ///   `engine` stamps into [`crate::RemoteOrigin`] and dispatch dials: B
+    ///   received inference traffic addressed to A's pools. Dropping the
+    ///   colliding slice's pools is what makes the refusal complete — a
+    ///   retained pool with no resolvable backend would be dropped by the
+    ///   engine anyway, but only silently and only by accident.
+    ///
+    /// A device_uuid is phone-allocated (ADR 0030), so a hijacker cannot
+    /// choose one; first-writer-wins therefore also means a peer can only ever
+    /// be shadowed by a member whose uuid sorts lower, never by a fresh
+    /// identity of the attacker's choosing.
     pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) {
         for slice in slices {
+            // Ids this slice may not claim: already local, or already held by
+            // a DIFFERENT peer.
+            let mut refused: HashSet<BackendInstanceId> = HashSet::new();
             for view in &slice.views {
                 if self.backends.contains_key(&view.id) {
+                    // Local wins; the pools still resolve locally, so they are
+                    // deliberately NOT refused here.
+                    continue;
+                }
+                if let Some(held) = self.remote_backends.get(&view.id)
+                    && held.origin_device_uuid != slice.device_uuid
+                {
+                    tracing::warn!(
+                        backend_id = %view.id,
+                        claimed_by = %slice.device_uuid,
+                        held_by = %held.origin_device_uuid,
+                        "remote_backend_id_collision: view and its pools refused"
+                    );
+                    refused.insert(view.id);
                     continue;
                 }
                 self.remote_backends.insert(
@@ -203,7 +245,17 @@ impl RegistrySnapshot {
                     },
                 );
             }
-            self.pools.extend(slice.pools.iter().cloned());
+            if refused.is_empty() {
+                self.pools.extend(slice.pools.iter().cloned());
+            } else {
+                self.pools.extend(
+                    slice
+                        .pools
+                        .iter()
+                        .filter(|p| !refused.contains(&p.backend_instance))
+                        .cloned(),
+                );
+            }
         }
     }
 

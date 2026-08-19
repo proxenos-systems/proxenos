@@ -526,3 +526,131 @@ fn merge_fleet_skips_a_view_colliding_with_a_local_backend() {
         "the colliding id resolves locally"
     );
 }
+
+/// M5/R13 — a peer-vs-peer backend-id collision is FIRST-writer-wins, and the
+/// loser's pools go with it.
+///
+/// Backend ids in a `CrossNodeBackendView` are self-reported, so an admitted
+/// peer can claim another member's id. `FleetView::read` sorts slices by
+/// `device_uuid`, so pre-fix the lexicographically GREATEST uuid won the plain
+/// `insert` — deterministically — while BOTH peers' pools were appended
+/// unconditionally outside the collision check. Peer A's pools then resolved
+/// through `backend_ref_for` to peer B's entry and inherited B's
+/// `origin_device_uuid`, which the engine stamps into `RemoteOrigin` and
+/// `endpoint::dispatch` dials. That is a routing hijack: B receives inference
+/// traffic addressed to A's pools.
+#[test]
+fn merge_fleet_refuses_a_second_peers_claim_on_a_held_backend_id() {
+    // "a-..." sorts before "z-...", so `read` yields A first and Z second —
+    // i.e. Z is the LATER writer, which is exactly the pre-fix winner.
+    const A_UUID: &str = "a-first-writer-device-uuid";
+    const Z_UUID: &str = "z-second-writer-device-uuid";
+
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        A_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(9), "alpha", A_UUID)
+                .build()
+                .view,
+        ],
+        vec![
+            PoolBuilder::new(pid(10), bid(9), "shared-model")
+                .on_node("alpha")
+                .build(),
+        ],
+        None,
+        t0,
+    );
+    fv.ingest(
+        Z_UUID,
+        // Z claims the SAME backend id A already holds.
+        vec![
+            RemoteBackendBuilder::new(bid(9), "zeta", Z_UUID)
+                .build()
+                .view,
+        ],
+        vec![
+            PoolBuilder::new(pid(20), bid(9), "shared-model")
+                .on_node("zeta")
+                .build(),
+        ],
+        None,
+        t0,
+    );
+
+    let mut snap = SnapshotBuilder::new().build();
+    snap.merge_fleet(&fv.read(t0));
+
+    let held = snap
+        .remote_backends
+        .get(&bid(9))
+        .expect("the id stays occupied");
+    assert_eq!(
+        held.origin_device_uuid, A_UUID,
+        "first writer keeps the id; the later claim must not overwrite it"
+    );
+    let pool_ids: Vec<_> = snap.pools.iter().map(|p| p.id).collect();
+    assert_eq!(
+        pool_ids,
+        vec![pid(10)],
+        "the refused slice's pools are dropped with its view — a retained row \
+         would resolve to the FIRST writer's entry and be dialed at it"
+    );
+    // And nothing in the snapshot points traffic for a Z-authored pool at A.
+    for p in &snap.pools {
+        let origin = snap
+            .backend_ref_for(p)
+            .and_then(|b| b.remote().map(|r| r.origin_device_uuid.clone()));
+        assert_eq!(origin, Some(A_UUID.to_string()));
+    }
+}
+
+/// The same peer re-publishing its own view is NOT a collision — a slice
+/// refresh must keep updating in place (`present`/`rtt_ms` track liveness).
+#[test]
+fn merge_fleet_lets_a_peer_update_its_own_backend_entry() {
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        ODIN_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID)
+                .budget(4)
+                .build()
+                .view,
+        ],
+        vec![
+            PoolBuilder::new(pid(2), bid(2), "m")
+                .on_node("odin")
+                .build(),
+        ],
+        Some(11),
+        t0,
+    );
+    // A refresh from the SAME peer with a changed budget.
+    fv.ingest(
+        ODIN_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID)
+                .budget(9)
+                .build()
+                .view,
+        ],
+        vec![
+            PoolBuilder::new(pid(2), bid(2), "m")
+                .on_node("odin")
+                .build(),
+        ],
+        Some(22),
+        t0,
+    );
+
+    let mut snap = SnapshotBuilder::new().build();
+    snap.merge_fleet(&fv.read(t0));
+    let held = snap.remote_backends.get(&bid(2)).expect("entry present");
+    assert_eq!(held.view.concurrency_budget, 9, "own-slice refresh applies");
+    assert_eq!(held.rtt_ms, Some(22));
+    assert_eq!(snap.pools.len(), 1, "the peer's pools still merge");
+}
