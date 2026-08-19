@@ -638,6 +638,8 @@ impl NativeMacOsVmBackend {
         for entry in &spec.env {
             match &entry.value {
                 EnvValue::Literal(v) => {
+                    // R24: refuse before it can reach a kernel command line.
+                    super::validate_cmdline_env_literal(&entry.name, v)?;
                     literal_env.push(format!("{}={v}", entry.name));
                 }
                 EnvValue::Credential {
@@ -788,6 +790,8 @@ impl NativeMacOsVmBackend {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
+        // R24: bound the assembled command line before the VM exists.
+        super::check_kernel_cmdline_budget(&cmdline)?;
 
         let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
             &spec,

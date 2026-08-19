@@ -628,7 +628,11 @@ impl FirecrackerBackend {
         let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
         for entry in &spec.env {
             match &entry.value {
-                EnvValue::Literal(v) => literal_env.push(format!("{}={v}", entry.name)),
+                EnvValue::Literal(v) => {
+                    // R24: refuse before it can reach a kernel command line.
+                    super::validate_cmdline_env_literal(&entry.name, v)?;
+                    literal_env.push(format!("{}={v}", entry.name));
+                }
                 EnvValue::Credential {
                     handle_id,
                     operation,
@@ -703,6 +707,8 @@ impl FirecrackerBackend {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
+        // R24: bound the assembled command line before the VM exists.
+        super::check_kernel_cmdline_budget(&cmdline)?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
         // VMM exists (plain UDS paths need no VM — even simpler than
