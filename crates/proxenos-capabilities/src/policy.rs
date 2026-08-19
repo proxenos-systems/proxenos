@@ -293,25 +293,61 @@ impl AllowedDestination {
         }
     }
 
+    /// The concrete port set this destination admits for `protocol` —
+    /// the same resolution [`Self::admits`] performs, lifted out so the
+    /// `is_subset_of` lattice can compare the two sides on identical
+    /// terms.
+    ///
+    /// An empty [`Self::ports`] resolves to the protocol's scheme
+    /// default (443/80/22); a non-empty list is returned as-is.
+    /// An **empty result** therefore means "admits nothing on this
+    /// protocol" — the `Tcp`-with-no-explicit-ports case.
+    ///
+    /// This is the port axis alone: it deliberately does not consult
+    /// [`Self::protocols`], so a caller comparing two destinations must
+    /// gate on protocol membership itself (as `is_subset_of` does).
+    pub fn effective_ports(&self, protocol: Protocol) -> Vec<u16> {
+        if self.ports.is_empty() {
+            default_port(protocol).into_iter().collect()
+        } else {
+            self.ports.clone()
+        }
+    }
+
     /// Returns `true` iff every concrete (host, port, protocol)
     /// triple that `self` admits is also admitted by `parent`.
+    ///
+    /// The port comparison runs **per protocol**, over each side's
+    /// [`effective_ports`](Self::effective_ports) — the lattice must
+    /// agree with [`admits`](Self::admits), which is the function that
+    /// decides a live connection, so both sides resolve an empty
+    /// `ports` list to the scheme default before they are compared. A
+    /// protocol the parent does not carry contributes the empty set,
+    /// which is what makes the protocol-subset rule fall out of the
+    /// same comparison.
+    ///
+    /// The relation is sound (it never admits a triple `parent`
+    /// refuses) and exact on the port and protocol axes. The one
+    /// remaining conservatism is the host axis: a destination that
+    /// admits nothing at all (every protocol resolving to an empty
+    /// port set) is still refused when its host pattern is not
+    /// subsumed, even though a vacuous child is trivially contained.
     fn is_subset_of(&self, parent: &AllowedDestination) -> bool {
         if !self.host_pattern.is_subset_of(&parent.host_pattern) {
             return false;
         }
-        // Parent with empty `ports` covers every port; otherwise the
-        // child's ports must be a subset of the parent's set.
-        if !parent.ports.is_empty() {
-            let child_ports_subsumed = self.ports.iter().all(|p| parent.ports.contains(p))
-                    // If the child also has empty ports it means "all
-                    // ports"; the parent has restricted ports, so the
-                    // child cannot be a subset.
-                    && !self.ports.is_empty();
-            if !child_ports_subsumed {
-                return false;
-            }
-        }
-        self.protocols.iter().all(|p| parent.protocols.contains(p))
+        self.protocols.iter().all(|&protocol| {
+            // A protocol the parent does not declare admits nothing
+            // there, so any port the child admits on it is a widening.
+            let parent_ports = if parent.protocols.contains(&protocol) {
+                parent.effective_ports(protocol)
+            } else {
+                Vec::new()
+            };
+            self.effective_ports(protocol)
+                .iter()
+                .all(|port| parent_ports.contains(port))
+        })
     }
 }
 
@@ -560,17 +596,67 @@ mod tests {
         assert!(d.is_subset_of(&d));
     }
 
+    // The two mirror cases of the empty-`ports` rule. Both assertions
+    // were inverted before the lattice was made to agree with `admits`
+    // (M4 / `docs/future/0060`): an empty parent list used to skip the
+    // port comparison entirely, and an empty child list used to be
+    // refused outright.
+
     #[test]
-    fn parent_empty_ports_subsumes_any_child_ports() {
+    fn parent_empty_ports_is_the_scheme_default_not_every_port() {
         let parent = dest(glob("github.com"), &[], &[Protocol::Https]);
+        // The parent admits 443 and nothing else, so a child naming
+        // 8443 is a widening even though the parent's list is empty.
+        assert!(!parent.admits("api.github.com", 8443, Protocol::Https));
         let child = dest(exact("api.github.com"), &[443, 8443], &[Protocol::Https]);
-        assert!(child.is_subset_of(&parent));
+        assert!(!child.is_subset_of(&parent));
+        // The same child restricted to the parent's effective set is
+        // admitted.
+        let narrowed = dest(exact("api.github.com"), &[443], &[Protocol::Https]);
+        assert!(narrowed.is_subset_of(&parent));
     }
 
     #[test]
-    fn child_empty_ports_widens_against_restricted_parent() {
+    fn child_empty_ports_is_the_scheme_default_under_a_restricted_parent() {
         let parent = dest(glob("github.com"), &[443], &[Protocol::Https]);
         let child = dest(exact("api.github.com"), &[], &[Protocol::Https]);
+        // The child admits 443 and nothing else, which the parent
+        // already allows — refusing it was over-restrictive.
+        assert!(child.is_subset_of(&parent));
+        // A parent that does not carry the scheme default still
+        // refuses the same child.
+        let narrower = dest(glob("github.com"), &[8443], &[Protocol::Https]);
+        assert!(!child.is_subset_of(&narrower));
+    }
+
+    #[test]
+    fn effective_ports_resolves_the_scheme_default_per_protocol() {
+        let empty = dest(
+            exact("api.github.com"),
+            &[],
+            &[Protocol::Https, Protocol::Ssh, Protocol::Tcp],
+        );
+        assert_eq!(empty.effective_ports(Protocol::Https), vec![443]);
+        assert_eq!(empty.effective_ports(Protocol::Http), vec![80]);
+        assert_eq!(empty.effective_ports(Protocol::Ssh), vec![22]);
+        // `Tcp` has no scheme default: the destination admits nothing.
+        assert!(empty.effective_ports(Protocol::Tcp).is_empty());
+
+        let explicit = dest(exact("api.github.com"), &[8443], &[Protocol::Https]);
+        assert_eq!(explicit.effective_ports(Protocol::Https), vec![8443]);
+        // An explicit list is protocol-independent.
+        assert_eq!(explicit.effective_ports(Protocol::Ssh), vec![8443]);
+    }
+
+    #[test]
+    fn per_protocol_expansion_refuses_a_port_borrowed_from_another_protocol() {
+        // The case a naive union expansion gets wrong: expanding the
+        // parent to {443} ∪ {22} would admit this child. Per protocol
+        // the parent resolves Https to 443 only, so it must not.
+        let parent = dest(glob("github.com"), &[], &[Protocol::Https, Protocol::Ssh]);
+        let child = dest(exact("api.github.com"), &[22], &[Protocol::Https]);
+        assert!(!parent.admits("api.github.com", 22, Protocol::Https));
+        assert!(child.admits("api.github.com", 22, Protocol::Https));
         assert!(!child.is_subset_of(&parent));
     }
 
@@ -583,6 +669,174 @@ mod tests {
             &[Protocol::Https, Protocol::Ssh],
         );
         assert!(!child.is_subset_of(&parent));
+    }
+
+    /// One shared table over which `is_subset_of` (the lattice) and
+    /// `admits` (the enforcement function the egress proxy runs) must
+    /// agree. The oracle is exhaustive: for every (host, port,
+    /// protocol) triple in a fixed universe, containment under `admits`
+    /// is computed directly and compared against the lattice verdict.
+    ///
+    /// The two readings of an empty `ports` list disagreeing on exactly
+    /// this table is what M4 / `docs/future/0060` recorded.
+    #[test]
+    fn lattice_and_enforcement_agree_on_a_shared_table() {
+        /// How the lattice verdict is expected to relate to exhaustive
+        /// containment under `admits`.
+        enum Agreement {
+            /// The lattice verdict equals containment.
+            Exact,
+            /// The lattice refuses a pair containment allows — the
+            /// documented host-axis conservatism for a destination that
+            /// admits nothing at all.
+            ConservativeRefusal,
+        }
+        use Agreement::{ConservativeRefusal, Exact};
+
+        const HOSTS: &[&str] = &[
+            "api.github.com",
+            "deep.api.github.com",
+            "github.com",
+            "gitlab.com",
+            "registry.npmjs.org",
+        ];
+        const PORTS: &[u16] = &[22, 80, 443, 8443, 9418];
+        const PROTOCOLS: &[Protocol] = &[
+            Protocol::Https,
+            Protocol::Http,
+            Protocol::Ssh,
+            Protocol::Tcp,
+        ];
+
+        let cases: Vec<(&str, AllowedDestination, AllowedDestination, Agreement)> = vec![
+            (
+                "reflexive, explicit ports",
+                dest(exact("api.github.com"), &[443], &[Protocol::Https]),
+                dest(exact("api.github.com"), &[443], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "reflexive, empty ports",
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "host and port narrowing",
+                dest(exact("api.github.com"), &[443], &[Protocol::Https]),
+                dest(glob("github.com"), &[443, 8443], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "M4: empty parent, child names an extra port",
+                dest(exact("api.github.com"), &[443, 8443], &[Protocol::Https]),
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "M4: empty parent, child names only the default",
+                dest(exact("api.github.com"), &[443], &[Protocol::Https]),
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "M4 mirror: empty child under a parent carrying the default",
+                dest(exact("api.github.com"), &[], &[Protocol::Https]),
+                dest(glob("github.com"), &[443], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "M4 mirror: empty child under a parent missing the default",
+                dest(exact("api.github.com"), &[], &[Protocol::Https]),
+                dest(glob("github.com"), &[8443], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "no union: child borrows the parent's other protocol default",
+                dest(exact("api.github.com"), &[22], &[Protocol::Https]),
+                dest(glob("github.com"), &[], &[Protocol::Https, Protocol::Ssh]),
+                Exact,
+            ),
+            (
+                "protocol widening",
+                dest(
+                    exact("api.github.com"),
+                    &[443],
+                    &[Protocol::Https, Protocol::Ssh],
+                ),
+                dest(exact("api.github.com"), &[443], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "protocol widening via the scheme default",
+                dest(exact("api.github.com"), &[], &[Protocol::Ssh]),
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "http default",
+                dest(exact("api.github.com"), &[], &[Protocol::Http]),
+                dest(glob("github.com"), &[80], &[Protocol::Http]),
+                Exact,
+            ),
+            (
+                "ssh default",
+                dest(exact("api.github.com"), &[22], &[Protocol::Ssh]),
+                dest(glob("github.com"), &[], &[Protocol::Ssh]),
+                Exact,
+            ),
+            (
+                "tcp: empty parent admits nothing, explicit child is a widening",
+                dest(exact("api.github.com"), &[9418], &[Protocol::Tcp]),
+                dest(glob("github.com"), &[], &[Protocol::Tcp]),
+                Exact,
+            ),
+            (
+                "tcp: a vacuous protocol rides along a real one",
+                dest(
+                    exact("api.github.com"),
+                    &[],
+                    &[Protocol::Https, Protocol::Tcp],
+                ),
+                dest(glob("github.com"), &[], &[Protocol::Https]),
+                Exact,
+            ),
+            (
+                "vacuous child, unrelated host — refused on the host axis",
+                dest(exact("gitlab.com"), &[], &[Protocol::Tcp]),
+                dest(glob("github.com"), &[443], &[Protocol::Https]),
+                ConservativeRefusal,
+            ),
+        ];
+
+        for (name, child, parent, agreement) in cases {
+            let lattice = child.is_subset_of(&parent);
+            let contained = HOSTS.iter().all(|h| {
+                PORTS.iter().all(|&port| {
+                    PROTOCOLS.iter().all(|&proto| {
+                        !child.admits(h, port, proto) || parent.admits(h, port, proto)
+                    })
+                })
+            });
+
+            // Soundness holds unconditionally: the lattice never admits
+            // a child that widens what `admits` lets past the parent.
+            assert!(
+                !lattice || contained,
+                "{name}: is_subset_of admitted a child that widens `admits`"
+            );
+            match agreement {
+                Exact => assert_eq!(
+                    lattice, contained,
+                    "{name}: lattice={lattice} but exhaustive containment={contained}"
+                ),
+                ConservativeRefusal => assert!(
+                    !lattice && contained,
+                    "{name}: expected a conservative refusal (lattice=false, \
+                     containment=true), got lattice={lattice} containment={contained}"
+                ),
+            }
+        }
     }
 
     // ---- NetworkPolicy construction (R1, R3) ----
