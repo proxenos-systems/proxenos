@@ -311,7 +311,8 @@ back into this file.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `SandboxControlHello.nonce` is never persisted.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
-  ALWAYS cgroup-scoped, never a raw `kill(pid)`.
+  ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
+  `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —

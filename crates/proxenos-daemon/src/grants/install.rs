@@ -46,6 +46,16 @@ use tokio_util::sync::CancellationToken;
 /// append-only `source` vocabulary — rather than as a second installer with its
 /// own gate. The alternative was to add each arm with its path, which is how a
 /// vocabulary that must stay append-only acquires a rename.
+///
+/// **Before wiring `Coordinator` or `Publish`, build R27's emission bound at
+/// [`install_grant_set`].** The mesh supervisor's `RejectionThrottle` bounds
+/// `mesh.snapshot_rejected` per source, and it does NOT extend here: that gate
+/// lives in `proxenos-mesh` and shares no code with this one. Both variants are
+/// remote-driven, the three `grant.*` kinds are append-only, and the audit chain
+/// has no retention, prune or vacuum path — so an unbounded refusal row is a
+/// permanent disk fill plus a growing `verify_chain` cost. Today the only
+/// production caller is pinned to `File` and dedups on a `last_bytes` memo,
+/// which is the whole reason this is latent. `docs/future/0077`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GrantSetSource {
     /// The on-disk artifact at `[grants].set_path`, polled by

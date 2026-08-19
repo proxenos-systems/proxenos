@@ -2,7 +2,13 @@
 
 > **Status:** **CLOSED at `0.24.1`** (2026-08-19). Authored 2026-08-01 from an
 > adversarial audit run on `byzantion/phase-10`; executed against `0.24.0` after
-> a full re-verification sweep. Eight PRs off `main`, one patch bump. The
+> a full re-verification sweep. Eight PRs, one patch bump — seven authored off
+> `main` and then integrated into the close branch (#235), so `main` takes the
+> batch as a single reviewed merge rather than seven. One `> **SHIPPED in #N**`
+> stamp sits under each milestone heading below, naming that milestone's PR and
+> its own deferrals. **Deferred, named (honest-close):** R23's durable half; N6;
+> M12's second-local-account acceptance clause (`docs/future/0082`); and the
+> eight `docs/future` entries `0077`–`0085` this effort opened. The
 > as-built close is the "Close — as built" section at the end of this file;
 > **read that first, then the milestone bodies below as the audit narrative that
 > produced them.** The milestone text is deliberately NOT rewritten in place —
@@ -150,6 +156,16 @@ and an advisory alongside M1/M2. Everything else is invisible to users.
 
 ## M1 — the 9p filesystem boundary fails open
 
+> **SHIPPED in #229** (Group A). The create-time predicate now asks the LSM
+> instead of parsing a kernel version, and the serving thread closes the
+> connection rather than serving unconfined; R3 bounds the fid table on **both**
+> insert paths, with the `RLIMIT_NOFILE` budget that makes the ceiling mean
+> anything. As found, not as written here: **four** fail-open arms and an ABI
+> floor of **v1 (5.13)**. Honest gap: the positive case cannot be proven
+> end-to-end on a Landlock-less host, because a real guest mount needs a share
+> the daemon now refuses to serve there — the four-cell LSM matrix is the
+> substitute.
+
 The p9 server is the *sole* filesystem boundary between a Firecracker guest and
 the host (`invariants.md`, ADR 0026/0027). All three items below are in that
 boundary.
@@ -198,6 +214,12 @@ the ceiling.
 
 ## M2 — credentialed requests follow redirects
 
+> **SHIPPED in #230** (Group B). `Policy::none()` on **all ten** production
+> clients, not only the three credential-bearing ones: a followed hop means the
+> catalog written to the registry came from a host the operator never named.
+> Accepted risk, named at the time: a legitimately-redirecting backend now
+> probes `Unreachable` — visible and non-destructive, never silent.
+
 **R4 — the Anthropic probe replays `x-api-key` cross-host.**
 `crates/proxenos-backends/src/anthropic.rs:61-90` · **high**.
 **R5 — endpoint dispatch does the same, plus the body on 307/308.**
@@ -226,6 +248,8 @@ results in no second request and (for dispatch) the 3xx passed through verbatim.
 
 ## M2b — credential rotation is a silent no-op against the production backend
 
+> **SHIPPED in #230** (Group B).
+
 `crates/proxenos-credentials/src/backend/keyring.rs:116` · **high** · *confirmed*
 
 `KeyringBackend::put` is the only one of the three `StorageBackend` methods
@@ -251,6 +275,10 @@ test that enrolls, rotates, and then reads back through the *stored* reference,
 asserting the new bytes — plus one asserting no second account exists.
 
 ## M3 — reachable panics and unbounded input on the serving planes
+
+> **SHIPPED in #230** (Group B), R6–R10b. Two of these are not what this
+> section says: **R6 is medium**, not a persistent per-peer outage (each mesh
+> request dials fresh), and **R10b is a hard crash**, not accumulation.
 
 **R6 — the mesh serve path panics on a valid-JSON non-object body.**
 `crates/proxenos-endpoint/src/serve.rs:296` and `:412` · **high**. The
@@ -305,6 +333,12 @@ operator character, plus a test pinning the exclusive contract.
 
 ## M4 — capability lattice disagrees with enforcement on empty `ports` — **decide first**
 
+> **SHIPPED in #228** (Group G) with the app rider in **#231** (Group F);
+> `docs/future/0060` **Resolved**, its reachability paragraph corrected. Direction
+> A, full per-protocol. Deferred: `invariants.md` still says nothing about empty
+> `ports` — the full rule lives in the `network-policy.md` deep-dive
+> (`docs/future/0078`).
+
 `crates/proxenos-capabilities/src/policy.rs:302-313` vs `:289-293` · **high**.
 `is_subset_of` skips the port comparison entirely when the *parent's* `ports` is
 empty ("empty parent covers every port"), while `admits` treats empty as "the
@@ -331,6 +365,11 @@ via operator-issued grants only — but that shape is supported and documented.
 
 ## M5 — routing fails open on non-finite scores
 
+> **SHIPPED across two PRs** — R11 and R13 in **#232** (Group E), R12 in
+> **#230** (Group B). N3, a second non-finite inlet in `CostVector::validate`
+> that the audit missed, is closed in the same pass; a throughput-only fix would
+> have left the poisoning reachable.
+
 **R11 — NaN sorts first.** `crates/proxenos-routing/src/scorer.rs:352-358` ·
 **high**. A NaN/Infinity `tok_per_s` survives `clamp` (which returns `self` when
 both comparisons are false), makes `RouteExplanation::total` NaN, and the engine's
@@ -347,6 +386,13 @@ peer's slice hijack an earlier peer's backend entry** while keeping both peers'
 pools · **low**.
 
 ## M6 — lifecycle: PID reuse, leaks, and one process-global
+
+> **SHIPPED in #233** (Group C), R14–R25 plus N5 and the cross-backend parity
+> assertion. **R24 is not a medium** — the literal lands on a Linux kernel
+> cmdline parsed `split_whitespace` + last-write-wins, so one space forges
+> `init=/bin/sh`. **Deferred, named:** R23's durable half (the `arcbox-vz`
+> per-call start-completion sender) stays OPEN — severed on risk, not effort;
+> the reachable defect is closed by the shipped start-lock mitigation.
 
 The largest cluster, spanning all four sandbox backends. Grouped because the fixes
 share shape and should land with a cross-backend test.
@@ -393,6 +439,12 @@ nothing tests them together.
 
 ## M7 — egress proxy has no read deadline and no concurrency cap
 
+> **SHIPPED in #234** (Group D), M7a + M7b + N4. Proved on macOS, not the
+> devbox: `egress_uds.rs` is hermetic and unprivileged, contra this PRD's lane
+> note. Follow-up: `MAX_INFLIGHT_EGRESS = 256` was sized against a 1024 soft
+> `RLIMIT_NOFILE`, which Group A raised to 65536 the same day
+> (`docs/future/0083`).
+
 `crates/proxenos-sandbox/src/egress/proxy.rs:285-303` and `egress/mod.rs:212-226` ·
 **medium**. `read_head` awaits the client a byte at a time with no timeout —
 `MAX_HEAD_BYTES` never trips because zero bytes arrive — and every backend's accept
@@ -405,6 +457,12 @@ service. **Fix:** deadline on the head read, shared semaphore before `spawn`.
 
 ## M8 — mesh coordinator: unbounded remote-driven growth
 
+> **SHIPPED in #232** (Group E), R27–R29. R27's bound sits on the mesh install
+> gate; the claim that the gortyn grant plane *inherits* it was wrong — the two
+> gates are in different crates and share no code, so the obligation is recorded
+> instead (`docs/future/0077`). Two bounds chosen without a measurement, and said
+> so: `docs/future/0084`.
+
 **R27 — the coordinator snapshot source has no dedup or rate limit** · **high**:
 unbounded remote-driven appends to the audit chain. **R28 —
 `stripped_hint_warned` grows without bound** from directory-supplied non-member
@@ -412,6 +470,9 @@ peers · **medium**. **R29 — the fleet directory is replaced wholesale by whic
 coordinator answered last** · **medium**.
 
 ## M9 — backend adapters
+
+> **SHIPPED in #230** (Group B), R30–R32 plus N2 — the degenerate-empty defect
+> on the OpenRouter catch-all, which the audit missed.
 
 **R30 — Anthropic pagination has neither a completeness check nor a progress
 bound** (`backends/src/anthropic.rs:139-153`, **medium**): `has_more:true` with an
@@ -440,6 +501,8 @@ correct and there is nothing to retry).
 
 ## M10 — daemon and dispatch hygiene
 
+> **SHIPPED in #232** (Group E), R33–R35.
+
 **R33 — `handle_connection` skips session close and capability revoke on every
 handshake error path** (`kernel/src/dispatch/mod.rs:263`, **medium**): four `?`
 early returns sit above the cleanup block, so a client that opens a session and
@@ -454,6 +517,12 @@ unaudited if the first append fails (low).
 
 ## M11 — app
 
+> **SHIPPED in #231** (Group F), R36–R38. **Deferred, named:** R38's TS half has
+> no possible test and none is claimed — the vitest purchase was declined against
+> this PRD's own "no new dependencies", and the Rust reorder removes the only
+> reachable trigger. `round_trip`'s missing deadline was raised here and left
+> open (`docs/future/0080`).
+
 **R36 —** the Settings inference-endpoint toggle reads and writes the **default**
 state dir, not the connected daemon's (medium). **R37 —** Linux launch-at-login
 reports unit-*file* existence as "registered" rather than systemd enablement (low).
@@ -461,6 +530,15 @@ reports unit-*file* existence as "registered" rather than systemd enablement (lo
 "connected" with no session (low).
 
 ## M12 — the IPC listener's identity and ownership story
+
+> **SHIPPED in #234** (Group D), R39 + R41–R43. **The acceptance is only
+> partly executed.** Both halves of R39's fix are in and evidenced — the DACL is
+> read back off the live pipe object and peers carry real SIDs — but the clause
+> *"a second local account cannot open the host pipe"* was never run: Mjolnir has
+> no second account (`docs/future/0082`). **Also deferred:** R41's mechanism is
+> not what the sweep recorded, and a worse unrecorded defect surfaced with it —
+> freeing a descriptor does not revive the listener, so a queued peer is stranded
+> until another client connects.
 
 **R39 — the Windows host listener pipe is created with a NULL security
 descriptor.** `crates/proxenos-ipc/src/listener.rs:56-65`, `:210-212` · **high**.
@@ -653,8 +731,15 @@ second.
 
 ## Close — as built (2026-08-19, `0.24.1`)
 
-Eight PRs off `main`, none stacked, each independently revertible. One patch
-bump (the `0.18.1` precedent: a multi-fix batch on one patch, never per PR).
+Eight PRs, none stacked, each independently revertible. One patch bump (the
+`0.18.1` precedent: a multi-fix batch on one patch, never per PR).
+
+Seven were authored off `main` and then **integrated into the close branch**
+rather than merged piecemeal, so `main` moves exactly once, for a tree that has
+been reconciled and gated as a whole. That ordering is what surfaced three
+corrections no single PR could see: R27's mis-stated inheritance, M12's
+unexecuted acceptance clause, and a flaky live-tier test caught precisely
+because it reddened a tree whose diff could not reach it.
 
 **Scope delivered:** all 40 audited repo-wide findings, plus six the
 re-verification sweep added (N1–N6). **38 fixed, 2 deferred by decision.**
@@ -683,6 +768,13 @@ moved a lot that this PRD's body still states the old way:
 | R23 | "needs verification — may be a latent trap" | **live**: there is no daemon-side AVF serialization at all; the only VM-concurrency knobs in the tree are test-harness-only |
 | R24 | "`proxenos.*` token spoofing", medium | **arbitrary kernel-cmdline injection** — the literal lands on a Linux kernel command line and the guest parses `split_whitespace` + last-write-wins, so one space in a spec env value forges `init=/bin/sh`, which replaces PID 1 before the entrypoint exists |
 | M7 lane | "needs a Linux devbox" | **macOS-provable** — `egress_uds.rs` is hermetic and unprivileged. Group D never used the devbox |
+| R20 | low | **medium** — the leaked inference accept loop is a live task, and the leaked `live_control_channels` entry makes `exec_in` on a dead sandbox reach a dead channel rather than `not_found` |
+
+This table is what re-verification moved *before* execution began. Two further
+corrections arrived from execution itself and are recorded where they happened,
+not here: **R18** measured worse than written (§"Where an honest test was
+impossible"), and **R41**'s mechanism turned out not to be a hot loop, with a
+worse unrecorded defect behind it (§"Smaller items each group deferred").
 
 **Six defects the audit missed**, found by the sweep and folded into their
 group's PR: **N1** (voucher-refresh client posts the root public key with no
@@ -703,7 +795,7 @@ mutex held across a bounded send — the mechanism that makes R21 reachable),
 | #231 | F — the app | M11 (R36–R38), the M4 app rider |
 | #233 | C — sandbox lifecycle | M6 (R14–R25), N5, the cross-backend parity assertion |
 | #234 | D — connection hygiene | M7 (M7a, M7b), M12 (R39, R41–R43), N4 |
-| — | close | this section, the `0.24.1` bump, `CLAUDE.md`, `release-engineering-followups.md` |
+| #235 | close + integration | this section, the `0.24.1` bump, `CLAUDE.md`, `release-engineering-followups.md`; then the seven above merged into it one at a time, each gated on a full CI run of the integrated tree, plus `tools/fleet/fleet-lock.sh` and `docs/future/0077`–`0084` |
 
 ### Deferred by decision — not oversight
 
@@ -774,6 +866,15 @@ body. Five could not satisfy it literally, and say so rather than papering over:
   the unit file is byte-identical and present while `is-enabled` returns 1.
 - **R38's TS half** — no test is possible without the declined dependency. The
   Rust reorder removes the only reachable trigger.
+- **R39 — the one acceptance clause in this whole batch that was never executed.**
+  M12's acceptance reads *"on Windows, a second local account cannot open the host
+  pipe, and `uid_or_sid` carries a real SID"*. The second half is proven and so is
+  the Unix clause. The first is not: it needs a second local account on Mjolnir,
+  and none exists. What stands in for it is strong but is **not the same
+  statement** — `host_pipe_dacl_names_only_the_daemon_user_and_system` reads the
+  DACL back off the live pipe object, so the boundary is proven *by construction*
+  rather than by observing another principal being refused. Tracked as
+  `docs/future/0082`; the fix itself is complete and needs nothing.
 
 ### Two things the run itself surfaced, both fixed here
 
@@ -791,6 +892,67 @@ body. Five could not satisfy it literally, and say so rather than papering over:
   the test *count* did not move. Now `--checksum` plus a post-sync mtime bump,
   in both `remote-gate` and `remote-sh`. (`--exclude '.git/'` was also wrong for
   worktrees, where `.git` is a file.)
+
+### Recorded deliberately — decisions that would otherwise live only in PR bodies
+
+Almost all of these are judgements a group made and explained once, in a place
+that stops being read the moment its PR is merged. The exception is the flaky
+live-tier test, which is a genuine defect and carries its own tracker entry — it
+sits here because the *finding* belongs to this batch's history even though the
+fix does not.
+
+- **The behaviour change has no escape hatch, on purpose.** A writable host
+  `Bind` served today on a Landlock-less ≥ 5.19 host starts being refused, and no
+  loosening override was added — `PROXENOS_REQUIRE_LANDLOCK` is a *strictness*
+  knob for the test lane, not its opposite. The reasoning is that reverting, or
+  shipping a documented override, re-opens the escape the critical was about; if
+  an operator turns out to need one, adding it is a decision with a name rather
+  than a default nobody chose.
+- **Both lockfiles were verified, not regenerated.** The integration plan
+  expected `Cargo.lock` to be the one semantic hazard — the close had regenerated
+  it for `0.24.1` from `main`'s dependency graph, before the branches that add a
+  `landlock` edge, two `tracing` edges and a `windows-sys` feature. Measured, the
+  concern did not materialise: those hunks are disjoint from the version bumps,
+  so git's union produced the correct file, and `cargo metadata --locked` exits 0
+  at the root **and** in `ee/`. Worth stating because nothing else would have
+  established it — CI passes `--locked` only when installing `cargo-deny`, never
+  for the workspace build, so a stale lock is invisible to a green run.
+- **The daemon's mesh event channel (`main.rs:1407`) stays unbounded.** It was the
+  memory-side amplifier of R27, but the producer is now bounded at the gate, so
+  bounding the channel would only add a lossy path for audit events.
+- **A pool row already persisted with a non-finite value now fails `decode_pool`.**
+  Known consequence, recorded rather than expanded — exactly as a
+  `measured_at_concurrency == 0` row already behaves.
+- **One assertion deliberately not made in M2:** the `Location` header does not
+  survive to the axum client. `dispatch::respond` shapes that edge to status +
+  content-type by design; orthogonal to R5 and left alone.
+- **The `config.toml` a splice run damaged has been restored.** R36's pre-fix
+  splice, exercised from a tempdir test, wrote to
+  `~/Library/Application Support/proxenos/config.toml` — a directory no test named
+  — and stripped its `http_listen` key. That *was* R36's write half observed live,
+  and the strongest single piece of evidence in Group F. The authoring session
+  could not repair it (writes outside the worktree were sandbox-blocked); it has
+  since been restored to `http_listen = "127.0.0.1:8645"` with the damaged version
+  kept beside it as `config.toml.pre-restore.bak`. Nothing further is owed.
+- **A live-tier test was found flaky, on a tree that could not have caused it.**
+  `live_vm_oom_classified_memory_limit_exceeded` failed both nextest tries during
+  the integration merge of the group that touches **no file in
+  `proxenos-sandbox`**. A re-run of the identical commit went fail-then-pass:
+  three of four attempts on one unchanged tree failed. The cause is a race the
+  supervisor's own doc comment declares — the exit path must read the VMM scope's
+  `memory.events` before systemd garbage-collects the emptied transient scope, and
+  losing it makes a real OOM kill record as `BackendError(…signal: 9…)`. Recorded
+  as `docs/future/0085`, including the production half: the misclassification is
+  not confined to CI.
+- **The odin outage, and which readings were retaken.** The devbox was unreachable
+  09:50–10:25Z — a `cargo mutants` sweep on `proxenos-sandbox` ran
+  `assets/base-image/build.sh` in eight mutant trees at once (load 109, sshd
+  unable to fork). Two of Group F's observations fell inside that window and were
+  **both redone on the recovered box**: the containerized app lane (re-run after
+  `cargo clean -p proxenos-app`, so the compile is genuinely post-recovery) and
+  the R37 `systemctl` probe. No verdict in this batch rests on a measurement taken
+  during the outage. The unmechanized "one gate at a time" rule that allowed it is
+  now `tools/fleet/fleet-lock.sh`.
 
 ### Verification
 

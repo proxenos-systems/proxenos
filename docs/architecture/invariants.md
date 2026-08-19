@@ -2932,8 +2932,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   events carry the append-only `source ∈ {file, coordinator, publish}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
-  `MeshEvent` feed, kernel-initiated). `mesh.snapshot_rejected` EMISSION is
-  bounded at the gate, per source — a fingerprint memo of the last emitted
+  `MeshEvent` feed, kernel-initiated).
+  `MeshSnapshotRejectedPayload.suppressed` is tag **3**, append-only and
+  proto3-default-absent, so a throttled writer's rows stay byte-identical to
+  a pre-`0.24.1` writer's; no audit KIND was added, so the CI-checked total
+  stays **57**. `mesh.snapshot_rejected` EMISSION is bounded at the gate,
+  per source — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
   the chain never under-reports silently. Two of the three sources are
@@ -2942,8 +2946,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
   growing `verify_chain` cost; the `tracing::warn` at each refusal stays
   unconditional. The bound lives on the SHARED gate rather than per caller
-  precisely so the gortyn grant plane's `GrantSetSource::{Coordinator,
-  Publish}` inherit it when those distribution paths go live. Derived
+  so one mechanism covers every mesh source. It does NOT reach the gortyn
+  grant plane: `install_grant_set` is a different crate's gate sharing no
+  code with this one, deliberately (a mesh-off daemon has no supervisor,
+  and `proxenos-mesh` shares machinery with `proxenos-agora`, which must
+  never write a seat's chain). When `GrantSetSource::{Coordinator,
+  Publish}` are wired, the same memo-plus-budget is an OBLIGATION to build
+  at that gate (`future/0077`), never a property inherited — latent today
+  only because the one production caller is pinned to `File` and dedups. Derived
   dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets

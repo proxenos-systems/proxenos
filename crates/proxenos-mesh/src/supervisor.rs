@@ -1170,11 +1170,16 @@ impl Default for SourceBudget {
 /// The `tracing::warn` at each refusal site stays UNCONDITIONAL: log volume
 /// is cheap, the hash chain is not.
 ///
-/// Placed on the gate deliberately. `GrantSetSource::{Coordinator, Publish}`
+/// Placed on this gate deliberately — it is the one place every MESH source
+/// passes through. It does NOT reach the grant plane.
+/// `GrantSetSource::{Coordinator, Publish}`
 /// (`proxenos-daemon/src/grants/install.rs`) are `#[allow(dead_code)]`
-/// placeholders today, so the grant plane adds no remote-driven append yet —
-/// but when gortyn/2-3 wires those distribution paths it inherits R27 verbatim
-/// on three more append-only kinds unless the bound lives at the shared gate.
+/// placeholders today, so the grant plane adds no remote-driven append yet;
+/// but `install_grant_set` is a separate gate in another crate that shares no
+/// code with this one, so when gortyn/2-3 wires those paths R27 arrives there
+/// verbatim on three more append-only kinds and this memo-plus-budget has to
+/// be built again at that gate. Recorded at the enum and in
+/// `docs/future/0077`.
 #[derive(Debug, Default)]
 struct RejectionThrottle {
     file: SourceBudget,

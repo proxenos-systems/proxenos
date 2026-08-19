@@ -196,6 +196,10 @@ release() {
   [ "$HELD" = 1 ] || return 0
   [ "$RELEASED" = 0 ] || return 0
   RELEASED=1
+  # The lock is simply gone — a stale-breaker moved it aside and nobody has
+  # taken the path since, or something cleaned /tmp. Nothing to release and
+  # nothing surprising to say about it.
+  [ -d "$LOCK_DIR" ] || return 0
   # Only remove a lock we still own. If a stale-breaker took ours away and
   # another holder now owns the path, deleting it would hand the box to two
   # processes at once.
@@ -487,6 +491,20 @@ self_test() {
   else
     bad "5c the wrapped command outlived the wrapper (pid ${st_cpid:-<unknown>}) — it would run unlocked"
     kill -9 "$st_cpid" 2>/dev/null || true
+  fi
+
+  # A lock that vanishes under a live holder must release quietly: there is
+  # nothing to remove and nothing has gone wrong from this process's side.
+  # Without the guard this printed "no longer ours (pid  != N)" with an empty
+  # pid, which reads like the corruption it is not.
+  rm -rf "$st_lock"
+  # shellcheck disable=SC2016  # $0 is the INNER sh's argument, by design
+  st_err="$(run_locked --wait 0 --name vanisher -- sh -c 'rm -rf "$0"' "$st_lock" 2>&1 >/dev/null)"
+  st_rc=$?
+  if [ "$st_rc" = 0 ] && ! printf '%s' "$st_err" | grep -q 'no longer ours'; then
+    pass "5d a lock that vanished under its holder releases quietly"
+  else
+    bad "5d expected a quiet release when the lock is already gone (exit $st_rc): $st_err"
   fi
 
   # --- 6. bypass leaves no trace -------------------------------------------

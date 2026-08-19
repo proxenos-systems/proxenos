@@ -119,7 +119,7 @@ podman image build, a mutation sweep, an FC live arm.
   *not* degradation: a genuinely held lock refuses.
 - Abandoned locks are broken automatically (holder pid gone, or the lock predates
   the last reboot), so a `kill -9`'d gate cannot wedge the box for everyone.
-- `--self-test` runs 18 checks including a **positive control** — a lock that
+- `--self-test` runs 19 checks including a **positive control** — a lock that
   silently never engages would otherwise print the same PASS as one that works.
   Run it on any box whose shell or coreutils flavor is new.
 
