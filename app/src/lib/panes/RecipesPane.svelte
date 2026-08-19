@@ -26,6 +26,7 @@
     recipeSetEnabled,
     sandboxDestroy,
     sandboxesList,
+    type AllowedDestinationView,
     type CredentialView,
     type LaunchMountArg,
     type RecipeLaunchEvent,
@@ -184,7 +185,11 @@
         { role: "harness", guest_path: "/harness", read_write: true },
       ],
       allowed_destinations: [
-        { pattern: "registry.npmjs.org", ports: [], protocols: ["https"] },
+        // Explicit `[443]`, not the empty list: an app-authored row means
+        // "HTTPS on 443", and the empty form leans on the daemon's
+        // scheme-default expansion for a value the editor already knows.
+        // `defaults.rs` writes `vec![443]` for the same reason.
+        { pattern: "registry.npmjs.org", ports: [443], protocols: ["https"] },
       ],
       allow_http: false,
       bandwidth_cap_bps: null,
@@ -367,6 +372,33 @@
     native_macos_vm: "AVF VM",
     native_windows_vm: "HCS VM",
   };
+
+  /** The port a protocol admits when a destination declares NO explicit
+   * ports — the daemon's `default_port` (`capabilities/src/policy.rs`).
+   * `tcp` is deliberately absent: it has no scheme default, so a `tcp` row
+   * with an empty port list admits nothing at all. Keep in step with that
+   * function if a protocol is ever added. */
+  const DEFAULT_PORTS: Record<string, number> = {
+    https: 443,
+    http: 80,
+    ssh: 22,
+  };
+
+  /** How one egress row actually reads. Explicit ports apply to every
+   * protocol the row declares; an empty list means each protocol's own
+   * scheme default, which is why this cannot be the hard-coded "443" it
+   * used to be — that literal rendered "443" for a CLI-authored `["http"]`
+   * row that means 80, and for a `["tcp"]` row that in fact admits nothing.
+   * The editor only creates explicit-`[443]` HTTPS rows; existing rows from
+   * any author are carried verbatim and must render honestly. */
+  function describeDestination(d: AllowedDestinationView): string {
+    if (d.ports.length > 0) {
+      return `${d.ports.join(",")}/${d.protocols.join(",")}`;
+    }
+    return d.protocols
+      .map((p) => `${DEFAULT_PORTS[p] ?? "no port"}/${p}`)
+      .join(" ");
+  }
 
   function credentialLabel(id: string): string {
     const c = credentials.find((c) => c.id === id);
@@ -785,11 +817,7 @@
           bind:value={d.pattern}
           placeholder="api.example.com or *.example.com"
         />
-        <span class="muted small-note">
-          {d.ports.length > 0 ? d.ports.join(",") : "443"}/{d.protocols.join(
-            ",",
-          )}
-        </span>
+        <span class="muted small-note">{describeDestination(d)}</span>
         <button
           class="btn small"
           onclick={() => editing?.allowed_destinations.splice(i, 1)}
@@ -803,7 +831,7 @@
       onclick={() =>
         editing?.allowed_destinations.push({
           pattern: "",
-          ports: [],
+          ports: [443],
           protocols: ["https"],
         })}
     >

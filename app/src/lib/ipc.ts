@@ -20,6 +20,7 @@ import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
+import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -64,6 +65,7 @@ export type {
   CredentialView,
   CredentialUsageEvent,
   RecipeView,
+  AllowedDestinationView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
