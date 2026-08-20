@@ -108,6 +108,12 @@ jobs:
           # base-image rootfs build. Without the rust-std
           # for this target, build.rs panics at line 112.
           targets: x86_64-unknown-linux-musl
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       # Hosted only. On a persistent runner the warm in-tree target/ IS the
       # cache, and this action would try to tar tens of gigabytes into a
       # 10 GB-limited GitHub cache on every run — slower than the cold build it
@@ -243,6 +249,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -341,6 +353,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install protoc
         uses: taiki-e/install-action@v2
@@ -381,6 +399,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - uses: dtolnay/rust-toolchain@stable
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -445,6 +469,9 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           components: clippy
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: scripts/ci-app-exec.sh bash -c 'rustup --version; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
       - uses: oven-sh/setup-bun@v2
@@ -591,6 +618,12 @@ jobs:
           fi
           echo "ee/ boundary holds in both directions."
       - uses: dtolnay/rust-toolchain@stable
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
@@ -662,6 +695,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - name: Toolchain probe (which compiler did this lane resolve?)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ee
