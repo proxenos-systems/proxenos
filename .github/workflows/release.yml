@@ -70,8 +70,17 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - name: Install zstd
-        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Install zstd + protoc
+        # protoc is NOT optional here, despite this job only building an image:
+        # build.sh cross-compiles proxenos-agent-entrypoint, which depends on
+        # proxenos-proto, whose build.rs compiles the control-channel protos.
+        # Missing it fails the job in ~40s with a build-script panic. It went
+        # unnoticed because build.sh's only other caller is proxenos-sandbox's
+        # build.rs on a developer mac, where brew supplies protoc — this job
+        # had never actually run until it was dispatched on 2026-08-20.
+        # ubuntu-latest (24.04) ships 3.21, well past the >= 3.15 that proto3
+        # `optional` needs, so apt is fine here (unlike the 22.04 lanes).
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
