@@ -517,6 +517,16 @@ const RAIL_RETRY_AFTER_SECS: u64 = 60;
 /// rail costs one customer one retry on the rarest call in the system, while
 /// admitting the bind writes a row that mints paid vouchers with no server
 /// signal that ever corrects it — the dropped `REFUND` is not re-sent.
+// `Err(Response)` is the axum early-return idiom: the "error" IS the rendered
+// reply, moved once into this function's own caller and never propagated up a
+// stack. Boxing a 128-byte `Response` to satisfy `result_large_err` would be
+// pure ceremony on the rarest call in the system. `allow`, not `expect`: the
+// lint's size threshold only trips on newer toolchains, and an unfulfilled
+// `expect` would break the build on the older ones.
+#[allow(
+    clippy::result_large_err,
+    reason = "Err(Response) is the axum early-return idiom; boxing buys nothing"
+)]
 async fn confirm_with_rail(
     app_store: &AppStoreConfig,
     transaction: &TransactionPayload,
