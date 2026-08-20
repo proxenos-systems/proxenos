@@ -191,10 +191,9 @@ impl RegistrySnapshot {
     /// peer that published it, so a misbehaving member can claim an id it
     /// does not own.
     ///
-    /// - **vs. a LOCAL backend:** the view is skipped — local state is
-    ///   authoritative, and [`RegistrySnapshot::backend_ref_for`] resolves
-    ///   the id locally anyway. Pools still merge (they resolve to the local
-    ///   entry, which is the correct answer).
+    /// - **vs. a LOCAL backend:** the view and every pool in that slice which
+    ///   references it are skipped. A peer must never be able to attach its
+    ///   model metadata to a local endpoint merely by copying its backend id.
     /// - **vs. ANOTHER PEER's view (M5/R13):** the view is skipped AND that
     ///   slice's pools referencing the collided id are dropped. This arm used
     ///   to be a plain `insert`, i.e. LAST-writer-wins — and because
@@ -213,28 +212,32 @@ impl RegistrySnapshot {
     /// be shadowed by a member whose uuid sorts lower, never by a fresh
     /// identity of the attacker's choosing.
     pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) {
-        for slice in slices {
-            // Ids this slice may not claim: already local, or already held by
-            // a DIFFERENT peer.
-            let mut refused: HashSet<BackendInstanceId> = HashSet::new();
+        let mut claimed_backends: HashSet<_> = self.backends.keys().copied().collect();
+        claimed_backends.extend(self.remote_backends.keys().copied());
+        let mut claimed_pools: HashSet<_> = self.pools.iter().map(|pool| pool.id).collect();
+        let mut ordered: Vec<_> = slices.iter().collect();
+        ordered.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
+
+        for slice in ordered {
+            let mut accepted_from_slice: HashSet<BackendInstanceId> = HashSet::new();
             for view in &slice.views {
-                if self.backends.contains_key(&view.id) {
-                    // Local wins; the pools still resolve locally, so they are
-                    // deliberately NOT refused here.
-                    continue;
-                }
-                if let Some(held) = self.remote_backends.get(&view.id)
-                    && held.origin_device_uuid != slice.device_uuid
-                {
+                if !claimed_backends.insert(view.id) {
+                    let held_by = if self.backends.contains_key(&view.id) {
+                        "local"
+                    } else {
+                        self.remote_backends
+                            .get(&view.id)
+                            .map_or("earlier view", |held| held.origin_device_uuid.as_str())
+                    };
                     tracing::warn!(
                         backend_id = %view.id,
                         claimed_by = %slice.device_uuid,
-                        held_by = %held.origin_device_uuid,
+                        held_by,
                         "remote_backend_id_collision: view and its pools refused"
                     );
-                    refused.insert(view.id);
                     continue;
                 }
+                accepted_from_slice.insert(view.id);
                 self.remote_backends.insert(
                     view.id,
                     RemoteBackendEntry {
@@ -245,16 +248,25 @@ impl RegistrySnapshot {
                     },
                 );
             }
-            if refused.is_empty() {
-                self.pools.extend(slice.pools.iter().cloned());
-            } else {
-                self.pools.extend(
-                    slice
-                        .pools
-                        .iter()
-                        .filter(|p| !refused.contains(&p.backend_instance))
-                        .cloned(),
-                );
+            for pool in &slice.pools {
+                if !accepted_from_slice.contains(&pool.backend_instance) {
+                    tracing::warn!(
+                        pool_id = %pool.id,
+                        backend_id = %pool.backend_instance,
+                        claimed_by = %slice.device_uuid,
+                        "remote_pool_without_accepted_backend: pool refused"
+                    );
+                    continue;
+                }
+                if !claimed_pools.insert(pool.id) {
+                    tracing::warn!(
+                        pool_id = %pool.id,
+                        claimed_by = %slice.device_uuid,
+                        "remote_pool_id_collision: later pool refused"
+                    );
+                    continue;
+                }
+                self.pools.push(pool.clone());
             }
         }
     }

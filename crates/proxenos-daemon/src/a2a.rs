@@ -423,7 +423,7 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
-        since_sequence: u64,
+        since_sequence: Option<u64>,
         limit: u32,
         event_kind_filter: String,
     ) -> Result<PeerAuditReply, PeerAuditError> {
@@ -1138,7 +1138,7 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000db".to_string(),
                 grant.clone(),
                 on_behalf_of.clone(),
-                0,
+                None,
                 0,
                 String::new(),
             ),
@@ -1200,6 +1200,38 @@ mod tests {
         );
         let verify = a.kernel.audit.verify_chain(false).await.unwrap();
         assert!(verify.valid);
+
+        // An absent cursor and an explicit zero are distinct on the peer
+        // path too. With a one-entry page the first request returns genesis;
+        // feeding its sequence back must advance instead of repeating it.
+        let genesis_page = a
+            .dialer
+            .query_peer_audit(
+                "00000000-0000-4000-8000-0000000000db".to_string(),
+                grant.clone(),
+                on_behalf_of.clone(),
+                None,
+                1,
+                String::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(genesis_page.entries.len(), 1);
+        assert_eq!(genesis_page.entries[0].sequence, 0);
+        let next_page = a
+            .dialer
+            .query_peer_audit(
+                "00000000-0000-4000-8000-0000000000db".to_string(),
+                grant.clone(),
+                on_behalf_of.clone(),
+                Some(0),
+                1,
+                String::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next_page.entries.len(), 1);
+        assert!(next_page.entries[0].sequence > 0);
 
         // ---- query_pools (byzantion/4.2): the pull round-trip + the
         // allowlist projection + the coalesced serving audit ----

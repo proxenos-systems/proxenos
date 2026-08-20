@@ -1123,7 +1123,7 @@ async fn send_query_audit(
     let body = round_trip(
         conn,
         proto::client_frame::Body::QueryAudit(proto::QueryAuditLogRequest {
-            since_sequence: 0,
+            since_sequence: None,
             limit: 10_000,
             event_kind_filter: event_kind.into(),
         }),

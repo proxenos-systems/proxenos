@@ -160,7 +160,7 @@ async fn get_identity(conn: &mut Connection) -> anyhow::Result<Value> {
 
 async fn query_audit(
     conn: &mut Connection,
-    since: u64,
+    since: Option<u64>,
     limit: u32,
     kind: &str,
 ) -> anyhow::Result<Value> {

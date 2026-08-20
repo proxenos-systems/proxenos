@@ -107,7 +107,7 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     assert_eq!(ident.user_id, open_resp.user_id);
     assert_eq!(ident.user_handle, open_resp.user_handle);
 
-    let audit = send_query_audit(&mut conn, 4, 0, 100, "").await?;
+    let audit = send_query_audit(&mut conn, 4, None, 100, "").await?;
     let kinds: Vec<&str> = audit
         .entries
         .iter()
@@ -264,7 +264,7 @@ async fn send_get_identity(
 async fn send_query_audit(
     conn: &mut Connection,
     request_id: u64,
-    since: u64,
+    since: Option<u64>,
     limit: u32,
     kind: &str,
 ) -> Result<proto::QueryAuditLogResponse> {

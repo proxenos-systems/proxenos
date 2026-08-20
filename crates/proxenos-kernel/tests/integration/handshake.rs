@@ -14,6 +14,7 @@
 
 #![cfg(unix)]
 
+use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
     CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, default_templates,
@@ -517,7 +518,7 @@ fn query_audit_frame(req_id: u64) -> proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::QueryAudit(
             proto::QueryAuditLogRequest {
-                since_sequence: 0,
+                since_sequence: None,
                 limit: 0,
                 event_kind_filter: String::new(),
             },
@@ -1009,7 +1010,7 @@ async fn control_hello_on_the_host_socket_is_refused_by_name() {
 
 fn query_audit_filtered_frame(
     req_id: u64,
-    since: u64,
+    since: Option<u64>,
     limit: u32,
     kind: &str,
 ) -> proto::ClientFrame {
@@ -1056,7 +1057,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 
     // The unfiltered baseline: template seeding + session.opened put several
     // entries of more than one kind on the chain before any test query.
-    conn.send(&query_audit_filtered_frame(2, 0, 0, ""))
+    conn.send(&query_audit_filtered_frame(2, None, 0, ""))
         .await
         .unwrap();
     let all = expect_query_audit(&mut conn, 2).await;
@@ -1070,11 +1071,27 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     );
 
     // limit: exactly one row comes back.
-    conn.send(&query_audit_filtered_frame(3, 0, 1, ""))
+    conn.send(&query_audit_filtered_frame(3, None, 1, ""))
         .await
         .unwrap();
     let one = expect_query_audit(&mut conn, 3).await;
     assert_eq!(one.entries.len(), 1, "limit = 1 caps the page");
+    assert_eq!(
+        one.entries[0].sequence, 0,
+        "an absent cursor includes genesis"
+    );
+
+    // The next cursor is explicitly sequence zero, which must differ from
+    // absence or a limit=1 pager repeats genesis forever.
+    conn.send(&query_audit_filtered_frame(31, Some(0), 1, ""))
+        .await
+        .unwrap();
+    let after_genesis = expect_query_audit(&mut conn, 31).await;
+    assert_eq!(after_genesis.entries.len(), 1);
+    assert!(
+        after_genesis.entries[0].sequence > 0,
+        "an explicit zero cursor advances past genesis"
+    );
 
     // since_sequence is an EXCLUSIVE lower bound (`sequence > since_sequence`,
     // as `AuditQuery::since_sequence`'s doc says and as both app-side cursor
@@ -1082,7 +1099,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     // repo-correctness hardening pass, R10b). This assertion is deliberately
     // reading-agnostic — querying from min_seq + 1 excludes the earliest entry
     // either way — so it needed no change with the SQL fix.
-    conn.send(&query_audit_filtered_frame(4, min_seq + 1, 0, ""))
+    conn.send(&query_audit_filtered_frame(4, Some(min_seq + 1), 0, ""))
         .await
         .unwrap();
     let since = expect_query_audit(&mut conn, 4).await;
@@ -1096,7 +1113,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     );
 
     // event_kind: only the named kind returns.
-    conn.send(&query_audit_filtered_frame(5, 0, 0, "session.opened"))
+    conn.send(&query_audit_filtered_frame(5, None, 0, "session.opened"))
         .await
         .unwrap();
     let kinds = expect_query_audit(&mut conn, 5).await;
@@ -1114,6 +1131,12 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 
     drop(conn);
     h.shutdown().await;
+}
+
+#[test]
+fn legacy_query_without_optional_cursor_decodes_as_chain_start() {
+    let request = proto::QueryAuditLogRequest::decode(&[][..]).unwrap();
+    assert_eq!(request.since_sequence, None);
 }
 
 /// Find the session's seeded capability of `grant_kind` over the wire and
@@ -1324,7 +1347,7 @@ fn query_peer_audit_frame(req_id: u64, device: &str) -> proto::ClientFrame {
         body: Some(proto::client_frame::Body::QueryPeerAudit(
             proto::QueryPeerAuditLogRequest {
                 peer_device_uuid: device.to_string(),
-                since_sequence: 0,
+                since_sequence: None,
                 limit: 0,
                 event_kind_filter: String::new(),
             },
@@ -1357,7 +1380,7 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
-        _since_sequence: u64,
+        _since_sequence: Option<u64>,
         _limit: u32,
         _event_kind_filter: String,
     ) -> Result<proxenos_kernel::a2a::PeerAuditReply, proxenos_kernel::a2a::PeerAuditError> {

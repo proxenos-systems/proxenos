@@ -326,7 +326,7 @@ message GetIdentityResponse {
 }
 
 message QueryAuditLogRequest {
-  uint64 since_sequence = 1;
+  optional uint64 since_sequence = 1;  // absent = no lower bound; 0 = after genesis
   uint32 limit = 2;
   string event_kind_filter = 3;  // empty = all
 }

@@ -241,7 +241,7 @@ message GetIdentityResponse {
 }
 
 message QueryAuditLogRequest {
-  uint64 since_sequence = 1;
+  optional uint64 since_sequence = 1;
   uint32 limit = 2;
   string event_kind_filter = 3;  // empty = all
 }
@@ -256,7 +256,7 @@ message QueryAuditLogResponse {
 // the caller's installed set at dial time, never supplied on the wire).
 message QueryPeerAuditLogRequest {
   string peer_device_uuid = 1;
-  uint64 since_sequence = 2;
+  optional uint64 since_sequence = 2;
   uint32 limit = 3;
   string event_kind_filter = 4;  // empty = all
 }

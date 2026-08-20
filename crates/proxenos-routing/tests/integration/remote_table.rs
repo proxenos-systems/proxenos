@@ -499,13 +499,24 @@ fn merge_fleet_not_present_slice_near_misses_peer_unreachable() {
 }
 
 /// A view id colliding with a LOCAL backend is skipped by the merge — local
-/// state is authoritative, and the pool resolves locally.
+/// state is authoritative, and remote pools cannot inject their metadata onto
+/// the local endpoint by borrowing its id.
 #[test]
 fn merge_fleet_skips_a_view_colliding_with_a_local_backend() {
     let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
     let entry = RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID).build();
     let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
-    fv.ingest(ODIN_UUID, vec![entry.view], vec![], None, t0);
+    fv.ingest(
+        ODIN_UUID,
+        vec![entry.view],
+        vec![
+            PoolBuilder::new(pid(2), bid(1), "peer-injected-model")
+                .on_node("odin")
+                .build(),
+        ],
+        None,
+        t0,
+    );
 
     let mut snap = SnapshotBuilder::new()
         .backend(BackendBuilder::local(bid(1)).build())
@@ -525,6 +536,81 @@ fn merge_fleet_skips_a_view_colliding_with_a_local_backend() {
         ),
         "the colliding id resolves locally"
     );
+    assert_eq!(
+        snap.pools.iter().map(|pool| pool.id).collect::<Vec<_>>(),
+        vec![pid(1)],
+        "the peer's pool must be dropped with its refused backend view"
+    );
+}
+
+#[test]
+fn merge_fleet_refuses_pool_id_cross_wiring_between_peers() {
+    const A_UUID: &str = "a-first-pool-writer";
+    const Z_UUID: &str = "z-second-pool-writer";
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        A_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(2), "alpha", A_UUID)
+                .build()
+                .view,
+        ],
+        vec![PoolBuilder::new(pid(9), bid(2), "alpha-model").build()],
+        None,
+        t0,
+    );
+    fv.ingest(
+        Z_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(3), "zeta", Z_UUID)
+                .build()
+                .view,
+        ],
+        vec![PoolBuilder::new(pid(9), bid(3), "zeta-model").build()],
+        None,
+        t0,
+    );
+
+    let mut snap = SnapshotBuilder::new().build();
+    snap.merge_fleet(&fv.read(t0));
+
+    assert_eq!(snap.pools.len(), 1);
+    assert_eq!(snap.pools[0].model_variant_id, "alpha-model");
+    assert_eq!(snap.pools[0].backend_instance, bid(2));
+    assert!(snap.remote_backends.contains_key(&bid(3)));
+}
+
+#[test]
+fn merge_fleet_first_writer_wins_within_one_slice() {
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        ODIN_UUID,
+        vec![
+            RemoteBackendBuilder::new(bid(4), "odin", ODIN_UUID)
+                .budget(4)
+                .build()
+                .view,
+            RemoteBackendBuilder::new(bid(4), "odin", ODIN_UUID)
+                .budget(99)
+                .build()
+                .view,
+        ],
+        vec![
+            PoolBuilder::new(pid(4), bid(4), "first-model").build(),
+            PoolBuilder::new(pid(4), bid(4), "second-model").build(),
+        ],
+        None,
+        t0,
+    );
+
+    let mut snap = SnapshotBuilder::new().build();
+    snap.merge_fleet(&fv.read(t0));
+
+    assert_eq!(snap.remote_backends[&bid(4)].view.concurrency_budget, 4);
+    assert_eq!(snap.pools.len(), 1);
+    assert_eq!(snap.pools[0].model_variant_id, "first-model");
 }
 
 /// M5/R13 — a peer-vs-peer backend-id collision is FIRST-writer-wins, and the

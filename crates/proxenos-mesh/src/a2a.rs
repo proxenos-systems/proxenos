@@ -428,7 +428,7 @@ mod tests {
                 envelope: Some(envelope.clone()),
                 op: Some(a2a_request::Op::QueryAudit(
                     proxenos_proto::ipc::QueryAuditLogRequest {
-                        since_sequence: 7,
+                        since_sequence: Some(7),
                         limit: 100,
                         event_kind_filter: "mesh.a2a_served".into(),
                     },
