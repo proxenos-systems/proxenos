@@ -1,3 +1,23 @@
 [toolchain]
-channel = "stable"
+# PINNED, deliberately. `stable` floats, and it floated to three different
+# compilers across the fleet (mac 1.95.0, odin 1.96.0, runners 1.98.0 on
+# 2026-08-20) — a green local gate and a green remote gate were green on
+# different compilers. Proxenos ships signed binaries and carries vendored
+# `unsafe`, and assets/base-image/build.sh already ties artifact bytes to the
+# rustc version, so the compiler is a declared input.
+#
+# This is NOT the MSRV. `rust-version = "1.91"` in Cargo.toml is the separate
+# "oldest we support" promise and moves on its own schedule.
+#
+# Bump cadence + procedure: docs/release-engineering-followups.md.
+channel = "1.98.0"
 components = ["rustfmt", "clippy"]
+# Targets are installed PER TOOLCHAIN, so a pin bump would otherwise strand
+# every seat with a toolchain that has no musl std — proxenos-sandbox's
+# build.rs (require_musl_target) panics without it, and the live
+# seccomp/landlock fixtures degrade to silent SKIPS rather than failures.
+# Declaring them here makes rustup top them up automatically on the first
+# cargo invocation after a bump, on every machine.
+#   x86_64-unknown-linux-musl  — Linux base-image rootfs entrypoint
+#   aarch64-unknown-linux-musl — macOS AVF guest-image entrypoint
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

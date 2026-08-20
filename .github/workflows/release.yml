@@ -44,16 +44,32 @@ on:
 permissions:
   contents: write # create/upload to the GitHub Release on a tag
 
+# Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
+# and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
+# load-bearing one: incremental compilation is a within-build optimization that
+# a CI job never cashes in, and leaving it on would inflate the self-hosted
+# lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
+# watch. Workflow-level so it reaches every job, as the per-job action did.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
   guest-image:
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # build.sh cross-compiles proxenos-agent-entrypoint to musl.
-          targets: aarch64-unknown-linux-musl
+      - name: Rust toolchain (rust-toolchain.toml)
+        # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
+        # to aarch64-unknown-linux-musl; that target now comes from
+        # rust-toolchain.toml, which pins the compiler as well.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - name: Install zstd
         run: sudo apt-get update && sudo apt-get install -y zstd
       - name: Build the guest image
@@ -80,7 +96,13 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
@@ -183,12 +205,17 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # build.rs cross-compiles the entrypoint to musl for the REAL base
-          # image (a release AppImage's bundled proxd must create sandboxes —
-          # no empty-file hatch here, unlike ci.yml).
-          targets: x86_64-unknown-linux-musl
+      - name: Rust toolchain (rust-toolchain.toml)
+        # build.rs cross-compiles the entrypoint to musl for the REAL base image
+        # (a release AppImage's bundled proxd must create sandboxes — no
+        # empty-file hatch here, unlike ci.yml). The target comes from
+        # rust-toolchain.toml, which pins the compiler as well.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:

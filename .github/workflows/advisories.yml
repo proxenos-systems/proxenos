@@ -23,12 +23,28 @@ on:
 permissions:
   contents: read
 
+# Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
+# and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
+# load-bearing one: incremental compilation is a within-build optimization that
+# a CI job never cashes in, and leaving it on would inflate the self-hosted
+# lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
+# watch. Workflow-level so it reaches every job, as the per-job action did.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - name: Install cargo-deny
         # Prebuilt via install-action (the nextest/protoc idiom) — the license
         # job's `cargo install cargo-deny --locked` compiles for minutes, which
