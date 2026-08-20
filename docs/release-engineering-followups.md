@@ -315,6 +315,39 @@ links here rather than carrying the detail inline.
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs
   cross-thread side channels.
+- **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
+  beta canary before you do.** `rust-toolchain.toml` carried
+  `channel = "stable"` until 2026-08-20, which *floats*: the fleet was measured
+  running three different compilers at once (mac 1.95.0, odin 1.96.0, runners
+  1.98.0), so a green local gate and a green `remote-gate` were green on
+  **different compilers** — quietly undercutting the reason the fleet lane
+  exists. It surfaced as the red `ee` job on #235, where
+  `clippy::result_large_err` tripped on a file byte-identical to `main`.
+  Proxenos ships signed binaries and carries vendored `unsafe`, and
+  `assets/base-image/build.sh` already ties artifact bytes to the rustc
+  version, so the compiler is a declared input. The file now carries the
+  channel, the components **and** both musl targets, and is the *single*
+  declared toolchain input: CI reads it instead of installing its own (the 11
+  `dtolnay/rust-toolchain@stable` call sites became a
+  `rustup show active-toolchain || rustup toolchain install` step, which also
+  dropped a third-party action from 11 supply-chain positions).
+  **Cadence:** move to a new stable within ~2 weeks of its release. **Read the
+  `beta-linux`/`beta-windows` canary logs first — those jobs are
+  `continue-on-error`, so the checks UI shows them GREEN even when their steps
+  failed. The colour is not the signal; the log is.** **Procedure:** edit the
+  one `channel` line, sweep locally BEFORE pushing with
+  `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
+  same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
+  `scripts/gate.sh` and is where the drift bit), then let each seat self-heal —
+  rustup tops up the toml's components and targets on the first `cargo`
+  invocation, so no per-machine `rustup target add` is needed. A toolchain
+  change invalidates every cargo fingerprint, so `cargo clean` per seat before
+  the first rebuild; this repo's `target/` has reached ~650 GB. Windows-only
+  lints are structurally invisible to a mac- or linux-side sweep — the
+  `windows` and `beta-windows` lanes are the instrument there. **This is NOT
+  the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
+  promise; note it is currently **unenforced by CI** (no job builds at 1.91),
+  which is its own gap worth closing before a tagged release.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
