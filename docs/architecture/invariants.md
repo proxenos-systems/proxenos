@@ -754,13 +754,13 @@ See also `docs/architecture/sandboxing.md`,
   holds `cleanup_in_progress`; only then does `destroy()` set
   `destroy_owns_cleanup`, recheck that the entry still names the same gate, and
   remove it. Every supervisor outcome takes the same mutex before testing the
-  flag or touching backend state. No pre-lock "kill started" flag decides
-  ownership: removing the entry or publishing a flag before taking the mutex
-  opens a window where both paths can stop the backend, or where `destroy()`
-  returns while the supervisor has not actually claimed cleanup. The winner
-  owns host-state teardown + the row/audit update while holding the gate; the
-  loser rechecks and becomes an idempotent no-op. **What the winner owns is
-  the ROW, not uniformly the stop.** Two documented divergences:
+  flag, removing the active entry, or writing the terminal row/audit event. No
+  pre-lock "kill started" flag decides terminal ownership: removing the entry
+  or publishing a flag before taking the mutex opens a window where both paths
+  can write terminal state, or where `destroy()` returns while the supervisor
+  has not actually claimed it. The loser rechecks and becomes an idempotent
+  no-op. **What the winner owns is the ROW, not uniformly the stop or all
+  host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
     runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
     — the libcontainer state dir and cgroup survive a supervisor-owned exit.
@@ -768,13 +768,16 @@ See also `docs/architecture/sandboxing.md`,
     `future/0086`, NOT as licence to make the supervisor stop things it did
     not start.
   - Firecracker, the reap split: `destroy()` owns the identity-checked
-    process-group kill and the row, while the supervisor retains `Child` and
-    therefore still performs `wait()`. That `wait()` is deliberately OUTSIDE
-    the gate — it is unbounded (a VMM in uninterruptible sleep, most plausibly
-    behind a hung in-daemon 9p backend, never returns) and the gate is what
-    every concurrent `destroy()` blocks on. The spontaneous-exit arm already
-    reaps ungated, which is exactly the case `killpg_if_identity_matches`
-    exists to make safe.
+    process-group kill when it claims first and the row, while the supervisor
+    retains `Child` and therefore still performs `wait()`. If the wall-clock
+    arm signals first, it releases the gate before that wait; a concurrent
+    `destroy()` may conservatively signal the same still-identical group again
+    before reap. That is safe because destroy uses
+    `killpg_if_identity_matches`, but the gate does not promise exactly one
+    signal. The `wait()` is deliberately OUTSIDE the gate — it is unbounded (a
+    VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
+    backend, never returns) and the gate is what every concurrent `destroy()`
+    blocks on. Cgroup removal is supervisor-owned and also outside the gate.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -839,7 +842,9 @@ See also `docs/architecture/sandboxing.md`,
   for a later retry — reconcile never writes `Orphaned` metadata while a known
   UVM may still be running. Only after the whole shutdown pass succeeds does
   the shared orphan body mark rows. Missing or malformed handles name no
-  addressable UVM and are orphaned without a guessed shutdown target.
+  addressable UVM and receive no guessed shutdown target; they are orphaned
+  only when the addressable pass succeeds, and stay active with the complete
+  row set on a degraded start.
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
@@ -848,9 +853,14 @@ See also `docs/architecture/sandboxing.md`,
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
   bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call
   cannot hang startup), then returns Ok with a WARN naming the affected sandbox
-  ids. Refusing to start would strand the operator with no control plane at
-  all, and the surviving UVMs the refusal was protecting are exactly what a
-  running daemon can be told to clean up.
+  ids. `ReconcileReport.probed` still counts every database row examined even
+  if the deadline cancels a helper call before later targets are attempted.
+  Before returning, reconcile registers every retained row in a process-local
+  degraded-survivor map (parseable rows retain their GUID); a later operator
+  `destroy()` serializes by row, retries the helper for an addressable survivor,
+  and leaves the row active if that retry fails. Refusing to start would strand
+  the operator with no control plane; the degraded registry makes that running
+  control plane a real cleanup path.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
@@ -964,15 +974,16 @@ See also `docs/architecture/sandboxing.md`,
   leave the queued connections holding the descriptors the cap exists to bound. The Linux
   UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
-  immediately around UDS/vsock accept, so a full table can OVERWHELMINGLY LIKELY still
-  adopt the already-queued peer instead of losing the readiness edge (and on macOS the
-  peer itself). Not a guarantee, and the doc must not claim one: the freed slot is
+  immediately around UDS/vsock accept, giving the already-queued peer a best-effort
+  opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
+  itself). It is not a guarantee: the freed slot is
   unprotected between the drop and the syscall, and the reserve is per-listener while
   the descriptor table is per-process. The next accept backs off until the reserve can
   be reopened; a reopen that fails for a reason capacity cannot fix (`ENOENT`/`EACCES`
   on `/dev/null`) degrades to accepting UNRESERVED — the reserve is defence in depth,
-  and every error the reserve surfaces to the accept loop is an exhaustion errno, so it
-  can never classify `Fatal` and take the listener down. The
+  and every reserve-management error substituted for the accept result is an exhaustion
+  errno, so that error cannot classify `Fatal` and take the listener down. An error from
+  the actual accept operation is preserved and may intentionally classify `Fatal`. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
@@ -1069,18 +1080,21 @@ See also `docs/architecture/sandboxing.md`,
   referencing it, and a pool whose id is already claimed is skipped; slices are
   ordered by `device_uuid`, and a `device_uuid` is phone-allocated, so a
   hijacker can never choose an identity that sorts first. Every one of those
-  refusals makes a peer's models silently un-routable from this seat, and the
+  refusals makes a peer's models un-routable for that decision, and the
   realistic cause — a cloned `state.db`, since backend and pool ids are freshly
   minted v4 UUIDs — presents to the operator as "that machine's models
   disappeared". The refusals are therefore RETURNED
   (`proxenos_pools::FleetMergeRefusals`, `#[must_use]`), not merely logged:
   `merge_fleet` runs once per routing decision over a snapshot rebuilt per
-  request, so a `warn!` at the refusal site is per-request noise and nothing in
-  the snapshot outlives the decision. Callers fold the counts into the
-  persistent `FleetView`, which logs the FIRST occurrence of each kind at WARN
-  and answers the tag-97 fleet-view read with the running totals; the app's
-  Fleet pane renders them in a permanently reserved line (no-CLS). Adding a new
-  refusal reason means adding a counter — never a silent `continue`.
+  request, so the same persistent conflict contributes another occurrence on
+  later decisions, a `warn!` at the refusal site is per-event noise, and nothing
+  in the snapshot outlives the decision. Callers fold the occurrences into the
+  persistent `FleetView`, which logs the FIRST of each kind at WARN and answers
+  the tag-97 fleet-view read with historical totals since daemon start—not a
+  gauge of distinct current objects. The app's Fleet pane labels them as such,
+  clears them when its daemon session changes, and renders them in a permanently
+  reserved line (no-CLS). Adding a new refusal reason means adding a counter —
+  never a silent `continue`.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)

@@ -999,10 +999,11 @@ process instead of degrading; and a reserve-reopen failure that could classify
 then starts DEGRADED (rows stay active, one loud WARN, the daemon starts)
 instead of refusing to start behind an AutoStart service that may simply be
 slower than login. And `merge_fleet`'s tightened local-collision refusal — which
-is right, and which silently makes a peer's models unroutable — now RETURNS its
-refusal counts to the persistent `FleetView`, which WARNs on the first of each
-kind and answers tag 97 with the running totals; the app's Fleet pane renders
-them in a reserved line.
+is right, and which makes a peer's models unroutable for that decision — now
+RETURNS its per-merge refusal occurrences to the persistent `FleetView`, which
+WARNs on the first of each kind and answers tag 97 with historical totals since
+daemon start; the app's Fleet pane labels them as event totals, clears them
+across daemon sessions, and renders them in a reserved line.
 
 **Four invariant statements that did not match the code.** One bullet
 contradicting itself two paragraphs apart about response headers; "the winner

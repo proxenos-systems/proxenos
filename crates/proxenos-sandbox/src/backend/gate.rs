@@ -25,18 +25,20 @@ use std::sync::atomic::AtomicBool;
 ///   before stopping the sandbox. The supervisor reads the flag
 ///   on terminal-state observation and exits silently (no audit,
 ///   no termination-reason update — `destroy()` owns the row).
-/// - **Both paths** acquire [`ExitGate::cleanup_in_progress`]
-///   before deciding ownership or removing the active-map entry.
-///   The winner completes stop+cleanup while holding it; the loser
-///   rechecks state under the same mutex and becomes a no-op.
+/// - **Both paths** acquire [`ExitGate::cleanup_in_progress`] before claiming
+///   terminal row/audit ownership or removing the active-map entry. The loser
+///   rechecks state under the same mutex and becomes a no-op. Backend lifecycle
+///   work need not all occur inside one critical section: Firecracker reaps its
+///   child and removes its cgroup outside the gate so an unbounded `wait()`
+///   cannot block every concurrent `destroy()`.
 #[derive(Debug, Default)]
 pub struct ExitGate {
     /// `true` once `destroy()` has decided this sandbox is going
     /// down. The supervisor reads the flag on terminal-state
     /// observation and returns silently.
     pub destroy_owns_cleanup: AtomicBool,
-    /// Mutual exclusion for the stop+cleanup sequence. Both
-    /// `destroy()` and every supervisor outcome acquire it before
-    /// claiming cleanup ownership.
+    /// Mutual exclusion for terminal row/audit ownership. Both `destroy()` and
+    /// every supervisor outcome acquire it before claiming that ownership;
+    /// backend-specific stop/reap/host-state work may be split around it.
     pub cleanup_in_progress: tokio::sync::Mutex<()>,
 }

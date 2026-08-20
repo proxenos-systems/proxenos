@@ -164,11 +164,13 @@ enum ReserveState {
 /// stream consumes the last slot, the next accept waits (with the normal
 /// exhaustion backoff) until the reserve can be restored.
 ///
-/// Every error this type surfaces is an exhaustion errno, so it always
-/// classifies [`AcceptFault::Backoff`]. A reserve failure that capacity cannot
-/// fix degrades to [`ReserveState::GivenUp`] instead of reaching the accept
-/// loop, where a `Fatal` classification would tear the listener down over a
-/// spare descriptor.
+/// Every reserve-open/reopen error this type substitutes for the accept result
+/// is an exhaustion errno, so that error classifies [`AcceptFault::Backoff`]. A
+/// reserve failure that capacity cannot fix degrades to
+/// [`ReserveState::GivenUp`] instead of reaching the accept loop, where a
+/// `Fatal` classification would tear the listener down over a spare descriptor.
+/// Errors returned by the actual accept operation remain unchanged and may
+/// intentionally classify `RetryNow`, `Backoff`, or `Fatal`.
 #[cfg(unix)]
 struct AcceptFdReserve(std::sync::Mutex<ReserveState>);
 

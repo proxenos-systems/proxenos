@@ -316,10 +316,14 @@ back into this file.
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
-  `ExitGate`; the winner owns the ROW, not uniformly the stop — nothing
-  unbounded runs under the gate (Firecracker's reap is deliberately outside).
+  `ExitGate`; the winner owns the ROW, not uniformly the stop. Firecracker's
+  potentially unbounded reap is deliberately outside; other backend-specific
+  awaited cleanup remains inside, including Windows helper shutdown
+  (`docs/future/0090`).
 - Each Unix IPC listener holds one spare descriptor across `accept(2)` — best
-  effort, never a guarantee; it degrades to unreserved and never classifies
+  effort, never a guarantee. A structural reserve-open failure degrades to
+  unreserved, and only exhaustion errors originating in reserve management are
+  substituted for the accept result; a real accept error may still classify
   `Fatal`.
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.

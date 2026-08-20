@@ -166,9 +166,11 @@ async fn run(mut ctx: Context) {
 
     if matches!(outcome, Outcome::WallClock) {
         // The kill decision is the only part of the wall-clock arm that
-        // belongs under the gate, and it is one syscall wide: whichever
-        // arm holds the gate owns the kill, so a `destroy()` that has
-        // already claimed cleanup is not double-signalled.
+        // belongs under this first gate acquisition, and it is one syscall
+        // wide. A destroy that ALREADY claimed terminal ownership suppresses
+        // this signal. If the supervisor signals first, then releases the gate
+        // to reap, destroy may conservatively signal the same still-live group
+        // again; its start-time identity check makes that safe.
         {
             let _kill_guard = ctx.gate.cleanup_in_progress.lock().await;
             if !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
@@ -203,8 +205,9 @@ async fn run(mut ctx: Context) {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
 
-    // Claim cleanup ownership: the gate covers the claim, the active-map
-    // take, the row update and the audit append — nothing unbounded.
+    // Claim terminal row/audit ownership: the gate covers the claim, the
+    // active-map take, the row update and the audit append. The potentially
+    // unbounded child reap and cgroup removal deliberately happened outside.
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
 
