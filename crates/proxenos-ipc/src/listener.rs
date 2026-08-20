@@ -141,6 +141,58 @@ const SOCKET_MODE: u32 = 0o600;
 #[cfg(unix)]
 const DISCOVERY_MODE: u32 = 0o600;
 
+/// One descriptor held aside so an incoming connection can always be accepted
+/// even when the rest of the process table is full. The reserve is dropped for
+/// the accept syscall and reopened synchronously afterwards. If the accepted
+/// stream consumes the last slot, the next accept waits (with the normal
+/// exhaustion backoff) until the reserve can be restored.
+#[cfg(unix)]
+struct AcceptFdReserve(std::sync::Mutex<Option<std::fs::File>>);
+
+#[cfg(unix)]
+impl AcceptFdReserve {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self(std::sync::Mutex::new(Some(std::fs::File::open(
+            "/dev/null",
+        )?))))
+    }
+
+    fn poll_accept<T>(
+        &self,
+        op: impl FnOnce() -> std::task::Poll<std::io::Result<T>>,
+    ) -> std::task::Poll<std::io::Result<T>> {
+        let mut reserve = self.0.lock().expect("accept reserve mutex poisoned");
+        if reserve.is_none() {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => *reserve = Some(file),
+                Err(e) => return std::task::Poll::Ready(Err(e)),
+            }
+        }
+
+        // Free exactly one slot for accept. `poll_accept` is cancel-safe: a
+        // Pending result accepted nothing, while a Ready stream is returned
+        // without another await.
+        drop(reserve.take());
+        let result = op();
+        match std::fs::File::open("/dev/null") {
+            Ok(file) => *reserve = Some(file),
+            Err(e) if matches!(result, std::task::Poll::Pending) => {
+                // Another task consumed the slot between our pending accept
+                // and the reopen. Surface exhaustion so the async loop's
+                // timer, rather than a readiness edge that may never recur,
+                // drives the retry.
+                return std::task::Poll::Ready(Err(e));
+            }
+            Err(_) => {
+                // A successful accepted stream owns the reserve slot. Return
+                // it without another await; the NEXT accept restores the
+                // reserve after capacity is available.
+            }
+        }
+        result
+    }
+}
+
 /// Inner-listener type-erased dispatch. The public `Listener` API is the same
 /// across transports.
 enum ListenerInner {
@@ -184,6 +236,9 @@ pub struct Listener {
     /// returned by [`Listener::socket_path`] for log lines.
     #[cfg(unix)]
     vsock_path: Option<PathBuf>,
+    /// Emergency descriptor slot shared by the Unix listener's accepts.
+    #[cfg(unix)]
+    accept_reserve: AcceptFdReserve,
     rejected: AtomicU64,
 }
 
@@ -197,6 +252,7 @@ impl Listener {
     #[cfg(unix)]
     pub async fn bind(socket_path: PathBuf, discovery_path: PathBuf) -> Result<Self, IpcError> {
         let daemon_uid = current_uid();
+        let accept_reserve = AcceptFdReserve::new()?;
 
         let inner = match UnixListener::bind(&socket_path) {
             Ok(l) => l,
@@ -227,6 +283,7 @@ impl Listener {
             discovery_path: Some(discovery_path),
             daemon_uid,
             vsock_path: None,
+            accept_reserve,
             rejected: AtomicU64::new(0),
         })
     }
@@ -243,6 +300,7 @@ impl Listener {
     /// each other via the well-known port instead of a file path.
     #[cfg(unix)]
     pub async fn bind_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
+        let accept_reserve = AcceptFdReserve::new()?;
         let inner = AsyncVsockListener::bind(cid, port).map_err(|e| IpcError::Bind {
             path: PathBuf::from(format!("vsock://{cid}:{port}")),
             source: e,
@@ -253,6 +311,7 @@ impl Listener {
             discovery_path: None,
             daemon_uid: 0, // unused for vsock; documented in PeerInfo
             vsock_path: Some(PathBuf::from(format!("vsock://{cid}:{port}"))),
+            accept_reserve,
             rejected: AtomicU64::new(0),
         })
     }
@@ -367,8 +426,12 @@ impl Listener {
     #[cfg(unix)]
     async fn accept_unix(&self, inner: &UnixListener) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
-            let (stream, _addr) = match inner.accept().await {
-                Ok(accepted) => accepted,
+            let accepted = std::future::poll_fn(|cx| {
+                self.accept_reserve.poll_accept(|| inner.poll_accept(cx))
+            })
+            .await;
+            let stream = match accepted {
+                Ok((stream, _addr)) => stream,
                 Err(e) => {
                     self.absorb_accept_error(e, "uds").await?;
                     continue;
@@ -403,7 +466,11 @@ impl Listener {
         inner: &AsyncVsockListener,
     ) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
-            let (stream, addr) = match inner.accept().await {
+            let accepted = std::future::poll_fn(|cx| {
+                self.accept_reserve.poll_accept(|| inner.poll_accept(cx))
+            })
+            .await;
+            let (stream, addr) = match accepted {
                 Ok(accepted) => accepted,
                 Err(e) => {
                     self.absorb_accept_error(e, "vsock").await?;
@@ -620,8 +687,8 @@ fn write_discovery_file(path: &Path, socket_path: &Path) -> Result<(), IpcError>
     Ok(())
 }
 
-// The pure `accept(2)` fault mapping. The socket-level behaviour (a real
-// `EMFILE` absorbed and recovered from) is
+// The pure `accept(2)` fault mapping. The socket-level behaviour (a genuinely
+// full descriptor table with an already-queued peer) is
 // `tests/integration/accept_resilience.rs`.
 #[cfg(all(test, unix))]
 mod accept_fault_tests {

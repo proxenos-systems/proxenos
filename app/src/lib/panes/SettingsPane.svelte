@@ -78,14 +78,29 @@
   // re-read on every connect, and clear to `null` while disconnected so the
   // section renders its inert state instead of a stale other-daemon answer.
   $effect(() => {
-    if (!daemon.status.connected) {
+    const sessionId = daemon.status.connected
+      ? daemon.status.session_id
+      : null;
+    let cancelled = false;
+    if (sessionId === null) {
       endpoint = null;
       endpointError = null;
+      endpointBusy = false;
       return;
     }
+    endpoint = null;
+    endpointError = null;
+    endpointBusy = false;
     void endpointListenStatus()
-      .then((s) => (endpoint = s))
-      .catch(() => (endpoint = null));
+      .then((s) => {
+        if (!cancelled && daemon.status.session_id === sessionId) endpoint = s;
+      })
+      .catch(() => {
+        if (!cancelled && daemon.status.session_id === sessionId) endpoint = null;
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   async function setLaunchAtLogin(enabled: boolean) {
@@ -101,14 +116,21 @@
   }
 
   async function setEndpoint(enabled: boolean) {
+    const sessionId = daemon.status.connected
+      ? daemon.status.session_id
+      : null;
+    if (sessionId === null) return;
     endpointBusy = true;
     endpointError = null;
     try {
-      endpoint = await endpointListenSet(enabled);
+      const updated = await endpointListenSet(enabled);
+      if (daemon.status.session_id === sessionId) endpoint = updated;
     } catch (e) {
-      endpointError = describeError(e);
+      if (daemon.status.session_id === sessionId) {
+        endpointError = describeError(e);
+      }
     } finally {
-      endpointBusy = false;
+      if (daemon.status.session_id === sessionId) endpointBusy = false;
     }
   }
 

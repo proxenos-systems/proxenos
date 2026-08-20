@@ -67,13 +67,22 @@ struct EndpointConfigFile {
 /// this surface follow the connected session instead of the host default.
 fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
     let path = state_dir.join("config.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        // No config.toml ⇒ a bare proxd is default-off; the launchd flow writes
-        // one (default-on) when launch-at-login is enabled.
-        return Ok(EndpointListenStatus {
-            enabled: false,
-            address: None,
-        });
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        // No config.toml ⇒ a bare proxd is default-off; the launchd flow
+        // writes one (default-on) when launch-at-login is enabled.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(EndpointListenStatus {
+                enabled: false,
+                address: None,
+            });
+        }
+        Err(e) => {
+            return Err(AppError::local(
+                "io",
+                format!("read {}: {e}", path.display()),
+            ));
+        }
     };
     let parsed: EndpointConfigFile = toml::from_str(&text)
         .map_err(|e| AppError::local("bad_request", format!("parse {}: {e}", path.display())))?;
@@ -91,7 +100,16 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
 /// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
 /// a state dir of its own.
 fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
-    let existing = std::fs::read_to_string(path).ok();
+    let existing = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(AppError::local(
+                "io",
+                format!("read {}: {e}", path.display()),
+            ));
+        }
+    };
 
     if !enabled && existing.is_none() {
         // Already off (no file) and asked to disable — nothing to write.
@@ -360,5 +378,15 @@ http_listen = \"127.0.0.1:9999\"
         set_in_file(&path, false).unwrap();
         assert!(!path.exists());
         assert!(!status_for(dir.path()).unwrap().enabled);
+    }
+
+    #[test]
+    fn config_read_failures_are_not_misreported_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(status_for(dir.path()).is_err());
+        assert!(set_in_file(&path, false).is_err());
     }
 }

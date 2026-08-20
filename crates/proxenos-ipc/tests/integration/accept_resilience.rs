@@ -16,14 +16,11 @@
 //! OWN `RLIMIT_NOFILE`, exhausts it, and no other test can see either. Nothing
 //! is mocked — the kernel returns the real `EMFILE`.
 //!
-//! MEASURED, and a limit on what this can assert: tokio's readiness is
-//! edge-driven, and a failed `accept` CONSUMES the edge that carried the
-//! queued connection. A raw `tokio::net::UnixListener` with two queued peers
-//! and a full table returns `EMFILE` twice, immediately, and is then Pending
-//! forever — freeing a descriptor does NOT revive it, because neither kqueue
-//! nor epoll re-reports a backlog that never went empty. So the retry cannot
-//! recover an ALREADY-queued peer; it recovers on the next arrival, which is
-//! what the second half of this test drives. See the commit body.
+//! A failed `accept` can consume both the readiness edge and (on macOS) the
+//! queued connection itself. Production therefore keeps one emergency file
+//! descriptor: it closes that reserve immediately around every accept syscall,
+//! guaranteeing the queued peer can be adopted even when the table is otherwise
+//! full. The reserve is reopened synchronously when capacity allows.
 //!
 //! The vsock arm shares the same `absorb_accept_error` body, so its
 //! classification is covered here and by `listener::accept_fault_tests`; a
@@ -53,10 +50,10 @@ fn exhaust_descriptors() -> Vec<std::fs::File> {
 }
 
 /// A full descriptor table must not be handed to the caller as an error, and
-/// must not poison the listener: the accept loop absorbs `EMFILE`, counts it,
-/// backs off, and serves normally again once descriptors are available.
+/// must not poison the listener: the reserved slot admits the queued peer, and
+/// the next accept serves normally again once descriptors are available.
 #[tokio::test]
-async fn uds_accept_absorbs_descriptor_exhaustion_instead_of_failing_its_caller() {
+async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
     let tmp = TempDir::new().unwrap();
     let socket = tmp.path().join("proxenos.sock");
     let discovery = tmp.path().join("socket-path");
@@ -89,24 +86,16 @@ async fn uds_accept_absorbs_descriptor_exhaustion_instead_of_failing_its_caller(
         "the descriptor table must actually be full before we accept"
     );
 
-    // 1. The caller is never handed the EMFILE. Pre-fix this returns
-    //    `Err(EMFILE)` in microseconds; post-fix the loop absorbs it and keeps
-    //    waiting, so the only way out is our own budget.
-    match tokio::time::timeout(Duration::from_millis(600), listener.accept()).await {
-        Err(_elapsed) => {}
-        Ok(Ok(_)) => panic!("the descriptor table was full; accept must not have succeeded"),
-        Ok(Err(e)) => {
-            panic!("accept(2) failure propagated to the caller instead of being absorbed: {e}")
-        }
-    }
-    assert!(
-        listener.rejected_count() >= 1,
-        "an absorbed accept failure must still be counted, not swallowed silently"
-    );
+    // 1. The caller is never handed EMFILE and the already-queued peer is not
+    // lost. The emergency descriptor is the one slot the accepted stream uses.
+    let (peer, accepted) = tokio::time::timeout(Duration::from_millis(600), listener.accept())
+        .await
+        .expect("the reserved descriptor must make accept complete")
+        .expect("descriptor exhaustion must not escape the listener");
+    assert_eq!(peer.uid, rustix::process::getuid().as_raw());
 
-    // 2. And the listener is not poisoned by it. Restore the table, then make
-    //    a NEW connection — the arrival is what re-arms readiness (see the
-    //    module doc) — and the loop serves it, peer-cred check and all.
+    // 2. And consuming the reserve does not poison the listener. Restore the
+    // table, let the next accept reopen its reserve, and serve another peer.
     drop(hogs);
     setrlimit(
         Resource::Nofile,
@@ -116,6 +105,7 @@ async fn uds_accept_absorbs_descriptor_exhaustion_instead_of_failing_its_caller(
         },
     )
     .unwrap();
+    drop(accepted);
     let _late = Connection::connect(&socket).await.unwrap();
     let (peer, _conn) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
         .await
