@@ -80,7 +80,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 /// The scoped principals for the port-564 Plan9 service-table entry: LocalSystem +
@@ -137,6 +137,19 @@ pub(super) struct ActiveUvm {
     /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
     /// wired.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// A startup survivor retained when reconcile has to let the daemon start
+/// degraded. These rows have no [`ActiveUvm`] because they predate this daemon
+/// process, but `destroy()` still needs an addressable UVM identity and a
+/// per-sandbox cleanup gate.
+struct DegradedSurvivor {
+    /// Parsed `uvm_<guid>` identity, or `None` for a row whose persisted handle
+    /// cannot safely name an HCS compute system.
+    vm_id: Option<Guid>,
+    /// Serializes concurrent operator destroys without holding the registry
+    /// lock across the helper, store, or audit awaits.
+    cleanup_in_progress: Mutex<()>,
 }
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
@@ -251,6 +264,11 @@ pub struct NativeWindowsVmBackend {
     inference: Option<Arc<dyn InferenceConnectionSink>>,
     /// Per-sandbox runtime state after a successful `create()`.
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveUvm>>>,
+    /// Rows deliberately left active after a degraded startup reconcile. Unlike
+    /// [`Self::active_vms`], these have no process-local tasks to abort; they
+    /// retain just enough identity for a later operator `destroy()` to ask the
+    /// helper to shut the surviving UVM down.
+    degraded_survivors: Arc<RwLock<HashMap<SandboxId, Arc<DegradedSurvivor>>>>,
     /// Backend-local GUID -> SandboxId map. The 128-bit compute-system GUID the
     /// HvSocket peer presents cannot ride the frozen
     /// `attribute_connection_vsock` (`u32`); this is its replacement. Populated in
@@ -309,6 +327,7 @@ impl NativeWindowsVmBackend {
             egress: deps.egress,
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
+            degraded_survivors: Arc::new(RwLock::new(HashMap::new())),
             vm_attribution: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_windows_vm", deps.audit, deps.broker),
         }
@@ -897,7 +916,11 @@ impl NativeWindowsVmBackend {
             .map(|active| Arc::clone(&active.gate))
         {
             Some(gate) => gate,
-            None => return Ok(()),
+            None => {
+                return self
+                    .destroy_degraded_survivor(pass, sandbox_id, reason)
+                    .await;
+            }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let active = {
@@ -969,6 +992,93 @@ impl NativeWindowsVmBackend {
         Ok(())
     }
 
+    /// Destroy a survivor retained by degraded startup reconcile. A restarted
+    /// daemon has no process-local [`ActiveUvm`], so the normal destroy arm
+    /// cannot reach it. The retained GUID is the only safe HCS identity; a
+    /// missing/malformed handle is treated like the successful reconcile path
+    /// and terminates metadata without guessing at a compute system.
+    async fn destroy_degraded_survivor(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+    ) -> Result<(), SandboxError> {
+        let survivor = match self
+            .degraded_survivors
+            .read()
+            .await
+            .get(&sandbox_id)
+            .cloned()
+        {
+            Some(survivor) => survivor,
+            None => return Ok(()),
+        };
+        let _cleanup_guard = survivor.cleanup_in_progress.lock().await;
+
+        // A concurrent destroy may have completed while this caller waited.
+        let is_current = self
+            .degraded_survivors
+            .read()
+            .await
+            .get(&sandbox_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &survivor));
+        if !is_current {
+            return Ok(());
+        }
+
+        let Some(record) = self.store.get_sandbox(sandbox_id).await? else {
+            self.remove_degraded_survivor(sandbox_id, &survivor).await;
+            return Ok(());
+        };
+        if record.sandbox.terminated_at.is_some() {
+            self.remove_degraded_survivor(sandbox_id, &survivor).await;
+            return Ok(());
+        }
+
+        if let Some(vm_id) = survivor.vm_id {
+            self.helper.shutdown_uvm(vm_id).await.map_err(|e| {
+                SandboxError::Backend(format!(
+                    "shutdown degraded Windows UVM {vm_id} for sandbox {sandbox_id}: {e:#}"
+                ))
+            })?;
+        }
+
+        let when = OffsetDateTime::now_utc();
+        self.store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
+            .await?;
+
+        // Remove after the terminal store write, before the fallible audit
+        // append, matching the normal destroy arm's idempotence: a retry must
+        // not append a second terminal event after an audit error.
+        self.remove_degraded_survivor(sandbox_id, &survivor).await;
+
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event =
+            proxenos_audit::build_event(payload, Some(record.sandbox.owner_user), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    async fn remove_degraded_survivor(
+        &self,
+        sandbox_id: SandboxId,
+        expected: &Arc<DegradedSurvivor>,
+    ) {
+        let mut survivors = self.degraded_survivors.write().await;
+        if survivors
+            .get(&sandbox_id)
+            .is_some_and(|current| Arc::ptr_eq(current, expected))
+        {
+            survivors.remove(&sandbox_id);
+        }
+    }
+
     /// Reconcile Windows-UVM sandboxes at daemon startup: ask the helper to shut
     /// every survivor down, THEN orphan the rows (`Orphaned` /
     /// `"daemon_restart"`).
@@ -1000,8 +1110,9 @@ impl NativeWindowsVmBackend {
     /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
     /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
     /// Refusing to start would strand the operator with no control plane at all,
-    /// and the surviving UVMs — the thing the refusal was protecting — are
-    /// exactly what the running daemon can be told to clean up.
+    /// It also retains every row in [`Self::degraded_survivors`], so a later
+    /// operator `destroy()` can retry an addressable UVM without relying on an
+    /// [`ActiveUvm`] from the prior daemon process.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
         let targets = uvm_shutdown_targets(&active);
@@ -1018,24 +1129,51 @@ impl NativeWindowsVmBackend {
             )],
         };
         if !shutdown_failures.is_empty() {
+            self.remember_degraded_survivors(&active, &targets).await;
             tracing::warn!(
-                sandbox_ids = %targets
+                sandbox_ids = %active
                     .iter()
-                    .map(|(id, _)| id.to_string())
+                    .map(|record| record.sandbox.id.to_string())
                     .collect::<Vec<_>>()
                     .join(","),
                 failures = %shutdown_failures.join("; "),
                 "windows reconcile DEGRADED START: could not shut down every surviving \
                  UVM. Their rows stay ACTIVE (never orphaned while possibly live) and \
                  the daemon is starting anyway. Restart proxd once the \
-                 proxenos-hcs-helper service is reachable, or shut the UVMs down by hand."
+                 proxenos-hcs-helper service is reachable, or issue destroy for the \
+                 affected sandboxes once the helper recovers."
             );
             return Ok(ReconcileReport {
                 probed: active.len(),
                 orphaned_terminated: 0,
             });
         }
-        Ok(orphan_active_rows(&self.store, &self.audit, active).await)
+        let report = orphan_active_rows(&self.store, &self.audit, active).await;
+        self.degraded_survivors.write().await.clear();
+        Ok(report)
+    }
+
+    /// Retain every active row when the all-or-nothing shutdown pass fails.
+    /// Parseable rows carry their helper address; handleless/malformed rows are
+    /// still registered so `destroy()` can finish their metadata cleanup.
+    async fn remember_degraded_survivors(
+        &self,
+        active: &[SandboxRecord],
+        targets: &[(SandboxId, Guid)],
+    ) {
+        let target_ids: HashMap<_, _> = targets.iter().copied().collect();
+        let active_ids: std::collections::HashSet<_> =
+            active.iter().map(|record| record.sandbox.id).collect();
+        let mut survivors = self.degraded_survivors.write().await;
+        survivors.retain(|sandbox_id, _| active_ids.contains(sandbox_id));
+        for record in active {
+            survivors.entry(record.sandbox.id).or_insert_with(|| {
+                Arc::new(DegradedSurvivor {
+                    vm_id: target_ids.get(&record.sandbox.id).copied(),
+                    cleanup_in_progress: Mutex::new(()),
+                })
+            });
+        }
     }
 
     /// Ask the helper to shut down each surviving UVM, retrying the whole pass
@@ -1097,8 +1235,10 @@ const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::fr
 /// (the format `create` persists).
 ///
 /// A row with a missing or unparseable handle names no UVM this daemon can
-/// address, so it is orphaned without a shutdown request rather than guessed
-/// at. Pure, so the selection is testable without a pipe (R15).
+/// address, so it receives no shutdown request rather than a guessed one. It is
+/// orphaned only after every addressable shutdown succeeds; on degraded start
+/// the all-or-nothing policy retains it with the rest. Pure, so the selection is
+/// testable without a pipe (R15).
 fn uvm_shutdown_targets(active: &[SandboxRecord]) -> Vec<(SandboxId, Guid)> {
     active
         .iter()
@@ -1108,8 +1248,8 @@ fn uvm_shutdown_targets(active: &[SandboxRecord]) -> Vec<(SandboxId, Guid)> {
                 tracing::warn!(
                     sandbox_id = %record.sandbox.id,
                     backend_handle = %handle,
-                    "windows reconcile: backend_handle is not a `uvm_<guid>`; orphaning \
-                     without a shutdown request"
+                    "windows reconcile: backend_handle is not a `uvm_<guid>`; no safe \
+                     shutdown request can be made"
                 );
                 None
             })?;
@@ -1120,7 +1260,7 @@ fn uvm_shutdown_targets(active: &[SandboxRecord]) -> Vec<(SandboxId, Guid)> {
                         sandbox_id = %record.sandbox.id,
                         backend_handle = %handle,
                         "windows reconcile: backend_handle carries an unparseable GUID; \
-                         orphaning without a shutdown request"
+                         no safe shutdown request can be made"
                     );
                     None
                 }
@@ -1429,7 +1569,7 @@ async fn handshake_one_conn(
 mod tests {
     use super::*;
     use crate::spec::{ResourceLimits, WasiFeatures};
-    use proxenos_audit::SqliteAuditLog;
+    use proxenos_audit::{AuditQuery, SqliteAuditLog};
     use proxenos_capabilities::{
         CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
     };
@@ -1821,9 +1961,9 @@ mod tests {
         assert!(!env.backend.has_live_control_channel(sandbox_id).await);
     }
 
-    /// `reconcile_at_startup` marks every live `native_windows_vm` row `Orphaned`
-    /// with reason `"daemon_restart"` — HCS systems never survive a daemon restart.
-    /// Store-only; no UVM.
+    /// A handleless row names no UVM the helper can address, so a successful
+    /// all-or-nothing shutdown pass marks it `Orphaned` without guessing an HCS
+    /// identity. Store-only; no UVM.
     #[tokio::test]
     async fn reconcile_orphans_live_windows_rows() {
         let tmp = TempDir::new().unwrap();
@@ -1966,7 +2106,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reconcile_keeps_rows_active_until_every_helper_shutdown_succeeds() {
+    async fn degraded_reconcile_survivor_can_be_destroyed_after_helper_recovers() {
         use proxenos_ipc::Listener;
         use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
 
@@ -2060,10 +2200,88 @@ mod tests {
             RECONCILE_SHUTDOWN_ATTEMPTS as usize,
             "the failing pass retries before giving up"
         );
+        assert_eq!(env.backend.degraded_survivors.read().await.len(), 1);
+
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy-degraded-survivor".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        // The degraded registry makes the survivor reachable even though this
+        // daemon has no ActiveUvm for it. A still-failing helper must preserve
+        // both the ACTIVE row and the registry entry for a later retry.
+        let error = env
+            .backend
+            .destroy(pass.clone(), survivor, "operator cleanup".into())
+            .await
+            .expect_err("destroy must not claim success while the UVM may still be live");
+        assert!(error.to_string().contains("shutdown degraded Windows UVM"));
+        assert_eq!(env.backend.degraded_survivors.read().await.len(), 1);
+        assert_eq!(
+            env.backend
+                .store
+                .list_active_native_windows()
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            recorded.lock().await.len(),
+            RECONCILE_SHUTDOWN_ATTEMPTS as usize + 1
+        );
 
         fail.store(false, Ordering::SeqCst);
-        let report = env.backend.reconcile_at_startup().await.unwrap();
-        assert_eq!(report.orphaned_terminated, 1);
+        let survivor_gate = env
+            .backend
+            .degraded_survivors
+            .read()
+            .await
+            .get(&survivor)
+            .cloned()
+            .unwrap();
+        let held = survivor_gate.cleanup_in_progress.lock().await;
+        let first = {
+            let backend = Arc::clone(&env.backend);
+            let pass = pass.clone();
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, survivor, "operator cleanup one".into())
+                    .await
+            })
+        };
+        let second = {
+            let backend = Arc::clone(&env.backend);
+            let pass = pass.clone();
+            tokio::spawn(async move {
+                backend
+                    .destroy(pass, survivor, "operator cleanup two".into())
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!first.is_finished() && !second.is_finished());
+        drop(held);
+        first
+            .await
+            .unwrap()
+            .expect("one destroy cleans up the retained survivor");
+        second
+            .await
+            .unwrap()
+            .expect("the losing concurrent destroy becomes an idempotent no-op");
         assert!(
             env.backend
                 .store
@@ -2072,9 +2290,127 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert!(env.backend.degraded_survivors.read().await.is_empty());
         assert_eq!(
             *recorded.lock().await,
-            vec![vm_id; RECONCILE_SHUTDOWN_ATTEMPTS as usize + 1]
+            vec![vm_id; RECONCILE_SHUTDOWN_ATTEMPTS as usize + 2]
+        );
+
+        // A repeated operator request remains idempotent too: neither the
+        // concurrent loser nor this later call re-addresses the helper or
+        // writes a second terminal event.
+        env.backend
+            .destroy(pass, survivor, "operator cleanup again".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            *recorded.lock().await,
+            vec![vm_id; RECONCILE_SHUTDOWN_ATTEMPTS as usize + 2]
+        );
+        let terminal_events = env
+            .backend
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: Some("sandbox.destroyed".into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(terminal_events.len(), 1);
+
+        server.abort();
+    }
+
+    /// The deadline covers the whole sequential pass. A helper that accepts the
+    /// first request and never answers may prevent later targets being attempted,
+    /// but the report still counts every database row examined and every row is
+    /// retained for operator cleanup.
+    #[tokio::test]
+    async fn reconcile_deadline_retains_even_unattempted_survivors() {
+        use proxenos_ipc::Listener;
+        use proxenos_proto::hcs_helper::{HelperRequest, helper_request};
+
+        let pipe = format!(
+            r"\\.\pipe\proxenos-reconcile-stall-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        );
+        let listener = Listener::bind_pipe(pipe.clone()).expect("bind stalling helper pipe");
+        let recorded: Arc<tokio::sync::Mutex<Vec<Guid>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let server = {
+            let recorded = Arc::clone(&recorded);
+            tokio::spawn(async move {
+                if let Ok((_peer, mut conn)) = listener.accept().await
+                    && let Ok(Some(req)) = conn.recv::<HelperRequest>().await
+                    && let Some(helper_request::Body::Shutdown(sd)) = req.body
+                    && let Ok(vm_id) = Guid::from_str(&sd.vm_id)
+                {
+                    recorded.lock().await.push(vm_id);
+                    std::future::pending::<()>().await;
+                }
+            })
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "reconcile-deadline-test".into(),
+            )
+            .await
+            .unwrap();
+
+        for vm_id in [
+            Guid::from_bytes(*Uuid::new_v4().as_bytes()),
+            Guid::from_bytes(*Uuid::new_v4().as_bytes()),
+        ] {
+            seed_windows_sandbox_row_with_handle(
+                &env.pool,
+                SandboxId(Uuid::new_v4()),
+                user,
+                session,
+                &cap.id.0.to_string(),
+                Some(format!("uvm_{vm_id}")),
+            )
+            .await;
+        }
+
+        // Pause only after SQLite setup: a runtime paused from test start can
+        // auto-advance sqlx's pool-acquire timeout while blocking I/O is still
+        // opening the fixture database on Windows.
+        tokio::time::pause();
+        let report = env.backend.reconcile_at_startup().await.unwrap();
+        assert_eq!(report.probed, 2, "probed counts database rows examined");
+        assert_eq!(report.orphaned_terminated, 0);
+        assert_eq!(
+            env.backend
+                .store
+                .list_active_native_windows()
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(env.backend.degraded_survivors.read().await.len(), 2);
+        assert_eq!(
+            recorded.lock().await.len(),
+            1,
+            "the first stalled helper call consumes the whole-pass deadline"
         );
 
         server.abort();
