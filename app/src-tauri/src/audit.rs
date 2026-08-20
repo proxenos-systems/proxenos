@@ -26,7 +26,7 @@ pub(crate) async fn query_all_of_kind(
     kind: &str,
 ) -> Result<Vec<proto::AuditEntry>, AppError> {
     let mut entries = Vec::new();
-    let mut since = 0u64;
+    let mut since = None;
     loop {
         let resp = session
             .round_trip(proto::client_frame::Body::QueryAudit(
@@ -42,7 +42,7 @@ pub(crate) async fn query_all_of_kind(
         };
         let page_len = r.entries.len();
         if let Some(last) = r.entries.last() {
-            since = last.sequence;
+            since = Some(last.sequence);
         }
         entries.extend(r.entries);
         if page_len < MAX_PAGE as usize {
@@ -67,7 +67,7 @@ pub async fn route_decisions_recent(
     let resp = session
         .round_trip(proto::client_frame::Body::QueryAudit(
             proto::QueryAuditLogRequest {
-                since_sequence,
+                since_sequence: Some(since_sequence),
                 limit: limit.clamp(1, MAX_PAGE),
                 event_kind_filter: "route.decided".into(),
             },

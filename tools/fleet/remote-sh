@@ -22,18 +22,51 @@ source "$env_file"
 : "${FLEET_LINUX_DIR:=fleet/proxenos}"
 : "${FLEET_TOOLCHAIN_ENV:=}"
 
+scratch=""
+scratch_owned=0
+cleanup_scratch() {
+  [[ "$scratch_owned" == 1 ]] || return 0
+  scratch_q="$(printf '%q' "$scratch")"
+  ssh "${FLEET_LINUX_HOST}" "rm -rf -- ${scratch_q}" >/dev/null 2>&1 || true
+  scratch_owned=0
+}
+trap cleanup_scratch EXIT
+trap 'exit 130' INT TERM HUP
+
 if [[ "${1:-}" != "--no-sync" ]]; then
   rsync_bin="$(command -v rsync || true)"
   if [[ -z "$rsync_bin" ]]; then echo "error: rsync not found" >&2; exit 1; fi
   [[ -x /opt/homebrew/bin/rsync ]] && "$rsync_bin" --version 2>/dev/null | grep -qi openrsync && rsync_bin=/opt/homebrew/bin/rsync
-  ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""   # rsync won't create missing parents
-  echo ">> sync ${repo_root} -> ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
-  "$rsync_bin" -az --delete --filter=':- .gitignore' \
-    --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
-    "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+  scratch="${FLEET_LINUX_DIR}.shell.$(date +%s)-$$-${RANDOM}"
+  scratch_q="$(printf '%q' "$scratch")"
+  scratch_owned=1
+  ssh "${FLEET_LINUX_HOST}" "mkdir -p ${scratch_q}"
+  echo ">> sync ${repo_root} -> ${FLEET_LINUX_HOST}:${scratch}/"
+  # See remote-gate for why --checksum + the mtime bump: `-a` preserves the
+  # local mtime and can leave cargo reusing an artifact built from other
+  # content.
+  "$rsync_bin" -az --delete --checksum --filter=':- .gitignore' \
+    --exclude '.git' --exclude 'target/' --exclude 'third_party/*/target/' \
+    --exclude 'app/src-tauri/gen' \
+    "${repo_root}/" "${FLEET_LINUX_HOST}:${scratch}/"
+  ssh "${FLEET_LINUX_HOST}" \
+    "cd ${scratch_q} && find . -path ./target -prune -o -type f -print0 \
+     | xargs -0 touch"
+  remote_dir="$scratch"
+  cleanup="scratch=${scratch_q}; trap 'rm -rf \"\$scratch\"' EXIT;"
+else
+  remote_dir="$FLEET_LINUX_DIR"
+  cleanup=""
 fi
 
 toolchain=""
 [[ -n "$FLEET_TOOLCHAIN_ENV" ]] && toolchain="[ -f \"${FLEET_TOOLCHAIN_ENV}\" ] && . \"${FLEET_TOOLCHAIN_ENV}\";"
 
-exec ssh -t "$FLEET_LINUX_HOST" "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} exec \"\$SHELL\""
+remote_dir_q="$(printf '%q' "$remote_dir")"
+set +e
+ssh -t "$FLEET_LINUX_HOST" "${cleanup} cd ${remote_dir_q}; ${toolchain} \"\$SHELL\"; rc=\$?; exit \$rc"
+shell_status=$?
+set -e
+cleanup_scratch
+trap - EXIT INT TERM HUP
+exit "$shell_status"

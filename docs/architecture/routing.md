@@ -96,6 +96,32 @@ headroom factor — a pre-4.1 peer's budget-less view honestly means "no
 stated bound". Until 4.2 feeds the fleet view, only synthetic test snapshots
 populate the remote side.
 
+### Merge refusals are first-writer-wins, and visible
+
+Ids in a peer's slice are SELF-REPORTED, so `merge_fleet` refuses a view whose
+backend id is already claimed (locally, or by an earlier slice) along with that
+slice's pools referencing it, and refuses a pool whose id is already claimed.
+Slices merge in `device_uuid` order and a `device_uuid` is phone-allocated
+(ADR 0030), so a peer can only ever be shadowed by a member whose uuid sorts
+lower — never by an identity an attacker chose.
+
+Each refusal makes a peer's models un-routable for that decision, so it must not
+be invisible. Backend and pool ids are freshly minted v4 UUIDs: a collision is
+a cloned `state.db` or a member claiming an id it does not own, never chance —
+and what the operator sees is "that machine's models disappeared".
+`merge_fleet` therefore RETURNS per-merge `FleetMergeRefusals` occurrence counts
+(`#[must_use]`) rather than warning at the refusal site. It runs once per routing
+decision over a snapshot rebuilt per request, so a persistent collision is
+counted again on later decisions, a per-event `warn!` would be noise, and
+nothing in the snapshot outlives the decision. Callers fold the occurrences
+into the persistent `FleetView`, which WARNs on the first of each kind and
+answers tag 97 with historical totals since daemon start — not a gauge of
+distinct currently-colliding objects. The app's Fleet pane labels them as such
+in a permanently reserved line and clears them when its daemon session changes.
+Neither surface names the offending peer or id — that lives in `merge_fleet`'s
+`debug!`, and `future/0092` records the identity-keyed shape that would fix
+both the naming and the unbounded growth.
+
 ## The fail-closed hosted gate
 
 `RouteRequest.allow_hosted` defaults **false**. When false, pools on
@@ -119,6 +145,17 @@ vestigial in practice since params are `None` for every current adapter). A
 model with neither is **unclassified** and is *excluded* from class-floored
 selection — the conservative default never claims capability from absent
 information. Exact-model and `Model(..)`-alias requests bypass class entirely.
+
+**The override lookup runs AFTER the fleet merge, over the merged pool set**
+(repo-correctness hardening, R12). Both snapshot builders — the endpoint's
+`build_snapshot` and the kernel's `route_dry_run` — used to compute their
+unique-model set from the LOCAL pools and populate `class_overrides` before
+`merge_fleet` appended the peers' rows, so a model that exists only on a peer
+never had an entry. Since params are `None` for every current adapter, that
+made every remote-only model unclassified, and the class-floor filter rejects
+unclassified unconditionally: the four seeded `proxenos/{small,mid,large,frontier}`
+aliases could not select a fleet pool at all. A hard filter, not a scoring
+nuance. The cost of the fix is one `get_class_override` per remote-only model.
 
 ## The scorer seam and the weight tables
 
@@ -379,7 +416,11 @@ The rules this subsystem must not break (full text in
    `scorer` discriminant set is append-only.
 7. **Routing performs no memory admission** — backend self-enforcement is
    authoritative.
-8. **The neutrality property (byzantion/4.1)** — any candidate set containing
+8. **A fleet-merge refusal is first-writer-wins AND counted** — per-decision
+   occurrences ride back to the persistent `FleetView` as historical totals
+   (tag 97 + the Fleet pane); a new refusal reason means a new counter, never a
+   silent `continue`.
+9. **The neutrality property (byzantion/4.1)** — any candidate set containing
    no mesh peer ranks byte-identically to the pre-fleet engine; remote
    candidates enter only through the snapshot's remote-view side (a
    `CrossNodeBackendView` is never widened into a `BackendInstance`); presence

@@ -70,12 +70,11 @@ const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 /// prost framing overhead to spare.
 const CHUNK_BYTES: usize = 1024 * 1024;
 
-/// Cap on one collected request body (the sum of `InfChunk` payloads). The
-/// peer is an admitted fleet member (trust-domain-internal), so this is a
-/// sanity bound against a runaway writer, not an authorization surface;
-/// vision payloads sit comfortably inside it. Exceeding it refuses
-/// `malformed` (the shape-error reuse).
-const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+// Cap on one collected request body (the sum of `InfChunk` payloads). Exceeding
+// it refuses `malformed` (the shape-error reuse). The constant lives in
+// `proxenos-types` because the endpoint's two ingresses enforce the SAME bound
+// and are CI-forbidden from depending on this crate.
+use proxenos_types::MAX_REQUEST_BODY_BYTES;
 
 /// What the supervisor's dial leg hands the client's pump through the
 /// oneshot: the loop-minted envelope + the opened bidi stream.

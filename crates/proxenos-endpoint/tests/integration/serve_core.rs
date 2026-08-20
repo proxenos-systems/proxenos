@@ -330,6 +330,21 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
     assert_eq!(h.router_state.in_flight(&b0), 1000);
 }
 
+/// The `malformed` gate is SEMANTIC, not just syntactic (repo-correctness
+/// hardening, R6).
+///
+/// `b"not json"` is the syntax case, and it was the only one covered. But `[]`,
+/// `1`, `"x"` and `true` all PARSE — and the mesh plane hands `serve_target` a
+/// peer's collected body verbatim, with no object check anywhere on that path.
+/// Each of those reached `serve_resolved`'s `out_body["model"] = ...`, whose
+/// `serde_json::Value: IndexMut<&str>` panics for every non-object except
+/// `Null`. The panic unwound the spawned `serve_inference_conn`; the supervisor
+/// reap only warn-logs it, so each malformed request dropped one request and
+/// left one zombie registration until the QUIC idle timeout.
+///
+/// `null` is included as the non-panicking sibling — `IndexMut` would have
+/// silently PROMOTED it to an object, so pre-fix it produced a forwarded
+/// request rather than a refusal. It must refuse too.
 #[tokio::test]
 async fn malformed_body_rejects_without_touching_the_backend() {
     let h = Harness::new().await;
@@ -345,19 +360,39 @@ async fn malformed_body_rejects_without_touching_the_backend() {
     let p = pool_id_of(&h, &b).await;
     let state = h.state(PolicyPreset::PreferLocal);
     let target = resolve_serve_target(&state, &p).await.unwrap();
-    let got = serve_target(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &axum::body::Bytes::from_static(b"not json"),
-        ServeConsumer::MeshDispatch,
-    )
-    .await;
-    assert!(matches!(got, Err(ServeError::MalformedBody)));
-    assert!(server.received_requests().await.unwrap().is_empty());
-    assert_eq!(h.router_state.in_flight(&b), 0);
+
+    for body in [
+        &b"not json"[..],
+        b"[]",
+        b"1",
+        b"\"x\"",
+        b"true",
+        b"null",
+        b"[{\"model\":\"m-json\"}]",
+    ] {
+        let got = serve_target(
+            &state,
+            &target,
+            ApiFlavor::OpenAiCompatible,
+            false,
+            &HeaderMap::new(),
+            &axum::body::Bytes::copy_from_slice(body),
+            ServeConsumer::MeshDispatch,
+        )
+        .await;
+        assert!(
+            matches!(got, Err(ServeError::MalformedBody)),
+            "body {:?} must be refused as malformed, got {:?}",
+            String::from_utf8_lossy(body),
+            got.map(|r| r.status)
+        );
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "body {:?} reached the backend",
+            String::from_utf8_lossy(body)
+        );
+        assert_eq!(h.router_state.in_flight(&b), 0);
+    }
 }
 
 #[tokio::test]
@@ -736,7 +771,181 @@ impl MeshInferenceDialer for FakeDialer {
     }
 }
 
+/// A dialer that answers 200 and then emits `count` chunks of `chunk_bytes`
+/// each — a peer that keeps writing. The chunks are refcount clones of one
+/// buffer, so driving past the cap costs one allocation, not the full volume.
+struct FloodDialer {
+    chunk_bytes: usize,
+    count: usize,
+}
+
+#[async_trait::async_trait]
+impl MeshInferenceDialer for FloodDialer {
+    async fn dial_inference(
+        &self,
+        _request: MeshInferenceRequest,
+    ) -> Result<MeshInferenceResponse, MeshDialError> {
+        let chunk = axum::body::Bytes::from(vec![b'x'; self.chunk_bytes]);
+        let items: Vec<Result<axum::body::Bytes, ByteStreamError>> =
+            (0..self.count).map(|_| Ok(chunk.clone())).collect();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        Ok(MeshInferenceResponse {
+            status: 200,
+            headers,
+            body: stream::iter(items).boxed(),
+        })
+    }
+}
+
 const ODIN_UUID: &str = "0d3f-odin-device-uuid";
+
+/// Repo-correctness hardening R8: the requester-side buffer for a mesh peer's
+/// NON-STREAMED response had no cumulative bound at all. The only limit on the
+/// path was `coord::MAX_FRAME_LEN` (4 MiB) PER FRAME, and
+/// `MAX_REQUEST_BODY_BYTES` guarded the serving side's REQUEST direction only —
+/// so an admitted seat that kept emitting `InfChunk`s grew `collected` on the
+/// requester until it ran out of memory. The bytes are peer-controlled: they
+/// arrive over `proxenos/inference/1` from the serving seat.
+///
+/// The refusal is the same 502 the mid-buffer error arm returns — the response
+/// began, so it is never failed over (decision 6).
+#[tokio::test]
+async fn a_remote_response_past_the_cap_is_a_502_not_an_unbounded_buffer() {
+    let h = Harness::new().await;
+    let remote_bid = bid(9);
+    let remote_pid = pid(9);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(remote_pid, "odin-flood-model", (0.0, 0.0))],
+    );
+    // 1 MiB chunks, enough of them to pass the 64 MiB cap.
+    let dialer = Arc::new(FloodDialer {
+        chunk_bytes: 1024 * 1024,
+        count: (proxenos_types::MAX_REQUEST_BODY_BYTES / (1024 * 1024)) + 4,
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer);
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("odin-flood-model", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        502,
+        "an over-cap remote response is refused, not buffered"
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("exceeded the maximum size"),
+        "the 502 names the cause: {body}"
+    );
+    // The in-flight guard still balanced on the refusal path.
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
+
+/// Repo-correctness hardening R12: `build_snapshot` computed `unique_models`
+/// from the LOCAL pool list and populated `class_overrides` BEFORE
+/// `merge_fleet` appended the peers' pools. The engine then looks the override
+/// up by `pool.model_variant_id`, so a model that exists ONLY on a peer never
+/// had an entry.
+///
+/// The impact is total rather than partial: `derive.rs:31-35` documents that
+/// `total_params` is `None` for every current adapter — "real classification
+/// flows through the override table" — and `evaluate_pool`'s
+/// `AliasTarget::Class(floor)` arm returns `Err(FilterStage::TargetMatch)` on
+/// `None` UNCONDITIONALLY. So the four seeded class aliases
+/// (`proxenos/small|mid|large|frontier`) could never select a fleet pool. A
+/// hard filter, not a scoring nuance.
+///
+/// This drives the real `build_snapshot` through the router, which is the
+/// point: `remote_table.rs::any_and_class_targets_admit_remote_pools_floor_unchanged`
+/// asserts the same admission but injects the override straight into the
+/// snapshot via `SnapshotBuilder::class(..)`, bypassing the builder where the
+/// defect lives — it MASKS R12 rather than pinning it.
+#[tokio::test]
+async fn a_class_floor_alias_selects_a_remote_only_model_via_its_override() {
+    let h = Harness::new().await;
+    let remote_bid = bid(7);
+    let remote_pid = pid(7);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(remote_pid, "odin-only-model", (0.0, 0.0))],
+    );
+    // The operator classifies the peer's model. The fixture's 8B `total_params`
+    // would otherwise derive `Mid`, which does not clear a Frontier floor.
+    h.pools
+        .set_class_override(
+            "odin-only-model",
+            Some(proxenos_pools::CapabilityClass::Frontier),
+            h.actor,
+        )
+        .await
+        .unwrap();
+    // A class-FLOOR alias, the shape of the four seeded `proxenos/*` aliases.
+    use proxenos_routing::RouteAliasRegistry as _;
+    h.aliases
+        .set_alias(
+            proxenos_routing::RouteAlias {
+                name: "frontier-alias".to_string(),
+                target: proxenos_routing::AliasTarget::Class(
+                    proxenos_pools::CapabilityClass::Frontier,
+                ),
+                policy: None,
+                allow_hosted: false,
+            },
+            h.actor,
+        )
+        .await
+        .unwrap();
+
+    let dialer = Arc::new(FakeDialer {
+        behavior: DialBehavior::Ok(vec![Ok(br#"{"ok":"remote"}"#)]),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer.clone());
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("frontier-alias", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the class floor must admit the remote-only model the operator classified"
+    );
+    let rec = dialer
+        .recorded
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the remote candidate was dialed");
+    assert_eq!(rec.model_variant_id, "odin-only-model");
+
+    shutdown.cancel();
+}
 
 #[tokio::test]
 async fn divert_forwards_verbatim_and_relays_the_reply() {

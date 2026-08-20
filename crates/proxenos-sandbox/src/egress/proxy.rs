@@ -10,12 +10,10 @@
 //! never sees the TLS bytes that follow — credentials brokered into
 //! `Authorization` headers stay end-to-end encrypted.
 
-// On Windows the egress *serving* path (`serve` + its private helpers) has no
-// caller yet: the UDS entry point (`handle_uds_connection`) is `cfg(unix)` and
-// the vsock entry point (`EgressProxy::serve_vsock_connection`) is `cfg(macos)`.
-// The transport-neutral `serve` stays compiled and ready for the M12.4 HvSocket
-// egress data-plane; until that caller lands, suppress the Windows-only
-// dead-code warnings (inert on macOS/Linux).
+// Windows enters the transport-neutral serving path through its per-UVM
+// HvSocket accept loop. Keep the non-Unix dead-code allowance for helpers whose
+// Unix attribution arm is intentionally absent there; it is inert on
+// macOS/Linux.
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use std::time::Instant;
@@ -52,7 +50,11 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 /// have no Windows analogue. The Windows backend attributes by HvSocket `VmId`,
 /// not peer PID, and will hand its stream to [`serve`] directly (M12.4).
 #[cfg(unix)]
-pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStream) {
+pub(super) async fn handle_uds_connection(
+    proxy: &EgressProxy,
+    client: UnixStream,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) {
     // 1. Identify the originating sandbox from the peer's PID. A
     //    connection we cannot attribute is dropped silently (no policy
     //    to check it against, no sandbox to attribute an audit row to).
@@ -76,7 +78,7 @@ pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStrea
             return;
         }
     };
-    serve(proxy, sandbox_id, client).await;
+    serve(proxy, sandbox_id, client, permit).await;
 }
 
 /// Serve one accepted egress connection whose originating `sandbox_id`
@@ -87,8 +89,12 @@ pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStrea
 /// stream. Reads the `CONNECT`, matches the policy, re-checks the
 /// capability, audits, and (on allow) splices an end-to-end-encrypted
 /// tunnel.
-pub(super) async fn serve<S>(proxy: &EgressProxy, sandbox_id: SandboxId, mut client: S)
-where
+pub(super) async fn serve<S>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    mut client: S,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     // 2. Load the sandbox's registered egress policy.
@@ -104,7 +110,7 @@ where
     };
 
     // 3. Read and parse the CONNECT request line.
-    let head = match read_head(&mut client).await {
+    let head = match read_head(&mut client, proxy.head_read_deadline).await {
         Ok(head) => head,
         Err(e) => {
             tracing::warn!(error = %e, sandbox_id = %sandbox_id.0, "failed to read CONNECT head");
@@ -279,7 +285,28 @@ where
 /// Read the request head up to and including the terminating
 /// `\r\n\r\n`. Reads one byte at a time so we never consume any tunnel
 /// bytes that follow the header block.
-async fn read_head<S: AsyncRead + Unpin>(client: &mut S) -> std::io::Result<String> {
+///
+/// `deadline` is ONE wall-clock budget for the entire head, not a per-read
+/// timeout: a client dripping a byte at a time would renew a per-read timer
+/// forever while `MAX_HEAD_BYTES` — a size bound, reached only once bytes
+/// actually arrive — never fires. Elapsing maps to `TimedOut`, which `serve`
+/// handles like any other head-read error: log and drop. No audit kind is
+/// needed because the connection never reaches a decision.
+async fn read_head<S: AsyncRead + Unpin>(
+    client: &mut S,
+    deadline: std::time::Duration,
+) -> std::io::Result<String> {
+    tokio::time::timeout(deadline, read_head_inner(client))
+        .await
+        .unwrap_or_else(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "CONNECT head not completed within the read deadline",
+            ))
+        })
+}
+
+async fn read_head_inner<S: AsyncRead + Unpin>(client: &mut S) -> std::io::Result<String> {
     let mut buf = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
     loop {

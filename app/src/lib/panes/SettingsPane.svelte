@@ -55,24 +55,52 @@
   let refreshBusy = $state(false);
   let refreshError: string | null = $state(null);
 
-  // Loopback inference-endpoint launch default — read from config.toml,
-  // no daemon connection needed (v1.0/8r, Finding A).
+  // Loopback inference-endpoint launch default — read from the CONNECTED
+  // daemon's config.toml (v1.0/8r, Finding A; connection-scoped since the
+  // R36 fix). `null` is "no answer": disconnected, or the read failed.
   let endpoint: EndpointListenStatus | null = $state(null);
   let endpointBusy = $state(false);
   let endpointError: string | null = $state(null);
 
   // App version is a build constant; the default state dir is a one-shot
-  // resolve; the launch-agent + endpoint status are local probes. None
-  // need a connection.
+  // resolve; the launch-agent status is a local probe. None need a
+  // connection.
   $effect(() => {
     void appVersion().then((v) => (appVer = v));
     void defaultStateDir().then((v) => (defaultDir = v));
     void launchAgentStatus()
       .then((s) => (launchAgent = s))
       .catch(() => {});
+  });
+
+  // The endpoint launch default lives in the CONNECTED daemon's config.toml,
+  // so its read is connection-scoped (the Fleet selection editor's shape):
+  // re-read on every connect, and clear to `null` while disconnected so the
+  // section renders its inert state instead of a stale other-daemon answer.
+  $effect(() => {
+    const sessionId = daemon.status.connected
+      ? daemon.status.session_id
+      : null;
+    let cancelled = false;
+    if (sessionId === null) {
+      endpoint = null;
+      endpointError = null;
+      endpointBusy = false;
+      return;
+    }
+    endpoint = null;
+    endpointError = null;
+    endpointBusy = false;
     void endpointListenStatus()
-      .then((s) => (endpoint = s))
-      .catch(() => {});
+      .then((s) => {
+        if (!cancelled && daemon.status.session_id === sessionId) endpoint = s;
+      })
+      .catch(() => {
+        if (!cancelled && daemon.status.session_id === sessionId) endpoint = null;
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   async function setLaunchAtLogin(enabled: boolean) {
@@ -88,14 +116,21 @@
   }
 
   async function setEndpoint(enabled: boolean) {
+    const sessionId = daemon.status.connected
+      ? daemon.status.session_id
+      : null;
+    if (sessionId === null) return;
     endpointBusy = true;
     endpointError = null;
     try {
-      endpoint = await endpointListenSet(enabled);
+      const updated = await endpointListenSet(enabled);
+      if (daemon.status.session_id === sessionId) endpoint = updated;
     } catch (e) {
-      endpointError = describeError(e);
+      if (daemon.status.session_id === sessionId) {
+        endpointError = describeError(e);
+      }
     } finally {
-      endpointBusy = false;
+      if (daemon.status.session_id === sessionId) endpointBusy = false;
     }
   }
 
@@ -334,18 +369,26 @@
     />
     <span>Serve the local inference endpoint</span>
   </label>
-  {#if endpoint}
-    <span class="sub">
-      {#if endpoint.enabled}
-        On — the daemon listens on <span class="mono">{endpoint.address}</span>
-        (loopback only; browser-origin requests refused). Changes apply the next
-        time the daemon starts.
-      {:else}
-        Off — no local inference endpoint. Turn it on to point a host-side
-        harness at Proxenos.
-      {/if}
-    </span>
-  {/if}
+  <!-- One always-present explainer slot, three branches. The slot is
+       unconditional on purpose: `.sub` is `display: block`, so the old
+       `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
+       and pushed everything below it down (no-CLS). Same class in every
+       branch — `.sub.warn` would be a 5px shift of its own (margin-top 0 vs
+       5px). -->
+  <span class="sub">
+    {#if endpoint === null}
+      Connect to a daemon to read or change this — the switch edits the
+      connected daemon's <span class="mono">config.toml</span>, never some
+      other daemon's.
+    {:else if endpoint.enabled}
+      On — the daemon listens on <span class="mono">{endpoint.address}</span>
+      (loopback only; browser-origin requests refused). Changes apply the next
+      time the daemon starts.
+    {:else}
+      Off — no local inference endpoint. Turn it on to point a host-side
+      harness at Proxenos.
+    {/if}
+  </span>
   {#if endpointError}
     <p class="error">{endpointError}</p>
   {/if}

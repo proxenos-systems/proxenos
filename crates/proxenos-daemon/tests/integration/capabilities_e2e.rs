@@ -554,7 +554,7 @@ async fn send_query_audit(
         request_id,
         body: Some(proto::client_frame::Body::QueryAudit(
             proto::QueryAuditLogRequest {
-                since_sequence: 0,
+                since_sequence: None,
                 limit: 100,
                 event_kind_filter: String::new(),
             },

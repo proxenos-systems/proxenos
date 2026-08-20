@@ -1010,12 +1010,20 @@ async fn install_gate_parity_across_personas() {
     );
     while ev_rx.try_recv().is_ok() {} // drain the boot install
 
+    // Refusal attribution is asserted in aggregate, not per case: since
+    // M8/R27 the gate BOUNDS `mesh.snapshot_rejected` emission per source
+    // (a fingerprint memo plus a budget that refills on the supervisor poll
+    // tick), and this whole sequence runs inside one 300 s poll interval, so
+    // no refill intervenes. Disposition parity stays exact per case — the
+    // bound is on what reaches the durable chain, never on what the gate
+    // decides or answers.
+    let mut refusals = 0usize;
+    let mut chained_refusals = 0usize;
     for (i, (bytes, expected)) in cases.iter().enumerate() {
         let resp = request(&conn, publish(bytes)).await;
         // The loop emits BEFORE it replies, so this case's feed slice is
         // fully drainable once the response is in hand.
         let mut installed_event_epoch = None;
-        let mut rejected_event = false;
         while let Ok(ev) = ev_rx.try_recv() {
             match ev {
                 MeshEvent::SnapshotInstalled {
@@ -1025,7 +1033,7 @@ async fn install_gate_parity_across_personas() {
                 } => installed_event_epoch = Some(epoch),
                 MeshEvent::SnapshotRejected {
                     source: "publish", ..
-                } => rejected_event = true,
+                } => chained_refusals += 1,
                 _ => {}
             }
         }
@@ -1038,21 +1046,14 @@ async fn install_gate_parity_across_personas() {
                 None => Class::AlreadyCurrent(p.epoch),
             },
             Some(coord_response::Body::PublishRefused(r)) => {
+                refusals += 1;
                 if let Some(rest) = r.reason.strip_prefix("rollback_refused: current=") {
                     let (cur, cand) = rest.split_once(" candidate=").unwrap();
-                    assert!(
-                        rejected_event,
-                        "case {i}: a rollback refusal is gate-attributed"
-                    );
                     Class::Rollback {
                         current: cur.parse().unwrap(),
                         candidate: cand.parse().unwrap(),
                     }
                 } else {
-                    assert!(
-                        rejected_event,
-                        "case {i}: an invalid publish is gate-attributed"
-                    );
                     Class::Invalid
                 }
             }
@@ -1063,6 +1064,13 @@ async fn install_gate_parity_across_personas() {
             "embedded case {i} diverged from the standalone gate"
         );
     }
+    assert!(refusals > 0, "the case table must exercise refusals");
+    assert_eq!(
+        chained_refusals,
+        refusals.min(proxenos_mesh::REJECTION_ROWS_PER_SOURCE_PER_TICK as usize),
+        "every refusal is gate-attributed on the MeshEvent feed up to the \
+         M8/R27 per-source emission bound, and NOT one row beyond it"
+    );
 
     token.cancel();
     run.await.unwrap();

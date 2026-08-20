@@ -22,6 +22,17 @@ use super::*;
 // custom-buffer hook, so we shoulder the zeroize discipline at
 // the dispatch boundary.
 
+/// Ceiling on `IssueHandleRequest.ttl_seconds` — ten years, expressed as a
+/// range check at the dispatch door (repo-correctness hardening, R9).
+///
+/// The wire field is a `uint64` with no bound of its own. Ten years is far past
+/// any legitimate credential-handle lifetime and far short of both hazards it
+/// closes: `OffsetDateTime`'s year-9999 ceiling (~2.5e11 s out), past which
+/// `impl Add<Duration>` PANICS in the connection task, and 2^63, at which
+/// `ttl.as_secs() as i64` wraps negative and mints a handle that is already
+/// expired rather than refusing it.
+const MAX_HANDLE_TTL_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
+
 /// Handles `EnrollCredential`: stores a new secret via the broker, gated on a
 /// supplied `CredentialManage` capability. The inbound secret bytes are
 /// `Zeroizing`-wrapped at the dispatch boundary before anything else runs.
@@ -418,6 +429,22 @@ pub(crate) async fn handle_issue_handle(
     } else {
         Some(session_id)
     };
+    // `ttl_seconds` is a wire `uint64` and every sibling field on this request
+    // has a `bad_request` arm; this one had none. Unbounded it reaches
+    // `OffsetDateTime + Duration` in the broker, which panics past the year-9999
+    // ceiling, and `as i64` wraps negative at 2^63 — minting an already-expired
+    // handle instead of refusing. Range-check at the door, in the same shape as
+    // `operation_from_str` above.
+    if req.ttl_seconds > MAX_HANDLE_TTL_SECONDS {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "ttl_seconds exceeds the maximum handle lifetime",
+        )
+        .await?;
+        return Ok(());
+    }
     let ttl = std::time::Duration::from_secs(req.ttl_seconds);
     let use_count_limit = if req.use_count_limit == 0 {
         None

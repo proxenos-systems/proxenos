@@ -20,6 +20,11 @@
 //!
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
 //! exits silently — `destroy()` owns the row and audit emission.
+//! Otherwise the task runs the SAME host-side teardown `destroy()`
+//! runs, via `native_linux::HostState::teardown` (plain text — that
+//! item is crate-internal, so an intra-doc link would not resolve in
+//! public docs) (R20): the two exit paths leave identical
+//! post-conditions.
 //!
 //! 4.4b cannot recover the init's exit code or terminating signal:
 //! libcontainer's `with_detach(true)` reparents the init to PID 1
@@ -85,6 +90,15 @@ pub struct SupervisorContext {
     /// Actor (typically the sandbox's owning user) recorded on
     /// the `sandbox.unexpected_termination` audit entry.
     pub actor_user: proxenos_types::UserId,
+    /// Handles to the backend's host-side per-sandbox state — the
+    /// `active` entry (listener + inference accept tasks, control
+    /// socket dir), the three control-host maps, and the egress
+    /// registration. The unobserved-exit path releases exactly what
+    /// `destroy()` releases (R20); before this it released NONE of it,
+    /// so a container that exited on its own left a live inference
+    /// accept loop and a stale `live_control_channels` entry for the
+    /// daemon's lifetime.
+    pub(super) host: super::native_linux::HostState,
 }
 
 impl std::fmt::Debug for SupervisorContext {
@@ -136,6 +150,7 @@ async fn run(ctx: SupervisorContext) {
         audit,
         attribution,
         actor_user,
+        host,
     } = ctx;
 
     // Wrap the pidfd in an AsyncFd so tokio's reactor handles
@@ -180,6 +195,7 @@ async fn run(ctx: SupervisorContext) {
         audit,
         attribution,
         actor_user,
+        host,
     };
 
     let outcome_str = match outcome {
@@ -207,11 +223,13 @@ struct CleanupCtx {
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
     actor_user: proxenos_types::UserId,
+    host: super::native_linux::HostState,
 }
 
 /// Pidfd-readable arm: init exited on its own. Distinguish OOM
 /// from graceful via the cgroup memory.events file.
 async fn handle_exited(ctx: &CleanupCtx) {
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
         return;
@@ -234,18 +252,10 @@ async fn handle_exited(ctx: &CleanupCtx) {
 /// grace period against pidfd-readable, escalate to SIGKILL if
 /// the container is still alive, force-delete via libcontainer.
 async fn handle_wall_clock(ctx: &CleanupCtx) {
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
-        // destroy() raced ahead between the timer firing and our
-        // first state read; let it own the row.
         return;
     }
-    ctx.gate
-        .wall_clock_kill_started
-        .store(true, Ordering::Release);
-
-    // Serialize against destroy(); whichever path arrives second
-    // sees the cleanup already complete and bails.
-    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
 
     // SIGTERM the whole cgroup. Container::load can fail if the
     // libcontainer state is partially gone; treat as best-effort. The
@@ -299,6 +309,15 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
 /// `sandbox.unexpected_termination` audit entry, and remove the
 /// bundle directory.
 async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
+    // R20: release the host-side state FIRST, so a sandbox stops being
+    // reachable the moment it is known dead. This is the same
+    // `HostState::teardown` `destroy()` runs — the accept tasks (the
+    // inference loop owns the sandbox's `InferenceChannelHandle`), the
+    // control-socket directory, `pending_nonces`,
+    // `pending_credentials`, `live_control_channels`, and the egress
+    // policy registration. Idempotent, so racing `destroy()` is safe.
+    ctx.host.teardown(ctx.sandbox_id).await;
+
     let when = OffsetDateTime::now_utc();
     let _ = ctx
         .store
@@ -319,6 +338,82 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
     // Best-effort bundle cleanup. On failure, 4.4d's reconcile
     // pass (deferred) will sweep stragglers.
     let _ = std::fs::remove_dir_all(&ctx.bundle_path);
+}
+
+/// Test-only door onto [`handle_exited`] — the REAL gated arm, entered
+/// through `gate.cleanup_in_progress` and the `destroy_owns_cleanup`
+/// recheck.
+///
+/// [`finalize_termination_for_test`] deliberately bypasses BOTH lock
+/// acquisitions: it pins the post-condition of the inner function, which is
+/// what R20 needed. It therefore cannot discriminate the gate itself — a
+/// test built on it passes just as well with the gate deleted. This door
+/// exists so the exclusion the [`ExitGate`] was added for has a test that
+/// fails when the gate is removed.
+///
+/// `cgroup_path` is left empty, so `read_oom_kill_count` reads nothing and
+/// the arm classifies `Graceful` — the ordinary unobserved-exit reason.
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "a test door onto a private ctx")]
+pub(super) async fn handle_exited_for_test(
+    sandbox_id: SandboxId,
+    bundle_path: PathBuf,
+    gate: Arc<ExitGate>,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    actor_user: proxenos_types::UserId,
+    host: super::native_linux::HostState,
+) {
+    let ctx = CleanupCtx {
+        sandbox_id,
+        init_pid: 1,
+        cgroup_path: PathBuf::new(),
+        container_root: PathBuf::new(),
+        bundle_path,
+        gate,
+        store,
+        audit,
+        attribution,
+        actor_user,
+        host,
+    };
+    handle_exited(&ctx).await;
+}
+
+/// Test-only door onto [`finalize_termination`], so the sibling
+/// backend's teardown suite can assert the UNOBSERVED-EXIT
+/// post-condition through the real function rather than through the
+/// shared helper it calls (R20). Without this the wiring — the one
+/// line that made an unobserved exit release anything at all — would
+/// have no test that discriminates.
+///
+/// NOT a gate test: it enters below both lock acquisitions. Use
+/// [`handle_exited_for_test`] to exercise the [`ExitGate`].
+#[cfg(test)]
+pub(super) async fn finalize_termination_for_test(
+    sandbox_id: SandboxId,
+    bundle_path: PathBuf,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    actor_user: proxenos_types::UserId,
+    host: super::native_linux::HostState,
+) {
+    let ctx = CleanupCtx {
+        sandbox_id,
+        init_pid: 1,
+        cgroup_path: PathBuf::new(),
+        container_root: PathBuf::new(),
+        bundle_path,
+        gate: Arc::new(ExitGate::default()),
+        store,
+        audit,
+        attribution,
+        actor_user,
+        host,
+    };
+    finalize_termination(&ctx, TerminationReason::Graceful).await;
 }
 
 /// Read the cgroup-v2 `memory.events` file's `oom_kill` counter.

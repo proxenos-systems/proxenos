@@ -132,7 +132,7 @@ pub trait PeerAuditDialer: Send + Sync {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
-        since_sequence: u64,
+        since_sequence: Option<u64>,
         limit: u32,
         event_kind_filter: String,
     ) -> Result<PeerAuditReply, PeerAuditError>;

@@ -25,7 +25,7 @@ mod store;
 pub mod types;
 
 pub use error::PoolError;
-pub use fleet::{FleetView, IngestOutcome, PeerFleetSlice};
+pub use fleet::{FleetMergeRefusals, FleetView, IngestOutcome, PeerFleetSlice};
 pub use registry::{BackendConfig, PoolFilter, PoolRegistry, ProbedPool};
 pub use registry_impl::SqlitePoolRegistry;
 pub use types::{

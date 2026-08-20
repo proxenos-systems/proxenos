@@ -248,6 +248,20 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
+- **A scalar whose ZERO is a meaningful value carries explicit presence.**
+  proto3 cannot distinguish an unset scalar from its default, so any field
+  where the default is itself a legal, distinct answer is declared `optional`
+  (a synthetic oneof; `Option<T>` in prost) rather than overloading the
+  default. The tier-axis bullet above is the delegation-safety instance; the
+  general rule was extracted when `QueryAuditLogRequest.since_sequence` /
+  `QueryPeerAuditLogRequest.since_sequence` were found overloading it — GENESIS
+  IS sequence 0, so `since_sequence = 0` had to mean both "no lower bound" and
+  "after genesis", and paging from the first page re-served genesis forever.
+  Both are now `optional uint64` at the same tag: adding `optional` to an
+  existing proto3 scalar is wire-compatible in both directions (the field
+  number and varint encoding are unchanged), so no tag moved and no reserved
+  slot was consumed. Recorded as errata on the phase-1 spec block, which is a
+  closed-phase doc and is never edited in place; see `future/0081`.
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -402,10 +416,40 @@ See also `docs/architecture/credentials.md`,
   startup reconciliation cleans up the orphan. Reversing this order creates a
   window where metadata says a credential exists but the backend has no entry —
   exactly the orphan that reconciliation has to clean up.
+- **`IssueHandleRequest.ttl_seconds` is range-checked at the dispatch door, and
+  the broker's expiry arithmetic is CHECKED** (repo-correctness hardening, R9).
+  The wire field is a `uint64` with no bound of its own, while every sibling
+  field on that request has a `bad_request` arm. Unbounded it reached
+  `OffsetDateTime + Duration`, which is `checked_add(..).expect(..)` — a panic in
+  the dispatch connection task, which also skips the session cleanup — and
+  `ttl.as_secs() as i64` wraps negative at 2^63, minting a handle that is
+  already expired rather than refusing it. The door refuses past
+  `MAX_HANDLE_TTL_SECONDS` (ten years); the broker independently refuses an
+  out-of-range or past `expires_at` as `InvalidInput`, so it is total for any
+  caller. Not reachable unprivileged — the `check_supplied_capability` gate runs
+  first — but a panicking dispatch handler is never an acceptable answer to
+  wire input.
 - **`use_handle` re-validates `authorizing_capability` on every call.** Catches
   post-issuance revocation/expiry/attenuation of the underlying `CredentialUse`
   capability. The validation order (load handle → binding check → operation check →
   engine.check on the cap → atomic increment → backend get) is load-bearing.
+- **The backend reference is OPAQUE to the broker, so the account derivation is
+  the backend's and is IDEMPOTENT** (repo-correctness hardening, M2b).
+  `Broker::enroll` persists `put`'s RETURN value as `backend_ref.reference`, so
+  every later call — `rotate`, `get`, `delete`, the reconcile probe — hands the
+  backend a string it already formatted. `KeyringBackend::account_for` therefore
+  returns its input unchanged when it already carries the `cred-` prefix, and
+  ALL FOUR call sites go through it. Applying the prefix a second time makes
+  `rotate` write to `cred-cred-<uuid>` — a fresh keychain item — while `get` and
+  `delete` keep resolving the original account with the OLD bytes, and `rotate`
+  still returns `Ok` and audits `credential.rotated`. The orphan is invisible to
+  reconciliation, which probes `get(&backend_ref.reference)` and never
+  enumerates accounts. The rule must NOT be re-implemented broker-side: the
+  broker knowing the prefix is what makes the reference non-opaque.
+  `MemoryBackend::put` is identity, which is why the whole default suite is
+  green either way — the pure guard is
+  `keyring.rs::account_for_is_idempotent_so_a_rotate_reuses_the_enrolled_account`,
+  deliberately NOT keyring-gated.
 - **Service-name segregation.** Production code uses keyring service name
   `"proxenos"`. The `#[ignore]`-gated test suite uses `"proxenos-test"`.
   `proxenos-doctor clean-test` operates only on `"proxenos-test"`. Both constants
@@ -705,6 +749,40 @@ See also `docs/architecture/sandboxing.md`,
   `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
   daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
   documented sentinel value `-1` (4.4b).
+- **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
+  `ExitGate` mutex.** The active-map entry remains present until either path
+  holds `cleanup_in_progress`; only then does `destroy()` set
+  `destroy_owns_cleanup`, recheck that the entry still names the same gate, and
+  remove it. Every supervisor outcome takes the same mutex before testing the
+  flag, removing the active entry, or writing the terminal row/audit event. No
+  pre-lock "kill started" flag decides terminal ownership: removing the entry
+  or publishing a flag before taking the mutex opens a window where both paths
+  can write terminal state, or where `destroy()` returns while the supervisor
+  has not actually claimed it. The loser rechecks and becomes an idempotent
+  no-op. **What the winner owns is the ROW, not uniformly the stop or all
+  host-state teardown.** Two documented divergences:
+  - Native-Linux, pidfd-exit arm: the container already exited, so this arm
+    runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
+    — the libcontainer state dir and cgroup survive a supervisor-owned exit.
+    The wall-clock arm and `destroy()` both do delete. Tracked as a leak in
+    `future/0086`, NOT as licence to make the supervisor stop things it did
+    not start.
+  - Firecracker, the reap split: `destroy()` owns the identity-checked
+    process-group kill when it claims first and the row, while the supervisor
+    retains `Child` and therefore still performs `wait()`. If the wall-clock
+    arm signals first, it releases the gate before that wait; a concurrent
+    `destroy()` may conservatively signal the same still-identical group again
+    before reap. That is safe because destroy uses
+    `killpg_if_identity_matches`, but the gate does not promise exactly one
+    signal. The `wait()` is deliberately OUTSIDE the gate — it is unbounded (a
+    VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
+    backend, never returns) and the gate is what every concurrent `destroy()`
+    blocks on. Cgroup removal is supervisor-owned and also outside the gate.
+  The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
+  not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
+  and every supervisor removes by id, so the entry cannot have been replaced
+  by a DIFFERENT sandbox under the same key. It stays because the cost is one
+  pointer compare and the alternative is a comment asserting an absence.
 - **`SandboxControlHello.nonce` is never persisted to disk.** The daemon's
   `pending_nonces` table is in-memory only; a daemon restart forfeits any pending
   sandbox's nonce, and `reconcile_at_startup` cleans up the orphan on the next
@@ -721,8 +799,20 @@ See also `docs/architecture/sandboxing.md`,
   `"daemon_restart"`; init PID alive + `Container::load` fails (crash mid-create, or
   a recycled PID that is not our container) → best-effort cgroup-scoped kill via
   `cgroup.kill`, reason `"backend_unreachable"`. Kills are ALWAYS cgroup-scoped,
-  never a raw `kill(pid)`, so a recycled PID owned by an unrelated process can never
-  be signalled. Every row is marked `TerminationReason::Orphaned` regardless of
+  never a raw `kill(pid)` — **and the cgroup itself is identity-checked, not merely
+  derived from the PID.** Being cgroup-scoped is not on its own sufficient: the
+  `backend_unreachable` arm is reached precisely when the stored PID may have been
+  recycled, so the cgroup read out of `/proc/<pid>/cgroup` can be an unrelated
+  process's (a service unit, a login session, or the daemon's own delegated
+  subtree), and writing its `cgroup.kill` SIGKILLs that whole subtree.
+  `reconcile_kill_target` therefore admits the derived path only when a path
+  component equals the sandbox id (root `cgroupfs`: `/sys/fs/cgroup/proxenos/<id>`)
+  or `proxenos-<id>.scope` (rootless `systemd`), the two shapes `build_linux`
+  creates; otherwise the row is orphaned with NO kill, same reason. A sandbox id is
+  a v4 UUID, so component equality is an exact identity match. (Repo-correctness
+  hardening R14 — the pre-fix code derived and wrote unconditionally, and this
+  paragraph asserted the guarantee verbatim without the code implementing it.)
+  Every row is marked `TerminationReason::Orphaned` regardless of
   reason (the three strings are `SandboxOrphanReconciledPayload.reason` audit
   values, not termination reasons). This deliberately deviates from the phase-4
   PRD's "alive + healthy → keep" acceptance: a kept survivor would be unmanageable
@@ -730,9 +820,9 @@ See also `docs/architecture/sandboxing.md`,
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
-  orphan (byzantion/8.1, ADR 0023 — the ONE rule that diverges from the VM
-  twins' pure orphaning).** A `firecracker` child SURVIVES a daemon crash (spike
-  S5), unlike AVF/HCS VMs whose references die with the daemon. So
+  orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
+  crash (spike S5), unlike an in-process AVF VM whose reference dies with the
+  daemon. So
   `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
   VMM into its **own process group** and records `backend_handle =
   fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
@@ -744,6 +834,33 @@ See also `docs/architecture/sandboxing.md`,
   never a kill at a recycled PID (the youki idiom applied to the VMM process).
   Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
   the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
+- **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
+  The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
+  can survive a daemon restart. For every parseable `uvm_<guid>` handle,
+  reconcile asks the helper to shut the UVM down; an unknown id is an
+  idempotent success. If ANY request fails, the complete row set stays active
+  for a later retry — reconcile never writes `Orphaned` metadata while a known
+  UVM may still be running. Only after the whole shutdown pass succeeds does
+  the shared orphan body mark rows. Missing or malformed handles name no
+  addressable UVM and receive no guessed shutdown target; they are orphaned
+  only when the addressable pass succeeds, and stay active with the complete
+  row set on a degraded start.
+  **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
+  an AutoStart service and proxd starts at login, so "the helper is not
+  reachable yet" is an ordinary startup race; `HelperClient::call` also
+  connects per call with no retry and no timeout of its own. The pass therefore
+  retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
+  targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
+  bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call
+  cannot hang startup), then returns Ok with a WARN naming the affected sandbox
+  ids. `ReconcileReport.probed` still counts every database row examined even
+  if the deadline cancels a helper call before later targets are attempted.
+  Before returning, reconcile registers every retained row in a process-local
+  degraded-survivor map (parseable rows retain their GUID); a later operator
+  `destroy()` serializes by row, retries the helper for an addressable survivor,
+  and leaves the row active if that retry fails. Refusing to start would strand
+  the operator with no control plane; the degraded registry makes that running
+  control plane a real cleanup path.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
@@ -839,6 +956,39 @@ See also `docs/architecture/sandboxing.md`,
   trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
   env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
   sufficient and intentionally minimal.
+- **Every egress connection is bounded in time before its decision and in count for
+  its whole life.** The `CONNECT` head read carries ONE wall-clock budget
+  (`HEAD_READ_DEADLINE = 30s`, `egress/mod.rs`) rather than a per-read timer, because
+  `MAX_HEAD_BYTES` is a SIZE bound that a client sending nothing (or one byte an hour)
+  never reaches — pre-hardening such a client pinned a descriptor and a task for the
+  daemon's lifetime, leaving no audit or `network_connections` trace because both are
+  written after the parse. Elapsing is a plain drop: the connection never reached a
+  decision, so no audit kind is minted and none is needed. Separately the proxy serves at
+  most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
+  acquired synchronously by every transport's accept loop BEFORE attribution, stream
+  wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker
+  `v.sock_52001`, Windows HvSocket). All call the same `try_acquire_connection`
+  primitive, so the bound cannot drift per backend. The permit is held for the connection's WHOLE life,
+  tunnel included, because `copy_bidirectional` is unbounded in time too; a connection
+  past the cap is dropped without a status line rather than queued, since queueing would
+  leave the queued connections holding the descriptors the cap exists to bound. The Linux
+  UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
+  Independently, each Unix IPC listener reserves one emergency descriptor and drops it
+  immediately around UDS/vsock accept, giving the already-queued peer a best-effort
+  opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
+  itself). It is not a guarantee: the freed slot is
+  unprotected between the drop and the syscall, and the reserve is per-listener while
+  the descriptor table is per-process. The next accept backs off until the reserve can
+  be reopened; a reopen that fails for a reason capacity cannot fix (`ENOENT`/`EACCES`
+  on `/dev/null`) degrades to accepting UNRESERVED — the reserve is defence in depth,
+  and every reserve-management error substituted for the accept result is an exhaustion
+  errno, so that error cannot classify `Fatal` and take the listener down. An error from
+  the actual accept operation is preserved and may intentionally classify `Fatal`. The
+  sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
+  `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
+  workload refused at the cap means the number is wrong, not the rule — raise
+  `MAX_INFLIGHT_EGRESS` against the daemon's descriptor budget, never remove the
+  semaphore.
 - **v1.0 egress is CONNECT-passthrough only; MITM deep-audit is deferred to v1.x and
   refused at sandbox-create.** The proxy reads the `CONNECT host:port` line, enforces
   policy by hostname, then splices bytes (`copy_bidirectional`) — it **never terminates
@@ -918,6 +1068,36 @@ See also `docs/architecture/sandboxing.md`,
   with phase-6's facts→class default, must never claim high capability from missing
   information — an unclassified model gets the conservative class, never `Frontier` by
   default. The override table never rewrites pool rows; reclassification edits only the table.
+  **The override is read for REMOTE models too** (repo-correctness hardening,
+  R12): both snapshot builders look `class_overrides` up AFTER `merge_fleet`,
+  over the merged pool set, because the override follows the MODEL and a
+  peer-only model would otherwise have no entry — which, with `total_params`
+  `None` on every current adapter, left every remote model unclassified and
+  made the four seeded class aliases structurally unable to select a fleet pool.
+- **A fleet-merge refusal is FIRST-WRITER-WINS and must be VISIBLE.** In
+  `merge_fleet`, a peer's backend view whose id is already claimed — by a local
+  backend or by an earlier slice — is skipped along with that slice's pools
+  referencing it, and a pool whose id is already claimed is skipped; slices are
+  ordered by `device_uuid`, and a `device_uuid` is phone-allocated, so a
+  hijacker can never choose an identity that sorts first. Every one of those
+  refusals makes a peer's models un-routable for that decision, and the
+  realistic cause — a cloned `state.db`, since backend and pool ids are freshly
+  minted v4 UUIDs — presents to the operator as "that machine's models
+  disappeared". The refusals are therefore RETURNED
+  (`proxenos_pools::FleetMergeRefusals`, `#[must_use]`), not merely logged:
+  `merge_fleet` runs once per routing decision over a snapshot rebuilt per
+  request, so the same persistent conflict contributes another occurrence on
+  later decisions, a `warn!` at the refusal site is per-event noise, and nothing
+  in the snapshot outlives the decision. Callers fold the occurrences into the
+  persistent `FleetView`, which logs the FIRST of each kind at WARN and answers
+  the tag-97 fleet-view read with historical totals since daemon start — not
+  a gauge of distinct current objects. The app's Fleet pane labels them as such,
+  clears them when its daemon session changes, and renders them in a permanently
+  reserved line (no-CLS). Adding a new refusal reason means adding a counter —
+  never a silent `continue`. Neither the WARN nor the wire names the offending
+  peer or id — that detail is `merge_fleet`'s `debug!`, one log level down;
+  `future/0092` records the identity-keyed shape that would answer both that
+  and the unbounded per-decision growth, and the four surfaces it would move.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)
@@ -990,6 +1170,23 @@ See also `docs/architecture/sandboxing.md`,
   as a short `Option<&Secret>` borrow and lives otherwise only in the resolver's
   `Zeroizing` cache — never in a log, error, audit payload, or panic message (the
   credentials-section plaintext rules apply end-to-end).
+- **The destructive-empty rule binds the HOSTED adapters too, and a PARTIAL
+  catalog is the same fault as an empty one** (repo-correctness hardening,
+  R30/N2). `reconcile_one_backend` has exactly one no-churn branch — the
+  `!result.reachable` one; its reachable path removes every pool the probe did
+  not name, unconditionally. So the guard has to live in the adapter. Both
+  hosted adapters now `Err` on an empty model list, exactly as `vllm.rs` and
+  `llamacpp.rs` already did: their response structs are allow-unknown with
+  `#[serde(default)]` fields, so ANY 200 JSON body — an error envelope, `{}`,
+  another host's page after a redirect — otherwise parses to a zero-model
+  catalog and deletes the operator's pools. On Anthropic's cursor pagination
+  the same reasoning makes every non-terminal exit an `Err`: `has_more: true`
+  with an absent/empty `last_id` is an INCOMPLETE read (never a last page), a
+  cursor that does not advance is refused rather than followed (the 10 s
+  `PROBE_TIMEOUT` is per-request, not per-loop, so nothing else would stop the
+  spin inside the daemon's single reconcile task), and the follow is capped at
+  `MAX_PAGES = 32`. Pools preserved via `record_backend_probe(false)` in every
+  one of those cases.
 - **LM Studio is a `Local`, dual-flavor backend** (v1.0/phase-9). `BackendKind::
   LmStudio` is `SovereigntyClass::Local` and `flavor_admits_kind` admits it on
   **both** `ApiFlavor` arms — because LM Studio serves a native Anthropic
@@ -1026,6 +1223,13 @@ See also `docs/architecture/sandboxing.md`,
   transport, routing, and audit are reused unchanged (audit kinds stay 43). The
   live field shapes were re-grounded against a live instance (the design-notes
   decisions 2 & 3 described the older `/api/v0` form — see the dated amendment).
+  The `ensure_loaded` load slot + memo is keyed by **`(origin, model)`**, never
+  model alone (repo-correctness hardening, R32): ONE `LmStudioAdapter` is built
+  at startup and shared by the reconcile task, `calibrate_pool` and the
+  endpoint, so a model-only key let a confirmed load on one LM Studio server
+  suppress both the live re-check and the load POST for the same model key on a
+  second one — and made the per-model mutex cross-server, so a cold load on the
+  first blocked the second for up to `LOAD_TIMEOUT`.
   Subsystem treatment: `docs/architecture/backends.md`.
 - **vLLM is a `Local`, dual-flavor backend** (the byzantion-arc `0.19.1` patch
   item; the kind reserved since v1.0/phase-1, activated here with ZERO wire
@@ -1110,7 +1314,12 @@ See also `docs/architecture/sandboxing.md`,
   pool. The probe attaches `Bearer` when a credential is configured (the
   optional `--api-key`); 401 → `Unauthorized` → the reconcile retry-once;
   keyless is the default loopback posture. Destructive-empty holds: a reachable
-  server listing nothing is an `Err`, never zero pools. Kinds stay 51; no IPC
+  server listing nothing is an `Err`, never zero pools. `derive_variant_id`
+  splits on **both** separators (`rsplit(['/', '\\'])`; repo-correctness
+  hardening R31) — a Windows-seat server reports `C:\Users\<name>\models\M.gguf`,
+  and a `/`-only split stored the whole path (operator username included) as the
+  `model_variant_id`, which `pool_cross_node_proto` copies verbatim into the
+  projection served to every mesh peer. Kinds stay 51; no IPC
   tag, migration, or dep. Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
@@ -1445,17 +1654,47 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   "endpoint_dispatch", "mesh_dispatch"]`, append-only (tripwired) — the
   fourth member is the mesh serving path's bind-time attach
   (byzantion/4.3).
-- **The model rewrite is the only body mutation; everything else forwards
-  verbatim, both directions — headers included.** Exactly `{model, stream}`
+- **The model rewrite is the only BODY mutation, both directions. Headers are
+  not verbatim in either direction** — the request side strips the ingress
+  auth plus hop-by-hop/entity headers, and the response side exposes only
+  `Content-Type` (detail below; the two clauses of this bullet used to
+  contradict each other). Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
-  owns its own validation). Client request headers forward verbatim minus the
+  owns its own validation). **The body must be a JSON OBJECT, and that gate is
+  semantic rather than syntactic** (repo-correctness hardening, R6): `[]`, `1`,
+  `"x"`, `true` and `null` all parse, and `serve_target` refuses each as
+  `malformed`. The rewrite itself is TOTAL — `as_object_mut()`, never
+  `IndexMut<&str>`, which panics on every non-object except `Null` (and
+  silently promotes that one) — so the property does not rest on a caller-side
+  gate. The mesh serving plane hands the core a peer's collected body verbatim,
+  so a caller-side gate is exactly what cannot be relied on; the local axum
+  path refused these bodies only incidentally, because `Value::get("model")` on
+  a non-object is `None`. Client request headers forward verbatim minus the
   ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
   `anthropic-beta` 400s a body the client validly beta-gated);
-  `anthropic-version` defaults only when the client sent none. Responses —
-  status, headers that matter, body, SSE stream — pass through
-  byte-for-byte. No cross-flavor translation in v1 (the flavor hard-filter
+  `anthropic-version` defaults only when the client sent none. The upstream
+  response body/SSE bytes and status pass through byte-for-byte, but the axum
+  edge deliberately exposes only `Content-Type` from the upstream header map;
+  every other response header, including `Location`, is stripped. No
+  cross-flavor translation in v1 (the flavor hard-filter
   with `FilterStage::Flavor` near-miss attribution is the honest answer).
+- **ONE inference body-size cap, shared by all three planes**
+  (`proxenos_types::MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024`;
+  repo-correctness hardening, R7/R8). It lives in `proxenos-types` because the
+  planes that must agree cannot see each other: `proxenos-endpoint` is
+  CI-forbidden from depending on `proxenos-mesh`, and `proxenos-mesh` is
+  feature-gated off in the default build. Enforced at three points — the mesh
+  serving plane's `InfChunk` accumulator (request direction), the endpoint
+  router's `DefaultBodyLimit` (BOTH ingresses: the loopback host listener AND
+  every per-sandbox `ChannelListener`, which had axum's 2 MiB default and so
+  refused ~32× smaller than the plane beside them), and the requester-side
+  buffer for a mesh peer's non-streamed RESPONSE (which had no cumulative bound
+  at all — only the 4 MiB per-frame `MAX_FRAME_LEN`, on peer-controlled bytes).
+  The endpoint's over-cap refusal carries the FLAVOR-shaped JSON error, not
+  axum's plain-text 413: the handlers take the extractor rejection by value,
+  because the extractor runs before any handler body and is the last place the
+  route's flavor is known. The local buffered arm carries the same cap.
 - **No mid-stream failover, ever.** Failover walks the ranked chain on
   connection failure **before the first response byte** only; once a response
   has begun — any status, mid-stream death included — it returns verbatim (a
@@ -1817,6 +2056,17 @@ following are normative.
   is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
+- **Every Windows host IPC pipe is scoped at construction; no production
+  caller can request the OS default DACL.** `Listener::bind_pipe` resolves the
+  daemon process's user SID and applies owner + `LocalSystem` SDDL to the first
+  `\\.\pipe\proxenos` instance and every successor; failure to resolve or
+  apply that SID fails the bind. The helper uses `bind_pipe_scoped` for its
+  distinct daemon-SID + `LocalSystem` principal set. Accepted host clients are
+  attributed by both `GetNamedPipeClientProcessId` and an impersonation-derived
+  SID; the frozen `PeerInfo.uid` remains the Unix numeric carrier and its
+  optional `sid` is preferred for Windows `OsUserInfo.uid_or_sid`. No Windows
+  peer is collapsed onto the old placeholder identity `"0"`.
+
 - **HvSocket bind is gated by the per-service SDDL principal, not process
   elevation** (the M12.5b E1 spike: an elevated admin is DENIED the bind when its SID
   is absent from the DACL). The per-user daemon binds the control/egress/inference
@@ -2004,9 +2254,46 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   still follows nothing out of root), so landlock stays the boundary for every
   server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
   (a self-restricted pooled thread poisons the pool); serving threads are
-  bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
-  the peers. **Fail-closed:** a writable `Bind` is refused at create on a host
-  without Landlock v2 (kernel ≥ 5.19) rather than served unconfined. The
+  bounded to one live connection per share listener (therefore ≤
+  `MAX_P9_SHARES` per sandbox); a reconnect is admitted after that serving
+  thread exits. **The fid table is bounded too**
+  (`P9_MAX_FIDS_PER_CONNECTION = 4096`, the vendored crate's default-off
+  `Config.max_fids`), on BOTH insert paths — `walk` AND `attach`. Each fid owns
+  a rooted host `O_PATH` descriptor, and an opened fid can own a second
+  descriptor in `Fid.file`; the only removers are `Tclunk` and `Tversion`'s
+  clear, so an unbounded table is a 17-byte request inlet to descriptor
+  exhaustion. Upstream leaves it unbounded because crosvm's server is
+  a separate minijailed process, whereas ours is IN the daemon and takes
+  SQLite, the IPC `accept`, and every other sandbox's control channel down
+  with it. A same-fid walk replaces in place and is never refused (the
+  kernel v9fs client re-uses fids that way); `attach` checks before its
+  `openat`, so a refused attach costs no descriptor. **The ceiling and the
+  descriptor budget are ONE change.** Admission reserves 8196 descriptors per
+  share (two per fid plus fixed listener/server overhead), up to 16 shares
+  daemon-wide, only after preserving 65536 descriptors of non-share headroom.
+  The daemon asks for soft `RLIMIT_NOFILE = 262144` (bounded by the hard limit)
+  and the shipped units set `LimitNOFILE=262144`; the actual post-raise soft
+  limit determines the semaphore capacity. A create atomically reserves all
+  requested shares or returns the existing wire `unavailable` code — a ceiling
+  above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own
+  answer.** A writable `Bind` is refused at create on a host where Landlock
+  cannot be armed, rather than served unconfined. The gate is `probe_landlock_support`
+  (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset
+  build stopping at `create()`, i.e. the two real `landlock_create_ruleset(2)`
+  calls, through the same crate wrapper that does the enforcing. It is
+  DELIBERATELY not a kernel-version reading: the predicate was
+  `kernel_at_least(5, 19)` until the M1 correction, so a ≥ 5.19 kernel with
+  the LSM compiled out, absent from the boot `lsm=` list, or blocked by an
+  outer seccomp filter passed the gate and was then served unconfined — while
+  every confinement test self-skipped on exactly those hosts. **ABI v1 (5.13)
+  is the floor, not v2:** confinement rests entirely on the v1 access bits
+  (`Refer`'s absence denies ALL cross-directory rename/link — more
+  restrictive, not less; `Truncate` is reachable only through an open the v1
+  bits already gate; the server issues no `ioctl`). The probe is taken ONCE at
+  `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
+  the `#[doc(hidden)]` injection seam that makes the refusal testable, and it
+  is a constructor rather than an env var ON PURPOSE — an env override on this
+  gate would be a production-reachable bypass of the boundary it holds. The
   uid/gid map is `{daemon-euid/egid → 0}` (the root-running guest sees the
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
@@ -2777,7 +3064,29 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   events carry the append-only `source ∈ {file, coordinator, publish}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
-  `MeshEvent` feed, kernel-initiated); derived dialing from membership ∩
+  `MeshEvent` feed, kernel-initiated).
+  `MeshSnapshotRejectedPayload.suppressed` is tag **3**, append-only and
+  proto3-default-absent, so a throttled writer's rows stay byte-identical to
+  a pre-`0.24.1` writer's; no audit KIND was added, so the CI-checked total
+  stays **57**. `mesh.snapshot_rejected` EMISSION is bounded at the gate,
+  per source — a fingerprint memo of the last emitted
+  `(candidate bytes, reason)` plus a budget that refills on the supervisor
+  tick, with the rolled-up `suppressed` count riding the next emitted row so
+  the chain never under-reports silently. Two of the three sources are
+  remote-driven and unbounded (coordinator `Notify` re-polls, inbound
+  `Publish` per stream) and the audit chain has NO retention, prune, or
+  vacuum path, so an unbounded refusal row is a permanent disk fill plus a
+  growing `verify_chain` cost; the `tracing::warn` at each refusal stays
+  unconditional. The bound lives on the SHARED gate rather than per caller
+  so one mechanism covers every mesh source. It does NOT reach the gortyn
+  grant plane: `install_grant_set` is a different crate's gate sharing no
+  code with this one, deliberately (a mesh-off daemon has no supervisor,
+  and `proxenos-mesh` shares machinery with `proxenos-agora`, which must
+  never write a seat's chain). When `GrantSetSource::{Coordinator,
+  Publish}` are wired, the same memo-plus-budget is an OBLIGATION to build
+  at that gate (`future/0077`), never a property inherited — latent today
+  only because the one production caller is pinned to `File` and dedups. Derived
+  dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets
   derive the same way — membership ∩ directory-`coord`, static

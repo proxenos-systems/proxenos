@@ -361,6 +361,18 @@ message Event {
 }
 ```
 
+> **Errata (repo-correctness hardening).** `QueryAuditLogRequest.since_sequence`
+> ships as `optional uint64` (explicit presence), not the bare `uint64` above,
+> as does the later `QueryPeerAuditLogRequest.since_sequence`. GENESIS IS
+> sequence 0, so the proto3 default made `since_sequence = 0` mean both "no
+> lower bound" and "everything after genesis" — a client paging from the first
+> page could never move past genesis. Adding `optional` to an existing proto3
+> scalar is wire-compatible in both directions: the field number and varint
+> encoding are unchanged, so no tag moved. The general rule ("a scalar whose
+> ZERO is a meaningful value carries explicit presence") now lives in
+> `architecture/invariants.md`; `docs/future/0081` carries the closed-phase
+> edit-in-place history this block is following.
+
 ### Rust traits (`proxenos-identity`)
 
 ```rust

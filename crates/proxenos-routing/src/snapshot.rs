@@ -24,11 +24,11 @@
 //! point). Until 4.2 feeds the fleet view, only synthetic test snapshots
 //! populate the remote side.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use proxenos_pools::{
-    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, PeerFleetSlice, Pool,
-    SovereigntyClass,
+    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, FleetMergeRefusals,
+    PeerFleetSlice, Pool, SovereigntyClass,
 };
 use proxenos_types::BackendInstanceId;
 
@@ -182,17 +182,79 @@ impl RegistrySnapshot {
     /// place remote state enters a routing decision. Each slice's views land
     /// in [`RegistrySnapshot::remote_backends`] as [`RemoteBackendEntry`]
     /// (stamped with the slice's origin/presence/RTT) and its pools append
-    /// to [`RegistrySnapshot::pools`]. A view whose id collides with a LOCAL
-    /// backend is skipped — local state is authoritative (and
-    /// [`RegistrySnapshot::backend_ref_for`] would resolve it locally
-    /// anyway). `fleet_use_patterns` is untouched: the operator scope is a
-    /// separate input, not fleet-view state.
-    pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) {
-        for slice in slices {
+    /// to [`RegistrySnapshot::pools`]. `fleet_use_patterns` is untouched: the
+    /// operator scope is a separate input, not fleet-view state.
+    ///
+    /// ## Backend-id collisions are FIRST-WRITER-WINS, on both axes
+    ///
+    /// A backend id in a [`CrossNodeBackendView`] is SELF-REPORTED by the
+    /// peer that published it, so a misbehaving member can claim an id it
+    /// does not own.
+    ///
+    /// - **vs. a LOCAL backend:** the view and every pool in that slice which
+    ///   references it are skipped. A peer must never be able to attach its
+    ///   model metadata to a local endpoint merely by copying its backend id.
+    /// - **vs. ANOTHER PEER's view (M5/R13):** the view is skipped AND that
+    ///   slice's pools referencing the collided id are dropped. This arm used
+    ///   to be a plain `insert`, i.e. LAST-writer-wins — and because
+    ///   `FleetView::read` sorts slices by `device_uuid`, the lexicographically
+    ///   greatest uuid won deterministically while BOTH peers' pools stayed
+    ///   merged. Peer A's pool rows then resolved through `backend_ref_for` to
+    ///   peer B's entry and inherited B's `origin_device_uuid`, which
+    ///   `engine` stamps into [`crate::RemoteOrigin`] and dispatch dials: B
+    ///   received inference traffic addressed to A's pools. Dropping the
+    ///   colliding slice's pools is what makes the refusal complete — a
+    ///   retained pool with no resolvable backend would be dropped by the
+    ///   engine anyway, but only silently and only by accident.
+    ///
+    /// A device_uuid is phone-allocated (ADR 0030), so a hijacker cannot
+    /// choose one; first-writer-wins therefore also means a peer can only ever
+    /// be shadowed by a member whose uuid sorts lower, never by a fresh
+    /// identity of the attacker's choosing.
+    ///
+    /// ## A refusal must be visible
+    ///
+    /// Every refusal above means a peer's models are not routable for this
+    /// decision, and the realistic cause — a cloned `state.db` — looks exactly
+    /// like "that machine's models just disappeared". The per-merge occurrence
+    /// counts are therefore RETURNED, not merely logged: this function runs
+    /// once per routing decision over a snapshot rebuilt per request, so a
+    /// persistent collision contributes again on later decisions, a per-event
+    /// `warn!` here would be noise, and nothing in the snapshot outlives the
+    /// decision. Callers fold the result into the persistent
+    /// [`proxenos_pools::FleetView`], which logs the first occurrence of each
+    /// kind and answers the tag-97 fleet-view read with historical totals since
+    /// daemon start.
+    #[must_use = "a refusal hides a peer's models; fold it into the FleetView"]
+    pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) -> FleetMergeRefusals {
+        let mut refusals = FleetMergeRefusals::default();
+        let mut claimed_backends: HashSet<_> = self.backends.keys().copied().collect();
+        claimed_backends.extend(self.remote_backends.keys().copied());
+        let mut claimed_pools: HashSet<_> = self.pools.iter().map(|pool| pool.id).collect();
+        let mut ordered: Vec<_> = slices.iter().collect();
+        ordered.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
+
+        for slice in ordered {
+            let mut accepted_from_slice: HashSet<BackendInstanceId> = HashSet::new();
             for view in &slice.views {
-                if self.backends.contains_key(&view.id) {
+                if !claimed_backends.insert(view.id) {
+                    let held_by = if self.backends.contains_key(&view.id) {
+                        "local"
+                    } else {
+                        self.remote_backends
+                            .get(&view.id)
+                            .map_or("earlier view", |held| held.origin_device_uuid.as_str())
+                    };
+                    refusals.backend_id_collisions += 1;
+                    tracing::debug!(
+                        backend_id = %view.id,
+                        claimed_by = %slice.device_uuid,
+                        held_by,
+                        "remote_backend_id_collision: view and its pools refused"
+                    );
                     continue;
                 }
+                accepted_from_slice.insert(view.id);
                 self.remote_backends.insert(
                     view.id,
                     RemoteBackendEntry {
@@ -203,8 +265,30 @@ impl RegistrySnapshot {
                     },
                 );
             }
-            self.pools.extend(slice.pools.iter().cloned());
+            for pool in &slice.pools {
+                if !accepted_from_slice.contains(&pool.backend_instance) {
+                    refusals.pools_without_accepted_backend += 1;
+                    tracing::debug!(
+                        pool_id = %pool.id,
+                        backend_id = %pool.backend_instance,
+                        claimed_by = %slice.device_uuid,
+                        "remote_pool_without_accepted_backend: pool refused"
+                    );
+                    continue;
+                }
+                if !claimed_pools.insert(pool.id) {
+                    refusals.pool_id_collisions += 1;
+                    tracing::debug!(
+                        pool_id = %pool.id,
+                        claimed_by = %slice.device_uuid,
+                        "remote_pool_id_collision: later pool refused"
+                    );
+                    continue;
+                }
+                self.pools.push(pool.clone());
+            }
         }
+        refusals
     }
 
     /// The backend a pool sits on, local or remote (byzantion/4.1) — what the

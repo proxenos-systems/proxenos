@@ -263,6 +263,11 @@ Type=simple
 ExecStart="$CURRENT" --state-dir "$STATE_DIR"
 Restart=on-failure
 RestartSec=2
+# An opened 9p fid holds two host fds. Admission reserves 8196 fds per share,
+# up to 16 shares daemon-wide, plus 65536 fds of non-share daemon headroom.
+# The daemon also raises its own soft limit at startup; this raises the ceiling
+# that request is bounded by on hosts with a low DefaultLimitNOFILE hard cap.
+LimitNOFILE=262144
 
 [Install]
 WantedBy=default.target

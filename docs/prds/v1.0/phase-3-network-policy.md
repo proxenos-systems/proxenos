@@ -300,13 +300,39 @@ NetworkPolicy(parent) at-most-as-permissive-as NetworkPolicy(child)
 Per-destination attenuation:
 
 ```
-AllowedDestination(parent) at-most-as-permissive-as AllowedDestination(child)
+AllowedDestination(child) at-most-as-permissive-as AllowedDestination(parent)
   iff parent.host_pattern matches every hostname that child.host_pattern matches
-  AND parent.ports is empty OR parent.ports superset child.ports
-  AND parent.protocols superset child.protocols
+  AND for every proto in child.protocols:
+        effective_ports(child, proto) subset effective_ports(parent, proto),
+        where effective_ports(d, proto) = d.ports if non-empty,
+                                         else {default_port(proto)},
+        and a proto the parent does not declare contributes the empty set
 ```
 
+The port comparison runs **per protocol**, over each side's *effective*
+port set — an empty `ports` list is the protocol's scheme default
+(443/80/22; `Tcp` has none, so it resolves to the empty set) on **both**
+sides, exactly as `AllowedDestination::admits` reads it at enforcement
+time. That makes the lattice agree with the function the egress proxy
+actually runs. The expansion must not be a union across the destination's
+protocols: a child `{ports: [22], protocols: [Https]}` under a parent
+`{ports: [], protocols: [Https, Ssh]}` is a **widening** and is refused,
+because the parent's `admits` resolves `Https` to 443 alone. The
+protocol-subset rule falls out of the same comparison, which is why it is
+no longer a separate clause.
+
 This lets a parent capability "all of github.com over HTTPS" attenuate to a child "api.github.com over HTTPS on port 443 only", which is the structural pattern we want for hierarchical orchestration.
+
+> **Errata (repo-correctness hardening, M4).** As originally written this
+> block had `parent` and `child` transposed in its header, and its port
+> clause read `parent.ports is empty OR parent.ports superset
+> child.ports` — an empty parent list meaning "every port", which
+> contradicted this same document's `ports` field comment above, the
+> `AllowedDestination::admits` implementation, `architecture/network-policy.md`
+> and the app's own DTO and UI. `is_subset_of` implemented the dissenting
+> reading, so a child could be judged `≤` a parent while admitting ports
+> the parent's proxy refuses. Ruled in favour of the `admits` reading and
+> corrected above; `docs/future/0060` carries the full history.
 
 ### IPC additions
 

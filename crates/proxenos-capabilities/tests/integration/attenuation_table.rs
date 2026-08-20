@@ -514,8 +514,14 @@ fn glob_subsumes_subdomain_exact() {
     assert!(child.is_at_most_as_permissive_as(&parent));
 }
 
+// The grant-level twins of the two empty-`ports` mirror cases pinned in
+// `policy.rs`. Both assertions were inverted before the lattice was made
+// to agree with `admits` (M4 / `docs/future/0060`): an empty `ports` list
+// is the protocol's scheme default on BOTH sides of the comparison, not
+// "every port" on the parent's side and "every port" on the child's.
+
 #[test]
-fn parent_empty_ports_subsumes_child_with_ports() {
+fn parent_empty_ports_does_not_subsume_a_child_naming_extra_ports() {
     let parent = CapabilityGrant::NetworkPolicy(
         NetworkPolicy::new(
             vec![dest("*.github.com", vec![], vec![Protocol::Https])],
@@ -538,11 +544,24 @@ fn parent_empty_ports_subsumes_child_with_ports() {
         )
         .unwrap(),
     );
-    assert!(child.is_at_most_as_permissive_as(&parent));
+    // The parent's egress proxy would 403 port 8443 on this host, so
+    // attenuating to it is a widening.
+    assert!(!child.is_at_most_as_permissive_as(&parent));
+
+    let narrowed = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(narrowed.is_at_most_as_permissive_as(&parent));
 }
 
 #[test]
-fn child_empty_ports_does_not_subset_restricted_parent() {
+fn child_empty_ports_subsets_a_parent_carrying_the_scheme_default() {
     let parent = CapabilityGrant::NetworkPolicy(
         NetworkPolicy::new(
             vec![dest("*.github.com", vec![443], vec![Protocol::Https])],
@@ -561,7 +580,20 @@ fn child_empty_ports_does_not_subset_restricted_parent() {
         )
         .unwrap(),
     );
-    assert!(!child.is_at_most_as_permissive_as(&parent));
+    // The child admits 443 and nothing else, which the parent allows.
+    assert!(child.is_at_most_as_permissive_as(&parent));
+
+    let narrower = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("*.github.com", vec![8443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    // A parent that does not carry the scheme default still refuses it.
+    assert!(!child.is_at_most_as_permissive_as(&narrower));
 }
 
 #[test]

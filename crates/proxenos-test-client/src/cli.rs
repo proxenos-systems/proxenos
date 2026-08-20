@@ -42,8 +42,8 @@ pub enum Command {
     /// Open a session, query the audit log, print the entries, then close.
     QueryAudit {
         /// Return entries with `sequence > since`.
-        #[arg(long, default_value_t = 0)]
-        since: u64,
+        #[arg(long)]
+        since: Option<u64>,
         /// Cap the number of entries returned (server also caps at 10_000).
         #[arg(long, default_value_t = 100)]
         limit: u32,
@@ -151,8 +151,8 @@ pub enum PeerCommand {
         #[arg(long)]
         device: String,
         /// Return entries with `sequence > since`.
-        #[arg(long, default_value_t = 0)]
-        since: u64,
+        #[arg(long)]
+        since: Option<u64>,
         /// Cap the number of entries returned (the serving seat also caps
         /// at 10_000).
         #[arg(long, default_value_t = 100)]
@@ -858,7 +858,7 @@ mod tests {
         .unwrap();
         match args.command {
             Command::QueryAudit { since, limit, kind } => {
-                assert_eq!(since, 5);
+                assert_eq!(since, Some(5));
                 assert_eq!(limit, 10);
                 assert_eq!(kind, "session.opened");
             }
@@ -871,7 +871,7 @@ mod tests {
         let args = Args::try_parse_from(["proxenos-test-client", "query-audit"]).unwrap();
         match args.command {
             Command::QueryAudit { since, limit, kind } => {
-                assert_eq!(since, 0);
+                assert_eq!(since, None);
                 assert_eq!(limit, 100);
                 assert_eq!(kind, "");
             }
@@ -899,7 +899,7 @@ mod tests {
                 kind,
             }) => {
                 assert_eq!(device, "dev-odin");
-                assert_eq!(since, 0);
+                assert_eq!(since, None);
                 assert_eq!(limit, 100);
                 assert_eq!(kind, "mesh.a2a_served");
             }

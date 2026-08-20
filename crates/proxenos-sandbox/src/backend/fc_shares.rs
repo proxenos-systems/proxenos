@@ -42,13 +42,24 @@
 //! daemon process is not namespaced, so a serving thread that fails to
 //! arm landlock would have full daemon-euid filesystem reach from a
 //! hostile guest. The backend therefore **fails closed**: it refuses a
-//! writable `Bind` at create-time on a kernel without Landlock v2 (the
-//! [`crate::backend::kernel_features`] probe), so this function never
-//! serves unconfined in production. The `restrict_thread_to_share_root`
-//! call below still warns loudly on `NotEnforced` as a belt-and-suspenders
-//! signal that the create-time gate was bypassed. The escape tests assert
-//! the confinement empirically against the real server on every Linux
-//! lane — the crate's property is verified, never trusted.
+//! writable `Bind` at create-time on a host where Landlock cannot be
+//! armed
+//! ([`probe_landlock_support`](crate::backend::kernel_features::probe_landlock_support)
+//! — the LSM's own answer via `landlock_create_ruleset(2)`, NOT a
+//! `/proc/sys/kernel/osrelease` parse, which passed a ≥ 5.19 kernel with
+//! the LSM compiled out and then served it unconfined). The
+//! `restrict_thread_to_share_root` call below is the SECOND half of that
+//! property, not a signal: it returns `Err` on every arm where the
+//! ruleset is not in force — `set_no_new_privs` failing, the build
+//! failing, or `NotEnforced` — and the caller then **closes the
+//! connection without reading a single frame**. It accepts
+//! `FullyEnforced` AND `PartiallyEnforced`, because on a v1-only kernel
+//! best-effort drops rights whose absence is more restrictive, not less
+//! (see `probe_landlock_support`); the match is exhaustive over
+//! `RulesetStatus`'s named variants ON PURPOSE, so a future variant is a
+//! compile error rather than a silent accept. The escape tests assert the
+//! confinement empirically against the real server on every Linux lane —
+//! the crate's property is verified, never trusted.
 //!
 //! ## Symlink creation: admitted under a containment policy (ADR 0027)
 //!
@@ -56,7 +67,7 @@
 //! policy), which broke every package install in a shared workspace (npm
 //! AND bun realize `node_modules/.bin` as symlinks — byzantion/9.5,
 //! `future/0049` §1). The vendored crate (`third_party/p9`,
-//! `p9-symlink-policy.patch`) implements it behind a default-OFF
+//! `p9-server-hardening.patch`) implements it behind a default-OFF
 //! `Config.allow_symlinks` knob; this call site is the only opt-in.
 //! Policy, enforced in the patched server BEFORE the syscall: absolute
 //! targets refuse `EACCES`; relative targets are walked lexically from
@@ -78,11 +89,12 @@
 //! calls it; the listener, mux, and token grammar are unchanged. This is
 //! deliberate — keep it stateless.
 
+use landlock::RulesetStatus;
 use proxenos_types::SandboxId;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UnixListener;
 
 /// The first per-VM 9p share mux port — one after the inference port
@@ -94,11 +106,170 @@ use tokio::net::UnixListener;
 pub(super) const P9_SHARE_PORT_BASE: u32 = 52003;
 
 /// The maximum number of writable `Bind` shares per sandbox (ports
-/// 52003–52006). Also the per-sandbox serving-thread ceiling — the
+/// 52003–52006). Each listener admits one live connection — the
 /// `trans=fd` client opens exactly one connection per mount, so a
 /// bounded accept never starves. More than this at create is a typed
 /// refusal ([`crate::backend::firecracker`]).
 pub(super) const MAX_P9_SHARES: u32 = 4;
+
+/// Per-connection ceiling on the 9p server's fid table (the vendored
+/// crate's `Config.max_fids`; upstream's default is unbounded).
+///
+/// Every fid owns a host `O_PATH` descriptor and an opened fid owns a
+/// second descriptor in `Fid.file`; the only removers are
+/// `Tclunk` and `Tversion`'s clear, so without a ceiling a hostile guest
+/// spends at least one host fd per 17-byte `Twalk(fid=0, newfid=k,
+/// nwname=0)` and can double that with `Tlopen`, then
+/// never clunks. The upstream crate runs in a separate minijailed crosvm
+/// process where that is self-contained; here it runs IN the daemon, so
+/// exhaustion takes down SQLite opens, IPC `accept`, and every other
+/// sandbox's control channel with it.
+///
+/// 4096 is far above anything the real client asks for — the kernel v9fs
+/// client holds one fid per open file plus a handful for the mount. It is
+/// also the number the two-descriptor admission budget multiplies, which is
+/// why the daemon raises
+/// `RLIMIT_NOFILE` at startup — a ceiling above the process's own fd limit
+/// bounds nothing.
+pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
+
+/// An opened vendored `p9::Fid` holds its rooted `O_PATH` descriptor plus the
+/// opened file descriptor stored in `Fid.file`.
+pub(super) const P9_FDS_PER_FID: u64 = 2;
+
+/// Listener/stream/server bookkeeping outside the fid table for one share.
+pub(super) const P9_FIXED_FDS_PER_SHARE: u64 = 4;
+
+/// Descriptor reservation charged for one active share listener.
+pub(super) const P9_FD_RESERVATION_PER_SHARE: u64 =
+    P9_MAX_FIDS_PER_CONNECTION as u64 * P9_FDS_PER_FID + P9_FIXED_FDS_PER_SHARE;
+
+/// Intended daemon-wide share concurrency: four fully populated sandboxes.
+pub(super) const MAX_RESERVED_P9_SHARES: usize = 4 * MAX_P9_SHARES as usize;
+
+/// Descriptors the admitted 9p share plane may legitimately hold daemon-wide:
+/// [`MAX_RESERVED_P9_SHARES`] shares, each reserving two fds per fid plus
+/// fixed listener/server overhead.
+///
+/// This is the number that makes the fid ceiling mean something. A ceiling
+/// above the serving process's own `RLIMIT_NOFILE` bounds nothing: the
+/// daemon would hit `EMFILE` daemon-wide — the SQLite pool, the IPC
+/// listener's `accept`, every other sandbox's control channel — long
+/// before the p9 server refused a single `Twalk`. The ceiling and the
+/// descriptor budget are ONE change.
+pub(super) const NOFILE_SHARE_PLANE_BUDGET: u64 =
+    MAX_RESERVED_P9_SHARES as u64 * P9_FD_RESERVATION_PER_SHARE;
+
+/// Descriptors kept outside the share reservation for SQLite, IPC, VM muxes,
+/// logs, and ordinary daemon work.
+pub(super) const NOFILE_DAEMON_HEADROOM: u64 = 65_536;
+
+/// The soft `RLIMIT_NOFILE` the daemon asks for at startup — a round power of
+/// two above the full share-plane reservation plus explicit daemon headroom.
+/// Deliberately a
+/// concrete number rather than "the hard limit": a hard limit is often
+/// `RLIM_INFINITY`, and asking for infinity is both meaningless as a
+/// budget and rejected outright on some platforms.
+pub(super) const NOFILE_TARGET: u64 = 262_144;
+
+/// What soft `RLIMIT_NOFILE` should the daemon set, given the current
+/// `(soft, hard)`? `None` means leave it alone. `None` for either input
+/// means "unlimited" (rustix's representation).
+///
+/// Pure, so the policy is testable without touching the process — the
+/// syscall half is [`raise_nofile_soft_limit`]. Never raises the hard
+/// limit (that needs `CAP_SYS_RESOURCE`, an authority the daemon
+/// deliberately does not hold) and never lowers anything.
+pub(super) fn nofile_soft_target(soft: Option<u64>, hard: Option<u64>) -> Option<u64> {
+    let want = match hard {
+        Some(h) => NOFILE_TARGET.min(h),
+        None => NOFILE_TARGET,
+    };
+    match soft {
+        // Already unlimited — nothing to raise.
+        None => None,
+        Some(s) if s >= want => None,
+        Some(_) => Some(want),
+    }
+}
+
+/// The daemon must ask for at least one sandbox's worth of share
+/// descriptors, or the fid ceiling is decorative. A compile-time
+/// assertion, not a test: it is a relation between two constants, and
+/// clippy rightly refuses a runtime `assert!` on a constant value.
+const _: () = assert!(NOFILE_TARGET >= NOFILE_SHARE_PLANE_BUDGET + NOFILE_DAEMON_HEADROOM);
+
+/// Share permits supported by the actual post-raise soft limit. `None` is an
+/// unlimited rlimit. Headroom is subtracted before the per-share reservation;
+/// a low limit therefore refuses shares instead of allowing a guest to drive
+/// unrelated daemon descriptors into EMFILE.
+pub(super) fn p9_share_capacity(soft: Option<u64>) -> usize {
+    match soft {
+        None => MAX_RESERVED_P9_SHARES,
+        Some(soft) => ((soft.saturating_sub(NOFILE_DAEMON_HEADROOM) / P9_FD_RESERVATION_PER_SHARE)
+            as usize)
+            .min(MAX_RESERVED_P9_SHARES),
+    }
+}
+
+/// Raise this process's soft `RLIMIT_NOFILE` toward `NOFILE_TARGET`
+/// (262144), bounded by the hard limit. Returns the resulting soft limit
+/// (`None` = unlimited).
+///
+/// The 9p share plane can hold two host descriptors per opened fid, so its
+/// per-connection fid ceiling is only a bound when admission reserves that
+/// worst case beneath the process limit. Otherwise the daemon hits `EMFILE`
+/// daemon-wide — the SQLite pool, the IPC listener's `accept`, every other
+/// sandbox's control channel — before the p9 server refuses anything.
+///
+/// Best-effort by design: a host whose hard limit sits below that budget
+/// gets a WARN naming the number, not a refusal to start — the share plane
+/// is one tier of one backend, and the daemon has plenty to do without it.
+/// Never raises the hard limit (that needs `CAP_SYS_RESOURCE`, an authority
+/// the daemon deliberately does not hold) and never lowers anything.
+pub fn raise_nofile_soft_limit() -> Option<u64> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let before = getrlimit(Resource::Nofile);
+    if let Some(want) = nofile_soft_target(before.current, before.maximum) {
+        let r = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(want),
+                maximum: before.maximum,
+            },
+        );
+        match r {
+            Ok(()) => tracing::info!(
+                soft_before = ?before.current,
+                soft_after = want,
+                hard = ?before.maximum,
+                budget = NOFILE_SHARE_PLANE_BUDGET,
+                "raised RLIMIT_NOFILE for the 9p share plane"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                soft = ?before.current,
+                hard = ?before.maximum,
+                "could not raise RLIMIT_NOFILE; the 9p share fid ceiling may be \
+                 above this process's descriptor limit"
+            ),
+        }
+    }
+
+    let after = getrlimit(Resource::Nofile).current;
+    if p9_share_capacity(after) == 0 {
+        tracing::warn!(
+            soft = ?after,
+            reservation = P9_FD_RESERVATION_PER_SHARE,
+            headroom = NOFILE_DAEMON_HEADROOM,
+            "RLIMIT_NOFILE cannot admit one 9p share without consuming daemon \
+             headroom; writable Bind sandboxes will be refused. Raise \
+             LimitNOFILE on the service unit."
+        );
+    }
+    after
+}
 
 /// Serve one accepted 9p connection to completion, rooted at
 /// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
@@ -122,20 +293,9 @@ pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
 /// escape tests can drive the real server as the unprivileged test user
 /// without depending on a specific euid.
 fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u32, gid: u32) {
-    let uid_map = std::collections::BTreeMap::from([(uid, 0u32)]);
-    let gid_map = std::collections::BTreeMap::from([(gid, 0u32)]);
     // Build the server FIRST — it opens /proc (O_PATH) at construction,
     // which the landlock restriction below would otherwise deny.
-    // `allow_symlinks` opts into the vendored crate's TSYMLINK containment
-    // policy (ADR 0027; the crate's default stays the upstream refusal) —
-    // the remaining Config fields keep `Server::new`'s exact defaults.
-    let mut server = match p9::Server::with_config(p9::Config {
-        root: share_root.into(),
-        uid_map,
-        gid_map,
-        allow_symlinks: true,
-        ..Default::default()
-    }) {
+    let mut server = match p9::Server::with_config(share_server_config(share_root, uid, gid)) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(
@@ -148,7 +308,18 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
     };
     // Self-restrict THIS thread to the share root before reading the
     // first frame (the sole fs-confinement boundary — see the module doc).
-    restrict_thread_to_share_root(share_root);
+    // FAIL CLOSED: on any arm where the ruleset is not in force we drop the
+    // stream instead of entering the serve loop, so the guest's mount fails
+    // rather than being answered by an unconfined daemon-euid server.
+    if let Err(e) = restrict_thread_to_share_root(share_root) {
+        tracing::error!(
+            share_root = %share_root.display(),
+            error = %e,
+            "9p share confinement could not be armed; CLOSING the connection \
+             unserved (the create-time gate should have refused this sandbox)"
+        );
+        return;
+    }
 
     // `&UnixStream` is both `Read` and `Write`; handle_message reads one
     // Tframe and writes one Rframe per call. Loop until the guest closes
@@ -167,17 +338,43 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
     }
 }
 
+/// The 9p `Config` every share connection is served with. Extracted so the
+/// two non-default fields — both security-relevant, both opting out of the
+/// vendored crate's upstream-identical defaults — have exactly one
+/// definition that a test can read back.
+///
+/// `allow_symlinks` opts into the vendored TSYMLINK containment policy (ADR
+/// 0027; the crate's default stays upstream's unconditional refusal).
+/// `max_fids` opts into a real per-connection fid ceiling (the crate's
+/// default is unbounded). Every other field keeps `Server::new`'s exact
+/// default.
+fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
+    p9::Config {
+        root: share_root.into(),
+        uid_map: std::collections::BTreeMap::from([(uid, 0u32)]),
+        gid_map: std::collections::BTreeMap::from([(gid, 0u32)]),
+        allow_symlinks: true,
+        max_fids: P9_MAX_FIDS_PER_CONNECTION,
+        ..Default::default()
+    }
+}
+
 /// Restrict the calling thread to `share_root` via Landlock — the whole
 /// filesystem confinement for a 9p share (the p9 crate self-confines
 /// nothing; module doc). Best-effort ABI v5, matching the entrypoint's
-/// `apply_landlock_from_env` posture. Warns loudly on `NotEnforced`: in
-/// production the create-time gate refuses a writable `Bind` when
-/// Landlock is unavailable, so reaching a non-enforced ruleset here means
-/// that gate was bypassed.
-fn restrict_thread_to_share_root(share_root: &Path) {
+/// `apply_landlock_from_env` posture.
+///
+/// `Err` means the ruleset is NOT in force and the caller must close the
+/// connection unserved. Every failure arm returns `Err`, including the two
+/// that used to `warn!` and fall through to the serve loop
+/// (`RulesetStatus::NotEnforced`, and a build error). Reaching one at all
+/// means the create-time gate was bypassed — in production
+/// `probe_landlock_support` refuses the writable `Bind` before a listener
+/// is ever bound.
+fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, String> {
     use landlock::{
         ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
-        RulesetCreatedAttr, RulesetStatus,
+        RulesetCreatedAttr,
     };
 
     // Landlock requires no_new_privs on the calling thread. It is
@@ -185,14 +382,8 @@ fn restrict_thread_to_share_root(share_root: &Path) {
     // affect other daemon threads; the serving thread never execs, so NNP is
     // harmless here beyond satisfying landlock_restrict_self. rustix's safe
     // wrapper keeps this crate's 9p path `unsafe`-free.
-    if let Err(e) = rustix::thread::set_no_new_privs(true) {
-        tracing::warn!(
-            error = %e,
-            "set_no_new_privs failed; serving 9p share WITHOUT landlock confinement \
-             (the create-time gate should have refused this)"
-        );
-        return;
-    }
+    rustix::thread::set_no_new_privs(true)
+        .map_err(|e| format!("set_no_new_privs (landlock_restrict_self requires it): {e}"))?;
 
     let abi = ABI::V5;
     // Full RW + traversal on the share root only — the thread serves
@@ -214,18 +405,40 @@ fn restrict_thread_to_share_root(share_root: &Path) {
             .map_err(|e| format!("restrict_self: {e}"))?;
         Ok(status.ruleset)
     };
-    match restrict() {
-        Ok(RulesetStatus::NotEnforced) => tracing::warn!(
-            abi = "landlock ABI v5 (kernel >= 5.19 for the v2 floor)",
-            "landlock NOT enforced on this kernel; 9p share served WITHOUT filesystem \
-             confinement (the create-time gate should have refused this)"
-        ),
-        Ok(_) => {}
-        Err(e) => tracing::warn!(
-            error = %e,
-            "landlock ruleset build failed; 9p share served WITHOUT filesystem confinement"
-        ),
+    // Exhaustive over the named variants ON PURPOSE — a new `RulesetStatus`
+    // variant must be a compile error here, not a silent accept. The old
+    // catch-all `Ok(_) => {}` is exactly how `PartiallyEnforced` came to be
+    // accepted without anyone deciding it should be.
+    match restrict()? {
+        // Every requested right is in force.
+        RulesetStatus::FullyEnforced => Ok(RulesetStatus::FullyEnforced),
+        // Best-effort dropped rights the kernel does not know (a v1/v2-era
+        // kernel under our ABI-v5 request). ACCEPTED, deliberately: the
+        // dropped rights make the domain MORE restrictive, never less —
+        // see `probe_landlock_support` for why v1 is the real floor.
+        RulesetStatus::PartiallyEnforced => Ok(RulesetStatus::PartiallyEnforced),
+        // No ruleset is in force at all. This is the arm that used to warn
+        // and serve.
+        RulesetStatus::NotEnforced => {
+            Err("landlock reported NotEnforced: no ruleset is in force on this host".to_string())
+        }
     }
+}
+
+/// RAII ownership of one share listener's sole serving slot.
+struct ShareOccupancyPermit(Arc<AtomicBool>);
+
+impl Drop for ShareOccupancyPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn try_occupy_share(occupied: &Arc<AtomicBool>) -> Option<ShareOccupancyPermit> {
+    occupied
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .ok()
+        .map(|_| ShareOccupancyPermit(Arc::clone(occupied)))
 }
 
 /// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3),
@@ -234,19 +447,20 @@ fn restrict_thread_to_share_root(share_root: &Path) {
 /// handed to a dedicated `std::thread` running [`serve_p9_connection`]
 /// (never `spawn_blocking` — the thread self-restricts; module doc).
 ///
-/// `inflight` bounds serving threads at [`MAX_P9_SHARES`] across ALL of a
-/// sandbox's share loops: a connection over the cap is dropped (the guest
-/// sees the socket close). Like egress/inference there is no per-connection
+/// Each share listener admits one live connection. A second connection to the
+/// same share is dropped synchronously, while other share listeners remain
+/// independently available; reconnect succeeds after the serving thread
+/// exits. Like egress/inference there is no per-connection
 /// attribution and no handshake — the per-(VM, share) listener is the
 /// identity, stronger than egress: one listener, one `(sandbox_id,
 /// host_root)` pair fixed at create.
 pub(super) async fn run_p9_share_accept_loop(
     listener: UnixListener,
     share_root: PathBuf,
-    inflight: Arc<AtomicUsize>,
     sandbox_id: SandboxId,
     share_index: usize,
 ) {
+    let occupied = Arc::new(AtomicBool::new(false));
     loop {
         let stream = match listener.accept().await {
             Ok((s, _)) => s,
@@ -260,11 +474,7 @@ pub(super) async fn run_p9_share_accept_loop(
                 break;
             }
         };
-        // Bounded ≤ MAX_P9_SHARES serving threads per sandbox. fetch_add
-        // returns the prior count; if it was already at the cap, back it
-        // out and drop the connection.
-        if inflight.fetch_add(1, Ordering::AcqRel) >= MAX_P9_SHARES as usize {
-            inflight.fetch_sub(1, Ordering::AcqRel);
+        let Some(occupancy) = try_occupy_share(&occupied) else {
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 share_index,
@@ -272,16 +482,16 @@ pub(super) async fn run_p9_share_accept_loop(
             );
             drop(stream);
             continue;
-        }
+        };
         // Hand the async stream to a blocking std stream for the dedicated
-        // serving thread. On failure, back out the increment.
+        // serving thread. The permit releases this listener's occupancy on
+        // conversion failure, thread-spawn failure, normal exit, or panic.
         let std_stream = match stream.into_std().and_then(|s| {
             s.set_nonblocking(false)?;
             Ok(s)
         }) {
             Ok(s) => s,
             Err(e) => {
-                inflight.fetch_sub(1, Ordering::AcqRel);
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
@@ -291,24 +501,13 @@ pub(super) async fn run_p9_share_accept_loop(
             }
         };
         let root = share_root.clone();
-        let counter = Arc::clone(&inflight);
         let spawned = std::thread::Builder::new()
             .name(format!("p9-share-{share_index}"))
             .spawn(move || {
-                // Decrement on thread exit (including panic). Constructed
-                // inside the closure, so a spawn failure below never
-                // over-decrements (the manual back-out handles that path).
-                struct Decrement(Arc<AtomicUsize>);
-                impl Drop for Decrement {
-                    fn drop(&mut self) {
-                        self.0.fetch_sub(1, Ordering::AcqRel);
-                    }
-                }
-                let _dec = Decrement(counter);
+                let _occupancy = occupancy;
                 serve_p9_connection(std_stream, &root);
             });
         if let Err(e) = spawned {
-            inflight.fetch_sub(1, Ordering::AcqRel);
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 error = %e,
@@ -383,6 +582,42 @@ mod tests {
             self.stream.read_exact(&mut rest).unwrap();
             (rty, rest)
         }
+    }
+
+    /// Whether this host can arm a Landlock ruleset — the LSM's own
+    /// answer, not a kernel-version parse.
+    fn landlock_available() -> bool {
+        use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+        probe_landlock_support() == LandlockSupport::Enforcing
+    }
+
+    /// Defer a test that CANNOT run where landlock is unavailable, and say
+    /// so in a greppable way. Returns `true` when the caller should return.
+    ///
+    /// Since the serving thread became fail-closed, every test that drives
+    /// the real server needs this: without landlock the connection is
+    /// closed unserved, which is correct behaviour and not a test failure.
+    /// But "this host cannot run this test" and "this test passed" must
+    /// never look the same, which is exactly what the old bare `eprintln`
+    /// self-skips did — the pre-fix suite was green on precisely the hosts
+    /// where the fail-open was live.
+    ///
+    /// `PROXENOS_REQUIRE_LANDLOCK=1` turns the deferral into a hard
+    /// failure. Set it on lanes that must not defer — CI's Linux job does,
+    /// and those runners demonstrably enforce landlock today (the
+    /// confinement assertions are green there).
+    #[must_use]
+    fn defer_without_landlock(what: &str) -> bool {
+        if landlock_available() {
+            return false;
+        }
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+            "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a landlock \
+             ruleset — refusing to defer {what}"
+        );
+        eprintln!("DEFERRED[landlock-unenforceable]: {what}");
+        true
     }
 
     fn put_str(b: &mut Vec<u8>, s: &str) {
@@ -485,6 +720,9 @@ mod tests {
     /// probe (like the youki tests); the rest run on every Linux lane.
     #[test]
     fn p9_server_serves_in_root_and_confines_escapes() {
+        if defer_without_landlock("p9_server_serves_in_root_and_confines_escapes") {
+            return;
+        }
         // `base/share` is the attach root; `base/victim.txt` is its sibling
         // (reached via `..`), both inside one tempdir so nothing leaks.
         let base = tempfile::tempdir().unwrap();
@@ -560,15 +798,8 @@ mod tests {
         // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
         // attach root. Either the walk or the open is refused EACCES — never
         // a successful out-of-root read.
-        if crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
-            assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
-            assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
-        } else {
-            eprintln!(
-                "landlock v2 unavailable: skipping the 9p escape-confinement asserts \
-                 (production refuses the writable Bind at create on this kernel)"
-            );
-        }
+        assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
+        assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
 
         drop(c); // EOF → the server thread exits.
         server.join().unwrap();
@@ -607,20 +838,376 @@ mod tests {
         );
     }
 
+    /// Serve a real `p9::Server` with the PRODUCTION config but WITHOUT the
+    /// landlock self-restriction.
+    ///
+    /// Only for asserting SERVER-LAYER properties — the vendored fid ceiling
+    /// — which are the crate's, not landlock's, and so must be provable on
+    /// every Linux lane rather than deferring on the host's LSM. Anything
+    /// asserting CONFINEMENT must go through [`serve_p9_connection`], which
+    /// is the landlocked path; that is the whole point of this file.
+    fn serve_server_layer_only(stream: StdUnixStream, share_root: &Path) {
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        let mut server = p9::Server::with_config(share_server_config(share_root, uid, gid))
+            .expect("p9 Server::with_config");
+        let mut reader = &stream;
+        let mut writer = &stream;
+        while server.handle_message(&mut reader, &mut writer).is_ok() {}
+    }
+
+    /// The production share config opts out of exactly two crate defaults,
+    /// both security-relevant. Pinned structurally so a future edit to
+    /// `share_server_config` that drops one is a red test rather than a
+    /// silent loss of the ceiling.
+    #[test]
+    fn share_server_config_opts_into_the_ceiling_and_the_symlink_policy() {
+        let cfg = share_server_config(Path::new("/tmp/share"), 1000, 1000);
+        assert_eq!(
+            cfg.max_fids, P9_MAX_FIDS_PER_CONNECTION,
+            "the served config must carry the fid ceiling, not the crate's unbounded default"
+        );
+        assert!(cfg.allow_symlinks, "ADR 0027 containment policy must be on");
+        assert_eq!(
+            p9::Config::default().max_fids,
+            usize::MAX,
+            "the vendored crate's DEFAULT must stay upstream-identical (unbounded)"
+        );
+    }
+
+    /// The soft-limit policy, table-driven — the whole point is the
+    /// clamping, which the syscall half cannot express.
+    #[test]
+    fn nofile_soft_target_raises_only_upward_and_never_past_the_hard_limit() {
+        struct Case {
+            soft: Option<u64>,
+            hard: Option<u64>,
+            want: Option<u64>,
+            why: &'static str,
+        }
+        let cases = [
+            Case {
+                soft: Some(1024),
+                hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "the common systemd shape: raise to the target",
+            },
+            Case {
+                soft: Some(4096),
+                hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "odin's session default: still below the target",
+            },
+            Case {
+                soft: Some(1024),
+                hard: Some(8192),
+                want: Some(8192),
+                why: "a low hard limit CLAMPS the request — never raise the hard limit",
+            },
+            Case {
+                soft: Some(NOFILE_TARGET),
+                hard: Some(524_288),
+                want: None,
+                why: "already at the target: leave it alone",
+            },
+            Case {
+                soft: Some(200_000),
+                hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "below the target: raise to the target",
+            },
+            Case {
+                soft: Some(300_000),
+                hard: Some(524_288),
+                want: None,
+                why: "already above the target: never lower it",
+            },
+            Case {
+                soft: None,
+                hard: Some(524_288),
+                want: None,
+                why: "soft already unlimited: nothing to do",
+            },
+            Case {
+                soft: Some(1024),
+                hard: None,
+                want: Some(NOFILE_TARGET),
+                why: "unlimited hard limit: ask for the target, NOT for infinity",
+            },
+        ];
+        for c in cases {
+            assert_eq!(
+                nofile_soft_target(c.soft, c.hard),
+                c.want,
+                "soft={:?} hard={:?}: {}",
+                c.soft,
+                c.hard,
+                c.why
+            );
+        }
+    }
+
+    #[test]
+    fn p9_share_capacity_preserves_headroom_and_caps_the_intended_fleet() {
+        assert_eq!(p9_share_capacity(None), MAX_RESERVED_P9_SHARES);
+        assert_eq!(p9_share_capacity(Some(NOFILE_DAEMON_HEADROOM)), 0);
+        assert_eq!(
+            p9_share_capacity(Some(
+                NOFILE_DAEMON_HEADROOM + 3 * P9_FD_RESERVATION_PER_SHARE
+            )),
+            3
+        );
+        assert_eq!(p9_share_capacity(Some(u64::MAX)), MAX_RESERVED_P9_SHARES);
+    }
+
+    #[tokio::test]
+    async fn p9_share_reservations_are_atomic_and_release_on_drop() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(3));
+        let held = Arc::clone(&slots).try_acquire_many_owned(2).unwrap();
+        assert!(Arc::clone(&slots).try_acquire_many_owned(2).is_err());
+        assert_eq!(slots.available_permits(), 1);
+        drop(held);
+        let all = Arc::clone(&slots).try_acquire_many_owned(3).unwrap();
+        assert_eq!(all.num_permits(), 3);
+    }
+
+    #[test]
+    fn p9_share_occupancy_is_per_listener_and_reconnects_after_drop() {
+        let first_listener = Arc::new(AtomicBool::new(false));
+        let second_listener = Arc::new(AtomicBool::new(false));
+
+        let first = try_occupy_share(&first_listener).expect("first mount is admitted");
+        assert!(
+            try_occupy_share(&first_listener).is_none(),
+            "a second connection to the same share is refused"
+        );
+        let other = try_occupy_share(&second_listener)
+            .expect("one occupied share must not block a different listener");
+
+        drop(first);
+        let reconnect = try_occupy_share(&first_listener)
+            .expect("the share admits a reconnect after its server exits");
+        drop((other, reconnect));
+    }
+
+    /// The syscall half actually moves the process limit, and is
+    /// idempotent. nextest gives each test its own process; under a plain
+    /// `cargo test` fallback the raise is monotonic, so sharing is safe.
+    #[test]
+    fn raise_nofile_soft_limit_reaches_the_target_and_is_idempotent() {
+        let hard = rustix::process::getrlimit(rustix::process::Resource::Nofile).maximum;
+        let expected = match hard {
+            Some(h) => NOFILE_TARGET.min(h),
+            None => NOFILE_TARGET,
+        };
+        let after = raise_nofile_soft_limit();
+        match after {
+            None => {} // unlimited — nothing to assert
+            Some(s) => assert!(
+                s >= expected,
+                "soft limit {s} should have reached {expected} (hard {hard:?})"
+            ),
+        }
+        assert_eq!(
+            after,
+            raise_nofile_soft_limit(),
+            "the raise must be idempotent"
+        );
+    }
+
+    /// R3: the per-connection fid table is bounded, on BOTH insert paths.
+    ///
+    /// Pre-fix there was no ceiling anywhere: `Twalk(fid=0, newfid=k,
+    /// nwname=0)` is a 17-byte message that costs one HOST descriptor
+    /// (`do_walk`'s zero-name arm ends in `try_clone`, a `dup(2)` of the root
+    /// `O_PATH` fd), the only removers are `Tclunk` and `Tversion`'s clear,
+    /// and a hostile guest simply never clunks. `Tattach` is the second,
+    /// equally unbounded path — the PRD named only `walk`.
+    ///
+    /// A server-layer property, so it runs on every Linux lane (see
+    /// [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_fid_flood_refused_emfile() {
+        // The flood opens every fid and therefore spends two host fds per fid;
+        // the ceiling is 4096 — so
+        // the TEST process needs the same descriptor budget the daemon gives
+        // itself at startup. odin's session default is a 4096 soft limit
+        // against a 524288 hard limit, which would make the kernel, not the
+        // ceiling, refuse first.
+        let limits = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        let want = (P9_MAX_FIDS_PER_CONNECTION as u64 * P9_FDS_PER_FID) + 256;
+        let hard = limits.maximum.unwrap_or(u64::MAX);
+        if hard < want {
+            eprintln!(
+                "DEFERRED[nofile-budget]: p9_share_fid_flood_refused_emfile needs a \
+                 RLIMIT_NOFILE hard limit of {want}, this host allows {hard}"
+            );
+            return;
+        }
+        rustix::process::setrlimit(
+            rustix::process::Resource::Nofile,
+            rustix::process::Rlimit {
+                current: Some(hard),
+                maximum: limits.maximum,
+            },
+        )
+        .expect("raise RLIMIT_NOFILE soft to hard");
+
+        let root = tempfile::tempdir().unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.path().to_path_buf();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+
+        let mut c = Client::new(client_end);
+        handshake(&mut c); // Tattach fid 0 = root — the table now holds 1.
+
+        // Fill it to exactly the ceiling. Walk k brings the table to k+1, so
+        // the last one that fits is newfid = ceiling - 1.
+        for newfid in 1..P9_MAX_FIDS_PER_CONNECTION as u32 {
+            let (ty, rest) = walk(&mut c, 0, newfid, &[]);
+            assert_eq!(
+                ty,
+                RWALK,
+                "walk to newfid {newfid} is below the ceiling and must succeed \
+                 (rlerror {:?})",
+                (ty == RLERROR).then(|| le_u32(&rest))
+            );
+        }
+
+        // Exercise the worst-case descriptor shape the admission budget
+        // reserves: the rooted O_PATH descriptor remains, and Tlopen stores a
+        // second opened descriptor on every fid.
+        for fid in 0..P9_MAX_FIDS_PER_CONNECTION as u32 {
+            let (ty, rest) = lopen_rdonly(&mut c, fid);
+            assert_eq!(
+                ty,
+                RLOPEN,
+                "open of fid {fid} below the ceiling must succeed (rlerror {:?})",
+                (ty == RLERROR).then(|| le_u32(&rest))
+            );
+        }
+
+        // The next walk would GROW the table past the ceiling.
+        let (ty, rest) = walk(&mut c, 0, P9_MAX_FIDS_PER_CONNECTION as u32, &[]);
+        assert_eq!(
+            ty, RLERROR,
+            "the walk at the ceiling must be refused, got type {ty}"
+        );
+        assert_eq!(
+            le_u32(&rest),
+            libc::EMFILE as u32,
+            "the walk refusal at the ceiling must be EMFILE"
+        );
+
+        // A same-fid walk REPLACES in place and must keep working at the
+        // ceiling — that is how the kernel v9fs client re-uses a fid, so
+        // refusing it would break a real mount rather than an attacker.
+        let (ty, _) = walk(&mut c, 0, 0, &[]);
+        assert_eq!(
+            ty, RWALK,
+            "a same-fid walk must not be refused at the ceiling"
+        );
+
+        // Tattach counts against the same ceiling — the second unbounded
+        // insert path.
+        let mut b = Vec::new();
+        b.extend_from_slice(&(P9_MAX_FIDS_PER_CONNECTION as u32 + 1).to_le_bytes());
+        b.extend_from_slice(&NOFID.to_le_bytes());
+        put_str(&mut b, "");
+        put_str(&mut b, "proxenos_share_0");
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let (ty, rest) = c.rpc(TATTACH, 0, &b);
+        assert_eq!(
+            ty, RLERROR,
+            "attach at the ceiling must be refused, got type {ty}"
+        );
+        assert_eq!(
+            le_u32(&rest),
+            libc::EMFILE as u32,
+            "the attach refusal at the ceiling must be EMFILE"
+        );
+
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// R1 acceptance, and the ONE test in this file that never defers: when
+    /// the serving thread cannot arm its confinement, the connection is
+    /// CLOSED — never served.
+    ///
+    /// The failure is forced through the `PathFd::new` arm (a share root
+    /// that does not exist), which needs no special kernel state, so this
+    /// runs and asserts on EVERY Linux lane including hosts where landlock
+    /// works fine. That matters: every other confinement assertion here
+    /// self-skips exactly where the fail-open was live, which is why the
+    /// pre-fix suite was structurally incapable of catching it.
+    ///
+    /// Pre-fix, `restrict_thread_to_share_root` warned and fell through to
+    /// `handle_message`, which answers `Tversion` happily — `version` never
+    /// touches the share root — so the client got a full `Rversion` frame
+    /// from a completely unconfined daemon-euid server.
+    #[test]
+    fn p9_share_closed_when_confinement_cannot_be_armed() {
+        let base = tempfile::tempdir().unwrap();
+        let missing_root = base.path().join("no-such-share-root");
+        assert!(!missing_root.exists(), "the share root must not exist");
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = missing_root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+
+        client_end
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        // A well-formed Tversion — the exact frame the pre-fix server
+        // answered.
+        let mut body = Vec::new();
+        body.extend_from_slice(&65536u32.to_le_bytes());
+        put_str(&mut body, "9P2000.L");
+        let mut frame = Vec::with_capacity(7 + body.len());
+        frame.extend_from_slice(&((7 + body.len()) as u32).to_le_bytes());
+        frame.push(TVERSION);
+        frame.extend_from_slice(&NOTAG.to_le_bytes());
+        frame.extend_from_slice(&body);
+
+        // Racy by nature: the server may already have dropped the socket, in
+        // which case the WRITE fails (EPIPE) rather than the read returning
+        // EOF. Both are the connection being closed unserved; a reply is not.
+        let wrote = (&client_end).write_all(&frame);
+        let mut buf = [0u8; 64];
+        let read = if wrote.is_ok() {
+            (&client_end).read(&mut buf)
+        } else {
+            Ok(0)
+        };
+        match read {
+            Ok(0) | Err(_) => {}
+            Ok(n) => panic!(
+                "the 9p share server ANSWERED {n} bytes with no filesystem confinement \
+                 armed (type {}, bytes {:02x?})",
+                buf[4],
+                &buf[..n]
+            ),
+        }
+
+        server.join().unwrap();
+    }
+
     /// The landlock layer in isolation: a self-restricted thread reads an
     /// in-root file but is refused an out-of-root path. Gated on the ABI
     /// probe, matching the youki-tier tests.
     #[test]
     fn landlock_confines_the_serving_thread() {
-        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
-            eprintln!("landlock v2 unavailable: skipping the direct landlock-layer test");
+        if defer_without_landlock("landlock_confines_the_serving_thread") {
             return;
         }
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("inside.txt"), b"ok").unwrap();
         let root_path = root.path().to_path_buf();
         std::thread::spawn(move || {
-            restrict_thread_to_share_root(&root_path);
+            restrict_thread_to_share_root(&root_path)
+                .expect("landlock is available here — the ruleset must arm");
             assert!(
                 std::fs::File::open(root_path.join("inside.txt")).is_ok(),
                 "in-root open should succeed under the ruleset"
@@ -649,18 +1236,22 @@ mod tests {
     /// needs a worker of its own.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn accept_loop_serves_a_connection() {
+        // Needs a guard now: the serving thread is fail-closed, so on a
+        // landlock-less host the connection closes and the handshake below
+        // would fail for a CORRECT reason.
+        if defer_without_landlock("accept_loop_serves_a_connection") {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("hello.txt"), b"hi").unwrap();
         let sockdir = tempfile::tempdir().unwrap();
         let sock = sockdir.path().join("v.sock_52003");
         let listener = UnixListener::bind(&sock).unwrap();
 
-        let inflight = Arc::new(AtomicUsize::new(0));
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
             root.path().to_path_buf(),
-            inflight,
             sandbox_id,
             0,
         ));
@@ -682,10 +1273,15 @@ mod tests {
     /// The vendored TSYMLINK containment policy (ADR 0027), driven against
     /// the REAL server: a contained relative target is created and reads
     /// back; absolute targets, root-escaping targets, out-of-root parent
-    /// fids, and malformed names are all refused BEFORE the syscall. Purely
-    /// lexical, so it runs on every Linux lane (no landlock gate).
+    /// fids, and malformed names are all refused BEFORE the syscall. The
+    /// POLICY is purely lexical, but the test drives the real server, which
+    /// is now fail-closed — so it needs the landlock deferral even though
+    /// the property it asserts does not.
     #[test]
     fn p9_share_symlink_policy_contains_targets() {
+        if defer_without_landlock("p9_share_symlink_policy_contains_targets") {
+            return;
+        }
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("share");
         std::fs::create_dir(&root).unwrap();
@@ -811,8 +1407,7 @@ mod tests {
     /// asserts).
     #[test]
     fn p9_share_symlink_rename_toctou_still_confined() {
-        if !crate::backend::kernel_features::KernelFeatures::probe().landlock_v2 {
-            eprintln!("landlock v2 unavailable: skipping the symlink-rename TOCTOU test");
+        if defer_without_landlock("p9_share_symlink_rename_toctou_still_confined") {
             return;
         }
         let base = tempfile::tempdir().unwrap();

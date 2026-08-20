@@ -38,12 +38,14 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityEngine, NetworkPolicy};
 use proxenos_types::{CapabilityId, SandboxId, SessionId};
 #[cfg(unix)]
 use tokio::net::UnixListener;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 #[cfg(unix)]
 use tokio::task::JoinHandle;
 
@@ -65,6 +67,38 @@ use crate::attribution::Attribution;
 // Windows; the M12.4 HvSocket egress data-plane will reference it then.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+
+/// Wall-clock budget for reading a client's entire `CONNECT` head.
+///
+/// `MAX_HEAD_BYTES` bounds the head's SIZE but not the time spent
+/// collecting it: a client that connects and sends nothing (or one byte an
+/// hour) never trips the size check and pins its fd plus a task for the
+/// daemon's lifetime. ONE budget covers the whole head read rather than each
+/// `read`, so a slow drip cannot renew it. Generous enough that no real
+/// proxy-aware client can hit it — the in-guest relay writes the `CONNECT`
+/// line as soon as it has one.
+const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Upper bound on egress connections served concurrently across every
+/// sandbox on this daemon.
+///
+/// The Linux UDS listener is SHARED by every container sandbox, so without a
+/// cap one sandbox's connection flood exhausts the daemon's whole descriptor
+/// table — and the first thing to break is the IPC accept loop, not egress.
+/// Shape borrowed from `proxenos-ipc`'s `MAX_INFLIGHT_HANDSHAKES`; the number
+/// is larger because an egress connection is a long-lived tunnel rather than
+/// a handshake: 256 tunnels cost ~512 descriptors (client + upstream).
+///
+/// The number is a FAIR-SHARE bound, not a descriptor-exhaustion one, and that
+/// is why it does not track `RLIMIT_NOFILE`. It was originally justified as
+/// "leaves headroom under a 1024 soft limit"; on a Linux host that reaches the
+/// Firecracker tier, `fc_shares::raise_nofile_soft_limit` now asks for
+/// `NOFILE_TARGET` instead — but the raise is Linux-AND-tier-conditional, so
+/// no host is guaranteed either number and coupling the two would be a lie in
+/// both directions. What 256 buys is that one sandbox's flood cannot starve
+/// the shared IPC accept loop; raise it against a MEASUREMENT, never against a
+/// descriptor budget. (`future/0083`.)
+const MAX_INFLIGHT_EGRESS: usize = 256;
 
 /// Errors from binding or running the egress proxy.
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +136,15 @@ pub struct EgressProxy {
     attribution: Arc<Attribution>,
     registry: PolicyRegistry,
     store: Arc<crate::store::SandboxStore>,
+    /// Wall-clock budget for one connection's `CONNECT` head read. A field
+    /// rather than a bare constant so a test can drive the elapsed path in
+    /// milliseconds; production always gets [`HEAD_READ_DEADLINE`].
+    pub(super) head_read_deadline: Duration,
+    /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
+    /// Acquired by each transport immediately after `accept`, before
+    /// attribution, stream wrapping, or task spawn, and held through the
+    /// connection's whole life.
+    pub(super) inflight: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for EgressProxy {
@@ -130,7 +173,25 @@ impl EgressProxy {
             attribution,
             registry: PolicyRegistry::new(),
             store,
+            head_read_deadline: HEAD_READ_DEADLINE,
+            inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
         }
+    }
+
+    /// Replace the connection limits with test-sized ones.
+    ///
+    /// A deliberate injection seam, not configuration: the production limits
+    /// are measured in seconds and hundreds of connections, and a test that
+    /// waited them out would be a 30-second sleep or a 257-socket fixture.
+    /// Deliberately NOT an environment variable — the limits are a resource
+    /// boundary, and a production-reachable override of a boundary is the
+    /// boundary's bypass. Call immediately after [`new`](Self::new), before
+    /// the proxy is shared.
+    #[doc(hidden)]
+    pub fn with_limits_for_tests(mut self, head_read_deadline: Duration, inflight: usize) -> Self {
+        self.head_read_deadline = head_read_deadline;
+        self.inflight = Arc::new(Semaphore::new(inflight));
+        self
     }
 
     /// Register a sandbox's egress policy.
@@ -213,9 +274,13 @@ impl EgressProxy {
             loop {
                 match listener.accept().await {
                     Ok((stream, _addr)) => {
+                        let Some(permit) = me.try_acquire_connection() else {
+                            drop(stream);
+                            continue;
+                        };
                         let conn_proxy = Arc::clone(&me);
                         tokio::spawn(async move {
-                            proxy::handle_uds_connection(&conn_proxy, stream).await;
+                            proxy::handle_uds_connection(&conn_proxy, stream, permit).await;
                         });
                     }
                     Err(e) => {
@@ -238,10 +303,26 @@ impl EgressProxy {
     /// uses, so policy matching, the per-connection capability re-check, and audit
     /// emission are identical across backends.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) async fn serve_vsock_connection<S>(&self, sandbox_id: SandboxId, stream: S)
-    where
+    pub(crate) async fn serve_vsock_connection<S>(
+        &self,
+        sandbox_id: SandboxId,
+        stream: S,
+        permit: OwnedSemaphorePermit,
+    ) where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        proxy::serve(self, sandbox_id, stream).await;
+        proxy::serve(self, sandbox_id, stream, permit).await;
+    }
+
+    /// Try to admit one newly accepted connection without queueing. Callers
+    /// must do this synchronously in their accept loop before spawning work.
+    pub(crate) fn try_acquire_connection(&self) -> Option<OwnedSemaphorePermit> {
+        match Arc::clone(&self.inflight).try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) => {
+                tracing::warn!("egress connection refused: in-flight cap reached; dropping");
+                None
+            }
+        }
     }
 }

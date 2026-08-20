@@ -80,14 +80,12 @@ pub struct LlamaCppAdapter {
 }
 
 impl LlamaCppAdapter {
-    /// Construct an adapter with a timeout-bounded HTTP client. Fails only if the
+    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
+    /// client (`crate::probe_client`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (a catastrophic environment fault,
     /// surfaced at daemon startup rather than panicking).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            .build()
-            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        let http = crate::probe_client(PROBE_TIMEOUT)?;
         Ok(Self { http })
     }
 
@@ -271,8 +269,16 @@ struct OllamaStyleEntry {
 /// Derive the stored `model_variant_id` from the server-side path: the file
 /// basename with a `.gguf` suffix removed. Never the full path — see the
 /// module docs.
+///
+/// BOTH separators. llama.cpp reports the path the SERVER was started with, and
+/// on a Windows seat that is `C:\Users\<name>\models\M.gguf` — splitting on
+/// `/` alone left the whole string, so the operator's username became the
+/// stored `model_variant_id`. Nothing downstream sanitizes it (`Pool::validate`
+/// only rejects empty/whitespace) and `pool_cross_node_proto` copies it
+/// verbatim into the projection every routable pool serves to a peer, so it
+/// would leave the box.
 fn derive_variant_id(id: &str) -> String {
-    let base = id.rsplit('/').next().unwrap_or(id);
+    let base = id.rsplit(['/', '\\']).next().unwrap_or(id);
     base.strip_suffix(".gguf").unwrap_or(base).to_string()
 }
 
@@ -420,6 +426,20 @@ mod tests {
         // Already bare, or no suffix: passed through unchanged.
         assert_eq!(derive_variant_id("qwen0.5b"), "qwen0.5b");
         assert_eq!(derive_variant_id("/models/model.bin"), "model.bin");
+        // WINDOWS (repo-correctness hardening, R31). A llama.cpp server on the
+        // Windows seat reports a backslash path; splitting on '/' alone stored
+        // the whole thing — operator username included — and published it to
+        // every mesh peer through `pool_cross_node_proto`.
+        assert_eq!(
+            derive_variant_id("C:\\Users\\dustin\\models\\Qwen3-14B-Q4_K_M.gguf"),
+            "Qwen3-14B-Q4_K_M"
+        );
+        // Mixed separators (an MSYS/WSL-ish path, or a UNC share).
+        assert_eq!(
+            derive_variant_id("\\\\server\\share/models\\qwen0.5b.gguf"),
+            "qwen0.5b"
+        );
+        assert_eq!(derive_variant_id("D:\\m.gguf"), "m");
     }
 
     #[test]

@@ -658,10 +658,9 @@ mod tests {
         let actor = seed_session(store.pool()).await;
         let router_state = Arc::new(RouterState::new());
         let fleet_view = Arc::new(FleetView::new(Duration::from_secs(30)));
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(2))
-            .build()
-            .unwrap();
+        // The PRODUCTION constructor (`proxenos_endpoint::dispatch_client`) —
+        // the rig must not build a client with a policy the daemon does not use.
+        let http = proxenos_endpoint::dispatch_client().unwrap();
         let dialer = Arc::new(SupervisorInferenceDialer::new());
         let endpoint = EndpointState::new(
             pools.clone() as Arc<dyn PoolRegistry>,

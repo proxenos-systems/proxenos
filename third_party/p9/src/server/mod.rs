@@ -405,11 +405,34 @@ pub struct Config {
 
     pub ascii_casefold: bool,
 
-    // PROXENOS PATCH (third_party/p9-symlink-policy.patch): opt-in TSYMLINK
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): opt-in TSYMLINK
     // support under a target-containment policy. Default false preserves the
     // upstream refusal byte-for-byte.
     #[serde(default)]
     pub allow_symlinks: bool,
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): a per-connection
+    // ceiling on the fid table. `usize::MAX` (the default) is upstream
+    // behaviour byte-for-byte; only the proxenos fc_shares.rs call site opts
+    // into a real bound.
+    //
+    // Every Fid owns an O_PATH fd and the ONLY removers are `clunk` and
+    // `version`'s `fids.clear()`, so an unbounded table is a host-fd
+    // exhaustion inlet: a 17-byte Twalk(fid=0, newfid=k, nwname=0) dups the
+    // root fd (do_walk's zero-name arm ends in `try_clone`), and a hostile
+    // client simply never clunks. Upstream is written for crosvm, where the
+    // server is a separate minijailed process and exhaustion is
+    // self-contained; here it runs IN the daemon, so exhaustion is
+    // daemon-wide (SQLite opens, IPC accept, other sandboxes' control
+    // channels).
+    #[serde(default = "max_fids_unbounded")]
+    pub max_fids: usize,
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the serde default
+// for `max_fids` — unbounded, i.e. upstream.
+fn max_fids_unbounded() -> usize {
+    usize::MAX
 }
 
 impl FromStr for Config {
@@ -439,6 +462,11 @@ impl FromStr for Config {
                         .map_err(|_| "`allow_symlinks` must be a boolean")?;
                     cfg.allow_symlinks = allow_symlinks;
                 }
+                // PROXENOS PATCH (third_party/p9-server-hardening.patch)
+                "max_fids" => {
+                    let max_fids = value.parse().map_err(|_| "`max_fids` must be an integer")?;
+                    cfg.max_fids = max_fids;
+                }
                 _ => return Err("unrecognized option for p9 config"),
             }
         }
@@ -455,6 +483,8 @@ impl Default for Config {
             gid_map: Default::default(),
             ascii_casefold: false,
             allow_symlinks: false,
+            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
+            max_fids: max_fids_unbounded(),
         }
     }
 }
@@ -482,6 +512,8 @@ impl Server {
             gid_map,
             ascii_casefold: false,
             allow_symlinks: false,
+            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
+            max_fids: max_fids_unbounded(),
         })
     }
 
@@ -584,6 +616,13 @@ impl Server {
 
     fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
         // TODO: Check attach parameters
+        // PROXENOS PATCH (third_party/p9-server-hardening.patch): bound the
+        // fid table. `attach` is as unbounded as `walk` — a client can Tattach
+        // distinct fids forever, each opening a fresh root O_PATH fd. Checked
+        // BEFORE the openat so a refused attach costs no descriptor.
+        if !self.fids.contains_key(&attach.fid) && self.fids.len() >= self.cfg.max_fids {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        }
         match self.fids.entry(attach.fid) {
             btree_map::Entry::Vacant(entry) => {
                 let root = CString::new(self.cfg.root.as_os_str().as_bytes())
@@ -668,6 +707,14 @@ impl Server {
             Ok(end) => {
                 // Store the new fid if the full walk succeeded.
                 if mds.len() == expected_len {
+                    // PROXENOS PATCH (third_party/p9-server-hardening.patch):
+                    // bound the fid table. Only a walk that GROWS it is
+                    // refused — `fid == newfid` replaces an entry in place,
+                    // which is how the kernel v9fs client re-uses a fid, and
+                    // must keep working at the ceiling.
+                    if walk.fid != walk.newfid && self.fids.len() >= self.cfg.max_fids {
+                        return Err(io::Error::from_raw_os_error(libc::EMFILE));
+                    }
                     let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                     self.fids.insert(
                         walk.newfid,
@@ -829,7 +876,7 @@ impl Server {
         })
     }
 
-    // PROXENOS PATCH (third_party/p9-symlink-policy.patch): TSYMLINK under a
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): TSYMLINK under a
     // target-containment policy, opt-in via `Config.allow_symlinks`.
     //
     // Policy: absolute targets refuse EACCES; relative targets are walked

@@ -33,7 +33,9 @@
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
+use crate::backend::control_host::PendingCredentials;
 use crate::backend::gate::ExitGate;
+use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use proxenos_audit::{AuditLog, AuditLogExt};
@@ -67,6 +69,16 @@ pub(super) struct Context {
     pub cid: u32,
     pub live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred to post-handshake
+    /// delivery. Cleared here so an unobserved exit leaves none behind
+    /// (R20) — before this, only `destroy()` cleared them, on any of
+    /// the four backends.
+    pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// Egress proxy, when wired. The sandbox's policy registration is
+    /// removed here so an unobserved exit does not leak it — the three
+    /// `unregister_sandbox_policy` call sites used to be in `destroy()`
+    /// ONLY, which every backend acknowledged in a comment (R20).
+    pub egress: Option<Arc<EgressProxy>>,
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::firecracker::ActiveVm>>>,
     /// The per-sandbox socket dir (`<state_dir>/fc/<id>`), removed
     /// best-effort on supervisor-owned termination.
@@ -153,11 +165,33 @@ async fn run(mut ctx: Context) {
         .unwrap_or(0);
 
     if matches!(outcome, Outcome::WallClock) {
-        ctx.gate
-            .wall_clock_kill_started
-            .store(true, Ordering::Release);
-        super::firecracker::killpg_sigkill(ctx.pgid);
-        // Reap the corpse so the kill leaves no zombie.
+        // The kill decision is the only part of the wall-clock arm that
+        // belongs under this first gate acquisition, and it is one syscall
+        // wide. A destroy that ALREADY claimed terminal ownership suppresses
+        // this signal. If the supervisor signals first, then releases the gate
+        // to reap, destroy may conservatively signal the same still-live group
+        // again; its start-time identity check makes that safe.
+        {
+            let _kill_guard = ctx.gate.cleanup_in_progress.lock().await;
+            if !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+                // Unlike `destroy`, this site needs no PID-reuse guard (R16):
+                // `ctx.child` is owned here and has not been `wait()`ed, so the
+                // kernel cannot have reaped the PID, and it therefore cannot
+                // have been recycled. `destroy` has no such ownership — the
+                // supervisor may already have reaped the corpse — which is why
+                // it goes through `killpg_if_identity_matches`.
+                super::firecracker::killpg_sigkill(ctx.pgid);
+            }
+        }
+        // Reap the corpse so the kill leaves no zombie — deliberately
+        // OUTSIDE the gate. `wait()` on a VMM wedged in uninterruptible
+        // sleep (the most plausible cause being a hung 9p backend, which
+        // runs in THIS daemon) has no bound, and the gate is what every
+        // concurrent `destroy()` blocks on. The spontaneous-exit arm
+        // already reaps ungated in the `select!` above, which is exactly
+        // the case `killpg_if_identity_matches` exists to make safe; this
+        // makes the wall-clock arm match it rather than trading a bounded
+        // race for an unbounded stall.
         let _ = ctx.child.wait().await;
     }
 
@@ -165,17 +199,22 @@ async fn run(mut ctx: Context) {
     // wall-clock, destroy-killed — the destroy-owned arm below returns
     // AFTER this), so it owns the scope removal: best-effort, after
     // the read (rootless scopes also self-GC; the root-mode cgroupfs
-    // directory would leak without it).
+    // directory would leak without it). `destroy()` never touches the
+    // scope, so this needs no gate either.
     if let Some(cg) = ctx.vmm_cgroup.take() {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
 
+    // Claim terminal row/audit ownership: the gate covers the claim, the
+    // active-map take, the row update and the audit append. The potentially
+    // unbounded child reap and cgroup removal deliberately happened outside.
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+    let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
 
     // If destroy() already claimed cleanup, exit silently — the child
     // is reaped (wait() above returned), which was this task's last
     // responsibility.
-    if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+    if destroy_owns_cleanup {
         tracing::debug!(
             sandbox_id = %ctx.sandbox_id,
             "firecracker supervisor exiting silently: destroy() owns cleanup"
@@ -204,6 +243,13 @@ async fn run(mut ctx: Context) {
         .await
         .remove(&ctx.sandbox_id);
     let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    ctx.pending_credentials
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
 
     let when = OffsetDateTime::now_utc();
     let _ = ctx

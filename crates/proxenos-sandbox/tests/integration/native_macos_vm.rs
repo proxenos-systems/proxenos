@@ -238,22 +238,27 @@ async fn vm_create_destroy_round_trip() {
     // fast inner loop; set PROXENOS_LIVE_AVF_TESTS=1 to run it (final validation, or
     // when touching sandbox/AVF paths).
     if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
-        eprintln!(
-            "skipping vm_create_destroy_round_trip: opt-in — set \
-             PROXENOS_LIVE_AVF_TESTS=1 to run (boots a real AVF VM)."
+        // Routed through the parity reporter: this test carries the AVF tier's
+        // M6 parity arm (PROXENOS_REQUIRE_LIFECYCLE_PARITY makes a skip fatal).
+        crate::lifecycle_parity::parity_skip(
+            "native_macos_vm",
+            "opt-in — set PROXENOS_LIVE_AVF_TESTS=1 to run (boots a real AVF VM)",
         );
         return;
     }
     let Some(harness) = build_harness().await else {
-        eprintln!(
-            "skipping vm_create_destroy_round_trip: embedded macOS guest image is \
-             empty. Build with a working Colima/Docker Desktop and a non-empty \
-             PROXENOS_PREBUILT_MACOS_GUEST_IMAGE — or omit the env var entirely — \
-             to materialize the image."
+        crate::lifecycle_parity::parity_skip(
+            "native_macos_vm",
+            "embedded macOS guest image is empty. Build with a working Colima/Docker \
+             Desktop and a non-empty PROXENOS_PREBUILT_MACOS_GUEST_IMAGE — or omit the \
+             env var entirely — to materialize the image",
         );
         return;
     };
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    // M6 acceptance: capture BEFORE create so the accept loops this sandbox
+    // spawns are outside the baseline.
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let spec = minimal_spec();
 
     let sandbox = match harness
@@ -263,11 +268,11 @@ async fn vm_create_destroy_round_trip() {
     {
         Ok(s) => s,
         Err(SandboxError::Backend(msg)) if msg.contains("com.apple.security.virtualization") => {
-            eprintln!(
-                "skipping vm_create_destroy_round_trip: test binary lacks the \
-                 com.apple.security.virtualization entitlement. Codesign the \
-                 test binary (see scripts/codesign-daemon-macos.sh for the recipe \
-                 — the same flags apply) to run this test."
+            crate::lifecycle_parity::parity_skip(
+                "native_macos_vm",
+                "test binary lacks the com.apple.security.virtualization entitlement. \
+                 Codesign the test binary (see scripts/codesign-daemon-macos.sh for the \
+                 recipe — the same flags apply) to run this test",
             );
             return;
         }
@@ -312,4 +317,9 @@ async fn vm_create_destroy_round_trip() {
         .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
         .await
         .expect("destroy idempotent");
+
+    // M6 acceptance (repo-correctness hardening): the cross-backend parity
+    // clause. Post-destroy the backend must hold NOTHING for the sandbox.
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
+    baseline.assert_returned("native_macos_vm").await;
 }

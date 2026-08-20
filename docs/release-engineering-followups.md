@@ -5,6 +5,21 @@ smooth. They are **not** "minor issues" in the `docs/future/` sense — each is 
 known blocker that must be revisited **before a tagged release**. `CLAUDE.md`
 links here rather than carrying the detail inline.
 
+> **The correctness gate on going public has LIFTED (2026-08-19, `0.24.1`).**
+> [`docs/prds/repo-correctness-hardening.md`](prds/repo-correctness-hardening.md)
+> is closed: all 40 audited findings plus six the re-verification sweep added
+> are fixed or explicitly deferred with reasoning. That mattered here because
+> the AGPL relicense makes the tree readable by anyone, at which moment a
+> fail-open filesystem boundary in a shipped sandbox stops being a bug and
+> becomes a working roadmap against every deployed instance. It was the
+> critical finding, and it is fixed. **Two items remain open by decision, both
+> recorded in that PRD's close section — R23's durable half (an `unsafe` ObjC
+> rewrite in a vendored crate; the reachable defect is closed by the shipped
+> mitigation) and N6 (a registered audit kind with no producer, a governance
+> question). Neither is a publish blocker; both should be named in whatever
+> security posture statement accompanies the flip**, since a reader of the
+> public tree can find them from this file.
+
 - **Memory backend gating**: `proxenos-daemon` currently links
   `proxenos-credentials` with `test-memory-backend` enabled, which means
   `--backend memory` is always usable in the daemon binary. Pre-1.0, we accept

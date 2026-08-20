@@ -3,20 +3,30 @@
 
 //! Backend marker traits and the native-Linux concrete backend.
 //!
-//! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] are
+//! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] were
 //! deliberately *empty* in milestone 4.1 — the surfaces that
 //! implementers (Linux/youki in 4.4, macOS/AVF in 4.5, Wasmtime in
-//! 4.6) actually need are not yet decided. Placing the names here
-//! lets the [`SandboxRegistry`](crate::SandboxRegistry) composition
-//! that lands in 4.7 reference them by trait object today, without
-//! committing to method shapes the implementer hasn't yet
-//! discovered.
+//! 4.6) actually needed were not yet decided. Placing the names here
+//! let the [`SandboxRegistry`](crate::SandboxRegistry) composition
+//! that landed in 4.7 reference them without committing to method
+//! shapes the implementer hadn't yet discovered.
 //!
 //! This is the only "trait before a second implementer" exception
 //! in the crate, and it is justified by the PRD listing the trait
 //! names as a 4.1 deliverable. Method bodies arrive with their
 //! implementers; reviewers should reject any speculative method
 //! added here ahead of a concrete need.
+//!
+//! ONE method has since been added beyond `name()`, and the bar it
+//! cleared is the bar a second addition must clear (repo-correctness
+//! hardening, M6): [`NativeSandboxBackend::teardown_snapshot`] is an
+//! OBSERVATION, not an operation; all four backends already
+//! implemented it inherently and had drifted apart doing so; and it
+//! is the only shape in which a fifth backend fails to COMPILE until
+//! it declares what its teardown leaves behind. `create` / `destroy` /
+//! `reconcile_at_startup` deliberately did NOT move here — ADR 0023
+//! and the phase-8 ledger reject a `dyn` object trait for backend
+//! operations, and this trait is never used as a trait object.
 //!
 //! Milestone 4.4 lands the concrete native-Linux backend in
 //! `native_linux::NativeLinuxBackend` — a struct with inherent
@@ -88,6 +98,8 @@ pub mod windows_uvm_supervisor_task;
 // use (`crate::backend::ReconcileReport`) is unchanged.
 pub use control_host::ReconcileReport;
 #[cfg(target_os = "linux")]
+pub use fc_shares::raise_nofile_soft_limit;
+#[cfg(target_os = "linux")]
 pub use firecracker::FirecrackerBackend;
 #[cfg(target_os = "linux")]
 pub use native_linux::NativeLinuxBackend;
@@ -96,21 +108,69 @@ pub use native_macos_vm::NativeMacOsVmBackend;
 #[cfg(target_os = "windows")]
 pub use native_windows_vm::NativeWindowsVmBackend;
 
+use crate::error::SandboxError;
 use crate::exec::Signal;
 use proxenos_proto::audit::{
     SandboxDestroyedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
 };
 use proxenos_types::SandboxId;
 
+/// What a backend still holds for a sandbox — the OBSERVATION every
+/// teardown path must leave empty.
+///
+/// Every field is "is this still there?", so a fully torn-down sandbox is
+/// `TeardownSnapshot::default()`. `egress_policy` is `None` when the backend
+/// has no egress proxy wired, which is a different statement from `Some(false)`
+/// and must not be conflated with it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TeardownSnapshot {
+    /// The backend's per-sandbox runtime entry (`active` / `active_vms`),
+    /// which owns the accept-loop task handles.
+    pub active_entry: bool,
+    /// A `LiveControlChannel` is still installed, so `exec_in` would reach a
+    /// dead channel instead of `not_found`.
+    pub live_control_channel: bool,
+    /// A pre-handshake nonce is still retained.
+    pub pending_nonce: bool,
+    /// Pre-handshake credential resolutions are still retained.
+    pub pending_credentials: bool,
+    /// An egress policy is still registered with the proxy. `None` = this
+    /// backend has no egress proxy wired.
+    pub egress_policy: Option<bool>,
+}
+
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native
 /// via `youki`) and milestone 4.5 (macOS native via Apple
 /// Virtualization Framework).
+///
+/// Beyond `name`, it carries exactly ONE method, and it is an OBSERVATION,
+/// not an operation: [`teardown_snapshot`](Self::teardown_snapshot). The trait
+/// deliberately does not grow `create`/`destroy`/`reconcile` — those stay
+/// inherent methods on the four concrete backends, per ADR 0023's rejection of
+/// a `dyn` object trait for operations, and this trait is never used as a
+/// trait object (adding an `async fn` would preclude that anyway).
+///
+/// Why it is here rather than in a test helper: it is the only shape in which
+/// a FIFTH backend fails to COMPILE until it declares what its teardown
+/// leaves behind. The repo-correctness-hardening effort found the four
+/// backends' teardown paths drifted apart four separate ways (R17, R19, R20,
+/// R22); a forcing function is the deliverable, not another test.
 pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend, surfaced in the audit
     /// trail's `backend_kind` column. Examples: `"native_linux"`,
     /// `"native_macos_vm"`.
     fn name(&self) -> &'static str;
+
+    /// What this backend still holds for `sandbox_id`.
+    ///
+    /// Observation only — it must take no locks a caller could not take, mutate
+    /// nothing, and be safe to call for a sandbox that never existed (which
+    /// reads as [`TeardownSnapshot::default`]).
+    fn teardown_snapshot(
+        &self,
+        sandbox_id: SandboxId,
+    ) -> impl std::future::Future<Output = TeardownSnapshot> + Send;
 }
 
 /// Marker trait for a WASM sandbox backend that wraps a
@@ -139,6 +199,88 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+/// Daemon-side ceiling on a guest kernel command line, in bytes.
+///
+/// NOT the kernel's own `COMMAND_LINE_SIZE` (2048 on x86_64 and arm64) — this
+/// is a budget that bounds attacker-influenced GROWTH, deliberately set above
+/// the kernel's ceiling so it cannot refuse a sandbox that boots today. The gap
+/// between the two is a pre-existing silent-truncation hazard (an over-long
+/// cmdline loses its TRAILING tokens, which on every backend are the mount
+/// tokens): recorded, not fixed here, because tightening this to 2048 would be
+/// a behaviour change against working sandboxes rather than a defect fix.
+pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
+
+/// Refuse a spec `EnvValue::Literal` that cannot ride a guest kernel command
+/// line safely (R24).
+///
+/// The three VM backends inject literal env as `proxenos.env.<i>=<NAME>=<value>`
+/// tokens on a LINUX KERNEL COMMAND LINE, which the guest entrypoint parses with
+/// `split_whitespace` — so ONE space inside a value forges arbitrary additional
+/// cmdline tokens. Appended after the legitimate ones, and with the guest's
+/// historical last-write-wins parse, the forgery won:
+///
+/// - `init=/bin/sh` replaces PID 1 — no identity handshake, no landlock, no
+///   seccomp, before the entrypoint exists to defend itself.
+/// - `proxenos.seccomp=<anything but allowlist>` disables the guest's entire
+///   in-guest MAC stack (ADR 0023 decision 5).
+/// - `proxenos.mount9p.<i>` / `proxenos.tmpfs.<i>` mount at arbitrary guest
+///   paths; `proxenos.env.<i>` collides with `PROXENOS_LANDLOCK_RW_PATHS`.
+///
+/// Refuse-at-create is the ONLY correct behaviour: a kernel command line has no
+/// escape or quoting mechanism `split_whitespace` would honour, so escaping is
+/// not an option. The guest's own doc already asserted this precondition —
+/// "values must be whitespace-free, which the backend's cmdline carry already
+/// requires" — and no backend enforced it.
+///
+/// Rules:
+/// - `name` matches the POSIX environment-variable grammar
+///   `[A-Za-z_][A-Za-z0-9_]*`, which excludes `=` and every separator.
+/// - neither `name` nor `value` contains whitespace or a control character.
+///   Whitespace is `char::is_whitespace`, i.e. the UNICODE set the guest's
+///   `split_whitespace` actually splits on — not just ASCII.
+///
+/// The container tier is unaffected: `split_env` puts literals in the OCI
+/// process env, which is a length-prefixed vector, not a whitespace-split
+/// string.
+pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<(), SandboxError> {
+    fn refuse(what: &str, name: &str) -> SandboxError {
+        // Typed refusal -> `bad_request` on the wire. The value is never
+        // echoed: it is caller-controlled and may carry a secret.
+        SandboxError::InvalidLimits(format!(
+            "env entry {name:?} cannot ride a kernel command line: {what}"
+        ))
+    }
+
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return Err(refuse("name must match [A-Za-z_][A-Za-z0-9_]*", name)),
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(refuse("name must match [A-Za-z_][A-Za-z0-9_]*", name));
+    }
+    if let Some(c) = value.chars().find(|c| c.is_whitespace() || c.is_control()) {
+        return Err(refuse(
+            &format!("value contains {c:?}, which would forge a separate cmdline token"),
+            name,
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a guest kernel command line that exceeds
+/// [`MAX_KERNEL_CMDLINE_BYTES`] (R24). Called once per backend, on the
+/// assembled string, before the VM is created.
+pub(crate) fn check_kernel_cmdline_budget(cmdline: &str) -> Result<(), SandboxError> {
+    if cmdline.len() > MAX_KERNEL_CMDLINE_BYTES {
+        return Err(SandboxError::InvalidLimits(format!(
+            "guest kernel command line is {} bytes, over the {MAX_KERNEL_CMDLINE_BYTES}-byte budget",
+            cmdline.len()
+        )));
+    }
+    Ok(())
 }
 
 /// Map a [`Signal`] to its POSIX number. Shared by all three native backends —
@@ -214,5 +356,105 @@ fn destroyed_payload(
         sandbox_id: sandbox_id.to_string(),
         reason: reason.to_string(),
         authorizing_capability: authorizing_capability.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R24 (repo-correctness hardening): a spec env literal that could forge a
+    /// separate kernel-cmdline token is refused at create.
+    ///
+    /// The injected literal lands on a LINUX KERNEL COMMAND LINE, which the
+    /// guest parses with `split_whitespace`, so one space in a value forges
+    /// arbitrary additional tokens — `init=/bin/sh` replaces PID 1 before the
+    /// entrypoint exists to defend itself. There is no escape mechanism the
+    /// parse would honour, so refusal is the only correct behaviour.
+    #[test]
+    fn a_value_that_could_forge_a_cmdline_token_is_refused() {
+        // The finding's own payloads.
+        for hostile in [
+            "x init=/bin/sh",
+            "x proxenos.seccomp=off",
+            "x proxenos.mount9p.0=tag:/:rw",
+            // Not ASCII space: the guest's `split_whitespace` is UNICODE.
+            "x\u{00a0}init=/bin/sh",
+            "x\tinit=/bin/sh",
+            "x\ninit=/bin/sh",
+            "x\u{000b}y",
+            "x\u{2028}y",
+            // Control characters can terminate or corrupt the line.
+            "x\0y",
+        ] {
+            assert!(
+                validate_cmdline_env_literal("SAFE_NAME", hostile).is_err(),
+                "must refuse value {hostile:?}"
+            );
+        }
+
+        // Names are POSIX-grammar; anything else could carry a separator or an
+        // extra `=`.
+        for bad_name in [
+            "",
+            "1LEADING_DIGIT",
+            "has space",
+            "has=equals",
+            "has-dash",
+            "próxenos",
+        ] {
+            assert!(
+                validate_cmdline_env_literal(bad_name, "safe").is_err(),
+                "must refuse name {bad_name:?}"
+            );
+        }
+
+        // And the shapes real recipes use must still pass.
+        for (name, value) in [
+            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            ("HTTPS_PROXY", "http://10.0.2.100:3128"),
+            ("NO_PROXY", "localhost,127.0.0.1,::1"),
+            ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
+            ("_LEADING_UNDERSCORE", ""),
+            ("ANTHROPIC_BASE_URL", "http://proxenos.broker:8645/v1"),
+        ] {
+            assert!(
+                validate_cmdline_env_literal(name, value).is_ok(),
+                "must admit {name}={value}"
+            );
+        }
+    }
+
+    /// The refusal is typed (`InvalidLimits` -> `bad_request` on the wire) and
+    /// never echoes the value, which is caller-controlled and may hold a secret.
+    #[test]
+    fn the_refusal_is_typed_and_does_not_echo_the_value() {
+        let err = validate_cmdline_env_literal("TOKEN", "secret-bytes init=/bin/sh")
+            .expect_err("must refuse");
+        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        let rendered = err.to_string();
+        assert!(rendered.contains("TOKEN"), "the NAME identifies the entry");
+        assert!(
+            !rendered.contains("secret-bytes"),
+            "the VALUE must never be echoed: {rendered}"
+        );
+    }
+
+    /// The cmdline budget refuses over-long lines and admits real ones.
+    #[test]
+    fn the_cmdline_budget_bounds_growth() {
+        let realistic = format!(
+            "proxenos.sandbox_id={id} proxenos.nonce={nonce} proxenos.transport=vsock \
+             proxenos.seccomp=allowlist console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda \
+             ro init=/sbin/proxenos-init proxenos.env.0=PATH=/usr/bin:/bin \
+             proxenos.env.1=PROXENOS_LANDLOCK_RW_PATHS=/tmp:/workspace",
+            id = "00000000-0000-0000-0000-000000000000",
+            nonce = "00".repeat(32),
+        );
+        assert!(check_kernel_cmdline_budget(&realistic).is_ok());
+        assert!(realistic.len() < MAX_KERNEL_CMDLINE_BYTES / 2);
+
+        assert!(check_kernel_cmdline_budget(&"a".repeat(MAX_KERNEL_CMDLINE_BYTES)).is_ok());
+        assert!(check_kernel_cmdline_budget(&"a".repeat(MAX_KERNEL_CMDLINE_BYTES + 1)).is_err());
     }
 }

@@ -20,6 +20,7 @@ import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
+import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -29,6 +30,7 @@ import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
 import type { InstalledGrantsView } from "./bindings/InstalledGrantsView";
+import type { FleetMergeRefusalsView } from "./bindings/FleetMergeRefusalsView";
 import type { MeshStatusView } from "./bindings/MeshStatusView";
 import type { MeshMemberView } from "./bindings/MeshMemberView";
 import type { MeshRelaysView } from "./bindings/MeshRelaysView";
@@ -64,6 +66,7 @@ export type {
   CredentialView,
   CredentialUsageEvent,
   RecipeView,
+  AllowedDestinationView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
@@ -73,6 +76,7 @@ export type {
   EndpointListenStatus,
   FleetSelectionStatus,
   InstalledGrantsView,
+  FleetMergeRefusalsView,
   MeshStatusView,
   MeshMemberView,
   MeshRelaysView,
@@ -278,14 +282,18 @@ export function proxdRestart(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_restart");
 }
 
-/** Launch-default state of the loopback inference listener, read from
- * `config.toml`. (v1.0/8r — the endpoint is safe-and-visible by default.) */
+/** Launch-default state of the loopback inference listener, read from the
+ * CONNECTED daemon's `config.toml`. (v1.0/8r — the endpoint is
+ * safe-and-visible by default.) Rejects with code `disconnected` when there
+ * is no session. */
 export function endpointListenStatus(): Promise<EndpointListenStatus> {
   return invoke<EndpointListenStatus>("endpoint_listen_status");
 }
 
 /** Turn the launch-default loopback inference listener on/off (edits
- * `http_listen` in config.toml); applies on the daemon's next restart. */
+ * `http_listen` in the CONNECTED daemon's config.toml); applies on that
+ * daemon's next restart. Rejects with code `disconnected` when there is no
+ * session. */
 export function endpointListenSet(
   enabled: boolean,
 ): Promise<EndpointListenStatus> {
@@ -324,6 +332,15 @@ export function routeDryRun(args: {
  * error. Rejects with `disconnected` when no session is open. */
 export function fleetStatus(): Promise<MeshStatusView> {
   return invoke<MeshStatusView>("fleet_status");
+}
+
+/** This seat's cumulative per-decision fleet-merge refusal occurrences
+ * (tag 97). Persistent collisions are counted again on later routing
+ * decisions, so these are historical event totals, not a distinct/current
+ * gauge. Advisory diagnostics; same PoolManage session gate as `fleetStatus`.
+ * Rejects with `disconnected` when no session is open. */
+export function fleetMergeRefusals(): Promise<FleetMergeRefusalsView> {
+  return invoke<FleetMergeRefusalsView>("fleet_merge_refusals");
 }
 
 /** The seat's installed grant set (tag 99, RAM-only and strictly local).

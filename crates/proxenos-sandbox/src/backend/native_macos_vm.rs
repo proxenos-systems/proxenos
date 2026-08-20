@@ -108,6 +108,42 @@ impl<F: Future> Future for SendFuture<F> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartDisposition {
+    Keep,
+    Rollback,
+}
+
+/// Run one start operation under the process-wide slot and keep the slot until
+/// the caller has accepted the result or requested rollback. In particular,
+/// timing out the receiver never cancels `start`: the task retains the future,
+/// the rollback state, and the lock until the real completion arrives.
+fn spawn_serialized_start<T, Start, Rollback>(
+    lock: Arc<tokio::sync::Mutex<()>>,
+    start: Start,
+    rollback: Rollback,
+) -> (
+    tokio::sync::oneshot::Receiver<T>,
+    tokio::sync::oneshot::Sender<StartDisposition>,
+)
+where
+    T: Send + 'static,
+    Start: Future<Output = T> + Send + 'static,
+    Rollback: Future<Output = ()> + Send + 'static,
+{
+    let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+    let (disposition_tx, disposition_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let _slot = lock.lock_owned().await;
+        let result = start.await;
+        let _ = result_tx.send(result);
+        if !matches!(disposition_rx.await, Ok(StartDisposition::Keep)) {
+            rollback.await;
+        }
+    });
+    (result_rx, disposition_tx)
+}
+
 /// Per-sandbox runtime state held by the backend after a
 /// successful `create()`. Dropped from the map by `destroy()`
 /// after the VM has been stopped, or by the supervisor task when
@@ -262,6 +298,29 @@ pub struct NativeMacOsVmBackend {
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
+    /// Serializes AVF VM STARTS within this daemon process (R23).
+    ///
+    /// `arcbox-vz 0.1.6`'s `VirtualMachine::start` routes every
+    /// invocation's completion through ONE process-global
+    /// `OnceLock<Mutex<Option<oneshot::Sender<..>>>>`
+    /// (`third_party/arcbox-vz/src/vm.rs`), so a second concurrent
+    /// start overwrites the first's sender: start A gets a SPURIOUS
+    /// "Start operation cancelled" for a VM that in fact started, and
+    /// A's real completion is later delivered to B — a spurious
+    /// SUCCESS for a VM whose state was never confirmed. The daemon
+    /// permits exactly that: `SubmitLaunchRecipe` detaches a task per
+    /// submission, so two back-to-back submissions on ONE session
+    /// produce two concurrent `create()` calls in one address space.
+    /// Nothing else serialized them — the `avf-vms` nextest group and
+    /// `PROXENOS_TEST_VM_CONCURRENCY` are test-harness-only, and every
+    /// live macOS test spawns its own `proxd` subprocess, so the suite
+    /// structurally masks the bug.
+    ///
+    /// Starts are seconds-long but rare, and the collision window is
+    /// the whole VM boot. This is the daemon-side MITIGATION with zero
+    /// vendor divergence; the durable fix is a per-call sender in the
+    /// vendored crate.
+    avf_start_lock: Arc<tokio::sync::Mutex<()>>,
     /// Monotonically-increasing CID allocator. Starts at 3
     /// (Decision 4: CIDs 0, 1, 2 are reserved). Process-local;
     /// daemon restart resets to 3 — reconcile marks all surviving
@@ -300,6 +359,7 @@ impl NativeMacOsVmBackend {
             egress: deps.egress,
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
+            avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
@@ -473,25 +533,64 @@ impl NativeMacOsVmBackend {
         Ok((config, effective_cpu_millicores, console_read_fd))
     }
 
-    /// Run `vm.start()` with a 30-second timeout. AVF's
-    /// `startWithCompletionHandler:` already returns asynchronously
-    /// via arcbox-vz's tokio bridge; the outer timeout exists so a
-    /// wedged framework doesn't hold the create() path forever.
-    /// The `SendFuture` wrapper is the load-bearing soundness step
-    /// (see its doc comment).
+    /// Run the actual AVF start callback to completion. The caller-facing
+    /// timeout lives outside this future so timing out cannot drop it and free
+    /// the process-global sender slot before the callback has fired.
     async fn start_vm_async(vm: &arcbox_vz::VirtualMachine) -> Result<(), SandboxError> {
         // SAFETY: vm.start()'s !Send-ness comes only from
         // capturing a copy of `self.inner` (a `*mut AnyObject`).
         // The owning `VirtualMachine` has `unsafe impl Send` and
         // the framework's internal dispatch queue makes
         // cross-thread access safe.
-        match tokio::time::timeout(Duration::from_secs(30), SendFuture(vm.start())).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(SandboxError::Backend(format!("avf start: {e}"))),
-            Err(_) => Err(SandboxError::Backend(
-                "avf start: timed out after 30s".into(),
-            )),
-        }
+        SendFuture(vm.start())
+            .await
+            .map_err(|e| SandboxError::Backend(format!("avf start: {e}")))
+    }
+
+    /// The rollback EVERY `create()` failure arm after the vsock
+    /// pre-registration must run: drop the attribution + pending-map
+    /// entries and STOP the VM.
+    ///
+    /// Extracted because the arms drifted (R22): the start-failure arm
+    /// was the only one of five that never stopped the VM it had just
+    /// started. The start timeout now has a stronger owner: its detached
+    /// start task retains the real callback, registrations, VM, and global
+    /// start slot until completion, then performs rollback under that slot.
+    /// This helper covers every later create failure. The
+    /// `sandboxes` row is inserted ~200 lines LATER, so a VM left
+    /// running here has no row for reconcile to find and no handle
+    /// anyone holds: it survives until proxd exits.
+    ///
+    /// `stop_vm_async` is best-effort with its own 12 s timeout and
+    /// refuses politely (via `can_stop`) for a VM that never reached
+    /// Running, so calling it on every arm is safe.
+    async fn rollback_started_vm(
+        &self,
+        sandbox_id: SandboxId,
+        cid: u32,
+        vm: &arcbox_vz::VirtualMachine,
+    ) {
+        self.rollback_pre_start_registrations(sandbox_id, cid).await;
+        let _ = Self::stop_vm_async(vm).await;
+    }
+
+    /// The VM-free half of [`Self::rollback_started_vm`]: drop the
+    /// vsock attribution and both pending maps `create()` populated
+    /// BEFORE the start, so a fast-handshaking guest could not race
+    /// them. Split out because it is the half a host without the AVF
+    /// entitlement can actually test.
+    async fn rollback_pre_start_registrations(&self, sandbox_id: SandboxId, cid: u32) {
+        self.attribution.unregister_vsock(cid).await;
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// Best-effort stop with a 12-second outer timeout (longer
@@ -555,6 +654,8 @@ impl NativeMacOsVmBackend {
         for entry in &spec.env {
             match &entry.value {
                 EnvValue::Literal(v) => {
+                    // R24: refuse before it can reach a kernel command line.
+                    super::validate_cmdline_env_literal(&entry.name, v)?;
                     literal_env.push(format!("{}={v}", entry.name));
                 }
                 EnvValue::Credential {
@@ -705,6 +806,8 @@ impl NativeMacOsVmBackend {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
+        // R24: bound the assembled command line before the VM exists.
+        super::check_kernel_cmdline_budget(&cmdline)?;
 
         let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
             &spec,
@@ -751,23 +854,42 @@ impl NativeMacOsVmBackend {
             );
         }
 
-        if let Err(e) = Self::start_vm_async(&vm).await {
-            // Roll back pre-start registrations.
-            self.attribution.unregister_vsock(cid).await;
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
+        // R23: the spawned task, not this caller future, owns the start slot
+        // and AVF callback. A 30s caller timeout requests rollback but cannot
+        // release the slot until the real callback arrives and the VM has been
+        // stopped, preventing the vendored process-global sender from being
+        // overwritten by the next create.
+        let start_vm = Arc::clone(&vm);
+        let rollback_vm = Arc::clone(&vm);
+        let attribution = Arc::clone(&self.attribution);
+        let pending_nonces = Arc::clone(&self.control.pending_nonces);
+        let pending_credentials = Arc::clone(&self.control.pending_credentials);
+        let (started, disposition) = spawn_serialized_start(
+            Arc::clone(&self.avf_start_lock),
+            async move { Self::start_vm_async(&start_vm).await },
+            async move {
+                attribution.unregister_vsock(cid).await;
+                pending_nonces.write().await.remove(&sandbox_id);
+                pending_credentials.write().await.remove(&sandbox_id);
+                let _ = Self::stop_vm_async(&rollback_vm).await;
+            },
+        );
+        let started = match tokio::time::timeout(Duration::from_secs(30), started).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(SandboxError::Backend(
+                "avf start task ended without a result".into(),
+            )),
+            Err(_) => Err(SandboxError::Backend(
+                "avf start: timed out after 30s".into(),
+            )),
+        };
+        if let Err(e) = started {
+            let _ = disposition.send(StartDisposition::Rollback);
             self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
         }
+        let _ = disposition.send(StartDisposition::Keep);
 
         // Spawn a console-drainer thread (4.5e+): pull lines from
         // the virtio_console fd, emit each as `tracing::info!`
@@ -812,18 +934,7 @@ impl NativeMacOsVmBackend {
                 Ok(l) => l,
                 Err(e) => {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                         .await;
                     return Err(err);
@@ -833,18 +944,7 @@ impl NativeMacOsVmBackend {
                 let err = SandboxError::Backend(
                     "avf vm has no socket devices after start (config bug)".into(),
                 );
-                self.attribution.unregister_vsock(cid).await;
-                self.control
-                    .pending_nonces
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                self.control
-                    .pending_credentials
-                    .write()
-                    .await
-                    .remove(&sandbox_id);
-                let _ = Self::stop_vm_async(&vm).await;
+                self.rollback_started_vm(sandbox_id, cid, &vm).await;
                 self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                     .await;
                 return Err(err);
@@ -871,18 +971,7 @@ impl NativeMacOsVmBackend {
                 Err(detail) => {
                     let err =
                         SandboxError::Backend(format!("avf egress listener install: {detail}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(
                         &spec,
                         "avf_egress_listener_install",
@@ -913,18 +1002,7 @@ impl NativeMacOsVmBackend {
                 Err(detail) => {
                     let err =
                         SandboxError::Backend(format!("avf inference listener install: {detail}"));
-                    self.attribution.unregister_vsock(cid).await;
-                    self.control
-                        .pending_nonces
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    self.control
-                        .pending_credentials
-                        .write()
-                        .await
-                        .remove(&sandbox_id);
-                    let _ = Self::stop_vm_async(&vm).await;
+                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
                     self.audit_create_failed(
                         &spec,
                         "avf_inference_listener_install",
@@ -965,18 +1043,7 @@ impl NativeMacOsVmBackend {
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
-            self.attribution.unregister_vsock(cid).await;
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
-            let _ = Self::stop_vm_async(&vm).await;
+            self.rollback_started_vm(sandbox_id, cid, &vm).await;
             return Err(insert_err);
         }
 
@@ -993,6 +1060,8 @@ impl NativeMacOsVmBackend {
             cid,
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
+            pending_credentials: self.control.pending_credentials.clone(),
+            egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
         });
         let listener_task = tokio::spawn(run_vsock_listener_loop(
@@ -1142,21 +1211,19 @@ impl NativeMacOsVmBackend {
     /// Destroy a macOS-VM sandbox (4.5c).
     ///
     /// Sequence:
-    /// 1. Remove the `ActiveVm` from the map (idempotent — a
-    ///    second destroy() returns `Ok(())`).
-    /// 2. Set `gate.destroy_owns_cleanup = true` so the supervisor
-    ///    becomes a no-op on its next terminal-state observation.
-    /// 3. Acquire `gate.cleanup_in_progress` so the wall-clock
-    ///    supervisor can't race the stop+cleanup.
-    /// 4. `stop_vm_async` (5s timeout). AVF's `stop` is the only
+    /// 1. Find the active entry's gate without removing the entry.
+    /// 2. Acquire `gate.cleanup_in_progress`, recheck that the map still
+    ///    names that exact gate, and only then claim destroy ownership and
+    ///    remove the entry (a second destroy returns `Ok(())`).
+    /// 3. `stop_vm_async`. AVF's `stop` is the only
     ///    available shutdown — there is no force-kill below it.
-    /// 5. Clean attribution + pending-nonces +
+    /// 4. Clean attribution + pending-nonces +
     ///    live_control_channels.
-    /// 6. Mark the row terminated with the supplied reason in the
+    /// 5. Mark the row terminated with the supplied reason in the
     ///    audit (the column stores `Killed { signal: 9 }` to
     ///    mirror the Linux backend's convention; the operator's
     ///    text reason goes into the audit `reason` field).
-    /// 7. Emit `sandbox.destroyed`.
+    /// 6. Emit `sandbox.destroyed`.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
@@ -1175,16 +1242,30 @@ impl NativeMacOsVmBackend {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
 
-        let active = match self.active_vms.write().await.remove(&sandbox_id) {
-            Some(a) => a,
+        let gate = match self
+            .active_vms
+            .read()
+            .await
+            .get(&sandbox_id)
+            .map(|active| Arc::clone(&active.gate))
+        {
+            Some(gate) => gate,
             None => return Ok(()),
         };
-
-        active
-            .gate
-            .destroy_owns_cleanup
-            .store(true, Ordering::Release);
-        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
+        let _cleanup_guard = gate.cleanup_in_progress.lock().await;
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
+            let Some(current) = active_vms.get(&sandbox_id) else {
+                return Ok(());
+            };
+            if !Arc::ptr_eq(&current.gate, &gate) {
+                return Ok(());
+            }
+            gate.destroy_owns_cleanup.store(true, Ordering::Release);
+            active_vms
+                .remove(&sandbox_id)
+                .expect("active entry was just rechecked")
+        };
 
         // Cancel the supervisor + listener tasks. The supervisor
         // will exit silently because destroy_owns_cleanup is set;
@@ -1265,6 +1346,29 @@ impl NativeMacOsVmBackend {
 impl super::NativeSandboxBackend for NativeMacOsVmBackend {
     fn name(&self) -> &'static str {
         "native_macos_vm"
+    }
+
+    async fn teardown_snapshot(&self, sandbox_id: SandboxId) -> super::TeardownSnapshot {
+        super::TeardownSnapshot {
+            active_entry: self.active_vms.read().await.contains_key(&sandbox_id),
+            live_control_channel: self.control.has_live_control_channel(sandbox_id).await,
+            pending_nonce: self
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_credentials: self
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            egress_policy: match &self.egress {
+                Some(egress) => Some(egress.is_registered(sandbox_id).await),
+                None => None,
+            },
+        }
     }
 }
 
@@ -1388,6 +1492,10 @@ async fn run_egress_listener_loop(
                 break;
             }
         };
+        let Some(permit) = egress.try_acquire_connection() else {
+            drop(conn);
+            continue;
+        };
         let fd = conn.into_raw_fd();
         // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
         // which transfers ownership exactly once. `from_owned_raw_fd`
@@ -1407,7 +1515,9 @@ async fn run_egress_listener_loop(
         };
         let egress = Arc::clone(&egress);
         tokio::spawn(async move {
-            egress.serve_vsock_connection(sandbox_id, stream).await;
+            egress
+                .serve_vsock_connection(sandbox_id, stream, permit)
+                .await;
         });
     }
 }
@@ -1662,6 +1772,111 @@ mod tests {
         let guest =
             unsafe { Connection::from_owned_vsock_fd(guest_half.into_raw_fd(), 0) }.unwrap();
         (daemon, guest)
+    }
+
+    /// A caller timeout must not release the AVF start slot. The real callback
+    /// completes later, rollback runs while the slot is still held, and only
+    /// then may a second start install the vendored global sender.
+    #[tokio::test]
+    async fn timed_out_start_holds_slot_through_completion_and_rollback() {
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
+        let rollback_done = Arc::new(tokio::sync::Notify::new());
+        let rollback_signal = Arc::clone(&rollback_done);
+        let (first_result, first_disposition) = spawn_serialized_start(
+            Arc::clone(&lock),
+            async move {
+                let _ = release_first_rx.await;
+            },
+            async move {
+                rollback_signal.notify_one();
+            },
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), first_result)
+                .await
+                .is_err()
+        );
+        first_disposition.send(StartDisposition::Rollback).unwrap();
+
+        let second_started = Arc::new(tokio::sync::Notify::new());
+        let second_signal = Arc::clone(&second_started);
+        let (_second_result, second_disposition) = spawn_serialized_start(
+            Arc::clone(&lock),
+            async move {
+                second_signal.notify_one();
+            },
+            async {},
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), second_started.notified())
+                .await
+                .is_err(),
+            "the timed-out callback still owns the process-global start slot"
+        );
+
+        release_first_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), rollback_done.notified())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), second_started.notified())
+            .await
+            .unwrap();
+        second_disposition.send(StartDisposition::Keep).unwrap();
+    }
+
+    /// R22 (repo-correctness hardening), the testable half: the
+    /// create-path rollback drops every registration `create()` made
+    /// before the start.
+    ///
+    /// The other half — STOPPING the VM — is what R22 was actually
+    /// about and cannot be asserted without a live AVF VM; it is
+    /// guaranteed structurally instead, by every failure arm calling
+    /// one `rollback_started_vm`.
+    #[tokio::test]
+    async fn create_rollback_drops_every_pre_start_registration() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 11u32;
+
+        backend.attribution.register_vsock(cid, sandbox_id).await;
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [3u8; 32]);
+        backend.control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                owning_task: None,
+                entries: vec![],
+            },
+        );
+
+        backend
+            .rollback_pre_start_registrations(sandbox_id, cid)
+            .await;
+
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending nonce must not survive a failed create"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the pending credentials must not survive a failed create"
+        );
     }
 
     /// Happy path: matching nonce AND matching CID attribution -> the daemon

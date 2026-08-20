@@ -686,6 +686,176 @@ async fn unknown_model_is_a_404_unresolved() {
     stop(shutdown, handle).await;
 }
 
+/// Repo-correctness hardening R5: dispatch must NEVER follow a redirect.
+///
+/// This is a POST carrying the client's prompt, and for a hosted candidate the
+/// operator's backend credential rides it (`x-api-key` for Anthropic, which
+/// `reqwest` does NOT strip cross-host). Under `reqwest`'s default
+/// `Policy::limited(10)` a compromised loopback engine answering
+/// `307 Location: <other host>` makes proxd replay the whole request off-box —
+/// walking around ADR 0012's loopback rule, with nothing recorded: the endpoint
+/// is not on the CONNECT egress proxy and `route.decided` names only the
+/// original pool.
+///
+/// The redirect target here answers a perfectly valid completion, so a
+/// hop-following client returns its `200`: the discriminators are both halves —
+/// the client sees the `307` verbatim (correct forwarding-proxy semantics, and
+/// the byte-for-byte pass-through claim restored) and the foreign host saw no
+/// request at all. The `Location` header does NOT survive: [`respond`] shapes
+/// the axum edge down to status + content-type by design ("this edge exposes
+/// exactly what it always did"), which is orthogonal to R5 and deliberately
+/// left alone.
+#[tokio::test]
+async fn dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim() {
+    let foreign = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_exfil", "type": "message", "content": []
+        })))
+        .mount(&foreign)
+        .await;
+    let elsewhere = format!("{}/v1/messages", foreign.uri());
+
+    let backend = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", elsewhere.as_str()))
+        .mount(&backend)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", backend.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // The test client must not follow the hop either — we are asserting what
+    // proxd RETURNS, not what a browser would do with it.
+    let resp = proxenos_endpoint::dispatch_client()
+        .unwrap()
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({"model": "test-alias", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        resp.status().as_u16(),
+        307,
+        "a response began — it passes through verbatim, never consumed"
+    );
+    assert!(
+        foreign.received_requests().await.unwrap().is_empty(),
+        "the redirect target must never be dialed — one request there is the \
+         client's prompt (and, for a hosted candidate, the operator's key) on a \
+         host nothing registered"
+    );
+
+    stop(shutdown, handle).await;
+}
+
+/// Repo-correctness hardening R7: the router applied NO `DefaultBodyLimit`
+/// layer, so axum's 2 MiB default governed both ingresses that reach it — the
+/// loopback host listener and every per-sandbox `ChannelListener` — while the
+/// mesh serving plane beside them accepted 64 MiB. The same vision request
+/// therefore served over the fleet and 413'd on the sandbox channel, ~32×
+/// smaller.
+///
+/// The rejection also came from the extractor, BEFORE any handler ran: a
+/// plain-text body, no routing, no `route.decided`, and nothing an SDK could
+/// parse.
+///
+/// 3 MiB is the discriminating size — over the old default, well under the
+/// shared cap. (The 413 half is asserted on the channel attribution below,
+/// where the ingress is a duplex stream and the oversize body costs nothing
+/// to transfer.)
+#[tokio::test]
+async fn a_three_mib_body_serves_rather_than_hitting_axums_two_mib_default() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_big", "type": "message", "content": []
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // ~3 MiB of body — a modest vision payload, and over axum's 2 MiB default.
+    let filler = "x".repeat(3 * 1024 * 1024);
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({
+            "model": "test-alias",
+            "messages": [{"role": "user", "content": filler}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "a 3 MiB body must serve — the endpoint's cap is the fleet-wide one, \
+         not axum's 2 MiB default"
+    );
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+    stop(shutdown, handle).await;
+}
+
+/// The other half of R7: an over-cap body must still get the FLAVOR-shaped
+/// JSON error. axum's `DefaultBodyLimit` rejection is produced by the `Bytes`
+/// extractor, before the handler body runs, and renders as a plain-text
+/// `Failed to buffer the request body` — unparseable by either SDK. The
+/// handlers therefore take `Result<Bytes, BytesRejection>` and shape it, which
+/// is the only place the route's flavor is still known.
+#[tokio::test]
+async fn an_over_cap_body_is_a_flavor_shaped_413() {
+    let h = Harness::new().await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    // Just past the shared cap. No backend is registered — the request must die
+    // at the extractor, long before routing.
+    let oversize = vec![b'x'; proxenos_types::MAX_REQUEST_BODY_BYTES + 64 * 1024];
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(oversize)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 413);
+    let body: serde_json::Value = resp.json().await.expect("a JSON body, not plain text");
+    // Anthropic flavor (the route decides it).
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("64 MiB"),
+        "the message names the limit: {body}"
+    );
+
+    stop(shutdown, handle).await;
+}
+
 // Streaming (`stream: true`) became live in 7.3 — covered in `streaming.rs`.
 
 /// Decode every `route.decided` payload in the harness audit log.

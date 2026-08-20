@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Hermetic regression for remote-gate's stage -> locked promotion boundary.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+test_root="$(mktemp -d "${TMPDIR:-/tmp}/remote-gate-test.XXXXXX")"
+holder_pid=""
+gate_pid=""
+cleanup() {
+  [[ -z "$gate_pid" ]] || kill "$gate_pid" 2>/dev/null || true
+  [[ -z "$holder_pid" ]] || kill "$holder_pid" 2>/dev/null || true
+  rm -rf "$test_root"
+}
+trap cleanup EXIT INT TERM HUP
+
+fail() {
+  printf 'FAIL  %s\n' "$*" >&2
+  exit 1
+}
+pass() { printf 'PASS  %s\n' "$*"; }
+
+repo="$test_root/repo"
+fake_bin="$test_root/bin"
+remote_home="$test_root/remote-home"
+stable="$remote_home/stable"
+lock_dir="$test_root/fleet.lock.d"
+release="$test_root/release-holder"
+holder_ready="$test_root/holder-ready"
+mkdir -p "$repo/tools/fleet" "$repo/scripts" "$fake_bin" "$stable/target"
+cp "$here/remote-gate" "$here/fleet-lock.sh" "$repo/tools/fleet/"
+printf 'old\n' > "$stable/marker"
+printf 'warm-cache\n' > "$stable/target/keep"
+
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'set -euo pipefail' \
+  'while [[ "${1:-}" == -* ]]; do shift; done' \
+  'shift' \
+  'printf "%s\n" "$*" >> "$SSH_LOG"' \
+  'cd "$FAKE_REMOTE_HOME"' \
+  'exec bash -c "$1"' > "$fake_bin/ssh"
+
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'set -euo pipefail' \
+  'if [[ "${1:-}" == --version ]]; then printf "rsync version 3.2.0\n"; exit 0; fi' \
+  'args=("$@")' \
+  'last=$((${#args[@]} - 1))' \
+  'if [[ "${args[$last]}" == fake:* ]]; then' \
+  '  dest="${args[$last]#fake:}"' \
+  '  [[ "$dest" == /* ]] || dest="$FAKE_REMOTE_HOME/$dest"' \
+  '  args[$last]="$dest"' \
+  'fi' \
+  'exec "$REAL_RSYNC" "${args[@]}"' > "$fake_bin/rsync"
+chmod +x "$fake_bin/ssh" "$fake_bin/rsync"
+
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'set -euo pipefail' \
+  'grep -qx candidate-one marker' \
+  'test -f target/keep' \
+  'printf "ran\n" > gate-ran' > "$repo/scripts/gate.sh"
+chmod +x "$repo/scripts/gate.sh"
+
+printf '%s\n' \
+  'FLEET_LINUX_HOST=fake' \
+  "FLEET_LINUX_DIR='stable'" \
+  'FLEET_TOOLCHAIN_ENV=' \
+  'FLEET_BASE_IMAGE=' \
+  'FLEET_LOCK=1' \
+  'FLEET_LOCK_ETA=1' \
+  "export FLEET_LOCK_DIR='$lock_dir'" > "$repo/tools/fleet/fleet.env"
+
+real_rsync="$(command -v rsync)"
+export REAL_RSYNC="$real_rsync"
+export SSH_LOG="$test_root/ssh.log"
+export FAKE_REMOTE_HOME="$remote_home"
+export PATH="$fake_bin:$PATH"
+
+hold_lock() {
+  rm -f "$release" "$holder_ready"
+  FLEET_LOCK_DIR="$lock_dir" \
+    "$repo/tools/fleet/fleet-lock.sh" --wait 0 --name test-holder -- \
+    sh -c 'touch "$1"; while [ ! -e "$2" ]; do sleep 0.1; done' \
+    holder "$holder_ready" "$release" >/dev/null 2>&1 &
+  holder_pid=$!
+  for _ in $(seq 1 100); do
+    [[ -e "$holder_ready" ]] && return 0
+    sleep 0.05
+  done
+  fail "lock holder did not start"
+}
+
+wait_for_stage() {
+  for _ in $(seq 1 100); do
+    find "$remote_home" -maxdepth 1 -type d -name 'stable.upload.*' | grep -q . && return 0
+    sleep 0.05
+  done
+  fail "remote-gate never created a staging tree"
+}
+
+printf 'candidate-one\n' > "$repo/marker"
+hold_lock
+"$repo/tools/fleet/remote-gate" fast >"$test_root/gate-one.log" 2>&1 &
+gate_pid=$!
+wait_for_stage
+sleep 0.2
+[[ "$(cat "$stable/marker")" == old ]] \
+  || fail "a queued upload mutated the stable tree before acquiring the lock"
+kill -0 "$gate_pid" 2>/dev/null || fail "the queued gate exited instead of waiting"
+pass "a queued gate leaves the stable source tree untouched"
+
+touch "$release"
+wait "$holder_pid"
+holder_pid=""
+if ! wait "$gate_pid"; then
+  sed -n '1,240p' "$test_root/gate-one.log" >&2
+  fail "the promoted gate failed"
+fi
+gate_pid=""
+[[ "$(cat "$stable/marker")" == candidate-one ]] || fail "staged source was not promoted"
+[[ -f "$stable/gate-ran" ]] || fail "gate did not run from the promoted stable tree"
+[[ -f "$stable/target/keep" ]] || fail "promotion deleted the stable target cache"
+find "$remote_home" -maxdepth 1 -type d -name 'stable.upload.*' | grep -q . \
+  && fail "successful gate leaked its staging tree"
+pass "promotion and gate run together after the lock, preserving target/"
+
+printf 'candidate-two\n' > "$repo/marker"
+hold_lock
+set +e
+FLEET_LOCK_WAIT=0 "$repo/tools/fleet/remote-gate" fast \
+  >"$test_root/gate-two.log" 2>&1
+refused_status=$?
+set -e
+[[ "$refused_status" == 75 ]] || fail "contended gate returned $refused_status, expected 75"
+[[ "$(cat "$stable/marker")" == candidate-one ]] \
+  || fail "a refused gate mutated the stable source tree"
+find "$remote_home" -maxdepth 1 -type d -name 'stable.upload.*' | grep -q . \
+  && fail "refused gate leaked its staging tree"
+touch "$release"
+wait "$holder_pid"
+holder_pid=""
+pass "a refused gate cleans staging and never promotes"
+
+printf '\nremote-gate staging test: all checks passed.\n'

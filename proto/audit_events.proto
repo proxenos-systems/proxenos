@@ -528,12 +528,13 @@ message RouteDecidedPayload {
 // M1.3 deferral's named trigger). KERNEL-INITIATED (all-None actors) until
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
-// discriminant set is append-only: "file" | "coordinator".
+// discriminant set is append-only: "file" | "coordinator" | "publish"
+// ("publish" = byzantion/5.4's inbound coord publish).
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator (append-only)
+  string source = 4;             // file | coordinator | publish (append-only)
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -542,9 +543,17 @@ message MeshSnapshotInstalledPayload {
 // rollback door. `reason` is operational text ("decode: …", "verify: …",
 // "rollback_refused: …"); `source` is the append-only discriminant above.
 // Kernel-initiated, like mesh.snapshot_installed.
+//
+// Field 3 (`suppressed`) is the M8/R27 emission bound's honesty clause: two
+// of the gate's sources are remote-driven and unbounded, so rows are rate-
+// limited per source and this counts the refusals logged but NOT chained
+// since the previous row. `0` is the steady state and, being the proto3
+// default, encodes to nothing — a throttled deployment's rows stay
+// byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator (append-only)
+  string source = 2;             // file | coordinator | publish (append-only)
+  uint32 suppressed = 3;
 }
 
 // AUDITED: kind = "mesh.peer_removed"

@@ -47,6 +47,10 @@ pub const PRODUCTION_SERVICE: &str = "proxenos";
 /// Service name used by the `#[ignore]`-gated keyring smoke tests.
 pub const TEST_SERVICE: &str = "proxenos-test";
 
+/// The v1 keychain-account prefix. `proxenos-doctor`'s cleanup and the
+/// reconcile probe both rely on it.
+const ACCOUNT_PREFIX: &str = "cred-";
+
 /// Production [`StorageBackend`] backed by the OS keychain.
 pub struct KeyringBackend {
     service: String,
@@ -75,8 +79,26 @@ impl KeyringBackend {
     /// Format the keyring account name for a given reference. The
     /// `cred-` prefix matches the v1 convention; reconciliation and
     /// cleanup code rely on it.
-    fn account_for(reference: &str) -> String {
-        format!("cred-{reference}")
+    ///
+    /// **IDEMPOTENT, and that is load-bearing.** `put` returns the formatted
+    /// account, and the broker persists that return value as
+    /// `backend_ref.reference` — so the very next call (`rotate`, `get`,
+    /// `delete`) hands back a string that is ALREADY prefixed. Formatting it a
+    /// second time would name a different keychain item. The reference is
+    /// deliberately OPAQUE to the broker, so the broker cannot be the one to
+    /// know this; the knowledge belongs here, in the one function all four
+    /// call sites go through.
+    ///
+    /// Pure and `pub(crate)` so it is unit-testable without an OS keychain —
+    /// the `#[ignore]`-gated smoke tests are the live arm, not the only arm
+    /// (see `docs/future/0074`, which recorded that `put`/`delete` mutants
+    /// survive the default sweep for exactly that reason).
+    pub(crate) fn account_for(reference: &str) -> String {
+        if reference.starts_with(ACCOUNT_PREFIX) {
+            reference.to_string()
+        } else {
+            format!("{ACCOUNT_PREFIX}{reference}")
+        }
     }
 }
 
@@ -137,18 +159,11 @@ impl StorageBackend for KeyringBackend {
     }
 
     async fn get(&self, reference: &str) -> Result<Secret, BackendError> {
-        // Production callers pass the full account name back (because
-        // `put` returned the formatted account, not the raw hint).
-        // For internal callers that prefer to pass the unformatted
-        // hint, `account_for` is idempotent: `cred-cred-x` is
-        // distinguishable, so we only format when the input lacks
-        // the prefix. Defensive — production paths use the formatted
-        // account verbatim.
-        let account = if reference.starts_with("cred-") {
-            reference.to_string()
-        } else {
-            Self::account_for(reference)
-        };
+        // Production callers pass the full account name back (because `put`
+        // returned the formatted account, not the raw hint); internal callers
+        // may pass the unformatted hint. `account_for` handles both — it is
+        // the ONE derivation, and it is idempotent.
+        let account = Self::account_for(reference);
         let service = self.service.clone();
 
         let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, BackendError> {
@@ -162,11 +177,7 @@ impl StorageBackend for KeyringBackend {
     }
 
     async fn delete(&self, reference: &str) -> Result<(), BackendError> {
-        let account = if reference.starts_with("cred-") {
-            reference.to_string()
-        } else {
-            Self::account_for(reference)
-        };
+        let account = Self::account_for(reference);
         let service = self.service.clone();
 
         tokio::task::spawn_blocking(move || -> Result<(), BackendError> {
@@ -214,6 +225,53 @@ mod tests {
     #[test]
     fn account_for_applies_the_cred_prefix() {
         assert_eq!(KeyringBackend::account_for("abc-123"), "cred-abc-123");
+    }
+
+    /// M2b (repo-correctness hardening). `Broker::enroll` calls
+    /// `put(&cred_id.to_string())` and PERSISTS put's return value as
+    /// `backend_ref.reference` — i.e. `cred-<uuid>`. `Broker::rotate` then
+    /// hands that already-canonical reference straight back into `put`.
+    ///
+    /// With an unconditional `format!("cred-{reference}")`, rotate wrote to a
+    /// SECOND keychain item, `cred-cred-<uuid>`, and returned `Ok` +
+    /// `credential.rotated`, while `get`/`delete` (which WERE prefix-guarded)
+    /// kept resolving the original account with the OLD bytes. The orphan
+    /// holding the new plaintext is invisible to `reconcile`, which probes
+    /// `get(&backend_ref.reference)` and never enumerates keychain accounts.
+    ///
+    /// The derivation is therefore idempotent IN THE BACKEND — the broker must
+    /// keep treating the reference as opaque, so it cannot be the layer that
+    /// knows about the prefix.
+    ///
+    /// This test is deliberately NOT keyring-gated. `docs/future/0074:294-340`
+    /// recorded that the `put`/`delete` mutants survive the mutation sweep
+    /// because the only end-to-end coverage is `#[ignore]`d behind a real OS
+    /// keychain — which is exactly why the defect sat in those lines
+    /// undetected.
+    #[test]
+    fn account_for_is_idempotent_so_a_rotate_reuses_the_enrolled_account() {
+        let enrolled = KeyringBackend::account_for("d0c5ba1e-0000-4000-8000-000000000001");
+        assert_eq!(enrolled, "cred-d0c5ba1e-0000-4000-8000-000000000001");
+        // The exact call `rotate` makes: put(&backend_ref.reference), where
+        // that reference IS `put`'s own earlier return value.
+        assert_eq!(
+            KeyringBackend::account_for(&enrolled),
+            enrolled,
+            "a rotate must overwrite the LIVE account, never mint cred-cred-*"
+        );
+        // Idempotence at any depth — the property, not one instance of it.
+        assert_eq!(KeyringBackend::account_for(&enrolled), enrolled);
+    }
+
+    /// Corollary: every one of the four call sites derives the SAME account
+    /// from either form of the reference, so no reader can drift from the
+    /// writer again.
+    #[test]
+    fn every_reference_form_resolves_to_one_account() {
+        let raw = "abc-123";
+        let formatted = "cred-abc-123";
+        assert_eq!(KeyringBackend::account_for(raw), formatted);
+        assert_eq!(KeyringBackend::account_for(formatted), formatted);
     }
 
     #[test]

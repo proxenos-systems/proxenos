@@ -45,26 +45,42 @@ impl AsyncVsockListener {
         })
     }
 
-    /// Accept one verified connection. The returned stream is
-    /// nonblocking; the returned address carries the peer CID +
-    /// port for attribution lookups.
-    pub async fn accept(&self) -> io::Result<(AsyncVsockStream, VsockAddr)> {
+    /// Poll one accept. The returned stream is nonblocking and the address
+    /// carries the peer CID + port for attribution. Exposing the readiness
+    /// boundary lets the outer listener free its emergency descriptor
+    /// immediately around the syscall while preserving Tokio's cancel safety.
+    pub(crate) fn poll_accept(
+        &self,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<(AsyncVsockStream, VsockAddr)>> {
         loop {
-            let mut guard = self.inner.readable().await?;
-            match guard.try_io(|inner| inner.get_ref().accept()) {
+            let mut guard = ready!(self.inner.poll_read_ready(cx))?;
+            match guard.try_io(|_| self.try_accept_sync()) {
                 Ok(Ok((stream, addr))) => {
-                    set_nonblocking(stream.as_raw_fd())?;
-                    return Ok((
-                        AsyncVsockStream {
-                            inner: AsyncFd::new(stream)?,
-                        },
-                        addr,
-                    ));
+                    return Poll::Ready(self.wrap_accepted(stream, addr));
                 }
-                Ok(Err(e)) => return Err(e),
+                Ok(Err(e)) => return Poll::Ready(Err(e)),
                 Err(_would_block) => continue,
             }
         }
+    }
+
+    fn try_accept_sync(&self) -> io::Result<(VsockStream, VsockAddr)> {
+        self.inner.get_ref().accept()
+    }
+
+    fn wrap_accepted(
+        &self,
+        stream: VsockStream,
+        addr: VsockAddr,
+    ) -> io::Result<(AsyncVsockStream, VsockAddr)> {
+        set_nonblocking(stream.as_raw_fd())?;
+        Ok((
+            AsyncVsockStream {
+                inner: AsyncFd::new(stream)?,
+            },
+            addr,
+        ))
     }
 }
 

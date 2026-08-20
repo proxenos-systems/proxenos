@@ -424,6 +424,14 @@ impl PoolStore {
     /// Record a pool's latest effective-throughput sample (blob only — there is
     /// no throughput mirror column) and stamp `last_probed_at = now()`. No audit
     /// (advisory state).
+    ///
+    /// This is throughput's ONLY writer, and the sample arrives from an adapter
+    /// verbatim (`calibrate_pool`, tag 86) — a JSON `gen_tps` above `f32::MAX`
+    /// deserializes to `+Inf` under serde's `as` cast. The refusal is
+    /// [`encode_pool`]'s [`crate::Pool::validate`] call, which is why there is
+    /// no separate guard here: the write cannot land a sample that is not a
+    /// measurement, and the last good calibration survives the failed
+    /// transaction (M5/R11).
     pub async fn record_pool_throughput(
         &self,
         id: &PoolId,

@@ -10,7 +10,7 @@ use crate::common::*;
 use proxenos_pools::{CapabilityClass, Residency, SovereigntyClass};
 use proxenos_routing::{
     AliasTarget, CandidateInput, CandidateOrigin, DefaultScorer, PolicyPreset, RegistrySnapshot,
-    RouteAlias, RouteOutcome, RouteScorer, RouterState, decide,
+    RouteAlias, RouteExplanation, RouteOutcome, RouteScorer, RouterState, decide,
 };
 use proxenos_types::PoolId;
 
@@ -387,6 +387,238 @@ fn none_throughput_is_neutral_and_measured_slow_can_lose() {
     assert!(
         slow_tput_subscore < 0.5,
         "measured-slow throughput sub-score {slow_tput_subscore} should be below the None-neutral 0.5"
+    );
+}
+
+// =============================================================================
+// Property 5 — a non-finite input is never a winner (M5/R11 + N3).
+// =============================================================================
+//
+// Every candidate below is what an admitted-but-misbehaving fleet peer's pool
+// row looks like AFTER ingest. The ingest guards (`Pool::validate` /
+// `CostVector::validate`) are the first half of the fix and are pinned in
+// `proxenos-pools`; these pin the second half — that the scorer and the
+// ranking comparator cannot be poisoned even when a non-finite value does
+// reach them. Both halves are needed: the comparator is `f64::total_cmp`, an
+// IEEE-754 `totalOrder` in which `+NaN` is the MAXIMUM, so "descending by
+// score" hands first place to a poisoned candidate, and `chain[0]` is what
+// dispatch dials.
+
+/// A NaN throughput must score like an uncalibrated pool, not like the fastest
+/// one. It takes ONE other calibrated candidate to be reachable: `f32::max`
+/// ignores NaN, so a lone NaN leaves `max_tput = 0.0` and falls to the neutral
+/// arm on its own.
+#[test]
+fn nan_throughput_never_wins_and_every_total_stays_finite() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "m")
+                .throughput(50.0)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(2), bid(1), "m")
+                .throughput(200.0)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(3), bid(1), "m")
+                .throughput(f32::NAN)
+                .build(),
+        )
+        .class("m", CapabilityClass::Mid)
+        .build();
+
+    for preset in PRESETS {
+        let RouteOutcome::Decided(d) = decide(
+            &request("m"),
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            preset,
+        ) else {
+            panic!("expected Decided");
+        };
+        for c in &d.chain {
+            assert!(
+                c.score.is_finite(),
+                "{preset:?}: {} scored {} — a NaN reached RouteExplanation::total",
+                c.pool_id,
+                c.score
+            );
+        }
+        assert_ne!(
+            d.chain[0].pool_id,
+            pid(3),
+            "{preset:?}: the NaN-throughput pool must never rank first"
+        );
+    }
+    // And under the preset that actually cares, the honest fast pool wins.
+    assert_eq!(winner(&snap, "m", PolicyPreset::PreferFastest), pid(2));
+}
+
+/// A `+Inf` throughput is self-sufficient: pre-fix it became `max_tput`, which
+/// collapsed every honest candidate's throughput sub-score to `0.0` while
+/// yielding `Inf/Inf = NaN` for itself — one poisoned row demoting the whole
+/// fleet AND taking first place.
+#[test]
+fn infinite_throughput_never_hijacks_the_normalization_context() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "m")
+                .throughput(200.0)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(2), bid(1), "m")
+                .throughput(f32::INFINITY)
+                .build(),
+        )
+        .class("m", CapabilityClass::Mid)
+        .build();
+
+    let RouteOutcome::Decided(d) = decide(
+        &request("m"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferFastest,
+    ) else {
+        panic!("expected Decided");
+    };
+    assert_eq!(
+        d.chain[0].pool_id,
+        pid(1),
+        "the measured pool wins; +Inf is not a measurement"
+    );
+    // The honest pool keeps a REAL throughput sub-score: it is the only finite
+    // sample, so it normalizes against itself at 1.0 (× the 0.40 weight).
+    assert!(
+        (d.chain[0].explanation.throughput - 0.40).abs() < 1e-12,
+        "the +Inf row must not set max_tput; got {}",
+        d.chain[0].explanation.throughput
+    );
+    assert!(d.chain.iter().all(|c| c.score.is_finite()));
+}
+
+/// N3 — the cost inlet. `min_cost` folds with `f64::min`, which ignores NaN
+/// exactly as `f32::max` does, so a NaN price rides straight into
+/// `cost_score`'s `clamp` (which returns `self`) and out into `total`.
+#[test]
+fn non_finite_cost_never_wins_under_prefer_cheapest() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let snap = SnapshotBuilder::new()
+            .backend(BackendBuilder::anthropic(bid(1)).build())
+            .pool(
+                PoolBuilder::new(pid(1), bid(1), "cheap")
+                    .cost(0.25, 1.25)
+                    .build(),
+            )
+            .pool(
+                PoolBuilder::new(pid(2), bid(1), "pricey")
+                    .cost(15.0, 75.0)
+                    .build(),
+            )
+            .pool(
+                PoolBuilder::new(pid(3), bid(1), "poisoned")
+                    .cost(bad, 0.0)
+                    .build(),
+            )
+            .class("cheap", CapabilityClass::Mid)
+            .class("pricey", CapabilityClass::Mid)
+            .class("poisoned", CapabilityClass::Mid)
+            .alias(RouteAliasMidHosted::alias())
+            .build();
+
+        let RouteOutcome::Decided(d) = decide(
+            &request("mid-hosted"),
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferCheapest,
+        ) else {
+            panic!("expected Decided");
+        };
+        assert!(
+            d.chain.iter().all(|c| c.score.is_finite()),
+            "{bad}: a non-finite price reached RouteExplanation::total"
+        );
+        assert_eq!(
+            d.chain[0].pool_id,
+            pid(1),
+            "{bad}: the genuinely cheapest pool must win"
+        );
+    }
+}
+
+/// The comparator's own backstop, independent of the scorer's sanitization.
+/// [`decide`] takes the scorer as a trait object, so it cannot assume the
+/// sanitization holds — a non-finite `total` must rank BOTTOM, and the
+/// bottom-ranked ties must still resolve deterministically through the
+/// pool-id tie-break.
+#[test]
+fn a_non_finite_total_ranks_bottom_in_the_chain() {
+    /// Scores by pool id, deliberately non-finite for two of the three.
+    struct PoisonScorer;
+    impl RouteScorer for PoisonScorer {
+        fn id(&self) -> &'static str {
+            "poison_test"
+        }
+        fn score(
+            &self,
+            candidates: &[CandidateInput],
+            _preset: PolicyPreset,
+        ) -> Vec<RouteExplanation> {
+            candidates
+                .iter()
+                .map(|c| {
+                    let total = if c.pool_id == pid(1) {
+                        f64::NAN
+                    } else if c.pool_id == pid(2) {
+                        f64::INFINITY
+                    } else {
+                        0.01
+                    };
+                    RouteExplanation {
+                        residency: 0.0,
+                        locality: 0.0,
+                        cost: 0.0,
+                        throughput: 0.0,
+                        headroom: 0.0,
+                        capability: 0.0,
+                        network_distance: 0.0,
+                        total,
+                    }
+                })
+                .collect()
+        }
+    }
+
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "m").build())
+        .pool(PoolBuilder::new(pid(2), bid(1), "m").build())
+        .pool(PoolBuilder::new(pid(3), bid(1), "m").build())
+        .class("m", CapabilityClass::Mid)
+        .build();
+
+    let RouteOutcome::Decided(d) = decide(
+        &request("m"),
+        &snap,
+        &RouterState::new(),
+        &PoisonScorer,
+        PolicyPreset::PreferLocal,
+    ) else {
+        panic!("expected Decided");
+    };
+    let order: Vec<PoolId> = d.chain.iter().map(|c| c.pool_id).collect();
+    assert_eq!(
+        order,
+        vec![pid(3), pid(1), pid(2)],
+        "the only finite score ranks first; the two non-finite ones tie at \
+         bottom and fall to the pool-id tie-break"
     );
 }
 

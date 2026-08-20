@@ -1030,3 +1030,61 @@ async fn class_override_rejects_blank_model_variant_id() {
         PoolError::InvalidDescriptor(_)
     ));
 }
+
+/// M5/R11 — the calibrate write door. `record_pool_throughput` is throughput's
+/// ONLY writer, so it is the one place that has to refuse a non-measurement:
+/// `calibrate_pool` (tag 86) hands it the adapter's bench result verbatim, and
+/// a JSON `gen_tps` above `f32::MAX` deserializes to `+Inf` under serde's `as`
+/// cast. Refused here, the stored descriptor stays a measurement — accepted, it
+/// would be re-encoded into the blob and read back by every routing snapshot.
+#[tokio::test]
+async fn record_pool_throughput_refuses_a_non_finite_sample() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(
+            backend,
+            "gpt-oss-120b",
+            None,
+            Residency::Resident,
+        ))
+        .await
+        .unwrap();
+
+    let good = ThroughputSample {
+        tok_per_s: 125.0,
+        measured_at_concurrency: 1,
+    };
+    reg.record_pool_throughput(&pid, good).await.unwrap();
+
+    for tok_per_s in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+        let err = reg
+            .record_pool_throughput(
+                &pid,
+                ThroughputSample {
+                    tok_per_s,
+                    measured_at_concurrency: 1,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, PoolError::InvalidDescriptor(_)),
+            "tok_per_s = {tok_per_s} must be refused, got {err:?}"
+        );
+    }
+
+    // The refusals left the last good calibration in place — a poisoned bench
+    // costs one calibration, never the stored descriptor.
+    assert_eq!(
+        reg.get_pool(&pid)
+            .await
+            .unwrap()
+            .unwrap()
+            .effective_throughput,
+        Some(good)
+    );
+}

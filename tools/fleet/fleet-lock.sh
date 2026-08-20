@@ -1,0 +1,677 @@
+#!/usr/bin/env bash
+# Serialize HEAVY work on a shared fleet box — an advisory, cooperative lock.
+#
+# tools/fleet/README.md used to say "don't run two full gates on the same box at
+# once" and leave it there. On 2026-08-19 a mutation sweep started beside two
+# running gates took odin to load 109; sshd could not fork, and the box was
+# unreachable for ~35 minutes. Prose is not a mechanism. This is the mechanism.
+#
+#   fleet-lock.sh [--wait SEC] [--eta MIN] [--name NAME] [--lock-dir D] -- CMD...
+#   fleet-lock.sh --self-test          # prove the lock actually engages
+#
+# WHO DECIDES WHAT IS HEAVY: the caller does, by choosing to invoke this at all.
+# `ls`, `grep`, `git status`, reading a log — never wrap those; making light
+# commands queue behind a 40-minute gate is worse than the contention it avoids.
+# Wrap the things that saturate the box: a full gate, a cargo build, a podman
+# image build, a mutation sweep, an FC live arm. `remote-gate` wraps itself
+# because it is heavy by definition.
+#
+# WHY THE LOCK LIVES ON THE REMOTE: `remote-gate` ends in `exec ssh -tt`, so the
+# local process is REPLACED and a local trap could never release a remote lock.
+# Acquire, run and release therefore all happen inside one remote command, in
+# this script, with a trap that fires on exit and on INT/TERM/HUP.
+#
+# WHY `mkdir`: it is the one filesystem primitive that is atomic and portable
+# (`flock(1)` is absent on macOS, and tells you nothing about WHO holds the lock
+# — which is exactly what was missing at 03:00). The lock is a DIRECTORY; the
+# holder's identity is written into it immediately after the atomic step, so
+# acquisition stays a single syscall.
+#
+# DEGRADED, NEVER FAILING — but contention is not degradation:
+#   * if the lock MECHANISM cannot work (unwritable lock root, no `mkdir`), this
+#     warns loudly on stderr and RUNS THE COMMAND ANYWAY. A broken lock must not
+#     become a broken fleet.
+#   * if the lock is genuinely HELD and the wait expires, that is a real answer,
+#     not a malfunction: it refuses with exit 75 (EX_TEMPFAIL) and prints who
+#     holds it. Piling on is what wedged the box.
+#   Exit 75 is chosen so a caller can distinguish contention from a red gate
+#   (gate.sh exits 1). Every other exit code is the wrapped command's own.
+#
+# Env knobs (all optional): FLEET_LOCK=0 bypasses entirely; FLEET_LOCK_DIR,
+# FLEET_LOCK_WAIT, FLEET_LOCK_ETA, FLEET_LOCK_NAME, FLEET_LOCK_STALE_GRACE.
+
+set -euo pipefail
+
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+
+LOCK_DIR="${FLEET_LOCK_DIR:-/tmp/proxenos-fleet.lock.d}"
+WAIT_SECS="${FLEET_LOCK_WAIT:-3600}"
+ETA_MINS="${FLEET_LOCK_ETA:-0}"
+LOCK_NAME="${FLEET_LOCK_NAME:-}"
+# A lock directory with no `pid` file yet is a holder caught between its mkdir
+# and its first write — a window of milliseconds. Anything still pid-less after
+# the grace period is wreckage (a `kill -9` between the two, a full disk).
+STALE_GRACE="${FLEET_LOCK_STALE_GRACE:-30}"
+POLL_SECS=5
+EX_TEMPFAIL=75
+
+say()  { printf 'fleet-lock: %s\n' "$*" >&2; }
+warn() { printf 'fleet-lock: WARNING: %s\n' "$*" >&2; }
+
+usage() {
+  sed -n '2,40p' "$SELF" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+# --- portability shims ------------------------------------------------------
+# Every one of these is reached for on BOTH macOS (the self-test lane) and Linux
+# (the box that actually contends), and GNU and BSD disagree about all three.
+
+now() { date +%s; }
+
+# Epoch -> RFC 3339 UTC. GNU wants `-d @N`, BSD wants `-r N`; BSD's `-d` means
+# "set the DST flag" and takes a different argument, so it fails rather than
+# lying. Neither form is a repo precedent — every other `date` call in tools/
+# and scripts/ is bare epoch seconds — so the shim is written out here once.
+utc() {
+  date -u -d "@$1" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null && return 0
+  date -u -r "$1"  +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null && return 0
+  printf 'epoch:%s\n' "$1"
+}
+
+# mtime of a path, or empty if it cannot be read. Empty means "do not judge".
+mtime_of() {
+  stat -c %Y "$1" 2>/dev/null && return 0
+  stat -f %m "$1" 2>/dev/null && return 0
+  printf ''
+}
+
+# A token that changes across reboots, so a recycled PID cannot impersonate a
+# holder that died when the box went down. "unknown" disables the check rather
+# than guessing — a false stale-break is worse than a missed one.
+boot_id() {
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    cat /proc/sys/kernel/random/boot_id
+  elif sysctl -n kern.boottime >/dev/null 2>&1; then
+    sysctl -n kern.boottime 2>/dev/null | tr -d ' \n'
+  else
+    printf 'unknown'
+  fi
+}
+
+# Does PID exist? `ps -p` and NOT `kill -0`: kill(2) returns EPERM for a process
+# owned by another user, which is indistinguishable from ESRCH here and would
+# make us call a live holder dead.
+pid_alive() {
+  [ -n "${1:-}" ] || return 1
+  case "$1" in (*[!0-9]*) return 1 ;; esac
+  ps -p "$1" >/dev/null 2>&1 && return 0
+  kill -0 "$1" 2>/dev/null && return 0
+  return 1
+}
+
+read_field() { [ -r "$LOCK_DIR/$1" ] && head -n 1 "$LOCK_DIR/$1" 2>/dev/null || printf ''; }
+
+show_holder() {
+  if [ -r "$LOCK_DIR/info" ]; then
+    sed 's/^/    /' "$LOCK_DIR/info" >&2
+  else
+    printf '    (no holder blurb — the lock was taken but never described)\n' >&2
+  fi
+}
+
+# --- staleness --------------------------------------------------------------
+# Returns 0 when the existing lock is provably abandoned. Every uncertain case
+# answers "not stale": we would rather wait for a lock nobody holds than break
+# one somebody does.
+is_stale() {
+  is_stale_pid="$(read_field pid)"
+  is_stale_child="$(read_field child_pid)"
+  is_stale_boot="$(read_field boot)"
+
+  if [ -z "$is_stale_pid" ]; then
+    is_stale_mt="$(mtime_of "$LOCK_DIR")"
+    [ -n "$is_stale_mt" ] || return 1
+    [ "$(( $(now) - is_stale_mt ))" -gt "$STALE_GRACE" ] || return 1
+    STALE_WHY="no pid file after ${STALE_GRACE}s — the holder died between mkdir and its first write"
+    return 0
+  fi
+
+  is_stale_boot_now="$(boot_id)"
+  if [ -n "$is_stale_boot" ] && [ "$is_stale_boot" != unknown ] \
+     && [ "$is_stale_boot_now" != unknown ] && [ "$is_stale_boot" != "$is_stale_boot_now" ]; then
+    STALE_WHY="taken before the last reboot (pid ${is_stale_pid} is from a previous boot)"
+    return 0
+  fi
+
+  pid_alive "$is_stale_pid" && return 1
+  pid_alive "$is_stale_child" && return 1
+
+  if [ -z "$is_stale_child" ] && [ -e "$LOCK_DIR/child_pending" ]; then
+    is_stale_child_mt="$(mtime_of "$LOCK_DIR/child_pending")"
+    [ -n "$is_stale_child_mt" ] || return 1
+    [ "$(( $(now) - is_stale_child_mt ))" -gt "$STALE_GRACE" ] || return 1
+  fi
+
+  STALE_WHY="holder pid ${is_stale_pid} and wrapped child ${is_stale_child:-<unpublished>} are gone"
+  return 0
+}
+
+# Break an abandoned lock. Serialized behind its OWN mkdir lock, and the
+# staleness judgement is RE-MADE inside that critical section, because between
+# one waiter deciding "stale" and acting on it a different waiter can have
+# legitimately acquired: without the recheck, waiter B would delete waiter A's
+# live lock and both would believe they held it. The pid-less grace period is
+# what makes the recheck sufficient — a fresh acquirer writes its pid in
+# milliseconds, so it can never look pid-less-and-old.
+break_stale() {
+  break_lock="${LOCK_DIR}.breaker"
+  if ! mkdir "$break_lock" 2>/dev/null; then
+    # Someone else is breaking, or a breaker died holding it. Sweep only a
+    # breaker that is older than any real break could take, then let the next
+    # poll retry; never race a live breaker.
+    break_mt="$(mtime_of "$break_lock")"
+    if [ -n "$break_mt" ] && [ "$(( $(now) - break_mt ))" -gt 60 ]; then
+      rm -rf "$break_lock" 2>/dev/null || true
+    fi
+    return 1
+  fi
+
+  break_rc=1
+  if is_stale; then
+    say "BREAKING an abandoned lock at ${LOCK_DIR}: ${STALE_WHY}"
+    show_holder
+    rm -rf "${LOCK_DIR}.stale" 2>/dev/null || true
+    # Rename out of the way first: after this the path is free even if the
+    # recursive delete is slow or partially fails.
+    if mv "$LOCK_DIR" "${LOCK_DIR}.stale" 2>/dev/null; then
+      rm -rf "${LOCK_DIR}.stale" 2>/dev/null || true
+      break_rc=0
+    else
+      warn "could not move ${LOCK_DIR} aside; leaving it alone"
+    fi
+  fi
+  rmdir "$break_lock" 2>/dev/null || true
+  return "$break_rc"
+}
+
+# --- acquire / release ------------------------------------------------------
+HELD=0
+RELEASED=0
+
+release() {
+  [ "$HELD" = 1 ] || return 0
+  [ "$RELEASED" = 0 ] || return 0
+  RELEASED=1
+  # The lock is simply gone — a stale-breaker moved it aside and nobody has
+  # taken the path since, or something cleaned /tmp. Nothing to release and
+  # nothing surprising to say about it.
+  [ -d "$LOCK_DIR" ] || return 0
+  # Only remove a lock we still own. If a stale-breaker took ours away and
+  # another holder now owns the path, deleting it would hand the box to two
+  # processes at once.
+  if [ "$(read_field pid)" = "$$" ]; then
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+  else
+    warn "not releasing ${LOCK_DIR}: it is no longer ours (pid $(read_field pid) != $$)"
+  fi
+}
+
+# Write identity into the lock we just won. `pid` FIRST and by itself: it is
+# what every other process uses to tell a live holder from wreckage, and the
+# grace period that covers this window is measured from here.
+describe() {
+  printf '%s\n' "$$"          > "$LOCK_DIR/pid"
+  printf '%s\n' "$(boot_id)"  > "$LOCK_DIR/boot"
+  printf '%s\n' "$START_EPOCH" > "$LOCK_DIR/started"
+  : > "$LOCK_DIR/child_pending"
+  {
+    printf 'holder:   %s\n' "$LOCK_NAME"
+    printf 'host:     %s\n' "${HOSTNAME:-$(uname -n 2>/dev/null || echo '?')}"
+    printf 'user:     %s\n' "${USER:-$(id -un 2>/dev/null || echo '?')}"
+    printf 'pid:      %s\n' "$$"
+    printf 'started:  %s\n' "$(utc "$START_EPOCH")"
+    if [ "$ETA_MINS" -gt 0 ] 2>/dev/null; then
+      printf 'eta:      %s  (a %s-minute estimate, not a promise)\n' \
+        "$(utc "$(( START_EPOCH + ETA_MINS * 60 ))")" "$ETA_MINS"
+      printf '%s\n' "$(( START_EPOCH + ETA_MINS * 60 ))" > "$LOCK_DIR/eta"
+    else
+      printf 'eta:      unknown (holder gave no --eta)\n'
+    fi
+    printf 'command:  %s\n' "$CMD_DESC"
+  } > "$LOCK_DIR/info"
+}
+
+# 0 = acquired, 1 = timed out, 2 = mechanism unusable (caller degrades).
+acquire() {
+  acquire_deadline="$(( START_EPOCH + WAIT_SECS ))"
+  acquire_announced=0
+  acquire_last_note="$START_EPOCH"
+
+  while :; do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      HELD=1
+      describe
+      return 0
+    fi
+
+    # mkdir can fail for reasons that have nothing to do with contention — an
+    # unwritable /tmp, a read-only filesystem. Contention means the path EXISTS.
+    if [ ! -d "$LOCK_DIR" ]; then
+      warn "cannot create ${LOCK_DIR} and it does not exist — the lock is unusable here"
+      return 2
+    fi
+
+    if is_stale && break_stale; then
+      continue
+    fi
+
+    if [ "$acquire_announced" = 0 ]; then
+      acquire_announced=1
+      if [ "$WAIT_SECS" -le 0 ]; then
+        say "${LOCK_DIR} is held and --wait is 0 — refusing without waiting."
+      else
+        say "${LOCK_DIR} is held; waiting up to ${WAIT_SECS}s for the box to come free."
+      fi
+      show_holder
+    fi
+
+    acquire_now="$(now)"
+    if [ "$acquire_now" -ge "$acquire_deadline" ]; then
+      return 1
+    fi
+    if [ "$(( acquire_now - acquire_last_note ))" -ge 60 ]; then
+      acquire_last_note="$acquire_now"
+      say "still waiting — $(( acquire_now - START_EPOCH ))s elapsed, $(( acquire_deadline - acquire_now ))s left"
+    fi
+    # Never sleep past the deadline: a plain `sleep $POLL_SECS` makes a
+    # `--wait 2` refuse after 5s, which reads as the lock ignoring its own bound.
+    acquire_nap="$POLL_SECS"
+    [ "$(( acquire_deadline - acquire_now ))" -lt "$acquire_nap" ] \
+      && acquire_nap="$(( acquire_deadline - acquire_now ))"
+    [ "$acquire_nap" -lt 1 ] && acquire_nap=1
+    sleep "$acquire_nap"
+  done
+}
+
+# --- self-test --------------------------------------------------------------
+# Same shape as ios/tools/assert-bounded-egress.sh: PASS/FAIL reporters over a
+# `fail` accumulator, numbered sections, `exit "$fail"`.
+#
+# HONEST LIMIT: this proves the lock's LOGIC — atomicity of the acquire, the
+# stale rules, release on every exit path. It does NOT prove that a gate wrapped
+# in it uses less CPU, and it cannot reproduce the original incident (a box at
+# load 109) in a test. It is a tripwire against the lock quietly becoming a
+# no-op, which is the failure mode that would look exactly like success.
+self_test() {
+  st_fail=0
+  st_tmp="$(mktemp -d "${TMPDIR:-/tmp}/fleet-lock-selftest.XXXXXX")"
+  trap 'rm -rf "$st_tmp"' EXIT
+  st_lock="$st_tmp/lock.d"
+
+  st_ran=0
+  pass() { st_ran=$((st_ran + 1)); printf 'PASS  %s\n' "$*"; }
+  bad()  { st_ran=$((st_ran + 1)); printf 'FAIL  %s\n' "$*"; st_fail=1; }
+
+  printf 'fleet-lock self-test  (lock root: %s)\n\n' "$st_tmp"
+
+  run_locked() { "$SELF" --lock-dir "$st_lock" "$@"; }
+  # Backgrounded holders are launched through `hold` and NOT through
+  # `run_locked`: a shell FUNCTION run with `&` makes `$!` the intermediate
+  # subshell rather than fleet-lock.sh, so `kill "$!"` would hit the subshell
+  # and orphan the wrapper. Section 5 kills by pid and reported a product
+  # defect that did not exist until this was pinned down (macOS, 2026-08-19).
+  hold() { "$SELF" --lock-dir "$st_lock" "$@" >/dev/null 2>&1 & st_holder=$!; }
+
+  # --- 1. POSITIVE CONTROL: the instrument can see BOTH outcomes ------------
+  # A lock that never engages passes the free case; a lock that always refuses
+  # passes the held case. Only proving the variable VARIES at this layer shows
+  # the mechanism is real. Everything below rests on this section.
+  st_rc=0; run_locked --wait 0 --name free -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "1a control (lock free): acquires and runs, exit 0"
+  else
+    bad "1a control (lock free): expected exit 0, got $st_rc"
+  fi
+
+  hold --wait 0 --name holder-1 --eta 1 -- sleep 6
+  st_spin=0
+  while [ ! -f "$st_lock/pid" ] && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+
+  if [ -f "$st_lock/pid" ]; then
+    pass "1b the lock directory and its pid file exist while a holder runs"
+  else
+    bad "1b holder never created ${st_lock}/pid — every later assertion is void"
+  fi
+
+  st_rc=0; run_locked --wait 0 --name contender -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ]; then
+    pass "1c control (lock held): refuses with EX_TEMPFAIL ($EX_TEMPFAIL)"
+  else
+    bad "1c control (lock held): expected $EX_TEMPFAIL, got $st_rc — the lock is not engaging"
+  fi
+
+  # The refusal must come from the LOCK, not from the command being broken:
+  # the same command, same instant, same held lock, bypass on -> exit 0.
+  st_rc=0; FLEET_LOCK=0 run_locked --wait 0 --name bypass -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "1d the refusal is the lock's doing (FLEET_LOCK=0 runs the same command, exit 0)"
+  else
+    bad "1d FLEET_LOCK=0 should bypass while held; got $st_rc"
+  fi
+
+  # --- 2. serialization: a waiter runs AFTER the holder, never beside it ----
+  st_order="$st_tmp/order"
+  : > "$st_order"
+  st_rc=0
+  run_locked --wait 30 --name waiter -- sh -c "echo waiter-start >> '$st_order'" >/dev/null 2>&1 || st_rc=$?
+  wait "$st_holder" 2>/dev/null || true
+  printf 'holder-end\n' >> "$st_order"
+  if [ "$st_rc" = 0 ] && [ "$(head -n 1 "$st_order")" = waiter-start ]; then
+    # The waiter blocked for the holder's full 6s, then ran: it appears first
+    # in the file only because the holder's end-marker is written after `wait`.
+    pass "2 a waiter blocks until the holder finishes, then runs (exit 0)"
+  else
+    bad "2 waiter did not serialize behind the holder (exit $st_rc)"
+  fi
+  if [ ! -d "$st_lock" ]; then
+    pass "2b the lock is gone once both finished"
+  else
+    bad "2b lock directory survived both runs: $st_lock"
+  fi
+
+  # --- 3. bounded wait: expires, refuses, and names who holds it ------------
+  hold --wait 0 --name holder-blurb --eta 2 -- sleep 12
+  st_spin=0
+  while [ ! -f "$st_lock/pid" ] && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_t0="$(now)"
+  st_rc=0
+  st_err="$(run_locked --wait 2 --name impatient -- true 2>&1 >/dev/null)" || st_rc=$?
+  st_dt="$(( $(now) - st_t0 ))"
+  if [ "$st_rc" = "$EX_TEMPFAIL" ] && [ "$st_dt" -le 10 ]; then
+    pass "3a the wait is bounded: refused after ${st_dt}s (asked for 2s)"
+  else
+    bad "3a expected $EX_TEMPFAIL within ~2s; got exit $st_rc after ${st_dt}s"
+  fi
+  if printf '%s' "$st_err" | grep -q 'holder-blurb'; then
+    pass "3b the refusal names the holder"
+  else
+    bad "3b the refusal did not print the holder blurb"
+  fi
+  if printf '%s' "$st_err" | grep -qE 'eta: +[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z'; then
+    pass "3c the blurb carries an estimated completion time in UTC"
+  else
+    bad "3c no RFC-3339 UTC eta in the blurb (the date shim may have failed)"
+  fi
+  kill "$st_holder" 2>/dev/null || true
+  wait "$st_holder" 2>/dev/null || true
+  rm -rf "$st_lock"
+
+  # --- 4. stale locks are broken, live ones are not ------------------------
+  # A reliably-dead pid: spawn, reap, reuse the number.
+  ( exit 0 ) & st_dead=$!; wait "$st_dead" 2>/dev/null || true
+  mkdir -p "$st_lock"
+  printf '%s\n' "$st_dead" > "$st_lock/pid"
+  boot_id > "$st_lock/boot"
+  printf 'holder:   corpse\n' > "$st_lock/info"
+  st_rc=0
+  st_err="$(run_locked --wait 0 --name reaper -- true 2>&1 >/dev/null)" || st_rc=$?
+  if [ "$st_rc" = 0 ] && printf '%s' "$st_err" | grep -q 'BREAKING'; then
+    pass "4a a lock whose holder pid is gone is broken and re-acquired"
+  else
+    bad "4a stale (dead pid) lock not broken: exit $st_rc"
+  fi
+  rm -rf "$st_lock"
+
+  mkdir -p "$st_lock"
+  printf '%s\n' "$$" > "$st_lock/pid"          # ALIVE pid ...
+  printf 'boot-from-a-previous-life\n' > "$st_lock/boot"   # ... but a prior boot
+  printf 'holder:   ghost\n' > "$st_lock/info"
+  # Sandboxed macOS can deny `sysctl kern.boottime`. Exercise the mismatch
+  # rule with a narrow command shim there instead of turning "unknown" into a
+  # claim about staleness. Linux reads /proc and never needs the shim.
+  st_boot_path="$PATH"
+  if [ "$(boot_id)" = unknown ]; then
+    st_bin="$st_tmp/bin"
+    mkdir -p "$st_bin"
+    printf '%s\n' '#!/bin/sh' 'printf "mock-current-boot\n"' > "$st_bin/sysctl"
+    chmod +x "$st_bin/sysctl"
+    st_boot_path="$st_bin:$PATH"
+  fi
+  st_rc=0
+  st_err="$(PATH="$st_boot_path" run_locked --wait 0 --name reaper -- true 2>&1 >/dev/null)" || st_rc=$?
+  if [ "$st_rc" = 0 ] && printf '%s' "$st_err" | grep -q 'previous boot'; then
+    pass "4b a lock from before the last reboot is broken (pid reuse cannot impersonate)"
+  else
+    bad "4b boot-mismatch lock not broken: exit $st_rc"
+  fi
+  rm -rf "$st_lock"
+
+  # A pid-less lock is a holder mid-acquire, NOT wreckage — until the grace
+  # period passes. Both directions, because this is the rule that makes the
+  # stale-break race-free.
+  mkdir -p "$st_lock"
+  st_rc=0; run_locked --wait 1 --name early -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ]; then
+    pass "4c a FRESH pid-less lock is respected (a holder between mkdir and write)"
+  else
+    bad "4c fresh pid-less lock was broken — the stale-break race is open (exit $st_rc)"
+  fi
+  touch -t 202001010000 "$st_lock"
+  st_rc=0
+  st_err="$(run_locked --wait 0 --name late -- true 2>&1 >/dev/null)" || st_rc=$?
+  if [ "$st_rc" = 0 ] && printf '%s' "$st_err" | grep -q 'no pid file'; then
+    pass "4d an OLD pid-less lock is wreckage and is broken"
+  else
+    bad "4d old pid-less lock not broken: exit $st_rc"
+  fi
+  rm -rf "$st_lock"
+
+  # --- 5. release happens on every exit path -------------------------------
+  st_rc=0; run_locked --wait 0 --name failer -- sh -c 'exit 7' >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 7 ] && [ ! -d "$st_lock" ]; then
+    pass "5a a failing command releases the lock and its exit code passes through (7)"
+  else
+    bad "5a expected exit 7 and no lock; got $st_rc, lock present: $([ -d "$st_lock" ] && echo yes || echo no)"
+  fi
+
+  # The wrapped command reports its own pid and then `exec`s, so the recorded
+  # pid IS the long-running process — letting this assert the thing that
+  # actually matters: a killed wrapper must not leave the heavy command running
+  # against a lock nobody holds any more.
+  st_cpid_file="$st_tmp/child.pid"
+  # shellcheck disable=SC2016  # $$ and $0 belong to the INNER sh, by design
+  hold --wait 0 --name signalled -- \
+    sh -c 'echo $$ > "$0"; exec sleep 30' "$st_cpid_file"
+  st_spin=0
+  while { [ ! -f "$st_lock/pid" ] || [ ! -s "$st_cpid_file" ]; } && [ "$st_spin" -lt 60 ]; do
+    sleep 0.1; st_spin=$((st_spin+1))
+  done
+  st_cpid="$(cat "$st_cpid_file" 2>/dev/null || printf '')"
+  kill -TERM "$st_holder" 2>/dev/null || true
+  wait "$st_holder" 2>/dev/null || true
+  st_spin=0
+  while [ -d "$st_lock" ] && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  if [ ! -d "$st_lock" ]; then
+    pass "5b SIGTERM to the wrapper releases the lock"
+  else
+    bad "5b lock survived SIGTERM — a killed gate would wedge the box for everyone"
+  fi
+  # 5b and 5c are NOT redundant, and the difference is not obvious. bash runs
+  # the EXIT trap even when it dies on an untrapped SIGTERM, so 5b still passes
+  # with the INT/TERM/HUP traps spliced out — proven by hand-splicing them
+  # (2026-08-19). What those traps uniquely buy is 5c: forwarding the signal to
+  # the child. Delete them and the lock is released while the heavy command
+  # keeps running — unlocked, on a box that now believes it is free. 5c is the
+  # assertion that catches that, so do not "simplify" the two into one.
+  st_spin=0
+  while pid_alive "$st_cpid" && [ "$st_spin" -lt 50 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  if [ -n "$st_cpid" ] && ! pid_alive "$st_cpid"; then
+    pass "5c the wrapped command dies with the wrapper (pid ${st_cpid} is gone)"
+  else
+    bad "5c the wrapped command outlived the wrapper (pid ${st_cpid:-<unknown>}) — it would run unlocked"
+    kill -9 "$st_cpid" 2>/dev/null || true
+  fi
+
+  # SIGKILL cannot be trapped. The child pid in the lock must keep an orphaned
+  # heavy command authoritative until it actually exits.
+  hold --wait 0 --name sigkill-wrapper -- sleep 4
+  st_spin=0
+  while { [ ! -s "$st_lock/child_pid" ] || [ ! -f "$st_lock/pid" ]; } && [ "$st_spin" -lt 60 ]; do
+    sleep 0.1; st_spin=$((st_spin+1))
+  done
+  st_orphan="$(cat "$st_lock/child_pid" 2>/dev/null || printf '')"
+  kill -9 "$st_holder" 2>/dev/null || true
+  wait "$st_holder" 2>/dev/null || true
+  st_rc=0; run_locked --wait 0 --name premature -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ] && pid_alive "$st_orphan"; then
+    pass "5d SIGKILLed wrapper leaves its live child holding the lock"
+  else
+    bad "5d orphan child did not retain the lock (exit $st_rc, child ${st_orphan:-<unknown>})"
+  fi
+  st_spin=0
+  while pid_alive "$st_orphan" && [ "$st_spin" -lt 80 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_rc=0; run_locked --wait 0 --name after-orphan -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "5e the lock becomes stale only after the orphan child exits"
+  else
+    bad "5e lock did not clear after orphan child exit (exit $st_rc)"
+    kill -9 "$st_orphan" 2>/dev/null || true
+  fi
+
+  # A lock that vanishes under a live holder must release quietly: there is
+  # nothing to remove and nothing has gone wrong from this process's side.
+  # Without the guard this printed "no longer ours (pid  != N)" with an empty
+  # pid, which reads like the corruption it is not.
+  rm -rf "$st_lock"
+  # shellcheck disable=SC2016  # $0 is the INNER sh's argument, by design
+  st_err="$(run_locked --wait 0 --name vanisher -- sh -c 'rm -rf "$0"' "$st_lock" 2>&1 >/dev/null)"
+  st_rc=$?
+  if [ "$st_rc" = 0 ] && ! printf '%s' "$st_err" | grep -q 'no longer ours'; then
+    pass "5f a lock that vanished under its holder releases quietly"
+  else
+    bad "5f expected a quiet release when the lock is already gone (exit $st_rc): $st_err"
+  fi
+
+  # --- 6. bypass leaves no trace -------------------------------------------
+  rm -rf "$st_lock"
+  st_rc=0; FLEET_LOCK=0 run_locked --wait 0 --name off -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ] && [ ! -d "$st_lock" ]; then
+    pass "6 FLEET_LOCK=0 runs the command and creates no lock at all"
+  else
+    bad "6 bypass misbehaved: exit $st_rc, lock present: $([ -d "$st_lock" ] && echo yes || echo no)"
+  fi
+
+  # --- 7. degraded, never failing ------------------------------------------
+  # An unusable lock root must not stop work. This is the one case where the
+  # lock gives up its guarantee on purpose, so it must be LOUD.
+  st_rc=0
+  st_err="$("$SELF" --lock-dir /proc/definitely-not-writable/lock.d --wait 0 \
+            --name degraded -- true 2>&1 >/dev/null)" || st_rc=$?
+  if [ "$st_rc" = 0 ] && printf '%s' "$st_err" | grep -qi 'unusable\|WARNING'; then
+    pass "7 an unusable lock root warns and still runs the command (degraded, not failing)"
+  else
+    bad "7 expected a warning and exit 0 from an unusable lock root; got $st_rc"
+  fi
+
+  printf '\n'
+  # The count is DERIVED, never a literal: a check that silently stops running
+  # would otherwise leave the summary line reading exactly as before.
+  if [ "$st_fail" = 0 ]; then
+    printf 'fleet-lock self-test: all %s checks passed.\n' "$st_ran"
+  else
+    printf 'fleet-lock self-test: FAILURES above (%s checks ran).\n' "$st_ran"
+  fi
+  exit "$st_fail"
+}
+
+# --- argument parsing -------------------------------------------------------
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wait)      WAIT_SECS="${2:?--wait needs seconds}"; shift 2 ;;
+    --eta)       ETA_MINS="${2:?--eta needs minutes}"; shift 2 ;;
+    --name)      LOCK_NAME="${2:?--name needs a value}"; shift 2 ;;
+    --lock-dir)  LOCK_DIR="${2:?--lock-dir needs a path}"; shift 2 ;;
+    --self-test) self_test ;;
+    -h|--help)   usage 0 ;;
+    --)          shift; break ;;
+    -*)          say "unknown option: $1"; usage 2 ;;
+    *)           break ;;
+  esac
+done
+
+[ $# -gt 0 ] || { say "no command given"; usage 2; }
+
+case "$WAIT_SECS" in (*[!0-9]*) say "--wait must be a whole number of seconds"; exit 2 ;; esac
+case "$ETA_MINS"  in (*[!0-9]*) say "--eta must be a whole number of minutes"; exit 2 ;; esac
+
+CMD_DESC="$*"
+[ -n "$LOCK_NAME" ] || LOCK_NAME="$1"
+START_EPOCH="$(now)"
+
+# --- bypass -----------------------------------------------------------------
+# The escape hatch, for when the operator knows the box is theirs. Deliberately
+# an env var and not a flag: it belongs to the person driving the box, not to
+# the script that happens to be running.
+if [ "${FLEET_LOCK:-1}" = 0 ]; then
+  exec "$@"
+fi
+
+# --- run --------------------------------------------------------------------
+set +e
+acquire
+ACQ=$?
+set -e
+
+case "$ACQ" in
+  0) ;;
+  1) if [ "$WAIT_SECS" -le 0 ]; then
+       say "the box is busy and --wait is 0 — refusing rather than piling on."
+     else
+       say "TIMED OUT after ${WAIT_SECS}s — the box is still busy, so this refuses rather than piling on."
+     fi
+     show_holder
+     say "wait and retry, or override with FLEET_LOCK=0 if you know the box is yours."
+     exit "$EX_TEMPFAIL" ;;
+  *) warn "proceeding WITHOUT a lock — concurrent heavy work on this box is now possible."
+     exec "$@" ;;
+esac
+
+trap 'release' EXIT
+# shellcheck disable=SC2329  # invoked from the traps installed just below
+on_signal() {
+  if [ -n "${CHILD:-}" ]; then
+    kill -"$1" "$CHILD" 2>/dev/null || true
+    wait "$CHILD" 2>/dev/null || true
+  fi
+  release
+  trap - "$1"
+  kill -"$1" $$
+}
+trap 'on_signal INT'  INT
+trap 'on_signal TERM' TERM
+trap 'on_signal HUP'  HUP
+
+# Backgrounded and waited on, NOT exec'd and NOT run in the foreground: `exec`
+# would replace this process and lose the release, and a foreground child makes
+# bash defer signal handling until it exits, so `kill -TERM` on the wrapper
+# would leave the lock held while the command ran on.  Job control is off in a
+# script, so the child stays in this process group and keeps the pty — cargo's
+# progress output is unaffected.
+# A fresh bash (rather than a `( ... )` subshell) makes `$$` the child pid even
+# on macOS's Bash 3.2, which has no BASHPID. It publishes before exec. If the
+# wrapper is SIGKILLed in the fork/publication window, the child still records
+# itself; child_pending protects the window until publication or grace expiry.
+"${BASH:-bash}" -c '
+  lock_dir=$1
+  shift
+  printf "%s\n" "$$" > "$lock_dir/child_pid.tmp"
+  mv "$lock_dir/child_pid.tmp" "$lock_dir/child_pid"
+  rm -f "$lock_dir/child_pending"
+  exec "$@"
+' fleet-lock-child "$LOCK_DIR" "$@" &
+CHILD=$!
+STATUS=0
+wait "$CHILD" || STATUS=$?
+release
+exit "$STATUS"

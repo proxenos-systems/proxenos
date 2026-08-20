@@ -361,10 +361,24 @@ impl VerifiedEnvelope {
     }
 }
 
-/// Verify a capability envelope presented by the peer whose TLS-verified
-/// `EndpointId` is `presenting_endpoint_id`, against the verifier's INSTALLED
+/// Verify a capability envelope received by THIS seat, against its INSTALLED
 /// `set` at `now_unix` — clauses 1–4 of the phase-3 contract, in order,
-/// fail-closed:
+/// fail-closed.
+///
+/// `local_endpoint_id` is the VERIFIER's own TLS-bound `EndpointId` — pass
+/// your own, never the peer's. Clause 4 resolves the AUDIENCE device named in
+/// the payload and requires its cert to bind that id, so the envelope must
+/// have been minted FOR this seat. Passing the presenting peer's id instead
+/// would collapse audience-binding into "the audience is whoever presents
+/// it": a self-addressed envelope, or one addressed to seat B, would then be
+/// accepted at any seat the named audience dials — cross-seat replay. Both
+/// production call sites (`daemon/src/a2a.rs`, `daemon/src/inference.rs`)
+/// pass `self.local_endpoint_id`, and the mint side sets
+/// `audience_device_uuid` to the seat being DIALED, so this is the contract
+/// the code has always implemented; only the parameter name and this
+/// paragraph were inverted.
+///
+/// The clauses:
 ///
 /// 1. the payload decodes ([`EnvelopeError::Malformed`]) and its
 ///    `format_version` is known ([`EnvelopeError::UnsupportedVersion`]);
@@ -375,7 +389,7 @@ impl VerifiedEnvelope {
 ///    [`ENVELOPE_DOMAIN_LABEL`]` || payload` under that capability key
 ///    ([`EnvelopeError::BadSignature`]);
 /// 4. the audience device resolves in `set` and its cert binds
-///    `presenting_endpoint_id` ([`EnvelopeError::AudienceMismatch`]) — the
+///    `local_endpoint_id` ([`EnvelopeError::AudienceMismatch`]) — the
 ///    clause-4 resolution runs HERE, on the TLS ground truth, so a caller
 ///    cannot miscarry it; and `now` sits inside the validity window
 ///    ([`EnvelopeError::NotYetValid`] / [`EnvelopeError::Expired`] /
@@ -394,7 +408,7 @@ impl VerifiedEnvelope {
 /// fails clause 2 the moment the new epoch installs.
 pub fn verify_envelope(
     envelope: &CapabilityEnvelope,
-    presenting_endpoint_id: &[u8; 32],
+    local_endpoint_id: &[u8; 32],
     set: &AuthorizedSet,
     now_unix: u64,
 ) -> Result<VerifiedEnvelope, EnvelopeError> {
@@ -435,12 +449,14 @@ pub fn verify_envelope(
     vk.verify_strict(&domain_separated(&envelope.payload), &sig)
         .map_err(|_| EnvelopeError::BadSignature)?;
 
-    // Clause 4: audience == the presenting peer (resolved via the set's
-    // cert-bound EndpointId), then the validity window.
+    // Clause 4: the audience named in the payload IS this verifier (resolved
+    // via the set's cert-bound EndpointId), then the validity window. The
+    // comparison is against OUR endpoint id, not the presenter's — see the
+    // fn doc for why the inverse is a cross-seat replay.
     let audience = set
         .member(&payload.audience_device_uuid)
         .ok_or(EnvelopeError::AudienceMismatch)?;
-    if &audience.endpoint_id != presenting_endpoint_id {
+    if &audience.endpoint_id != local_endpoint_id {
         return Err(EnvelopeError::AudienceMismatch);
     }
     if payload.issued_at_unix > now_unix.saturating_add(ENVELOPE_FORWARD_SKEW_SECS) {

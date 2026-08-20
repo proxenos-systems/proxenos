@@ -20,6 +20,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello,
@@ -102,7 +103,7 @@ fn split_env(env: &[EnvEntry]) -> (Vec<String>, Vec<PendingCredentialEntry>) {
 /// is complete) or by the supervisor task when an unobserved exit
 /// is detected.
 #[derive(Debug)]
-struct ActiveSandbox {
+pub(super) struct ActiveSandbox {
     bundle_path: PathBuf,
     container_root: PathBuf,
     init_pid: i32,
@@ -121,6 +122,78 @@ struct ActiveSandbox {
     inference_task: Option<JoinHandle<()>>,
     /// Path of this sandbox's control socket, unlinked by `destroy()`.
     control_socket_path: PathBuf,
+}
+
+/// Handles to every host-side resource a sandbox owns OUTSIDE
+/// libcontainer: its [`ActiveSandbox`] entry (the listener +
+/// inference accept tasks and the control-socket directory), the
+/// three [`ControlHost`] maps, and its egress-policy registration.
+///
+/// Exists so `destroy()` and the supervisor task tear down exactly the
+/// same set (R17/R20). Before this, only `destroy()` cleaned any of
+/// it: an unobserved container exit left a live inference accept loop
+/// holding the sandbox's `InferenceChannelHandle`, a stale
+/// `live_control_channels` entry (so `exec_in` on a dead sandbox
+/// reached a dead channel instead of `not_found`), the control-socket
+/// directory, and the egress-policy registration — for the daemon's
+/// whole lifetime.
+///
+/// Every field is an `Arc`, so cloning is a handle lift.
+#[derive(Clone)]
+pub(super) struct HostState {
+    active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
+    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
+    egress: Option<Arc<EgressProxy>>,
+}
+
+impl std::fmt::Debug for HostState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostState").finish_non_exhaustive()
+    }
+}
+
+impl HostState {
+    /// Release every host-side resource for `sandbox_id` and return
+    /// its [`ActiveSandbox`] entry if one was still registered.
+    /// Idempotent: a second call (or a call after the other path
+    /// already ran) finds empty maps and does nothing.
+    ///
+    /// The egress unregistration is FIRST and unconditional — per the
+    /// pre-existing `destroy()` comment it must happen even when the
+    /// `active` entry is already gone, or the proxy's registry leaks a
+    /// dead sandbox's policy.
+    pub(super) async fn teardown(&self, sandbox_id: SandboxId) -> Option<ActiveSandbox> {
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        let active = self.active.write().await.remove(&sandbox_id);
+        if let Some(active) = &active {
+            // ADR 0007: stop the per-sandbox control listener. The task
+            // may already have returned after the handshake; abort() is
+            // then a no-op.
+            active.listener_task.abort();
+            // v1.0/phase-7: aborting drops the sandbox's
+            // InferenceChannelHandle, which drains and shuts down the
+            // daemon-side inference server for this sandbox.
+            if let Some(inference_task) = &active.inference_task {
+                inference_task.abort();
+            }
+            // The per-sandbox control directory holds daemon.sock, for
+            // DnsAllowList the hard-linked egress.sock (v1.0/3.4), and
+            // for broker-targeted recipes inference.sock (v1.0/phase-7).
+            if let Some(dir) = active.control_socket_path.parent() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+        // Defense-in-depth: a sandbox torn down before its handshake
+        // completes would otherwise leak these entries.
+        self.pending_nonces.write().await.remove(&sandbox_id);
+        self.pending_credentials.write().await.remove(&sandbox_id);
+        self.live_control_channels.write().await.remove(&sandbox_id);
+        active
+    }
 }
 
 /// Constructor inputs for [`NativeLinuxBackend::new`]. Bundled
@@ -245,6 +318,19 @@ impl NativeLinuxBackend {
             inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
+        }
+    }
+
+    /// Handles to this backend's host-side per-sandbox state, for the
+    /// shared teardown `destroy()` and the supervisor task both run
+    /// (R17/R20). Cloning is five `Arc` clones.
+    pub(super) fn host_state(&self) -> HostState {
+        HostState {
+            active: Arc::clone(&self.active),
+            pending_nonces: Arc::clone(&self.control.pending_nonces),
+            pending_credentials: Arc::clone(&self.control.pending_credentials),
+            live_control_channels: Arc::clone(&self.control.live_control_channels),
+            egress: self.egress.clone(),
         }
     }
 
@@ -670,6 +756,7 @@ impl NativeLinuxBackend {
             audit: self.audit.clone(),
             attribution: self.attribution.clone(),
             actor_user: owner,
+            host: self.host_state(),
         });
 
         // 4.4d: drop the disk-resident credential copy. libcontainer
@@ -801,20 +888,22 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // Unregister the egress policy up front (idempotent) so it
-        // happens even when the supervisor already reaped the `active`
-        // entry on an unobserved exit and we early-return below. Keeps
-        // the proxy's in-memory registry from leaking a dead sandbox's
-        // policy. (The unobserved-exit path itself does not yet
-        // unregister — harmless, since attribution drops the dead pid's
-        // connections; a follow-up may thread egress into the
-        // supervisor for parity with `attribution.unregister_pid`.)
+        // ONE shared teardown of the host-side state, run by this path
+        // and by the supervisor's unobserved-exit path alike (R17/R20).
+        // It unregisters the egress policy first and unconditionally,
+        // so that still happens when the supervisor already reaped the
+        // `active` entry and we early-return below.
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
-
-        let active = match self.active.write().await.remove(&sandbox_id) {
-            Some(a) => a,
+        let gate = match self
+            .active
+            .read()
+            .await
+            .get(&sandbox_id)
+            .map(|active| Arc::clone(&active.gate))
+        {
+            Some(gate) => gate,
             None => {
                 // Already gone — supervisor task or a prior
                 // destroy() call cleaned up. Idempotent per
@@ -822,39 +911,79 @@ impl NativeLinuxBackend {
                 return Ok(());
             }
         };
-
-        active
-            .gate
-            .destroy_owns_cleanup
-            .store(true, Ordering::Release);
-
-        // Serialize against the wall-clock supervisor (4.4b).
-        // Either path holds this mutex during kill+delete; whichever
-        // arrives second sees the cleanup already complete and
-        // becomes a no-op below.
-        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
-
-        // Best-effort SIGKILL + wait.
-        let mut container = Container::load(active.container_root.clone())
-            .map_err(|e| SandboxError::Backend(format!("libcontainer load: {e}")))?;
-        let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGKILL")
-                .expect("SIGKILL is a valid signal name"),
-            true,
-        );
-
-        // Wait for /proc/<pid> to disappear so libcontainer.delete
-        // sees Stopped status. Cap the wait at 5 seconds — if the
-        // init isn't dead by then, force-delete and accept the leak.
-        let proc_path = PathBuf::from(format!("/proc/{}", active.init_pid));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while proc_path.exists() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _cleanup_guard = gate.cleanup_in_progress.lock().await;
+        {
+            let active = self.active.read().await;
+            let Some(current) = active.get(&sandbox_id) else {
+                return Ok(());
+            };
+            if !Arc::ptr_eq(&current.gate, &gate) {
+                return Ok(());
+            }
+            gate.destroy_owns_cleanup.store(true, Ordering::Release);
         }
+        let active = self
+            .host_state()
+            .teardown(sandbox_id)
+            .await
+            .expect("active entry was rechecked while holding its cleanup gate");
 
-        // delete(force=true) tears down cgroups + state regardless
-        // of container status — libcontainer's `force` arm.
-        let _ = container.delete(true);
+        // Best-effort SIGKILL + wait. `Container::load` FAILING IS NOT
+        // FATAL (R17): the wall-clock supervisor arm removes the
+        // libcontainer state dir before this path can run, and a crash
+        // mid-create leaves the same hole — a `?` here returned Err
+        // with the `active` entry already taken, so the listener and
+        // inference tasks, the control sockets, the three control-host
+        // maps and the egress registration leaked PERMANENTLY (a retry
+        // hit the `None` early-return above). The state was already
+        // released by `teardown` before this point. Missing state therefore
+        // changes only how the kill is addressed: fall back to the same
+        // identity-checked cgroup target used by startup reconcile.
+        match Container::load(active.container_root.clone()) {
+            Ok(mut container) => {
+                let _ = container.kill(
+                    libcontainer::signal::Signal::try_from("SIGKILL")
+                        .expect("SIGKILL is a valid signal name"),
+                    true,
+                );
+
+                // Wait for /proc/<pid> to disappear so
+                // libcontainer.delete sees Stopped status. Cap the wait
+                // at 5 seconds — if the init isn't dead by then,
+                // force-delete and accept the leak.
+                let proc_path = PathBuf::from(format!("/proc/{}", active.init_pid));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while proc_path.exists() && std::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+
+                // delete(force=true) tears down cgroups + state
+                // regardless of container status — libcontainer's
+                // `force` arm.
+                let _ = container.delete(true);
+            }
+            Err(e) => {
+                // Missing libcontainer state does not prove the init is dead.
+                // Use the same identity-checked, cgroup-scoped fallback as
+                // startup reconcile; never signal the raw PID.
+                if let Some(cgroup_kill) = reconcile_kill_target(active.init_pid, sandbox_id)
+                    && let Err(kill_err) = std::fs::write(&cgroup_kill, "1")
+                {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        path = %cgroup_kill.display(),
+                        error = %kill_err,
+                        "destroy: identity-checked cgroup.kill write failed"
+                    );
+                }
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "destroy: libcontainer state absent; attempted identity-checked \
+                     cgroup cleanup and completed host-side teardown"
+                );
+            }
+        }
 
         // Persist termination + cleanup.
         let when = OffsetDateTime::now_utc();
@@ -862,45 +991,11 @@ impl NativeLinuxBackend {
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
         self.attribution.unregister_pid(active.init_pid).await;
-        // ADR 0007: stop the per-sandbox control listener + unlink its
-        // socket. The task may already have returned after the
-        // handshake; abort() is then a no-op.
-        active.listener_task.abort();
-        // v1.0/phase-7: stop the inference accept loop. Aborting drops
-        // the sandbox's InferenceChannelHandle, which drains and shuts
-        // down the daemon-side inference server for this sandbox.
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
-        // Remove the per-sandbox control directory (holds daemon.sock,
-        // for DnsAllowList the hard-linked egress.sock — v1.0/3.4 — and
-        // for broker-targeted recipes inference.sock — v1.0/phase-7).
-        if let Some(dir) = active.control_socket_path.parent() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        // The accept tasks, control-socket dir, three control-host maps
+        // and the egress registration were released by `teardown`
+        // above; only the on-disk bundle + container state remain.
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
-
-        // Defense-in-depth: clear any pending nonce or pending
-        // credentials. Normally these are consumed by
-        // `accept_control_handshake` before destroy ever fires, but
-        // a sandbox destroyed before handshake completes would
-        // otherwise leak these entries.
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .live_control_channels
-            .write()
-            .await
-            .remove(&sandbox_id);
 
         // sandbox.destroyed audit.
         let owner = self
@@ -938,9 +1033,15 @@ impl NativeLinuxBackend {
     /// - init PID alive but libcontainer state is unreadable/absent
     ///   (crash mid-create, or a recycled PID that is not our
     ///   container) → best-effort cgroup-scoped kill via the
-    ///   cgroup's `cgroup.kill` → `"backend_unreachable"`.
+    ///   cgroup's `cgroup.kill`, **only when that cgroup is
+    ///   identity-checked as ours** (`reconcile_kill_target` — plain
+    ///   text; the helper is module-private) →
+    ///   `"backend_unreachable"` either way.
     ///
-    /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, so a
+    /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, AND
+    /// the cgroup is proved to be this sandbox's before it is written
+    /// — being cgroup-scoped is not sufficient on its own, since the
+    /// cgroup of a recycled PID is an unrelated process's. So a
     /// recycled PID now owned by an unrelated process can never be
     /// signalled. Every row is marked `TerminationReason::Orphaned`
     /// regardless of reason; the three strings above are
@@ -1011,16 +1112,28 @@ impl NativeLinuxBackend {
                     "daemon_restart"
                 }
                 (true, Err(_)) => {
-                    // pid_alive is true here, so `parsed_pid` is Some and
-                    // the process is still in its cgroup. Derive the real
-                    // cgroup fs path (root `/proxenos/<id>` or the rootless
-                    // systemd scope) from `/proc/<pid>/cgroup` and write
-                    // its `cgroup.kill`. Cgroup-scoped, so a recycled PID
-                    // outside our cgroup is never signalled.
+                    // pid_alive is true here, so `parsed_pid` is Some —
+                    // but this is exactly the arm reached when the PID
+                    // has been RECYCLED (alive, yet no libcontainer
+                    // state backs it), so the cgroup derived from
+                    // `/proc/<pid>/cgroup` may belong to an unrelated
+                    // process. `reconcile_kill_target` refuses any
+                    // cgroup that is not identifiably ours; when it
+                    // refuses we orphan the row without killing
+                    // anything. Reason is unchanged either way — the
+                    // row is unmanageable regardless.
                     if let Some(pid) = parsed_pid {
-                        let cgroup_kill =
-                            cgroup_fs_path_for_pid(pid, sandbox_id).join("cgroup.kill");
-                        let _ = std::fs::write(&cgroup_kill, "1");
+                        match reconcile_kill_target(pid, sandbox_id) {
+                            Some(cgroup_kill) => {
+                                let _ = std::fs::write(&cgroup_kill, "1");
+                            }
+                            None => tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                pid,
+                                "reconcile: pid is alive but its cgroup is not this sandbox's; \
+                                 orphaning without a kill (PID recycled)"
+                            ),
+                        }
                     }
                     "backend_unreachable"
                 }
@@ -1054,6 +1167,29 @@ impl NativeLinuxBackend {
 impl super::NativeSandboxBackend for NativeLinuxBackend {
     fn name(&self) -> &'static str {
         "native_linux"
+    }
+
+    async fn teardown_snapshot(&self, sandbox_id: SandboxId) -> super::TeardownSnapshot {
+        super::TeardownSnapshot {
+            active_entry: self.active.read().await.contains_key(&sandbox_id),
+            live_control_channel: self.control.has_live_control_channel(sandbox_id).await,
+            pending_nonce: self
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_credentials: self
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            egress_policy: match &self.egress {
+                Some(egress) => Some(egress.is_registered(sandbox_id).await),
+                None => None,
+            },
+        }
     }
 }
 
@@ -1221,6 +1357,48 @@ fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}")))
 }
 
+/// True iff `cgroup_path` is a cgroup THIS daemon created for
+/// `sandbox_id`. Both shapes [`oci_spec::build_linux`] can produce
+/// name the sandbox id in a path component:
+///
+/// - **root** (`cgroupfs` driver): `/sys/fs/cgroup/proxenos/<id>` —
+///   component `<id>`.
+/// - **rootless** (`systemd` driver, `user.slice:proxenos:<id>`): a
+///   transient scope nested under `user@<uid>.service` whose unit name
+///   is `proxenos-<id>.scope` — component `proxenos-<id>.scope`.
+///
+/// A sandbox id is a v4 UUID, so an equal path component is an exact
+/// identity match, not a heuristic. Scanning every component (rather
+/// than only the leaf) keeps the check correct if the workload nests
+/// its own cgroups below ours.
+fn cgroup_belongs_to_sandbox(cgroup_path: &Path, sandbox_id: SandboxId) -> bool {
+    let id = sandbox_id.to_string();
+    let scope = format!("proxenos-{id}.scope");
+    cgroup_path.components().any(|c| {
+        let component = c.as_os_str();
+        component == std::ffi::OsStr::new(&id) || component == std::ffi::OsStr::new(&scope)
+    })
+}
+
+/// The `cgroup.kill` path reconcile may write for a *live but
+/// unbacked* `backend_handle` PID, or `None` when no kill is
+/// permitted.
+///
+/// `reconcile_at_startup`'s `(pid_alive, Container::load == Err)` arm
+/// is reached precisely when the stored PID may have been RECYCLED —
+/// alive, but with no libcontainer state to corroborate that it is
+/// ours. Deriving the cgroup from `/proc/<pid>/cgroup` and writing its
+/// `cgroup.kill` therefore SIGKILLs whatever unrelated cgroup that PID
+/// now lives in (a service unit, a login session, or the daemon's own
+/// subtree). So the derived path is admitted only when
+/// [`cgroup_belongs_to_sandbox`] confirms it names `sandbox_id`; the
+/// id-scoped `/sys/fs/cgroup/proxenos/<id>` fallback is ours by
+/// construction and always admitted.
+fn reconcile_kill_target(pid: i32, sandbox_id: SandboxId) -> Option<PathBuf> {
+    let cgroup = cgroup_fs_path_for_pid(pid, sandbox_id);
+    cgroup_belongs_to_sandbox(&cgroup, sandbox_id).then(|| cgroup.join("cgroup.kill"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1298,6 +1476,80 @@ mod tests {
         assert!(pending.is_empty());
     }
 
+    /// R14 (repo-correctness hardening): reconcile's `(pid alive,
+    /// libcontainer state absent)` arm is precisely the recycled-PID
+    /// case, so the cgroup it derives from `/proc/<pid>/cgroup` must be
+    /// proved ours before its `cgroup.kill` is written.
+    ///
+    /// This runs against the TEST RUNNER'S OWN live pid and its real
+    /// cgroup — the very shape that made
+    /// `tests/integration/native_linux.rs::reconcile_orphans_alive_survivor_as_backend_unreachable`
+    /// a self-DoS on any host where that file is writable (a delegated
+    /// subtree, root, or a rootful container). Pre-fix the target was
+    /// derived unconditionally, so this assertion is what discriminates.
+    #[test]
+    fn reconcile_refuses_to_kill_a_cgroup_that_is_not_ours() {
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let my_pid = std::process::id() as i32;
+        // Precondition: /proc/self/cgroup must actually resolve, or the
+        // id-scoped fallback (which IS ours) would trivially pass.
+        assert!(
+            super::super::cgroup_fs_path_for_pid(my_pid).is_some(),
+            "/proc/{my_pid}/cgroup must be readable for this test to discriminate"
+        );
+        assert_eq!(
+            reconcile_kill_target(my_pid, sandbox_id),
+            None,
+            "reconcile must never write cgroup.kill at a cgroup it cannot prove is its own"
+        );
+    }
+
+    /// The two cgroup shapes `oci_spec::build_linux` creates are both
+    /// recognized as ours, and neither an unrelated service unit nor a
+    /// DIFFERENT sandbox's cgroup is.
+    #[test]
+    fn cgroup_identity_admits_both_created_shapes_and_nothing_else() {
+        let id = SandboxId(Uuid::new_v4());
+        let other = SandboxId(Uuid::new_v4());
+
+        // root, cgroupfs driver
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{id}")),
+            id
+        ));
+        // rootless, systemd driver (`user.slice:proxenos:<id>`)
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!(
+                "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/proxenos-{id}.scope"
+            )),
+            id
+        ));
+        // a workload that nested its own cgroup below ours
+        assert!(cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{id}/inner")),
+            id
+        ));
+
+        // the shapes a recycled PID actually lands in
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup/system.slice/sshd.service"),
+            id
+        ));
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/session-690.scope"),
+            id
+        ));
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from("/sys/fs/cgroup"),
+            id
+        ));
+        // another live sandbox's cgroup is not ours either
+        assert!(!cgroup_belongs_to_sandbox(
+            &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{other}")),
+            id
+        ));
+    }
+
     /// Build a minimal real backend (in-memory broker, sqlite store +
     /// audit) for hermetic listener tests. The returned `TempDir` and
     /// `Store` must be kept alive so the backend's pool stays open.
@@ -1338,6 +1590,551 @@ mod tests {
             inference: None,
         }));
         (backend, tmp, store)
+    }
+
+    /// Sets its flag when dropped. Spawned into a never-completing
+    /// task, it is the observable signal that the task was ABORTED:
+    /// aborting drops the future, which drops this.
+    struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A never-completing task standing in for a real accept loop,
+    /// plus its `started` and `dropped` flags.
+    ///
+    /// `started` matters: a task that has been spawned but never
+    /// POLLED is not what an accept loop looks like, and aborting one
+    /// does not promptly drop its future on the current-thread test
+    /// runtime — a fixture that skipped the wait would be testing a
+    /// different thing and would flake. Callers must await
+    /// [`await_started`] before exercising teardown.
+    fn pending_task_with_flags() -> (
+        JoinHandle<()>,
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let started_inner = Arc::clone(&started);
+        let dropped_inner = Arc::clone(&dropped);
+        let task = tokio::spawn(async move {
+            let _guard = DropFlag(dropped_inner);
+            started_inner.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<()>().await
+        });
+        (task, started, dropped)
+    }
+
+    /// Yield until every flag reads true, or panic. Deterministic —
+    /// the flags are set by the observed party, never inferred from a
+    /// timeout.
+    async fn await_flags(flags: &[&Arc<std::sync::atomic::AtomicBool>], what: &str) {
+        for _ in 0..2000 {
+            if flags
+                .iter()
+                .all(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    /// A real backend plus the identity/capability rows `destroy()`
+    /// needs to persist a termination and audit it.
+    #[allow(clippy::type_complexity)]
+    async fn teardown_fixture() -> (
+        Arc<NativeLinuxBackend>,
+        tempfile::TempDir,
+        proxenos_store::Store,
+        CapabilityCheckPass,
+        UserId,
+        SessionId,
+        CapabilityId,
+    ) {
+        use proxenos_audit::SqliteAuditLog;
+        use proxenos_capabilities::{
+            CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+            CheckContext,
+        };
+        use proxenos_credentials::{Broker, BrokerImpl, backend::MemoryBackend};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+        use proxenos_store::Store;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "1000".into(),
+                username: "teardown-test".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "teardown-test".into(),
+                    version: "0".into(),
+                    host: "h".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                None,
+                "test.sandbox_lifecycle".into(),
+            )
+            .await
+            .unwrap();
+        let pass = capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            rootfs_path: tmp.path().join("base-image"),
+            host_uid: 1000,
+            host_gid: 1000,
+            sandbox_socket_dir: tmp.path().join("sandbox-sockets"),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            egress: None,
+            egress_socket_path: None,
+            inference: None,
+        }));
+        (backend, tmp, store, pass, user.id, session.id, cap.id)
+    }
+
+    /// The full host-side footprint a live sandbox owns: a `sandboxes`
+    /// row, an `ActiveSandbox` entry with two never-ending accept
+    /// tasks, a real control-socket directory, a pending nonce, a
+    /// pending credential, and a live control channel.
+    ///
+    /// `container_root` deliberately does NOT exist — the shape the
+    /// wall-clock supervisor arm leaves behind (`handle_wall_clock`
+    /// does `remove_dir_all(container_root)` before finalizing) and the
+    /// shape a crash mid-create leaves.
+    async fn register_live_sandbox(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        cap: CapabilityId,
+    ) -> (
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+        PathBuf,
+    ) {
+        use crate::spec::ResourceLimits;
+
+        backend
+            .store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    id: sandbox_id,
+                    kind: SandboxKind::NativeLinux,
+                    name: "teardown-test".into(),
+                    owner_user: owner,
+                    owning_task: None,
+                    created_by_session: session,
+                    authorizing_capability: cap,
+                    created_at: OffsetDateTime::now_utc(),
+                    terminated_at: None,
+                    termination_reason: None,
+                    limits: ResourceLimits {
+                        memory_bytes: 64 * 1024 * 1024,
+                        cpu_millicores: 500,
+                        pids_max: Some(64),
+                        wall_time: std::time::Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: Some("1".into()),
+                effective_cpu_millicores: 500,
+                label: "teardown".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
+
+        let control_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
+        std::fs::create_dir_all(&control_dir).unwrap();
+        std::fs::write(control_dir.join("daemon.sock"), b"").unwrap();
+
+        let (listener_task, listener_started, listener_dropped) = pending_task_with_flags();
+        let (inference_task, inference_started, inference_dropped) = pending_task_with_flags();
+        // A live sandbox's accept loops are RUNNING; make the fixture
+        // match before anything tears them down.
+        await_flags(
+            &[&listener_started, &inference_started],
+            "the accept-loop stand-ins to start",
+        )
+        .await;
+
+        backend.active.write().await.insert(
+            sandbox_id,
+            ActiveSandbox {
+                bundle_path: backend.bundle_path(sandbox_id),
+                container_root: backend.container_root(sandbox_id),
+                init_pid: 1,
+                gate: Arc::new(ExitGate::default()),
+                listener_task,
+                inference_task: Some(inference_task),
+                control_socket_path: control_dir.join("daemon.sock"),
+            },
+        );
+
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [9u8; 32]);
+        backend.control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                entries: vec![],
+                owning_task: None,
+            },
+        );
+        backend.control.live_control_channels.write().await.insert(
+            sandbox_id,
+            LiveControlChannel {
+                outgoing: tokio::sync::mpsc::channel(1).0,
+                active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            },
+        );
+
+        (listener_dropped, inference_dropped, control_dir)
+    }
+
+    /// Assert that NONE of the host-side per-sandbox state survives.
+    async fn assert_host_state_released(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        listener_dropped: &Arc<std::sync::atomic::AtomicBool>,
+        inference_dropped: &Arc<std::sync::atomic::AtomicBool>,
+        control_dir: &Path,
+        who: &str,
+    ) {
+        use std::sync::atomic::Ordering as AtomicOrdering;
+        // An abort is observed when the runtime drops the future, which
+        // is a later scheduling point, not the abort() call itself.
+        // Bounded yield-loop rather than a fixed sleep.
+        for _ in 0..2000 {
+            if listener_dropped.load(AtomicOrdering::SeqCst)
+                && inference_dropped.load(AtomicOrdering::SeqCst)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+
+        assert!(
+            !backend.active.read().await.contains_key(&sandbox_id),
+            "{who}: the ActiveSandbox entry must be gone"
+        );
+        assert!(
+            listener_dropped.load(AtomicOrdering::SeqCst),
+            "{who}: the control listener accept task must be aborted"
+        );
+        assert!(
+            inference_dropped.load(AtomicOrdering::SeqCst),
+            "{who}: the inference accept task must be aborted — it owns the sandbox's \
+             InferenceChannelHandle"
+        );
+        assert!(
+            !control_dir.exists(),
+            "{who}: the control-socket directory must be removed"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the pending nonce must be cleared"
+        );
+        assert!(
+            !backend
+                .control
+                .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the pending credentials must be cleared"
+        );
+        assert!(
+            !backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "{who}: the live control channel must be removed — otherwise exec_in on a dead \
+             sandbox reaches a dead channel instead of not_found"
+        );
+    }
+
+    /// R17 (repo-correctness hardening): `destroy()` must complete its
+    /// host-side teardown even when the libcontainer state is gone.
+    ///
+    /// Pre-fix, `Container::load` was `?`-propagated, so `destroy()`
+    /// returned `Err` having ALREADY taken the `ActiveSandbox` entry
+    /// out of the map — before aborting the listener and inference
+    /// tasks, removing the control-socket directory, clearing
+    /// `pending_nonces`/`pending_credentials`/`live_control_channels`,
+    /// or unregistering the PID. A retry then hit the
+    /// `None => return Ok(())` arm, so the leak was PERMANENT for the
+    /// daemon's lifetime. The trigger is ordinary: the wall-clock
+    /// supervisor arm removes the container state dir, and any later
+    /// `destroy()` lands here.
+    #[tokio::test]
+    async fn destroy_completes_host_teardown_when_libcontainer_state_is_gone() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        assert!(
+            !backend.container_root(sandbox_id).exists(),
+            "the premise of this test is that libcontainer state is absent"
+        );
+
+        backend
+            .destroy(pass, sandbox_id, "test".into())
+            .await
+            .expect("destroy must succeed — a container whose state is gone has nothing to kill");
+
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "destroy",
+        )
+        .await;
+    }
+
+    /// R20 (repo-correctness hardening): an UNOBSERVED container exit
+    /// must release the same host-side state `destroy()` releases.
+    ///
+    /// Pre-fix, `finalize_termination` marked the row terminated,
+    /// unregistered the PID and emitted the audit — and cleared NONE of
+    /// the rest. The inference accept loop stayed live holding the
+    /// sandbox's `InferenceChannelHandle`, the `live_control_channels`
+    /// entry stayed installed, the control sockets stayed on disk and
+    /// the egress policy stayed registered, for the daemon's lifetime.
+    ///
+    /// This drives the shared `HostState::teardown` the supervisor's
+    /// `finalize_termination` now calls, on the same fixture, so the
+    /// two exit paths are asserted against one post-condition.
+    #[tokio::test]
+    async fn an_unobserved_exit_releases_the_same_host_state_destroy_does() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        // Through the REAL supervisor path, not the shared helper it
+        // calls — the wiring is the half R20 was missing.
+        supervisor_task::finalize_termination_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+        )
+        .await;
+
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "unobserved exit",
+        )
+        .await;
+
+        // Idempotent: the two paths race, and whichever arrives second
+        // must be a no-op rather than a panic.
+        assert!(backend.host_state().teardown(sandbox_id).await.is_none());
+    }
+
+    /// The [`ExitGate`]'s whole reason to exist: `destroy()` and the
+    /// supervisor's unobserved-exit arm can both decide a sandbox is going
+    /// down, and EXACTLY ONE of them may write the terminal row and emit the
+    /// terminal audit event.
+    ///
+    /// The gate's own suite never exercised it: every teardown test drives one
+    /// arm at a time, and `finalize_termination_for_test` enters BELOW both
+    /// lock acquisitions — so the whole gate could be deleted with the suite
+    /// still green. This test holds `cleanup_in_progress` from outside, proves
+    /// both arms are parked on it, releases it, and asserts exactly one
+    /// terminal audit entry survives.
+    ///
+    /// Discrimination: with the `destroy_owns_cleanup` recheck removed from
+    /// `handle_exited`, the loser proceeds too and the entry count is 2.
+    #[tokio::test]
+    async fn exit_gate_admits_exactly_one_terminal_writer() {
+        use proxenos_audit::AuditQuery;
+
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        let gate = Arc::clone(
+            &backend
+                .active
+                .read()
+                .await
+                .get(&sandbox_id)
+                .expect("the fixture registered an active sandbox")
+                .gate,
+        );
+
+        // Hold the gate from OUTSIDE both arms, so neither can start.
+        let held = gate.cleanup_in_progress.lock().await;
+
+        let destroy_backend = Arc::clone(&backend);
+        let destroyer = tokio::spawn(async move {
+            destroy_backend
+                .destroy(pass, sandbox_id, "race".into())
+                .await
+        });
+        let sup_backend = Arc::clone(&backend);
+        let sup_gate = Arc::clone(&gate);
+        let supervisor = tokio::spawn(async move {
+            supervisor_task::handle_exited_for_test(
+                sandbox_id,
+                sup_backend.bundle_path(sandbox_id),
+                sup_gate,
+                sup_backend.store.clone(),
+                sup_backend.audit.clone(),
+                sup_backend.attribution.clone(),
+                user,
+                sup_backend.host_state(),
+            )
+            .await;
+        });
+
+        // Neither arm may make progress while the gate is held. Both are
+        // parked on the mutex, so `destroy_owns_cleanup` is still unset and
+        // the row is still live.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !gate.destroy_owns_cleanup.load(Ordering::Acquire),
+            "destroy claimed ownership without holding the gate"
+        );
+        assert!(
+            backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present")
+                .sandbox
+                .terminated_at
+                .is_none(),
+            "a terminal write happened without the gate"
+        );
+        assert!(!destroyer.is_finished() && !supervisor.is_finished());
+
+        drop(held);
+        destroyer.await.unwrap().expect("destroy succeeds");
+        supervisor.await.unwrap();
+
+        // Exactly one terminal event, whichever arm won. Pre-gate, both arms
+        // ran and appended one each.
+        let entries = backend
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: None,
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        let terminal: Vec<_> = entries
+            .iter()
+            // The fixture's store holds exactly one sandbox, so the kind
+            // filter alone is unambiguous.
+            .filter(|e| {
+                e.event_kind == "sandbox.destroyed"
+                    || e.event_kind == "sandbox.unexpected_termination"
+            })
+            .collect();
+        assert_eq!(
+            terminal.len(),
+            1,
+            "exactly one arm may write the terminal audit event; got {:?}",
+            terminal.iter().map(|e| &e.event_kind).collect::<Vec<_>>()
+        );
+        assert!(
+            backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present")
+                .sandbox
+                .terminated_at
+                .is_some(),
+            "the winner must have written the terminal row"
+        );
     }
 
     /// ADR 0007 security property: the per-sandbox control listener

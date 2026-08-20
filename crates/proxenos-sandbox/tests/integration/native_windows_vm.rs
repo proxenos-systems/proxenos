@@ -291,10 +291,12 @@ fn opt_in() -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_create_exec_destroy_round_trip() {
     if !opt_in() {
-        eprintln!(
-            "skipping vm_create_exec_destroy_round_trip: opt-in — set \
-             PROXENOS_RUN_WINDOWS_HCS_TESTS=1 (boots a real HCS UVM; needs an \
-             elevated token + staged PROXENOS_WINDOWS_GUEST_KERNEL/_ROOTDISK)."
+        // Routed through the parity reporter: this test carries the HCS tier's
+        // M6 parity arm (PROXENOS_REQUIRE_LIFECYCLE_PARITY makes a skip fatal).
+        crate::lifecycle_parity::parity_skip(
+            "native_windows_vm",
+            "opt-in — set PROXENOS_RUN_WINDOWS_HCS_TESTS=1 (boots a real HCS UVM; needs \
+             an elevated token + staged PROXENOS_WINDOWS_GUEST_KERNEL/_ROOTDISK)",
         );
         return;
     }
@@ -304,6 +306,9 @@ async fn vm_create_exec_destroy_round_trip() {
     let harness = build_harness().await;
 
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    // M6 acceptance: capture BEFORE create so the accept loops this sandbox
+    // spawns are outside the baseline.
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let sandbox = harness
         .backend
         .create(pass.clone(), minimal_spec(), user, None, session, None)
@@ -373,6 +378,13 @@ async fn vm_create_exec_destroy_round_trip() {
         .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
         .await
         .expect("destroy idempotent");
+
+    // M6 acceptance (repo-correctness hardening): the cross-backend parity
+    // clause. Post-destroy the backend must hold NOTHING for the sandbox —
+    // this is the arm that would have caught R19 (the egress policy the
+    // Windows twin never unregistered).
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
+    baseline.assert_returned("native_windows_vm").await;
 }
 
 /// v1.0/phase-12 M12.5a — the in-process fallback proof: the SAME live

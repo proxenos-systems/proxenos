@@ -241,7 +241,7 @@ message GetIdentityResponse {
 }
 
 message QueryAuditLogRequest {
-  uint64 since_sequence = 1;
+  optional uint64 since_sequence = 1;
   uint32 limit = 2;
   string event_kind_filter = 3;  // empty = all
 }
@@ -256,7 +256,7 @@ message QueryAuditLogResponse {
 // the caller's installed set at dial time, never supplied on the wire).
 message QueryPeerAuditLogRequest {
   string peer_device_uuid = 1;
-  uint64 since_sequence = 2;
+  optional uint64 since_sequence = 2;
   uint32 limit = 3;
   string event_kind_filter = 4;  // empty = all
 }
@@ -289,8 +289,24 @@ message FleetPeerSliceProto {
   repeated proxenos.pools.v1.PoolProto pools = 7;
 }
 
+// This seat's cumulative fleet-merge refusal OCCURRENCES since daemon start.
+// The merge runs per routing decision, so the same persistent collision is
+// counted again on later decisions: these are historical event totals, not a
+// distinct/current-object gauge. Ids are freshly minted UUIDs, so a collision
+// is a cloned state.db or a member claiming an id it does not own, never chance.
+// Advisory diagnostics, never authorization. An old writer leaves the message
+// absent, which reads as "no refusals known" — the same as all-zero.
+message FleetMergeRefusalsProto {
+  uint64 backend_id_collisions = 1;
+  uint64 pools_without_accepted_backend = 2;
+  uint64 pool_id_collisions = 3;
+}
+
 message QueryFleetViewResponse {
   repeated FleetPeerSliceProto peers = 1;
+  // proto3 tail-append (repo-correctness hardening). Absent on an older
+  // writer; all-zero and absent both mean "nothing refused".
+  FleetMergeRefusalsProto merge_refusals = 2;
 }
 
 // byzantion/6.1: the mesh-status read (tag 98, ADR 0021). Deliberately

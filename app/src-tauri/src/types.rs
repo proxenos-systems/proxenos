@@ -607,19 +607,24 @@ pub struct LocalEngineProbe {
     pub error: Option<String>,
 }
 
-/// Launch-at-login (LaunchAgent) state for the Settings toggle
-/// (v1.0/8.6). `available` is false when the app isn't running from a
-/// `.app` bundle (a dev `cargo run`), so the toggle disables itself
-/// rather than register a dev binary.
+/// Launch-at-login state for the Settings toggle (v1.0/8.6) — the
+/// macOS LaunchAgent and the Linux systemd user service report through
+/// the same shape. `available` is false when the app isn't running from
+/// a `.app` bundle / has no resolvable `proxd` (a dev `cargo run`), so
+/// the toggle disables itself rather than register a dev binary.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct LaunchAgentStatus {
     /// Whether launch-at-login can be managed here (running from a
     /// bundle with a sibling `proxd`).
     pub available: bool,
-    /// Whether the LaunchAgent plist is installed (the toggle is on).
+    /// Whether the daemon is registered to start at login (the toggle is
+    /// on): on macOS the LaunchAgent plist is installed; on Linux systemd
+    /// reports the user unit ENABLED — not merely that the unit file
+    /// exists, which a hand `systemctl --user disable` leaves behind.
     pub registered: bool,
-    /// Whether launchd currently reports the agent loaded/running.
+    /// Whether the service manager currently reports the daemon
+    /// loaded/running (launchd `print`; systemd `is-active`).
     pub running: bool,
     /// The resolved bundled `proxd` path; `None` when not bundled.
     pub proxd_path: Option<String>,
@@ -653,8 +658,11 @@ pub struct ProxdRefreshState {
 
 /// Launch-default state of the loopback inference listener, for the Settings
 /// pane's disclosure + OFF switch (v1.0/8r, Finding A). Read from / written to
-/// `http_listen` in `<state_dir>/config.toml`; a change applies on the daemon's
-/// next (re)start (there is no runtime reload).
+/// `http_listen` in the CONNECTED daemon's `<state_dir>/config.toml` (the
+/// session's resolved state dir, never the default dir blindly — the same rule
+/// the `[mesh].relay_selection` surface follows); a change applies on that
+/// daemon's next (re)start (there is no runtime reload). Disconnected is a
+/// refusal, so the pane renders the section inert rather than toggling.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct EndpointListenStatus {
@@ -720,6 +728,32 @@ impl AppError {
             message: message.into(),
         }
     }
+}
+
+/// This seat's cumulative per-decision fleet-merge refusal occurrences (the
+/// tag-97 read's `merge_refusals` sub-message, repo-correctness hardening).
+///
+/// A persistent conflict is counted again whenever a later routing decision
+/// rebuilds the snapshot, so these are historical event totals rather than a
+/// distinct/current-object gauge. Pool and backend ids are freshly minted v4
+/// UUIDs, so a collision is a cloned `state.db` or a member claiming an id it
+/// does not own — never chance. Advisory diagnostics: the pane renders a
+/// notice, it never gates anything. An absent wire sub-message projects to
+/// all-zero, the same as "no refusals known".
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct FleetMergeRefusalsView {
+    /// Backend-view refusal occurrences because the id was already claimed.
+    /// Counts are per-decision increments on a seat that has been up for at
+    /// most days — far under 2^53 (the `installed_epoch` precedent).
+    #[ts(type = "number")]
+    pub backend_id_collisions: u64,
+    /// Dependent-pool refusal occurrences after a backend view was refused.
+    #[ts(type = "number")]
+    pub pools_without_accepted_backend: u64,
+    /// Pool-id-collision refusal occurrences.
+    #[ts(type = "number")]
+    pub pool_id_collisions: u64,
 }
 
 /// The seat's own mesh report (byzantion/6.2) — the tag-98 read

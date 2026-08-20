@@ -60,7 +60,11 @@ Backends (`backend/`, `cfg`-mutually-exclusive — Linux builds skip the
 macOS modules and vice-versa):
 
 - `backend/mod.rs` — the `NativeSandboxBackend` / `WasmSandboxBackend`
-  marker traits + per-target module gating.
+  traits + per-target module gating. `NativeSandboxBackend` carries `name()`
+  plus ONE observation, `teardown_snapshot` (repo-correctness hardening, M6):
+  what a backend still holds for a sandbox. No operations — `create`,
+  `destroy` and `reconcile_at_startup` stay inherent methods on the four
+  concrete backends.
 - `backend/native_linux.rs` (+ `oci_spec.rs`, `seccomp.rs`, `landlock.rs`,
   `supervisor_task.rs`, `kernel_features.rs`) — the `libcontainer`/`youki`
   container backend (4.4): rootless-by-default via the systemd user cgroup
@@ -161,10 +165,19 @@ its own right.
 3. **No traits before a second implementer — except where the PRD
    names them.** `NativeSandboxBackend` and `WasmSandboxBackend`
    are the only "trait before implementer" exception in this
-   crate; their method surfaces stay empty until milestone 4.4 /
-   4.6 introduces concrete implementers. Reviewers should reject
-   speculative methods added to either trait ahead of a concrete
-   need.
+   crate. Reviewers should reject speculative methods added to
+   either trait ahead of a concrete need — with ONE standing
+   exception, `NativeSandboxBackend::teardown_snapshot`
+   (repo-correctness hardening, M6). It earns its place on three
+   grounds and a new method must clear all three to follow it:
+   it is an OBSERVATION, never an operation (so ADR 0023's
+   rejection of a `dyn` backend trait for operations does not
+   apply — and this trait is never used as a trait object); all
+   four backends already implemented it inherently and had
+   DRIFTED apart doing so (R17, R19, R20, R22); and it is the
+   only shape in which a fifth backend fails to COMPILE until it
+   declares its teardown postconditions. A forcing function, not
+   a convenience.
 4. **`unsafe` justified per block.** Per the workspace README, this
    crate is on the unsafe-allow list (alongside `proxenos-ipc` and
    `proxenos-agent-entrypoint`) for OCI-spec construction, vsock, and

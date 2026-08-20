@@ -12,6 +12,7 @@ mod base_image;
 mod codec;
 mod egress_uds;
 mod firecracker;
+mod lifecycle_parity;
 mod native_linux;
 mod native_macos_vm;
 mod native_windows_vm;

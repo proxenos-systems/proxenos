@@ -52,12 +52,22 @@ tools/fleet/remote-gate          # full gate, host-native, on FLEET_LINUX_HOST
 tools/fleet/remote-gate fast     # inner-loop (fmt, clippy, nextest)
 tools/fleet/remote-sh            # sync + an interactive shell to debug a failure
 tools/fleet/remote-sh --no-sync  # just connect
+
+FLEET_LOCK=0 tools/fleet/remote-gate     # skip the box lock (you know it's yours)
+tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
 ```
 
 ## How it's wired (and why)
 
 - **Dirty tree, not commits.** rsync sends exactly what's on disk (honoring
-  `.gitignore`), so you can gate uncommitted work. Incremental syncs are sub-second.
+  `.gitignore`), so you can gate uncommitted work. Each `remote-gate` invocation
+  uploads to a unique staging tree; only after it owns the fleet lock does it
+  promote that snapshot into `FLEET_LINUX_DIR` and run the gate. A queued upload therefore
+  cannot rewrite sources under the gate already running. Staging is removed on
+  success, gate failure, or lock refusal. `test-remote-gate.sh` proves the
+  queued/refused cases hermetically with fake SSH and a real local rsync.
+  `remote-sh` uses its own disposable scratch tree unless `--no-sync` is given,
+  so an interactive sync cannot rewrite the stable gate sources either.
 - **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its
   own dir, distinct from any native checkout), so its **in-tree `target/`** is already
   isolated. remote-gate sets **no `CARGO_TARGET_DIR` override** — one would redirect
@@ -73,9 +83,59 @@ tools/fleet/remote-sh --no-sync  # just connect
   Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default
   rootless distrobox. fmt/clippy/doc can run in a distrobox; the base-image rebuild
   needs the host + podman.
-- **Don't run two full gates on the same box at once** — the rootless user-manager
-  serializes poorly. The nextest `serial-sandboxes` group already serializes the
-  container tests *within* a run.
+- **Two full gates on the same box at once is now refused, not just discouraged.**
+  `remote-gate` wraps itself in [`fleet-lock.sh`](#fleet-locksh--serialize-heavy-work-on-a-shared-box);
+  the second gate waits for the first instead of contending. The rootless
+  user-manager serializes poorly, and the nextest `serial-sandboxes` group only
+  serializes the container tests *within* a run — nothing serialized *across*
+  runs until the lock existed.
+
+## fleet-lock.sh — serialize heavy work on a shared box
+
+On 2026-08-19 a `cargo mutants` sweep was started on odin beside two running
+gates. Its build script runs a podman image build in **every** mutant tree; the
+box reached load 109, `sshd` could not fork, and it was unreachable for ~35
+minutes. The README said "don't run two full gates at once". Prose is not a
+mechanism.
+
+```sh
+tools/fleet/fleet-lock.sh [--wait SEC] [--eta MIN] [--name NAME] -- CMD...
+```
+
+A cooperative, advisory lock — one atomic `mkdir` of `/tmp/proxenos-fleet.lock.d`
+on the **remote** box, with the holder's identity written into it immediately
+after. A second heavy command waits (default 1 h) and prints who it is waiting
+for; if the wait expires it **refuses with exit 75** rather than piling on.
+75 is `EX_TEMPFAIL`, deliberately distinct from `gate.sh`'s 1, so "the box was
+busy" never reads as "the gate is red".
+
+**You decide what is heavy.** Never wrap `ls`, `grep`, `git status`, or tailing
+a log — making light commands queue behind a 40-minute gate is worse than the
+contention it avoids. Wrap what saturates the box: a full gate, a cargo build, a
+podman image build, a mutation sweep, an FC live arm.
+
+- `remote-gate` **wraps itself by default** — it is the one caller that never has
+  to make the judgement. `FLEET_LOCK=0` opts out.
+- `remote-sh` does **not**, because an interactive shell is usually light. Take
+  the lock by hand once you are on the box and about to do something heavy:
+  ```sh
+  tools/fleet/fleet-lock.sh --name 'cargo build' --eta 20 -- cargo build --workspace
+  ```
+- **Degraded, never failing** — an unusable lock root warns loudly and runs the
+  command anyway; a broken lock must not become a broken fleet. Contention is
+  *not* degradation: a genuinely held lock refuses.
+- Abandoned locks are broken automatically (the wrapper AND its published child
+  are gone, or the lock predates the last reboot). A `kill -9`'d wrapper leaves
+  its still-running heavy child authoritative; the lock becomes stale only after
+  that child exits.
+- `--self-test` runs the whole check set, including a **positive control** — a
+  lock that silently never engages would otherwise print the same PASS as one
+  that works. It prints its own count; this file deliberately does not restate
+  it (`docs/future/0079` — a literal count in prose is drift waiting to happen).
+  Run it on any box whose shell or coreutils flavor is new.
+
+The lock is keyed to the **box**, not to `FLEET_LINUX_DIR`: two different synced
+trees on one machine contend with each other, which is the point.
 
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 

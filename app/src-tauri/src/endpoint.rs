@@ -11,6 +11,22 @@
 //! ON gate — the app's job here is disclosure plus an OFF escape hatch for the
 //! rare operator who runs no local harness.
 //!
+//! Both commands target the CONNECTED daemon's state dir (the session's
+//! resolved dir, not `default_state_dir()` blindly) — the rule `mesh_config.rs`
+//! states in its own module doc for the sibling `[mesh].relay_selection`
+//! surface, and the one this older surface predated. The app is pointed at a
+//! non-default daemon two ways (the Settings state-dir override, and
+//! `PROXENOS_STATE_DIR`, which `daemon.rs::resolve_state_and_socket` honours
+//! for the `tools/selfhost` dev daemon), and under both the previous
+//! `default_state_dir()` resolution silently read — and WROTE — a different
+//! daemon's `config.toml` than the app was connected to. Disconnected is
+//! therefore a refusal (`AppError` code `disconnected`), exactly as the Fleet
+//! selection editor behaves: editing an unknown daemon's file would be a lie.
+//! (The launch-at-login flows are the deliberate exception and keep resolving
+//! the DEFAULT dir — `systemd.rs::ensure_default_config` and `launchd.rs` write
+//! launch defaults for a unit that `ExecStart`s a *bare* `proxd`, which reads
+//! the default dir.)
+//!
 //! There is no runtime reload: a change applies when the daemon next (re)starts.
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level `http_listen` key is touched, so an operator-owned config —
@@ -19,8 +35,11 @@
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
+use crate::daemon::DaemonState;
+use crate::mesh_config::connected_state_dir;
 use crate::types::{AppError, EndpointListenStatus};
 use serde::Deserialize;
+use std::path::Path;
 use toml_edit::DocumentMut;
 
 /// The default loopback address written when enabling — matches launchd's
@@ -39,23 +58,31 @@ struct EndpointConfigFile {
     http_listen: Option<String>,
 }
 
-fn config_path() -> Result<std::path::PathBuf, AppError> {
-    let state_dir = proxenos_store::default_state_dir()
-        .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?;
-    Ok(state_dir.join("config.toml"))
-}
-
-/// The launch-default state of the loopback inference listener.
-#[tauri::command]
-pub fn endpoint_listen_status() -> Result<EndpointListenStatus, AppError> {
-    let path = config_path()?;
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        // No config.toml ⇒ a bare proxd is default-off; the launchd flow writes
-        // one (default-on) when launch-at-login is enabled.
-        return Ok(EndpointListenStatus {
-            enabled: false,
-            address: None,
-        });
+/// The launch-default posture of the `config.toml` in `state_dir` — the twin of
+/// `mesh_config::status_for`. A missing file is the default-off case (a bare
+/// `proxd` serves no endpoint), not an error; a malformed file is refused
+/// rather than silently read as off.
+///
+/// The state dir is a PARAMETER and is never resolved here — that is what makes
+/// this surface follow the connected session instead of the host default.
+fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
+    let path = state_dir.join("config.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        // No config.toml ⇒ a bare proxd is default-off; the launchd flow
+        // writes one (default-on) when launch-at-login is enabled.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(EndpointListenStatus {
+                enabled: false,
+                address: None,
+            });
+        }
+        Err(e) => {
+            return Err(AppError::local(
+                "io",
+                format!("read {}: {e}", path.display()),
+            ));
+        }
     };
     let parsed: EndpointConfigFile = toml::from_str(&text)
         .map_err(|e| AppError::local("bad_request", format!("parse {}: {e}", path.display())))?;
@@ -66,20 +93,27 @@ pub fn endpoint_listen_status() -> Result<EndpointListenStatus, AppError> {
     })
 }
 
-/// Turn the launch-default loopback inference listener on or off by editing the
-/// top-level `http_listen` key in `<state_dir>/config.toml`. Comments and other
-/// keys are preserved; the change applies on the daemon's next (re)start.
-#[tauri::command]
-pub fn endpoint_listen_set(enabled: bool) -> Result<EndpointListenStatus, AppError> {
-    let path = config_path()?;
-    let existing = std::fs::read_to_string(&path).ok();
+/// Apply the toggle to one config file on disk — the twin of
+/// `mesh_config::set_in_file`. Writes only when the key-scoped edit changed
+/// something; a missing file plus "disable" is already-off, not a write.
+///
+/// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
+/// a state dir of its own.
+fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(AppError::local(
+                "io",
+                format!("read {}: {e}", path.display()),
+            ));
+        }
+    };
 
     if !enabled && existing.is_none() {
         // Already off (no file) and asked to disable — nothing to write.
-        return Ok(EndpointListenStatus {
-            enabled: false,
-            address: None,
-        });
+        return Ok(());
     }
 
     let edited = edit_http_listen(existing.as_deref(), enabled)
@@ -90,11 +124,35 @@ pub fn endpoint_listen_set(enabled: bool) -> Result<EndpointListenStatus, AppErr
             std::fs::create_dir_all(parent)
                 .map_err(|e| AppError::local("io", format!("create state dir: {e}")))?;
         }
-        std::fs::write(&path, edited)
+        std::fs::write(path, edited)
             .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))?;
     }
+    Ok(())
+}
 
-    endpoint_listen_status()
+/// The launch-default state of the CONNECTED daemon's loopback inference
+/// listener. Disconnected refuses with code `disconnected`; the pane renders an
+/// inert section rather than a toggle over some other daemon's file.
+#[tauri::command]
+pub async fn endpoint_listen_status(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<EndpointListenStatus, AppError> {
+    let state_dir = connected_state_dir(&state).await?;
+    status_for(&state_dir)
+}
+
+/// Turn the CONNECTED daemon's launch-default loopback inference listener on or
+/// off by editing the top-level `http_listen` key in ITS
+/// `<state_dir>/config.toml`. Comments and other keys are preserved; the change
+/// applies on that daemon's next (re)start.
+#[tauri::command]
+pub async fn endpoint_listen_set(
+    state: tauri::State<'_, DaemonState>,
+    enabled: bool,
+) -> Result<EndpointListenStatus, AppError> {
+    let state_dir = connected_state_dir(&state).await?;
+    set_in_file(&state_dir.join("config.toml"), enabled)?;
+    status_for(&state_dir)
 }
 
 /// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)
@@ -260,5 +318,75 @@ http_listen = \"127.0.0.1:9999\"
     fn malformed_file_is_refused() {
         assert!(edit_http_listen(Some("not = = toml"), true).is_err());
         assert!(edit_http_listen(Some("not = = toml"), false).is_err());
+    }
+
+    /// R36: the read and the write both act on the state dir they are GIVEN —
+    /// the connected session's dir — and never resolve one of their own.
+    ///
+    /// This is the assertion the pre-fix surface could not make at all: both
+    /// commands went through a `config_path()` that hardcoded
+    /// `proxenos_store::default_state_dir()`, so a directory like this tempdir
+    /// was unreachable from the surface. Restore that resolution inside either
+    /// helper and this test fires — the write lands somewhere else (the
+    /// `path.exists()` assert) and the read reports the host's own config
+    /// rather than this one (the address asserts).
+    #[test]
+    fn status_and_set_act_on_the_state_dir_they_are_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        // A dir with no config.toml reads off — whatever the host's default
+        // state dir happens to hold.
+        let off = status_for(dir.path()).unwrap();
+        assert!(!off.enabled);
+        assert_eq!(off.address, None);
+
+        // Enabling writes THIS dir's file, and the read sees it.
+        set_in_file(&path, true).unwrap();
+        assert!(
+            path.exists(),
+            "the write must create the given dir's config.toml, not another dir's"
+        );
+        let on = status_for(dir.path()).unwrap();
+        assert!(on.enabled);
+        assert_eq!(on.address.as_deref(), Some(DEFAULT_HTTP_LISTEN));
+
+        // The read reflects THAT file's contents, not a default-dir file's.
+        std::fs::write(&path, "http_listen = \"127.0.0.1:9999\"\n").unwrap();
+        assert_eq!(
+            status_for(dir.path()).unwrap().address.as_deref(),
+            Some("127.0.0.1:9999")
+        );
+
+        // And disabling removes the key from the same file.
+        set_in_file(&path, false).unwrap();
+        assert!(!status_for(dir.path()).unwrap().enabled);
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("http_listen")
+        );
+    }
+
+    /// Disabling against a state dir with no config.toml is already-off and
+    /// writes nothing — it must not conjure a file into a daemon's state dir
+    /// just because the operator flipped an already-off switch.
+    #[test]
+    fn disabling_a_dir_with_no_config_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        set_in_file(&path, false).unwrap();
+        assert!(!path.exists());
+        assert!(!status_for(dir.path()).unwrap().enabled);
+    }
+
+    #[test]
+    fn config_read_failures_are_not_misreported_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(status_for(dir.path()).is_err());
+        assert!(set_in_file(&path, false).is_err());
     }
 }

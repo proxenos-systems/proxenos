@@ -843,6 +843,10 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
             error_codes::UNAVAILABLE,
             format!("isolation tier unavailable: {m}"),
         ),
+        SandboxError::ResourceUnavailable(m) => (
+            error_codes::UNAVAILABLE,
+            format!("sandbox resource unavailable: {m}"),
+        ),
         SandboxError::InvalidLimits(m) => (
             error_codes::BAD_REQUEST,
             format!("invalid resource limits: {m}"),
@@ -891,6 +895,11 @@ mod tests {
                 E::TierUnavailable("no KVM".into()),
                 error_codes::UNAVAILABLE,
                 "isolation tier unavailable: no KVM",
+            ),
+            (
+                E::ResourceUnavailable("9p share descriptor budget exhausted".into()),
+                error_codes::UNAVAILABLE,
+                "sandbox resource unavailable: 9p share descriptor budget exhausted",
             ),
             (
                 E::InvalidLimits("pids_max is zero".into()),

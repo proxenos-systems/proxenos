@@ -8,8 +8,12 @@
 //! handshake, opens a session in the identity store, then dispatches
 //! subsequent client frames (`Ping`, `GetIdentity`, `QueryAudit`,
 //! `CloseSession`) until the client disconnects, the session is
-//! closed, or the supplied [`CancellationToken`] fires. On exit it
-//! always emits `session.closed` via the identity store.
+//! closed, or the supplied [`CancellationToken`] fires. Once
+//! `open_session` has returned, EVERY exit path — including a failure
+//! during the remaining setup — drops the session's jobs, revokes its
+//! session-bound capabilities, and emits `session.closed` via the
+//! identity store; `run_session` exists to make that structural rather
+//! than a property of where the `?`s happen to sit.
 //!
 //! ## Module layout (v1.0/8r — `docs/future/0023` Part B)
 //!
@@ -56,7 +60,9 @@ use proxenos_credentials::{
     credential_kind_str, operation_from_str,
 };
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
-use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
+use proxenos_ipc::{
+    Connection, IpcError, OsUserName, PeerInfo, lookup_local_user, lookup_local_user_by_sid,
+};
 use proxenos_pools::codec as pool_codec;
 use proxenos_pools::{BackendInstance, CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
@@ -118,10 +124,12 @@ impl Kernel {
     /// async-jobs "the doors run the sync internals" precedent), so the mesh
     /// ingress differs from the local path only in how the grant arrives and
     /// how the requestor is attributed. The `MAX_QUERY_LIMIT` server cap
-    /// (10 000) is enforced here (`limit == 0` = the server default).
+    /// (10 000) is enforced here (`limit == 0` = the server default), and
+    /// An absent `since_sequence` means "no lower bound"; an explicit zero
+    /// means "after genesis" because the store's bound is exclusive.
     pub async fn query_audit_wire(
         &self,
-        since_sequence: u64,
+        since_sequence: Option<u64>,
         limit: u32,
         event_kind_filter: String,
     ) -> Result<proto::QueryAuditLogResponse, proxenos_audit::AuditError> {
@@ -138,7 +146,7 @@ impl Kernel {
         let entries = self
             .audit
             .query(AuditQuery {
-                since_sequence: Some(since_sequence),
+                since_sequence,
                 limit: Some(limit),
                 event_kind,
                 ..Default::default()
@@ -150,13 +158,29 @@ impl Kernel {
     }
 }
 
+/// The `uid_or_sid` an [`OsUserInfo`] carries for this peer: the peer's real
+/// Windows SID when the transport supplied one, the decimal UID otherwise.
+///
+/// `IdentityStore`'s documented contract is "Decimal UID on Unix, SID on
+/// Windows" — and before R39 the Windows half was unmeetable, because a SID
+/// does not fit `PeerInfo.uid: u32`. Every Windows peer therefore stringified
+/// the `0` placeholder and every account on the machine collapsed onto ONE
+/// owner record. Pure, so the contract is asserted on every target rather than
+/// only where a named pipe exists.
+fn uid_or_sid_for(peer: &PeerInfo) -> String {
+    match peer.sid.as_deref() {
+        Some(sid) => sid.to_string(),
+        None => peer.uid.to_string(),
+    }
+}
+
 /// Drive one connection's session lifecycle to completion.
 pub async fn handle_connection(
     kernel: Arc<Kernel>,
     mut conn: Connection,
     shutdown: CancellationToken,
 ) -> Result<(), KernelError> {
-    let peer = *conn.peer();
+    let peer = conn.peer().clone();
 
     // 1. Mandatory OpenSession handshake.
     let first = match conn.recv::<proto::ClientFrame>().await? {
@@ -195,12 +219,27 @@ pub async fn handle_connection(
     };
 
     // 2. Resolve OS user identity for this peer.
-    let name = lookup_local_user(peer.uid).unwrap_or_else(|| OsUserName {
-        username: format!("user-{}", peer.uid),
-        display_name: format!("UID {}", peer.uid),
+    //
+    // R39: a Windows named-pipe peer carries a real SID and no uid, so the
+    // branch is on what the transport supplied, not on `cfg` — see
+    // `uid_or_sid_for`. Every Unix peer takes the same path it always did.
+    let uid_or_sid = uid_or_sid_for(&peer);
+    let name = match peer.sid.as_deref() {
+        Some(sid) => lookup_local_user_by_sid(sid),
+        None => lookup_local_user(peer.uid),
+    }
+    .unwrap_or_else(|| match peer.sid.as_deref() {
+        Some(sid) => OsUserName {
+            username: format!("user-{sid}"),
+            display_name: format!("SID {sid}"),
+        },
+        None => OsUserName {
+            username: format!("user-{}", peer.uid),
+            display_name: format!("UID {}", peer.uid),
+        },
     });
     let os_user = OsUserInfo {
-        uid_or_sid: peer.uid.to_string(),
+        uid_or_sid: uid_or_sid.clone(),
         username: name.username,
         display_name: name.display_name,
     };
@@ -210,7 +249,7 @@ pub async fn handle_connection(
         Ok(u) => u,
         Err(IdentityError::AutoCreateRefused) => {
             tracing::error!(
-                peer_uid = peer.uid,
+                peer = %uid_or_sid,
                 "auto-create refused; should be unreachable under peer-cred verification"
             );
             send_error(
@@ -291,49 +330,27 @@ pub async fn handle_connection(
     let session = kernel.identity.open_session(&user, client).await?;
     let session_id = session.id;
 
-    // 5. Instantiate the user's session-bound capability templates.
-    //    Each template instantiation emits its own `capability.issued`
-    //    audit entry; we report the count to the client so it can decide
-    //    whether to call ListCapabilities for the IDs.
-    let bindings = kernel.identity.list_role_bindings(user.id).await?;
-    let role_ids: Vec<String> = bindings.iter().map(|rb| rb.role_id.clone()).collect();
-    let issued = kernel
-        .capabilities
-        .instantiate_session_capabilities(&role_ids, user.id, session_id)
-        .await?;
-
-    // 6. Send OpenSessionResponse echoing the handshake request_id.
-    let response = proto::OpenSessionResponse {
-        session_id: session.id.to_string(),
-        user_id: user.id.to_string(),
-        user_handle: user.handle.clone(),
-        bindings: bindings
-            .into_iter()
-            .map(|rb| proto::RoleBinding {
-                role_id: rb.role_id,
-                scope: rb.scope,
-            })
-            .collect(),
-        expires_at: session
-            .expires_at
-            .format(&Rfc3339)
-            .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
-        capabilities_issued: issued.len() as u32,
-    };
-    conn.send(&proto::ServerFrame {
-        request_id,
-        body: Some(proto::server_frame::Body::OpenSession(response)),
-    })
-    .await?;
-
-    // 7. Dispatch loop. `close_reason` is set on every exit path so the
-    //    final `close_session` records what caused the disconnect.
+    // 5-7. Everything from here on runs inside `run_session`, whose Result is
+    //    CAPTURED rather than `?`-propagated (M10/R33). Four `?`s used to sit
+    //    between the session-creating call above and the cleanup below — the
+    //    role-binding read, the template instantiation, the handshake
+    //    response write, and the dispatch loop — and each of the first three
+    //    returned with the `sessions` row open, its 7 session-bound
+    //    capabilities live, and its async jobs undropped, contradicting this
+    //    module's own "on exit it always emits session.closed". The everyday
+    //    driver is not an attacker: it is a client that dies between
+    //    `OpenSession` and the response, which AF_UNIX surfaces promptly as
+    //    EPIPE on the write.
+    //
+    //    `close_reason` is set on every exit path so the final `close_session`
+    //    records what caused the disconnect.
     let mut close_reason: &'static str = "client_disconnect";
-    let dispatch_result = run_dispatch(
+    let dispatch_result = run_session(
         &kernel,
         &mut conn,
         &user,
-        session_id,
+        &session,
+        request_id,
         &shutdown,
         &mut close_reason,
     )
@@ -375,6 +392,72 @@ pub async fn handle_connection(
     }
 
     dispatch_result
+}
+
+/// The close reason recorded when a session never reached its dispatch loop
+/// — the role-binding read, the template instantiation, or the handshake
+/// response write failed (M10/R33). Distinct from `client_disconnect` on
+/// purpose: an operator reading the chain must be able to tell a session that
+/// served requests and ended from one that never opened for business.
+const CLOSE_REASON_SETUP_FAILED: &str = "session_setup_failed";
+
+/// Session setup (the capability instantiation + the handshake response) and
+/// then the dispatch loop, separated from [`handle_connection`] so that its
+/// cleanup — job drop, capability revoke, `session.closed` — runs on EVERY
+/// exit path, not only on the ones that reach the loop.
+async fn run_session(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    user: &proxenos_identity::User,
+    session: &proxenos_identity::Session,
+    request_id: u64,
+    shutdown: &CancellationToken,
+    close_reason: &mut &'static str,
+) -> Result<(), KernelError> {
+    // Instantiate the user's session-bound capability templates. Each
+    // instantiation emits its own `capability.issued` audit entry; we report
+    // the count to the client so it can decide whether to call
+    // ListCapabilities for the IDs.
+    let setup = async {
+        let bindings = kernel.identity.list_role_bindings(user.id).await?;
+        let role_ids: Vec<String> = bindings.iter().map(|rb| rb.role_id.clone()).collect();
+        let issued = kernel
+            .capabilities
+            .instantiate_session_capabilities(&role_ids, user.id, session.id)
+            .await?;
+
+        // Send OpenSessionResponse echoing the handshake request_id.
+        let response = proto::OpenSessionResponse {
+            session_id: session.id.to_string(),
+            user_id: user.id.to_string(),
+            user_handle: user.handle.clone(),
+            bindings: bindings
+                .into_iter()
+                .map(|rb| proto::RoleBinding {
+                    role_id: rb.role_id,
+                    scope: rb.scope,
+                })
+                .collect(),
+            expires_at: session
+                .expires_at
+                .format(&Rfc3339)
+                .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
+            capabilities_issued: issued.len() as u32,
+        };
+        conn.send(&proto::ServerFrame {
+            request_id,
+            body: Some(proto::server_frame::Body::OpenSession(response)),
+        })
+        .await?;
+        Ok::<(), KernelError>(())
+    }
+    .await;
+    if let Err(e) = setup {
+        *close_reason = CLOSE_REASON_SETUP_FAILED;
+        return Err(e);
+    }
+
+    run_dispatch(kernel, conn, user, session.id, shutdown, close_reason).await
 }
 
 /// Inner request loop, separated so the cleanup in
@@ -687,5 +770,51 @@ async fn run_dispatch(
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
             }
         }
+    }
+}
+
+// The `OsUserInfo.uid_or_sid` contract (`identity/src/lib.rs`: "Decimal UID on
+// Unix, SID on Windows"). Pure and cross-platform on purpose: the defect it
+// pins is Windows-only but the rule is not, and a Mjolnir-only test would let
+// a regression land green on every other lane.
+#[cfg(test)]
+mod os_identity_tests {
+    use super::uid_or_sid_for;
+    use proxenos_ipc::PeerInfo;
+
+    fn peer(uid: u32, sid: Option<&str>) -> PeerInfo {
+        PeerInfo {
+            uid,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: sid.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_unix_peer_is_its_decimal_uid() {
+        assert_eq!(uid_or_sid_for(&peer(501, None)), "501");
+        assert_eq!(uid_or_sid_for(&peer(0, None)), "0");
+    }
+
+    #[test]
+    fn a_peer_carrying_a_sid_is_that_sid_not_the_uid_placeholder() {
+        // The named-pipe transport supplies `uid: 0` as a placeholder AND a
+        // real SID. Reading the placeholder is the defect: every account on
+        // the machine collapses onto one "0" owner record.
+        let sid = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        assert_eq!(uid_or_sid_for(&peer(0, Some(sid))), sid);
+    }
+
+    #[test]
+    fn two_accounts_do_not_collapse_onto_one_identity() {
+        let a = "S-1-5-21-720390108-2935705586-3133287330-1000";
+        let b = "S-1-5-21-720390108-2935705586-3133287330-1001";
+        assert_ne!(
+            uid_or_sid_for(&peer(0, Some(a))),
+            uid_or_sid_for(&peer(0, Some(b)))
+        );
     }
 }

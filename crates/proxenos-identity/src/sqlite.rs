@@ -206,7 +206,27 @@ impl IdentityStore for SqliteIdentityStore {
             None,
             None,
         );
-        self.audit.append(event).await?;
+        if let Err(e) = self.audit.append(event).await {
+            // Compensating delete (M10/R33), the credential broker's
+            // backend-first idiom. The INSERT above has already committed and
+            // the caller never learns the id on this path, so an orphaned row
+            // would be a live `sessions` entry nothing can ever close — and
+            // there is no expiry sweep to collect it. Nothing references the
+            // row yet: the append that would have is the one that just failed.
+            if let Err(delete_err) = sqlx::query("DELETE FROM sessions WHERE id = ?")
+                .bind(session_id.to_string())
+                .execute(&self.pool)
+                .await
+            {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %delete_err,
+                    "session.opened audit append failed AND the compensating \
+                     delete failed; an unclosable sessions row remains"
+                );
+            }
+            return Err(e.into());
+        }
 
         Ok(Session {
             id: SessionId(session_id),
@@ -435,6 +455,75 @@ mod tests {
             Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
         let identity = SqliteIdentityStore::new(store.pool().clone(), audit.clone());
         (identity, audit, store, tmp)
+    }
+
+    /// An [`AuditLog`] whose `append` always fails — the only way to reach
+    /// `open_session`'s compensating-delete path deterministically (M10/R33).
+    struct AppendAlwaysFails;
+
+    #[async_trait]
+    impl AuditLog for AppendAlwaysFails {
+        async fn append(
+            &self,
+            _event: proxenos_audit::AuditEvent,
+        ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+            Err(proxenos_audit::AuditError::ChainBroken(0))
+        }
+
+        async fn query(
+            &self,
+            _filter: proxenos_audit::AuditQuery,
+        ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+            Ok(vec![])
+        }
+
+        async fn verify_chain(
+            &self,
+            _fast: bool,
+        ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+            unreachable!("not exercised")
+        }
+    }
+
+    /// M10/R33 — `open_session` INSERTs the row and THEN appends
+    /// `session.opened`, so an append failure used to leave a live `sessions`
+    /// row whose id the caller never learns. `close_session` has exactly one
+    /// production caller and nothing sweeps `sessions` by `expires_at`, so
+    /// that row would have been unclosable for the life of the database.
+    #[tokio::test]
+    async fn open_session_deletes_its_row_when_the_audit_append_fails() {
+        let tmp = TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        // The user is created through a WORKING audit log, so only the
+        // session append is the injected failure.
+        let good: Arc<dyn AuditLog> =
+            Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
+        let seeder = SqliteIdentityStore::new(store.pool().clone(), good);
+        let user = seeder
+            .get_or_create_local_user(sample_os_user("1000", "alice"))
+            .await
+            .unwrap();
+
+        let identity = SqliteIdentityStore::new(store.pool().clone(), Arc::new(AppendAlwaysFails));
+        let err = identity
+            .open_session(&user, sample_client())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, IdentityError::Audit(_)),
+            "the append failure is reported, not swallowed: {err:?}"
+        );
+
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            rows, 0,
+            "the committed row is compensated away; an orphan here can never \
+             be closed and no sweep exists to collect it"
+        );
+        store.close().await;
     }
 
     fn sample_os_user(uid: &str, username: &str) -> OsUserInfo {

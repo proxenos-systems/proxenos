@@ -16,7 +16,8 @@
 //! The native-Windows sandbox tier is the HCS Linux-UVM backend (ADR 0013) —
 //! there is no WSL2 path; this `cfg(windows)` seam (named-pipe listener +
 //! HvSocket adoption + `PeerInfo.vm_id`) is its foundation (v1.0/phase-12
-//! M12.1). `vsock` (macOS/Linux) and `user_lookup` (UID↔name) stay Unix-only.
+//! M12.1). `vsock` (macOS/Linux) stays Unix-only; `user_lookup` (UID↔name on
+//! Unix, SID↔name on Windows) is compiled everywhere with a per-platform arm.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
 
@@ -81,6 +82,6 @@ pub use transport::{
     AdmissionHook, CloseCause, IrohConn, IrohTransport, MembershipView, MeshConn, MeshError,
     MeshId, MeshStream, MeshTransport, PathKind, PathMetrics,
 };
-pub use user_lookup::{OsUserName, lookup_local_user};
+pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

@@ -24,7 +24,11 @@
 # old `binary(native_linux)` filter.
 #
 # Plain `cargo test` (no nextest) stays correct independently: it runs binaries
-# one-at-a-time and each hazard test holds the in-process guard.
+# one-at-a-time and each hazard test either holds the in-process guard or
+# declines to run. The one decliner is proxenos-ipc's `accept_resilience`: it
+# lowers the PROCESS's `RLIMIT_NOFILE`, which no in-process guard can make safe
+# for the sibling tests sharing that binary's threads, so it self-skips when
+# `NEXTEST` is unset rather than starving them.
 
 [test-groups]
 serial-sandboxes = { max-threads = 1 }

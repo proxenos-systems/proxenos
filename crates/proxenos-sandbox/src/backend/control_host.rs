@@ -248,11 +248,18 @@ impl ControlHost {
                 .send_credential_env(hello.sandbox_id, pending, &outgoing)
                 .await
         {
+            // R25: the error names how many of how many were delivered, so
+            // this line is interpretable against the `handle.used` audit
+            // entries the resolution already wrote. Still non-fatal: the
+            // handshake is post-create and asynchronous, so there is no
+            // create call left to fail — the sandbox runs with whatever env
+            // was delivered.
             tracing::warn!(
                 backend = self.backend_name,
                 sandbox_id = %hello.sandbox_id,
                 error = %e,
-                "credential delivery failed; agent will see env vars as unset"
+                "credential delivery incomplete; the agent will see the undelivered env \
+                 vars as unset"
             );
         }
 
@@ -275,16 +282,43 @@ impl ControlHost {
     /// `CredentialEnv` frame, and push it onto the
     /// LiveControlChannel's outgoing mpsc. The owner task handles
     /// the post-send scrub.
+    ///
+    /// **Partial resolution DELIVERS what it resolved (R25).** The loop is not
+    /// transactional and cannot be made so here: each
+    /// `use_handle_from_sandbox` irreversibly burns a `use_count_limit` slot
+    /// and audits `handle.used` before the next entry is attempted. Pre-fix a
+    /// failure at entry N `?`-returned, so entries 0..N-1 were SPENT and
+    /// AUDITED while the frame was never sent — and the caller had already
+    /// taken the `pending_credentials` entry, so there was no retry. The
+    /// sandbox booted with EVERY credential env var unset while the audit
+    /// trail said the handles were used: an uninterpretable trail plus a
+    /// silent, unrecoverable failure.
+    ///
+    /// So on a failure at entry N this now:
+    ///
+    /// 1. stops — entry N+1 is never spent after N failed;
+    /// 2. sends the entries 0..N-1 that WERE resolved, because those uses are
+    ///    already charged and audited and dropping them converts a charged use
+    ///    into nothing at all;
+    /// 3. returns the error, naming how many of how many were delivered, so
+    ///    the caller's log says what the audit trail means.
+    ///
+    /// A true fix for the burn needs a broker-side reservation
+    /// (resolve-all-then-charge), which is a broker design change, not a
+    /// sandbox-layer one, and is out of scope here.
     async fn send_credential_env(
         &self,
         sandbox_id: SandboxId,
         pending: PendingCredentials,
         outgoing: &mpsc::Sender<SandboxControlFrame>,
     ) -> Result<(), SandboxError> {
+        let total = pending.entries.len();
         let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(pending.entries.len());
+            Vec::with_capacity(total);
+        let mut failure: Option<(String, SandboxError)> = None;
+
         for entry in pending.entries {
-            let secret = self
+            let resolved = self
                 .broker
                 .use_handle_from_sandbox(
                     entry.handle_id,
@@ -293,29 +327,61 @@ impl ControlHost {
                     sandbox_id,
                 )
                 .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
-            let value = std::str::from_utf8(secret.as_bytes())
-                .map_err(|_| {
-                    SandboxError::Backend(
-                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
-                    )
-                })?
-                .to_string();
-            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                name: entry.name,
-                value,
-            });
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))
+                .and_then(|secret| {
+                    std::str::from_utf8(secret.as_bytes())
+                        .map(|v| v.to_string())
+                        .map_err(|_| {
+                            SandboxError::Backend(
+                                "credential bytes are not valid UTF-8 (cannot deliver as env)"
+                                    .into(),
+                            )
+                        })
+                });
+            match resolved {
+                Ok(value) => entries.push(proxenos_proto::sandbox_control::CredentialEntry {
+                    name: entry.name,
+                    value,
+                }),
+                Err(e) => {
+                    // Stop here: never spend entry N+1 after N failed.
+                    failure = Some((entry.name, e));
+                    break;
+                }
+            }
         }
 
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::CredentialEnv(
-                proxenos_proto::sandbox_control::CredentialEnv { entries },
-            )),
-        };
-        outgoing
-            .send(frame)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        let delivered = entries.len();
+        // Deliver what was resolved even on the failure path — those uses are
+        // already charged and audited.
+        if !entries.is_empty() {
+            let frame = SandboxControlFrame {
+                body: Some(ScfBody::CredentialEnv(
+                    proxenos_proto::sandbox_control::CredentialEnv { entries },
+                )),
+            };
+            outgoing
+                .send(frame)
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        }
+
+        if let Some((name, error)) = failure {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %sandbox_id,
+                failed_entry = %name,
+                delivered,
+                total,
+                error = %error,
+                "credential resolution failed partway; delivered the entries already charged \
+                 and stopped — the remaining handles were NOT spent"
+            );
+            return Err(SandboxError::Backend(format!(
+                "credential resolution failed at {name:?} after delivering {delivered} of \
+                 {total} entries: {error}"
+            )));
+        }
         Ok(())
     }
 
@@ -368,11 +434,19 @@ impl ControlHost {
         let wall_time_ms = command.wall_time.as_millis() as u64;
 
         // Register active-exec slot BEFORE sending the request.
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+        // Lift the channel out and drop the read guard BEFORE taking
+        // `active_execs` — that mutex is held by the owner task's
+        // routing path across a bounded send, so holding the
+        // write-preferring `live_control_channels` read lock over it
+        // is a narrower instance of R21.
+        let ch = {
             let channels = self.live_control_channels.read().await;
-            let Some(ch) = channels.get(&sandbox_id) else {
-                return Err(SandboxError::NotFound);
-            };
+            channels.get(&sandbox_id).cloned()
+        };
+        let Some(ch) = ch else {
+            return Err(SandboxError::NotFound);
+        };
+        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
             let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
             let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
             let (exit_tx, exit_rx) = oneshot::channel();
@@ -547,8 +621,18 @@ impl ControlHost {
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
         let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
-        let Some(ch) = channels.get(&sandbox_id) else {
+        // Lift the channel out and DROP the read guard before
+        // `start_attach`, which awaits an audit write and a bounded(64)
+        // `outgoing.send`. tokio's `RwLock` is write-preferring, so a
+        // reader parked on a full channel queues `destroy`'s writer and
+        // every later reader behind it — one sandbox's non-draining
+        // consumer would wedge the whole backend's control plane (R21).
+        // This is the shape `signal` and `exec_in` already use.
+        let ch = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).cloned()
+        };
+        let Some(ch) = ch else {
             return Err(SandboxError::NotFound);
         };
         ch.start_attach(
@@ -609,9 +693,15 @@ impl ControlHost {
         self.audit.append_or_log(event).await;
     }
 
+    /// Drop an exec's routing slot. The channel is lifted out and the
+    /// read guard dropped before `active_execs` is taken — same
+    /// reasoning as `exec_in` (R21).
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
-        if let Some(ch) = channels.get(&sandbox_id) {
+        let ch = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).cloned()
+        };
+        if let Some(ch) = ch {
             ch.active_execs.lock().await.remove(&exec_id);
         }
     }
@@ -671,6 +761,20 @@ pub(crate) async fn send_handshake_error(
         .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
 }
 
+/// Wall-clock budget for the FIRST frame on an accepted control-channel
+/// connection.
+///
+/// The per-sandbox control listener is guest-reachable: on Linux the guest
+/// dials the bind-mounted UDS, on the VM tiers it dials the per-VM vsock /
+/// HvSocket port. A peer that connects and then says nothing held the
+/// accepting task, its descriptor and (on the VM tiers) the accept loop for
+/// the daemon's lifetime — the same shape as the egress proxy's head read,
+/// one connection per sandbox rather than unbounded, and still guest-driven.
+/// One budget for the whole read, not per byte. Generous: the entrypoint
+/// sends its hello as its first act after connecting, so only a peer that is
+/// broken or hostile can reach this.
+const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Read the first frame off an accepted control-channel connection,
 /// require a `SandboxControlHello` bound to THIS listener's
 /// `sandbox_id`, and decode it. The caller (a per-backend
@@ -687,19 +791,33 @@ pub(crate) async fn send_handshake_error(
 /// string and MUST stay byte-identical per backend: `"this listener"`
 /// (Linux UDS) / `"this listener's VM"` (AVF) / `"this listener's
 /// UVM"` (HCS).
+///
+/// The first read carries `CONTROL_HELLO_DEADLINE`; elapsing drops the
+/// connection without a wire response, the same as a peer that closes before
+/// speaking. Every other rejection below still sends its exact per-copy wire
+/// string first.
 pub(crate) async fn read_bound_control_hello(
     conn: &mut Connection,
     sandbox_id: SandboxId,
     listener_label: &'static str,
 ) -> Result<SandboxControlHello, SandboxError> {
-    let frame: ipc::ClientFrame = match conn.recv().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
+    let first = tokio::time::timeout(CONTROL_HELLO_DEADLINE, conn.recv::<ipc::ClientFrame>()).await;
+    let frame: ipc::ClientFrame = match first {
+        Ok(Ok(Some(f))) => f,
+        Ok(Ok(None)) => {
             return Err(SandboxError::Backend(
                 "peer closed before first frame".into(),
             ));
         }
-        Err(e) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+        Ok(Err(e)) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+        // Nothing was said, so there is nothing to answer and no
+        // `request_id` to answer it on: drop, exactly as the peer-closed arm
+        // above does. No wire string changes.
+        Err(_) => {
+            return Err(SandboxError::Backend(
+                "peer sent no first frame within the control-hello deadline".into(),
+            ));
+        }
     };
     let hello = match frame.body {
         Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
@@ -949,6 +1067,58 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// A peer that connects to its per-sandbox control listener and then
+    /// says nothing is dropped once `CONTROL_HELLO_DEADLINE` elapses.
+    ///
+    /// `start_paused` drives the 30 s budget in zero wall-clock time: with
+    /// the read pending and nothing else runnable, tokio advances the clock
+    /// to the timer. Pre-fix `conn.recv()` awaits the silent peer forever and
+    /// this test hangs rather than failing — which is the shape of the defect.
+    #[tokio::test(start_paused = true)]
+    async fn silent_peer_is_dropped_at_the_control_hello_deadline() {
+        let (mut daemon, _guest) = conn_pair();
+        // `_guest` is held open and silent: a peer that closed would take the
+        // "peer closed before first frame" arm instead, which is a different
+        // rejection and was never the defect.
+        let err = read_bound_control_hello(&mut daemon, SandboxId(Uuid::new_v4()), "this listener")
+            .await
+            .expect_err("a silent peer must not be waited on forever");
+        assert!(
+            err.to_string().contains("control-hello deadline"),
+            "expected the deadline rejection, got: {err}"
+        );
+    }
+
+    /// The control for the case above, under the SAME paused clock: a peer
+    /// that sends its hello promptly is read normally. Without this a
+    /// `read_bound_control_hello` that simply always failed would satisfy the
+    /// deadline test, so this is what makes the deadline discriminate on
+    /// silence rather than on being called.
+    #[tokio::test(start_paused = true)]
+    async fn prompt_peer_is_read_under_the_same_deadline() {
+        let (mut daemon, mut guest) = conn_pair();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        guest
+            .send(&ipc::ClientFrame {
+                request_id: 77,
+                body: Some(ipc::client_frame::Body::SandboxControlHello(
+                    ipc::SandboxControlHello {
+                        sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                        nonce: vec![3u8; 32],
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+
+        let hello = read_bound_control_hello(&mut daemon, sandbox_id, "this listener")
+            .await
+            .expect("a prompt hello must still be read");
+        assert_eq!(hello.sandbox_id, sandbox_id);
+        assert_eq!(hello.request_id, 77);
+        assert_eq!(hello.nonce, [3u8; 32]);
     }
 
     /// Happy path through the shared host with a stub attributor:
@@ -1225,5 +1395,340 @@ mod tests {
 
         // Only after delivery is the channel exposed.
         assert!(th.host.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// R25 (repo-correctness hardening): a partial credential resolution
+    /// DELIVERS what it resolved, and spends nothing after the failure.
+    ///
+    /// The loop is not transactional: each `use_handle_from_sandbox`
+    /// irreversibly burns a `use_count_limit` slot and audits `handle.used`
+    /// before the next entry is attempted. Pre-fix a failure at entry N
+    /// `?`-returned, so entries 0..N-1 were SPENT and AUDITED while the frame
+    /// was never sent — and the caller had already taken the
+    /// `pending_credentials` entry, so there was no retry. The sandbox booted
+    /// with EVERY credential env var unset while the audit trail said the
+    /// handles were used.
+    ///
+    /// Three entries: the first resolves, the second is revoked, the third
+    /// must never be touched.
+    #[tokio::test]
+    async fn a_partial_credential_resolution_delivers_what_it_resolved() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+
+        let manage_pass = th
+            .capabilities
+            .check(
+                th.capabilities
+                    .issue(
+                        CapabilityGrant::CredentialManage,
+                        CapabilityBinding::Session(session_id),
+                        user_id,
+                        session_id,
+                        None,
+                        "test.cred_manage".into(),
+                    )
+                    .await
+                    .unwrap()
+                    .id,
+                &CapabilityGrant::CredentialManage,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.enroll".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let credential = th
+            .host
+            .broker
+            .enroll(
+                manage_pass,
+                user_id,
+                "test-provider".into(),
+                CredentialKind::Generic,
+                "test-label".into(),
+                vec![],
+                Secret::new(b"shared-secret-bytes".to_vec()),
+                None,
+                session_id,
+            )
+            .await
+            .unwrap();
+
+        // Three handles over the one credential, one per env name.
+        let names = ["FIRST", "SECOND", "THIRD"];
+        let mut handles = Vec::new();
+        for name in names {
+            let operation = CredentialOperation::EnvInject(name.to_string());
+            let grant = CapabilityGrant::CredentialUse {
+                credential_ids: vec![credential.id],
+                operations: vec![operation.clone()],
+            };
+            let use_pass = th
+                .capabilities
+                .check(
+                    th.capabilities
+                        .issue(
+                            grant.clone(),
+                            CapabilityBinding::Session(session_id),
+                            user_id,
+                            session_id,
+                            None,
+                            "test.cred_use".into(),
+                        )
+                        .await
+                        .unwrap()
+                        .id,
+                    &grant,
+                    CheckContext {
+                        calling_task: None,
+                        calling_session: session_id,
+                        calling_sandbox: None,
+                        operation_summary: "test.issue_handle".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let handle = th
+                .host
+                .broker
+                .issue_handle(
+                    use_pass,
+                    credential.id,
+                    None,
+                    Some(session_id),
+                    vec![operation.clone()],
+                    std::time::Duration::from_secs(60),
+                    Some(1),
+                    session_id,
+                )
+                .await
+                .unwrap();
+            handles.push((name, handle, operation));
+        }
+
+        // Make the SECOND fail.
+        th.host
+            .broker
+            .revoke_handle(handles[1].1.id, "test.partial".into(), session_id)
+            .await
+            .unwrap();
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &handles[0].1.authorizing_capability.to_string(),
+        )
+        .await;
+
+        let pending = PendingCredentials {
+            owning_task: None,
+            entries: handles
+                .iter()
+                .map(|(name, handle, operation)| PendingCredentialEntry {
+                    name: (*name).to_string(),
+                    handle_id: handle.id,
+                    operation: operation.clone(),
+                })
+                .collect(),
+        };
+
+        let (tx, mut rx) = mpsc::channel::<SandboxControlFrame>(4);
+        let err = th
+            .host
+            .send_credential_env(sandbox_id, pending, &tx)
+            .await
+            .expect_err("a revoked handle must surface as an error");
+
+        // 1. What resolved was DELIVERED — those uses are already charged.
+        let frame = rx.try_recv().expect(
+            "the entries already charged must still reach the guest; pre-fix the frame was \
+             never sent and the sandbox saw every credential env var unset",
+        );
+        let Some(ScfBody::CredentialEnv(env)) = frame.body else {
+            panic!("expected a CredentialEnv frame");
+        };
+        assert_eq!(env.entries.len(), 1);
+        assert_eq!(env.entries[0].name, "FIRST");
+        assert_eq!(env.entries[0].value, "shared-secret-bytes");
+
+        // 2. Nothing after the failure was spent.
+        let third = th
+            .host
+            .broker
+            .get_handle(handles[2].1.id)
+            .await
+            .unwrap()
+            .expect("the third handle still exists");
+        assert_eq!(
+            third.use_count, 0,
+            "entry N+1 must never be spent after entry N failed"
+        );
+
+        // 3. And the charge on the first is real, which is exactly why it had
+        //    to be delivered.
+        let first = th
+            .host
+            .broker
+            .get_handle(handles[0].1.id)
+            .await
+            .unwrap()
+            .expect("the first handle still exists");
+        assert_eq!(first.use_count, 1);
+
+        // 4. And the error says what the audit trail means.
+        let rendered = err.to_string();
+        assert!(
+            rendered.contains("1 of 3"),
+            "the error must say how many of how many were delivered: {rendered}"
+        );
+    }
+
+    /// A `LiveControlChannel` whose `outgoing` is already FULL, so the
+    /// next `send` parks forever. The receiver is returned and must be
+    /// kept alive — dropping it closes the channel and `send` would
+    /// return `Err` instead of parking, which is the opposite of what
+    /// the wedge test needs to reproduce.
+    async fn saturated_channel() -> (LiveControlChannel, mpsc::Receiver<SandboxControlFrame>) {
+        let (tx, rx) = mpsc::channel::<SandboxControlFrame>(1);
+        tx.send(SandboxControlFrame { body: None })
+            .await
+            .expect("prime the channel to capacity");
+        (
+            LiveControlChannel {
+                outgoing: tx,
+                active_execs: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+                active_attaches: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            },
+            rx,
+        )
+    }
+
+    /// Issue a `SandboxExec` capability and check it, yielding the
+    /// `CapabilityCheckPass` the exec/attach doors require. Only
+    /// `pass.capability_id()` is read on these paths.
+    async fn exec_pass(
+        th: &TestHost,
+        user_id: UserId,
+        session_id: SessionId,
+    ) -> CapabilityCheckPass {
+        let grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["*".into()],
+        };
+        let cap = th
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                "test.sandbox_exec".into(),
+            )
+            .await
+            .unwrap();
+        th.capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.attach".into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    /// R21 (repo-correctness hardening): `attach_in` must not hold the
+    /// `live_control_channels` READ lock across the bounded `outgoing`
+    /// send inside `start_attach`.
+    ///
+    /// tokio's `RwLock` is write-preferring, so a reader parked on a
+    /// full channel queues `destroy`'s writer — and every subsequent
+    /// reader queues behind THAT writer. One sandbox whose exec
+    /// consumer stopped draining therefore wedges the entire backend's
+    /// control plane, not just itself. The consumer stall is easy to
+    /// reach: `route_pty_output`/`route_exec_output` park the owner
+    /// task, the owner task stops draining `outgoing_rx`, and
+    /// `outgoing` fills (N5, fixed in the same commit).
+    ///
+    /// Reproduces it directly: saturate `outgoing`, park `attach_in`
+    /// on it, then assert the teardown path's write-lock take still
+    /// completes.
+    #[tokio::test]
+    async fn attach_in_on_a_full_channel_does_not_block_the_teardown_writer() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        // `sandboxes.authorizing_capability` FK-references
+        // `capabilities`, so the pass has to exist before the row.
+        let pass = exec_pass(&th, user_id, session_id).await;
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &pass.capability_id().to_string(),
+        )
+        .await;
+
+        let (ch, _rx_keepalive) = saturated_channel().await;
+        th.host
+            .live_control_channels
+            .write()
+            .await
+            .insert(sandbox_id, ch);
+        let host = Arc::new(th.host);
+        let attaching = tokio::spawn({
+            let host = Arc::clone(&host);
+            async move {
+                host.attach_in(
+                    pass,
+                    sandbox_id,
+                    AttachCommand {
+                        argv: vec!["/bin/sh".into()],
+                        env: vec![],
+                        cwd: None,
+                        term: "xterm".into(),
+                        rows: 24,
+                        cols: 80,
+                    },
+                )
+                .await
+            }
+        });
+
+        // Let the attach reach (and park on) the saturated send.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(
+            !attaching.is_finished(),
+            "the attach must still be parked on the full channel for this test to mean anything"
+        );
+
+        // The teardown path every backend's destroy() runs.
+        let acquired = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            host.live_control_channels.write(),
+        )
+        .await;
+        assert!(
+            acquired.is_ok(),
+            "a parked attach_in must not block destroy()'s write lock — the whole backend's \
+             control plane wedges behind that writer"
+        );
+        drop(acquired);
+
+        attaching.abort();
     }
 }

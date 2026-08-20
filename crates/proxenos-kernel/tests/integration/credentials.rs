@@ -81,6 +81,16 @@ fn issue_handle_frame(
     use_count_limit: u32,
     use_cap: &str,
 ) -> proto::ClientFrame {
+    issue_handle_frame_with_ttl(req_id, credential_id, use_count_limit, use_cap, 3600)
+}
+
+fn issue_handle_frame_with_ttl(
+    req_id: u64,
+    credential_id: &str,
+    use_count_limit: u32,
+    use_cap: &str,
+    ttl_seconds: u64,
+) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::IssueHandle(
@@ -88,7 +98,7 @@ fn issue_handle_frame(
                 credential_id: credential_id.into(),
                 granted_to_task: String::new(),
                 allowed_operations: vec!["http_auth_bearer".into()],
-                ttl_seconds: 3600,
+                ttl_seconds,
                 use_count_limit,
                 use_capability_id: use_cap.into(),
             },
@@ -253,6 +263,75 @@ async fn rotate_and_revoke_own_credential() {
             assert!(r.metadata.expect("metadata present").revoked);
         }
         other => panic!("expected GetCredentialMetadata, got {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Repo-correctness hardening R9: `IssueHandleRequest.ttl_seconds` is a wire
+/// `uint64` and reached the broker with no range check at all, while every
+/// sibling field on the request has a `bad_request` arm.
+///
+/// Two distinct hazards, both asserted here:
+///
+/// - `u64::MAX` casts to `-1i64`, so `now + Duration::seconds(-1)` lands in the
+///   PAST — pre-fix the daemon minted a handle that was already expired
+///   (checked later at `h.expires_at <= now`) and answered `Ok`.
+/// - Anything past `OffsetDateTime`'s year-9999 ceiling (~2.5e11 s out) hit
+///   `impl Add<Duration> for OffsetDateTime`, which is
+///   `checked_add(..).expect(..)` — a PANIC in the dispatch connection task,
+///   which also skips the session cleanup on the way out.
+///
+/// The connection surviving to answer a fourth request is part of the
+/// assertion: a panicking handler takes the task with it.
+#[tokio::test]
+async fn an_out_of_range_handle_ttl_is_refused_not_minted_or_panicked() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+
+    let manage = wire_issue(&mut conn, 2, &CapabilityGrant::CredentialManage, "cm").await;
+    let cred = wire_enroll(&mut conn, 3, "ttl-range", &manage).await;
+    let cred_id = CredentialId(Uuid::parse_str(&cred).unwrap());
+    let use_cap = wire_issue(
+        &mut conn,
+        4,
+        &CapabilityGrant::CredentialUse {
+            credential_ids: vec![cred_id],
+            operations: vec![CredentialOperation::HttpAuthBearer],
+        },
+        "cu",
+    )
+    .await;
+
+    // (5) the wrap-negative arm, (6) the year-9999 panic arm, (7) one past the
+    // documented ceiling.
+    for (req_id, ttl) in [
+        (5u64, u64::MAX),
+        (6, 1u64 << 62),
+        (7, 10 * 365 * 24 * 60 * 60 + 1),
+    ] {
+        conn.send(&issue_handle_frame_with_ttl(
+            req_id, &cred, 0, &use_cap, ttl,
+        ))
+        .await
+        .unwrap();
+        let msg = expect_error(&mut conn, req_id, error_codes::BAD_REQUEST).await;
+        assert!(
+            msg.contains("ttl_seconds"),
+            "the refusal names the field: {msg}"
+        );
+    }
+
+    // The connection is still alive — no handler panicked. A legitimate TTL
+    // still mints.
+    conn.send(&issue_handle_frame_with_ttl(8, &cred, 0, &use_cap, 3600))
+        .await
+        .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::IssueHandle(_)) => {}
+        other => panic!("expected IssueHandle after the refusals, got {other:?}"),
     }
 
     drop(conn);

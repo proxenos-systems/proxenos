@@ -151,8 +151,13 @@ pub trait Broker: Send + Sync + std::fmt::Debug {
     /// Exactly one of `granted_to_task` and `granted_to_session`
     /// must be set; the broker rejects (0, 0) and (1, 1) with
     /// [`CredentialError::InvalidInput`]. The handle's
-    /// `expires_at` is `now + ttl`. `use_count_limit = None` means
-    /// unlimited.
+    /// `expires_at` is `now + ttl`, computed with `checked_add` and
+    /// refused as [`CredentialError::InvalidInput`] when the result is out of
+    /// range or lands in the past — a `ttl` past `OffsetDateTime`'s year-9999
+    /// ceiling would otherwise PANIC, and one whose seconds exceed `i64::MAX`
+    /// would wrap negative and mint an already-expired handle. The kernel's
+    /// dispatch door range-checks the wire `ttl_seconds` first; this keeps the
+    /// broker total for any caller. `use_count_limit = None` means unlimited.
     #[allow(clippy::too_many_arguments)]
     async fn issue_handle(
         &self,
@@ -705,9 +710,23 @@ impl Broker for BrokerImpl {
         }
 
         let now = OffsetDateTime::now_utc();
+        // CHECKED, not `+`. `impl Add<Duration> for OffsetDateTime` is
+        // `checked_add(..).expect("resulting value is out of range")` — a panic
+        // in whatever task called us — and `ttl.as_secs() as i64` is lossy:
+        // `ttl_seconds` is a wire `uint64`, so anything at or above 2^63 wraps
+        // NEGATIVE and mints a handle that is already expired instead of
+        // refusing it. Defense in depth: the dispatch door range-checks first
+        // (a `bad_request` for the caller), and this makes the broker itself
+        // total for any caller.
         let expires_at = now
-            + time::Duration::seconds(ttl.as_secs() as i64)
-            + time::Duration::nanoseconds(ttl.subsec_nanos() as i64);
+            .checked_add(time::Duration::seconds(ttl.as_secs() as i64))
+            .and_then(|t| t.checked_add(time::Duration::nanoseconds(i64::from(ttl.subsec_nanos()))))
+            // The lossy-cast arm: a wrapped-negative TTL lands in the past, and
+            // an already-expired handle must be a refusal, not a mint.
+            .filter(|t| *t >= now)
+            .ok_or(CredentialError::InvalidInput(
+                "ttl_seconds is out of range for a handle expiry",
+            ))?;
 
         let handle = CredentialHandle {
             id: HandleId(Uuid::new_v4()),

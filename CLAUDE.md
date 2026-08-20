@@ -77,8 +77,9 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **57**; workspace version **0.24.0** (the
-gortyn/phase-1 close). The full version history — every phase close and
+Registered audit kinds total **57**; workspace version **0.24.1** (the
+repo-correctness hardening batch — eight PRs, one patch; the `0.18.1`
+precedent). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -89,11 +90,20 @@ Deliberate pre-1.0 compromises (memory-backend gating, the launch-at-login
 operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release; detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
-Separately unscheduled and blocking nothing:
 [`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-— 40 confirmed repo-wide findings from the 2026-08-01 audit, **1 critical + 6
-high**, zero milestones implemented; the critical (fail-open landlock in the FC
-9p share server) is byzantion/9.3 code and still live.
+is **CLOSED at `0.24.1`**: all 40 audited findings plus six the re-verification
+sweep added (N1–N6) are fixed or explicitly deferred with reasoning, across
+eight PRs. Re-verification against this tree moved the severity totals the
+audit recorded — **1 critical + 11 high**, not 1 + 6 (R39, R23 and R-M4-subset
+came in higher). The critical, the fail-open landlock gate in the Firecracker
+9p share server, is FIXED: the create-time predicate now asks the LSM rather
+than parsing a kernel version, and the serving thread closes the connection
+instead of serving unconfined. Two items stay open by decision, not oversight
+— R23's durable half (an `unsafe` ObjC rewrite in a vendored crate, severable
+by design; the reachable defect is closed by the shipped mitigation) and N6
+(a registered-but-never-emitted audit kind, a governance question against the
+append-only-kinds invariant). Both are recorded in the PRD's deferred
+section.
 
 ## Naming conventions
 
@@ -225,6 +235,8 @@ back into this file.
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
   don't change the producer.
+- A proto3 scalar whose ZERO is a meaningful value carries explicit presence
+  (`optional`), never an overloaded default.
 - Every consequential audit event carries a requestor — the threaded
   `(actor_user, …)` tuple + the typed `Requestor` enum; no path collapses
   attribution to "the local operator" or assumes one user. `UserId` is the
@@ -267,8 +279,12 @@ back into this file.
   boundary.
 - Backend-first ordering for `enroll`/`rotate` (compensating delete if the
   metadata write fails after the backend write).
+- The backend reference is OPAQUE to the broker: `account_for` is the ONE
+  derivation, idempotent, and never re-implemented broker-side.
 - `use_handle` re-validates `authorizing_capability` on every call; the check
   order is load-bearing.
+- `ttl_seconds` is range-checked at the dispatch door and the broker's expiry
+  arithmetic is CHECKED — never a panic, never an already-expired mint.
 - Service-name segregation: prod `"proxenos"`, tests `"proxenos-test"`.
 - `credential.*` / `handle.*` kinds, `handle.use_denied` reasons, and the
   `credential.resolved` consumer set are append-only; `resolve_for_daemon` is
@@ -297,12 +313,26 @@ back into this file.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `SandboxControlHello.nonce` is never persisted.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
-  ALWAYS cgroup-scoped, never a raw `kill(pid)`.
+  ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
+  `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
+- Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
+  `ExitGate`; the winner owns the ROW, not uniformly the stop. Firecracker's
+  potentially unbounded reap is deliberately outside; other backend-specific
+  awaited cleanup remains inside, including Windows helper shutdown
+  (`docs/future/0090`).
+- Each Unix IPC listener holds one spare descriptor across `accept(2)` — best
+  effort, never a guarantee. A structural reserve-open failure degrades to
+  unreserved, and only exhaustion errors originating in reserve management are
+  substituted for the accept result; a real accept error may still classify
+  `Fatal`.
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
   the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
   refused at sandbox-create (`future/0013`).
+- Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
+  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
+  (all four backends), held for the connection's whole life.
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference); a further data-plane port needs the same documented
   justification.
@@ -325,6 +355,9 @@ back into this file.
 - Hosted pools are always `Resident`; credential failure IS probe failure
   (retry ONCE); resolved secrets never reach logs/errors/audit; no static
   price tables.
+- Destructive-empty binds EVERY adapter, and a PARTIAL catalog is the same
+  fault: no probe client follows a redirect, and every non-terminal pagination
+  exit is an `Err`.
 - The local engines are `Local`; LM Studio / vLLM / llama.cpp are dual-flavor
   — admitted on BOTH `flavor_admits_kind` arms and routing without
   `allow_hosted` (guard tests each); per-adapter probe rules are normative in
@@ -341,8 +374,12 @@ back into this file.
   reconcile is identity-checked `killpg` then orphan; no `unsafe`.
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
   typed); each connection serves on a dedicated landlocked thread — the SOLE
-  fs boundary, fail-closed on landlock-less kernels; symlink policy per ADR
-  0027 via the vendored `p9`.
+  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
+  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
+  vendored `p9`.
+- The share ceiling and the descriptor budget are ONE change: the bounded fid
+  table, the per-share reservation and `NOFILE_TARGET` move together, and a
+  create that cannot reserve refuses with the existing `unavailable` code.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
@@ -351,6 +388,12 @@ back into this file.
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe; HvSocket bind is SDDL-principal-gated.
+- The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
+  default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
+  placeholder is retired — an unreadable credential drops the client.
+- Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
+  keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
+  WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor);
   harness role = writable guest tmpfs, workspace = vp9fs share (the one 564
   port).
@@ -375,6 +418,8 @@ back into this file.
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
   append-only.
+- ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
+  three planes, request AND response; the over-cap refusal is flavor-shaped.
 
 ### Control-plane app + distribution
 - The app is an ordinary IPC client (Principle 17, no authority); Rust↔TS DTO
@@ -471,7 +516,8 @@ back into this file.
   never widens; out-of-ceiling dial hints STRIP, never refuse.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
-  half never enters proxd.
+  half never enters proxd. `mesh.snapshot_rejected` emission is bounded
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
@@ -522,6 +568,10 @@ back into this file.
   or human authorization) · disclosure — are
   [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
 - After implementation, run the acceptance gate locally before claiming ready.
+- A batch big enough to parallelise across agents follows
+  [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md): fan out
+  to author (a PR each, merging nothing), then integrate into ONE branch — a
+  fan-out is not a stack, and `main` still moves once.
 - **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
   close without a per-item close-text line:** what shipped, how it differs from
   the spec, and which test pins it — *and that the test was proved to

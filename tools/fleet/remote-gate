@@ -9,6 +9,9 @@
 #   tools/fleet/remote-gate fast       # inner-loop gate (fmt, clippy, nextest)
 #   tools/fleet/remote-gate <args...>  # passed straight to scripts/gate.sh
 #
+# Gates serialize against other heavy work on the box via tools/fleet/fleet-lock.sh
+# (exit 75 = the box was busy, distinct from a red gate). FLEET_LOCK=0 opts out.
+#
 # Config: copy tools/fleet/fleet.env.example -> tools/fleet/fleet.env (gitignored)
 # and set FLEET_LINUX_HOST etc. See tools/fleet/README.md.
 set -euo pipefail
@@ -29,6 +32,9 @@ source "$env_file"
 : "${FLEET_LINUX_DIR:=fleet/proxenos}"   # remote sync dir, relative to remote $HOME
 : "${FLEET_TOOLCHAIN_ENV:=}"             # file sourced on the remote (toolchain on PATH)
 : "${FLEET_BASE_IMAGE:=}"                # optional prebuilt rootfs path for the youki container tests
+: "${FLEET_LOCK:=1}"                     # 1 = serialize this gate against other heavy work on the box
+: "${FLEET_LOCK_WAIT:=3600}"             # seconds to wait for a busy box before refusing
+: "${FLEET_LOCK_ETA:=45}"                # minutes, for the blurb other waiters read
 
 # Prefer GNU rsync: macOS ships BSD openrsync, which mishandles --filter.
 rsync_bin="$(command -v rsync || true)"
@@ -42,14 +48,38 @@ if "$rsync_bin" --version 2>/dev/null | grep -qi openrsync; then
   fi
 fi
 
-# rsync won't create missing PARENT dirs of the destination; ensure it exists.
-ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""
+# Upload into a unique staging tree. The stable gate tree is promoted only
+# while holding the remote fleet lock, so a queued invocation cannot rewrite
+# sources underneath the gate currently running there.
+stage_suffix="$(date +%s)-$$-${RANDOM}"
+remote_stage="${FLEET_LINUX_DIR}.upload.${stage_suffix}"
+stage_q="$(printf '%q' "$remote_stage")"
+stage_owned=1
+cleanup_staged_upload() {
+  [[ "$stage_owned" == 1 ]] || return 0
+  ssh "${FLEET_LINUX_HOST}" "rm -rf -- ${stage_q}" >/dev/null 2>&1 || true
+  stage_owned=0
+}
+trap cleanup_staged_upload EXIT
+trap 'exit 130' INT TERM HUP
+ssh "${FLEET_LINUX_HOST}" "mkdir -p ${stage_q}"
 
-echo ">> sync  ${repo_root}  ->  ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
-"$rsync_bin" -az --delete \
+echo ">> stage ${repo_root}  ->  ${FLEET_LINUX_HOST}:${remote_stage}/"
+# `--checksum`, and a post-sync mtime bump, because `-a` PRESERVES the local
+# mtime: a file edited before the remote's last build finished arrives looking
+# OLDER than the artifact built from different content, cargo calls it fresh,
+# and the gate silently tests the PREVIOUS build. Observed twice during the
+# repo-correctness batch (2026-08-19) — once a remote run reported a clean pass
+# from a binary that did not contain the two tests being added, caught only
+# because the test COUNT did not move. A green gate that measured the wrong
+# tree is worse than a red one, so pay the checksum scan and the rebuild.
+# `.git` (no slash): a worktree's .git is a FILE, and `--exclude '.git/'`
+# matches only directories.
+"$rsync_bin" -az --delete --checksum \
   --filter=':- .gitignore' \
-  --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
-  "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+  --exclude '.git' --exclude 'target/' --exclude 'third_party/*/target/' \
+  --exclude 'app/src-tauri/gen' \
+  "${repo_root}/" "${FLEET_LINUX_HOST}:${remote_stage}/"
 
 # Build the remote command. Single-quoted env values (e.g. $HOME) are expanded by
 # the REMOTE shell, not locally.
@@ -67,12 +97,55 @@ for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 # concurrency exhausts the tmpfs — the FC live arms run via tools/m85/run-odin.sh,
 # one test per invocation.)
 base_img=""
-[[ -n "$FLEET_BASE_IMAGE" ]] && base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"${FLEET_BASE_IMAGE}\";"
+if [[ -n "$FLEET_BASE_IMAGE" ]]; then
+  remote_home_prefix='$HOME/'
+  if [[ "$FLEET_BASE_IMAGE" == "$remote_home_prefix"* ]]; then
+    base_image_rel="${FLEET_BASE_IMAGE#"$remote_home_prefix"}"
+    base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"\$HOME\"/$(printf '%q' "$base_image_rel");"
+  else
+    base_img="export PROXENOS_PREBUILT_BASE_IMAGE=$(printf '%q' "$FLEET_BASE_IMAGE");"
+  fi
+fi
 
-echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}"
+# Promotion and the gate are one locked child. Excluding target from the
+# stage->stable rsync both preserves the stable incremental cache and protects
+# it from --delete. The staging tree is removed on every child exit.
+promote="stage=\"\$PWD\"; stable=\"\${stage%.upload.*}\";
+cleanup_stage() { rm -rf \"\$stage\"; }
+trap cleanup_stage EXIT
+trap 'exit 130' INT TERM HUP
+mkdir -p \"\$stable\"
+rsync -a --delete --checksum \
+  --exclude .git --exclude target/ --exclude 'third_party/*/target/' \
+  --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
+cd \"\$stable\"
+find . -path ./target -prune -o -type f -print0 | xargs -0 touch
+${base_img} scripts/gate.sh${remote_args}"
+promote_q="$(printf '%q' "$promote")"
+
+# Serialize against other heavy work on the box. A full gate saturates it by
+# definition, so the lock is ON by default here — this is the one caller that
+# never has to judge whether its command is "heavy". `FLEET_LOCK=0` opts out for
+# an operator who knows the box is theirs. Light commands (ls, grep, tailing a
+# log) must NEVER be wrapped; making them queue behind a 40-minute gate is worse
+# than the contention it avoids. See tools/fleet/fleet-lock.sh.
+runner="bash -lc ${promote_q}"
+if [[ "$FLEET_LOCK" != 0 ]]; then
+  runner="tools/fleet/fleet-lock.sh --wait $(printf '%q' "$FLEET_LOCK_WAIT") \
+        --eta $(printf '%q' "$FLEET_LOCK_ETA") \
+        --name $(printf '%q' "gate${remote_args:-} (${USER:-?}@$(hostname -s 2>/dev/null || echo mac))") \
+        -- bash -lc ${promote_q}"
+fi
+
+echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}$([[ "$FLEET_LOCK" != 0 ]] && printf '  (serialized promotion)')"
 # -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
 # No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
 # from any native checkout, and overriding it makes tests that look for fixture
 # build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
-exec ssh -tt "$FLEET_LINUX_HOST" \
-  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} ${base_img} exec scripts/gate.sh${remote_args}"
+set +e
+ssh -tt "$FLEET_LINUX_HOST" "cd ${stage_q}; ${toolchain} exec ${runner}"
+gate_status=$?
+set -e
+cleanup_staged_upload
+trap - EXIT INT TERM HUP
+exit "$gate_status"

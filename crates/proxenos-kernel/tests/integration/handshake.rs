@@ -14,7 +14,8 @@
 
 #![cfg(unix)]
 
-use proxenos_audit::{AuditLog, SqliteAuditLog};
+use prost::Message;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
     CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, default_templates,
     encode_grant,
@@ -60,6 +61,12 @@ pub(crate) struct Harness {
 /// fakes (a sandbox registry, backend adapters) are passed as objects.
 #[derive(Default)]
 pub(crate) struct HarnessSeams {
+    /// Wrap the capability engine so `instantiate_session_capabilities`
+    /// fails. The ONE deterministic way to drive `handle_connection` off the
+    /// happy path AFTER `open_session` has created durable state (M10/R33) —
+    /// the alternative, a client that vanishes mid-handshake, races the
+    /// socket buffer.
+    pub(crate) fail_session_capability_instantiation: bool,
     pub(crate) pool_registry: bool,
     pub(crate) recipe_registry: bool,
     pub(crate) route_alias_registry: bool,
@@ -114,7 +121,12 @@ impl Harness {
             .seed_default_templates(default_templates())
             .await
             .unwrap();
-        let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+        let capabilities: Arc<dyn CapabilityEngine> = if seams.fail_session_capability_instantiation
+        {
+            Arc::new(FailsToInstantiate(Arc::new(engine)))
+        } else {
+            Arc::new(engine)
+        };
         let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
             store.pool().clone(),
             Box::new(MemoryBackend::new()),
@@ -248,6 +260,142 @@ impl Harness {
     }
 }
 
+/// A [`CapabilityEngine`] that delegates everything except
+/// `instantiate_session_capabilities`, which always fails. Pure test seam for
+/// M10/R33: it makes the post-`open_session` failure deterministic, where the
+/// real-world trigger (a client dying between `OpenSession` and the response,
+/// surfacing as EPIPE on the write) depends on socket-buffer timing.
+struct FailsToInstantiate(Arc<dyn CapabilityEngine>);
+
+#[async_trait::async_trait]
+impl CapabilityEngine for FailsToInstantiate {
+    async fn issue(
+        &self,
+        grant: CapabilityGrant,
+        binding: CapabilityBinding,
+        owner: proxenos_types::UserId,
+        issued_by: proxenos_types::SessionId,
+        expires_at: Option<time::OffsetDateTime>,
+        label: String,
+    ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
+        self.0
+            .issue(grant, binding, owner, issued_by, expires_at, label)
+            .await
+    }
+
+    async fn issue_from_template(
+        &self,
+        template_id: proxenos_types::CapabilityTemplateId,
+        binding: CapabilityBinding,
+        owner: proxenos_types::UserId,
+        issued_by: proxenos_types::SessionId,
+    ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
+        self.0
+            .issue_from_template(template_id, binding, owner, issued_by)
+            .await
+    }
+
+    async fn attenuate(
+        &self,
+        parent_id: proxenos_types::CapabilityId,
+        child_grant: CapabilityGrant,
+        binding: CapabilityBinding,
+        issued_by: proxenos_types::SessionId,
+        expires_at: Option<time::OffsetDateTime>,
+        label: String,
+    ) -> Result<proxenos_capabilities::Capability, proxenos_capabilities::CapabilityError> {
+        self.0
+            .attenuate(
+                parent_id,
+                child_grant,
+                binding,
+                issued_by,
+                expires_at,
+                label,
+            )
+            .await
+    }
+
+    async fn revoke(
+        &self,
+        id: proxenos_types::CapabilityId,
+        reason: String,
+        actor_session: proxenos_types::SessionId,
+    ) -> Result<u32, proxenos_capabilities::CapabilityError> {
+        self.0.revoke(id, reason, actor_session).await
+    }
+
+    async fn check(
+        &self,
+        id: proxenos_types::CapabilityId,
+        required: &CapabilityGrant,
+        context: proxenos_capabilities::CheckContext,
+    ) -> Result<proxenos_capabilities::CapabilityCheckPass, proxenos_capabilities::CapabilityError>
+    {
+        self.0.check(id, required, context).await
+    }
+
+    async fn get(
+        &self,
+        id: proxenos_types::CapabilityId,
+    ) -> Result<Option<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
+    {
+        self.0.get(id).await
+    }
+
+    async fn list_for_session(
+        &self,
+        session: proxenos_types::SessionId,
+    ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
+    {
+        self.0.list_for_session(session).await
+    }
+
+    async fn list_for_task(
+        &self,
+        task: proxenos_types::TaskId,
+    ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
+    {
+        self.0.list_for_task(task).await
+    }
+
+    async fn list_for_user(
+        &self,
+        user: proxenos_types::UserId,
+    ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
+    {
+        self.0.list_for_user(user).await
+    }
+
+    async fn find_session_template(
+        &self,
+        role_id: &str,
+        grant_kind: &str,
+    ) -> Result<
+        Option<proxenos_capabilities::CapabilityTemplate>,
+        proxenos_capabilities::CapabilityError,
+    > {
+        self.0.find_session_template(role_id, grant_kind).await
+    }
+
+    async fn instantiate_session_capabilities(
+        &self,
+        _role_ids: &[String],
+        _owner: proxenos_types::UserId,
+        _session: proxenos_types::SessionId,
+    ) -> Result<Vec<proxenos_types::CapabilityId>, proxenos_capabilities::CapabilityError> {
+        Err(proxenos_capabilities::CapabilityError::NotFound)
+    }
+
+    async fn revoke_session_capabilities(
+        &self,
+        session: proxenos_types::SessionId,
+        reason: &str,
+    ) -> Result<u32, proxenos_capabilities::CapabilityError> {
+        self.0.revoke_session_capabilities(session, reason).await
+    }
+}
+
 pub(crate) fn open_session_frame(req_id: u64) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
@@ -370,7 +518,7 @@ fn query_audit_frame(req_id: u64) -> proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::QueryAudit(
             proto::QueryAuditLogRequest {
-                since_sequence: 0,
+                since_sequence: None,
                 limit: 0,
                 event_kind_filter: String::new(),
             },
@@ -631,6 +779,106 @@ async fn session_lifecycle_in_process() {
     h.shutdown().await;
 }
 
+/// M10/R33 — the cleanup runs on a post-handshake failure too.
+///
+/// `handle_connection` had four `?`s between `open_session` (which creates a
+/// durable `sessions` row AND emits `session.opened`) and its cleanup block.
+/// Any of them returned with the row still open, the session's 7 session-bound
+/// capabilities still live, and its async jobs undropped — while the module
+/// doc claimed "on exit it always emits session.closed". Nothing collects the
+/// leak afterwards: `close_session` and `revoke_session_capabilities` each
+/// have exactly ONE production caller (this function), no query anywhere
+/// selects `sessions` by `expires_at`, and `SessionExpiredPayload` is a
+/// registered audit kind that no production code constructs.
+#[tokio::test]
+async fn a_failed_session_setup_still_closes_the_session_and_revokes_its_capabilities() {
+    let h = Harness::start_with_seams(HarnessSeams {
+        fail_session_capability_instantiation: true,
+        ..HarnessSeams::default()
+    })
+    .await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+
+    // The setup fails, so there is no OpenSessionResponse; the server drops
+    // the connection. Read until EOF (or the 5 s guard) so the assertions run
+    // after `handle_connection` has finished its cleanup.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Ok(Some(_)) = conn.recv::<proto::ServerFrame>().await {}
+    })
+    .await;
+    drop(conn);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    // 1. Exactly one session was opened, and it is CLOSED in the durable row.
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let rows: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, closed_at, close_reason FROM sessions")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1, "the handshake opened exactly one session");
+    let (session_id, closed_at, close_reason) = &rows[0];
+    assert!(
+        closed_at.is_some(),
+        "a session whose setup failed is left OPEN forever — nothing sweeps it"
+    );
+    assert_eq!(
+        close_reason.as_deref(),
+        Some("session_setup_failed"),
+        "the reason must distinguish a session that never opened for business \
+         from one that served requests and ended"
+    );
+
+    // 2. The audit chain shows the matching close, not a dangling open.
+    let opened = h
+        .kernel
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("session.opened".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let closed = h
+        .kernel
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("session.closed".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        closed.len(),
+        1,
+        "every session.opened has its session.closed — the module doc's \
+         'always' has to be true"
+    );
+
+    // 3. And no capability is left bound to the session. (This harness's
+    //    engine refuses to INSTANTIATE, so the interesting assertion is that
+    //    the revoke pass ran at all — it is the same pass that would strand
+    //    7 live rows had the failure come one step later, at the response
+    //    write.)
+    let session = proxenos_types::SessionId(uuid::Uuid::parse_str(session_id).unwrap());
+    let live: Vec<proxenos_capabilities::Capability> = h
+        .kernel
+        .capabilities
+        .list_for_session(session)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.revoked_at.is_none())
+        .collect();
+    assert!(live.is_empty(), "no capability outlives its session");
+
+    let chain = h.kernel.audit.verify_chain(false).await.unwrap();
+    assert!(chain.valid, "audit chain invalid: {chain:?}");
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn shutdown_signals_unavailable() {
     let h = Harness::start().await;
@@ -762,7 +1010,7 @@ async fn control_hello_on_the_host_socket_is_refused_by_name() {
 
 fn query_audit_filtered_frame(
     req_id: u64,
-    since: u64,
+    since: Option<u64>,
     limit: u32,
     kind: &str,
 ) -> proto::ClientFrame {
@@ -809,7 +1057,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 
     // The unfiltered baseline: template seeding + session.opened put several
     // entries of more than one kind on the chain before any test query.
-    conn.send(&query_audit_filtered_frame(2, 0, 0, ""))
+    conn.send(&query_audit_filtered_frame(2, None, 0, ""))
         .await
         .unwrap();
     let all = expect_query_audit(&mut conn, 2).await;
@@ -823,17 +1071,35 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     );
 
     // limit: exactly one row comes back.
-    conn.send(&query_audit_filtered_frame(3, 0, 1, ""))
+    conn.send(&query_audit_filtered_frame(3, None, 1, ""))
         .await
         .unwrap();
     let one = expect_query_audit(&mut conn, 3).await;
     assert_eq!(one.entries.len(), 1, "limit = 1 caps the page");
+    assert_eq!(
+        one.entries[0].sequence, 0,
+        "an absent cursor includes genesis"
+    );
 
-    // since_sequence is a lower bound (INCLUSIVE at the store — its doc
-    // comment says strictly-greater, a drift recorded in future/0074):
-    // querying from min_seq + 1 excludes the earliest entry under either
-    // reading, and the latest is still present.
-    conn.send(&query_audit_filtered_frame(4, min_seq + 1, 0, ""))
+    // The next cursor is explicitly sequence zero, which must differ from
+    // absence or a limit=1 pager repeats genesis forever.
+    conn.send(&query_audit_filtered_frame(31, Some(0), 1, ""))
+        .await
+        .unwrap();
+    let after_genesis = expect_query_audit(&mut conn, 31).await;
+    assert_eq!(after_genesis.entries.len(), 1);
+    assert!(
+        after_genesis.entries[0].sequence > 0,
+        "an explicit zero cursor advances past genesis"
+    );
+
+    // since_sequence is an EXCLUSIVE lower bound (`sequence > since_sequence`,
+    // as `AuditQuery::since_sequence`'s doc says and as both app-side cursor
+    // consumers assume; the store's SQL was inclusive until the
+    // repo-correctness hardening pass, R10b). This assertion is deliberately
+    // reading-agnostic — querying from min_seq + 1 excludes the earliest entry
+    // either way — so it needed no change with the SQL fix.
+    conn.send(&query_audit_filtered_frame(4, Some(min_seq + 1), 0, ""))
         .await
         .unwrap();
     let since = expect_query_audit(&mut conn, 4).await;
@@ -847,7 +1113,7 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     );
 
     // event_kind: only the named kind returns.
-    conn.send(&query_audit_filtered_frame(5, 0, 0, "session.opened"))
+    conn.send(&query_audit_filtered_frame(5, None, 0, "session.opened"))
         .await
         .unwrap();
     let kinds = expect_query_audit(&mut conn, 5).await;
@@ -865,6 +1131,12 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
 
     drop(conn);
     h.shutdown().await;
+}
+
+#[test]
+fn legacy_query_without_optional_cursor_decodes_as_chain_start() {
+    let request = proto::QueryAuditLogRequest::decode(&[][..]).unwrap();
+    assert_eq!(request.since_sequence, None);
 }
 
 /// Find the session's seeded capability of `grant_kind` over the wire and
@@ -1075,7 +1347,7 @@ fn query_peer_audit_frame(req_id: u64, device: &str) -> proto::ClientFrame {
         body: Some(proto::client_frame::Body::QueryPeerAudit(
             proto::QueryPeerAuditLogRequest {
                 peer_device_uuid: device.to_string(),
-                since_sequence: 0,
+                since_sequence: None,
                 limit: 0,
                 event_kind_filter: String::new(),
             },
@@ -1108,7 +1380,7 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
-        _since_sequence: u64,
+        _since_sequence: Option<u64>,
         _limit: u32,
         _event_kind_filter: String,
     ) -> Result<proxenos_kernel::a2a::PeerAuditReply, proxenos_kernel::a2a::PeerAuditError> {

@@ -60,10 +60,17 @@ vsock.workspace = true
 # `SECURITY_DESCRIPTOR` via `ConvertStringSecurityDescriptorToSecurityDescriptorW`
 # (Win32_Security_Authorization), wrapped in a `SECURITY_ATTRIBUTES`
 # (Win32_Security) and freed with `LocalFree` (Win32_Foundation, in the baseline).
+# R39 adds the token queries behind the host-pipe DACL and the peer SID:
+# OpenProcessToken/OpenThreadToken/GetCurrentProcess/GetCurrentThread
+# (Win32_System_Threading); GetTokenInformation/TOKEN_USER/RevertToSelf/
+# LookupAccountSidW ride Win32_Security, ConvertSidToStringSidW /
+# ConvertStringSidToSidW ride Win32_Security_Authorization, and
+# ImpersonateNamedPipeClient rides the baseline Win32_System_Pipes.
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
@@ -72,6 +79,14 @@ tokio = { workspace = true, features = ["full"] }
 tracing-subscriber.workspace = true
 # The `mesh` admit/reject loopback test generates throwaway iroh secret keys.
 rand_core = { workspace = true }
+
+# R39: the Windows seam tests assert the peer SID and the host pipe's DACL
+# against the CURRENT account, and `proxenos_hcs::current_user_sid()` is the
+# workspace's one public answer for that. Dev-only and Windows-only; acyclic in
+# the build graph because proxenos-hcs's edge back to proxenos-ipc is itself a
+# dev-dependency.
+[target.'cfg(windows)'.dev-dependencies]
+proxenos-hcs = { workspace = true }
 
 [lints]
 workspace = true
