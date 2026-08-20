@@ -440,7 +440,8 @@ fn merge_fleet_routes_a_fresh_peer_slice() {
         .backend(BackendBuilder::local(bid(1)).build())
         .pool(PoolBuilder::new(pid(1), bid(1), "local-model").build())
         .build();
-    snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+    let refusals = snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+    assert!(refusals.is_empty(), "a well-formed slice refuses nothing");
 
     let out = decide(
         &request("odin-only-model"),
@@ -481,7 +482,11 @@ fn merge_fleet_not_present_slice_near_misses_peer_unreachable() {
     fv.sync_presence(&std::collections::HashMap::new());
 
     let mut snap = SnapshotBuilder::new().build();
-    snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+    let refusals = snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+    assert!(
+        refusals.is_empty(),
+        "an absent peer is not a refused one — its pools still merge"
+    );
 
     let out = decide(
         &request("odin-only-model"),
@@ -522,7 +527,10 @@ fn merge_fleet_skips_a_view_colliding_with_a_local_backend() {
         .backend(BackendBuilder::local(bid(1)).build())
         .pool(PoolBuilder::new(pid(1), bid(1), "shared-model").build())
         .build();
-    snap.merge_fleet(&fv.read(t0));
+    let refusals = snap.merge_fleet(&fv.read(t0));
+    assert_eq!(refusals.backend_id_collisions, 1);
+    assert_eq!(refusals.pools_without_accepted_backend, 1);
+    assert_eq!(refusals.pool_id_collisions, 0);
 
     assert!(
         !snap.remote_backends.contains_key(&bid(1)),
@@ -573,7 +581,9 @@ fn merge_fleet_refuses_pool_id_cross_wiring_between_peers() {
     );
 
     let mut snap = SnapshotBuilder::new().build();
-    snap.merge_fleet(&fv.read(t0));
+    let refusals = snap.merge_fleet(&fv.read(t0));
+    assert_eq!(refusals.pool_id_collisions, 1);
+    assert_eq!(refusals.backend_id_collisions, 0);
 
     assert_eq!(snap.pools.len(), 1);
     assert_eq!(snap.pools[0].model_variant_id, "alpha-model");
@@ -606,7 +616,10 @@ fn merge_fleet_first_writer_wins_within_one_slice() {
     );
 
     let mut snap = SnapshotBuilder::new().build();
-    snap.merge_fleet(&fv.read(t0));
+    let refusals = snap.merge_fleet(&fv.read(t0));
+    assert_eq!(refusals.backend_id_collisions, 1, "the duplicate view");
+    assert_eq!(refusals.pool_id_collisions, 1, "the duplicate pool");
+    assert_eq!(refusals.pools_without_accepted_backend, 0);
 
     assert_eq!(snap.remote_backends[&bid(4)].view.concurrency_budget, 4);
     assert_eq!(snap.pools.len(), 1);
@@ -667,7 +680,12 @@ fn merge_fleet_refuses_a_second_peers_claim_on_a_held_backend_id() {
     );
 
     let mut snap = SnapshotBuilder::new().build();
-    snap.merge_fleet(&fv.read(t0));
+    let refusals = snap.merge_fleet(&fv.read(t0));
+    assert_eq!(refusals.backend_id_collisions, 1);
+    assert_eq!(
+        refusals.pools_without_accepted_backend, 1,
+        "Z's pool is dropped with Z's refused view"
+    );
 
     let held = snap
         .remote_backends
@@ -734,7 +752,11 @@ fn merge_fleet_lets_a_peer_update_its_own_backend_entry() {
     );
 
     let mut snap = SnapshotBuilder::new().build();
-    snap.merge_fleet(&fv.read(t0));
+    let refusals = snap.merge_fleet(&fv.read(t0));
+    assert!(
+        refusals.is_empty(),
+        "a peer refreshing itself refuses nothing"
+    );
     let held = snap.remote_backends.get(&bid(2)).expect("entry present");
     assert_eq!(held.view.concurrency_budget, 9, "own-slice refresh applies");
     assert_eq!(held.rtt_ms, Some(22));

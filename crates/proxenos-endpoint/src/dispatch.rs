@@ -452,7 +452,8 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
     // (`use_fleet_inference` — the daemon passes `Some` iff set). An empty
     // view merges to a no-op.
     if let Some(fleet) = &state.fleet_view {
-        snapshot.merge_fleet(&fleet.read(time::OffsetDateTime::now_utc()));
+        let refusals = snapshot.merge_fleet(&fleet.read(time::OffsetDateTime::now_utc()));
+        fleet.record_merge_refusals(refusals);
     }
     // AFTER the merge (repo-correctness hardening, R12). The override follows
     // the MODEL, not the pool, and `unique_models` used to be computed over the

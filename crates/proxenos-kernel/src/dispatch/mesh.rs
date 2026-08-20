@@ -218,10 +218,22 @@ pub(crate) async fn handle_query_fleet_view(ctx: &mut DispatchCtx<'_>) -> Result
             device_uuid: s.device_uuid,
         })
         .collect();
+    // The seat's cumulative merge refusals. A refusal hides a peer's models,
+    // and the merge itself runs per routing decision — so the running totals
+    // live on the persistent view handle and surface here, where an operator
+    // asking "where did that machine's models go?" is already looking.
+    let r = handle.view.merge_refusals();
     conn.send(&proto::ServerFrame {
         request_id,
         body: Some(proto::server_frame::Body::QueryFleetView(
-            proto::QueryFleetViewResponse { peers },
+            proto::QueryFleetViewResponse {
+                peers,
+                merge_refusals: Some(proto::FleetMergeRefusalsProto {
+                    backend_id_collisions: r.backend_id_collisions,
+                    pools_without_accepted_backend: r.pools_without_accepted_backend,
+                    pool_id_collisions: r.pool_id_collisions,
+                }),
+            },
         )),
     })
     .await?;

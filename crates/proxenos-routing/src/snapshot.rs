@@ -27,8 +27,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use proxenos_pools::{
-    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, PeerFleetSlice, Pool,
-    SovereigntyClass,
+    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, FleetMergeRefusals,
+    PeerFleetSlice, Pool, SovereigntyClass,
 };
 use proxenos_types::BackendInstanceId;
 
@@ -211,7 +211,21 @@ impl RegistrySnapshot {
     /// choose one; first-writer-wins therefore also means a peer can only ever
     /// be shadowed by a member whose uuid sorts lower, never by a fresh
     /// identity of the attacker's choosing.
-    pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) {
+    ///
+    /// ## A refusal must be visible
+    ///
+    /// Every refusal above means a peer's models silently stop being routable
+    /// from this seat, and the realistic cause — a cloned `state.db` — looks
+    /// exactly like "that machine's models just disappeared". The counts are
+    /// therefore RETURNED, not merely logged: this function runs once per
+    /// routing decision over a snapshot rebuilt per request, so a per-refusal
+    /// `warn!` here would be per-request noise and nothing would outlive the
+    /// decision. Callers fold the result into the persistent
+    /// [`proxenos_pools::FleetView`], which logs the first occurrence of each
+    /// kind and answers the tag-97 fleet-view read with the running totals.
+    #[must_use = "a refusal hides a peer's models; fold it into the FleetView"]
+    pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) -> FleetMergeRefusals {
+        let mut refusals = FleetMergeRefusals::default();
         let mut claimed_backends: HashSet<_> = self.backends.keys().copied().collect();
         claimed_backends.extend(self.remote_backends.keys().copied());
         let mut claimed_pools: HashSet<_> = self.pools.iter().map(|pool| pool.id).collect();
@@ -229,7 +243,8 @@ impl RegistrySnapshot {
                             .get(&view.id)
                             .map_or("earlier view", |held| held.origin_device_uuid.as_str())
                     };
-                    tracing::warn!(
+                    refusals.backend_id_collisions += 1;
+                    tracing::debug!(
                         backend_id = %view.id,
                         claimed_by = %slice.device_uuid,
                         held_by,
@@ -250,7 +265,8 @@ impl RegistrySnapshot {
             }
             for pool in &slice.pools {
                 if !accepted_from_slice.contains(&pool.backend_instance) {
-                    tracing::warn!(
+                    refusals.pools_without_accepted_backend += 1;
+                    tracing::debug!(
                         pool_id = %pool.id,
                         backend_id = %pool.backend_instance,
                         claimed_by = %slice.device_uuid,
@@ -259,7 +275,8 @@ impl RegistrySnapshot {
                     continue;
                 }
                 if !claimed_pools.insert(pool.id) {
-                    tracing::warn!(
+                    refusals.pool_id_collisions += 1;
+                    tracing::debug!(
                         pool_id = %pool.id,
                         claimed_by = %slice.device_uuid,
                         "remote_pool_id_collision: later pool refused"
@@ -269,6 +286,7 @@ impl RegistrySnapshot {
                 self.pools.push(pool.clone());
             }
         }
+        refusals
     }
 
     /// The backend a pool sits on, local or remote (byzantion/4.1) — what the

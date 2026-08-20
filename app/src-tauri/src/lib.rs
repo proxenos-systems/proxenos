@@ -124,6 +124,7 @@ pub fn run() {
             routing::route_alias_remove,
             routing::route_dry_run,
             fleet::fleet_status,
+            fleet::fleet_merge_refusals,
             grants::installed_grants,
             mesh_config::fleet_selection_status,
             mesh_config::fleet_selection_set,

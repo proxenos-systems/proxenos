@@ -730,6 +730,31 @@ impl AppError {
     }
 }
 
+/// This seat's cumulative fleet-merge refusals (the tag-97 read's
+/// `merge_refusals` sub-message, repo-correctness hardening).
+///
+/// Each count means a peer's models are NOT routable from this seat.
+/// Pool and backend ids are freshly minted v4 UUIDs, so a collision is
+/// a cloned `state.db` or a member claiming an id it does not own —
+/// never chance. Advisory diagnostics: the pane renders a notice, it
+/// never gates anything. An absent wire sub-message projects to
+/// all-zero, the same as "nothing refused".
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct FleetMergeRefusalsView {
+    /// Peer backend views refused because their id was already claimed.
+    /// Counts are per-decision increments on a seat that has been up for
+    /// at most days — far under 2^53 (the `installed_epoch` precedent).
+    #[ts(type = "number")]
+    pub backend_id_collisions: u64,
+    /// Peer pools dropped because their backend view was refused.
+    #[ts(type = "number")]
+    pub pools_without_accepted_backend: u64,
+    /// Peer pools refused because their pool id was already claimed.
+    #[ts(type = "number")]
+    pub pool_id_collisions: u64,
+}
+
 /// The seat's own mesh report (byzantion/6.2) — the tag-98 read
 /// projected for the Fleet pane. `enabled = false` means no mesh on
 /// this daemon (no `[mesh]` config, a mesh-less build, or the pre-wire

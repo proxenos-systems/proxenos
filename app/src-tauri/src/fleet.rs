@@ -16,9 +16,9 @@
 
 use crate::daemon::DaemonState;
 use crate::types::{
-    AppError, MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView, MeshPeerView,
-    MeshRelayAuthorizedView, MeshRelayBootstrapView, MeshRelayEffectiveView, MeshRelaysView,
-    MeshStatusView, RelayGateClass,
+    AppError, FleetMergeRefusalsView, MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView,
+    MeshPeerView, MeshRelayAuthorizedView, MeshRelayBootstrapView, MeshRelayEffectiveView,
+    MeshRelaysView, MeshStatusView, RelayGateClass,
 };
 use proxenos_proto::ipc as proto;
 use proxenos_types::hex;
@@ -246,6 +246,46 @@ pub(crate) async fn fetch(
         ));
     };
     Ok(mesh_status_view(&resp))
+}
+
+/// The tag-97 sub-message projected on its own. An absent sub-message
+/// (an older daemon, or one that has refused nothing) is all-zero.
+fn merge_refusals_view(r: Option<&proto::FleetMergeRefusalsProto>) -> FleetMergeRefusalsView {
+    FleetMergeRefusalsView {
+        backend_id_collisions: r.map_or(0, |r| r.backend_id_collisions),
+        pools_without_accepted_backend: r.map_or(0, |r| r.pools_without_accepted_backend),
+        pool_id_collisions: r.map_or(0, |r| r.pool_id_collisions),
+    }
+}
+
+/// This seat's cumulative fleet-merge refusals (tag 97).
+///
+/// The Fleet pane's one reason to read tag 97: a refusal makes a peer's
+/// models silently un-routable, and "that machine's models disappeared"
+/// is exactly what the operator brings to this pane. The peer slices the
+/// response also carries are ignored here — the pane's picture comes from
+/// tag 98. Same `PoolManage` session gate as `fleet_status`, so this adds
+/// no authority.
+#[tauri::command]
+pub async fn fleet_merge_refusals(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<FleetMergeRefusalsView, AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let resp = session
+        .round_trip(proto::client_frame::Body::QueryFleetView(
+            proto::QueryFleetViewRequest {},
+        ))
+        .await?;
+    let proto::server_frame::Body::QueryFleetView(resp) = resp else {
+        return Err(AppError::local(
+            "io",
+            "unexpected response to QueryFleetView",
+        ));
+    };
+    Ok(merge_refusals_view(resp.merge_refusals.as_ref()))
 }
 
 /// The seat's own mesh report (tag 98, RAM-only advisory). `enabled =

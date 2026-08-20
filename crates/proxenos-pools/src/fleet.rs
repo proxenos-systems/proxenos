@@ -23,6 +23,7 @@
 //! explanation (`PeerUnreachable`) instead of silently vanishing.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{PoisonError, RwLock};
 
 use time::OffsetDateTime;
@@ -48,6 +49,39 @@ pub struct PeerFleetSlice {
     /// Advisory smoothed round-trip time to the peer, in milliseconds.
     /// `None` = unmeasured (the scorer treats it neutrally).
     pub rtt_ms: Option<u32>,
+}
+
+/// What one snapshot merge refused, by reason. Returned by the merge and
+/// accumulated into [`FleetView`] so a refusal is a readable seat fact, not
+/// only a log line the operator has to already suspect.
+///
+/// Every count here means **a peer's models are not routable from this seat**.
+/// On a well-formed fleet all three stay zero for the process lifetime: pool
+/// and backend ids are freshly minted v4 UUIDs, so a collision means a cloned
+/// `state.db` or a member claiming an id it does not own — never chance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FleetMergeRefusals {
+    /// Backend views refused because their id was already claimed — by a
+    /// local backend or by an earlier peer's view. The whole view is dropped.
+    pub backend_id_collisions: u64,
+    /// Pools dropped because the backend they name was not accepted from the
+    /// same slice (the collision above, cascading to that slice's pools).
+    pub pools_without_accepted_backend: u64,
+    /// Pools refused because their pool id was already claimed locally or by
+    /// an earlier peer.
+    pub pool_id_collisions: u64,
+}
+
+impl FleetMergeRefusals {
+    /// Total refusals across all three reasons.
+    pub fn total(&self) -> u64 {
+        self.backend_id_collisions + self.pools_without_accepted_backend + self.pool_id_collisions
+    }
+
+    /// Nothing was refused — the expected state on a well-formed fleet.
+    pub fn is_empty(&self) -> bool {
+        self.total() == 0
+    }
 }
 
 /// What one [`FleetView::ingest`] call kept and rejected — the puller logs
@@ -77,6 +111,13 @@ pub struct FleetView {
     /// one missed pull is tolerated and the second is not).
     staleness: time::Duration,
     inner: RwLock<HashMap<String, PeerFleetSlice>>,
+    /// Cumulative [`FleetMergeRefusals`] since process start. The merge runs
+    /// per routing decision over a snapshot rebuilt per request, so the count
+    /// cannot live in the snapshot; this handle is the one thing that
+    /// outlives a decision.
+    backend_id_collisions: AtomicU64,
+    pools_without_accepted_backend: AtomicU64,
+    pool_id_collisions: AtomicU64,
 }
 
 impl FleetView {
@@ -88,6 +129,59 @@ impl FleetView {
         Self {
             staleness,
             inner: RwLock::new(HashMap::new()),
+            backend_id_collisions: AtomicU64::new(0),
+            pools_without_accepted_backend: AtomicU64::new(0),
+            pool_id_collisions: AtomicU64::new(0),
+        }
+    }
+
+    /// Fold one snapshot merge's refusals into the seat's running totals.
+    ///
+    /// The FIRST refusal of each kind is logged at WARN — a merge refusal
+    /// hides a peer's models, and the merge itself runs per routing decision,
+    /// so it logs at `debug!` there rather than emitting the same warning on
+    /// every request. Subsequent occurrences are counted only; the totals are
+    /// what the `query_fleet_view` read (tag 97) answers with.
+    pub fn record_merge_refusals(&self, refusals: FleetMergeRefusals) {
+        let first = |slot: &AtomicU64, n: u64| -> bool {
+            n > 0 && slot.fetch_add(n, AtomicOrdering::Relaxed) == 0
+        };
+        if first(&self.backend_id_collisions, refusals.backend_id_collisions) {
+            tracing::warn!(
+                count = refusals.backend_id_collisions,
+                "fleet merge refused a peer's backend view: its id is already claimed. \
+                 That peer's models are NOT routable from this seat. Ids are freshly \
+                 minted UUIDs, so this means a cloned state.db or a member claiming an \
+                 id it does not own."
+            );
+        }
+        if first(
+            &self.pools_without_accepted_backend,
+            refusals.pools_without_accepted_backend,
+        ) {
+            tracing::warn!(
+                count = refusals.pools_without_accepted_backend,
+                "fleet merge dropped peer pools whose backend view was refused; those \
+                 models are NOT routable from this seat"
+            );
+        }
+        if first(&self.pool_id_collisions, refusals.pool_id_collisions) {
+            tracing::warn!(
+                count = refusals.pool_id_collisions,
+                "fleet merge refused a peer pool: its pool id is already claimed. That \
+                 pool is NOT routable from this seat."
+            );
+        }
+    }
+
+    /// The seat's cumulative merge refusals since process start.
+    pub fn merge_refusals(&self) -> FleetMergeRefusals {
+        FleetMergeRefusals {
+            backend_id_collisions: self.backend_id_collisions.load(AtomicOrdering::Relaxed),
+            pools_without_accepted_backend: self
+                .pools_without_accepted_backend
+                .load(AtomicOrdering::Relaxed),
+            pool_id_collisions: self.pool_id_collisions.load(AtomicOrdering::Relaxed),
         }
     }
 

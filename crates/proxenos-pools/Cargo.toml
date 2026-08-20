@@ -17,6 +17,10 @@ prost.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+# The fleet view's merge-refusal WARN (the ONE log site in this crate — a
+# refusal hides a peer's models and must not be silent). Already transitive
+# via proxenos-audit and sqlx, so making it direct is graph-neutral.
+tracing.workspace = true
 uuid.workspace = true
 url.workspace = true
 # Not imported by any module: the manifest edge that makes the workspace's

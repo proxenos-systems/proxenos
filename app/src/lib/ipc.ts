@@ -30,6 +30,7 @@ import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
 import type { InstalledGrantsView } from "./bindings/InstalledGrantsView";
+import type { FleetMergeRefusalsView } from "./bindings/FleetMergeRefusalsView";
 import type { MeshStatusView } from "./bindings/MeshStatusView";
 import type { MeshMemberView } from "./bindings/MeshMemberView";
 import type { MeshRelaysView } from "./bindings/MeshRelaysView";
@@ -75,6 +76,7 @@ export type {
   EndpointListenStatus,
   FleetSelectionStatus,
   InstalledGrantsView,
+  FleetMergeRefusalsView,
   MeshStatusView,
   MeshMemberView,
   MeshRelaysView,
@@ -330,6 +332,16 @@ export function routeDryRun(args: {
  * error. Rejects with `disconnected` when no session is open. */
 export function fleetStatus(): Promise<MeshStatusView> {
   return invoke<MeshStatusView>("fleet_status");
+}
+
+/** This seat's cumulative fleet-merge refusals (tag 97). Every non-zero
+ * count means a peer's models are NOT routable from here — ids are freshly
+ * minted UUIDs, so a collision is a cloned state.db or a member claiming an
+ * id it does not own, never chance. Advisory diagnostics; same PoolManage
+ * session gate as `fleetStatus`. Rejects with `disconnected` when no session
+ * is open. */
+export function fleetMergeRefusals(): Promise<FleetMergeRefusalsView> {
+  return invoke<FleetMergeRefusalsView>("fleet_merge_refusals");
 }
 
 /** The seat's installed grant set (tag 99, RAM-only and strictly local).

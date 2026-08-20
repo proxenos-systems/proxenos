@@ -154,7 +154,8 @@ pub(crate) async fn handle_route_dry_run(
     if let Some(handle) = kernel.fleet_view.get()
         && handle.route_merge
     {
-        snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
+        let refusals = snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
+        handle.view.record_merge_refusals(refusals);
     }
     // One get_class_override per UNIQUE model_variant_id among the routable
     // pools — LOCAL AND REMOTE, so the lookup runs AFTER the fleet merge

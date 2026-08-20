@@ -1775,7 +1775,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             std::collections::BTreeMap::new(),
         );
-        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let _ = snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
         let out = decide(
             &route_request,
             &snap,
@@ -1819,7 +1819,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             std::collections::BTreeMap::new(),
         );
-        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let _ = snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
         let out = decide(
             &route_request,
             &snap,

@@ -29,6 +29,7 @@
     ceremonyPreview,
     composeCeilingRequest,
     describeError,
+    fleetMergeRefusals,
     fleetSelectionSet,
     fleetSelectionStatus,
     fleetStatus,
@@ -36,6 +37,7 @@
     proxdRestart,
     type CeremonyPreview,
     type CeremonyRelayInput,
+    type FleetMergeRefusalsView,
     type FleetSelectionStatus,
     type LaunchAgentStatus,
     type MeshStatusView,
@@ -55,6 +57,10 @@
   /** Whether the login service manages a daemon here (fetched once per
    * connect — it shells out to launchctl/systemctl). */
   let launchAgent: LaunchAgentStatus | null = $state(null);
+  /** Cumulative fleet-merge refusals (tag 97); null = not read yet or the
+   * read failed. Polled beside tag 98 because "that machine's models
+   * disappeared" is the symptom an operator brings to this pane. */
+  let refusals: FleetMergeRefusalsView | null = $state(null);
 
   // The editor's working copy: explicit Save (each save is one
   // deliberate write on the app's one write surface); the poll never
@@ -188,6 +194,26 @@
       : (status?.relays.selection ?? null),
   );
 
+  /** The reserved peers-notice line. Non-empty only when this seat has
+   * actually refused something — on a well-formed fleet it stays blank
+   * forever, which is why it earns a permanently reserved line rather
+   * than an element that would shift the peers table into view. */
+  const refusalNotice = $derived.by(() => {
+    if (!refusals) return "";
+    const parts: string[] = [];
+    if (refusals.backend_id_collisions > 0) {
+      parts.push(`${refusals.backend_id_collisions} backend view(s)`);
+    }
+    if (refusals.pool_id_collisions > 0) {
+      parts.push(`${refusals.pool_id_collisions} pool(s) with a duplicate id`);
+    }
+    if (refusals.pools_without_accepted_backend > 0) {
+      parts.push(`${refusals.pools_without_accepted_backend} pool(s) left without a backend`);
+    }
+    if (parts.length === 0) return "";
+    return `This seat refused ${parts.join(", ")} from the fleet view, so those models are not routable from here. Ids are minted fresh per machine, so this usually means two seats are running from a copied state directory.`;
+  });
+
   /** Three-state selection equality (order-insensitive; null = key
    * absent ≠ empty array). */
   function sameSelection(a: string[] | null, b: string[] | null): boolean {
@@ -227,6 +253,7 @@
       return;
     }
     await loadSelection(false);
+    await loadRefusals();
     loading = false;
   }
 
@@ -243,6 +270,7 @@
       return;
     }
     await loadSelection(true);
+    await loadRefusals();
   }
 
   /** The file half. Polled beside tag-98 (a local file read is cheap)
@@ -260,6 +288,17 @@
         selStatus = null;
         saveError = describeError(e);
       }
+    }
+  }
+
+  /** The tag-97 half. A failure (an older daemon, no fleet view configured)
+   * leaves the last-good value and renders nothing — a diagnostics read must
+   * never turn into a banner about itself. */
+  async function loadRefusals() {
+    try {
+      refusals = await fleetMergeRefusals();
+    } catch {
+      // Advisory only; the pane stands without it.
     }
   }
 
@@ -546,6 +585,8 @@
 
 {#if daemon.status.connected && status?.enabled}
   <h2>Peers</h2>
+  <!-- Reserved refusal line (no-CLS: always occupies its line). -->
+  <p class="error refusal-slot">{refusalNotice}</p>
   {#if status.peers.length === 0}
     <p class="muted">
       No peers — {status.installed_epoch === 0
@@ -1168,6 +1209,15 @@
   /* Reserved line: a load error never shifts the sections below. */
   .error-slot {
     min-height: 1.5em;
+    margin: 2px 0 8px;
+    font-size: 13px;
+  }
+
+  /* Reserved line for the fleet-merge refusal notice. Two lines tall:
+     the sentence wraps at the narrowest supported pane width, and a
+     reserved slot that grows on first content is not a reserved slot. */
+  .refusal-slot {
+    min-height: 3em;
     margin: 2px 0 8px;
     font-size: 13px;
   }
