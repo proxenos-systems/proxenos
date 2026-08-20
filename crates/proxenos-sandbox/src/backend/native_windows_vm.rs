@@ -987,36 +987,110 @@ impl NativeWindowsVmBackend {
     /// comes from the `uvm_<guid>` `backend_handle` `create` persists;
     /// `ShutdownUvm` on an unknown id is a documented no-op in the helper, so a
     /// helper that also restarted is safe. The orphan body runs only if EVERY
-    /// addressable shutdown succeeds. Any failure leaves the whole row set active
-    /// so startup can retry instead of persisting a lie about a live UVM.
+    /// addressable shutdown succeeds — a row is never orphaned while its UVM may
+    /// still be live.
+    ///
+    /// **Degraded start.** The helper is an AutoStart service and proxd starts at
+    /// login, so "the helper is not reachable yet" is an ordinary startup race,
+    /// not a broken machine. The pass therefore retries
+    /// ([`RECONCILE_SHUTDOWN_ATTEMPTS`] attempts, [`RECONCILE_SHUTDOWN_BACKOFF`]
+    /// doubling between them, the whole pass bounded by
+    /// [`RECONCILE_SHUTDOWN_DEADLINE`] so an unresponsive helper cannot hang
+    /// startup — `HelperClient::call` has no timeout of its own), and if
+    /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
+    /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
+    /// Refusing to start would strand the operator with no control plane at all,
+    /// and the surviving UVMs — the thing the refusal was protecting — are
+    /// exactly what the running daemon can be told to clean up.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
-        let mut shutdown_failures = Vec::new();
-        for (sandbox_id, vm_id) in uvm_shutdown_targets(&active) {
-            tracing::info!(
-                sandbox_id = %sandbox_id,
-                vm_id = %vm_id,
-                "windows reconcile: asking the helper to shut down a surviving UVM"
-            );
-            if let Err(e) = self.helper.shutdown_uvm(vm_id).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    vm_id = %vm_id,
-                    error = format!("{e:#}"),
-                    "windows reconcile: helper shutdown failed; rows remain active for retry"
-                );
-                shutdown_failures.push(format!("{sandbox_id} ({vm_id}): {e:#}"));
-            }
-        }
+        let targets = uvm_shutdown_targets(&active);
+        let shutdown_failures = match tokio::time::timeout(
+            RECONCILE_SHUTDOWN_DEADLINE,
+            self.shutdown_survivors(targets.clone()),
+        )
+        .await
+        {
+            Ok(failures) => failures,
+            Err(_) => vec![format!(
+                "the shutdown pass did not finish within {}s",
+                RECONCILE_SHUTDOWN_DEADLINE.as_secs()
+            )],
+        };
         if !shutdown_failures.is_empty() {
-            return Err(SandboxError::Backend(format!(
-                "windows reconcile could not shut down every surviving UVM: {}",
-                shutdown_failures.join("; ")
-            )));
+            tracing::warn!(
+                sandbox_ids = %targets
+                    .iter()
+                    .map(|(id, _)| id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                failures = %shutdown_failures.join("; "),
+                "windows reconcile DEGRADED START: could not shut down every surviving \
+                 UVM. Their rows stay ACTIVE (never orphaned while possibly live) and \
+                 the daemon is starting anyway. Restart proxd once the \
+                 proxenos-hcs-helper service is reachable, or shut the UVMs down by hand."
+            );
+            return Ok(ReconcileReport {
+                probed: active.len(),
+                orphaned_terminated: 0,
+            });
         }
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
+
+    /// Ask the helper to shut down each surviving UVM, retrying the whole pass
+    /// over only the still-failing targets. Returns one description per target
+    /// that never succeeded (empty ⇒ every addressable survivor is down).
+    async fn shutdown_survivors(&self, mut targets: Vec<(SandboxId, Guid)>) -> Vec<String> {
+        let mut backoff = RECONCILE_SHUTDOWN_BACKOFF;
+        let mut failures = Vec::new();
+        for attempt in 1..=RECONCILE_SHUTDOWN_ATTEMPTS {
+            failures.clear();
+            let mut still_failing = Vec::new();
+            for (sandbox_id, vm_id) in targets {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    vm_id = %vm_id,
+                    attempt,
+                    "windows reconcile: asking the helper to shut down a surviving UVM"
+                );
+                if let Err(e) = self.helper.shutdown_uvm(vm_id).await {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        vm_id = %vm_id,
+                        attempt,
+                        error = format!("{e:#}"),
+                        "windows reconcile: helper shutdown failed"
+                    );
+                    failures.push(format!("{sandbox_id} ({vm_id}): {e:#}"));
+                    still_failing.push((sandbox_id, vm_id));
+                }
+            }
+            targets = still_failing;
+            if targets.is_empty() {
+                break;
+            }
+            if attempt < RECONCILE_SHUTDOWN_ATTEMPTS {
+                tokio::time::sleep(backoff).await;
+                backoff *= 2;
+            }
+        }
+        failures
+    }
 }
+
+/// How many times startup reconcile asks the helper to shut a surviving UVM
+/// down before starting degraded. The helper is an AutoStart service and proxd
+/// starts at login, so the first attempt can lose a benign race.
+const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
+
+/// Pause after a failed reconcile shutdown pass, doubled each attempt.
+const RECONCILE_SHUTDOWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Wall-clock ceiling on the entire reconcile shutdown pass. `HelperClient::call`
+/// connects per call with no timeout of its own, so a helper that accepts and
+/// then never answers would otherwise hang daemon startup indefinitely.
+const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The `(sandbox_id, vm_id)` pairs `reconcile_at_startup` asks the helper to shut
 /// down: every surviving row whose `backend_handle` parses as `uvm_<guid>`
@@ -1960,7 +2034,18 @@ mod tests {
         )
         .await;
 
-        assert!(env.backend.reconcile_at_startup().await.is_err());
+        // Degraded start: the daemon comes up, but the row it could not
+        // shut down stays ACTIVE rather than being orphaned as a lie.
+        let degraded = env
+            .backend
+            .reconcile_at_startup()
+            .await
+            .expect("an unreachable helper must not stop the daemon starting");
+        assert_eq!(degraded.probed, 1);
+        assert_eq!(
+            degraded.orphaned_terminated, 0,
+            "a possibly-live UVM's row is never orphaned"
+        );
         assert_eq!(
             env.backend
                 .store
@@ -1969,6 +2054,11 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+        assert_eq!(
+            recorded.lock().await.len(),
+            RECONCILE_SHUTDOWN_ATTEMPTS as usize,
+            "the failing pass retries before giving up"
         );
 
         fail.store(false, Ordering::SeqCst);
@@ -1982,7 +2072,10 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(*recorded.lock().await, vec![vm_id, vm_id]);
+        assert_eq!(
+            *recorded.lock().await,
+            vec![vm_id; RECONCILE_SHUTDOWN_ATTEMPTS as usize + 1]
+        );
 
         server.abort();
     }
