@@ -2010,6 +2010,133 @@ mod tests {
         assert!(backend.host_state().teardown(sandbox_id).await.is_none());
     }
 
+    /// The [`ExitGate`]'s whole reason to exist: `destroy()` and the
+    /// supervisor's unobserved-exit arm can both decide a sandbox is going
+    /// down, and EXACTLY ONE of them may write the terminal row and emit the
+    /// terminal audit event.
+    ///
+    /// The gate's own suite never exercised it: every teardown test drives one
+    /// arm at a time, and `finalize_termination_for_test` enters BELOW both
+    /// lock acquisitions — so the whole gate could be deleted with the suite
+    /// still green. This test holds `cleanup_in_progress` from outside, proves
+    /// both arms are parked on it, releases it, and asserts exactly one
+    /// terminal audit entry survives.
+    ///
+    /// Discrimination: with the `destroy_owns_cleanup` recheck removed from
+    /// `handle_exited`, the loser proceeds too and the entry count is 2.
+    #[tokio::test]
+    async fn exit_gate_admits_exactly_one_terminal_writer() {
+        use proxenos_audit::AuditQuery;
+
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+
+        let gate = Arc::clone(
+            &backend
+                .active
+                .read()
+                .await
+                .get(&sandbox_id)
+                .expect("the fixture registered an active sandbox")
+                .gate,
+        );
+
+        // Hold the gate from OUTSIDE both arms, so neither can start.
+        let held = gate.cleanup_in_progress.lock().await;
+
+        let destroy_backend = Arc::clone(&backend);
+        let destroyer = tokio::spawn(async move {
+            destroy_backend
+                .destroy(pass, sandbox_id, "race".into())
+                .await
+        });
+        let sup_backend = Arc::clone(&backend);
+        let sup_gate = Arc::clone(&gate);
+        let supervisor = tokio::spawn(async move {
+            supervisor_task::handle_exited_for_test(
+                sandbox_id,
+                sup_backend.bundle_path(sandbox_id),
+                sup_gate,
+                sup_backend.store.clone(),
+                sup_backend.audit.clone(),
+                sup_backend.attribution.clone(),
+                user,
+                sup_backend.host_state(),
+            )
+            .await;
+        });
+
+        // Neither arm may make progress while the gate is held. Both are
+        // parked on the mutex, so `destroy_owns_cleanup` is still unset and
+        // the row is still live.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !gate.destroy_owns_cleanup.load(Ordering::Acquire),
+            "destroy claimed ownership without holding the gate"
+        );
+        assert!(
+            backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present")
+                .sandbox
+                .terminated_at
+                .is_none(),
+            "a terminal write happened without the gate"
+        );
+        assert!(!destroyer.is_finished() && !supervisor.is_finished());
+
+        drop(held);
+        destroyer.await.unwrap().expect("destroy succeeds");
+        supervisor.await.unwrap();
+
+        // Exactly one terminal event, whichever arm won. Pre-gate, both arms
+        // ran and appended one each.
+        let entries = backend
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: None,
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        let terminal: Vec<_> = entries
+            .iter()
+            // The fixture's store holds exactly one sandbox, so the kind
+            // filter alone is unambiguous.
+            .filter(|e| {
+                e.event_kind == "sandbox.destroyed"
+                    || e.event_kind == "sandbox.unexpected_termination"
+            })
+            .collect();
+        assert_eq!(
+            terminal.len(),
+            1,
+            "exactly one arm may write the terminal audit event; got {:?}",
+            terminal.iter().map(|e| &e.event_kind).collect::<Vec<_>>()
+        );
+        assert!(
+            backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present")
+                .sandbox
+                .terminated_at
+                .is_some(),
+            "the winner must have written the terminal row"
+        );
+    }
+
     /// ADR 0007 security property: the per-sandbox control listener
     /// accepts ONLY the `SandboxControlHello` handshake. An
     /// `OpenSession` first frame is rejected and installs no live

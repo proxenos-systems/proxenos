@@ -164,22 +164,32 @@ async fn run(mut ctx: Context) {
         .map(|cg| super::supervisor_task::read_oom_kill_count(&cg.fs_path))
         .unwrap_or(0);
 
-    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
-    let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
-
     if matches!(outcome, Outcome::WallClock) {
-        if !destroy_owns_cleanup {
-            // Unlike `destroy`, this site needs no PID-reuse guard (R16):
-            // `ctx.child` is owned here and has not been `wait()`ed, so the
-            // kernel cannot have reaped the PID, and it therefore cannot
-            // have been recycled. `destroy` has no such ownership — the
-            // supervisor may already have reaped the corpse — which is why
-            // it goes through `killpg_if_identity_matches`.
-            super::firecracker::killpg_sigkill(ctx.pgid);
+        // The kill decision is the only part of the wall-clock arm that
+        // belongs under the gate, and it is one syscall wide: whichever
+        // arm holds the gate owns the kill, so a `destroy()` that has
+        // already claimed cleanup is not double-signalled.
+        {
+            let _kill_guard = ctx.gate.cleanup_in_progress.lock().await;
+            if !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+                // Unlike `destroy`, this site needs no PID-reuse guard (R16):
+                // `ctx.child` is owned here and has not been `wait()`ed, so the
+                // kernel cannot have reaped the PID, and it therefore cannot
+                // have been recycled. `destroy` has no such ownership — the
+                // supervisor may already have reaped the corpse — which is why
+                // it goes through `killpg_if_identity_matches`.
+                super::firecracker::killpg_sigkill(ctx.pgid);
+            }
         }
-        // Reap the corpse so the kill leaves no zombie.
-        // If destroy won the gate, it has already sent the kill; the
-        // supervisor still owns Child and therefore still owns wait().
+        // Reap the corpse so the kill leaves no zombie — deliberately
+        // OUTSIDE the gate. `wait()` on a VMM wedged in uninterruptible
+        // sleep (the most plausible cause being a hung 9p backend, which
+        // runs in THIS daemon) has no bound, and the gate is what every
+        // concurrent `destroy()` blocks on. The spontaneous-exit arm
+        // already reaps ungated in the `select!` above, which is exactly
+        // the case `killpg_if_identity_matches` exists to make safe; this
+        // makes the wall-clock arm match it rather than trading a bounded
+        // race for an unbounded stall.
         let _ = ctx.child.wait().await;
     }
 
@@ -187,10 +197,16 @@ async fn run(mut ctx: Context) {
     // wall-clock, destroy-killed — the destroy-owned arm below returns
     // AFTER this), so it owns the scope removal: best-effort, after
     // the read (rootless scopes also self-GC; the root-mode cgroupfs
-    // directory would leak without it).
+    // directory would leak without it). `destroy()` never touches the
+    // scope, so this needs no gate either.
     if let Some(cg) = ctx.vmm_cgroup.take() {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
+
+    // Claim cleanup ownership: the gate covers the claim, the active-map
+    // take, the row update and the audit append — nothing unbounded.
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+    let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
 
     // If destroy() already claimed cleanup, exit silently — the child
     // is reaped (wait() above returned), which was this task's last

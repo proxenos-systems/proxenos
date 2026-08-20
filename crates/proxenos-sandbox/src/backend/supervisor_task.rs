@@ -340,12 +340,56 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
     let _ = std::fs::remove_dir_all(&ctx.bundle_path);
 }
 
+/// Test-only door onto [`handle_exited`] — the REAL gated arm, entered
+/// through `gate.cleanup_in_progress` and the `destroy_owns_cleanup`
+/// recheck.
+///
+/// [`finalize_termination_for_test`] deliberately bypasses BOTH lock
+/// acquisitions: it pins the post-condition of the inner function, which is
+/// what R20 needed. It therefore cannot discriminate the gate itself — a
+/// test built on it passes just as well with the gate deleted. This door
+/// exists so the exclusion the [`ExitGate`] was added for has a test that
+/// fails when the gate is removed.
+///
+/// `cgroup_path` is left empty, so `read_oom_kill_count` reads nothing and
+/// the arm classifies `Graceful` — the ordinary unobserved-exit reason.
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "a test door onto a private ctx")]
+pub(super) async fn handle_exited_for_test(
+    sandbox_id: SandboxId,
+    bundle_path: PathBuf,
+    gate: Arc<ExitGate>,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    actor_user: proxenos_types::UserId,
+    host: super::native_linux::HostState,
+) {
+    let ctx = CleanupCtx {
+        sandbox_id,
+        init_pid: 1,
+        cgroup_path: PathBuf::new(),
+        container_root: PathBuf::new(),
+        bundle_path,
+        gate,
+        store,
+        audit,
+        attribution,
+        actor_user,
+        host,
+    };
+    handle_exited(&ctx).await;
+}
+
 /// Test-only door onto [`finalize_termination`], so the sibling
 /// backend's teardown suite can assert the UNOBSERVED-EXIT
 /// post-condition through the real function rather than through the
 /// shared helper it calls (R20). Without this the wiring — the one
 /// line that made an unobserved exit release anything at all — would
 /// have no test that discriminates.
+///
+/// NOT a gate test: it enters below both lock acquisitions. Use
+/// [`handle_exited_for_test`] to exercise the [`ExitGate`].
 #[cfg(test)]
 pub(super) async fn finalize_termination_for_test(
     sandbox_id: SandboxId,

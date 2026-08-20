@@ -141,52 +141,120 @@ const SOCKET_MODE: u32 = 0o600;
 #[cfg(unix)]
 const DISCOVERY_MODE: u32 = 0o600;
 
+/// State of the spare accept descriptor.
+#[cfg(unix)]
+enum ReserveState {
+    /// The spare descriptor is held and ready to be lent to an `accept(2)`.
+    /// The `File` is never read: it exists only to occupy a descriptor slot,
+    /// and DROPPING it is what frees that slot for the accept.
+    Held(#[expect(dead_code, reason = "held for its Drop, never read")] std::fs::File),
+    /// The spare is not currently held, but reopening it is expected to work
+    /// once descriptors free up.
+    Vacant,
+    /// The reserve has been given up on: opening `/dev/null` failed for a
+    /// reason spare capacity cannot fix (`ENOENT` / `EACCES` under a hardened
+    /// mount namespace). Accepts continue **unreserved** — the reserve is
+    /// defence in depth, and losing it must never cost the listener.
+    GivenUp,
+}
+
 /// One descriptor held aside so an incoming connection can always be accepted
 /// even when the rest of the process table is full. The reserve is dropped for
 /// the accept syscall and reopened synchronously afterwards. If the accepted
 /// stream consumes the last slot, the next accept waits (with the normal
 /// exhaustion backoff) until the reserve can be restored.
+///
+/// Every error this type surfaces is an exhaustion errno, so it always
+/// classifies [`AcceptFault::Backoff`]. A reserve failure that capacity cannot
+/// fix degrades to [`ReserveState::GivenUp`] instead of reaching the accept
+/// loop, where a `Fatal` classification would tear the listener down over a
+/// spare descriptor.
 #[cfg(unix)]
-struct AcceptFdReserve(std::sync::Mutex<Option<std::fs::File>>);
+struct AcceptFdReserve(std::sync::Mutex<ReserveState>);
 
 #[cfg(unix)]
 impl AcceptFdReserve {
-    fn new() -> std::io::Result<Self> {
-        Ok(Self(std::sync::Mutex::new(Some(std::fs::File::open(
-            "/dev/null",
-        )?))))
+    /// Total by construction: a listener never fails to bind over the spare
+    /// descriptor. An exhaustion failure starts `Vacant` (the first accept
+    /// retries the open); anything else starts `GivenUp`.
+    fn new() -> Self {
+        Self(std::sync::Mutex::new(
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => ReserveState::Held(file),
+                Err(e) => Self::degrade("open", &e),
+            },
+        ))
+    }
+
+    /// Decide what a failed `/dev/null` open means, and log it. Exhaustion is
+    /// transient (`Vacant`, retried on the next accept); anything else is
+    /// structural (`GivenUp`, logged once per occurrence).
+    fn degrade(site: &'static str, e: &std::io::Error) -> ReserveState {
+        if classify_accept_error(e) == AcceptFault::Backoff {
+            ReserveState::Vacant
+        } else {
+            tracing::warn!(
+                site,
+                error = %e,
+                "accept fd reserve unavailable; accepting without a spare descriptor"
+            );
+            ReserveState::GivenUp
+        }
     }
 
     fn poll_accept<T>(
         &self,
         op: impl FnOnce() -> std::task::Poll<std::io::Result<T>>,
     ) -> std::task::Poll<std::io::Result<T>> {
-        let mut reserve = self.0.lock().expect("accept reserve mutex poisoned");
-        if reserve.is_none() {
+        // The guarded state is a plain descriptor slot with no invariant a
+        // panic could break, so a poisoned lock is recovered rather than
+        // re-panicked: this runs inside the daemon's main `select!`, where a
+        // panic here would take the process down instead of degrading.
+        let mut reserve = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*reserve, ReserveState::GivenUp) {
+            return op();
+        }
+        if matches!(*reserve, ReserveState::Vacant) {
             match std::fs::File::open("/dev/null") {
-                Ok(file) => *reserve = Some(file),
-                Err(e) => return std::task::Poll::Ready(Err(e)),
+                Ok(file) => *reserve = ReserveState::Held(file),
+                Err(e) => match Self::degrade("reopen", &e) {
+                    // Exhaustion: surface it so the loop backs off and retries
+                    // once capacity returns.
+                    ReserveState::Vacant => return std::task::Poll::Ready(Err(e)),
+                    state => {
+                        *reserve = state;
+                        return op();
+                    }
+                },
             }
         }
 
         // Free exactly one slot for accept. `poll_accept` is cancel-safe: a
         // Pending result accepted nothing, while a Ready stream is returned
         // without another await.
-        drop(reserve.take());
+        *reserve = ReserveState::Vacant;
         let result = op();
         match std::fs::File::open("/dev/null") {
-            Ok(file) => *reserve = Some(file),
-            Err(e) if matches!(result, std::task::Poll::Pending) => {
-                // Another task consumed the slot between our pending accept
-                // and the reopen. Surface exhaustion so the async loop's
-                // timer, rather than a readiness edge that may never recur,
-                // drives the retry.
-                return std::task::Poll::Ready(Err(e));
-            }
-            Err(_) => {
-                // A successful accepted stream owns the reserve slot. Return
-                // it without another await; the NEXT accept restores the
-                // reserve after capacity is available.
+            Ok(file) => *reserve = ReserveState::Held(file),
+            Err(e) => {
+                let pending = matches!(result, std::task::Poll::Pending);
+                match Self::degrade("reopen", &e) {
+                    ReserveState::Vacant if pending => {
+                        // Another task consumed the slot between our pending
+                        // accept and the reopen. Surface exhaustion so the
+                        // async loop's timer, rather than a readiness edge
+                        // that may never recur, drives the retry.
+                        return std::task::Poll::Ready(Err(e));
+                    }
+                    // A successful accepted stream owns the reserve slot.
+                    // Return it without another await; the NEXT accept
+                    // restores the reserve after capacity is available.
+                    ReserveState::Vacant => {}
+                    state => *reserve = state,
+                }
             }
         }
         result
@@ -252,7 +320,7 @@ impl Listener {
     #[cfg(unix)]
     pub async fn bind(socket_path: PathBuf, discovery_path: PathBuf) -> Result<Self, IpcError> {
         let daemon_uid = current_uid();
-        let accept_reserve = AcceptFdReserve::new()?;
+        let accept_reserve = AcceptFdReserve::new();
 
         let inner = match UnixListener::bind(&socket_path) {
             Ok(l) => l,
@@ -300,7 +368,7 @@ impl Listener {
     /// each other via the well-known port instead of a file path.
     #[cfg(unix)]
     pub async fn bind_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
-        let accept_reserve = AcceptFdReserve::new()?;
+        let accept_reserve = AcceptFdReserve::new();
         let inner = AsyncVsockListener::bind(cid, port).map_err(|e| IpcError::Bind {
             path: PathBuf::from(format!("vsock://{cid}:{port}")),
             source: e,

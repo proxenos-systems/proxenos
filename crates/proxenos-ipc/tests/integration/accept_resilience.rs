@@ -14,13 +14,21 @@
 //! Forcing the real condition is cheap and hermetic here because
 //! **cargo-nextest runs every test in its own process**: this test lowers its
 //! OWN `RLIMIT_NOFILE`, exhausts it, and no other test can see either. Nothing
-//! is mocked — the kernel returns the real `EMFILE`.
+//! is mocked — the kernel returns the real `EMFILE`. That isolation is a
+//! PRECONDITION, not a nicety: under plain `cargo test` the binary's tests are
+//! threads in one process, so the squeeze would starve them. The test detects
+//! the absence of nextest (`NEXTEST` unset) and self-skips.
 //!
 //! A failed `accept` can consume both the readiness edge and (on macOS) the
 //! queued connection itself. Production therefore keeps one emergency file
 //! descriptor: it closes that reserve immediately around every accept syscall,
-//! guaranteeing the queued peer can be adopted even when the table is otherwise
-//! full. The reserve is reopened synchronously when capacity allows.
+//! so the queued peer can be adopted even when the table is otherwise full.
+//! Not a guarantee — the freed slot is unprotected between the drop and the
+//! syscall, and the reserve is per-listener while the descriptor table is
+//! per-process — but overwhelmingly likely, which is the whole ask. The
+//! reserve is reopened synchronously when capacity allows; a reopen that
+//! fails for a reason capacity cannot fix (a `/dev/null` that will not open)
+//! degrades to accepting unreserved rather than taking the listener down.
 //!
 //! The vsock arm shares the same `absorb_accept_error` body, so its
 //! classification is covered here and by `listener::accept_fault_tests`; a
@@ -54,6 +62,20 @@ fn exhaust_descriptors() -> Vec<std::fs::File> {
 /// the next accept serves normally again once descriptors are available.
 #[tokio::test]
 async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
+    // This test lowers the PROCESS's `RLIMIT_NOFILE`, which is safe only when
+    // it owns the process. nextest gives it one; plain `cargo test` runs the
+    // whole binary's tests as threads, where the squeeze would starve whatever
+    // else happens to be opening a socket. Self-skip rather than flake — the
+    // opt-in-live-test idiom, and what keeps `.config/nextest.toml`'s
+    // "each hazard test holds the in-process guard" claim true here (this one
+    // does not hold a guard; it declines to run instead).
+    if std::env::var_os("NEXTEST").is_none() {
+        eprintln!(
+            "skipping uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer: \
+             needs per-test process isolation — run it under cargo-nextest."
+        );
+        return;
+    }
     let tmp = TempDir::new().unwrap();
     let socket = tmp.path().join("proxenos.sock");
     let discovery = tmp.path().join("socket-path");
@@ -63,6 +85,10 @@ async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
     // Only the `accept(2)` itself is left to fail.
     let listener = Listener::bind(socket.clone(), discovery).await.unwrap();
     let _early = Connection::connect(&socket).await.unwrap();
+    // A SECOND queued peer, connected before the squeeze: it is what the
+    // backoff branch below eventually gets to serve, and connecting it later
+    // would itself need a descriptor.
+    let _early2 = Connection::connect(&socket).await.unwrap();
 
     // Squeeze: a ceiling a few descriptors above what we already hold. A fresh
     // descriptor's number is the cheapest portable estimate of the current
@@ -94,8 +120,43 @@ async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
         .expect("descriptor exhaustion must not escape the listener");
     assert_eq!(peer.uid, rustix::process::getuid().as_raw());
 
-    // 2. And consuming the reserve does not poison the listener. Restore the
-    // table, let the next accept reopen its reserve, and serve another peer.
+    // 2. The reserve is now spent and the table is still full, so the reserve
+    // REOPEN is what fails. That branch must back off — counting one rejection
+    // per attempt and pausing — never surface a fatal error and never spin.
+    // Without this the branch has no integration coverage at all: step 1 exits
+    // before the reopen is ever retried.
+    let before = listener.rejected_count();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(350), listener.accept())
+            .await
+            .is_err(),
+        "accept cannot complete while the table is full and the reserve is spent"
+    );
+    let rejected = listener.rejected_count() - before;
+    assert!(
+        rejected >= 2,
+        "each failed reopen counts one rejection and pauses \
+         (ACCEPT_EXHAUSTION_BACKOFF); saw {rejected}"
+    );
+
+    // 3. ONE freed descriptor is enough to recover: the reopen succeeds, the
+    // reserve is lent straight back to the accept, and the queued peer from
+    // before the squeeze is served — still under a table that is otherwise
+    // full, so this is the reserve doing its job, not the squeeze lifting.
+    let mut hogs = hogs;
+    hogs.pop()
+        .expect("the squeeze opened at least one descriptor");
+    let (peer, _recovered) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .expect("one free descriptor must be enough to accept the queued peer")
+        .expect("and must not surface a stale error");
+    assert_eq!(
+        peer.uid,
+        rustix::process::getuid().as_raw(),
+        "the recovered connection is still peer-cred verified"
+    );
+
+    // 4. And a fully restored table serves normally again.
     drop(hogs);
     setrlimit(
         Resource::Nofile,
