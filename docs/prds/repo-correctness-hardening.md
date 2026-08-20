@@ -442,8 +442,12 @@ nothing tests them together.
 > **SHIPPED in #234** (Group D), M7a + M7b + N4. Proved on macOS, not the
 > devbox: `egress_uds.rs` is hermetic and unprivileged, contra this PRD's lane
 > note. Follow-up: `MAX_INFLIGHT_EGRESS = 256` was sized against a 1024 soft
-> `RLIMIT_NOFILE`, which Group A raised to 65536 the same day
-> (`docs/future/0083`).
+> `RLIMIT_NOFILE`, which Group A superseded the same day with a
+> tier-conditional raise to `NOFILE_TARGET` (262144). The review round settled
+> it by rejecting the coupling — 256 is a FAIR-SHARE bound, not a
+> descriptor-exhaustion one — and rewrote the comment to say so
+> (`docs/future/0083`, partially resolved; whether 256 is the right number
+> still wants a measurement).
 
 `crates/proxenos-sandbox/src/egress/proxy.rs:285-303` and `egress/mod.rs:212-226` ·
 **medium**. `read_head` awaits the client a byte at a time with no timeout —
@@ -535,10 +539,13 @@ reports unit-*file* existence as "registered" rather than systemd enablement (lo
 > partly executed.** Both halves of R39's fix are in and evidenced — the DACL is
 > read back off the live pipe object and peers carry real SIDs — but the clause
 > *"a second local account cannot open the host pipe"* was never run: Mjolnir has
-> no second account (`docs/future/0082`). **Also deferred:** R41's mechanism is
-> not what the sweep recorded, and a worse unrecorded defect surfaced with it —
-> freeing a descriptor does not revive the listener, so a queued peer is stranded
-> until another client connects.
+> no second account (`docs/future/0082`). R41's mechanism is not what the sweep
+> recorded (it is arrival-driven, not a hot loop), and the worse unrecorded
+> defect behind it — freeing a descriptor did not revive the listener, so a
+> queued peer was stranded until another client connected — **is CLOSED on this
+> branch**, not deferred: the accept path keeps one spare descriptor and drops
+> it around every `accept(2)`, and `accept_resilience.rs` pins the whole
+> sequence including "one freed descriptor is enough to adopt the queued peer".
 
 **R39 — the Windows host listener pipe is created with a NULL security
 descriptor.** `crates/proxenos-ipc/src/listener.rs:56-65`, `:210-212` · **high**.
@@ -829,9 +836,10 @@ mutex held across a bounded send — the mechanism that makes R21 reachable),
 - **D:** R41's mechanism is not what the sweep recorded. Measured against a raw
   tokio `UnixListener`, a failed `accept` *consumes* the readiness edge, so the
   spin is arrival-driven rather than a hot loop — and a worse, unrecorded
-  defect surfaced with it: freeing a descriptor does **not** revive the
-  listener, so a queued peer is stranded until another client connects. Low
-  severity, self-heals on reconnect, needs a ~20-line rustix rewrite.
+  defect surfaced with it: freeing a descriptor did **not** revive the
+  listener, so a queued peer was stranded until another client connected. This
+  was deferred at the time and is **no longer deferred** — the reserved-fd
+  accept path closed it before merge (see the M12 stamp).
 - **F:** the vitest purchase was **declined** — `docs/prds/repo-correctness-hardening.md`
   says "No new dependencies", and buying a test framework for the lowest-severity
   finding in the last-ordered milestone inverts this PRD's own blast-radius
@@ -969,3 +977,56 @@ M4 additionally got a mutation sweep on `policy.rs`: 46 generated, **45 caught,
 `assets/base-image/build.sh` (a podman image build) in *every* mutant tree, and
 at `-j 8` it wedged the devbox. M1 rests on seven independent hand-splices plus
 a four-cell matrix that varies Landlock availability at the LSM itself.
+
+### The pre-merge review round (2026-08-20)
+
+Before #235 merged, a fresh-view pass ran over the WHOLE branch — not the
+findings list, the artifact — and the confirmation pass over its result ran back
+against the tree. The point of the loop is that neither side is trusted alone: a
+context-heavy implementer knows why every line is there, and a reviewer with no
+such investment reads what the lines actually say.
+
+Nothing here is a regression: none of it ever reached `main`.
+
+**Fixed in the round.** Three defects in the branch as it then stood — an
+unbounded `child.wait()` inside the Firecracker exit gate (a wedged VMM parked
+every concurrent `destroy`); a poisoned-mutex `expect` in the IPC accept
+reserve, running inside the daemon's main `select!`, where a panic ends the
+process instead of degrading; and a reserve-reopen failure that could classify
+`Fatal`, escape the listener, and land in a log-and-continue with no backoff.
+
+**Two decided behaviour changes.** Windows startup reconcile now retries and
+then starts DEGRADED (rows stay active, one loud WARN, the daemon starts)
+instead of refusing to start behind an AutoStart service that may simply be
+slower than login. And `merge_fleet`'s tightened local-collision refusal — which
+is right, and which silently makes a peer's models unroutable — now RETURNS its
+refusal counts to the persistent `FleetView`, which WARNs on the first of each
+kind and answers tag 97 with the running totals; the app's Fleet pane renders
+them in a reserved line.
+
+**Four invariant statements that did not match the code.** One bullet
+contradicting itself two paragraphs apart about response headers; "the winner
+owns stop + host-state teardown", false for the native-Linux pidfd-exit arm; an
+`Arc::ptr_eq` recheck presented as the guard against a substitution a fresh v4
+`SandboxId` already makes impossible; and "guaranteeing the queued peer can be
+adopted", which overstates a best-effort reserve. All four are the symptom
+`future/0079` names: the doc lint verifies that identifiers RESOLVE, and every
+identifier in all four sentences did.
+
+**Two tests that could not have failed.** Nothing exercised the `ExitGate` race
+the gate exists to close — the added tests never touched it, and the existing
+test door enters below both lock acquisitions. And `accept_resilience.rs` had
+dropped its rejection-count assertion, leaving the reserve-reopen backoff branch
+with no integration coverage. Both are now proved to discriminate by splice:
+removing the `destroy_owns_cleanup` recheck yields two terminal audit events
+(`["sandbox.destroyed", "sandbox.unexpected_termination"]`) instead of one;
+making the reserve surface a non-exhaustion error makes the accept escape as
+`Fatal` instead of backing off.
+
+**Six things tracked, not fixed** — `docs/future/0086`–`0091`: the
+supervisor-owned Linux exit that leaks container state; a `destroy` that loses
+the race recording nothing about the operator who asked; `Killed { signal: 9 }`
+written whether or not either kill path worked; the five sandbox-side accept
+loops that never got the listener's hardening; `HelperClient::call`'s missing
+timeout under the gate; and `remote-gate`'s login-profile reload plus its
+staging-tree leak.

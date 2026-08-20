@@ -13,7 +13,8 @@
 ## What was observed
 
 `firecracker::live_vm_oom_classified_memory_limit_exceeded`
-(`crates/proxenos-sandbox/tests/integration/firecracker.rs:2005`) failed on the
+(`crates/proxenos-sandbox/tests/integration/firecracker.rs`, the
+`MemoryLimitExceeded` assertion) failed on the
 `linux` job's *firecracker live tier, self-hosted only* step:
 
 ```

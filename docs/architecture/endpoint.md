@@ -5,8 +5,9 @@ its daemon/backend wiring (v1.0/phase-7): the daemon's **inference HTTP
 surface**. Harness traffic terminates at the daemon — never at a raw backend —
 where it is routed through the [phase-6 engine](routing.md), the `model` field
 is rewritten to the selected pool, backend credentials attach via the
-[phase-5 resolver](credentials.md), and the response passes back byte-for-byte
-(SSE streams included). This is the phase that resolved
+[phase-5 resolver](credentials.md), and the response BODY passes back
+byte-for-byte (SSE streams included; of the upstream response headers only
+`Content-Type` is exposed). This is the phase that resolved
 [`future/0016`](../future/0016-in-sandbox-plain-http-inference.md) for the
 brokered path and proved the project's founding goal live on both backends:
 **in-sandbox Claude Code → the daemon → local oMLX**, from the seeded
@@ -255,9 +256,10 @@ The full normative text lives in
 [`invariants.md`](invariants.md#inference-endpoint-v10phase-7); the headlines:
 the egress proxy is not on the inference path and is never modified; client
 auth dies at ingress (backend auth only via the bind-time resolver narrowing,
-consumer set append-only at three); the model rewrite is the only body
-mutation — headers/body otherwise verbatim both directions; no mid-stream
-failover; attribution is structural; counters balance on every exit; the
+consumer set append-only at three); the model rewrite is the only BODY
+mutation — bodies otherwise verbatim both directions, while headers are
+filtered in both (the request-side ingress + hop-by-hop strip, the
+response-side `Content-Type`-only exposure); no mid-stream failover; attribution is structural; counters balance on every exit; the
 channel exists iff the recipe targets the broker; NO_PROXY is injected, not
 assumed; the `/v1`-suffix convention now has four translate-never-concatenate
 sites.

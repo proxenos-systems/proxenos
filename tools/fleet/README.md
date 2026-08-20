@@ -128,8 +128,10 @@ podman image build, a mutation sweep, an FC live arm.
   are gone, or the lock predates the last reboot). A `kill -9`'d wrapper leaves
   its still-running heavy child authoritative; the lock becomes stale only after
   that child exits.
-- `--self-test` runs 21 checks including a **positive control** — a lock that
-  silently never engages would otherwise print the same PASS as one that works.
+- `--self-test` runs the whole check set, including a **positive control** — a
+  lock that silently never engages would otherwise print the same PASS as one
+  that works. It prints its own count; this file deliberately does not restate
+  it (`docs/future/0079` — a literal count in prose is drift waiting to happen).
   Run it on any box whose shell or coreutils flavor is new.
 
 The lock is keyed to the **box**, not to `FLEET_LINUX_DIR`: two different synced

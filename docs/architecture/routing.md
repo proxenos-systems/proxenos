@@ -96,6 +96,27 @@ headroom factor — a pre-4.1 peer's budget-less view honestly means "no
 stated bound". Until 4.2 feeds the fleet view, only synthetic test snapshots
 populate the remote side.
 
+### Merge refusals are first-writer-wins, and visible
+
+Ids in a peer's slice are SELF-REPORTED, so `merge_fleet` refuses a view whose
+backend id is already claimed (locally, or by an earlier slice) along with that
+slice's pools referencing it, and refuses a pool whose id is already claimed.
+Slices merge in `device_uuid` order and a `device_uuid` is phone-allocated
+(ADR 0030), so a peer can only ever be shadowed by a member whose uuid sorts
+lower — never by an identity an attacker chose.
+
+Each refusal makes a peer's models un-routable from this seat, so it must not be
+invisible. Backend and pool ids are freshly minted v4 UUIDs: a collision is a
+cloned `state.db` or a member claiming an id it does not own, never chance — and
+what the operator sees is "that machine's models disappeared". `merge_fleet`
+therefore RETURNS a `FleetMergeRefusals` count (`#[must_use]`) rather than
+warning at the refusal site: it runs once per routing decision over a snapshot
+rebuilt per request, so a per-refusal `warn!` would be per-request noise and
+nothing in the snapshot outlives the decision. Callers fold the counts into the
+persistent `FleetView`, which WARNs on the first occurrence of each kind and
+answers the tag-97 read with the running totals; the app's Fleet pane renders
+them in a permanently reserved line.
+
 ## The fail-closed hosted gate
 
 `RouteRequest.allow_hosted` defaults **false**. When false, pools on
@@ -390,7 +411,10 @@ The rules this subsystem must not break (full text in
    `scorer` discriminant set is append-only.
 7. **Routing performs no memory admission** — backend self-enforcement is
    authoritative.
-8. **The neutrality property (byzantion/4.1)** — any candidate set containing
+8. **A fleet-merge refusal is first-writer-wins AND counted** — the counts
+   ride back to the persistent `FleetView` (tag 97 + the Fleet pane); a new
+   refusal reason means a new counter, never a silent `continue`.
+9. **The neutrality property (byzantion/4.1)** — any candidate set containing
    no mesh peer ranks byte-identically to the pre-fleet engine; remote
    candidates enter only through the snapshot's remote-view side (a
    `CrossNodeBackendView` is never widened into a `BackendInstance`); presence

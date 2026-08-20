@@ -309,8 +309,9 @@ self_test() {
   trap 'rm -rf "$st_tmp"' EXIT
   st_lock="$st_tmp/lock.d"
 
-  pass() { printf 'PASS  %s\n' "$*"; }
-  bad()  { printf 'FAIL  %s\n' "$*"; st_fail=1; }
+  st_ran=0
+  pass() { st_ran=$((st_ran + 1)); printf 'PASS  %s\n' "$*"; }
+  bad()  { st_ran=$((st_ran + 1)); printf 'FAIL  %s\n' "$*"; st_fail=1; }
 
   printf 'fleet-lock self-test  (lock root: %s)\n\n' "$st_tmp"
 
@@ -574,10 +575,12 @@ self_test() {
   fi
 
   printf '\n'
+  # The count is DERIVED, never a literal: a check that silently stops running
+  # would otherwise leave the summary line reading exactly as before.
   if [ "$st_fail" = 0 ]; then
-    printf 'fleet-lock self-test: all checks passed.\n'
+    printf 'fleet-lock self-test: all %s checks passed.\n' "$st_ran"
   else
-    printf 'fleet-lock self-test: FAILURES above.\n'
+    printf 'fleet-lock self-test: FAILURES above (%s checks ran).\n' "$st_ran"
   fi
   exit "$st_fail"
 }

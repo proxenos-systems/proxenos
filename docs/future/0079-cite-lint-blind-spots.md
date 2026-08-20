@@ -31,10 +31,26 @@ references by hand.
 **Symptom 2 — a normative prose CLAIM has no guard at all.** The lint checks that
 a cited *name* resolves and that a cited `` `CONST = N` `` matches the code. It
 cannot check that a sentence describing a mechanism is true of that mechanism.
-The live instance this batch found is an `invariants.md` sentence asserting that
-the grant plane "inherits" the mesh install gate's emission bound, when the two
-gates are in different crates and share no code at all (`future/0077`). Nothing
-mechanical could have caught it: every identifier in the sentence resolves.
+The first instance this batch found was an `invariants.md` sentence asserting
+that the grant plane "inherits" the mesh install gate's emission bound, when the
+two gates are in different crates and share no code at all (`future/0077`).
+Nothing mechanical could have caught it: every identifier in the sentence
+resolves. That sentence has since been corrected — the SYMPTOM has not, and the
+review round over this batch found four more of exactly the same shape, all in
+`invariants.md`, all with every identifier resolving and the doc lint green:
+
+- one bullet contradicting ITSELF two paragraphs apart (headers "forward
+  verbatim, both directions" vs. every response header but `Content-Type`
+  stripped);
+- "the winner owns stop + host-state teardown", false for the native-Linux
+  pidfd-exit arm, which deletes neither the container state nor the cgroup;
+- an `Arc::ptr_eq` recheck presented as the guard against a replaced sandbox,
+  when a fresh v4 `SandboxId` makes that substitution impossible;
+- "guaranteeing the queued peer can be adopted", when the freed descriptor slot
+  is unprotected between the drop and the syscall.
+
+Four sentences, one file, one review pass. That is the rate to size the guard
+against.
 
 ## Why they are the same item
 

@@ -235,6 +235,8 @@ back into this file.
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
   don't change the producer.
+- A proto3 scalar whose ZERO is a meaningful value carries explicit presence
+  (`optional`), never an overloaded default.
 - Every consequential audit event carries a requestor — the threaded
   `(actor_user, …)` tuple + the typed `Requestor` enum; no path collapses
   attribution to "the local operator" or assumes one user. `UserId` is the
@@ -313,13 +315,20 @@ back into this file.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
+- Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
+  `ExitGate`; the winner owns the ROW, not uniformly the stop — nothing
+  unbounded runs under the gate (Firecracker's reap is deliberately outside).
+- Each Unix IPC listener holds one spare descriptor across `accept(2)` — best
+  effort, never a guarantee; it degrades to unreserved and never classifies
+  `Fatal`.
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
   the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
   refused at sandbox-create (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
-  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in `proxy::serve`.
+  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
+  (all four backends), held for the connection's whole life.
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference); a further data-plane port needs the same documented
   justification.
@@ -364,6 +373,9 @@ back into this file.
   fs boundary, refused at create where landlock cannot be ARMED (the LSM's
   answer, never a kernel-version parse); symlink policy per ADR 0027 via the
   vendored `p9`.
+- The share ceiling and the descriptor budget are ONE change: the bounded fid
+  table, the per-share reservation and `NOFILE_TARGET` move together, and a
+  create that cannot reserve refuses with the existing `unavailable` code.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
@@ -372,6 +384,12 @@ back into this file.
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe; HvSocket bind is SDDL-principal-gated.
+- The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
+  default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
+  placeholder is retired — an unreadable credential drops the client.
+- Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
+  keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
+  WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor);
   harness role = writable guest tmpfs, workspace = vp9fs share (the one 564
   port).

@@ -149,6 +149,16 @@ systems do not survive daemon-process exit, so any `terminated_at IS NULL` row
 with `kind = 'native_windows_vm'` at boot is an orphan, marked `Orphaned` with
 the existing append-only `"daemon_restart"` reason — no new reason string.
 
+> **Errata (repo-correctness hardening, R15).** The premise in that paragraph
+> has been FALSE since M12.5b: the daemon no longer holds the `ComputeSystem`
+> handle — the AutoStart LocalSystem `proxenos-hcs-helper` service does, across
+> connections, with no daemon-disconnect hook and no heartbeat. A UVM therefore
+> survives a proxd restart. As built, reconcile asks the helper to shut every
+> surviving UVM down FIRST and only then runs the shared orphan body; a
+> shutdown pass that keeps failing leaves the rows active and starts the daemon
+> degraded rather than writing `Orphaned` about a possibly-live UVM. The
+> normative text is `architecture/invariants.md` §"Windows reconcile".
+
 **Honest compile boundary.** The fully-designed skeleton above references
 `LiveControlChannel` and (in its eventual `accept_control_handshake`) a
 `proxenos_ipc::Connection`, both of which are unix-only today (friction 2). The

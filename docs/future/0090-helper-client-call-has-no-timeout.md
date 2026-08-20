@@ -1,0 +1,49 @@
+# future/0090 — `HelperClient::call` has no timeout, and one call site awaits it under the exit gate
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** low
+> **Blocking:** Nothing observed. Windows only, and it requires the helper
+> service to accept a connection and then never answer.
+> **First flagged:** repo-correctness hardening, the pre-merge review round
+> (2026-08-20), while bounding the Windows startup reconcile.
+> **Owner:** founder
+
+## What is unbounded
+
+`proxenos-hcs-helper`'s `HelperClient::call` connects a fresh named-pipe client
+per call, writes the request and awaits the response. There is no connect
+timeout, no read timeout and no retry. A helper that accepts the connection and
+then stops answering — wedged in an HCS call, or mid-crash — parks the caller
+forever.
+
+Startup reconcile is now bounded independently: the whole shutdown pass runs
+under `RECONCILE_SHUTDOWN_DEADLINE` and degrades to a warned start. That was
+deliberate and local, because startup is where an unbounded await costs the
+operator their control plane entirely.
+
+The other call sites are not bounded. The one that matters is `destroy()`, which
+awaits the helper's `ShutdownUvm` **while holding `gate.cleanup_in_progress`** —
+the same gate the supervisor takes. A wedged helper there parks `destroy`, and
+with it the sandbox's supervisor arm, indefinitely. (The Firecracker backend had
+the structurally identical problem with `child.wait()` under the gate and it was
+moved out in the same review round; the Windows shape cannot be moved out, since
+the helper call IS the stop.)
+
+## What to do
+
+Put the timeout in `HelperClient::call` rather than at each call site — every
+caller wants one and the per-call connect makes a per-call deadline natural.
+Then decide per site what a timeout MEANS:
+
+- `destroy`: a timed-out shutdown has not confirmed the UVM is down. The row
+  should probably not be marked terminated on an unconfirmed stop — the same
+  question `future/0088` raises for the Linux `Killed { signal: 9 }` record,
+  and the same answer should apply to both.
+- reconcile: already handled (degraded start, rows stay active).
+- create: a timed-out create must not leave an untracked UVM; this needs the
+  same insert-before-start treatment the AVF path wants.
+
+The timeout value wants a real number, not a guess: HCS create/shutdown on
+Mjolnir are measurable, and the deadline should be a multiple of the observed
+worst case rather than a round figure.

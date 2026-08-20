@@ -248,6 +248,20 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
+- **A scalar whose ZERO is a meaningful value carries explicit presence.**
+  proto3 cannot distinguish an unset scalar from its default, so any field
+  where the default is itself a legal, distinct answer is declared `optional`
+  (a synthetic oneof; `Option<T>` in prost) rather than overloading the
+  default. The tier-axis bullet above is the delegation-safety instance; the
+  general rule was extracted when `QueryAuditLogRequest.since_sequence` /
+  `QueryPeerAuditLogRequest.since_sequence` were found overloading it — GENESIS
+  IS sequence 0, so `since_sequence = 0` had to mean both "no lower bound" and
+  "after genesis", and paging from the first page re-served genesis forever.
+  Both are now `optional uint64` at the same tag: adding `optional` to an
+  existing proto3 scalar is wire-compatible in both directions (the field
+  number and varint encoding are unchanged), so no tag moved and no reserved
+  slot was consumed. Recorded as errata on the phase-1 spec block, which is a
+  closed-phase doc and is never edited in place; see `future/0081`.
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -744,10 +758,28 @@ See also `docs/architecture/sandboxing.md`,
   ownership: removing the entry or publishing a flag before taking the mutex
   opens a window where both paths can stop the backend, or where `destroy()`
   returns while the supervisor has not actually claimed cleanup. The winner
-  owns stop + host-state teardown + row/audit update while holding the gate;
-  the loser rechecks and becomes an idempotent no-op. Firecracker is the one
-  reap split: `destroy()` owns the identity-checked process-group kill and row,
-  while the supervisor retains `Child` and therefore still performs `wait()`.
+  owns host-state teardown + the row/audit update while holding the gate; the
+  loser rechecks and becomes an idempotent no-op. **What the winner owns is
+  the ROW, not uniformly the stop.** Two documented divergences:
+  - Native-Linux, pidfd-exit arm: the container already exited, so this arm
+    runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
+    — the libcontainer state dir and cgroup survive a supervisor-owned exit.
+    The wall-clock arm and `destroy()` both do delete. Tracked as a leak in
+    `future/0086`, NOT as licence to make the supervisor stop things it did
+    not start.
+  - Firecracker, the reap split: `destroy()` owns the identity-checked
+    process-group kill and the row, while the supervisor retains `Child` and
+    therefore still performs `wait()`. That `wait()` is deliberately OUTSIDE
+    the gate — it is unbounded (a VMM in uninterruptible sleep, most plausibly
+    behind a hung in-daemon 9p backend, never returns) and the gate is what
+    every concurrent `destroy()` blocks on. The spontaneous-exit arm already
+    reaps ungated, which is exactly the case `killpg_if_identity_matches`
+    exists to make safe.
+  The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
+  not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
+  and every supervisor removes by id, so the entry cannot have been replaced
+  by a DIFFERENT sandbox under the same key. It stays because the cost is one
+  pointer compare and the alternative is a comment asserting an absence.
 - **`SandboxControlHello.nonce` is never persisted to disk.** The daemon's
   `pending_nonces` table is in-memory only; a daemon restart forfeits any pending
   sandbox's nonce, and `reconcile_at_startup` cleans up the orphan on the next
@@ -803,12 +835,22 @@ See also `docs/architecture/sandboxing.md`,
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
   reconcile asks the helper to shut the UVM down; an unknown id is an
-  idempotent success. If ANY request fails, reconcile returns an error and
-  leaves the complete row set active for a later retry — it never writes
-  `Orphaned` metadata while a known UVM may still be running. Only after the
-  whole shutdown pass succeeds does the shared orphan body mark rows. Missing
-  or malformed handles name no addressable UVM and are orphaned without a
-  guessed shutdown target.
+  idempotent success. If ANY request fails, the complete row set stays active
+  for a later retry — reconcile never writes `Orphaned` metadata while a known
+  UVM may still be running. Only after the whole shutdown pass succeeds does
+  the shared orphan body mark rows. Missing or malformed handles name no
+  addressable UVM and are orphaned without a guessed shutdown target.
+  **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
+  an AutoStart service and proxd starts at login, so "the helper is not
+  reachable yet" is an ordinary startup race; `HelperClient::call` also
+  connects per call with no retry and no timeout of its own. The pass therefore
+  retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
+  targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
+  bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call
+  cannot hang startup), then returns Ok with a WARN naming the affected sandbox
+  ids. Refusing to start would strand the operator with no control plane at
+  all, and the surviving UVMs the refusal was protecting are exactly what a
+  running daemon can be told to clean up.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
@@ -922,9 +964,15 @@ See also `docs/architecture/sandboxing.md`,
   leave the queued connections holding the descriptors the cap exists to bound. The Linux
   UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
-  immediately around UDS/vsock accept: a full table can still adopt the already-queued
-  peer instead of losing the readiness edge (and on macOS the peer itself), while the
-  next accept backs off until the reserve can be reopened. The
+  immediately around UDS/vsock accept, so a full table can OVERWHELMINGLY LIKELY still
+  adopt the already-queued peer instead of losing the readiness edge (and on macOS the
+  peer itself). Not a guarantee, and the doc must not claim one: the freed slot is
+  unprotected between the drop and the syscall, and the reserve is per-listener while
+  the descriptor table is per-process. The next accept backs off until the reserve can
+  be reopened; a reopen that fails for a reason capacity cannot fix (`ENOENT`/`EACCES`
+  on `/dev/null`) degrades to accepting UNRESERVED — the reserve is defence in depth,
+  and every error the reserve surfaces to the accept loop is an exhaustion errno, so it
+  can never classify `Fatal` and take the listener down. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
@@ -1015,6 +1063,24 @@ See also `docs/architecture/sandboxing.md`,
   peer-only model would otherwise have no entry — which, with `total_params`
   `None` on every current adapter, left every remote model unclassified and
   made the four seeded class aliases structurally unable to select a fleet pool.
+- **A fleet-merge refusal is FIRST-WRITER-WINS and must be VISIBLE.** In
+  `merge_fleet`, a peer's backend view whose id is already claimed — by a local
+  backend or by an earlier slice — is skipped along with that slice's pools
+  referencing it, and a pool whose id is already claimed is skipped; slices are
+  ordered by `device_uuid`, and a `device_uuid` is phone-allocated, so a
+  hijacker can never choose an identity that sorts first. Every one of those
+  refusals makes a peer's models silently un-routable from this seat, and the
+  realistic cause — a cloned `state.db`, since backend and pool ids are freshly
+  minted v4 UUIDs — presents to the operator as "that machine's models
+  disappeared". The refusals are therefore RETURNED
+  (`proxenos_pools::FleetMergeRefusals`, `#[must_use]`), not merely logged:
+  `merge_fleet` runs once per routing decision over a snapshot rebuilt per
+  request, so a `warn!` at the refusal site is per-request noise and nothing in
+  the snapshot outlives the decision. Callers fold the counts into the
+  persistent `FleetView`, which logs the FIRST occurrence of each kind at WARN
+  and answers the tag-97 fleet-view read with the running totals; the app's
+  Fleet pane renders them in a permanently reserved line (no-CLS). Adding a new
+  refusal reason means adding a counter — never a silent `continue`.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)
@@ -1571,8 +1637,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   "endpoint_dispatch", "mesh_dispatch"]`, append-only (tripwired) — the
   fourth member is the mesh serving path's bind-time attach
   (byzantion/4.3).
-- **The model rewrite is the only body mutation; everything else forwards
-  verbatim, both directions — headers included.** Exactly `{model, stream}`
+- **The model rewrite is the only BODY mutation, both directions. Headers are
+  not verbatim in either direction** — the request side strips the ingress
+  auth plus hop-by-hop/entity headers, and the response side exposes only
+  `Content-Type` (detail below; the two clauses of this bullet used to
+  contradict each other). Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
   owns its own validation). **The body must be a JSON OBJECT, and that gate is
@@ -2182,16 +2251,16 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   with it. A same-fid walk replaces in place and is never refused (the
   kernel v9fs client re-uses fids that way); `attach` checks before its
   `openat`, so a refused attach costs no descriptor. **The ceiling and the
-  descriptor budget are ONE change. Admission reserves 8196 descriptors per
+  descriptor budget are ONE change.** Admission reserves 8196 descriptors per
   share (two per fid plus fixed listener/server overhead), up to 16 shares
   daemon-wide, only after preserving 65536 descriptors of non-share headroom.
   The daemon asks for soft `RLIMIT_NOFILE = 262144` (bounded by the hard limit)
   and the shipped units set `LimitNOFILE=262144`; the actual post-raise soft
   limit determines the semaphore capacity. A create atomically reserves all
   requested shares or returns the existing wire `unavailable` code — a ceiling
-  above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
-  refused at create on a host where Landlock cannot be armed, rather than
-  served unconfined. The gate is `probe_landlock_support`
+  above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own
+  answer.** A writable `Bind` is refused at create on a host where Landlock
+  cannot be armed, rather than served unconfined. The gate is `probe_landlock_support`
   (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset
   build stopping at `create()`, i.e. the two real `landlock_create_ruleset(2)`
   calls, through the same crate wrapper that does the enforcing. It is

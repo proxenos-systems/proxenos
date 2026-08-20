@@ -87,9 +87,17 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// table — and the first thing to break is the IPC accept loop, not egress.
 /// Shape borrowed from `proxenos-ipc`'s `MAX_INFLIGHT_HANDSHAKES`; the number
 /// is larger because an egress connection is a long-lived tunnel rather than
-/// a handshake: 256 tunnels cost ~512 descriptors (client + upstream), which
-/// leaves headroom under a 1024 soft `RLIMIT_NOFILE` for the SQLite pool, the
-/// listeners, and the per-sandbox control channels.
+/// a handshake: 256 tunnels cost ~512 descriptors (client + upstream).
+///
+/// The number is a FAIR-SHARE bound, not a descriptor-exhaustion one, and that
+/// is why it does not track `RLIMIT_NOFILE`. It was originally justified as
+/// "leaves headroom under a 1024 soft limit"; on a Linux host that reaches the
+/// Firecracker tier, `fc_shares::raise_nofile_soft_limit` now asks for
+/// `NOFILE_TARGET` instead — but the raise is Linux-AND-tier-conditional, so
+/// no host is guaranteed either number and coupling the two would be a lie in
+/// both directions. What 256 buys is that one sandbox's flood cannot starve
+/// the shared IPC accept loop; raise it against a MEASUREMENT, never against a
+/// descriptor budget. (`future/0083`.)
 const MAX_INFLIGHT_EGRESS: usize = 256;
 
 /// Errors from binding or running the egress proxy.
