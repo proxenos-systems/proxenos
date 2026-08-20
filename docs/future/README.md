@@ -119,6 +119,7 @@ The table between the markers is generated from the note headers by
 | [0089](./0089-sandbox-accept-loops-lack-the-listener-hardening.md) | the sandbox-side accept loops never got the hardening the IPC listener did | Open | defect | medium | Nothing today. Both shapes need a descriptor-exhaustion or resource-pressure event to bite; shape B self-heals, shape A does not (the medium rating is shape A's — shape B alone would be low). |
 | [0090](./0090-helper-client-call-has-no-timeout.md) | `HelperClient::call` has no timeout, and one call site awaits it under the exit gate | Open | defect | low | Nothing observed. Windows only, and it requires the helper service to accept a connection and then never answer. |
 | [0091](./0091-remote-gate-bash-lc-and-staging-leak.md) | `remote-gate`'s `bash -lc` reloads the login profile the toolchain env exists to replace, and a killed run leaks its staging tree | Open | deferred-refinement | low | Nothing — fleet tooling only, never shipped. The gate runs correctly on the configured devbox; these are ways it could stop being reproducible on a differently-configured one, plus a disk leak on an abnormal exit. |
+| [0092](./0092-fleet-merge-refusals-count-events-not-identities.md) | the fleet-merge refusal surface counts events and names nobody | Open | deferred-refinement | low | Nothing. Every refusal IS surfaced and nothing recorded is wrong. What is weak is how much the surfaced form tells an operator, and a working recovery path exists today (below). |
 <!-- tracker:index:end -->
 
 ## When to add a note here

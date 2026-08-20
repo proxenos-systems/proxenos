@@ -1031,3 +1031,54 @@ written whether or not either kill path worked; the five sandbox-side accept
 loops that never got the listener's hardening; `HelperClient::call`'s missing
 timeout under the gate; and `remote-gate`'s login-profile reload plus its
 staging-tree leak.
+
+### The second exchange
+
+The reviewer read the follow-up round's own 44-file delta and found two holes in
+its reasoning, both closed before merge.
+
+**The degraded-start rationale did not hold.** That decision justified itself
+with "the surviving UVMs are exactly what a running daemon can be told to clean
+up" — and after a restart `active_vms` is necessarily empty, so `destroy()` hit
+its `None => Ok(())` arm and reported success without addressing the helper or
+terminating the row. The sentence the decision rested on was false about the
+code the same commit shipped. Reconcile now retains every degraded row in a
+process-local survivor registry (parseable rows keep their GUID, every row gets
+a per-row cleanup mutex), and `destroy()` falls back to it: it rechecks entry
+identity, retries the helper for an addressable survivor, leaves the row ACTIVE
+and returns an error if that retry still fails, and writes the terminal row plus
+audit exactly once when it succeeds. No registry lock is held across a helper,
+store, or audit await.
+
+**The refusal counters were labelled as objects, not events.** `merge_fleet`
+runs per routing decision over a snapshot rebuilt per request, so one persistent
+collision contributes an occurrence forever — but the pane called them distinct
+refused views and pools, and kept its last-good value across a
+connected→connected session replacement, so one daemon's totals could render
+under another indefinitely whenever the new read failed. Every wire, code, doc
+and UI surface now calls them historical occurrence totals since daemon start,
+the pane clears them on any session change and discards a response that lands
+after its session was replaced, and a concurrent-accumulation test pins the
+atomics.
+
+**And three guarantees were still stated wider than their implementations.** The
+`ExitGate` serializes terminal row/audit ownership, not every stop and reap;
+Firecracker's split wall-clock path can now signal, release the gate, and be
+signalled again by a concurrent `destroy()` before the reap (safe under the
+start-time identity check, but no longer "exactly one signal"); and
+`CLAUDE.md`'s "nothing unbounded runs under the gate" was globally false —
+Windows `destroy()` holds its gate across `helper.shutdown_uvm().await`, which
+is `future/0090`, filed in the same round. `future/0088` is re-rated **medium**
+on the same reading: a failed Linux kill leaves a confined but live process
+after its active entry and row have been retired, which is more than a wrong
+reason string.
+
+Ratifying those semantics surfaced one more, filed as `future/0092`: the
+refusal surface counts EVENTS and names nobody. The totals grow per decision
+rather than gauging distinct collisions, and the first-occurrence WARN carries
+only a count — the offending peer and id live in `merge_fleet`'s `debug!`, one
+log level down. Filed rather than fixed because the recovery path works and
+works *because* the collision is persistent (raise the level, issue one
+request, read the identity), and because the identity-keyed shape that answers
+both would move the tag-97 sub-message, two normative docs and the pane
+together. Recording that boundary before it hardens is the point.

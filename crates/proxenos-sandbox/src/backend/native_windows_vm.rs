@@ -1109,10 +1109,11 @@ impl NativeWindowsVmBackend {
     /// startup — `HelperClient::call` has no timeout of its own), and if
     /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
     /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
-    /// Refusing to start would strand the operator with no control plane at all,
-    /// It also retains every row in [`Self::degraded_survivors`], so a later
-    /// operator `destroy()` can retry an addressable UVM without relying on an
-    /// [`ActiveUvm`] from the prior daemon process.
+    /// Refusing to start would strand the operator with no control plane at
+    /// all. It also retains every row in [`Self::degraded_survivors`], so a
+    /// later operator `destroy()` can retry an addressable UVM without relying
+    /// on an [`ActiveUvm`] from the prior daemon process — the degraded
+    /// registry is what makes that running control plane a real cleanup path.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
         let targets = uvm_shutdown_targets(&active);

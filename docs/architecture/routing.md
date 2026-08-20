@@ -115,9 +115,12 @@ decision over a snapshot rebuilt per request, so a persistent collision is
 counted again on later decisions, a per-event `warn!` would be noise, and
 nothing in the snapshot outlives the decision. Callers fold the occurrences
 into the persistent `FleetView`, which WARNs on the first of each kind and
-answers tag 97 with historical totals since daemon start—not a gauge of
+answers tag 97 with historical totals since daemon start — not a gauge of
 distinct currently-colliding objects. The app's Fleet pane labels them as such
 in a permanently reserved line and clears them when its daemon session changes.
+Neither surface names the offending peer or id — that lives in `merge_fleet`'s
+`debug!`, and `future/0092` records the identity-keyed shape that would fix
+both the naming and the unbounded growth.
 
 ## The fail-closed hosted gate
 

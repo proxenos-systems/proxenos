@@ -1090,11 +1090,14 @@ See also `docs/architecture/sandboxing.md`,
   later decisions, a `warn!` at the refusal site is per-event noise, and nothing
   in the snapshot outlives the decision. Callers fold the occurrences into the
   persistent `FleetView`, which logs the FIRST of each kind at WARN and answers
-  the tag-97 fleet-view read with historical totals since daemon start—not a
-  gauge of distinct current objects. The app's Fleet pane labels them as such,
+  the tag-97 fleet-view read with historical totals since daemon start — not
+  a gauge of distinct current objects. The app's Fleet pane labels them as such,
   clears them when its daemon session changes, and renders them in a permanently
   reserved line (no-CLS). Adding a new refusal reason means adding a counter —
-  never a silent `continue`.
+  never a silent `continue`. Neither the WARN nor the wire names the offending
+  peer or id — that detail is `merge_fleet`'s `debug!`, one log level down;
+  `future/0092` records the identity-keyed shape that would answer both that
+  and the unbounded per-decision growth, and the four surfaces it would move.
 - **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
   a model to benchmark it evicts whatever is resident — the exact cold-load churn the
   liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)
