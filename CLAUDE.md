@@ -546,6 +546,10 @@ back into this file.
   or human authorization) · disclosure — are
   [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
 - After implementation, run the acceptance gate locally before claiming ready.
+- A batch big enough to parallelise across agents follows
+  [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md): fan out
+  to author (a PR each, merging nothing), then integrate into ONE branch — a
+  fan-out is not a stack, and `main` still moves once.
 - **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
   close without a per-item close-text line:** what shipped, how it differs from
   the spec, and which test pins it — *and that the test was proved to
