@@ -263,11 +263,11 @@ Type=simple
 ExecStart="$CURRENT" --state-dir "$STATE_DIR"
 Restart=on-failure
 RestartSec=2
-# The 9p share plane holds one host fd per fid: MAX_P9_SHARES (4) x
-# P9_MAX_FIDS_PER_CONNECTION (4096) per sandbox. The daemon also raises its
-# own soft limit at startup; this raises the ceiling that raise is bounded by
-# on hosts whose DefaultLimitNOFILE hard cap is low.
-LimitNOFILE=65536
+# An opened 9p fid holds two host fds. Admission reserves 8196 fds per share,
+# up to 16 shares daemon-wide, plus 65536 fds of non-share daemon headroom.
+# The daemon also raises its own soft limit at startup; this raises the ceiling
+# that request is bounded by on hosts with a low DefaultLimitNOFILE hard cap.
+LimitNOFILE=262144
 
 [Install]
 WantedBy=default.target

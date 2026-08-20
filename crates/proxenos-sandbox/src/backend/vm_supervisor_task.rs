@@ -149,12 +149,7 @@ async fn run(ctx: Context) {
     }
 
     let (reason, stop_first) = match outcome {
-        Outcome::WallClock => {
-            ctx.gate
-                .wall_clock_kill_started
-                .store(true, Ordering::Release);
-            (TerminationReason::WallClockExceeded, true)
-        }
+        Outcome::WallClock => (TerminationReason::WallClockExceeded, true),
         Outcome::Stopped => (TerminationReason::Graceful, false),
         Outcome::Error => (
             TerminationReason::BackendError("avf error state".into()),

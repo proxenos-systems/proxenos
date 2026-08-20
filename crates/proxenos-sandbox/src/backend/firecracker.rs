@@ -77,7 +77,7 @@ use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
@@ -359,6 +359,9 @@ pub(super) struct ActiveVm {
     /// (the serving threads themselves exit when the VMM's death closes
     /// the UDS peers).
     p9_share_tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// Daemon-wide descriptor permits for this VM's share listeners. Dropping
+    /// the active entry releases the whole create-time reservation atomically.
+    _p9_fd_reservation: Option<tokio::sync::OwnedSemaphorePermit>,
     /// The per-sandbox socket dir, removed on teardown.
     sandbox_dir: PathBuf,
 }
@@ -455,6 +458,8 @@ pub struct FirecrackerBackend {
     /// [`Self::new_with_landlock`] so the refusal is testable on a host
     /// where Landlock does work.
     landlock: LandlockSupport,
+    /// Admission slots derived from the actual post-raise soft NOFILE limit.
+    p9_share_admission: Arc<tokio::sync::Semaphore>,
 }
 
 impl std::fmt::Debug for FirecrackerBackend {
@@ -488,6 +493,8 @@ impl FirecrackerBackend {
     /// is reachable only by code that was compiled against it.
     #[doc(hidden)]
     pub fn new_with_landlock(deps: FirecrackerBackendDeps, landlock: LandlockSupport) -> Self {
+        let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
+        let p9_share_capacity = super::fc_shares::p9_share_capacity(soft);
         Self {
             state_dir: deps.state_dir,
             store: deps.store,
@@ -502,6 +509,7 @@ impl FirecrackerBackend {
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
             landlock,
+            p9_share_admission: Arc::new(tokio::sync::Semaphore::new(p9_share_capacity)),
         }
     }
 
@@ -652,6 +660,23 @@ impl FirecrackerBackend {
                 Mount::InferenceSocket => {}
             }
         }
+
+        let p9_fd_reservation = if p9_shares.is_empty() {
+            None
+        } else {
+            let requested = p9_shares.len();
+            Some(
+                Arc::clone(&self.p9_share_admission)
+                    .try_acquire_many_owned(requested as u32)
+                    .map_err(|_| {
+                        SandboxError::ResourceUnavailable(format!(
+                            "9p share descriptor budget exhausted: requested {requested} share(s), \
+                             {} permit(s) currently available",
+                            self.p9_share_admission.available_permits()
+                        ))
+                    })?,
+            )
+        };
 
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
@@ -1093,20 +1118,13 @@ impl FirecrackerBackend {
             _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
         });
 
-        // byzantion/9.3: one 9p-share accept loop per writable Bind. All
-        // share loops of this sandbox share a serving-thread counter so
-        // the total is bounded at MAX_P9_SHARES (the counter lives only as
-        // long as the loops; the loops are aborted on teardown).
-        let p9_inflight = Arc::new(AtomicUsize::new(0));
+        // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
+        // individual listener admits one live mount connection.
         let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
             .into_iter()
             .map(|(listener, host_root, index)| {
                 tokio::spawn(super::fc_shares::run_p9_share_accept_loop(
-                    listener,
-                    host_root,
-                    Arc::clone(&p9_inflight),
-                    sandbox_id,
-                    index,
+                    listener, host_root, sandbox_id, index,
                 ))
             })
             .collect();
@@ -1122,6 +1140,7 @@ impl FirecrackerBackend {
                 egress_task,
                 inference_task,
                 p9_share_tasks,
+                _p9_fd_reservation: p9_fd_reservation,
                 sandbox_dir: dir,
             },
         );
@@ -1213,16 +1232,30 @@ impl FirecrackerBackend {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
 
-        let active = match self.active_vms.write().await.remove(&sandbox_id) {
-            Some(a) => a,
+        let gate = match self
+            .active_vms
+            .read()
+            .await
+            .get(&sandbox_id)
+            .map(|active| Arc::clone(&active.gate))
+        {
+            Some(gate) => gate,
             None => return Ok(()),
         };
-
-        active
-            .gate
-            .destroy_owns_cleanup
-            .store(true, Ordering::Release);
-        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
+        let _cleanup_guard = gate.cleanup_in_progress.lock().await;
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
+            let Some(current) = active_vms.get(&sandbox_id) else {
+                return Ok(());
+            };
+            if !Arc::ptr_eq(&current.gate, &gate) {
+                return Ok(());
+            }
+            gate.destroy_owns_cleanup.store(true, Ordering::Release);
+            active_vms
+                .remove(&sandbox_id)
+                .expect("active entry was just rechecked")
+        };
 
         active.abort_accept_tasks();
         killpg_if_identity_matches(active.handle, "destroy");
@@ -1446,9 +1479,15 @@ async fn run_egress_accept_loop(
                 break;
             }
         };
+        let Some(permit) = egress.try_acquire_connection() else {
+            drop(stream);
+            continue;
+        };
         let egress = Arc::clone(&egress);
         tokio::spawn(async move {
-            egress.serve_vsock_connection(sandbox_id, stream).await;
+            egress
+                .serve_vsock_connection(sandbox_id, stream, permit)
+                .await;
         });
     }
 }

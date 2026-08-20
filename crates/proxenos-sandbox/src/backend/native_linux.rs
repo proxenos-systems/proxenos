@@ -893,8 +893,17 @@ impl NativeLinuxBackend {
         // It unregisters the egress policy first and unconditionally,
         // so that still happens when the supervisor already reaped the
         // `active` entry and we early-return below.
-        let active = match self.host_state().teardown(sandbox_id).await {
-            Some(a) => a,
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        let gate = match self
+            .active
+            .read()
+            .await
+            .get(&sandbox_id)
+            .map(|active| Arc::clone(&active.gate))
+        {
+            Some(gate) => gate,
             None => {
                 // Already gone — supervisor task or a prior
                 // destroy() call cleaned up. Idempotent per
@@ -902,17 +911,22 @@ impl NativeLinuxBackend {
                 return Ok(());
             }
         };
-
-        active
-            .gate
-            .destroy_owns_cleanup
-            .store(true, Ordering::Release);
-
-        // Serialize against the wall-clock supervisor (4.4b).
-        // Either path holds this mutex during kill+delete; whichever
-        // arrives second sees the cleanup already complete and
-        // becomes a no-op below.
-        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
+        let _cleanup_guard = gate.cleanup_in_progress.lock().await;
+        {
+            let active = self.active.read().await;
+            let Some(current) = active.get(&sandbox_id) else {
+                return Ok(());
+            };
+            if !Arc::ptr_eq(&current.gate, &gate) {
+                return Ok(());
+            }
+            gate.destroy_owns_cleanup.store(true, Ordering::Release);
+        }
+        let active = self
+            .host_state()
+            .teardown(sandbox_id)
+            .await
+            .expect("active entry was rechecked while holding its cleanup gate");
 
         // Best-effort SIGKILL + wait. `Container::load` FAILING IS NOT
         // FATAL (R17): the wall-clock supervisor arm removes the
@@ -922,9 +936,9 @@ impl NativeLinuxBackend {
         // inference tasks, the control sockets, the three control-host
         // maps and the egress registration leaked PERMANENTLY (a retry
         // hit the `None` early-return above). The state was already
-        // released by `teardown` before this point, so the only thing a
-        // missing container costs is the kill — and a container whose
-        // state is gone has nothing left to kill.
+        // released by `teardown` before this point. Missing state therefore
+        // changes only how the kill is addressed: fall back to the same
+        // identity-checked cgroup target used by startup reconcile.
         match Container::load(active.container_root.clone()) {
             Ok(mut container) => {
                 let _ = container.kill(
@@ -948,13 +962,27 @@ impl NativeLinuxBackend {
                 // `force` arm.
                 let _ = container.delete(true);
             }
-            Err(e) => tracing::warn!(
-                sandbox_id = %sandbox_id,
-                error = %e,
-                "destroy: libcontainer state absent (wall-clock supervisor already \
-                 deleted it, or the daemon crashed mid-create); host-side teardown \
-                 completed regardless"
-            ),
+            Err(e) => {
+                // Missing libcontainer state does not prove the init is dead.
+                // Use the same identity-checked, cgroup-scoped fallback as
+                // startup reconcile; never signal the raw PID.
+                if let Some(cgroup_kill) = reconcile_kill_target(active.init_pid, sandbox_id)
+                    && let Err(kill_err) = std::fs::write(&cgroup_kill, "1")
+                {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        path = %cgroup_kill.display(),
+                        error = %kill_err,
+                        "destroy: identity-checked cgroup.kill write failed"
+                    );
+                }
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "destroy: libcontainer state absent; attempted identity-checked \
+                     cgroup cleanup and completed host-side teardown"
+                );
+            }
         }
 
         // Persist termination + cleanup.

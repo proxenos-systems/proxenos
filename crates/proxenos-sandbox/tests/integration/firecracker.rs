@@ -234,6 +234,10 @@ fn build_fixture_with(
     sink: Option<Arc<RecordingSink>>,
     landlock: LandlockSupport,
 ) -> Fixture {
+    // Mirror the daemon composition: share admission is intentionally derived
+    // from the actual soft limit after the best-effort raise, not the login
+    // session's often-low default.
+    proxenos_sandbox::backend::raise_nofile_soft_limit();
     let backend = Arc::new(FirecrackerBackend::new_with_landlock(
         FirecrackerBackendDeps {
             state_dir: deps.state_dir.clone(),

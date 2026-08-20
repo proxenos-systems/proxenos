@@ -735,6 +735,19 @@ See also `docs/architecture/sandboxing.md`,
   `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
   daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
   documented sentinel value `-1` (4.4b).
+- **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
+  `ExitGate` mutex.** The active-map entry remains present until either path
+  holds `cleanup_in_progress`; only then does `destroy()` set
+  `destroy_owns_cleanup`, recheck that the entry still names the same gate, and
+  remove it. Every supervisor outcome takes the same mutex before testing the
+  flag or touching backend state. No pre-lock "kill started" flag decides
+  ownership: removing the entry or publishing a flag before taking the mutex
+  opens a window where both paths can stop the backend, or where `destroy()`
+  returns while the supervisor has not actually claimed cleanup. The winner
+  owns stop + host-state teardown + row/audit update while holding the gate;
+  the loser rechecks and becomes an idempotent no-op. Firecracker is the one
+  reap split: `destroy()` owns the identity-checked process-group kill and row,
+  while the supervisor retains `Child` and therefore still performs `wait()`.
 - **`SandboxControlHello.nonce` is never persisted to disk.** The daemon's
   `pending_nonces` table is in-memory only; a daemon restart forfeits any pending
   sandbox's nonce, and `reconcile_at_startup` cleans up the orphan on the next
@@ -772,9 +785,9 @@ See also `docs/architecture/sandboxing.md`,
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
-  orphan (byzantion/8.1, ADR 0023 — the ONE rule that diverges from the VM
-  twins' pure orphaning).** A `firecracker` child SURVIVES a daemon crash (spike
-  S5), unlike AVF/HCS VMs whose references die with the daemon. So
+  orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
+  crash (spike S5), unlike an in-process AVF VM whose reference dies with the
+  daemon. So
   `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
   VMM into its **own process group** and records `backend_handle =
   fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
@@ -786,6 +799,16 @@ See also `docs/architecture/sandboxing.md`,
   never a kill at a recycled PID (the youki idiom applied to the VMM process).
   Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
   the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
+- **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
+  The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
+  can survive a daemon restart. For every parseable `uvm_<guid>` handle,
+  reconcile asks the helper to shut the UVM down; an unknown id is an
+  idempotent success. If ANY request fails, reconcile returns an error and
+  leaves the complete row set active for a later retry — it never writes
+  `Orphaned` metadata while a known UVM may still be running. Only after the
+  whole shutdown pass succeeds does the shared orphan body mark rows. Missing
+  or malformed handles name no addressable UVM and are orphaned without a
+  guessed shutdown target.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
@@ -890,14 +913,18 @@ See also `docs/architecture/sandboxing.md`,
   written after the parse. Elapsing is a plain drop: the connection never reached a
   decision, so no audit kind is minted and none is needed. Separately the proxy serves at
   most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
-  acquired at the top of `proxy::serve` — the single point every transport funnels through
-  (Linux UDS, macOS vsock 52001, Firecracker `v.sock_52001`, Windows HvSocket), so the
-  bound cannot drift per backend. The permit is held for the connection's WHOLE life,
+  acquired synchronously by every transport's accept loop BEFORE attribution, stream
+  wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker
+  `v.sock_52001`, Windows HvSocket). All call the same `try_acquire_connection`
+  primitive, so the bound cannot drift per backend. The permit is held for the connection's WHOLE life,
   tunnel included, because `copy_bidirectional` is unbounded in time too; a connection
   past the cap is dropped without a status line rather than queued, since queueing would
   leave the queued connections holding the descriptors the cap exists to bound. The Linux
-  UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound, and
-  under EMFILE the first thing to break is the daemon's IPC accept loop, not egress. The
+  UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
+  Independently, each Unix IPC listener reserves one emergency descriptor and drops it
+  immediately around UDS/vsock accept: a full table can still adopt the already-queued
+  peer instead of losing the readiness edge (and on macOS the peer itself), while the
+  next accept backs off until the reserve can be reopened. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
@@ -1560,9 +1587,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   a non-object is `None`. Client request headers forward verbatim minus the
   ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
   `anthropic-beta` 400s a body the client validly beta-gated);
-  `anthropic-version` defaults only when the client sent none. Responses —
-  status, headers that matter, body, SSE stream — pass through
-  byte-for-byte. No cross-flavor translation in v1 (the flavor hard-filter
+  `anthropic-version` defaults only when the client sent none. The upstream
+  response body/SSE bytes and status pass through byte-for-byte, but the axum
+  edge deliberately exposes only `Content-Type` from the upstream header map;
+  every other response header, including `Location`, is stripped. No
+  cross-flavor translation in v1 (the flavor hard-filter
   with `FilterStage::Flavor` near-miss attribution is the honest answer).
 - **ONE inference body-size cap, shared by all three planes**
   (`proxenos_types::MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024`;
@@ -1941,6 +1970,17 @@ following are normative.
   is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
   adds no `proxenos.ipc.v1` oneof tag.
 
+- **Every Windows host IPC pipe is scoped at construction; no production
+  caller can request the OS default DACL.** `Listener::bind_pipe` resolves the
+  daemon process's user SID and applies owner + `LocalSystem` SDDL to the first
+  `\\.\pipe\proxenos` instance and every successor; failure to resolve or
+  apply that SID fails the bind. The helper uses `bind_pipe_scoped` for its
+  distinct daemon-SID + `LocalSystem` principal set. Accepted host clients are
+  attributed by both `GetNamedPipeClientProcessId` and an impersonation-derived
+  SID; the frozen `PeerInfo.uid` remains the Unix numeric carrier and its
+  optional `sid` is preferred for Windows `OsUserInfo.uid_or_sid`. No Windows
+  peer is collapsed onto the old placeholder identity `"0"`.
+
 - **HvSocket bind is gated by the per-service SDDL principal, not process
   elevation** (the M12.5b E1 spike: an elevated admin is DENIED the bind when its SID
   is absent from the DACL). The per-user daemon binds the control/egress/inference
@@ -2128,22 +2168,28 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   still follows nothing out of root), so landlock stays the boundary for every
   server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
   (a self-restricted pooled thread poisons the pool); serving threads are
-  bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
-  the peers. **The fid table is bounded too**
+  bounded to one live connection per share listener (therefore ≤
+  `MAX_P9_SHARES` per sandbox); a reconnect is admitted after that serving
+  thread exits. **The fid table is bounded too**
   (`P9_MAX_FIDS_PER_CONNECTION = 4096`, the vendored crate's default-off
-  `Config.max_fids`), on BOTH insert paths — `walk` AND `attach`. Each fid
-  owns a host `O_PATH` descriptor and the only removers are `Tclunk` and
-  `Tversion`'s clear, so an unbounded table is a 17-byte-per-descriptor
-  exhaustion inlet; upstream leaves it unbounded because crosvm's server is
+  `Config.max_fids`), on BOTH insert paths — `walk` AND `attach`. Each fid owns
+  a rooted host `O_PATH` descriptor, and an opened fid can own a second
+  descriptor in `Fid.file`; the only removers are `Tclunk` and `Tversion`'s
+  clear, so an unbounded table is a 17-byte request inlet to descriptor
+  exhaustion. Upstream leaves it unbounded because crosvm's server is
   a separate minijailed process, whereas ours is IN the daemon and takes
   SQLite, the IPC `accept`, and every other sandbox's control channel down
   with it. A same-fid walk replaces in place and is never refused (the
   kernel v9fs client re-uses fids that way); `attach` checks before its
   `openat`, so a refused attach costs no descriptor. **The ceiling and the
-  descriptor budget are ONE change** — `MAX_P9_SHARES × 4096 = 16384`
-  against a typical 1024 soft `RLIMIT_NOFILE`, so the daemon raises its own
-  soft limit to the hard limit at startup and the shipped units set
-  `LimitNOFILE`; a ceiling above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
+  descriptor budget are ONE change. Admission reserves 8196 descriptors per
+  share (two per fid plus fixed listener/server overhead), up to 16 shares
+  daemon-wide, only after preserving 65536 descriptors of non-share headroom.
+  The daemon asks for soft `RLIMIT_NOFILE = 262144` (bounded by the hard limit)
+  and the shipped units set `LimitNOFILE=262144`; the actual post-raise soft
+  limit determines the semaphore capacity. A create atomically reserves all
+  requested shares or returns the existing wire `unavailable` code — a ceiling
+  above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own answer.** A writable `Bind` is
   refused at create on a host where Landlock cannot be armed, rather than
   served unconfined. The gate is `probe_landlock_support`
   (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset

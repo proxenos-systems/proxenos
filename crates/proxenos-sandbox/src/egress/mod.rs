@@ -45,7 +45,7 @@ use proxenos_capabilities::{CapabilityEngine, NetworkPolicy};
 use proxenos_types::{CapabilityId, SandboxId, SessionId};
 #[cfg(unix)]
 use tokio::net::UnixListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 #[cfg(unix)]
 use tokio::task::JoinHandle;
 
@@ -133,9 +133,9 @@ pub struct EgressProxy {
     /// milliseconds; production always gets [`HEAD_READ_DEADLINE`].
     pub(super) head_read_deadline: Duration,
     /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
-    /// Acquired at the top of `proxy::serve` — the one place every transport
-    /// funnels through — and held for the connection's whole life, tunnel
-    /// included.
+    /// Acquired by each transport immediately after `accept`, before
+    /// attribution, stream wrapping, or task spawn, and held through the
+    /// connection's whole life.
     pub(super) inflight: Arc<Semaphore>,
 }
 
@@ -234,11 +234,6 @@ impl EgressProxy {
     /// returned [`JoinHandle`] owns the accept loop — drop or `abort` it
     /// to stop accepting.
     ///
-    /// The loop itself is deliberately uncapped: the in-flight bound lives
-    /// one level down, in `proxy::serve`, which every transport funnels
-    /// through — so the three per-VM accept loops inherit the same cap
-    /// without repeating it (and cannot drift from it).
-    ///
     /// Unix-only: the UDS transport (`UnixListener` + `0600` perms) has no
     /// Windows analogue. The Windows backend (v1.0/phase-12) uses per-VM
     /// HvSocket listeners, not a shared UDS, so it never calls this.
@@ -271,9 +266,13 @@ impl EgressProxy {
             loop {
                 match listener.accept().await {
                     Ok((stream, _addr)) => {
+                        let Some(permit) = me.try_acquire_connection() else {
+                            drop(stream);
+                            continue;
+                        };
                         let conn_proxy = Arc::clone(&me);
                         tokio::spawn(async move {
-                            proxy::handle_uds_connection(&conn_proxy, stream).await;
+                            proxy::handle_uds_connection(&conn_proxy, stream, permit).await;
                         });
                     }
                     Err(e) => {
@@ -296,10 +295,26 @@ impl EgressProxy {
     /// uses, so policy matching, the per-connection capability re-check, and audit
     /// emission are identical across backends.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    pub(crate) async fn serve_vsock_connection<S>(&self, sandbox_id: SandboxId, stream: S)
-    where
+    pub(crate) async fn serve_vsock_connection<S>(
+        &self,
+        sandbox_id: SandboxId,
+        stream: S,
+        permit: OwnedSemaphorePermit,
+    ) where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        proxy::serve(self, sandbox_id, stream).await;
+        proxy::serve(self, sandbox_id, stream, permit).await;
+    }
+
+    /// Try to admit one newly accepted connection without queueing. Callers
+    /// must do this synchronously in their accept loop before spawning work.
+    pub(crate) fn try_acquire_connection(&self) -> Option<OwnedSemaphorePermit> {
+        match Arc::clone(&self.inflight).try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) => {
+                tracing::warn!("egress connection refused: in-flight cap reached; dropping");
+                None
+            }
+        }
     }
 }

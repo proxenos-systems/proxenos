@@ -10,12 +10,10 @@
 //! never sees the TLS bytes that follow — credentials brokered into
 //! `Authorization` headers stay end-to-end encrypted.
 
-// On Windows the egress *serving* path (`serve` + its private helpers) has no
-// caller yet: the UDS entry point (`handle_uds_connection`) is `cfg(unix)` and
-// the vsock entry point (`EgressProxy::serve_vsock_connection`) is `cfg(macos)`.
-// The transport-neutral `serve` stays compiled and ready for the M12.4 HvSocket
-// egress data-plane; until that caller lands, suppress the Windows-only
-// dead-code warnings (inert on macOS/Linux).
+// Windows enters the transport-neutral serving path through its per-UVM
+// HvSocket accept loop. Keep the non-Unix dead-code allowance for helpers whose
+// Unix attribution arm is intentionally absent there; it is inert on
+// macOS/Linux.
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use std::time::Instant;
@@ -52,7 +50,11 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 /// have no Windows analogue. The Windows backend attributes by HvSocket `VmId`,
 /// not peer PID, and will hand its stream to [`serve`] directly (M12.4).
 #[cfg(unix)]
-pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStream) {
+pub(super) async fn handle_uds_connection(
+    proxy: &EgressProxy,
+    client: UnixStream,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) {
     // 1. Identify the originating sandbox from the peer's PID. A
     //    connection we cannot attribute is dropped silently (no policy
     //    to check it against, no sandbox to attribute an audit row to).
@@ -76,7 +78,7 @@ pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStrea
             return;
         }
     };
-    serve(proxy, sandbox_id, client).await;
+    serve(proxy, sandbox_id, client, permit).await;
 }
 
 /// Serve one accepted egress connection whose originating `sandbox_id`
@@ -87,29 +89,14 @@ pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStrea
 /// stream. Reads the `CONNECT`, matches the policy, re-checks the
 /// capability, audits, and (on allow) splices an end-to-end-encrypted
 /// tunnel.
-pub(super) async fn serve<S>(proxy: &EgressProxy, sandbox_id: SandboxId, mut client: S)
-where
+pub(super) async fn serve<S>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    mut client: S,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    // 1b. Take an in-flight permit. Held for the connection's WHOLE life
-    //     (this binding outlives the tunnel below), because the authorized
-    //     splice is unbounded in time too — capping only the head read would
-    //     bound nothing. `try_acquire`, not `acquire`: queueing here would
-    //     leave the queued connections holding their descriptors, which is
-    //     the resource the cap exists to bound. Refusal drops the connection
-    //     without a status line — nothing has been read yet, so there is no
-    //     request to answer, and the client sees EOF.
-    let _permit = match proxy.inflight.try_acquire() {
-        Ok(permit) => permit,
-        Err(_) => {
-            tracing::warn!(
-                sandbox_id = %sandbox_id.0,
-                "egress connection refused: in-flight cap reached; dropping"
-            );
-            return;
-        }
-    };
-
     // 2. Load the sandbox's registered egress policy.
     let reg = match proxy.registry.get(sandbox_id).await {
         Some(reg) => reg,

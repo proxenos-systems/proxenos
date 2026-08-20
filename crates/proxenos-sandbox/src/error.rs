@@ -88,6 +88,11 @@ pub enum SandboxError {
     /// [`FeatureUnsupported`]: SandboxError::FeatureUnsupported
     #[error("isolation tier unavailable: {0}")]
     TierUnavailable(String),
+    /// A bounded host resource required by the requested sandbox is currently
+    /// exhausted. The request is valid and may succeed after another sandbox
+    /// terminates, so this maps to the existing `unavailable` wire code.
+    #[error("sandbox resource unavailable: {0}")]
+    ResourceUnavailable(String),
     /// The supervisor failed to resolve a credential handle into a
     /// [`Secret`](proxenos_credentials::Secret) at sandbox-spawn
     /// time. The original [`CredentialError`] is retained for audit

@@ -213,7 +213,7 @@ fn unit_contents(proxd: &Path) -> String {
          ExecStart=\"{path}\"\n\
          Restart=on-failure\n\
          RestartSec=2\n\
-         LimitNOFILE=65536\n\
+         LimitNOFILE=262144\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -481,7 +481,7 @@ mod tests {
         // descriptors (MAX_P9_SHARES x P9_MAX_FIDS_PER_CONNECTION per
         // sandbox). The daemon raises its own soft limit at startup; this
         // raises the hard ceiling that raise is bounded by.
-        assert!(s.contains("LimitNOFILE=65536"));
+        assert!(s.contains("LimitNOFILE=262144"));
     }
 
     #[test]

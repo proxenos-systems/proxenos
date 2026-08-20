@@ -94,7 +94,7 @@ use proxenos_types::SandboxId;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UnixListener;
 
 /// The first per-VM 9p share mux port — one after the inference port
@@ -106,7 +106,7 @@ use tokio::net::UnixListener;
 pub(super) const P9_SHARE_PORT_BASE: u32 = 52003;
 
 /// The maximum number of writable `Bind` shares per sandbox (ports
-/// 52003–52006). Also the per-sandbox serving-thread ceiling — the
+/// 52003–52006). Each listener admits one live connection — the
 /// `trans=fd` client opens exactly one connection per mount, so a
 /// bounded accept never starves. More than this at create is a typed
 /// refusal ([`crate::backend::firecracker`]).
@@ -115,9 +115,11 @@ pub(super) const MAX_P9_SHARES: u32 = 4;
 /// Per-connection ceiling on the 9p server's fid table (the vendored
 /// crate's `Config.max_fids`; upstream's default is unbounded).
 ///
-/// Every fid owns a host `O_PATH` descriptor and the only removers are
+/// Every fid owns a host `O_PATH` descriptor and an opened fid owns a
+/// second descriptor in `Fid.file`; the only removers are
 /// `Tclunk` and `Tversion`'s clear, so without a ceiling a hostile guest
-/// spends one host fd per 17-byte `Twalk(fid=0, newfid=k, nwname=0)` and
+/// spends at least one host fd per 17-byte `Twalk(fid=0, newfid=k,
+/// nwname=0)` and can double that with `Tlopen`, then
 /// never clunks. The upstream crate runs in a separate minijailed crosvm
 /// process where that is self-contained; here it runs IN the daemon, so
 /// exhaustion takes down SQLite opens, IPC `accept`, and every other
@@ -125,15 +127,29 @@ pub(super) const MAX_P9_SHARES: u32 = 4;
 ///
 /// 4096 is far above anything the real client asks for — the kernel v9fs
 /// client holds one fid per open file plus a handful for the mount. It is
-/// also the number [`MAX_P9_SHARES`] multiplies against for the descriptor
-/// budget: 4 × 4096 = 16384, which is why the daemon raises
+/// also the number the two-descriptor admission budget multiplies, which is
+/// why the daemon raises
 /// `RLIMIT_NOFILE` at startup — a ceiling above the process's own fd limit
 /// bounds nothing.
 pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
 
-/// Descriptors the 9p share plane may legitimately hold for ONE sandbox:
-/// one host fd per fid, [`MAX_P9_SHARES`] shares each holding up to
-/// [`P9_MAX_FIDS_PER_CONNECTION`] fids.
+/// An opened vendored `p9::Fid` holds its rooted `O_PATH` descriptor plus the
+/// opened file descriptor stored in `Fid.file`.
+pub(super) const P9_FDS_PER_FID: u64 = 2;
+
+/// Listener/stream/server bookkeeping outside the fid table for one share.
+pub(super) const P9_FIXED_FDS_PER_SHARE: u64 = 4;
+
+/// Descriptor reservation charged for one active share listener.
+pub(super) const P9_FD_RESERVATION_PER_SHARE: u64 =
+    P9_MAX_FIDS_PER_CONNECTION as u64 * P9_FDS_PER_FID + P9_FIXED_FDS_PER_SHARE;
+
+/// Intended daemon-wide share concurrency: four fully populated sandboxes.
+pub(super) const MAX_RESERVED_P9_SHARES: usize = 4 * MAX_P9_SHARES as usize;
+
+/// Descriptors the admitted 9p share plane may legitimately hold daemon-wide:
+/// [`MAX_RESERVED_P9_SHARES`] shares, each reserving two fds per fid plus
+/// fixed listener/server overhead.
 ///
 /// This is the number that makes the fid ceiling mean something. A ceiling
 /// above the serving process's own `RLIMIT_NOFILE` bounds nothing: the
@@ -142,16 +158,19 @@ pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
 /// before the p9 server refused a single `Twalk`. The ceiling and the
 /// descriptor budget are ONE change.
 pub(super) const NOFILE_SHARE_PLANE_BUDGET: u64 =
-    MAX_P9_SHARES as u64 * P9_MAX_FIDS_PER_CONNECTION as u64;
+    MAX_RESERVED_P9_SHARES as u64 * P9_FD_RESERVATION_PER_SHARE;
 
-/// The soft `RLIMIT_NOFILE` the daemon asks for at startup — four
-/// sandboxes' worth of fully-saturated share planes
-/// (4 × [`NOFILE_SHARE_PLANE_BUDGET`] = 65536) with the rest of the
-/// daemon's descriptors riding in the same budget. Deliberately a
+/// Descriptors kept outside the share reservation for SQLite, IPC, VM muxes,
+/// logs, and ordinary daemon work.
+pub(super) const NOFILE_DAEMON_HEADROOM: u64 = 65_536;
+
+/// The soft `RLIMIT_NOFILE` the daemon asks for at startup — a round power of
+/// two above the full share-plane reservation plus explicit daemon headroom.
+/// Deliberately a
 /// concrete number rather than "the hard limit": a hard limit is often
 /// `RLIM_INFINITY`, and asking for infinity is both meaningless as a
 /// budget and rejected outright on some platforms.
-pub(super) const NOFILE_TARGET: u64 = 4 * NOFILE_SHARE_PLANE_BUDGET;
+pub(super) const NOFILE_TARGET: u64 = 262_144;
 
 /// What soft `RLIMIT_NOFILE` should the daemon set, given the current
 /// `(soft, hard)`? `None` means leave it alone. `None` for either input
@@ -178,16 +197,28 @@ pub(super) fn nofile_soft_target(soft: Option<u64>, hard: Option<u64>) -> Option
 /// descriptors, or the fid ceiling is decorative. A compile-time
 /// assertion, not a test: it is a relation between two constants, and
 /// clippy rightly refuses a runtime `assert!` on a constant value.
-const _: () = assert!(NOFILE_TARGET >= NOFILE_SHARE_PLANE_BUDGET);
+const _: () = assert!(NOFILE_TARGET >= NOFILE_SHARE_PLANE_BUDGET + NOFILE_DAEMON_HEADROOM);
+
+/// Share permits supported by the actual post-raise soft limit. `None` is an
+/// unlimited rlimit. Headroom is subtracted before the per-share reservation;
+/// a low limit therefore refuses shares instead of allowing a guest to drive
+/// unrelated daemon descriptors into EMFILE.
+pub(super) fn p9_share_capacity(soft: Option<u64>) -> usize {
+    match soft {
+        None => MAX_RESERVED_P9_SHARES,
+        Some(soft) => ((soft.saturating_sub(NOFILE_DAEMON_HEADROOM) / P9_FD_RESERVATION_PER_SHARE)
+            as usize)
+            .min(MAX_RESERVED_P9_SHARES),
+    }
+}
 
 /// Raise this process's soft `RLIMIT_NOFILE` toward `NOFILE_TARGET`
-/// (65536), bounded by the hard limit. Returns the resulting soft limit
+/// (262144), bounded by the hard limit. Returns the resulting soft limit
 /// (`None` = unlimited).
 ///
-/// The 9p share plane holds one host descriptor per fid, so its
-/// per-connection fid ceiling is only a bound if the process's own
-/// descriptor limit is above `MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION`
-/// (16384 for one sandbox). Below that, the daemon hits `EMFILE`
+/// The 9p share plane can hold two host descriptors per opened fid, so its
+/// per-connection fid ceiling is only a bound when admission reserves that
+/// worst case beneath the process limit. Otherwise the daemon hits `EMFILE`
 /// daemon-wide — the SQLite pool, the IPC listener's `accept`, every other
 /// sandbox's control channel — before the p9 server refuses anything.
 ///
@@ -227,13 +258,14 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
     }
 
     let after = getrlimit(Resource::Nofile).current;
-    if after.is_some_and(|s| s < NOFILE_SHARE_PLANE_BUDGET) {
+    if p9_share_capacity(after) == 0 {
         tracing::warn!(
             soft = ?after,
-            budget = NOFILE_SHARE_PLANE_BUDGET,
-            "RLIMIT_NOFILE is below one sandbox's 9p share-plane budget; a guest \
-             can exhaust the daemon's descriptors before the per-connection fid \
-             ceiling refuses anything. Raise LimitNOFILE on the service unit."
+            reservation = P9_FD_RESERVATION_PER_SHARE,
+            headroom = NOFILE_DAEMON_HEADROOM,
+            "RLIMIT_NOFILE cannot admit one 9p share without consuming daemon \
+             headroom; writable Bind sandboxes will be refused. Raise \
+             LimitNOFILE on the service unit."
         );
     }
     after
@@ -393,25 +425,42 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     }
 }
 
+/// RAII ownership of one share listener's sole serving slot.
+struct ShareOccupancyPermit(Arc<AtomicBool>);
+
+impl Drop for ShareOccupancyPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn try_occupy_share(occupied: &Arc<AtomicBool>) -> Option<ShareOccupancyPermit> {
+    occupied
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .ok()
+        .map(|_| ShareOccupancyPermit(Arc::clone(occupied)))
+}
+
 /// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3),
 /// shaped like [`crate::backend::firecracker`]'s egress loop. Each
 /// accepted `UnixStream` is a guest `trans=fd` mount connection; it is
 /// handed to a dedicated `std::thread` running [`serve_p9_connection`]
 /// (never `spawn_blocking` — the thread self-restricts; module doc).
 ///
-/// `inflight` bounds serving threads at [`MAX_P9_SHARES`] across ALL of a
-/// sandbox's share loops: a connection over the cap is dropped (the guest
-/// sees the socket close). Like egress/inference there is no per-connection
+/// Each share listener admits one live connection. A second connection to the
+/// same share is dropped synchronously, while other share listeners remain
+/// independently available; reconnect succeeds after the serving thread
+/// exits. Like egress/inference there is no per-connection
 /// attribution and no handshake — the per-(VM, share) listener is the
 /// identity, stronger than egress: one listener, one `(sandbox_id,
 /// host_root)` pair fixed at create.
 pub(super) async fn run_p9_share_accept_loop(
     listener: UnixListener,
     share_root: PathBuf,
-    inflight: Arc<AtomicUsize>,
     sandbox_id: SandboxId,
     share_index: usize,
 ) {
+    let occupied = Arc::new(AtomicBool::new(false));
     loop {
         let stream = match listener.accept().await {
             Ok((s, _)) => s,
@@ -425,11 +474,7 @@ pub(super) async fn run_p9_share_accept_loop(
                 break;
             }
         };
-        // Bounded ≤ MAX_P9_SHARES serving threads per sandbox. fetch_add
-        // returns the prior count; if it was already at the cap, back it
-        // out and drop the connection.
-        if inflight.fetch_add(1, Ordering::AcqRel) >= MAX_P9_SHARES as usize {
-            inflight.fetch_sub(1, Ordering::AcqRel);
+        let Some(occupancy) = try_occupy_share(&occupied) else {
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 share_index,
@@ -437,16 +482,16 @@ pub(super) async fn run_p9_share_accept_loop(
             );
             drop(stream);
             continue;
-        }
+        };
         // Hand the async stream to a blocking std stream for the dedicated
-        // serving thread. On failure, back out the increment.
+        // serving thread. The permit releases this listener's occupancy on
+        // conversion failure, thread-spawn failure, normal exit, or panic.
         let std_stream = match stream.into_std().and_then(|s| {
             s.set_nonblocking(false)?;
             Ok(s)
         }) {
             Ok(s) => s,
             Err(e) => {
-                inflight.fetch_sub(1, Ordering::AcqRel);
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
@@ -456,24 +501,13 @@ pub(super) async fn run_p9_share_accept_loop(
             }
         };
         let root = share_root.clone();
-        let counter = Arc::clone(&inflight);
         let spawned = std::thread::Builder::new()
             .name(format!("p9-share-{share_index}"))
             .spawn(move || {
-                // Decrement on thread exit (including panic). Constructed
-                // inside the closure, so a spawn failure below never
-                // over-decrements (the manual back-out handles that path).
-                struct Decrement(Arc<AtomicUsize>);
-                impl Drop for Decrement {
-                    fn drop(&mut self) {
-                        self.0.fetch_sub(1, Ordering::AcqRel);
-                    }
-                }
-                let _dec = Decrement(counter);
+                let _occupancy = occupancy;
                 serve_p9_connection(std_stream, &root);
             });
         if let Err(e) = spawned {
-            inflight.fetch_sub(1, Ordering::AcqRel);
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 error = %e,
@@ -879,6 +913,12 @@ mod tests {
             Case {
                 soft: Some(200_000),
                 hard: Some(524_288),
+                want: Some(NOFILE_TARGET),
+                why: "below the target: raise to the target",
+            },
+            Case {
+                soft: Some(300_000),
+                hard: Some(524_288),
                 want: None,
                 why: "already above the target: never lower it",
             },
@@ -905,6 +945,49 @@ mod tests {
                 c.why
             );
         }
+    }
+
+    #[test]
+    fn p9_share_capacity_preserves_headroom_and_caps_the_intended_fleet() {
+        assert_eq!(p9_share_capacity(None), MAX_RESERVED_P9_SHARES);
+        assert_eq!(p9_share_capacity(Some(NOFILE_DAEMON_HEADROOM)), 0);
+        assert_eq!(
+            p9_share_capacity(Some(
+                NOFILE_DAEMON_HEADROOM + 3 * P9_FD_RESERVATION_PER_SHARE
+            )),
+            3
+        );
+        assert_eq!(p9_share_capacity(Some(u64::MAX)), MAX_RESERVED_P9_SHARES);
+    }
+
+    #[tokio::test]
+    async fn p9_share_reservations_are_atomic_and_release_on_drop() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(3));
+        let held = Arc::clone(&slots).try_acquire_many_owned(2).unwrap();
+        assert!(Arc::clone(&slots).try_acquire_many_owned(2).is_err());
+        assert_eq!(slots.available_permits(), 1);
+        drop(held);
+        let all = Arc::clone(&slots).try_acquire_many_owned(3).unwrap();
+        assert_eq!(all.num_permits(), 3);
+    }
+
+    #[test]
+    fn p9_share_occupancy_is_per_listener_and_reconnects_after_drop() {
+        let first_listener = Arc::new(AtomicBool::new(false));
+        let second_listener = Arc::new(AtomicBool::new(false));
+
+        let first = try_occupy_share(&first_listener).expect("first mount is admitted");
+        assert!(
+            try_occupy_share(&first_listener).is_none(),
+            "a second connection to the same share is refused"
+        );
+        let other = try_occupy_share(&second_listener)
+            .expect("one occupied share must not block a different listener");
+
+        drop(first);
+        let reconnect = try_occupy_share(&first_listener)
+            .expect("the share admits a reconnect after its server exits");
+        drop((other, reconnect));
     }
 
     /// The syscall half actually moves the process limit, and is
@@ -945,13 +1028,14 @@ mod tests {
     /// [`serve_server_layer_only`]).
     #[test]
     fn p9_share_fid_flood_refused_emfile() {
-        // The flood spends one host fd per fid, and the ceiling is 4096 — so
+        // The flood opens every fid and therefore spends two host fds per fid;
+        // the ceiling is 4096 — so
         // the TEST process needs the same descriptor budget the daemon gives
         // itself at startup. odin's session default is a 4096 soft limit
         // against a 524288 hard limit, which would make the kernel, not the
         // ceiling, refuse first.
         let limits = rustix::process::getrlimit(rustix::process::Resource::Nofile);
-        let want = (P9_MAX_FIDS_PER_CONNECTION as u64) + 256;
+        let want = (P9_MAX_FIDS_PER_CONNECTION as u64 * P9_FDS_PER_FID) + 256;
         let hard = limits.maximum.unwrap_or(u64::MAX);
         if hard < want {
             eprintln!(
@@ -986,6 +1070,19 @@ mod tests {
                 RWALK,
                 "walk to newfid {newfid} is below the ceiling and must succeed \
                  (rlerror {:?})",
+                (ty == RLERROR).then(|| le_u32(&rest))
+            );
+        }
+
+        // Exercise the worst-case descriptor shape the admission budget
+        // reserves: the rooted O_PATH descriptor remains, and Tlopen stores a
+        // second opened descriptor on every fid.
+        for fid in 0..P9_MAX_FIDS_PER_CONNECTION as u32 {
+            let (ty, rest) = lopen_rdonly(&mut c, fid);
+            assert_eq!(
+                ty,
+                RLOPEN,
+                "open of fid {fid} below the ceiling must succeed (rlerror {:?})",
                 (ty == RLERROR).then(|| le_u32(&rest))
             );
         }
@@ -1151,12 +1248,10 @@ mod tests {
         let sock = sockdir.path().join("v.sock_52003");
         let listener = UnixListener::bind(&sock).unwrap();
 
-        let inflight = Arc::new(AtomicUsize::new(0));
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
             root.path().to_path_buf(),
-            inflight,
             sandbox_id,
             0,
         ));

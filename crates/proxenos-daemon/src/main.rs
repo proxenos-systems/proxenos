@@ -706,14 +706,11 @@ async fn main() -> anyhow::Result<()> {
             use proxenos_sandbox::backend::firecracker::{
                 FirecrackerBackend, FirecrackerBackendDeps, probe_host,
             };
-            // R3: the 9p share plane's per-connection fid ceiling is a bound
-            // on THIS process's descriptors — one host fd per fid. A ceiling
-            // above our own RLIMIT_NOFILE bounds nothing (we would hit EMFILE
-            // daemon-wide first: the SQLite pool, the IPC accept, every other
-            // sandbox's control channel). Raise the soft limit toward the
-            // budget before the tier is offered. Best-effort: a host that
-            // cannot get there is a WARN naming the number, not a startup
-            // refusal.
+            // R3: an opened 9p fid can own two host fds. Admission derives a
+            // daemon-wide share capacity from the ACTUAL post-raise soft
+            // RLIMIT_NOFILE while preserving non-share headroom; a create that
+            // cannot reserve all of its shares refuses `unavailable`. Raise the
+            // soft limit toward that budget before constructing the tier.
             proxenos_sandbox::backend::raise_nofile_soft_limit();
             let fc_binary: std::path::PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
                 .map(std::path::PathBuf::from)
@@ -1650,6 +1647,15 @@ async fn main() -> anyhow::Result<()> {
                 tracing::info!("shutdown signal received");
                 break;
             }
+            // Reap before accepting more work. With a biased select, placing
+            // this after always-ready listeners lets an accept backlog starve
+            // it indefinitely. The `Some` pattern disables the arm while the
+            // set is empty, so this ordering cannot spin.
+            Some(res) = tasks.join_next() => {
+                if let Err(e) = res {
+                    tracing::warn!(error = %e, "connection task panicked or was cancelled");
+                }
+            }
             res = listener.accept() => {
                 spawn_accept(res, &kernel, &shutdown, &mut tasks);
             }
@@ -1665,22 +1671,6 @@ async fn main() -> anyhow::Result<()> {
                 }
             } => {
                 spawn_accept(res, &kernel, &shutdown, &mut tasks);
-            }
-            // M10/R34: reap finished connection tasks WHILE serving, not only
-            // in the post-`break` drain below. tokio's JoinSet retains a
-            // completed task's entry until it is joined, so without this arm a
-            // long-running daemon accumulated one entry per connection ever
-            // served, for the life of the process — the same set also holds
-            // the long-lived background tasks, so nothing else ever emptied
-            // it. Placed AFTER the accept arms so `biased` still prefers
-            // shutdown and then accepting; the `Some(..)` pattern disables the
-            // branch while the set is empty, so it cannot busy-spin (a bare
-            // `join_next()` on an empty JoinSet returns `None` immediately and
-            // would).
-            Some(res) = tasks.join_next() => {
-                if let Err(e) = res {
-                    tracing::warn!(error = %e, "connection task panicked or was cancelled");
-                }
             }
         }
     }
@@ -1880,9 +1870,8 @@ mod accept_loop_tests {
     /// The loop itself lives in `main`, driven by a real listener and a real
     /// signal handler, so the WIRING has no honest end-to-end test here; this
     /// pins the two things about the one-line arm that can go wrong. `biased`
-    /// puts the arm last, so it is polled only when no work is ready — which
-    /// is exactly the moment a daemon has to give the entries back — and the
-    /// `Some(..)` pattern disables the branch while the set is EMPTY. A bare
+    /// puts the arm before the always-ready work source, and the `Some(..)`
+    /// pattern disables the branch while the set is EMPTY. A bare
     /// `res = tasks.join_next()` would resolve to `None` immediately and spin
     /// at the top of the select forever, starving the work arm; the loop
     /// completing inside the timeout is that property's assertion.
@@ -1890,16 +1879,17 @@ mod accept_loop_tests {
     async fn the_join_next_arm_reaps_while_the_loop_still_serves() {
         let mut tasks: JoinSet<()> = JoinSet::new();
         let (work_tx, mut work_rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
-        // Work arrives with gaps, like real connections: between items the
-        // work arm is pending and the reaping arm is the one that can run.
-        tokio::spawn(async move {
-            for i in 0..8u32 {
-                let _ = work_tx.send(i);
-                for _ in 0..4 {
-                    tokio::task::yield_now().await;
-                }
-            }
-        });
+        for i in 0..128u32 {
+            work_tx.send(i).unwrap();
+        }
+        // Keep the sender alive: the work arm remains continuously ready for
+        // the whole assertion, like a saturated listener backlog.
+        let _work_tx = work_tx;
+        // Put one ALREADY-completed entry in the JoinSet before the saturated
+        // loop begins. Both select arms are therefore ready on its first poll:
+        // ordering, not scheduler timing, decides whether reaping happens.
+        tasks.spawn(async {});
+        tokio::task::yield_now().await;
 
         let mut accepted = 0u32;
         let mut reaped_in_loop = 0u32;
@@ -1907,16 +1897,19 @@ mod accept_loop_tests {
             loop {
                 tokio::select! {
                     biased;
+                    Some(res) = tasks.join_next() => {
+                        res.expect("no task panicked");
+                        reaped_in_loop += 1;
+                    }
                     item = work_rx.recv() => match item {
                         Some(_) => {
                             accepted += 1;
                             tasks.spawn(async {});
+                            if accepted == 64 {
+                                break;
+                            }
                         }
                         None => break,
-                    },
-                    Some(res) = tasks.join_next() => {
-                        res.expect("no task panicked");
-                        reaped_in_loop += 1;
                     }
                 }
             }
@@ -1928,7 +1921,7 @@ mod accept_loop_tests {
             "the loop must make progress — an always-ready reaping arm would \
              spin at the top of a biased select and starve the work arm"
         );
-        assert_eq!(accepted, 8, "every item was accepted");
+        assert_eq!(accepted, 64, "the bounded test workload was accepted");
         assert!(
             reaped_in_loop > 0,
             "no task was reaped while the loop ran; entries accumulate for the \

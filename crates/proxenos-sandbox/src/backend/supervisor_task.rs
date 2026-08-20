@@ -229,6 +229,7 @@ struct CleanupCtx {
 /// Pidfd-readable arm: init exited on its own. Distinguish OOM
 /// from graceful via the cgroup memory.events file.
 async fn handle_exited(ctx: &CleanupCtx) {
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
         return;
@@ -251,18 +252,10 @@ async fn handle_exited(ctx: &CleanupCtx) {
 /// grace period against pidfd-readable, escalate to SIGKILL if
 /// the container is still alive, force-delete via libcontainer.
 async fn handle_wall_clock(ctx: &CleanupCtx) {
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
-        // destroy() raced ahead between the timer firing and our
-        // first state read; let it own the row.
         return;
     }
-    ctx.gate
-        .wall_clock_kill_started
-        .store(true, Ordering::Release);
-
-    // Serialize against destroy(); whichever path arrives second
-    // sees the cleanup already complete and bails.
-    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
 
     // SIGTERM the whole cgroup. Container::load can fail if the
     // libcontainer state is partially gone; treat as best-effort. The

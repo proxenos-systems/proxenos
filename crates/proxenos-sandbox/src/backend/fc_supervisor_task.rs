@@ -164,18 +164,22 @@ async fn run(mut ctx: Context) {
         .map(|cg| super::supervisor_task::read_oom_kill_count(&cg.fs_path))
         .unwrap_or(0);
 
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+    let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
+
     if matches!(outcome, Outcome::WallClock) {
-        ctx.gate
-            .wall_clock_kill_started
-            .store(true, Ordering::Release);
-        // Unlike `destroy`, this site needs no PID-reuse guard (R16):
-        // `ctx.child` is owned here and has not been `wait()`ed, so the
-        // kernel cannot have reaped the PID, and it therefore cannot
-        // have been recycled. `destroy` has no such ownership — the
-        // supervisor may already have reaped the corpse — which is why
-        // it goes through `killpg_if_identity_matches`.
-        super::firecracker::killpg_sigkill(ctx.pgid);
+        if !destroy_owns_cleanup {
+            // Unlike `destroy`, this site needs no PID-reuse guard (R16):
+            // `ctx.child` is owned here and has not been `wait()`ed, so the
+            // kernel cannot have reaped the PID, and it therefore cannot
+            // have been recycled. `destroy` has no such ownership — the
+            // supervisor may already have reaped the corpse — which is why
+            // it goes through `killpg_if_identity_matches`.
+            super::firecracker::killpg_sigkill(ctx.pgid);
+        }
         // Reap the corpse so the kill leaves no zombie.
+        // If destroy won the gate, it has already sent the kill; the
+        // supervisor still owns Child and therefore still owns wait().
         let _ = ctx.child.wait().await;
     }
 
@@ -188,12 +192,10 @@ async fn run(mut ctx: Context) {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
 
-    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
-
     // If destroy() already claimed cleanup, exit silently — the child
     // is reaped (wait() above returned), which was this task's last
     // responsibility.
-    if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+    if destroy_owns_cleanup {
         tracing::debug!(
             sandbox_id = %ctx.sandbox_id,
             "firecracker supervisor exiting silently: destroy() owns cleanup"

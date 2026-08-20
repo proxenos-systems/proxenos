@@ -136,9 +136,6 @@ async fn run(ctx: Context) {
     // HCS binding exposes no spontaneous-exit signal yet). `Graceful`/`Error`
     // termination detection arrives with the HCS `SystemExited` callback in
     // M12.4/M12.5.
-    ctx.gate
-        .wall_clock_kill_started
-        .store(true, Ordering::Release);
     let reason = TerminationReason::WallClockExceeded;
 
     // Best-effort graceful poweroff — delegated to the privileged helper by
