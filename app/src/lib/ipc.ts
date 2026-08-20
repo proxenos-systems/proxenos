@@ -334,12 +334,11 @@ export function fleetStatus(): Promise<MeshStatusView> {
   return invoke<MeshStatusView>("fleet_status");
 }
 
-/** This seat's cumulative fleet-merge refusals (tag 97). Every non-zero
- * count means a peer's models are NOT routable from here — ids are freshly
- * minted UUIDs, so a collision is a cloned state.db or a member claiming an
- * id it does not own, never chance. Advisory diagnostics; same PoolManage
- * session gate as `fleetStatus`. Rejects with `disconnected` when no session
- * is open. */
+/** This seat's cumulative per-decision fleet-merge refusal occurrences
+ * (tag 97). Persistent collisions are counted again on later routing
+ * decisions, so these are historical event totals, not a distinct/current
+ * gauge. Advisory diagnostics; same PoolManage session gate as `fleetStatus`.
+ * Rejects with `disconnected` when no session is open. */
 export function fleetMergeRefusals(): Promise<FleetMergeRefusalsView> {
   return invoke<FleetMergeRefusalsView>("fleet_merge_refusals");
 }

@@ -57,9 +57,10 @@
   /** Whether the login service manages a daemon here (fetched once per
    * connect — it shells out to launchctl/systemctl). */
   let launchAgent: LaunchAgentStatus | null = $state(null);
-  /** Cumulative fleet-merge refusals (tag 97); null = not read yet or the
-   * read failed. Polled beside tag 98 because "that machine's models
-   * disappeared" is the symptom an operator brings to this pane. */
+  /** Cumulative per-decision fleet-merge refusal occurrences (tag 97);
+   * null = not read yet or the read failed in this daemon session. Polled
+   * beside tag 98 because "that machine's models disappeared" is the
+   * symptom an operator brings to this pane. */
   let refusals: FleetMergeRefusalsView | null = $state(null);
 
   // The editor's working copy: explicit Save (each save is one
@@ -202,16 +203,16 @@
     if (!refusals) return "";
     const parts: string[] = [];
     if (refusals.backend_id_collisions > 0) {
-      parts.push(`${refusals.backend_id_collisions} backend view(s)`);
+      parts.push(`${refusals.backend_id_collisions} backend-view refusal(s)`);
     }
     if (refusals.pool_id_collisions > 0) {
-      parts.push(`${refusals.pool_id_collisions} pool(s) with a duplicate id`);
+      parts.push(`${refusals.pool_id_collisions} duplicate-pool-id refusal(s)`);
     }
     if (refusals.pools_without_accepted_backend > 0) {
-      parts.push(`${refusals.pools_without_accepted_backend} pool(s) left without a backend`);
+      parts.push(`${refusals.pools_without_accepted_backend} dependent-pool refusal(s)`);
     }
     if (parts.length === 0) return "";
-    return `This seat refused ${parts.join(", ")} from the fleet view, so those models are not routable from here. Ids are minted fresh per machine, so this usually means two seats are running from a copied state directory.`;
+    return `Since this daemon started, routing decisions recorded ${parts.join(", ")}. Persistent conflicts are counted again on later decisions, so these are event totals, not distinct objects. Models affected by a refusal were not routable at that decision; growing totals usually mean two seats are running from a copied state directory.`;
   });
 
   /** Three-state selection equality (order-insensitive; null = key
@@ -292,11 +293,19 @@
   }
 
   /** The tag-97 half. A failure (an older daemon, no fleet view configured)
-   * leaves the last-good value and renders nothing — a diagnostics read must
-   * never turn into a banner about itself. */
+   * leaves a same-session last-good value; a session replacement clears it.
+   * A diagnostics read must never turn into a banner about itself. */
   async function loadRefusals() {
+    const sessionId = daemon.status.connected ? daemon.status.session_id : null;
+    if (sessionId === null) {
+      refusals = null;
+      return;
+    }
     try {
-      refusals = await fleetMergeRefusals();
+      const next = await fleetMergeRefusals();
+      if (daemon.status.connected && daemon.status.session_id === sessionId) {
+        refusals = next;
+      }
     } catch {
       // Advisory only; the pane stands without it.
     }
@@ -482,7 +491,11 @@
 
   // (Re)load whenever a session is (re)established; clear when it ends.
   $effect(() => {
-    if (daemon.status.connected) {
+    const sessionId = daemon.status.connected ? daemon.status.session_id : null;
+    // Tag 97 totals are process/session-relative. Clear before loading even
+    // when connected remains true but a daemon restart replaces session_id.
+    refusals = null;
+    if (sessionId !== null) {
       void load();
       // Once per connect: whether the login service manages a daemon
       // here (a process spawn — not worth polling).
@@ -492,6 +505,7 @@
     } else {
       status = null;
       selStatus = null;
+      launchAgent = null;
       error = null;
       saveError = null;
       dirty = false;

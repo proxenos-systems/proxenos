@@ -9,3 +9,8 @@
 # patch artifacts like source makes `git diff --check` report those required
 # context markers as trailing whitespace.
 *.patch -whitespace
+
+# ts-rs deterministically emits spaces before several punctuation tokens in
+# generated TypeScript bindings. Keep generated output byte-for-byte and exempt
+# that directory from `git diff --check` instead of hand-editing generated files.
+app/src/lib/bindings/*.ts -whitespace

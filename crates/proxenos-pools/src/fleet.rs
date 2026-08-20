@@ -55,10 +55,12 @@ pub struct PeerFleetSlice {
 /// accumulated into [`FleetView`] so a refusal is a readable seat fact, not
 /// only a log line the operator has to already suspect.
 ///
-/// Every count here means **a peer's models are not routable from this seat**.
-/// On a well-formed fleet all three stay zero for the process lifetime: pool
-/// and backend ids are freshly minted v4 UUIDs, so a collision means a cloned
-/// `state.db` or a member claiming an id it does not own — never chance.
+/// Each value counts refusal occurrences in ONE snapshot merge. The same
+/// persistent collision is therefore counted again on later routing decisions;
+/// it is not a count of distinct currently-colliding objects. On a well-formed
+/// fleet all three stay zero: pool and backend ids are freshly minted v4 UUIDs,
+/// so a collision means a cloned `state.db` or a member claiming an id it does
+/// not own — never chance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FleetMergeRefusals {
     /// Backend views refused because their id was already claimed — by a
@@ -111,10 +113,11 @@ pub struct FleetView {
     /// one missed pull is tolerated and the second is not).
     staleness: time::Duration,
     inner: RwLock<HashMap<String, PeerFleetSlice>>,
-    /// Cumulative [`FleetMergeRefusals`] since process start. The merge runs
-    /// per routing decision over a snapshot rebuilt per request, so the count
-    /// cannot live in the snapshot; this handle is the one thing that
-    /// outlives a decision.
+    /// Cumulative refusal occurrences since process start. A persistent
+    /// collision contributes again whenever a routing decision rebuilds and
+    /// merges the snapshot; these are historical event totals, not a gauge of
+    /// distinct currently-colliding objects. The count cannot live in the
+    /// per-decision snapshot, so this handle is what outlives a decision.
     backend_id_collisions: AtomicU64,
     pools_without_accepted_backend: AtomicU64,
     pool_id_collisions: AtomicU64,
@@ -174,7 +177,8 @@ impl FleetView {
         }
     }
 
-    /// The seat's cumulative merge refusals since process start.
+    /// The seat's cumulative per-decision refusal occurrences since process
+    /// start. Repeated occurrences may describe the same persistent collision.
     pub fn merge_refusals(&self) -> FleetMergeRefusals {
         FleetMergeRefusals {
             backend_id_collisions: self.backend_id_collisions.load(AtomicOrdering::Relaxed),
@@ -480,5 +484,36 @@ mod tests {
             .map(|s| s.device_uuid)
             .collect();
         assert_eq!(order, ["dev-a", "dev-b", "dev-c"]);
+    }
+
+    #[test]
+    fn merge_refusal_occurrences_accumulate_without_lost_concurrent_updates() {
+        let fv = FleetView::new(POLL);
+        let threads = 8;
+        let decisions_per_thread = 250;
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    for _ in 0..decisions_per_thread {
+                        fv.record_merge_refusals(FleetMergeRefusals {
+                            backend_id_collisions: 1,
+                            pools_without_accepted_backend: 2,
+                            pool_id_collisions: 3,
+                        });
+                    }
+                });
+            }
+        });
+
+        let decisions = threads * decisions_per_thread;
+        assert_eq!(
+            fv.merge_refusals(),
+            FleetMergeRefusals {
+                backend_id_collisions: decisions,
+                pools_without_accepted_backend: decisions * 2,
+                pool_id_collisions: decisions * 3,
+            },
+            "the totals count every per-decision occurrence, including repeats"
+        );
     }
 }

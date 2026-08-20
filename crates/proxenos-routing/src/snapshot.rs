@@ -214,15 +214,17 @@ impl RegistrySnapshot {
     ///
     /// ## A refusal must be visible
     ///
-    /// Every refusal above means a peer's models silently stop being routable
-    /// from this seat, and the realistic cause — a cloned `state.db` — looks
-    /// exactly like "that machine's models just disappeared". The counts are
-    /// therefore RETURNED, not merely logged: this function runs once per
-    /// routing decision over a snapshot rebuilt per request, so a per-refusal
-    /// `warn!` here would be per-request noise and nothing would outlive the
+    /// Every refusal above means a peer's models are not routable for this
+    /// decision, and the realistic cause — a cloned `state.db` — looks exactly
+    /// like "that machine's models just disappeared". The per-merge occurrence
+    /// counts are therefore RETURNED, not merely logged: this function runs
+    /// once per routing decision over a snapshot rebuilt per request, so a
+    /// persistent collision contributes again on later decisions, a per-event
+    /// `warn!` here would be noise, and nothing in the snapshot outlives the
     /// decision. Callers fold the result into the persistent
     /// [`proxenos_pools::FleetView`], which logs the first occurrence of each
-    /// kind and answers the tag-97 fleet-view read with the running totals.
+    /// kind and answers the tag-97 fleet-view read with historical totals since
+    /// daemon start.
     #[must_use = "a refusal hides a peer's models; fold it into the FleetView"]
     pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) -> FleetMergeRefusals {
         let mut refusals = FleetMergeRefusals::default();

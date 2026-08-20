@@ -289,12 +289,13 @@ message FleetPeerSliceProto {
   repeated proxenos.pools.v1.PoolProto pools = 7;
 }
 
-// This seat's cumulative fleet-merge refusals since daemon start. Every
-// count means a peer's models are NOT routable from here: ids are freshly
-// minted UUIDs, so a collision is a cloned state.db or a member claiming an
-// id it does not own, never chance. Advisory diagnostics, never
-// authorization. An old writer leaves the message absent, which reads as
-// "no refusals known" — the same as all-zero.
+// This seat's cumulative fleet-merge refusal OCCURRENCES since daemon start.
+// The merge runs per routing decision, so the same persistent collision is
+// counted again on later decisions: these are historical event totals, not a
+// distinct/current-object gauge. Ids are freshly minted UUIDs, so a collision
+// is a cloned state.db or a member claiming an id it does not own, never chance.
+// Advisory diagnostics, never authorization. An old writer leaves the message
+// absent, which reads as "no refusals known" — the same as all-zero.
 message FleetMergeRefusalsProto {
   uint64 backend_id_collisions = 1;
   uint64 pools_without_accepted_backend = 2;

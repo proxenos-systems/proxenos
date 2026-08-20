@@ -258,7 +258,8 @@ fn merge_refusals_view(r: Option<&proto::FleetMergeRefusalsProto>) -> FleetMerge
     }
 }
 
-/// This seat's cumulative fleet-merge refusals (tag 97).
+/// This seat's cumulative per-decision fleet-merge refusal occurrences (tag
+/// 97). A persistent conflict contributes again on later routing decisions.
 ///
 /// The Fleet pane's one reason to read tag 97: a refusal makes a peer's
 /// models silently un-routable, and "that machine's models disappeared"
@@ -301,6 +302,23 @@ pub async fn fleet_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merge_refusal_projection_preserves_counts_and_defaults_absence_to_zero() {
+        let absent = merge_refusals_view(None);
+        assert_eq!(absent.backend_id_collisions, 0);
+        assert_eq!(absent.pools_without_accepted_backend, 0);
+        assert_eq!(absent.pool_id_collisions, 0);
+
+        let present = merge_refusals_view(Some(&proto::FleetMergeRefusalsProto {
+            backend_id_collisions: 3,
+            pools_without_accepted_backend: 5,
+            pool_id_collisions: 7,
+        }));
+        assert_eq!(present.backend_id_collisions, 3);
+        assert_eq!(present.pools_without_accepted_backend, 5);
+        assert_eq!(present.pool_id_collisions, 7);
+    }
 
     #[test]
     fn disabled_default_projects_to_the_empty_shape() {

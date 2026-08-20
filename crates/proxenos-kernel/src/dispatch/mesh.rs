@@ -218,10 +218,11 @@ pub(crate) async fn handle_query_fleet_view(ctx: &mut DispatchCtx<'_>) -> Result
             device_uuid: s.device_uuid,
         })
         .collect();
-    // The seat's cumulative merge refusals. A refusal hides a peer's models,
-    // and the merge itself runs per routing decision — so the running totals
-    // live on the persistent view handle and surface here, where an operator
-    // asking "where did that machine's models go?" is already looking.
+    // The seat's cumulative per-decision merge-refusal occurrences. A
+    // persistent conflict contributes again on later decisions, so these are
+    // historical totals rather than a current-object gauge. They live on the
+    // persistent view handle and surface where an operator asking "where did
+    // that machine's models go?" is already looking.
     let r = handle.view.merge_refusals();
     conn.send(&proto::ServerFrame {
         request_id,

@@ -105,17 +105,19 @@ Slices merge in `device_uuid` order and a `device_uuid` is phone-allocated
 (ADR 0030), so a peer can only ever be shadowed by a member whose uuid sorts
 lower — never by an identity an attacker chose.
 
-Each refusal makes a peer's models un-routable from this seat, so it must not be
-invisible. Backend and pool ids are freshly minted v4 UUIDs: a collision is a
-cloned `state.db` or a member claiming an id it does not own, never chance — and
-what the operator sees is "that machine's models disappeared". `merge_fleet`
-therefore RETURNS a `FleetMergeRefusals` count (`#[must_use]`) rather than
-warning at the refusal site: it runs once per routing decision over a snapshot
-rebuilt per request, so a per-refusal `warn!` would be per-request noise and
-nothing in the snapshot outlives the decision. Callers fold the counts into the
-persistent `FleetView`, which WARNs on the first occurrence of each kind and
-answers the tag-97 read with the running totals; the app's Fleet pane renders
-them in a permanently reserved line.
+Each refusal makes a peer's models un-routable for that decision, so it must not
+be invisible. Backend and pool ids are freshly minted v4 UUIDs: a collision is
+a cloned `state.db` or a member claiming an id it does not own, never chance —
+and what the operator sees is "that machine's models disappeared".
+`merge_fleet` therefore RETURNS per-merge `FleetMergeRefusals` occurrence counts
+(`#[must_use]`) rather than warning at the refusal site. It runs once per routing
+decision over a snapshot rebuilt per request, so a persistent collision is
+counted again on later decisions, a per-event `warn!` would be noise, and
+nothing in the snapshot outlives the decision. Callers fold the occurrences
+into the persistent `FleetView`, which WARNs on the first of each kind and
+answers tag 97 with historical totals since daemon start—not a gauge of
+distinct currently-colliding objects. The app's Fleet pane labels them as such
+in a permanently reserved line and clears them when its daemon session changes.
 
 ## The fail-closed hosted gate
 
@@ -411,9 +413,10 @@ The rules this subsystem must not break (full text in
    `scorer` discriminant set is append-only.
 7. **Routing performs no memory admission** — backend self-enforcement is
    authoritative.
-8. **A fleet-merge refusal is first-writer-wins AND counted** — the counts
-   ride back to the persistent `FleetView` (tag 97 + the Fleet pane); a new
-   refusal reason means a new counter, never a silent `continue`.
+8. **A fleet-merge refusal is first-writer-wins AND counted** — per-decision
+   occurrences ride back to the persistent `FleetView` as historical totals
+   (tag 97 + the Fleet pane); a new refusal reason means a new counter, never a
+   silent `continue`.
 9. **The neutrality property (byzantion/4.1)** — any candidate set containing
    no mesh peer ranks byte-identically to the pre-fleet engine; remote
    candidates enter only through the snapshot's remote-view side (a
