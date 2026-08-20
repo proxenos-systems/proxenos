@@ -742,3 +742,80 @@ jobs:
       - uses: actions/checkout@v5
       - name: tracker lint
         run: node tools/tracker/tracker.mjs lint
+
+  # ── Beta canary (non-blocking) ────────────────────────────────────────────
+  # The early-warning half of pinning the toolchain, and the thing the floating
+  # `stable` channel was accidentally providing before it. With the compiler
+  # now fixed in rust-toolchain.toml, a new lint in a future stable can no
+  # longer appear on an unrelated branch as a surprise red wall — it surfaces
+  # here instead, on beta, roughly six weeks early, as known work.
+  #
+  # `continue-on-error: true` so a red canary never blocks a PR. Note the
+  # checks UI reports a continue-on-error job as GREEN even when its steps
+  # failed, so "is the canary red?" is answered by opening the logs, not by
+  # reading the check colour — the bump procedure in
+  # docs/release-engineering-followups.md makes that an explicit step.
+  #
+  # No Swatinem/rust-cache here, deliberately, for two reasons: its key hashes
+  # `rustc -vV` of the DEFAULT toolchain (now the 1.98.0 pin, not beta), so it
+  # would not turn over when beta does; and the GitHub cache is a ~10 GB
+  # repo-wide budget that the real gates already contend for.
+  #
+  # No macOS canary, deliberately: it would spend a hosted macos-14 runner on
+  # every PR for a lint class that has not yet bitten the mac-gated AVF
+  # surface. The trigger to add one is a mac-only lint actually biting.
+  beta-linux:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the beta toolchain
+        # Named explicitly and driven via `+beta` below, so rust-toolchain.toml
+        # keeps pinning every OTHER lane rather than being edited for this one.
+        run: rustup toolchain install beta --profile minimal --component clippy
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        # The linux job's list verbatim: the -sys crates run their pkg-config
+        # probes from build scripts under clippy too, so a missing dev package
+        # would fail the canary for a reason that has nothing to do with beta.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Provide empty prebuilt base image
+        # The linux-app-build idiom: build.rs copies the empty file and
+        # include_bytes! yields &[], skipping the podman rootfs build AND the
+        # musl entrypoint cross-compile. That is what lets the canary skip
+        # installing a musl target for beta — rustup installs targets PER
+        # toolchain, and rust-toolchain.toml's attach to the pinned one.
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: clippy (workspace, beta)
+        run: cargo +beta clippy --workspace --all-targets -- -D warnings
+      - name: clippy (ee/, beta)
+        # ee/ is a separate workspace that no root job covers, and it is where
+        # the floating channel actually bit (#235). Runs even when the
+        # workspace step above failed — one canary run should report both.
+        if: ${{ !cancelled() }}
+        run: cargo +beta clippy --manifest-path ee/Cargo.toml --all-targets -- -D warnings
+
+  beta-windows:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the beta toolchain
+        run: rustup toolchain install beta --profile minimal --component clippy
+      - name: Install protoc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: clippy (workspace, beta)
+        # The windows job's exclusion and its reasoning: no system libz3 on the
+        # runner, and on a Windows target build.rs short-circuits every image
+        # to a placeholder, so no hatch is needed. This lane exists because the
+        # historical bite class is a cfg(windows)-only lint, structurally
+        # invisible to any mac- or linux-side sweep.
+        run: cargo +beta clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
