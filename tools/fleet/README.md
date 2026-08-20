@@ -60,7 +60,14 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
 ## How it's wired (and why)
 
 - **Dirty tree, not commits.** rsync sends exactly what's on disk (honoring
-  `.gitignore`), so you can gate uncommitted work. Incremental syncs are sub-second.
+  `.gitignore`), so you can gate uncommitted work. Each `remote-gate` invocation
+  uploads to a unique staging tree; only after it owns the fleet lock does it
+  promote that snapshot into `FLEET_LINUX_DIR` and run the gate. A queued upload therefore
+  cannot rewrite sources under the gate already running. Staging is removed on
+  success, gate failure, or lock refusal. `test-remote-gate.sh` proves the
+  queued/refused cases hermetically with fake SSH and a real local rsync.
+  `remote-sh` uses its own disposable scratch tree unless `--no-sync` is given,
+  so an interactive sync cannot rewrite the stable gate sources either.
 - **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its
   own dir, distinct from any native checkout), so its **in-tree `target/`** is already
   isolated. remote-gate sets **no `CARGO_TARGET_DIR` override** — one would redirect
@@ -117,9 +124,11 @@ podman image build, a mutation sweep, an FC live arm.
 - **Degraded, never failing** — an unusable lock root warns loudly and runs the
   command anyway; a broken lock must not become a broken fleet. Contention is
   *not* degradation: a genuinely held lock refuses.
-- Abandoned locks are broken automatically (holder pid gone, or the lock predates
-  the last reboot), so a `kill -9`'d gate cannot wedge the box for everyone.
-- `--self-test` runs 19 checks including a **positive control** — a lock that
+- Abandoned locks are broken automatically (the wrapper AND its published child
+  are gone, or the lock predates the last reboot). A `kill -9`'d wrapper leaves
+  its still-running heavy child authoritative; the lock becomes stale only after
+  that child exits.
+- `--self-test` runs 21 checks including a **positive control** — a lock that
   silently never engages would otherwise print the same PASS as one that works.
   Run it on any box whose shell or coreutils flavor is new.
 

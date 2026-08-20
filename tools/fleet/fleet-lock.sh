@@ -126,6 +126,7 @@ show_holder() {
 # one somebody does.
 is_stale() {
   is_stale_pid="$(read_field pid)"
+  is_stale_child="$(read_field child_pid)"
   is_stale_boot="$(read_field boot)"
 
   if [ -z "$is_stale_pid" ]; then
@@ -143,11 +144,17 @@ is_stale() {
     return 0
   fi
 
-  if ! pid_alive "$is_stale_pid"; then
-    STALE_WHY="holder pid ${is_stale_pid} is gone"
-    return 0
+  pid_alive "$is_stale_pid" && return 1
+  pid_alive "$is_stale_child" && return 1
+
+  if [ -z "$is_stale_child" ] && [ -e "$LOCK_DIR/child_pending" ]; then
+    is_stale_child_mt="$(mtime_of "$LOCK_DIR/child_pending")"
+    [ -n "$is_stale_child_mt" ] || return 1
+    [ "$(( $(now) - is_stale_child_mt ))" -gt "$STALE_GRACE" ] || return 1
   fi
-  return 1
+
+  STALE_WHY="holder pid ${is_stale_pid} and wrapped child ${is_stale_child:-<unpublished>} are gone"
+  return 0
 }
 
 # Break an abandoned lock. Serialized behind its OWN mkdir lock, and the
@@ -217,6 +224,7 @@ describe() {
   printf '%s\n' "$$"          > "$LOCK_DIR/pid"
   printf '%s\n' "$(boot_id)"  > "$LOCK_DIR/boot"
   printf '%s\n' "$START_EPOCH" > "$LOCK_DIR/started"
+  : > "$LOCK_DIR/child_pending"
   {
     printf 'holder:   %s\n' "$LOCK_NAME"
     printf 'host:     %s\n' "${HOSTNAME:-$(uname -n 2>/dev/null || echo '?')}"
@@ -418,8 +426,19 @@ self_test() {
   printf '%s\n' "$$" > "$st_lock/pid"          # ALIVE pid ...
   printf 'boot-from-a-previous-life\n' > "$st_lock/boot"   # ... but a prior boot
   printf 'holder:   ghost\n' > "$st_lock/info"
+  # Sandboxed macOS can deny `sysctl kern.boottime`. Exercise the mismatch
+  # rule with a narrow command shim there instead of turning "unknown" into a
+  # claim about staleness. Linux reads /proc and never needs the shim.
+  st_boot_path="$PATH"
+  if [ "$(boot_id)" = unknown ]; then
+    st_bin="$st_tmp/bin"
+    mkdir -p "$st_bin"
+    printf '%s\n' '#!/bin/sh' 'printf "mock-current-boot\n"' > "$st_bin/sysctl"
+    chmod +x "$st_bin/sysctl"
+    st_boot_path="$st_bin:$PATH"
+  fi
   st_rc=0
-  st_err="$(run_locked --wait 0 --name reaper -- true 2>&1 >/dev/null)" || st_rc=$?
+  st_err="$(PATH="$st_boot_path" run_locked --wait 0 --name reaper -- true 2>&1 >/dev/null)" || st_rc=$?
   if [ "$st_rc" = 0 ] && printf '%s' "$st_err" | grep -q 'previous boot'; then
     pass "4b a lock from before the last reboot is broken (pid reuse cannot impersonate)"
   else
@@ -493,6 +512,32 @@ self_test() {
     kill -9 "$st_cpid" 2>/dev/null || true
   fi
 
+  # SIGKILL cannot be trapped. The child pid in the lock must keep an orphaned
+  # heavy command authoritative until it actually exits.
+  hold --wait 0 --name sigkill-wrapper -- sleep 4
+  st_spin=0
+  while { [ ! -s "$st_lock/child_pid" ] || [ ! -f "$st_lock/pid" ]; } && [ "$st_spin" -lt 60 ]; do
+    sleep 0.1; st_spin=$((st_spin+1))
+  done
+  st_orphan="$(cat "$st_lock/child_pid" 2>/dev/null || printf '')"
+  kill -9 "$st_holder" 2>/dev/null || true
+  wait "$st_holder" 2>/dev/null || true
+  st_rc=0; run_locked --wait 0 --name premature -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = "$EX_TEMPFAIL" ] && pid_alive "$st_orphan"; then
+    pass "5d SIGKILLed wrapper leaves its live child holding the lock"
+  else
+    bad "5d orphan child did not retain the lock (exit $st_rc, child ${st_orphan:-<unknown>})"
+  fi
+  st_spin=0
+  while pid_alive "$st_orphan" && [ "$st_spin" -lt 80 ]; do sleep 0.1; st_spin=$((st_spin+1)); done
+  st_rc=0; run_locked --wait 0 --name after-orphan -- true >/dev/null 2>&1 || st_rc=$?
+  if [ "$st_rc" = 0 ]; then
+    pass "5e the lock becomes stale only after the orphan child exits"
+  else
+    bad "5e lock did not clear after orphan child exit (exit $st_rc)"
+    kill -9 "$st_orphan" 2>/dev/null || true
+  fi
+
   # A lock that vanishes under a live holder must release quietly: there is
   # nothing to remove and nothing has gone wrong from this process's side.
   # Without the guard this printed "no longer ours (pid  != N)" with an empty
@@ -502,9 +547,9 @@ self_test() {
   st_err="$(run_locked --wait 0 --name vanisher -- sh -c 'rm -rf "$0"' "$st_lock" 2>&1 >/dev/null)"
   st_rc=$?
   if [ "$st_rc" = 0 ] && ! printf '%s' "$st_err" | grep -q 'no longer ours'; then
-    pass "5d a lock that vanished under its holder releases quietly"
+    pass "5f a lock that vanished under its holder releases quietly"
   else
-    bad "5d expected a quiet release when the lock is already gone (exit $st_rc): $st_err"
+    bad "5f expected a quiet release when the lock is already gone (exit $st_rc): $st_err"
   fi
 
   # --- 6. bypass leaves no trace -------------------------------------------
@@ -610,7 +655,18 @@ trap 'on_signal HUP'  HUP
 # would leave the lock held while the command ran on.  Job control is off in a
 # script, so the child stays in this process group and keeps the pty — cargo's
 # progress output is unaffected.
-"$@" &
+# A fresh bash (rather than a `( ... )` subshell) makes `$$` the child pid even
+# on macOS's Bash 3.2, which has no BASHPID. It publishes before exec. If the
+# wrapper is SIGKILLed in the fork/publication window, the child still records
+# itself; child_pending protects the window until publication or grace expiry.
+"${BASH:-bash}" -c '
+  lock_dir=$1
+  shift
+  printf "%s\n" "$$" > "$lock_dir/child_pid.tmp"
+  mv "$lock_dir/child_pid.tmp" "$lock_dir/child_pid"
+  rm -f "$lock_dir/child_pending"
+  exec "$@"
+' fleet-lock-child "$LOCK_DIR" "$@" &
 CHILD=$!
 STATUS=0
 wait "$CHILD" || STATUS=$?

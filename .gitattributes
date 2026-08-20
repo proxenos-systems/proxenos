@@ -4,3 +4,8 @@
 # whitespace-checked, always shown as binary diffs.
 *.bin binary
 *.sec1 binary
+
+# A unified-diff blank context line is a single space by definition. Treating
+# patch artifacts like source makes `git diff --check` report those required
+# context markers as trailing whitespace.
+*.patch -whitespace
