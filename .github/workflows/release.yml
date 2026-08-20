@@ -230,11 +230,20 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Install webkit2gtk-4.1 + build deps
+        # protobuf-compiler deliberately NOT in this list, unlike the sibling
+        # deps: 22.04's apt protoc is 3.12, which predates standard proto3
+        # `optional` (byzantion/9.11 needs >= 3.15) and fails on
+        # capabilities.proto. The 22.04 pin is the AppImage's GLIBC floor, not a
+        # host-tool floor. Same split ci.yml's linux-app-build already makes.
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            librsvg2-dev patchelf protobuf-compiler libseccomp-dev libdbus-1-dev \
+            librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
             libz3-dev pkg-config zstd
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build + sign the AppImage (real embedded base image)
