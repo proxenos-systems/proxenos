@@ -81,18 +81,28 @@ jobs:
         # ubuntu-latest (24.04) ships 3.21, well past the >= 3.15 that proto3
         # `optional` needs, so apt is fine here (unlike the 22.04 lanes).
         run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Register binfmt handlers (arm64 emulation)
+        # The AVF guest rootfs is linux/arm64 and this runner is x86_64:
+        # without a registered binfmt handler, the rootfs build dies at
+        # `exec /bin/sh: exec format error` (dispatch 2026-08-20; the gap is
+        # invisible on an Apple-Silicon host, the only place build.sh had run
+        # before). Registering QEMU user emulation lets the unmodified
+        # build.sh run here.
+        #
+        # Evidence for trusting an emulated image, recorded in full in
+        # docs/release-engineering-followups.md (guest-image item):
+        # FUNCTIONAL — a CI-emulated image passed the live AVF boot AND
+        # exec-in-guest e2es on a real Apple-Silicon host (2026-08-21).
+        # DETERMINISM — two same-commit dispatches were NOT byte-identical
+        # (initrd.img + rootdisk.raw differ, vmlinuz identical, sizes equal);
+        # each image is self-consistent and runtime-hash-validated per
+        # bundle, but the byte-honesty half of the followups item stays OPEN
+        # for a tagged release.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
         # ubuntu runner.
-        #
-        # KNOWN TO FAIL HERE, and not because of the toolchain: the rootfs is
-        # linux/arm64 and this runner is x86_64, so docker needs binfmt
-        # emulation registered (docker/setup-qemu-action) — a prerequisite an
-        # Apple-Silicon host, the only place build.sh had ever run, never
-        # needed. Deliberately left open rather than patched blind; the
-        # reasoning and the alternative (an arm64 runner) are in
-        # docs/release-engineering-followups.md. Fix that before trusting a tag.
         env:
           OUT_DIR: ${{ runner.temp }}/guest
           WORKSPACE_DIR: ${{ github.workspace }}
