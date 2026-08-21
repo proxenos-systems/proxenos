@@ -342,7 +342,10 @@ links here rather than carrying the detail inline.
   rustup tops up the toml's components and targets on the first `cargo`
   invocation, so no per-machine `rustup target add` is needed. A toolchain
   change invalidates every cargo fingerprint, so `cargo clean` per seat before
-  the first rebuild; this repo's `target/` has reached ~650 GB. Windows-only
+  the first rebuild; this repo's `target/` has reached ~650 GB, and
+  `rustup toolchain uninstall <previous>` on the persistent seats and CI
+  runners, since each pin leaves its predecessor installed (~1.5 GB with both
+  musl targets) and nothing reaps them. Windows-only
   lints are structurally invisible to a mac- or linux-side sweep — the
   `windows` and `beta-windows` lanes are the instrument there. **This is NOT
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"

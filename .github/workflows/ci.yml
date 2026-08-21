@@ -489,7 +489,7 @@ jobs:
         # path an explicit toolchain install rather than an implicit one on the
         # first cargo call.
         shell: bash
-        run: scripts/ci-app-exec.sh bash -c 'rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
+        run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
       - uses: oven-sh/setup-bun@v2
