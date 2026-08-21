@@ -176,10 +176,13 @@ done
 # `security` can prompt under a GUI session and misbehave headless; watchdog
 # it, and treat a hang as a failure to prove the posture.
 if ident="$(with_timeout security find-identity -v -p codesigning 2>/dev/null)"; then
-    if printf '%s' "$ident" | grep -q "0 valid identities found"; then
+    # Anchored: "10 valid identities found" CONTAINS the substring
+    # "0 valid identities found", so an unanchored match false-passes on
+    # any multiple of ten — on exactly the posture this script proves.
+    if printf '%s' "$ident" | grep -qE '^[[:space:]]*0 valid identities found$'; then
         ok "no codesigning identities"
     else
-        fail "codesigning identities present: $(printf '%s' "$ident" | grep -c '^[[:space:]]*[0-9])') found — a test runner holds no signing identity (§3.6)"
+        fail "codesigning identities present: $(printf '%s' "$ident" | grep -cE '^[[:space:]]*[0-9]+\)') found — a test runner holds no signing identity (§3.6)"
     fi
 else
     fail "security find-identity failed or hung after ${PROBE_TIMEOUT_SECS}s — cannot prove the no-identity posture"
