@@ -315,6 +315,98 @@ links here rather than carrying the detail inline.
   (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
   reach a self-hosted runner you already have arbitrary code execution, which dwarfs
   cross-thread side channels.
+- **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
+  beta canary before you do.** `rust-toolchain.toml` carried
+  `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
+  every lane measured FOUR compilers in use at once — mac 1.95.0, odin and
+  Mjolnir 1.96.0, the `linux-app-build` container 1.97.1 (which nobody had
+  recorded), hosted runners and the `linux-vm` pool 1.98.0 — so a green local
+  gate and a green `remote-gate` were green on
+  **different compilers** — quietly undercutting the reason the fleet lane
+  exists. It surfaced as the red `ee` job on #235, where
+  `clippy::result_large_err` tripped on a file byte-identical to `main`.
+  Proxenos ships signed binaries and carries vendored `unsafe`, and
+  `assets/base-image/build.sh` already ties artifact bytes to the rustc
+  version, so the compiler is a declared input. The file now carries the
+  channel, the components **and** both musl targets, and is the *single*
+  declared toolchain input: CI reads it instead of installing its own (the 11
+  `dtolnay/rust-toolchain@stable` call sites became a
+  `rustup show active-toolchain || rustup toolchain install` step, which also
+  dropped a third-party action from 11 supply-chain positions).
+  **Cadence:** move to a new stable within ~2 weeks of its release. **Read the
+  `Toolchain canary` workflow first** (`.github/workflows/toolchain-canary.yml`
+  — `beta-linux` + `beta-windows`, weekly on Mondays, plus
+  `workflow_dispatch`). It lives on a SCHEDULE rather than in `ci.yml` on
+  purpose: a new lint is a time-triggered fact, not a tree fact, which is the
+  same split this file already ratifies for the dependency-advisory lane.
+  Because it gates nothing by construction, it carries no `continue-on-error` —
+  a red scheduled run IS the alarm, and muting it would leave a canary that
+  cannot chirp. **Procedure:** edit the
+  one `channel` line, sweep locally BEFORE pushing with
+  `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
+  same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
+  `scripts/gate.sh` and is where the drift bit), then let each seat self-heal —
+  rustup tops up the toml's components and targets on the first `cargo`
+  invocation, so no per-machine `rustup target add` is needed. A toolchain
+  change invalidates every cargo fingerprint, so `cargo clean` per seat before
+  the first rebuild — this repo's `target/` has reached ~650 GB. Then
+  `rustup toolchain uninstall <previous>` on the persistent seats and CI
+  runners: each pin leaves its predecessor installed (~1.5 GB once both musl
+  targets are attached) and nothing reaps them. Windows-only
+  lints are structurally invisible to a mac- or linux-side sweep — the
+  `windows` and `beta-windows` lanes are the instrument there. **This is NOT
+  the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
+  promise; note it is currently **unenforced by CI** (no job builds at 1.91),
+  which is its own gap worth closing before a tagged release.
+  **The canary was RED on both lanes the first time it ran (2026-08-20)**, and
+  this is the open item it found: beta 1.99.0-beta.1 raises
+  `clippy::double_must_use` in both workspaces, originating inside the
+  `async_trait` attribute macro rather than in code anyone here wrote.
+  Deliberately NOT silenced to make the lane green: a repo-wide `#[allow]` for a
+  macro-raised lint would also suppress every genuine future instance, which is
+  the "green because the check was weakened" failure this whole change exists to
+  avoid. The real decision is upstream-or-allow, per site, taken before 1.99
+  goes stable — that is the several weeks of warning the lane is for. Until it
+  is taken, expect the weekly canary run red and read its log rather than
+  assuming it is stale.
+- **`release.yml` had never run, and its `guest-image` job still cannot finish
+  on a hosted runner (QEMU/binfmt).** Dispatched for the first time on
+  2026-08-20 (`gh workflow run release.yml --ref <branch>` — safe to repeat:
+  every publish step is gated on `refs/tags/`, so a branch dispatch builds but
+  cannot release). The job's premise — "run the same `assets/macos-guest/`
+  `build.sh` standalone on a Linux runner" — had never been executed, and it
+  fails for reasons that are invisible on the only machine that ever ran that
+  script: a developer's Apple-Silicon mac, where Homebrew supplies the tools
+  and Docker builds `linux/arm64` natively. Three environmental gaps, in the
+  order they surface. Two are fixed; the third is NOT, and blocks a real
+  release:
+  1. **FIXED** — the job installed only `zstd`, but the entrypoint pulls
+     `proxenos-proto`, whose build.rs needs `protoc`.
+  2. **FIXED** — `appimage-linux` took `protobuf-compiler` from apt on
+     ubuntu-22.04 (3.12, below the >= 3.15 that proto3 `optional` needs); it now
+     uses `taiki-e/install-action`, the split `ci.yml` already makes.
+  3. **OPEN** — `[2/7] building rootfs + builder images (linux/arm64)` dies with
+     `exec /bin/sh: exec format error`. The AVF guest rootfs is arm64 and the
+     runner is x86_64, so Docker needs binfmt emulation registered
+     (`docker/setup-qemu-action`) — which an Apple-Silicon host never needed.
+     Deliberately not fixed in the toolchain-pin PR that found it: unlike the
+     two package fixes, this one changes HOW the shipped guest image is
+     produced, so it needs its own evidence that an emulated arm64 rootfs is
+     byte-honest against the documented reproducibility contract
+     (`docs/build/base-image.md`), not just that the job turns green. The
+     alternative worth pricing at the same time is giving the job an arm64
+     runner and building natively.
+  Until (3) is closed, treat a tagged release as unproven, and specifically the
+  DMG: the `release` job `needs: guest-image`, so a failing guest image skips
+  the macOS build outright rather than shipping a degraded one — which is what
+  the dry-run showed (`release: skipped`). The AppImage half, by contrast, is
+  now proven: `appimage-linux` built a complete, executable AppImage with the
+  REAL embedded base image (so the `x86_64-unknown-linux-musl` cross-compile
+  ran for real, not behind ci.yml's empty-file hatch) and failed only
+  afterwards, at `signing the updater artifact`, on an absent
+  `TAURI_SIGNING_PRIVATE_KEY` — the documented no-secrets posture, not a
+  defect. So the Linux artifact path works end to end on the pinned toolchain;
+  what remains unproven is the macOS/DMG path, gated behind (3).
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime

@@ -9,6 +9,22 @@ on:
 permissions:
   contents: read
 
+# Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
+# and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
+# load-bearing one: incremental compilation is a within-build optimization that
+# a CI job never cashes in, and leaving it on would inflate the self-hosted
+# lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
+# watch. Workflow-level so it reaches every JOB, as the per-job action did.
+#
+# It stops at the linux-app-build container boundary: scripts/ci-app-exec.sh
+# forwards an explicit allowlist and podman passes no host env. That is not a
+# regression -- that job's action step was hosted-only too, so the self-hosted
+# path never had these -- and its incremental artifacts land in the container's
+# own CARGO_TARGET_DIR cache, not the shared in-tree target/.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 # Per-ref concurrency: runs on different branches/PRs are independent
 # (parallel sessions don't cancel each other's CI); a newer push to the
 # SAME ref still cancels that ref's stale in-flight run. Trade-off: a
@@ -100,14 +116,26 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          # proxenos-sandbox's build.rs cross-compiles the
-          # entrypoint to static-pie musl as part of the
-          # base-image rootfs build. Without the rust-std
-          # for this target, build.rs panics at line 112.
-          targets: x86_64-unknown-linux-musl
+      - name: Rust toolchain (rust-toolchain.toml)
+        # rust-toolchain.toml is the single declared toolchain input: channel,
+        # components AND targets. The musl std that proxenos-sandbox's build.rs
+        # requires (require_musl_target, for the base-image rootfs entrypoint
+        # cross-compile) now comes from the file, not from an action input —
+        # rustup installs targets PER TOOLCHAIN, so an action that adds them to
+        # `stable` leaves a file-pinned toolchain without them.
+        #
+        # `rustup show active-toolchain` installs the pinned toolchain and tops
+        # up its toml-declared components/targets (verified on rustup 1.29.0).
+        # The `||` covers exactly rustup 1.28.0, where auto-install was off and
+        # the no-argument install form is the documented replacement; older
+        # rustup auto-installs on `show` and never reaches the fallback. Robust
+        # on every rustup, which is why no third-party action is needed.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       # Hosted only. On a persistent runner the warm in-tree target/ IS the
       # cache, and this action would try to tar tens of gigabytes into a
       # 10 GB-limited GitHub cache on every run — slower than the cold build it
@@ -240,9 +268,13 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -338,9 +370,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install protoc
         uses: taiki-e/install-action@v2
@@ -380,7 +416,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -438,13 +480,22 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
-      # Toolchain/cache/bun/apt/protoc/nextest setup is hosted-only from here:
-      # the self-hosted path gets all of it from the CI container image
-      # (scripts/ci-app-image/Containerfile) + the persistent /root mount.
-      - uses: dtolnay/rust-toolchain@stable
-        if: runner.environment == 'github-hosted'
-        with:
-          components: clippy
+      # Cache/bun/apt/protoc/nextest setup is hosted-only from here: the
+      # self-hosted path gets all of it from the CI container image
+      # (scripts/ci-app-image/Containerfile) + the persistent /root mount. The
+      # toolchain step below is the exception — it runs in BOTH environments,
+      # through the shim, because the container's toolchain is the one that
+      # builds the AppImage.
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Through the shim, like every other gate command in this job: on
+        # self-hosted the toolchain that matters lives in the ubuntu-22.04
+        # container's persistent /root mount, and the FCOS host has no rustup at
+        # all. Transparent exec on hosted, so one step is correct on both — and
+        # it replaces a `github-hosted`-only action step, giving the self-hosted
+        # path an explicit toolchain install rather than an implicit one on the
+        # first cargo call.
+        shell: bash
+        run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
       - uses: oven-sh/setup-bun@v2
@@ -590,7 +641,13 @@ jobs:
             echo "::error::ee/ Rust sources missing the Proxenos Systems PBC holder line:"; echo "$ee_holder_missing"; exit 1
           fi
           echo "ee/ boundary holds in both directions."
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
@@ -659,9 +716,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ee

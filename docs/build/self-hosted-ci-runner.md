@@ -153,8 +153,15 @@ the recipe `tools/fleet/README.md` already proves on the Bazzite/Odin devbox
 `rustup` is absent** — so a Homebrew-only Rust would pass preflight and then
 fail deep inside `assets/base-image/build.sh`. Therefore: **Rust via rustup**
 (into the runner user's `~/.cargo`), **C-level deps via Homebrew**. This also
-means `dtolnay/rust-toolchain@stable` keeps working unchanged in `ci.yml` — it
-drives rustup and already requests `targets: x86_64-unknown-linux-musl`.
+means the `linux` job's toolchain step works unchanged on the runner: it drives
+that same rustup. Since 2026-08-20 that step reads `rust-toolchain.toml` rather
+than calling `dtolnay/rust-toolchain@stable` — the file now pins the channel
+and carries the components and the `x86_64-unknown-linux-musl` target together,
+which the action could not do (its `targets:` input attached them to whatever
+`stable` resolved to, so a file-pinned toolchain would have had none). The
+step's `rustup show active-toolchain || rustup toolchain install` form reaches
+its fallback branch only on rustup >= 1.28; older rustup auto-installs on
+`show` and never gets there, so every rustup version works.
 
 ### Milestone 1 — VALIDATED on frigg, 2026-07-26
 

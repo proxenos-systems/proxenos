@@ -59,6 +59,18 @@ on:
 permissions:
   contents: read
 
+# Match ci.yml exactly. This workflow warms the very caches ci.yml then
+# consumes, on the same pool members and the same in-tree target/, so the two
+# must agree on the settings that decide what lands there. CARGO_INCREMENTAL is
+# the one that matters: incremental artifacts are large and a CI job never
+# cashes them in, and this lane's whole purpose is bounding overnight growth.
+# It reached ci.yml's jobs via dtolnay/rust-toolchain and never reached this
+# workflow, which has no toolchain step — the pin made that divergence worth
+# closing rather than inheriting.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 # A manual dispatch overlapping the schedule queues instead of stacking, and a
 # running refresh is never cancelled mid-build. Within a run, the two lanes
 # targeting the SAME member serialize on that runner's single job slot, while

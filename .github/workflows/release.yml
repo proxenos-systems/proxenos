@@ -44,22 +44,55 @@ on:
 permissions:
   contents: write # create/upload to the GitHub Release on a tag
 
+# Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
+# and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
+# load-bearing one: incremental compilation is a within-build optimization that
+# a CI job never cashes in, and leaving it on would inflate the self-hosted
+# lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
+# watch. Workflow-level so it reaches every job, as the per-job action did.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
   guest-image:
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # build.sh cross-compiles proxenos-agent-entrypoint to musl.
-          targets: aarch64-unknown-linux-musl
-      - name: Install zstd
-        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Rust toolchain (rust-toolchain.toml)
+        # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
+        # to aarch64-unknown-linux-musl; that target now comes from
+        # rust-toolchain.toml, which pins the compiler as well.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Install zstd + protoc
+        # protoc is NOT optional here, despite this job only building an image:
+        # build.sh cross-compiles proxenos-agent-entrypoint, which depends on
+        # proxenos-proto, whose build.rs compiles the control-channel protos.
+        # Missing it fails the job in ~40s with a build-script panic. It went
+        # unnoticed because build.sh's only other caller is proxenos-sandbox's
+        # build.rs on a developer mac, where brew supplies protoc — this job
+        # had never actually run until it was dispatched on 2026-08-20.
+        # ubuntu-latest (24.04) ships 3.21, well past the >= 3.15 that proto3
+        # `optional` needs, so apt is fine here (unlike the 22.04 lanes).
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
         # ubuntu runner.
+        #
+        # KNOWN TO FAIL HERE, and not because of the toolchain: the rootfs is
+        # linux/arm64 and this runner is x86_64, so docker needs binfmt
+        # emulation registered (docker/setup-qemu-action) — a prerequisite an
+        # Apple-Silicon host, the only place build.sh had ever run, never
+        # needed. Deliberately left open rather than patched blind; the
+        # reasoning and the alternative (an arm64 runner) are in
+        # docs/release-engineering-followups.md. Fix that before trusting a tag.
         env:
           OUT_DIR: ${{ runner.temp }}/guest
           WORKSPACE_DIR: ${{ github.workspace }}
@@ -80,7 +113,13 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
@@ -183,22 +222,36 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          # build.rs cross-compiles the entrypoint to musl for the REAL base
-          # image (a release AppImage's bundled proxd must create sandboxes —
-          # no empty-file hatch here, unlike ci.yml).
-          targets: x86_64-unknown-linux-musl
+      - name: Rust toolchain (rust-toolchain.toml)
+        # build.rs cross-compiles the entrypoint to musl for the REAL base image
+        # (a release AppImage's bundled proxd must create sandboxes — no
+        # empty-file hatch here, unlike ci.yml). The target comes from
+        # rust-toolchain.toml, which pins the compiler as well.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - name: Install webkit2gtk-4.1 + build deps
+        # protobuf-compiler deliberately NOT in this list, unlike the sibling
+        # deps: 22.04's apt protoc is 3.12, which predates standard proto3
+        # `optional` (byzantion/9.11 needs >= 3.15) and fails on
+        # capabilities.proto. The 22.04 pin is the AppImage's GLIBC floor, not a
+        # host-tool floor. Same split ci.yml's linux-app-build already makes.
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            librsvg2-dev patchelf protobuf-compiler libseccomp-dev libdbus-1-dev \
+            librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
             libz3-dev pkg-config zstd
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build + sign the AppImage (real embedded base image)

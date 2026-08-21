@@ -1,3 +1,27 @@
 [toolchain]
-channel = "stable"
+# PINNED, deliberately: `stable` floats, and the fleet was measured running
+# several different compilers at once — a green local gate and a green
+# `remote-gate` were green on DIFFERENT compilers, which is the one thing the
+# fleet lane exists to rule out. Proxenos ships signed binaries and carries
+# vendored `unsafe`, and assets/base-image/build.sh already ties artifact bytes
+# to the rustc version, so the compiler is a declared input, not an ambient one.
+#
+# The measurement, the bump cadence and the bump procedure live in exactly ONE
+# place: docs/release-engineering-followups.md. The specifics are deliberately
+# NOT restated here — this header carried its own copy of the numbers for one
+# commit and they had already drifted from the doc's by the time a reviewer
+# looked. A second copy of a fact is a second thing to forget.
+#
+# This is NOT the MSRV. `rust-version = "1.91"` in Cargo.toml is the separate
+# "oldest we support" promise and moves on its own schedule.
+channel = "1.98.0"
 components = ["rustfmt", "clippy"]
+# Targets are installed PER TOOLCHAIN, so a pin bump would otherwise strand
+# every seat with a toolchain that has no musl std — proxenos-sandbox's
+# build.rs (require_musl_target) panics without it, and the live
+# seccomp/landlock fixtures degrade to silent SKIPS rather than failures.
+# Declaring them here makes rustup top them up automatically on the first
+# cargo invocation after a bump, on every machine.
+#   x86_64-unknown-linux-musl  — Linux base-image rootfs entrypoint
+#   aarch64-unknown-linux-musl — macOS AVF guest-image entrypoint
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
