@@ -393,8 +393,13 @@ links here rather than carrying the detail inline.
      (`docs/build/base-image.md`), not just that the job turns green. The
      alternative worth pricing at the same time is giving the job an arm64
      runner and building natively.
-  Until (3) is closed, treat a tagged release as unproven: `release.yml` has
-  still never produced an artifact end-to-end.
+  Until (3) is closed, treat a tagged release as unproven, and specifically the
+  DMG: the `release` job `needs: guest-image`, so a failing guest image skips
+  the macOS build outright rather than shipping a degraded one — which is what
+  the dry-run showed (`release: skipped`). Fix (2) was confirmed only to the
+  extent that `appimage-linux` compiles past the protoc error; that lane's full
+  bundle was still running when this was written, so "the AppImage lane is
+  green end to end" is NOT yet a claim anyone has evidence for.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime

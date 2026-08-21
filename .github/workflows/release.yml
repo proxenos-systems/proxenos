@@ -85,6 +85,14 @@ jobs:
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
         # ubuntu runner.
+        #
+        # KNOWN TO FAIL HERE, and not because of the toolchain: the rootfs is
+        # linux/arm64 and this runner is x86_64, so docker needs binfmt
+        # emulation registered (docker/setup-qemu-action) — a prerequisite an
+        # Apple-Silicon host, the only place build.sh had ever run, never
+        # needed. Deliberately left open rather than patched blind; the
+        # reasoning and the alternative (an arm64 runner) are in
+        # docs/release-engineering-followups.md. Fix that before trusting a tag.
         env:
           OUT_DIR: ${{ runner.temp }}/guest
           WORKSPACE_DIR: ${{ github.workspace }}
