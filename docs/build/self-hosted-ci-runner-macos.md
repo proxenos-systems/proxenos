@@ -23,24 +23,36 @@ hardening spec.
   Unset ⇒ hosted `macos-14`.
 - **Labels are capabilities, never hostnames** (§3.4/§4.1):
   `self-hosted, proxenos-ci, macos, arm64` — **plus `avf`, held on the
-  definitive 2026-08-21 verdict, run `32468515077`**: both live suites
+  definitive 2026-08-21 replacement verdict, run `32515611909`** at
+  `df5b9c2`: both live suites
   (`native_macos_vm` boot round-trip AND the daemon
   `sandbox_live_e2e_macos` set including exec-in-guest and the
   real-internet egress pair) green under a real runner session, ZERO
-  skips, the streamed exec evidence asserted. Availability alone
+  test-skip markers, the streamed exec evidence asserted, and guest artifact
+  `9440004726` bound into the warm Cargo cache key by its immutable id.
+  Availability alone
   (`kern.hv_support`, the framework on disk) never claims the label — the
   tests self-skip on incapable hosts, so only a selftest verdict may.
-  Honest instrument history (six dispatches; the failures were the
+  Honest instrument history (eight dispatches; the failures were the
   instrument's, never the box's): round 1 hit `gate.sh avf`'s dev-Mac
   assumptions (container engine, unsigned binaries); rounds 2–3 "passed"
   on a guard later shown BLIND to skip markers (libtest captures a passing
   test's stderr); round 4's hardened guard correctly REFUSED the verdict
   over two silently-skipping internet-gated tests; round 5 caught the
-  guard's own `--nocapture` line-format regression; round 6 is the verdict
-  that stands, on an instrument proven to discriminate in both directions
-  against the real pipeline. The `--avf` mode feeds the CI guest-image
-  artifact through the prebuilt hatch and does build → sign →
-  run-directly; a `gate.sh avf`-shaped CI lane remains a follow-on.
+  guard's own `--nocapture` line-format regression. Round 6 (run
+  `32468515077`) is **superseded, not validated**: review found its zero-skip
+  guard still blind to the generic `common::create_live` marker used by six
+  daemon tests, and its constant prebuilt-image path did not bind Cargo's
+  warm build cache to the downloaded artifact id. Round 7 (run
+  `32515051485`) fixed both defects and correctly refused, but its bare
+  `skipping` match also caught three successful-path guest/kernel/daemon
+  diagnostics; both scoped test processes had exited 0 and no test skip was
+  present. Round 8 is the replacement verdict: its guard recognizes the
+  complete test-skip grammar while excluding those operational messages,
+  requires both suite sentinels, and requires the canonical in-guest exec
+  evidence. The `--avf` mode feeds the CI guest-image artifact through the
+  prebuilt hatch and does build → sign → run-directly; a `gate.sh avf`-shaped
+  CI lane remains a follow-on.
 - **A warm in-tree `target/`** as the single caching mechanism, same
   trust-domain argument as frigg: only this repo's PR/main code runs here,
   and nothing built here is ever attested. The §4.3 "no preserved `target/`
@@ -98,8 +110,8 @@ Each row independently revertible; none entered until the previous is green.
 |---|---|---|---|
 | M5.0 | Box provisioned (homelab-iac scripts): toolchain, credential sweep, runner agent staged | `runner-bootstrap-assert-macos.sh` default mode passes on the box, and FAILS on a dev Mac (the credential checks must fire somewhere) | wipe the box |
 | M5.1 | the integration PR merged (`infra/m5-macos-ci-lane` — five serial commits, ONE PR per the parallel-batch protocol: guest-image emulation fix + evidence, resolver exact-match, bootstrap-assert, producer, gate routing; each commit an individually revertible unit), `vars.MACOS_RUNNER` UNSET | CI green hosted proves every guard no-ops; the next main push publishes `proxd-macos-arm64`; `gh attestation verify` passes; a Mac seat completes `selfhost update --from latest`; resolver negative controls pass per-platform | revert the offending commit — the Linux lane is untouched by every one of them |
-| M5.2 | ~~Runner registered, var still unset~~ — **DONE 2026-08-21** | **MET:** fulla online, labels `[self-hosted, macOS, ARM64, proxenos-ci]`; selftest default green under the runner session (run `32463441329`); `--avf` took SIX dispatches to a trustworthy verdict — the instrument history is in the Decision section above; the verdict that stands is run `32468515077` (zero skips, exec evidence asserted); `avf` label held via the runner-labels API | `config.sh remove` |
-| M5.3 | ~~**Flip** — set the variable~~ — **DONE 2026-08-21** | **Kill criterion (written before the flip):** warm routed `macos` runs ≤ 2× the hosted control (11m48s, run `32461472516` ⇒ ~24 min ceiling); no systematic single-runner queueing beyond ~15 min; wedged/offline ⇒ immediate unset. **MET, decisively:** first routed run **3m27s** (run `32465829757`, target part-warmed by the avf selftest — a truly cold sample was not taken), warm rerun **1m42s**, both on `fulla`, runner identity API-verified. The avf verdict was re-established through the full instrument-hardening sequence, landing on run `32468515077` | unset the variable — instant, independent of the Linux levers |
+| M5.2 | ~~Runner registered, var still unset~~ — **DONE 2026-08-21** | **MET:** fulla online, labels `[self-hosted, macOS, ARM64, proxenos-ci]`; selftest default green under the runner session (run `32463441329`); `--avf` took EIGHT dispatches to a trustworthy verdict — the instrument history is in the Decision section above; replacement verdict run `32515611909` selected both suites, rejected the complete test-skip grammar, asserted exec evidence, and bound artifact `9440004726` into the build-cache path; `avf` label held via the runner-labels API | `config.sh remove` |
+| M5.3 | ~~**Flip** — set the variable~~ — **DONE 2026-08-21** | **Kill criterion (written before the flip):** warm routed `macos` runs ≤ 2× the hosted control (11m48s, run `32461472516` ⇒ ~24 min ceiling); no systematic single-runner queueing beyond ~15 min; wedged/offline ⇒ immediate unset. **MET, decisively:** first routed run **3m27s** (run `32465829757`, target part-warmed by the avf selftest — a truly cold sample was not taken), warm rerun **1m42s**, both on `fulla`, runner identity API-verified. The avf verdict was replaced after the complete instrument-hardening sequence by run `32515611909`; superseded round-6 run `32468515077` is not evidence for the label | unset the variable — instant, independent of the Linux levers |
 
 Follow-ons, not M5: scheduled runner-health workflow · release.yml macOS
 bundle twin (`--from <tag>` has no macOS asset until then) · the `avf` lane
