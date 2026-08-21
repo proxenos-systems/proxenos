@@ -103,6 +103,39 @@ export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
 TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
 
+# --- Prebuilt bundles (docs/future/0028) ------------------------------------
+# `update --from <ref>` installs a CI-built bundle instead of compiling here.
+# The point is that a seat needs no Rust toolchain and no checkout: `selfhost`
+# itself ships inside the bundle, so the script that installs the next one
+# arrives in this one. Building on the target host is what OOM-killed a frigg
+# CI guest on 2026-08-18.
+#
+# REPO_ROOT is only meaningful when this script is running from a checkout. A
+# copy unpacked into $BIN_DIR resolves it to nonsense, so the paths that need a
+# repo (build, the app commands) check this rather than failing obscurely.
+if [ -f "$REPO_ROOT/Cargo.toml" ] && [ -d "$REPO_ROOT/.git" ]; then
+    HAVE_REPO=1
+else
+    HAVE_REPO=0
+fi
+# Checksum verification, as an ARRAY so it can be invoked directly. GNU
+# coreutils spells it sha256sum, macOS shasum; both read the same
+# `<hash>  <path>` file package-proxd-bundle.sh writes.
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA256_CHECK=(sha256sum -c)
+elif command -v shasum >/dev/null 2>&1; then
+    SHA256_CHECK=(shasum -a 256 -c)
+else
+    SHA256_CHECK=()
+fi
+GH_REPO="${SELFHOST_GH_REPO:-proxenos-systems/proxenos}"
+ARTIFACT="${SELFHOST_ARTIFACT:-}"          # a local bundle path
+ARTIFACT_REF="${SELFHOST_ARTIFACT_REF:-}"  # "latest" or a release tag
+# Set by prepare_artifact once a bundle is verified; empty means "built here".
+ARTIFACT_DIR=""
+ARTIFACT_STAMP=""
+ARTIFACT_SIGNED=""
+
 # The control-plane app (Tauri). Built as a proper macOS .app bundle via
 # `tauri build` (NOT a bare binary): the bundle carries the Info.plist + the
 # symbolon icon, so the dock/app-switcher show the brand mark instead of a
@@ -129,9 +162,16 @@ require_os() {
 }
 
 # --- Git stamp --------------------------------------------------------------
+# Names the stamped binary. When installing from a bundle the identity is the
+# BUNDLE'S, taken from its manifest — never the local worktree's HEAD, which
+# has nothing to do with the binary being installed and may not exist at all.
+# (The packaging script refuses to build a bundle from a dirty tree, so an
+# artifact stamp never carries `-dirty`.)
 git_stamp() {
     local sha dirty=""
-    sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)" || die "not a git repo"
+    if [ -n "$ARTIFACT_STAMP" ]; then printf '%s' "$ARTIFACT_STAMP"; return 0; fi
+    sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)" \
+        || die "not a git repo, and no bundle in play — run from a checkout or pass --from"
     [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ] && dirty="-dirty"
     printf '%s%s' "$sha" "$dirty"
 }
@@ -292,6 +332,157 @@ validate_pinned_image() {
     esac
 }
 
+# --- Prebuilt bundle: fetch, verify, unpack ---------------------------------
+
+# The manifest's os/arch vocabulary, from the running host. Deliberately narrow:
+# an unrecognized platform must not silently match a bundle.
+host_os_arch() {
+    local os arch
+    case "$OS" in
+        Linux)  os=linux ;;
+        Darwin) os=macos ;;
+        *)      die "no bundle vocabulary for $OS" ;;
+    esac
+    case "$(uname -m)" in
+        x86_64 | amd64)  arch=x86_64 ;;
+        arm64 | aarch64) arch=arm64 ;;
+        *)               die "no bundle vocabulary for $(uname -m)" ;;
+    esac
+    printf '%s %s' "$os" "$arch"
+}
+
+# One JSON scalar out of the manifest. `jq` when present; otherwise a grep that
+# only has to cope with the flat, generated object package-proxd-bundle.sh
+# writes — the whole point of this path is working on a host with nothing
+# installed, so requiring jq would defeat it.
+manifest_field() {
+    local file="$1" key="$2"
+    if command -v jq >/dev/null 2>&1; then
+        jq -r --arg k "$key" '.[$k] // empty | if type == "object" then tojson else tostring end' "$file"
+        return 0
+    fi
+    sed -n "s/^[[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$file" \
+        | head -1
+}
+
+# Download a bundle from GitHub. `latest` takes the newest successful
+# proxd-artifact run on main; anything else is treated as a release tag.
+# Sets FETCHED_TARBALL rather than echoing it — this function logs progress to
+# stdout, so a command substitution would capture the log lines too.
+FETCHED_TARBALL=""
+fetch_artifact() {
+    local ref="$1" os arch dest name run_id
+    read -r os arch <<<"$(host_os_arch)"
+    name="proxd-${os}-${arch}"
+    command -v gh >/dev/null 2>&1 \
+        || die "gh is required to fetch a bundle (install it, or pass --from <path>)"
+    dest="$(mktemp -d)"
+    if [ "$ref" = latest ]; then
+        info "resolving the newest $name artifact on main..."
+        run_id="$(gh run list --repo "$GH_REPO" --workflow ci.yml --branch main \
+            --status success --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
+            | while read -r id; do
+                  if gh run view "$id" --repo "$GH_REPO" --json jobs \
+                       --jq '.jobs[].name' 2>/dev/null | grep -q "proxd-artifact"; then
+                      echo "$id"; break
+                  fi
+              done)"
+        [ -n "$run_id" ] || die "no recent successful run published a $name artifact (they expire after 14 days)"
+        gh run download "$run_id" --repo "$GH_REPO" --name "$name" --dir "$dest" \
+            || die "gh run download failed for run $run_id"
+    else
+        info "downloading $name from release $ref..."
+        gh release download "$ref" --repo "$GH_REPO" --pattern "${name}-*.tar.zst*" --dir "$dest" \
+            || die "gh release download failed for $ref"
+    fi
+    FETCHED_TARBALL="$(find "$dest" -name "${name}-*.tar.zst" -type f | head -1)"
+    [ -n "$FETCHED_TARBALL" ] || die "no ${name}-*.tar.zst in the downloaded artifact"
+}
+
+# Resolve the source for this install: a bundle when --from (or its env twin)
+# names one, otherwise the historical local build. Everything downstream —
+# stamp, smoke, swap, restart, rollback — is source-agnostic.
+acquire() {
+    local from="$ARTIFACT_REF"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --from)   from="${2:?--from needs <path|latest|tag>}"; shift 2 ;;
+            --from=*) from="${1#--from=}"; shift ;;
+            *)        die "unknown argument: $1 (try 'selfhost help')" ;;
+        esac
+    done
+    [ -z "$from" ] && from="$ARTIFACT"
+    if [ -z "$from" ]; then build; return 0; fi
+    if [ -f "$from" ]; then
+        prepare_artifact "$from"
+    else
+        fetch_artifact "$from"
+        prepare_artifact "$FETCHED_TARBALL"
+    fi
+}
+
+# Verify a bundle and unpack it, then point BUILT/TEST_CLIENT at its contents.
+# Nothing is stamped, swapped, or restarted until every check below passes.
+#
+# ORDER IS DELIBERATE: the attestation is checked on the SEALED tarball first,
+# so unverified bytes are never extracted. Only then do we unpack and check
+# SHA256SUMS (which lives inside), and only then the platform match.
+prepare_artifact() {
+    local tarball="$1" work payload os arch m_os m_arch
+    [ -f "$tarball" ] || die "bundle not found: $tarball"
+
+    # Provenance. Fail-closed: an unattested bundle is refused unless the
+    # operator explicitly accepts one (a locally built tarball has no
+    # attestation, and that is the only legitimate case).
+    if [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ]; then
+        warn "SELFHOST_ALLOW_UNATTESTED=1 — skipping provenance verification"
+    elif command -v gh >/dev/null 2>&1; then
+        info "verifying build provenance..."
+        gh attestation verify "$tarball" --repo "$GH_REPO" >/dev/null 2>&1 \
+            || die "provenance verification FAILED for $(basename "$tarball") — refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
+    else
+        die "gh not found, so provenance cannot be verified — install gh, or set SELFHOST_ALLOW_UNATTESTED=1 for a bundle you built yourself"
+    fi
+
+    work="$(mktemp -d)"
+    info "unpacking $(basename "$tarball")..."
+    zstd -dc "$tarball" | tar -xf - -C "$work" || die "failed to unpack $tarball"
+    payload="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
+    [ -n "$payload" ] || die "bundle has no payload directory"
+    [ -f "$payload/manifest.json" ] || die "bundle has no manifest.json"
+    [ -f "$payload/SHA256SUMS" ] || die "bundle has no SHA256SUMS"
+
+    info "verifying checksums..."
+    [ ${#SHA256_CHECK[@]} -gt 0 ] \
+        || die "neither sha256sum nor shasum found — cannot verify the bundle"
+    ( cd "$payload" && "${SHA256_CHECK[@]}" SHA256SUMS >/dev/null 2>&1 ) \
+        || die "SHA256SUMS verification FAILED — refusing to install"
+
+    read -r os arch <<<"$(host_os_arch)"
+    m_os="$(manifest_field "$payload/manifest.json" os)"
+    m_arch="$(manifest_field "$payload/manifest.json" arch)"
+    [ "$m_os" = "$os" ] && [ "$m_arch" = "$arch" ] \
+        || die "bundle is for ${m_os}/${m_arch}, this host is ${os}/${arch} — refusing to install"
+
+    ARTIFACT_DIR="$payload"
+    ARTIFACT_STAMP="$(manifest_field "$payload/manifest.json" git_sha)"
+    ARTIFACT_SIGNED="$(manifest_field "$payload/manifest.json" signed)"
+    [ -n "$ARTIFACT_STAMP" ] || die "manifest has no git_sha"
+    BUILT="$payload/proxd"
+    TEST_CLIENT="$payload/proxenos-test-client"
+    [ -f "$BUILT" ] || die "bundle has no proxd"
+    chmod +x "$BUILT" 2>/dev/null || true
+    [ -f "$TEST_CLIENT" ] && chmod +x "$TEST_CLIENT" 2>/dev/null
+
+    # A downloaded file carries com.apple.quarantine, which makes exec fail with
+    # a Gatekeeper prompt no daemon launch can answer.
+    if [ "$OS" = Darwin ]; then
+        xattr -dr com.apple.quarantine "$payload" 2>/dev/null || true
+    fi
+
+    info "bundle ${ARTIFACT_STAMP} (${m_os}/${m_arch}, version $(manifest_field "$payload/manifest.json" version), built $(manifest_field "$payload/manifest.json" built_at))"
+}
+
 # Build proxd + proxenos-test-client on the host. Sandbox capability is opt-in
 # per platform: point SELFHOST_BASE_IMAGE (Linux) / SELFHOST_MACOS_GUEST_IMAGE
 # (macOS/AVF) at a REAL prebuilt image and proxd embeds that rootfs (it can then
@@ -302,6 +493,9 @@ validate_pinned_image() {
 # not by the memory-backend `smoke`.
 build() {
     local profile_flag="" empty base_img macos_img mode
+
+    [ "$HAVE_REPO" = 1 ] \
+        || die "no checkout at $REPO_ROOT — this seat installs from bundles; pass --from latest"
 
     # Validate pinned images up front (before the temp placeholder exists, so a
     # validation abort leaks nothing).
@@ -343,12 +537,45 @@ build() {
 # such per-binary signing step (the Secret Service keys by service name, not
 # binary identity). Echoes the stamped path.
 stamp() {
-    local stamp stamped
+    local stamp stamped codesign_sh
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
     cp "$BUILT" "$stamped"
-    if [ "$OS" = Darwin ]; then
-        "$REPO_ROOT/scripts/codesign-proxd-macos.sh" "$stamped" >/dev/null \
+    chmod +x "$stamped"
+
+    # The test-client is installed BESIDE the daemon, not left in target/. On a
+    # seat with no checkout that is the only copy there is, and without it
+    # register_backend's `[ -x "$TEST_CLIENT" ]` guard silently skips backend
+    # registration — a fresh install would come up healthy with no backend at
+    # all. The `test-client` symlink also gives tools/offload's alias commands a
+    # stable path that survives updates.
+    if [ -f "$TEST_CLIENT" ]; then
+        cp "$TEST_CLIENT" "$BIN_DIR/proxenos-test-client-$stamp"
+        chmod +x "$BIN_DIR/proxenos-test-client-$stamp"
+        ln -sfn "$BIN_DIR/proxenos-test-client-$stamp" "$BIN_DIR/test-client"
+    fi
+
+    if [ "$OS" = Darwin ] && [ "$ARTIFACT_SIGNED" != "" ] && [ "$ARTIFACT_SIGNED" != "null" ]; then
+        # Already signed by whoever produced the bundle. Re-signing with
+        # --force would REPLACE that signature, which is the opposite of what a
+        # signed artifact is for.
+        info "bundle is pre-signed; leaving its signature intact"
+    elif [ "$OS" = Darwin ]; then
+        # The seat signs, never CI: a test runner holding a Developer ID that
+        # can mint virtualization-entitled binaries is a far larger prize than
+        # one that cannot. The script ships inside a macOS bundle so a seat with
+        # no checkout can still sign.
+        codesign_sh="$REPO_ROOT/scripts/codesign-proxd-macos.sh"
+        if [ ! -f "$codesign_sh" ] && [ -n "$ARTIFACT_DIR" ]; then
+            codesign_sh="$ARTIFACT_DIR/codesign-proxd-macos.sh"
+            # The script resolves its entitlements repo-relative, which is
+            # nothing on a checkout-free seat — point it at the bundle's copy.
+            [ -f "$ARTIFACT_DIR/proxd.entitlements" ] \
+                && export PROXD_ENTITLEMENTS="$ARTIFACT_DIR/proxd.entitlements"
+        fi
+        [ -f "$codesign_sh" ] \
+            || die "codesign-proxd-macos.sh not found (no checkout, and not in the bundle)"
+        "$codesign_sh" "$stamped" >/dev/null \
             || die "codesign failed for $stamped"
     fi
     printf '%s' "$stamped"
@@ -413,7 +640,10 @@ register_one_backend() {
 # line) — fully flexible + kind-agnostic. Unset → the default keyless local oMLX
 # at $OMLX_ENDPOINT that powers the offload tooling (the pre-0.10.6 behavior).
 register_backend() {
-    [ -x "$TEST_CLIENT" ] || { warn "test-client not built; skipping backend registration"; return 0; }
+    # Prefer the copy stamp() installed beside the daemon: on a seat with no
+    # checkout it is the only one, and it tracks whatever is actually running.
+    [ -x "$BIN_DIR/test-client" ] && TEST_CLIENT="$BIN_DIR/test-client"
+    [ -x "$TEST_CLIENT" ] || { warn "test-client not available; skipping backend registration"; return 0; }
     if [ -n "${SELFHOST_BACKENDS:-}" ]; then
         local line
         while IFS= read -r line; do
@@ -440,6 +670,7 @@ EOF_BACKENDS
 # Claude Code launch. selfhost does NOT register recipes or enroll credentials —
 # the interactive-broker variant + its sk-ant-api key stay manual runtime steps.
 assert_seeded_recipe() {
+    [ -x "$BIN_DIR/test-client" ] && TEST_CLIENT="$BIN_DIR/test-client"
     [ -x "$TEST_CLIENT" ] || return 0
     if "$TEST_CLIENT" --state-dir "$STATE_DIR" recipe list 2>/dev/null | grep -q '"claude-code"'; then
         info "seeded claude-code recipe present"
@@ -471,6 +702,8 @@ app_stop_quiet() {
 # runs `beforeBuildCommand` (vite build) itself; `--bundles app` builds the .app
 # only (no .dmg).
 build_app() {
+    [ "$HAVE_REPO" = 1 ] \
+        || die "no checkout at $REPO_ROOT — the app is built from source, and this seat installs proxd from bundles"
     command -v bun >/dev/null 2>&1 || die "bun not found on PATH (needed to build the app)"
     info "building control-plane app (tauri build: vite build + prod release + .app bundle)..."
     (
@@ -532,7 +765,7 @@ cmd_install() {
     info "installing self-hosted Proxenos daemon under $SELFHOST_HOME"
     ensure_dirs
     ensure_config
-    build
+    acquire "$@"
     local stamped
     stamped="$(stamp)"
     smoke "$stamped" || die "install aborted: fresh build failed smoke test"
@@ -552,13 +785,14 @@ cmd_install() {
 
 cmd_update() {
     require_os
-    # Fresh machine: first `update` == install.
-    if [ ! -e "$CURRENT" ]; then cmd_install; return; fi
+    # Fresh machine: first `update` == install. Pass the args through so
+    # `update --from latest` bootstraps a bare seat exactly as it refreshes one.
+    if [ ! -e "$CURRENT" ]; then cmd_install "$@"; return; fi
     ensure_dirs
     ensure_config
     local old new prev stamped
     old="$(link_sha "$CURRENT")"
-    build
+    acquire "$@"
     stamped="$(stamp)"
     smoke "$stamped" || die "update aborted: new build failed smoke test (current daemon untouched)"
     prev="$(readlink "$CURRENT" 2>/dev/null || true)"
@@ -732,10 +966,20 @@ usage() {
 selfhost — manage the persistent self-hosted Proxenos dogfood daemon.
 
 Usage: tools/selfhost/selfhost <command> [args]
-  install            first-time setup: dirs, config, signed binary, LaunchAgent,
+  install [--from R] first-time setup: dirs, config, signed binary, LaunchAgent,
                      oMLX backend registration
-  update             build current tree -> sign -> smoke -> swap current ->
+  update  [--from R] build current tree -> sign -> smoke -> swap current ->
                      restart -> verify (auto-rollback on failure). Prints old->new.
+
+  --from R installs a PREBUILT bundle instead of compiling here, so a seat needs
+  no Rust toolchain and no checkout (docs/future/0028). R is one of:
+      latest         newest bundle from a successful ci.yml run on main
+      <tag>          the bundle attached to that GitHub release
+      <path>         a bundle tarball already on disk
+  The bundle's provenance attestation, its SHA256SUMS, and its os/arch are all
+  verified before anything is stamped; any failure leaves the running daemon
+  untouched. A bundle you built yourself has no attestation — install it with
+  SELFHOST_ALLOW_UNATTESTED=1, and only then.
   rollback           point current back to lkg -> restart. Instant recovery.
   promote            mark the running build as lkg (after you confirm it's good)
   status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
@@ -748,6 +992,9 @@ Usage: tools/selfhost/selfhost <command> [args]
 
 Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+  Bundles: SELFHOST_ARTIFACT (a path) / SELFHOST_ARTIFACT_REF (latest|tag) are
+  the env twins of --from; SELFHOST_GH_REPO overrides the source repo;
+  SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with no provenance attestation.
   Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
   images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
   `backend register` arg-strings, one backend per line (unset = local oMLX).

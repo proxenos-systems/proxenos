@@ -143,7 +143,12 @@ done
 # to install the next one. codesign-proxd-macos.sh rides along for the same
 # reason on the macOS lane — the seat, never CI, holds the signing identity.
 extra_sources=("${REPO_ROOT}/tools/selfhost/selfhost")
-[[ "$OS" == "macos" ]] && extra_sources+=("${REPO_ROOT}/scripts/codesign-proxd-macos.sh")
+if [[ "$OS" == "macos" ]]; then
+    # Both halves of signing, or neither: the script alone resolves its
+    # entitlements repo-relative and would fail on a checkout-free seat.
+    extra_sources+=("${REPO_ROOT}/scripts/codesign-proxd-macos.sh"
+                    "${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements")
+fi
 extra_sources+=("${EXTRAS[@]+"${EXTRAS[@]}"}")
 
 for src in "${extra_sources[@]}"; do
