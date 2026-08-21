@@ -1,0 +1,105 @@
+# Beta-toolchain canary — the early-warning half of pinning the compiler.
+#
+# WHY THIS IS SCHEDULED AND NOT IN ci.yml. A new clippy lint is a
+# TIME-triggered fact, not a tree fact: it arrives when upstream ships a
+# release, not because of anything a pull request changed. That is the same
+# split docs/release-engineering-followups.md already ratified for the
+# dependency-advisory lane — PR CI keeps the deterministic gates, and the loud
+# non-blocking upstream signal runs on a schedule. Asking the question on every
+# PR re-answers it dozens of times a day, and a permanently-red check in the PR
+# checks list trains people to stop reading the list at all.
+#
+# WHAT IT BUYS. While `rust-toolchain.toml` floated on `channel = "stable"`, a
+# new lint landed on whichever machine updated first and surfaced as a surprise
+# red on an unrelated branch (PR #235: clippy::result_large_err on a file
+# byte-identical to main). Pinning the channel removes that — but it also means
+# nothing sees the next stable until someone bumps the pin, which just moves the
+# surprise to bump day. Beta runs ~6 weeks ahead, so this lane converts that
+# into known work with weeks of lead time.
+#
+# NO `continue-on-error`, deliberately. That flag existed only to keep a PR
+# mergeable; on a schedule this lane gates nothing by construction, so letting
+# the run go genuinely RED is the alarm. Muting it here would leave a canary
+# that cannot chirp.
+#
+# WEEKLY, not nightly: beta turns over meaningfully every ~6 weeks, so weekly
+# still gives several warnings before a release reaches stable, at a fraction of
+# the noise. `workflow_dispatch` is there for checking a specific beta on demand.
+#
+# HOSTED runners, not the self-hosted pool: a beta toolchain is a third
+# fingerprint universe in the pool's warm in-tree target/, and bounding that
+# disk is precisely what nightly-cache-refresh.yml exists to do.
+name: Toolchain canary
+
+on:
+  schedule:
+    # Mondays 06:17 UTC. Offset from the advisories lane (05:23) so the two
+    # scheduled upstream-signal jobs do not contend for runners.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Same reasoning as ci.yml: incremental compilation is a within-build
+# optimization a CI job never cashes in.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+# A manual dispatch overlapping the schedule queues rather than cancelling a
+# run mid-build; there is nothing to gain from killing a canary in flight.
+concurrency:
+  group: toolchain-canary
+  cancel-in-progress: false
+
+jobs:
+  beta-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the beta toolchain
+        # Named explicitly and driven via `+beta` below, so rust-toolchain.toml
+        # keeps pinning every other lane rather than being edited for this one.
+        run: rustup toolchain install beta --profile minimal --component clippy
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        # The `linux` job's list verbatim: the -sys crates run their pkg-config
+        # probes from build scripts even under clippy, so a missing dev package
+        # would fail the canary for a reason that has nothing to do with beta.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Provide empty prebuilt base image
+        # The linux-app-build idiom: build.rs copies the empty file and
+        # include_bytes! yields &[], skipping the podman rootfs build AND the
+        # musl entrypoint cross-compile. That is what lets this lane skip
+        # installing a musl target for beta — rustup installs targets PER
+        # toolchain, and rust-toolchain.toml's attach to the pinned one.
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: clippy (workspace, beta)
+        run: cargo +beta clippy --workspace --all-targets -- -D warnings
+      - name: clippy (ee/, beta)
+        # ee/ is a separate workspace that no root job covers, and it is where
+        # the floating channel actually bit (#235). Runs even when the workspace
+        # step above failed — one canary run should report both.
+        if: ${{ !cancelled() }}
+        run: cargo +beta clippy --manifest-path ee/Cargo.toml --all-targets -- -D warnings
+
+  beta-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the beta toolchain
+        run: rustup toolchain install beta --profile minimal --component clippy
+      - name: Install protoc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: clippy (workspace, beta)
+        # The `windows` job's exclusion and its reasoning: no system libz3 on
+        # the runner, and on a Windows target build.rs short-circuits every
+        # image to a placeholder, so no hatch is needed. This lane exists
+        # because the historical bite class is a cfg(windows)-only lint,
+        # structurally invisible to any mac- or linux-side sweep.
+        run: cargo +beta clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings

@@ -334,12 +334,14 @@ links here rather than carrying the detail inline.
   `rustup show active-toolchain || rustup toolchain install` step, which also
   dropped a third-party action from 11 supply-chain positions).
   **Cadence:** move to a new stable within ~2 weeks of its release. **Read the
-  `beta-linux`/`beta-windows` canary logs first.** Those jobs are
-  `continue-on-error`, which keeps a failure from failing the workflow run and
-  from blocking a merge — the required checks are exactly `linux`, `macos` and
-  `windows` — but it does NOT repaint the job: a failed canary shows red in the
-  checks list, as its first run did. So the colour tells you THAT it fired, and
-  only the log tells you what to do about it. **Procedure:** edit the
+  `Toolchain canary` workflow first** (`.github/workflows/toolchain-canary.yml`
+  — `beta-linux` + `beta-windows`, weekly on Mondays, plus
+  `workflow_dispatch`). It lives on a SCHEDULE rather than in `ci.yml` on
+  purpose: a new lint is a time-triggered fact, not a tree fact, which is the
+  same split this file already ratifies for the dependency-advisory lane.
+  Because it gates nothing by construction, it carries no `continue-on-error` —
+  a red scheduled run IS the alarm, and muting it would leave a canary that
+  cannot chirp. **Procedure:** edit the
   one `channel` line, sweep locally BEFORE pushing with
   `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
   same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
@@ -356,16 +358,17 @@ links here rather than carrying the detail inline.
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
   promise; note it is currently **unenforced by CI** (no job builds at 1.91),
   which is its own gap worth closing before a tagged release.
-  **The canary's first run (2026-08-20) was RED on both lanes**, and this is the
-  open item it found: beta 1.99.0-beta.1 raises `clippy::double_must_use` in
-  both workspaces, originating inside the `async_trait` attribute macro rather
-  than in code anyone here wrote. Deliberately NOT silenced to make the lane
-  green: a repo-wide `#[allow]` for a macro-raised lint would also suppress
-  every genuine future instance, which is the "green because the check was
-  weakened" failure this whole change exists to avoid. The real decision is
-  upstream-or-allow, per site, taken before 1.99 goes stable — that is the six
-  weeks of warning the lane is for. Until it is taken, expect these two checks
-  red and read their logs rather than assuming they are stale.
+  **The canary was RED on both lanes the first time it ran (2026-08-20)**, and
+  this is the open item it found: beta 1.99.0-beta.1 raises
+  `clippy::double_must_use` in both workspaces, originating inside the
+  `async_trait` attribute macro rather than in code anyone here wrote.
+  Deliberately NOT silenced to make the lane green: a repo-wide `#[allow]` for a
+  macro-raised lint would also suppress every genuine future instance, which is
+  the "green because the check was weakened" failure this whole change exists to
+  avoid. The real decision is upstream-or-allow, per site, taken before 1.99
+  goes stable — that is the several weeks of warning the lane is for. Until it
+  is taken, expect the weekly canary run red and read its log rather than
+  assuming it is stale.
 - **`release.yml` had never run, and its `guest-image` job still cannot finish
   on a hosted runner (QEMU/binfmt).** Dispatched for the first time on
   2026-08-20 (`gh workflow run release.yml --ref <branch>` — safe to repeat:
