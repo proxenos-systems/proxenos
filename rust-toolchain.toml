@@ -1,10 +1,11 @@
 [toolchain]
-# PINNED, deliberately. `stable` floats, and it floated to three different
-# compilers across the fleet (mac 1.95.0, odin 1.96.0, runners 1.98.0 on
-# 2026-08-20) — a green local gate and a green remote gate were green on
-# different compilers. Proxenos ships signed binaries and carries vendored
-# `unsafe`, and assets/base-image/build.sh already ties artifact bytes to the
-# rustc version, so the compiler is a declared input.
+# PINNED, deliberately. `stable` floats, and a probe on every lane found FOUR
+# compilers in use at once on 2026-08-20: mac 1.95.0, odin and Mjolnir 1.96.0,
+# the linux-app-build container 1.97.1 (which nobody had recorded), hosted
+# runners and the linux-vm pool 1.98.0 — so a green local gate and a green
+# remote gate were green on different compilers. Proxenos ships signed binaries
+# and carries vendored `unsafe`, and assets/base-image/build.sh already ties
+# artifact bytes to the rustc version, so the compiler is a declared input.
 #
 # This is NOT the MSRV. `rust-version = "1.91"` in Cargo.toml is the separate
 # "oldest we support" promise and moves on its own schedule.
