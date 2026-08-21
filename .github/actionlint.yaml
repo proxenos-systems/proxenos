@@ -1,0 +1,15 @@
+# Custom self-hosted runner labels, so a local `actionlint` run validates
+# hardcoded runs-on label sets (runner-selftest.yml is the first). The
+# vars.*-routed jobs are dynamic and unchecked either way. Keep in sync with
+# the fleet: frigg bare-metal (frigg-ci), the guest pool (linux-vm,
+# nested-kvm, host-frigg, guest-*), and the macOS runner
+# (docs/build/self-hosted-ci-runner-macos.md).
+self-hosted-runner:
+  labels:
+    - proxenos-ci
+    - frigg-ci
+    - linux-vm
+    - nested-kvm
+    - host-frigg
+    - guest-hlin
+    - guest-syn

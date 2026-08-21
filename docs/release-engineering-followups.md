@@ -263,16 +263,24 @@ links here rather than carrying the detail inline.
   (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
   so queue entries don't cancel each other — the current `${{ github.workflow }}`
   + `cancel-in-progress` would.)
-- **Self-hosted Apple-Silicon AVF CI runner (planned — M4 Mac Mini, ETA ~Aug 2026)**:
-  the macOS AVF VM tests can't run on hosted GitHub runners (no nested virtualization
-  / no `com.apple.security.virtualization` entitlement), so today they are **opt-in**
-  (`PROXENOS_LIVE_AVF_TESTS`) and enforced **locally** by the `.githooks/pre-push`
-  hook + the phase-close `scripts/gate.sh avf` step (see the `testing` skill). When
-  the self-hosted Apple-Silicon runner lands, give it a `macos-avf` CI lane that
-  codesigns the test binary with the entitlement, sets `PROXENOS_LIVE_AVF_TESTS=1`,
-  and runs `scripts/gate.sh avf` — the SAME entry point the hook uses, so no new test
-  infra. That promotes the local-only safety net into a real CI gate, and the
-  pre-push hook can then relax from block to warn.
+- **Self-hosted Apple-Silicon AVF CI runner (PARTIALLY DISCHARGED — the
+  runner exists, the AVF lane is verdict-gated)**: the macOS AVF VM tests
+  can't run on hosted GitHub runners (no nested virtualization / no
+  `com.apple.security.virtualization` entitlement), so today they are
+  **opt-in** (`PROXENOS_LIVE_AVF_TESTS`) and enforced **locally** by the
+  `.githooks/pre-push` hook + the phase-close `scripts/gate.sh avf` step
+  (see the `testing` skill). The runner half landed with the fulla macOS
+  lane ([`docs/build/self-hosted-ci-runner-macos.md`](build/self-hosted-ci-runner-macos.md)),
+  registered WITHOUT the `avf` capability label: the AVF tests self-skip on
+  an incapable host, so the label is claimed only if the live self-test
+  (`runner-selftest.yml` with the `avf` input →
+  `runner-bootstrap-assert-macos.sh --avf`, which asserts the boot-exec-
+  destroy e2e actually PASSED, not exited-0) succeeds under a real runner
+  session — signing, entitlements, and runner-session restrictions are the
+  three causes it distinguishes. On a pass: add the label plus a `macos-avf`
+  lane that runs `scripts/gate.sh avf` — the SAME entry point the hook uses,
+  so no new test infra — and the pre-push hook can then relax from block to
+  warn. Until then the local hook remains the AVF gate.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
   outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
