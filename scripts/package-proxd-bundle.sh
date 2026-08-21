@@ -25,7 +25,10 @@
 #       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>]
 #
 #   --os/--arch  REQUIRED. Bundle identity; `selfhost` refuses a bundle whose
-#                manifest does not match the running host, before extraction.
+#                manifest does not match the running host. That check happens
+#                after extraction into a throwaway directory, because the
+#                manifest lives inside the archive — what it guarantees is that
+#                nothing is stamped or installed, not that nothing is unpacked.
 #   --binary     Repeatable. Resolved under --from. At least one required.
 #   --from       Directory holding the built binaries (default:
 #                ${CARGO_TARGET_DIR:-<repo>/target}/release).
@@ -116,9 +119,13 @@ if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
 else
     BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
-RUNNER="${RUNNER_NAME:-$(hostname)}"
 TRIPLE="$(command -v rustc >/dev/null 2>&1 && rustc -vV | sed -n 's/host: //p' || true)"
 TRIPLE="${TRIPLE:-unknown}"
+
+# The FULL commit, alongside the short one. The build-provenance attestation
+# records the full 40-character source digest, so a consumer can only compare
+# the two if the bundle carries the same form.
+GIT_SHA_FULL="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 BUNDLE_NAME="proxd-${OS}-${ARCH}-${GIT_SHA}"
 STAGE="$(mktemp -d)"
@@ -182,9 +189,9 @@ cat >"${PAYLOAD}/manifest.json" <<EOF
   "arch": "${ARCH}",
   "triple": "${TRIPLE}",
   "git_sha": "${GIT_SHA}",
+  "git_sha_full": "${GIT_SHA_FULL}",
   "version": "${VERSION}",
   "built_at": "${BUILT_AT}",
-  "runner": "${RUNNER}",
   "sbom": "${SBOM_KIND}",
   "binaries": [${manifest_binaries}
   ],
@@ -206,10 +213,14 @@ BUNDLE="${OUT}/${BUNDLE_NAME}.tar.zst"
 
 # Deterministic archive: fixed order, fixed mtimes, fixed ownership. Given
 # identical input binaries and a pinned SOURCE_DATE_EPOCH, two runs of one
-# commit produce byte-identical bundles — which is what makes a pre-signing
-# reproducibility comparison possible. GNU tar and bsdtar disagree on every
-# one of those flags, and this script runs on both: the Linux lane has GNU
-# tar, a Mac has bsdtar.
+# commit produce byte-identical bundles — on ANY host, which is what makes a
+# pre-signing reproducibility comparison worth running. Nothing host-specific
+# is embedded: the manifest deliberately records no runner or hostname, because
+# the build-provenance attestation already binds the artifact to the workflow
+# and machine that produced it, and duplicating that here would only make two
+# runners disagree byte-for-byte over a fact neither of them is authoritative
+# about. GNU tar and bsdtar disagree on every one of the flags below, and this
+# script runs on both: the Linux lane has GNU tar, a Mac has bsdtar.
 #
 # mtimes are normalized with `touch` rather than tar's --mtime because bsdtar
 # has no such option; TZ=UTC makes the timestamp argument absolute on both

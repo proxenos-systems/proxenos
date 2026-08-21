@@ -111,9 +111,17 @@ TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
 # CI guest on 2026-08-18.
 #
 # REPO_ROOT is only meaningful when this script is running from a checkout. A
-# copy unpacked into $BIN_DIR resolves it to nonsense, so the paths that need a
+# copy installed into $BIN_DIR resolves it to nonsense, so the paths that need a
 # repo (build, the app commands) check this rather than failing obscurely.
-if [ -f "$REPO_ROOT/Cargo.toml" ] && [ -d "$REPO_ROOT/.git" ]; then
+#
+# `rev-parse --is-inside-work-tree`, never `[ -d .git ]`: a linked worktree
+# stores .git as a FILE pointing at the real gitdir, so the directory test is
+# false in every `git worktree add` checkout — which is this repo's normal way
+# of working, and would have refused the ordinary source build there. Cargo.toml
+# is checked too so that a $BIN_DIR copy under a home directory that happens to
+# be a git repo is not mistaken for the workspace.
+if [ -f "$REPO_ROOT/Cargo.toml" ] \
+    && [ "$(git -C "$REPO_ROOT" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     HAVE_REPO=1
 else
     HAVE_REPO=0
@@ -135,6 +143,21 @@ ARTIFACT_REF="${SELFHOST_ARTIFACT_REF:-}"  # "latest" or a release tag
 ARTIFACT_DIR=""
 ARTIFACT_STAMP=""
 ARTIFACT_SIGNED=""
+# The release tag a bundle was fetched for, empty for a dev bundle off main.
+# Chooses which workflow + ref the provenance attestation must name.
+ARTIFACT_TAG=""
+ATTESTED=0
+ATTESTED_SHA=""
+# Temp dirs to remove on exit. A bundle is ~160 MB compressed and larger
+# extracted, so leaking one per update is gigabytes across a dogfood week.
+SELFHOST_TMPDIRS=()
+cleanup_tmpdirs() {
+    local d
+    for d in "${SELFHOST_TMPDIRS[@]+"${SELFHOST_TMPDIRS[@]}"}"; do
+        [ -n "$d" ] && [ -d "$d" ] && rm -rf "$d"
+    done
+}
+trap cleanup_tmpdirs EXIT
 
 # The control-plane app (Tauri). Built as a proper macOS .app bundle via
 # `tauri build` (NOT a bare binary): the bundle carries the Info.plist + the
@@ -377,17 +400,26 @@ fetch_artifact() {
     command -v gh >/dev/null 2>&1 \
         || die "gh is required to fetch a bundle (install it, or pass --from <path>)"
     dest="$(mktemp -d)"
+    SELFHOST_TMPDIRS+=("$dest")
+    [ "$ref" = latest ] || ARTIFACT_TAG="$ref"
     if [ "$ref" = latest ]; then
         info "resolving the newest $name artifact on main..."
+        # The job must have SUCCEEDED, not merely appeared. A run where
+        # proxd-artifact-linux was skipped or failed still lists the job by
+        # name, and the whole workflow can be green around it — selecting such a
+        # run would download nothing, or worse, silently fall through to some
+        # older bundle. Ask for the conclusion, and do not drop the --status
+        # success filter on the run either: both can be true independently.
         run_id="$(gh run list --repo "$GH_REPO" --workflow ci.yml --branch main \
             --status success --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
             | while read -r id; do
                   if gh run view "$id" --repo "$GH_REPO" --json jobs \
-                       --jq '.jobs[].name' 2>/dev/null | grep -q "proxd-artifact"; then
+                       --jq '.jobs[] | select(.name | startswith("proxd-artifact")) | .conclusion' 2>/dev/null \
+                       | grep -qx "success"; then
                       echo "$id"; break
                   fi
               done)"
-        [ -n "$run_id" ] || die "no recent successful run published a $name artifact (they expire after 14 days)"
+        [ -n "$run_id" ] || die "no recent run on main has a successful $name job (artifacts also expire after 14 days)"
         gh run download "$run_id" --repo "$GH_REPO" --name "$name" --dir "$dest" \
             || die "gh run download failed for run $run_id"
     else
@@ -434,17 +466,48 @@ prepare_artifact() {
     # Provenance. Fail-closed: an unattested bundle is refused unless the
     # operator explicitly accepts one (a locally built tarball has no
     # attestation, and that is the only legitimate case).
+    #
+    # --signer-workflow AND --source-ref are both required, not decoration.
+    # `--repo` alone accepts ANY valid attestation from the repository — one
+    # produced by a different workflow, or from a branch that is not main — so
+    # on its own it verifies far less than the trust story this bundle is sold
+    # on. The expected pair depends on which lane produced it: dev bundles come
+    # from ci.yml on refs/heads/main, release bundles from release.yml at the
+    # tag that was asked for.
     if [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ]; then
         warn "SELFHOST_ALLOW_UNATTESTED=1 — skipping provenance verification"
     elif command -v gh >/dev/null 2>&1; then
-        info "verifying build provenance..."
-        gh attestation verify "$tarball" --repo "$GH_REPO" >/dev/null 2>&1 \
-            || die "provenance verification FAILED for $(basename "$tarball") — refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
+        local want_workflow want_ref
+        if [ -n "$ARTIFACT_TAG" ]; then
+            want_workflow="${GH_REPO}/.github/workflows/release.yml"
+            want_ref="refs/tags/${ARTIFACT_TAG}"
+        else
+            want_workflow="${GH_REPO}/.github/workflows/ci.yml"
+            want_ref="refs/heads/main"
+        fi
+        info "verifying build provenance (${want_workflow} @ ${want_ref})..."
+        local att_json
+        att_json="$(gh attestation verify "$tarball" --repo "$GH_REPO" \
+            --signer-workflow "$want_workflow" --source-ref "$want_ref" \
+            --format json 2>/dev/null)" \
+            || die "provenance verification FAILED for $(basename "$tarball") — expected ${want_workflow} at ${want_ref}. Refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
+        ATTESTED=1
+        # The certificate's source digest is the commit the attestation is
+        # bound to. Cross-checking it against the manifest below is what stops
+        # a bundle whose manifest advertises one commit while the signed
+        # provenance names another.
+        if command -v jq >/dev/null 2>&1; then
+            ATTESTED_SHA="$(printf '%s' "$att_json" \
+                | jq -r '.[0].verificationResult.signature.certificate.sourceRepositoryDigest // empty' 2>/dev/null)"
+        fi
+        [ -n "$ATTESTED_SHA" ] \
+            || warn "could not read the attested commit from the certificate (jq missing?) — workflow and ref were still enforced, but the manifest's commit was not cross-checked"
     else
         die "gh not found, so provenance cannot be verified — install gh, or set SELFHOST_ALLOW_UNATTESTED=1 for a bundle you built yourself"
     fi
 
     work="$(mktemp -d)"
+    SELFHOST_TMPDIRS+=("$work")
     info "unpacking $(basename "$tarball")..."
     zstd -dc "$tarball" | tar -xf - -C "$work" || die "failed to unpack $tarball"
     payload="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
@@ -468,6 +531,18 @@ prepare_artifact() {
     ARTIFACT_STAMP="$(manifest_field "$payload/manifest.json" git_sha)"
     ARTIFACT_SIGNED="$(manifest_field "$payload/manifest.json" signed)"
     [ -n "$ARTIFACT_STAMP" ] || die "manifest has no git_sha"
+
+    # The signed provenance and the manifest must name the SAME commit. Without
+    # this the manifest is unverified metadata riding inside a verified archive:
+    # the attestation would prove the bytes came from ci.yml on main, while the
+    # sha the daemon is installed and named under could say anything.
+    if [ "$ATTESTED" = 1 ] && [ -n "$ATTESTED_SHA" ]; then
+        local m_sha_full
+        m_sha_full="$(manifest_field "$payload/manifest.json" git_sha_full)"
+        [ -n "$m_sha_full" ] || die "manifest has no git_sha_full, so the attested commit cannot be cross-checked"
+        [ "$m_sha_full" = "$ATTESTED_SHA" ] \
+            || die "manifest says commit ${m_sha_full} but the attestation is bound to ${ATTESTED_SHA} — refusing to install"
+    fi
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
     [ -f "$BUILT" ] || die "bundle has no proxd"
@@ -547,19 +622,34 @@ stamp() {
     # seat with no checkout that is the only copy there is, and without it
     # register_backend's `[ -x "$TEST_CLIENT" ]` guard silently skips backend
     # registration — a fresh install would come up healthy with no backend at
-    # all. The `test-client` symlink also gives tools/offload's alias commands a
-    # stable path that survives updates.
+    # all.
+    #
+    # Stamped only. The stable `test-client` alias is advanced by point_current,
+    # NOT here: this function runs before smoke, and a candidate that fails
+    # smoke or gets rolled back must not leave a client newer than the daemon
+    # it talks to.
     if [ -f "$TEST_CLIENT" ]; then
         cp "$TEST_CLIENT" "$BIN_DIR/proxenos-test-client-$stamp"
         chmod +x "$BIN_DIR/proxenos-test-client-$stamp"
-        ln -sfn "$BIN_DIR/proxenos-test-client-$stamp" "$BIN_DIR/test-client"
     fi
 
     if [ "$OS" = Darwin ] && [ "$ARTIFACT_SIGNED" != "" ] && [ "$ARTIFACT_SIGNED" != "null" ]; then
         # Already signed by whoever produced the bundle. Re-signing with
         # --force would REPLACE that signature, which is the opposite of what a
-        # signed artifact is for.
-        info "bundle is pre-signed; leaving its signature intact"
+        # signed artifact is for — but "the manifest says signed" is a claim,
+        # not evidence, so check the binary actually carries a valid signature
+        # AND the entitlement proxd cannot run without. A manifest that lies
+        # must not buy a free pass past codesign.
+        codesign --verify --strict "$stamped" 2>/dev/null \
+            || die "manifest claims this bundle is signed, but codesign --verify fails on $stamped"
+        codesign -d --entitlements - "$stamped" 2>&1 \
+            | grep -Fq com.apple.security.virtualization \
+            || die "signed bundle is missing com.apple.security.virtualization — proxd cannot start VMs"
+        # >&2 IS LOAD-BEARING: this function's stdout is captured by
+        # `stamped="$(stamp)"`, so anything printed here would be concatenated
+        # onto the path and smoke would be handed a filename that does not
+        # exist.
+        info "bundle is pre-signed and verified; leaving its signature intact" >&2
     elif [ "$OS" = Darwin ]; then
         # The seat signs, never CI: a test runner holding a Developer ID that
         # can mint virtualization-entitled binaries is a far larger prize than
@@ -738,6 +828,41 @@ launch_app() {
 }
 
 # --- Symlink / sha helpers --------------------------------------------------
+# Point `current` at a stamped daemon and bring its companions with it. EVERY
+# move of `current` goes through here — install, update, auto-rollback, manual
+# rollback — so the running daemon and the client that talks to it can never
+# disagree. Advancing the client separately is how you end up with a rolled-back
+# daemon and a newer client still pointed at it.
+point_current() {
+    local stamped="$1" stamp
+    stamp="$(basename "$stamped" | sed 's/^proxd-//')"
+    ln -sfn "$stamped" "$CURRENT"
+    [ -f "$BIN_DIR/proxenos-test-client-$stamp" ] \
+        && ln -sfn "$BIN_DIR/proxenos-test-client-$stamp" "$BIN_DIR/test-client"
+    return 0
+}
+
+# Install the updater from the bundle so the seat can fetch the NEXT one with
+# no checkout. Called only after the new daemon is verified healthy: this is the
+# script that performs a rollback, so replacing it before the daemon has proven
+# itself would swap the recovery tool mid-recovery.
+#
+# Written to a temp file and renamed. bash reads a script incrementally as it
+# executes, so overwriting the file a running selfhost was invoked from would
+# make it resume at a byte offset into different content; rename swaps the
+# directory entry and leaves the running inode alone.
+install_updater() {
+    [ -n "$ARTIFACT_DIR" ] && [ -f "$ARTIFACT_DIR/selfhost" ] || return 0
+    local tmp="$BIN_DIR/.selfhost.$$"
+    if cp "$ARTIFACT_DIR/selfhost" "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$BIN_DIR/selfhost"; then
+        info "updater installed at $BIN_DIR/selfhost"
+    else
+        rm -f "$tmp"
+        warn "could not install the bundled updater to $BIN_DIR/selfhost"
+    fi
+    return 0
+}
+
 link_sha() {
     local t
     t="$(readlink "$1" 2>/dev/null || true)"
@@ -755,6 +880,10 @@ prune() {
         [ "$f" = "$keep_current" ] && continue
         [ "$f" = "$keep_lkg" ] && continue
         rm -f "$f"
+        # The client is versioned alongside its daemon, so it retires with it —
+        # otherwise every update leaves one behind forever and the retention
+        # bound only ever applied to half the installation.
+        rm -f "${f/\/proxd-//proxenos-test-client-}"
         info "pruned $(basename "$f")"
     done
 }
@@ -769,13 +898,14 @@ cmd_install() {
     local stamped
     stamped="$(stamp)"
     smoke "$stamped" || die "install aborted: fresh build failed smoke test"
-    ln -sfn "$stamped" "$CURRENT"
+    point_current "$stamped"
     ln -sfn "$stamped" "$LKG"
     info "current = lkg = $(link_sha "$CURRENT")"
     svc_up
     info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
     wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
         || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log ($([ "$OS" = Darwin ] && echo 'a pending keychain prompt can block boot — approve it' || echo "inspect 'journalctl --user -u $UNIT'"), then re-run 'selfhost install')"
+    install_updater
     register_backend
     assert_seeded_recipe
     ok "installed and running."
@@ -797,7 +927,7 @@ cmd_update() {
     smoke "$stamped" || die "update aborted: new build failed smoke test (current daemon untouched)"
     prev="$(readlink "$CURRENT" 2>/dev/null || true)"
     new="$(basename "$stamped" | sed 's/^proxd-//')"
-    ln -sfn "$stamped" "$CURRENT"
+    point_current "$stamped"
     info "swapped current -> $new; restarting daemon..."
     svc_restart
     if ! wait_http_200 "http://$HTTP_LISTEN/healthz" 15; then
@@ -807,9 +937,10 @@ cmd_update() {
         else
             journalctl --user -u "$UNIT" -n 20 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true
         fi
-        if [ -n "$prev" ]; then ln -sfn "$prev" "$CURRENT"; svc_restart; fi
+        if [ -n "$prev" ]; then point_current "$prev"; svc_restart; fi
         die "update failed and was rolled back."
     fi
+    install_updater
     prune
     ok "updated $old -> $new"
     # Keep the UI in-sync: if the control app is up, rebuild + relaunch it so
@@ -830,7 +961,7 @@ cmd_rollback() {
     [ -e "$LKG" ] || die "no last-known-good set (nothing to roll back to)"
     local target
     target="$(readlink "$LKG")"
-    ln -sfn "$target" "$CURRENT"
+    point_current "$target"
     info "rolling current back to lkg ($(link_sha "$LKG")); restarting..."
     svc_restart
     wait_http_200 "http://$HTTP_LISTEN/healthz" 15 || warn "daemon not healthy after rollback; check logs"

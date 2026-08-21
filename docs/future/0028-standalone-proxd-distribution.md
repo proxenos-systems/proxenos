@@ -8,8 +8,11 @@
 > Trigger = an operator request to run `proxd` without the app, or the start of
 > v2.0 mesh work.
 > **Note:** A distribution + packaging direction, not a correctness or security
-> defect. The *seam* is in place as of v1.0/phase-10; the split itself is the
-> follow-up. Documented; **no further Proxenos change intended in v1.0**.
+> defect. The *seam* shipped at v1.0/phase-10 and the **Linux half of the split
+> shipped 2026-08-21**: CI publishes a standalone `proxd` bundle per merge to
+> main and per tag, and `tools/selfhost/selfhost --from` installs one on a seat
+> with no toolchain and no checkout. What remains is the macOS and Windows
+> lanes, the container image, and the headless install story below.
 > Recorded at v1.0/phase-10 (the Linux app + AppImage) so the resolution
 > precedence already shipped isn't re-derived, and so the mesh-era shape of a
 > headless `proxd` is written down while it's fresh.
@@ -56,13 +59,26 @@ rearchitecture:
   connects; the decision-4 version-refresh **no-ops for an externally-managed
   `proxd`** (the app never overrides an operator-provided binary).
 
-## What the split itself would add (not built here)
+## What the split adds
 
-- A **standalone `proxd` release artifact** — a self-contained binary (the
-  Linux base image is already embedded via `include_bytes!`) published on
-  GitHub Releases beside the app, and/or a **container image** for headless
-  deployment. Versioning: `proxd` would gain its own release cadence, or stay
-  lockstep with the app for the bundled path.
+**SHIPPED (Linux, 2026-08-21).** A **standalone `proxd` bundle** — the release
+binary with the base image already embedded via `include_bytes!`, plus
+`proxenos-test-client`, a manifest, `SHA256SUMS`, an SBOM, and `selfhost`
+itself so the seat can fetch the next one. `ci.yml`'s `proxd-artifact-linux`
+publishes one per merge to `main` (14-day retention); `release.yml` attaches
+one to each tag. The consumer verifies a build-provenance attestation pinned to
+the producing workflow and ref, the checksums, the attested commit against the
+manifest, and the platform — then runs the existing isolated smoke before
+swapping. Versioning stays lockstep with the workspace; `proxd` did not gain a
+release cadence of its own. Detail: `tools/selfhost/README.md`.
+
+**Still open:**
+
+- The **macOS and Windows lanes**. The packaging script is already
+  platform-parameterized; each needs its CI runner, and Windows additionally
+  needs `proxenos-hcs-helper.exe` in the bundle. Signing is settled in
+  principle — the SEAT signs, no CI runner holds an identity.
+- A **container image** for headless deployment.
 - A **headless install/run story** — a system unit template (vs. the app's
   per-user one), a documented `PROXENOS_STATE_DIR`/config posture for a server,
   and the degraded-host warn/ack + root-mode pass already tracked in

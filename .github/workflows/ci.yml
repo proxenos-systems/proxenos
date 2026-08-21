@@ -578,41 +578,65 @@ jobs:
     # contention by OOM-killing a guest — half the CI pool, down eight hours,
     # while the deploy itself reported success. The build belongs here.
     #
-    # TRUST TIER: `main` only. A bundle from this job gets installed onto seats
-    # that hold mesh private keys, so it must never be buildable from an
-    # unreviewed revision — the ref gate is the containment, not the runner's
-    # persistence. Dev bundles are also UNSIGNED and short-retention on
-    # purpose: no test runner holds a signing identity, and nothing here may
-    # pass for a release artifact.
+    # TRUST TIER: `main` only, on a machine nobody else has touched. A bundle
+    # from this job gets installed onto seats that hold mesh private keys, so
+    # two things have to hold: it must build only reviewed code (the ref gate),
+    # and the machine that builds it must not be carrying anything an
+    # unreviewed revision left behind (see the runs-on note). Dev bundles are
+    # also UNSIGNED and short-retention on purpose: no CI runner holds a
+    # signing identity, and nothing here may pass for a release artifact.
     #
-    # Self-hosted only by design. Unset LINUX_RUNNER and the lane simply stops
-    # publishing rather than falling back to hosted minutes — the same one-
-    # variable lever the linux job uses, and the reason the frigg pool exists.
-    needs: preflight
-    if: needs.preflight.outputs.run == 'true' && github.ref == 'refs/heads/main' && vars.LINUX_RUNNER != ''
-    runs-on: ${{ vars.LINUX_RUNNER }}
+    # HOSTED, NOT the self-hosted pool, and that is the security call. The
+    # `main` ref gate says which revision this job COMPILES; it says nothing
+    # about what has already touched the machine. Every PR's `linux` job runs
+    # unreviewed code on the self-hosted runner under the same account, and
+    # that lane deliberately preserves an ignored target/ across runs — so an
+    # unreviewed revision could poison compiler artifacts (or anything else in
+    # the runner's home) and have this job attest the result. A ref gate cannot
+    # bound that; a disposable machine can. ubuntu-22.04 also gives the bundle
+    # the same glibc floor the AppImage targets, which is the right floor for a
+    # binary meant to run on other people's distros.
+    #
+    # NO `needs: preflight`. Preflight skips the redundant post-merge run when
+    # the merge tree equals the tested PR head — the normal merge case, and
+    # correct for TESTS, which already ran. Publishing is not redundant: skip it
+    # and the merge produces no bundle at all. Gate on the ref alone.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
       contents: read
       id-token: write      # attest-build-provenance signs via OIDC
       attestations: write
     steps:
-      # Same clean/reset pair as the linux job: `clean: true` would `git clean
-      # -ffdx` away target/, which on a persistent runner is the warm cache
-      # this whole lane depends on.
+      - name: Free up runner disk
+        # The real base image is built and embedded here, so this job carries
+        # the same target/ weight as the linux lane that ENOSPC'd on the stock
+        # runner volume.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          clean: false
-      - name: Reset tree, preserving ignored build caches
-        run: git clean -ffd && git reset --hard HEAD
       - name: Rust toolchain (rust-toolchain.toml)
+        # Pins the compiler AND the musl target build.rs needs to cross-compile
+        # the base-image entrypoint.
         run: |
           rustup --version
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
       - name: Build proxd + proxenos-test-client (release, real base image)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
-        # via rootless podman in the guest, so the published proxd can create
+        # via Docker (preinstalled here), so the published proxd can create
         # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
         # buys ~13 MB for ~250-280s and is a shipped-release cost, not a
         # per-merge one.
@@ -623,21 +647,32 @@ jobs:
         # success. Green-by-skip is the failure mode this lane must not have.
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client
       - name: Package the bundle
+        # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
+        # gitignored, and an ignored directory survives `git clean -ffd` — so on
+        # any persistent runner a second run would leave TWO bundles for the
+        # attest/upload globs to match and for `ls` to return as one broken
+        # multi-path value. The exact path is exported so every later step names
+        # one file instead of globbing.
         run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
           scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
-            --out "${{ github.workspace }}/dist"
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: ${{ github.workspace }}/dist/*.tar.zst
+          subject-path: ${{ env.PROXD_BUNDLE }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: proxd-linux-x86_64
           path: |
-            dist/*.tar.zst
-            dist/*.tar.zst.sha256
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
           if-no-files-found: error
           # Short on purpose. A dev bundle is a dogfooding convenience with a
           # 14-day half-life, not an artifact anyone should be able to install
@@ -648,7 +683,7 @@ jobs:
         # whose output gets installed on a fleet seat should say precisely what
         # produced it without anyone opening the log.
         run: |
-          bundle=$(ls dist/*.tar.zst)
+          bundle="$PROXD_BUNDLE"
           {
             echo "### Standalone \`proxd\` bundle"
             echo
@@ -658,12 +693,11 @@ jobs:
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
             echo "| commit | \`${{ github.sha }}\` |"
-            echo "| runner | \`${RUNNER_NAME:-unknown}\` |"
             echo "| rustc | \`$(rustc -V)\` |"
             echo
             echo 'Install on a seat:'
             echo '```'
-            echo 'tools/selfhost/selfhost update --from latest'
+            echo 'selfhost update --from latest'
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
