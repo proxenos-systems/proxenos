@@ -238,7 +238,14 @@ if [ "$MODE" = "avf" ]; then
             # it the "skipping ..." marker never reaches the log and the
             # guard is blind (PR #262 review, round 2). --test-threads=1 so
             # streamed lines can't interleave and break the ^-anchors.
-            if (cd "$REPO_ROOT" && PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_REQUIRE_LIFECYCLE_PARITY=1 \
+            # PROXENOS_LIVE_INTERNET_TESTS: the scoped daemon suite carries
+            # two real-internet egress tests (git clone allows/denies)
+            # gated on this second opt-in — without it they self-skip and
+            # the skip guard rightly refuses the verdict (round-4 dispatch
+            # caught exactly that). A CI runner has real internet; the
+            # verdict covers the egress path too.
+            if (cd "$REPO_ROOT" && PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
+                    PROXENOS_REQUIRE_LIFECYCLE_PARITY=1 \
                     "$bin" "$filt" --nocapture --test-threads=1) >>"$avf_log" 2>&1; then
                 ok "avf: $pkg $filt suite passed under this session"
             else
