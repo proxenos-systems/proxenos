@@ -13,8 +13,21 @@ set -eu
 base="${1:-}"
 
 # Refuse before emitting anything, so the caller surfaces a clear error rather
-# than models drafting a message for thin air.
+# than models drafting a message for thin air. The ref is validated up front
+# because a failure inside `cmd && { }` is exempt from set -e: an invalid base
+# used to sail past the guard, emit the whole style preamble, and only die at
+# the final diff — handing the pipeline a document with no change in it.
 if [ -n "$base" ]; then
+  case "$base" in
+    -*)
+      echo "git-context takes one positional <base> ref, not flags (got '$base')." >&2
+      exit 2
+      ;;
+  esac
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1 || {
+    echo "not a commit: $base" >&2
+    exit 1
+  }
   git diff --quiet "$base"...HEAD && {
     echo "no diff between $base and HEAD — nothing to describe." >&2
     exit 1
