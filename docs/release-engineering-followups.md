@@ -317,9 +317,11 @@ links here rather than carrying the detail inline.
   cross-thread side channels.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
-  `channel = "stable"` until 2026-08-20, which *floats*: the fleet was measured
-  running three different compilers at once (mac 1.95.0, odin 1.96.0, runners
-  1.98.0), so a green local gate and a green `remote-gate` were green on
+  `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
+  every lane measured FOUR compilers in use at once — mac 1.95.0, odin and
+  Mjolnir 1.96.0, the `linux-app-build` container 1.97.1 (which nobody had
+  recorded), hosted runners and the `linux-vm` pool 1.98.0 — so a green local
+  gate and a green `remote-gate` were green on
   **different compilers** — quietly undercutting the reason the fleet lane
   exists. It surfaced as the red `ee` job on #235, where
   `clippy::result_large_err` tripped on a file byte-identical to `main`.
@@ -345,10 +347,10 @@ links here rather than carrying the detail inline.
   rustup tops up the toml's components and targets on the first `cargo`
   invocation, so no per-machine `rustup target add` is needed. A toolchain
   change invalidates every cargo fingerprint, so `cargo clean` per seat before
-  the first rebuild; this repo's `target/` has reached ~650 GB, and
+  the first rebuild — this repo's `target/` has reached ~650 GB. Then
   `rustup toolchain uninstall <previous>` on the persistent seats and CI
-  runners, since each pin leaves its predecessor installed (~1.5 GB with both
-  musl targets) and nothing reaps them. Windows-only
+  runners: each pin leaves its predecessor installed (~1.5 GB once both musl
+  targets are attached) and nothing reaps them. Windows-only
   lints are structurally invisible to a mac- or linux-side sweep — the
   `windows` and `beta-windows` lanes are the instrument there. **This is NOT
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
