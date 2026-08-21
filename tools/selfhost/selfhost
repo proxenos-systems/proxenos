@@ -145,9 +145,14 @@ ARTIFACT_STAMP=""
 ARTIFACT_SIGNED=""
 # The release tag a bundle was fetched for, empty for a dev bundle off main.
 # Chooses which workflow + ref the provenance attestation must name.
-ARTIFACT_TAG=""
+# For a FETCHED bundle this is set from the ref. For a LOCAL path there is
+# nothing to infer it from, so --tag / SELFHOST_ARTIFACT_TAG says which
+# producer to expect: a release asset saved to disk is signed by release.yml at
+# its tag, and verifying it against ci.yml@main would reject a perfectly good
+# bundle.
+ARTIFACT_TAG="${SELFHOST_ARTIFACT_TAG:-}"
 ATTESTED=0
-ATTESTED_SHA=""
+ATTESTED_TARBALL=""
 # Temp dirs to remove on exit. A bundle is ~160 MB compressed and larger
 # extracted, so leaking one per update is gigabytes across a dogfood week.
 SELFHOST_TMPDIRS=()
@@ -440,6 +445,11 @@ acquire() {
         case "$1" in
             --from)   from="${2:?--from needs <path|latest|tag>}"; shift 2 ;;
             --from=*) from="${1#--from=}"; shift ;;
+            # Only meaningful with a local --from: names the release the file
+            # came from so its provenance is checked against release.yml at
+            # that tag instead of ci.yml at main.
+            --tag)    ARTIFACT_TAG="${2:?--tag needs a release tag}"; shift 2 ;;
+            --tag=*)  ARTIFACT_TAG="${1#--tag=}"; shift ;;
             *)        die "unknown argument: $1 (try 'selfhost help')" ;;
         esac
     done
@@ -486,22 +496,11 @@ prepare_artifact() {
             want_ref="refs/heads/main"
         fi
         info "verifying build provenance (${want_workflow} @ ${want_ref})..."
-        local att_json
-        att_json="$(gh attestation verify "$tarball" --repo "$GH_REPO" \
-            --signer-workflow "$want_workflow" --source-ref "$want_ref" \
-            --format json 2>/dev/null)" \
+        gh attestation verify "$tarball" --repo "$GH_REPO" \
+            --signer-workflow "$want_workflow" --source-ref "$want_ref" >/dev/null 2>&1 \
             || die "provenance verification FAILED for $(basename "$tarball") — expected ${want_workflow} at ${want_ref}. Refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
         ATTESTED=1
-        # The certificate's source digest is the commit the attestation is
-        # bound to. Cross-checking it against the manifest below is what stops
-        # a bundle whose manifest advertises one commit while the signed
-        # provenance names another.
-        if command -v jq >/dev/null 2>&1; then
-            ATTESTED_SHA="$(printf '%s' "$att_json" \
-                | jq -r '.[0].verificationResult.signature.certificate.sourceRepositoryDigest // empty' 2>/dev/null)"
-        fi
-        [ -n "$ATTESTED_SHA" ] \
-            || warn "could not read the attested commit from the certificate (jq missing?) — workflow and ref were still enforced, but the manifest's commit was not cross-checked"
+        ATTESTED_TARBALL="$tarball"
     else
         die "gh not found, so provenance cannot be verified — install gh, or set SELFHOST_ALLOW_UNATTESTED=1 for a bundle you built yourself"
     fi
@@ -536,12 +535,23 @@ prepare_artifact() {
     # this the manifest is unverified metadata riding inside a verified archive:
     # the attestation would prove the bytes came from ci.yml on main, while the
     # sha the daemon is installed and named under could say anything.
-    if [ "$ATTESTED" = 1 ] && [ -n "$ATTESTED_SHA" ]; then
+    #
+    # Enforced by a SECOND `gh attestation verify` with --source-digest rather
+    # than by parsing the certificate here. gh does the comparison itself, so
+    # there is no JSON to read and no external jq on the security path — an
+    # earlier version warned-and-continued when jq was absent, which meant the
+    # advertised check silently did not happen on a bare seat. This one has no
+    # such branch: it either passes or the install stops. The digest can only be
+    # known after extraction (the manifest is inside the archive), which is why
+    # this is a second pass rather than part of the first.
+    if [ "$ATTESTED" = 1 ]; then
         local m_sha_full
         m_sha_full="$(manifest_field "$payload/manifest.json" git_sha_full)"
-        [ -n "$m_sha_full" ] || die "manifest has no git_sha_full, so the attested commit cannot be cross-checked"
-        [ "$m_sha_full" = "$ATTESTED_SHA" ] \
-            || die "manifest says commit ${m_sha_full} but the attestation is bound to ${ATTESTED_SHA} — refusing to install"
+        [ -n "$m_sha_full" ] \
+            || die "manifest has no git_sha_full, so the attested commit cannot be enforced — refusing to install"
+        gh attestation verify "$ATTESTED_TARBALL" --repo "$GH_REPO" \
+            --source-digest "$m_sha_full" >/dev/null 2>&1 \
+            || die "the attestation is not bound to the commit this bundle claims (${m_sha_full}) — refusing to install"
     fi
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
@@ -837,8 +847,17 @@ point_current() {
     local stamped="$1" stamp
     stamp="$(basename "$stamped" | sed 's/^proxd-//')"
     ln -sfn "$stamped" "$CURRENT"
-    [ -f "$BIN_DIR/proxenos-test-client-$stamp" ] \
-        && ln -sfn "$BIN_DIR/proxenos-test-client-$stamp" "$BIN_DIR/test-client"
+    if [ -f "$BIN_DIR/proxenos-test-client-$stamp" ]; then
+        ln -sfn "$BIN_DIR/proxenos-test-client-$stamp" "$BIN_DIR/test-client"
+    else
+        # No client for this daemon — the case on every install that predates
+        # versioned clients. REMOVING the alias is the whole point: leaving it
+        # would keep pointing at the client of the build we just rolled AWAY
+        # from, which is precisely the mismatch this function exists to prevent.
+        # Absent is correct and recoverable; register_backend falls back to the
+        # checkout's copy and otherwise warns.
+        rm -f "$BIN_DIR/test-client"
+    fi
     return 0
 }
 

@@ -625,13 +625,13 @@ jobs:
           rustup --version
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - name: Install build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
       - name: Build proxd + proxenos-test-client (release, real base image)

@@ -211,16 +211,20 @@ mv "${STAGE}/SHA256SUMS" "${PAYLOAD}/SHA256SUMS"
 mkdir -p "$OUT"
 BUNDLE="${OUT}/${BUNDLE_NAME}.tar.zst"
 
-# Deterministic archive: fixed order, fixed mtimes, fixed ownership. Given
-# identical input binaries and a pinned SOURCE_DATE_EPOCH, two runs of one
-# commit produce byte-identical bundles — on ANY host, which is what makes a
-# pre-signing reproducibility comparison worth running. Nothing host-specific
-# is embedded: the manifest deliberately records no runner or hostname, because
-# the build-provenance attestation already binds the artifact to the workflow
-# and machine that produced it, and duplicating that here would only make two
-# runners disagree byte-for-byte over a fact neither of them is authoritative
-# about. GNU tar and bsdtar disagree on every one of the flags below, and this
-# script runs on both: the Linux lane has GNU tar, a Mac has bsdtar.
+# Deterministic archive: fixed order, fixed mtimes, fixed ownership.
+#
+# SCOPE OF THE CLAIM, precisely: on ONE host, with identical input binaries and
+# a pinned SOURCE_DATE_EPOCH, two runs of one commit produce byte-identical
+# bundles. That is what makes a same-machine rebuild comparison meaningful, and
+# it is as far as the guarantee goes. It is NOT cross-host reproducibility, and
+# three things would have to change first: the manifest records the host rust
+# triple; the SBOM is SPDX or a lockfile copy depending on whether cargo-sbom
+# happens to be installed; and tar/zstd output is not normalized across
+# implementations or versions. Runner identity was removed from the manifest
+# because it broke even the same-host case, not because the rest is solved.
+#
+# GNU tar and bsdtar disagree on every one of the flags below, and this script
+# runs on both: the Linux lane has GNU tar, a Mac has bsdtar.
 #
 # mtimes are normalized with `touch` rather than tar's --mtime because bsdtar
 # has no such option; TZ=UTC makes the timestamp argument absolute on both

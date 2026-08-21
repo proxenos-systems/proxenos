@@ -145,18 +145,32 @@ deploy itself reported success. The build belongs in CI.
 4. **Platform** — the manifest's `os`/`arch` against this host.
 5. **Smoke** — the existing isolated boot, exactly as for a local build.
 
-Any failure aborts with the running daemon untouched. Steps 2–4 necessarily
-follow extraction into a throwaway directory, since those files live *inside*
-the archive; what is guaranteed is that nothing is stamped, swapped or
-restarted until all five pass.
+Any failure aborts and the running daemon keeps serving. Two details worth
+being exact about, because both are easy to overstate:
 
-**Prerequisites:** `gh`, authenticated, for `latest` and tag fetches (a local
-path needs nothing). `jq` is optional — without it the commit cross-check in
-step 3 is skipped with a warning, and the workflow/ref pinning still applies.
+- Steps 2–4 necessarily follow extraction into a throwaway directory, since
+  those files live *inside* the archive. What is guaranteed is that nothing is
+  **installed**, not that nothing is unpacked.
+- A candidate *is* written into `bin/` as `proxd-<sha>` before smoke runs —
+  smoke boots that stamped copy. What smoke gates is the **swap**: `current`
+  does not move, and the service is not restarted, until it passes.
+
+**Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
+fetches *and* to verify provenance on a local file, so a local path is not
+credential-free. No `jq` is required: the commit binding is enforced by `gh
+attestation verify --source-digest`, not by parsing JSON here.
 
 **A bundle you built yourself** has no attestation. `SELFHOST_ALLOW_UNATTESTED=1`
 accepts one; it is the only legitimate use, and it is deliberately not the
 default.
+
+**A release bundle saved to disk** is signed by `release.yml` at its tag, not by
+`ci.yml` at `main`, and nothing in the file says so. Name the release when
+installing it from a path, or verification will correctly reject it:
+
+```
+selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst --tag v0.24.1
+```
 
 **What lands on the seat.** Each install adds a stamped daemon *and* its
 matching client, plus the updater from the bundle:
