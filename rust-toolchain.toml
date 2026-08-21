@@ -1,16 +1,19 @@
 [toolchain]
-# PINNED, deliberately. `stable` floats, and a probe on every lane found FOUR
-# compilers in use at once on 2026-08-20: mac 1.95.0, odin and Mjolnir 1.96.0,
-# the linux-app-build container 1.97.1 (which nobody had recorded), hosted
-# runners and the linux-vm pool 1.98.0 — so a green local gate and a green
-# remote gate were green on different compilers. Proxenos ships signed binaries
-# and carries vendored `unsafe`, and assets/base-image/build.sh already ties
-# artifact bytes to the rustc version, so the compiler is a declared input.
+# PINNED, deliberately: `stable` floats, and the fleet was measured running
+# several different compilers at once — a green local gate and a green
+# `remote-gate` were green on DIFFERENT compilers, which is the one thing the
+# fleet lane exists to rule out. Proxenos ships signed binaries and carries
+# vendored `unsafe`, and assets/base-image/build.sh already ties artifact bytes
+# to the rustc version, so the compiler is a declared input, not an ambient one.
+#
+# The measurement, the bump cadence and the bump procedure live in exactly ONE
+# place: docs/release-engineering-followups.md. The specifics are deliberately
+# NOT restated here — this header carried its own copy of the numbers for one
+# commit and they had already drifted from the doc's by the time a reviewer
+# looked. A second copy of a fact is a second thing to forget.
 #
 # This is NOT the MSRV. `rust-version = "1.91"` in Cargo.toml is the separate
 # "oldest we support" promise and moves on its own schedule.
-#
-# Bump cadence + procedure: docs/release-engineering-followups.md.
 channel = "1.98.0"
 components = ["rustfmt", "clippy"]
 # Targets are installed PER TOOLCHAIN, so a pin bump would otherwise strand
