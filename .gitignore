@@ -36,12 +36,15 @@ target
 .vscode/
 
 # Claude Code: local runtime/state stays local; repo-shared agent assets
-# (slash commands + skills + path-scoped rules) are tracked. A bare `.claude/`
-# ignore can't be re-included per-path, hence `.claude/*` + negations.
+# (slash commands + skills + path-scoped rules + hooks + project settings) are
+# tracked. A bare `.claude/` ignore can't be re-included per-path, hence
+# `.claude/*` + negations.
 .claude/*
 !.claude/commands/
 !.claude/skills/
 !.claude/rules/
+!.claude/hooks/
+!.claude/settings.json
 .claude/settings.local.json
 
 # git bundles produced by local `git bundle` exports.
