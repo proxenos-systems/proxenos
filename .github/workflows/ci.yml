@@ -14,7 +14,13 @@ permissions:
 # load-bearing one: incremental compilation is a within-build optimization that
 # a CI job never cashes in, and leaving it on would inflate the self-hosted
 # lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
-# watch. Workflow-level so it reaches every job, as the per-job action did.
+# watch. Workflow-level so it reaches every JOB, as the per-job action did.
+#
+# It stops at the linux-app-build container boundary: scripts/ci-app-exec.sh
+# forwards an explicit allowlist and podman passes no host env. That is not a
+# regression -- that job's action step was hosted-only too, so the self-hosted
+# path never had these -- and its incremental artifacts land in the container's
+# own CARGO_TARGET_DIR cache, not the shared in-tree target/.
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
@@ -750,11 +756,15 @@ jobs:
   # longer appear on an unrelated branch as a surprise red wall — it surfaces
   # here instead, on beta, roughly six weeks early, as known work.
   #
-  # `continue-on-error: true` so a red canary never blocks a PR. Note the
-  # checks UI reports a continue-on-error job as GREEN even when its steps
-  # failed, so "is the canary red?" is answered by opening the logs, not by
-  # reading the check colour — the bump procedure in
-  # docs/release-engineering-followups.md makes that an explicit step.
+  # `continue-on-error: true` so a red canary never blocks a PR. What that flag
+  # does and does not do, measured on this lane's first run rather than assumed:
+  # the JOB is still reported failed and shows red in the checks list, but it
+  # does not fail the workflow RUN, and it is not one of the three required
+  # checks (linux, macos, windows), so merge is unaffected either way. Red here
+  # is information, not a blocker — open the log and decide obey-vs-allow per
+  # site. (That first run failed exactly as intended, on
+  # clippy::double_must_use raised through the async_trait macro in BOTH
+  # workspaces.)
   #
   # No Swatinem/rust-cache here, deliberately, for two reasons: its key hashes
   # `rustc -vV` of the DEFAULT toolchain (now the 1.98.0 pin, not beta), so it
