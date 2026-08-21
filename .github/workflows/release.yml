@@ -215,6 +215,14 @@ jobs:
   appimage-linux:
     name: Build + sign AppImage (Linux)
     runs-on: ubuntu-22.04
+    # Job-scoped: the workflow default is contents:write for the Release
+    # upload, and attesting the proxd bundle needs the two OIDC/attestation
+    # scopes on top. Granted here rather than workflow-wide so the macOS and
+    # manifest jobs keep the narrower set.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Free up runner disk
         run: |
@@ -276,6 +284,33 @@ jobs:
           # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
+      - name: Package the standalone proxd bundle
+        # The AppImage build already produced a release-profile proxd with the
+        # REAL level-22 base image embedded, at target/release/proxd, and then
+        # swallowed it into the bundle. Packaging it costs an archive write and
+        # gives docs/future/0028 its durable half — the copy that outlives the
+        # 14-day dev artifact ci.yml publishes per merge.
+        #
+        # Unsigned like the dev bundle: there is no Linux codesigning story,
+        # and reusing the Tauri updater key for a different artifact class is a
+        # key-policy decision that has not been made. Provenance comes from the
+        # attestation and SHA256SUMS.
+        run: |
+          scripts/package-proxd-bundle.sh \
+            --os linux --arch x86_64 \
+            --binary proxd \
+            --out "${{ github.workspace }}/dist"
+      - name: Attest the proxd bundle
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ github.workspace }}/dist/*.tar.zst
+      - name: Attach the proxd bundle to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            dist/*.tar.zst
+            dist/*.tar.zst.sha256
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@v4
         with:

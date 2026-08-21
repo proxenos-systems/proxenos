@@ -568,6 +568,105 @@ jobs:
           path: appimage-out/*.AppImage
           if-no-files-found: error
 
+  proxd-artifact-linux:
+    # Publish a standalone `proxd` bundle a seat installs with no toolchain and
+    # no checkout (docs/future/0028; tools/selfhost/selfhost `update --from`).
+    #
+    # WHY THIS EXISTS: `selfhost update` used to run `cargo build --release` ON
+    # the target host. On frigg that is an 11 GiB build sharing a 30 GiB box
+    # with two 12 GiB CI guests, and on 2026-08-18 the kernel resolved the
+    # contention by OOM-killing a guest — half the CI pool, down eight hours,
+    # while the deploy itself reported success. The build belongs here.
+    #
+    # TRUST TIER: `main` only. A bundle from this job gets installed onto seats
+    # that hold mesh private keys, so it must never be buildable from an
+    # unreviewed revision — the ref gate is the containment, not the runner's
+    # persistence. Dev bundles are also UNSIGNED and short-retention on
+    # purpose: no test runner holds a signing identity, and nothing here may
+    # pass for a release artifact.
+    #
+    # Self-hosted only by design. Unset LINUX_RUNNER and the lane simply stops
+    # publishing rather than falling back to hosted minutes — the same one-
+    # variable lever the linux job uses, and the reason the frigg pool exists.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true' && github.ref == 'refs/heads/main' && vars.LINUX_RUNNER != ''
+    runs-on: ${{ vars.LINUX_RUNNER }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance signs via OIDC
+      attestations: write
+    steps:
+      # Same clean/reset pair as the linux job: `clean: true` would `git clean
+      # -ffdx` away target/, which on a persistent runner is the warm cache
+      # this whole lane depends on.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          clean: false
+      - name: Reset tree, preserving ignored build caches
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Build proxd + proxenos-test-client (release, real base image)
+        # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
+        # via rootless podman in the guest, so the published proxd can create
+        # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
+        # buys ~13 MB for ~250-280s and is a shipped-release cost, not a
+        # per-merge one.
+        #
+        # proxenos-test-client is not optional packaging garnish: selfhost's
+        # register_backend is guarded on it being executable, so a bundle
+        # without it installs a daemon with NO backend registered and reports
+        # success. Green-by-skip is the failure mode this lane must not have.
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+      - name: Package the bundle
+        run: |
+          scripts/package-proxd-bundle.sh \
+            --os linux --arch x86_64 \
+            --binary proxd --binary proxenos-test-client \
+            --out "${{ github.workspace }}/dist"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ github.workspace }}/dist/*.tar.zst
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-linux-x86_64
+          path: |
+            dist/*.tar.zst
+            dist/*.tar.zst.sha256
+          if-no-files-found: error
+          # Short on purpose. A dev bundle is a dogfooding convenience with a
+          # 14-day half-life, not an artifact anyone should be able to install
+          # months later; tagged releases are the durable copy.
+          retention-days: 14
+      - name: Summary
+        # Tool versions, exact selection, and a reproduction command — a job
+        # whose output gets installed on a fleet seat should say precisely what
+        # produced it without anyone opening the log.
+        run: |
+          bundle=$(ls dist/*.tar.zst)
+          {
+            echo "### Standalone \`proxd\` bundle"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| runner | \`${RUNNER_NAME:-unknown}\` |"
+            echo "| rustc | \`$(rustc -V)\` |"
+            echo
+            echo 'Install on a seat:'
+            echo '```'
+            echo 'tools/selfhost/selfhost update --from latest'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
   license:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
