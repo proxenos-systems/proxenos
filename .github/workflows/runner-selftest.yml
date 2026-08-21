@@ -68,11 +68,17 @@ jobs:
           api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=macos-guest-image&per_page=1"
           id="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$api" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
           [ -n "$id" ] || { echo "no macos-guest-image artifact found — has a main push run since the producer landed?"; exit 1; }
-          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/guest-image.zip" \
+          # The id in the path is load-bearing: target/ stays warm, and Cargo
+          # tracks the prebuilt hatch's VALUE rather than the pointed-to bytes.
+          # Same immutable artifact => cache hit; new artifact => build.rs rerun.
+          zip="$RUNNER_TEMP/guest-image-$id.zip"
+          guest="$RUNNER_TEMP/guest-$id"
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
-          /usr/bin/ditto -x -k "$RUNNER_TEMP/guest-image.zip" "$RUNNER_TEMP/guest"
-          img="$RUNNER_TEMP/guest/proxenos-macos-guest.tar.zst"
+          /usr/bin/ditto -x -k "$zip" "$guest"
+          img="$guest/proxenos-macos-guest.tar.zst"
           [ -s "$img" ] || { echo "downloaded artifact is missing or empty"; exit 1; }
+          echo "downloaded macos-guest-image artifact $id to $img"
           echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Live AVF self-test
         if: inputs.avf
