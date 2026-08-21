@@ -233,8 +233,13 @@ if [ "$MODE" = "avf" ]; then
             case "$bin" in /*) : ;; *) bin="$REPO_ROOT/$bin" ;; esac
             (cd "$REPO_ROOT" && bash scripts/codesign-proxd-macos.sh "$bin") >>"$avf_log" 2>&1 \
                 || { fail "avf: codesigning $pkg test binary failed"; avf_ok=0; continue; }
+            # --nocapture is load-bearing for the skip guard below: libtest
+            # captures a PASSING test's stderr and discards it, so without
+            # it the "skipping ..." marker never reaches the log and the
+            # guard is blind (PR #262 review, round 2). --test-threads=1 so
+            # streamed lines can't interleave and break the ^-anchors.
             if (cd "$REPO_ROOT" && PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_REQUIRE_LIFECYCLE_PARITY=1 \
-                    "$bin" "$filt" --test-threads=4) >>"$avf_log" 2>&1; then
+                    "$bin" "$filt" --nocapture --test-threads=1) >>"$avf_log" 2>&1; then
                 ok "avf: $pkg $filt suite passed under this session"
             else
                 fail "avf: $pkg $filt suite FAILED under this session — signing, entitlements, or runner-session restrictions; log tail below"
@@ -248,9 +253,14 @@ if [ "$MODE" = "avf" ]; then
             # ok-line grep alone cannot tell a pass from a skip (PR #262
             # review finding), and PROXENOS_REQUIRE_LIFECYCLE_PARITY arms
             # only the proxenos-sandbox suites. ANY skip marker in the
-            # scoped suites invalidates the verdict.
-            if grep -qE '^(skipping |PARITY-SKIP)' "$avf_log"; then
-                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E '^(skipping |PARITY-SKIP)' "$avf_log" | head -3 | tr '\n' ';')"
+            # scoped suites invalidates the verdict. UNANCHORED but scoped:
+            # under --nocapture libtest prints "test <name> ... " with no
+            # newline, so the FIRST streamed marker glues onto that line and
+            # a ^-anchor misses it (observed live); the daemon markers all
+            # read "skipping live_macos_<test>:", which no passing path
+            # prints.
+            if grep -qE 'skipping live_macos_|PARITY-SKIP' "$avf_log"; then
+                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E 'skipping live_macos_|PARITY-SKIP' "$avf_log" | head -3 | tr '\n' ';')"
             elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy .*ok" "$avf_log"; then
                 fail "avf: suites exited 0 but the canonical exec-in-guest e2e is not listed ok — green-by-skip is not evidence"
             fi
