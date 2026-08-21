@@ -748,3 +748,16 @@ jobs:
       - uses: actions/checkout@v5
       - name: tracker lint
         run: node tools/tracker/tracker.mjs lint
+
+  agent-hooks:
+    # Self-test for the prose-grep-warn PreToolUse hook. The hook fails OPEN
+    # by design (a broken hook must never block a search), so a regression is
+    # silent in live sessions — this job is the only place its fixtures fire
+    # automatically.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: hook self-test
+        run: python3 .claude/hooks/prose-grep-warn.py --test
