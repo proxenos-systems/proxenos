@@ -22,13 +22,20 @@ hardening spec.
   would silently misroute the day any single label lands on another box.
   Unset ⇒ hosted `macos-14`.
 - **Labels are capabilities, never hostnames** (§3.4/§4.1):
-  `self-hosted, proxenos-ci, macos, arm64`. **No `avf` label** until the
-  live AVF self-test passes under a real runner session — availability
-  (`kern.hv_support`, the framework on disk) is asserted every run, but the
-  label claims the tests actually RUN, and they self-skip on incapable
-  hosts, so only the recorded selftest verdict may add it. The three failure
-  causes worth distinguishing: signing, entitlements, runner-session
-  restrictions.
+  `self-hosted, proxenos-ci, macos, arm64` — **plus `avf`, claimed
+  2026-08-21 on a recorded PASSING verdict** (run `32464381621`): both live
+  suites (`native_macos_vm` boot round-trip AND the daemon
+  `sandbox_live_e2e_macos` exec-in-guest set) green under a real runner
+  session, skips fatal, canonical PASS asserted. Availability alone
+  (`kern.hv_support`, the framework on disk) never claims the label — the
+  tests self-skip on incapable hosts, so only a selftest verdict may.
+  Honest history: the FIRST dispatch (run `32463483698`) failed on a cause
+  the anticipated three (signing / entitlements / runner-session) did not
+  cover — `gate.sh avf` assumes a dev Mac (container engine for the guest
+  image; nobody signs the test binaries). The `--avf` mode now feeds the CI
+  guest-image artifact through the prebuilt hatch and does
+  build → sign → run-directly; a `gate.sh avf`-shaped CI lane remains a
+  follow-on.
 - **A warm in-tree `target/`** as the single caching mechanism, same
   trust-domain argument as frigg: only this repo's PR/main code runs here,
   and nothing built here is ever attested. The §4.3 "no preserved `target/`
@@ -86,8 +93,8 @@ Each row independently revertible; none entered until the previous is green.
 |---|---|---|---|
 | M5.0 | Box provisioned (homelab-iac scripts): toolchain, credential sweep, runner agent staged | `runner-bootstrap-assert-macos.sh` default mode passes on the box, and FAILS on a dev Mac (the credential checks must fire somewhere) | wipe the box |
 | M5.1 | the integration PR merged (`infra/m5-macos-ci-lane` — five serial commits, ONE PR per the parallel-batch protocol: guest-image emulation fix + evidence, resolver exact-match, bootstrap-assert, producer, gate routing; each commit an individually revertible unit), `vars.MACOS_RUNNER` UNSET | CI green hosted proves every guard no-ops; the next main push publishes `proxd-macos-arm64`; `gh attestation verify` passes; a Mac seat completes `selfhost update --from latest`; resolver negative controls pass per-platform | revert the offending commit — the Linux lane is untouched by every one of them |
-| M5.2 | Runner registered, labels `[self-hosted, proxenos-ci, macos, arm64]`, var still unset | runner online/idle; `runner-selftest.yml` default green on the box; `--avf` dispatched ONCE, verdict recorded here (pass ⇒ `avf` label + a `gate.sh avf` lane as follow-on; fail ⇒ no label, cause named) | `config.sh remove` |
-| M5.3 | **Flip** — set the variable | first cold + several warm runs vs the hosted baseline; kill criterion written down BEFORE the flip | unset the variable — instant, independent of the Linux levers |
+| M5.2 | ~~Runner registered, var still unset~~ — **DONE 2026-08-21** | **MET:** fulla online, labels `[self-hosted, macOS, ARM64, proxenos-ci]`; selftest default green under the runner session (run `32463441329`); `--avf` round 1 FAILED on the dev-Mac assumptions in `gate.sh avf` (run `32463483698` — recorded above), round 2 with the reworked mode PASSED (run `32464381621`, 2m); `avf` label added via the runner-labels API on that verdict | `config.sh remove` |
+| M5.3 | **Flip** — set the variable | **Kill criterion (written before the flip):** after the first cold run, warm routed `macos` runs ≤ 2× the hosted control (control: 11m48s, PR #261 run `32461472516` ⇒ ceiling ~24 min), and no systematic single-runner queueing beyond ~15 min under normal PR flow; a wedged/offline runner blocking PRs is an immediate unset | unset the variable — instant, independent of the Linux levers |
 
 Follow-ons, not M5: scheduled runner-health workflow · release.yml macOS
 bundle twin (`--from <tag>` has no macOS asset until then) · the `avf` lane
