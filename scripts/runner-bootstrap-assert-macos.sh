@@ -259,17 +259,20 @@ if [ "$MODE" = "avf" ]; then
             # returns Ok(()) — libtest still lists the test "... ok", so an
             # ok-line grep alone cannot tell a pass from a skip (PR #262
             # review finding), and PROXENOS_REQUIRE_LIFECYCLE_PARITY arms
-            # only the proxenos-sandbox suites. ANY skip marker in the
+            # only the proxenos-sandbox suites. ANY TEST skip marker in the
             # scoped suites invalidates the verdict. UNANCHORED but scoped:
             # under --nocapture libtest prints "test <name> ... " with no
             # newline, so the FIRST streamed marker glues onto that line and
-            # a ^-anchor misses it (observed live). Match every "skipping"
-            # spelling in these two scoped logs: six daemon tests use the
-            # shared create_live helper, whose marker is the generic
-            # "skipping (SandboxCreate failed ...)" rather than one carrying
-            # the live_macos_ test name.
-            if grep -qE 'skipping|PARITY-SKIP' "$avf_log"; then
-                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E 'skipping|PARITY-SKIP' "$avf_log" | head -3 | tr '\n' ';')"
+            # a ^-anchor misses it (observed live). The three spellings below
+            # are the complete test-skip grammar in scope: named daemon skips,
+            # the shared create_live marker used by six daemon tests, and the
+            # sandbox parity marker. A bare "skipping" is deliberately NOT
+            # enough: round 7 (run 32515051485) proved successful guest/kernel
+            # logs contain "skipping root file system", "skipping orphan
+            # cleanup", and "skipping backend probe".
+            skip_re='skipping live_macos_|skipping \(SandboxCreate failed -- no image / backend unavailable\)|PARITY-SKIP'
+            if grep -qE "$skip_re" "$avf_log"; then
+                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E "$skip_re" "$avf_log" | head -3 | tr '\n' ';')"
             elif ! grep -qE "test .*native_macos_vm::vm_create_destroy_round_trip" "$avf_log"; then
                 fail "avf: the native AVF create-handshake-destroy round-trip was never selected — the filter or the binary is wrong"
             elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy" "$avf_log"; then
