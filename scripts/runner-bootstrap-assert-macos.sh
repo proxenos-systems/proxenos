@@ -268,8 +268,17 @@ if [ "$MODE" = "avf" ]; then
             # prints.
             if grep -qE 'skipping live_macos_|PARITY-SKIP' "$avf_log"; then
                 fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E 'skipping live_macos_|PARITY-SKIP' "$avf_log" | head -3 | tr '\n' ';')"
-            elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy .*ok" "$avf_log"; then
-                fail "avf: suites exited 0 but the canonical exec-in-guest e2e is not listed ok — green-by-skip is not evidence"
+            elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy" "$avf_log"; then
+                fail "avf: the canonical exec-in-guest e2e was never selected — the filter or the binary is wrong"
+            elif ! grep -q "in-guest bun" "$avf_log"; then
+                # Under --nocapture the 'ok' verdict lands on its own line,
+                # so a name+ok same-line grep can no longer match a real
+                # pass (round-5 dispatch). The streamed test output is now
+                # IN the log though, so assert the exec evidence directly:
+                # the canonical e2e prints 'in-guest bun <version>' only
+                # after a real exec inside the booted guest. Selected ∧ no
+                # skip marker ∧ suite exit 0 ∧ this line = a real pass.
+                fail "avf: canonical e2e selected and nothing skipped, but the 'in-guest bun' exec evidence line is absent"
             fi
         fi
         rm -f "$avf_log"
