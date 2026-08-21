@@ -396,10 +396,14 @@ links here rather than carrying the detail inline.
   Until (3) is closed, treat a tagged release as unproven, and specifically the
   DMG: the `release` job `needs: guest-image`, so a failing guest image skips
   the macOS build outright rather than shipping a degraded one — which is what
-  the dry-run showed (`release: skipped`). Fix (2) was confirmed only to the
-  extent that `appimage-linux` compiles past the protoc error; that lane's full
-  bundle was still running when this was written, so "the AppImage lane is
-  green end to end" is NOT yet a claim anyone has evidence for.
+  the dry-run showed (`release: skipped`). The AppImage half, by contrast, is
+  now proven: `appimage-linux` built a complete, executable AppImage with the
+  REAL embedded base image (so the `x86_64-unknown-linux-musl` cross-compile
+  ran for real, not behind ci.yml's empty-file hatch) and failed only
+  afterwards, at `signing the updater artifact`, on an absent
+  `TAURI_SIGNING_PRIVATE_KEY` — the documented no-secrets posture, not a
+  defect. So the Linux artifact path works end to end on the pinned toolchain;
+  what remains unproven is the macOS/DMG path, gated behind (3).
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
