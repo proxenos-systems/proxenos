@@ -385,28 +385,53 @@ links here rather than carrying the detail inline.
   2. **FIXED** — `appimage-linux` took `protobuf-compiler` from apt on
      ubuntu-22.04 (3.12, below the >= 3.15 that proto3 `optional` needs); it now
      uses `taiki-e/install-action`, the split `ci.yml` already makes.
-  3. **OPEN** — `[2/7] building rootfs + builder images (linux/arm64)` dies with
-     `exec /bin/sh: exec format error`. The AVF guest rootfs is arm64 and the
-     runner is x86_64, so Docker needs binfmt emulation registered
-     (`docker/setup-qemu-action`) — which an Apple-Silicon host never needed.
-     Deliberately not fixed in the toolchain-pin PR that found it: unlike the
-     two package fixes, this one changes HOW the shipped guest image is
-     produced, so it needs its own evidence that an emulated arm64 rootfs is
-     byte-honest against the documented reproducibility contract
-     (`docs/build/base-image.md`), not just that the job turns green. The
-     alternative worth pricing at the same time is giving the job an arm64
-     runner and building natively.
-  Until (3) is closed, treat a tagged release as unproven, and specifically the
-  DMG: the `release` job `needs: guest-image`, so a failing guest image skips
-  the macOS build outright rather than shipping a degraded one — which is what
-  the dry-run showed (`release: skipped`). The AppImage half, by contrast, is
+  3. **FIXED for function, OPEN for byte-honesty (2026-08-21)** — `[2/7]
+     building rootfs + builder images (linux/arm64)` died with
+     `exec /bin/sh: exec format error`: the AVF guest rootfs is arm64 and the
+     runner is x86_64, so Docker needs binfmt emulation registered — which an
+     Apple-Silicon host never needed. The job now registers it
+     (`docker/setup-qemu-action`, SHA-pinned) before the build, and the
+     evidence run the original deferral demanded was executed rather than
+     patching blind. What two same-commit branch dispatches showed
+     (runs `32458591174` / `32458599605`, ~9 min each, 2026-08-21):
+     - **Functional: PASS.** A CI-emulated image was embedded locally via
+       `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` and, with signed test binaries
+       on a real Apple-Silicon host, passed the live AVF boot round-trip
+       (`native_macos_vm::vm_create_destroy_round_trip` — kernel boot, ext4
+       root mounted RO with the pinned all-zero UUID, control channel
+       established) AND the exec-in-guest happy path
+       (`live_macos_happy_path_create_exec_destroy`, in-guest bun 1.3.14).
+     - **Determinism: NOT byte-identical.** The two dispatches differ:
+       `initrd.img` and `rootdisk.raw` diverge, `vmlinuz` identical, member
+       sizes identical. Observation, not cause: the prior same-host
+       reproducibility validation ran on a machine whose Docker layer cache
+       could have supplied identical rootfs layers to both runs, and two
+       fresh CI builders share no cache. The discriminating control — two
+       fresh (`--no-cache`) same-host native builds — has NOT been run;
+       until it has, whether the variance is emulation-introduced or latent
+       in the recipe is undetermined.
+     Consequence: the per-merge dev-bundle lane may trust emulated images —
+     each bundle's image is self-consistent and SHA-256-validated at runtime
+     unpack, and the functional proof above covers boot + exec — but **for a
+     tagged release the byte-honesty half stays open**: run the
+     discriminating control, then either fix the variance or amend the
+     reproducibility contract (`docs/build/base-image.md`) before trusting a
+     tag. The arm64-native-runner alternative also remains priceable.
+  Until (3)'s byte-honesty half is closed, treat a tagged release as
+  unproven. (The DMG-skip observation below predates the fix: the `release`
+  job `needs: guest-image`, and while guest-image failed, a dispatch skipped
+  the macOS build outright — which is what the first dry-run showed
+  (`release: skipped`). With guest-image green, a branch dispatch now RUNS
+  the DMG job, real signing and notarization included — dispatch
+  deliberately.) The AppImage half, by contrast, is
   now proven: `appimage-linux` built a complete, executable AppImage with the
   REAL embedded base image (so the `x86_64-unknown-linux-musl` cross-compile
   ran for real, not behind ci.yml's empty-file hatch) and failed only
   afterwards, at `signing the updater artifact`, on an absent
   `TAURI_SIGNING_PRIVATE_KEY` — the documented no-secrets posture, not a
   defect. So the Linux artifact path works end to end on the pinned toolchain;
-  what remains unproven is the macOS/DMG path, gated behind (3).
+  what remains unproven is the macOS/DMG path — no longer blocked by (3)'s
+  build failure, but never yet dispatched to completion.
 - **Homelab exposure: invalidate the network, THEN scrub, before the repo goes
   public.** The tree and pushed history freely describe the operator's home
   network — LAN addresses (`192.168.1.x`), hostnames, hardware, uptime
