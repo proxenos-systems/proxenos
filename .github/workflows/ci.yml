@@ -265,9 +265,30 @@ jobs:
   macos:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    runs-on: macos-14
+    # vars.MACOS_RUNNER is the fulla routing lever
+    # (docs/build/self-hosted-ci-runner-macos.md). Unlike LINUX_RUNNER's
+    # scalar, the variable holds a JSON label ARRAY
+    # ('["self-hosted","proxenos-ci","macos","arm64"]'): fulla is addressed
+    # by its capability-label set (hardening §3.4/§4.1 — no hostname labels),
+    # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
+    # future fleet-wide pool label, and the day it lands on a Linux box a
+    # scalar match would route macOS jobs there silently. Unset ⇒ hosted
+    # macos-14, instantly, independent of the Linux levers.
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-14"') }}
+    # A self-hosted runner that wedges would otherwise hold a job for the
+    # 6-hour default (the linux lane's timeout rationale). Hosted baseline is
+    # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
+    timeout-minutes: 60
     steps:
+      # See the linux job's checkout comment: default `clean` runs
+      # `git clean -ffdx`, and -x deletes the ignored warm target/ a
+      # persistent runner exists to keep.
       - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -275,8 +296,26 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
+      - name: Runner bootstrap assertions (self-hosted)
+        # Hardening §4.4/§3.3: a self-hosted runner claiming a capability it
+        # lacks must fail HERE, loudly, before it can green-by-skip a test
+        # lane. Also asserts the box's credential-ABSENCE posture on every
+        # run. Hosted runners skip via the guard — their image is the
+        # capability claim. AFTER the rustup step on purpose: that step is
+        # how a rust-toolchain.toml pin bump installs itself on the
+        # persistent runner; asserting the pin first would brick the lane on
+        # exactly that PR.
+        if: runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh
+      # Hosted only — same reasoning as the linux lane: on a persistent
+      # runner the warm in-tree target/ IS the cache.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: Install cargo-nextest
+        # Hosted only: a PR job must not mutate a persistent box's tool set.
+        # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
+        # and the bootstrap assertions above enforce its presence.
+        if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
@@ -284,6 +323,12 @@ jobs:
         # z3 provides the system libz3 that proxenos-prover links
         # against (the z3 crate's `bundled` feature is intentionally
         # off).
+        #
+        # Hosted only: the self-hosted runner carries both permanently via
+        # Homebrew (provisioning owns the package set; `brew install` from a
+        # PR job would mutate the box and auto-update makes it slow on a
+        # warm one). Bootstrap assertions enforce presence + versions.
+        if: runner.environment == 'github-hosted'
         run: brew install protobuf z3
       - name: Provide empty prebuilt macOS guest image
         # Hosted macOS runners have no container engine (docker/podman/
@@ -316,6 +361,13 @@ jobs:
         # there is no security cost. macos-14 is Sonoma, where this works from the
         # CLI without the GUI confirmation Sequoia+ added. `|| true`: never fail
         # the job if Apple changes the flag's behavior.
+        #
+        # Hosted only, and not just because Sequoia+ ignores the CLI form: on
+        # owned hardware this would be a PERSISTENT Gatekeeper-off, and fulla
+        # has no passwordless sudo at all (asserted by the bootstrap step).
+        # There the per-code-hash syspolicyd cache persists across runs, so
+        # the warm-up below alone is sufficient.
+        if: runner.environment == 'github-hosted'
         run: sudo spctl --master-disable || true
       - name: warm test binaries (macOS syspolicyd anti-thrash)
         # The first exec of each freshly-built test binary triggers a one-time
@@ -355,6 +407,13 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps -p proxenos-app --features desktop
+      - name: Cache report
+        # Reports only, both runner types (see the script header): on hosted
+        # it documents headroom, on self-hosted it shows whether the warm
+        # target/ is growing — fulla has no eviction timer yet, so this and
+        # the bootstrap disk floor are the visibility.
+        if: always()
+        run: scripts/ci-cache-report.sh
 
   # byzantion/7.3 (ledger entry 4): the hosted Windows cfg tripwire —
   # check/clippy ONLY, no test execution (execution truth stays the Mjolnir
@@ -572,6 +631,11 @@ jobs:
     # Publish a standalone `proxd` bundle a seat installs with no toolchain and
     # no checkout (docs/future/0028; tools/selfhost/selfhost `update --from`).
     #
+    # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-<os>` with
+    # no `name:` display override — selfhost resolves `latest` by an exact
+    # per-platform match on the display name this API returns (the macOS twin
+    # below carries the same contract).
+    #
     # WHY THIS EXISTS: `selfhost update` used to run `cargo build --release` ON
     # the target host. On frigg that is an 11 GiB build sharing a 30 GiB box
     # with two 12 GiB CI guests, and on 2026-08-18 the kernel resolved the
@@ -686,6 +750,175 @@ jobs:
           bundle="$PROXD_BUNDLE"
           {
             echo "### Standalone \`proxd\` bundle"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| rustc | \`$(rustc -V)\` |"
+            echo
+            echo 'Install on a seat:'
+            echo '```'
+            echo 'selfhost update --from latest'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  guest-image-macos:
+    # Build the AVF guest image the macOS bundle producer below embeds. On a
+    # LINUX runner because assets/macos-guest/build.sh drives Docker and
+    # hosted macos-14 has no container engine; the rootfs is linux/arm64, so
+    # binfmt emulation is registered first. The evidence that an EMULATED
+    # build is honest against the reproducibility contract
+    # (docs/build/base-image.md — byte identity is same-machine-scoped; the
+    # guest SHA is host-CPU-specific by design) is recorded in
+    # docs/release-engineering-followups.md under the guest-image item.
+    #
+    # `main` only, and NO `needs: preflight`, both for the producer's reasons
+    # (see proxd-artifact-linux): preflight skips exactly the normal-merge
+    # case, and a skipped image would skip the bundle.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # build.sh cross-compiles proxenos-agent-entrypoint to
+        # aarch64-unknown-linux-musl; target and compiler both come from
+        # rust-toolchain.toml.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # protoc is not optional: the entrypoint pulls proxenos-proto, whose
+        # build.rs compiles the control-channel protos. ubuntu-latest apt
+        # ships protoc past the >= 3.15 floor (unlike the 22.04 lanes).
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Register binfmt handlers (arm64 emulation)
+        # Without this the rootfs build dies at `exec /bin/sh: exec format
+        # error` — the gap release.yml's guest-image job found on its first
+        # dispatch (2026-08-20), invisible on the Apple-Silicon hosts where
+        # build.sh had always run.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/macos-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  proxd-artifact-macos:
+    # The macOS twin of proxd-artifact-linux: same trust tier, same gates,
+    # same bundle contract — see that job's header for the full WHY (OOM
+    # history, unsigned short-retention dev bundles, the ref gate). macOS
+    # deltas only:
+    #
+    # HOSTED macos-14, never the self-hosted mac. The macos gate lane runs
+    # every PR's unreviewed code on the self-hosted runner and deliberately
+    # preserves a warm target/ across runs — so that machine must never
+    # attest a bundle. This is the same security call as the linux producer,
+    # on the platform where the bundle ends up SIGNED by the seat
+    # (codesign-proxd-macos.sh ships inside it) and installed beside mesh
+    # keys. If a dedicated ephemeral mac ever exists, the flip is a
+    # `vars.MACOS_BUNDLE_RUNNER` here — precondition: a trust domain no PR
+    # code shares (hardening §4.3), not just different hardware.
+    #
+    # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-macos`
+    # with no `name:` override — selfhost resolves `latest` by exact
+    # per-platform job name.
+    if: github.ref == 'refs/heads/main'
+    needs: guest-image-macos
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance signs via OIDC
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Guarded so a future runner flip needs only the runs-on line: a
+        # persistent box brings its own warm target/ and must not inherit
+        # hosted cache entries.
+        if: runner.environment == 'github-hosted'
+      - name: Install protoc + z3 + zstd
+        # z3: the system libz3 proxenos-prover links (the z3 crate's
+        # `bundled` feature is deliberately off). zstd explicitly:
+        # package-proxd-bundle.sh shells out to it — do not rely on the
+        # runner image having it.
+        run: brew install protobuf z3 zstd
+      - name: Fetch the real guest image
+        # Hosted macOS has no container engine, so proxenos-sandbox's
+        # build.rs cannot build the AVF guest image here. guest-image-macos
+        # built the REAL one; this job embeds it via the documented prebuilt
+        # hatch. The empty-file hatch the `macos` gate job uses would ship a
+        # proxd whose AVF backend is disabled — a silent capability
+        # downgrade for every seat installing the bundle.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this job
+        # exists to avoid, so refuse it as loudly as a missing one.
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + proxenos-test-client (release, real guest image)
+        # proxenos-test-client is not packaging garnish — selfhost's
+        # register_backend is guarded on it being executable (see the linux
+        # twin's comment for the green-by-skip failure mode).
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+      - name: Package the bundle
+        # Into RUNNER_TEMP, never a path inside the checkout (see the linux
+        # twin). --os macos also stages codesign-proxd-macos.sh +
+        # proxd.entitlements into the bundle: the SEAT signs at install, no
+        # CI runner holds an identity.
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os macos --arch arm64 \
+            --binary proxd --binary proxenos-test-client \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ env.PROXD_BUNDLE }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-macos-arm64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Short on purpose, like the linux twin: dev bundles have a 14-day
+          # half-life; tagged releases are the durable copy.
+          retention-days: 14
+      - name: Summary
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle (macOS)"
             echo
             echo '| | |'
             echo '|---|---|'

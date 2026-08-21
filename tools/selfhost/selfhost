@@ -423,22 +423,33 @@ fetch_artifact() {
     fi
     if [ "$ref" = latest ]; then
         info "resolving the newest $name artifact on main..."
-        # The job must have SUCCEEDED, not merely appeared. A run where
-        # proxd-artifact-linux was skipped or failed still lists the job by
-        # name, and the whole workflow can be green around it — selecting such a
-        # run would download nothing, or worse, silently fall through to some
-        # older bundle. Ask for the conclusion, and do not drop the --status
-        # success filter on the run either: both can be true independently.
+        # THIS platform's job must have SUCCEEDED, not merely appeared — and
+        # "this platform's job" is an EXACT name match on proxd-artifact-<os>.
+        # The original prefix match on "proxd-artifact" was written when one
+        # producer existed; with a second platform's producer in ci.yml it
+        # accepts a run where only the OTHER platform's job succeeded, and the
+        # download then fails late on a missing artifact — which reads as
+        # expiry, not as the wrong run. The exact names are a coupling
+        # contract with ci.yml: producer job ids stay `proxd-artifact-<os>`
+        # with no `name:` display override (this API returns display names);
+        # the jobs carry the mirror of this comment.
+        #
+        # --status completed, not success: a run-level success filter couples
+        # the platforms — a failure in the OTHER platform's producer (or any
+        # unrelated job) marks the whole run non-success and would block a
+        # perfectly good bundle for this one. Run status only ensures the run
+        # is finished; the per-job exact-success conclusion here and
+        # prepare_artifact's two attestation passes are the gates.
         run_id="$(gh run list --repo "$GH_REPO" --workflow ci.yml --branch main \
-            --status success --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
+            --status completed --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
             | while read -r id; do
                   if gh run view "$id" --repo "$GH_REPO" --json jobs \
-                       --jq '.jobs[] | select(.name | startswith("proxd-artifact")) | .conclusion' 2>/dev/null \
+                       --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | .conclusion" 2>/dev/null \
                        | grep -qx "success"; then
                       echo "$id"; break
                   fi
               done)"
-        [ -n "$run_id" ] || die "no recent run on main has a successful $name job (artifacts also expire after 14 days)"
+        [ -n "$run_id" ] || die "no recent completed run on main has a successful proxd-artifact-${os} job (artifacts expire after 14 days; a new platform lane may not have published one yet)"
         gh run download "$run_id" --repo "$GH_REPO" --name "$name" --dir "$dest" \
             || die "gh run download failed for run $run_id"
     else
