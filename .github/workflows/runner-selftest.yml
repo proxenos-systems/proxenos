@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       avf:
-        description: "Also run the live AVF self-test (gate avf tier)"
+        description: "Also build, sign, and run the live AVF suites directly"
         type: boolean
         default: false
 

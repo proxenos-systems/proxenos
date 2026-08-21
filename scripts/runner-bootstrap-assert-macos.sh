@@ -15,13 +15,13 @@
 #     default   — toolchain, platform, virtualization availability, disk,
 #                 credential ABSENCE, sudo posture. Cheap; per-job.
 #     --avf     — additionally prove live AVF works IN THIS SESSION by
-#                 running the gate's avf tier and asserting the canonical
-#                 boot-exec-destroy e2e PASSED (the AVF tests self-skip on
-#                 incapable hosts, so exit 0 alone proves nothing). Manual
-#                 only until the runner carries the `avf` label; its verdict
-#                 is the recorded input to claiming that label. The three
-#                 causes worth distinguishing on failure: signing,
-#                 entitlements, runner-session restrictions.
+#                 building the two scoped integration binaries against a
+#                 prebuilt guest image, signing them, and running them
+#                 directly. Both suite sentinels, zero skips, and the
+#                 canonical in-guest exec evidence are required because the
+#                 AVF tests self-skip on incapable hosts. Manual only until
+#                 the runner carries the `avf` label; its verdict is the
+#                 recorded input to claiming that label.
 #
 # Pins are the block below. Bumping one is a provisioning decision, not a
 # drive-by edit: the pin exists so drift on the box is loud, not absorbed.
@@ -247,7 +247,7 @@ if [ "$MODE" = "avf" ]; then
             if (cd "$REPO_ROOT" && PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
                     PROXENOS_REQUIRE_LIFECYCLE_PARITY=1 \
                     "$bin" "$filt" --nocapture --test-threads=1) >>"$avf_log" 2>&1; then
-                ok "avf: $pkg $filt suite passed under this session"
+                echo "  ran: avf: $pkg $filt process exited 0; validating evidence"
             else
                 fail "avf: $pkg $filt suite FAILED under this session — signing, entitlements, or runner-session restrictions; log tail below"
                 tail -40 "$avf_log" >&2
@@ -263,11 +263,15 @@ if [ "$MODE" = "avf" ]; then
             # scoped suites invalidates the verdict. UNANCHORED but scoped:
             # under --nocapture libtest prints "test <name> ... " with no
             # newline, so the FIRST streamed marker glues onto that line and
-            # a ^-anchor misses it (observed live); the daemon markers all
-            # read "skipping live_macos_<test>:", which no passing path
-            # prints.
-            if grep -qE 'skipping live_macos_|PARITY-SKIP' "$avf_log"; then
-                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E 'skipping live_macos_|PARITY-SKIP' "$avf_log" | head -3 | tr '\n' ';')"
+            # a ^-anchor misses it (observed live). Match every "skipping"
+            # spelling in these two scoped logs: six daemon tests use the
+            # shared create_live helper, whose marker is the generic
+            # "skipping (SandboxCreate failed ...)" rather than one carrying
+            # the live_macos_ test name.
+            if grep -qE 'skipping|PARITY-SKIP' "$avf_log"; then
+                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E 'skipping|PARITY-SKIP' "$avf_log" | head -3 | tr '\n' ';')"
+            elif ! grep -qE "test .*native_macos_vm::vm_create_destroy_round_trip" "$avf_log"; then
+                fail "avf: the native AVF create-handshake-destroy round-trip was never selected — the filter or the binary is wrong"
             elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy" "$avf_log"; then
                 fail "avf: the canonical exec-in-guest e2e was never selected — the filter or the binary is wrong"
             elif ! grep -q "in-guest bun" "$avf_log"; then
@@ -279,6 +283,8 @@ if [ "$MODE" = "avf" ]; then
                 # after a real exec inside the booted guest. Selected ∧ no
                 # skip marker ∧ suite exit 0 ∧ this line = a real pass.
                 fail "avf: canonical e2e selected and nothing skipped, but the 'in-guest bun' exec evidence line is absent"
+            else
+                ok "avf: both suite sentinels selected, zero skips, and canonical in-guest exec evidence present"
             fi
         fi
         rm -f "$avf_log"
