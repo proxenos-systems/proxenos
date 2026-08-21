@@ -143,13 +143,22 @@ function readStdin() {
 }
 
 async function readInput(opts) {
-  if (opts.text != null) return opts.text;
-  const src = opts.input;
-  if (src && src !== '-') return readFile(src, 'utf8');
-  if (process.stdin.isTTY) {
-    throw new OffloadError('no input — pass --input FILE, --text STR, or pipe via stdin');
+  const data = await (async () => {
+    if (opts.text != null) return opts.text;
+    const src = opts.input;
+    if (src && src !== '-') return readFile(src, 'utf8');
+    if (process.stdin.isTTY) {
+      throw new OffloadError('no input — pass --input FILE, --text STR, or pipe via stdin');
+    }
+    return readStdin();
+  })();
+  // A producer dying upstream of the pipe leaves its nonzero exit masked by the
+  // pipeline, and the model will cheerfully draft from nothing. Refuse here so
+  // "exit 0 the whole way with a hallucinated draft" cannot happen.
+  if (!data.trim()) {
+    throw new OffloadError('input is empty — refusing to draft from nothing (did the producer fail upstream of the pipe?)');
   }
-  return readStdin();
+  return data;
 }
 
 async function loadTemplate(task) {
