@@ -15,13 +15,13 @@
 #     default   — toolchain, platform, virtualization availability, disk,
 #                 credential ABSENCE, sudo posture. Cheap; per-job.
 #     --avf     — additionally prove live AVF works IN THIS SESSION by
-#                 running the gate's avf tier and asserting the canonical
-#                 boot-exec-destroy e2e PASSED (the AVF tests self-skip on
-#                 incapable hosts, so exit 0 alone proves nothing). Manual
-#                 only until the runner carries the `avf` label; its verdict
-#                 is the recorded input to claiming that label. The three
-#                 causes worth distinguishing on failure: signing,
-#                 entitlements, runner-session restrictions.
+#                 building the two scoped integration binaries against a
+#                 prebuilt guest image, signing them, and running them
+#                 directly. Both suite sentinels, zero skips, and the
+#                 canonical in-guest exec evidence are required because the
+#                 AVF tests self-skip on incapable hosts. Manual only until
+#                 the runner carries the `avf` label; its verdict is the
+#                 recorded input to claiming that label.
 #
 # Pins are the block below. Bumping one is a provisioning decision, not a
 # drive-by edit: the pin exists so drift on the box is loud, not absorbed.
@@ -199,23 +199,99 @@ fi
 
 # --- avf mode ---------------------------------------------------------------
 if [ "$MODE" = "avf" ]; then
-    echo "== live AVF self-test (gate avf tier) =="
-    # The avf-tier tests SELF-SKIP on a host that cannot run them, so the
-    # tier exiting 0 proves nothing by itself. Assert the canonical
-    # boot-exec-destroy e2e is listed PASS in the nextest output.
-    avf_log="$(mktemp)"
-    if (cd "$REPO_ROOT" && scripts/gate.sh avf) >"$avf_log" 2>&1; then
-        if grep -E "PASS.*live_macos_happy_path_create_exec_destroy" "$avf_log" >/dev/null; then
-            ok "live AVF e2e ran and passed under this session"
-        else
-            fail "gate avf tier exited 0 but live_macos_happy_path_create_exec_destroy did not PASS (self-skip?) — green-by-skip is not evidence; see the log below"
-            cat "$avf_log" >&2
-        fi
+    echo "== live AVF self-test =="
+    # Not `gate.sh avf`: that tier assumes a DEV Mac. On a CI-only box two of
+    # its assumptions fail before any VM boots (learned from the first fulla
+    # dispatch, run 32463483698): build.rs wants a container engine to build
+    # the guest image (fulla deliberately has none), and nothing in the tier
+    # SIGNS the test binaries — unsigned ones parity-skip every live test.
+    # So this mode requires a real prebuilt image (the CI guest-image-macos
+    # artifact; runner-selftest.yml fetches it), builds --no-run, signs, and
+    # runs the signed binaries DIRECTLY (cargo-run paths relink and strip
+    # the signature). Skips are made fatal, and the canonical PASS lines are
+    # asserted on top — green-by-skip is the failure mode this mode exists
+    # to refuse.
+    #
+    # Scope: native_macos_vm (boot round-trip) + sandbox_live_e2e_macos
+    # (daemon-level boot + exec-in-guest + policy paths). Narrower than
+    # gate.sh avf's filter on purpose: the recipe live e2es need a local
+    # inference backend a CI-only box does not run; the `avf` LABEL claims
+    # "live AVF works under a runner session", which boot + exec proves.
+    if [ ! -s "${PROXENOS_PREBUILT_MACOS_GUEST_IMAGE:-}" ]; then
+        fail "avf mode needs PROXENOS_PREBUILT_MACOS_GUEST_IMAGE pointing at a real (non-empty) guest image — on a container-engine-free box, fetch the CI guest-image-macos artifact first"
     else
-        fail "gate avf tier FAILED under this session — distinguish the cause before deciding the label: (1) signing — are the test binaries codesigned with com.apple.security.virtualization? (2) entitlements — does codesign -d --entitlements - show it? (3) runner-session restrictions — does the same command pass in a plain SSH session for this user?"
-        tail -80 "$avf_log" >&2
+        avf_log="$(mktemp)"
+        avf_ok=1
+        for spec in "proxenos-sandbox native_macos_vm" "proxenos-daemon sandbox_live_e2e_macos"; do
+            pkg="${spec%% *}"; filt="${spec##* }"
+            bin="$( (cd "$REPO_ROOT" && cargo test --no-run -p "$pkg" --test integration 2>&1) \
+                | sed -n 's/.*Executable tests\/integration\/main.rs (\(.*\))$/\1/p' | tail -1)"
+            if [ ! -x "$REPO_ROOT/${bin#"$REPO_ROOT"/}" ] && [ ! -x "$bin" ]; then
+                fail "avf: could not build/locate the $pkg integration test binary"
+                avf_ok=0; continue
+            fi
+            case "$bin" in /*) : ;; *) bin="$REPO_ROOT/$bin" ;; esac
+            (cd "$REPO_ROOT" && bash scripts/codesign-proxd-macos.sh "$bin") >>"$avf_log" 2>&1 \
+                || { fail "avf: codesigning $pkg test binary failed"; avf_ok=0; continue; }
+            # --nocapture is load-bearing for the skip guard below: libtest
+            # captures a PASSING test's stderr and discards it, so without
+            # it the "skipping ..." marker never reaches the log and the
+            # guard is blind (PR #262 review, round 2). --test-threads=1 so
+            # streamed lines can't interleave and break the ^-anchors.
+            # PROXENOS_LIVE_INTERNET_TESTS: the scoped daemon suite carries
+            # two real-internet egress tests (git clone allows/denies)
+            # gated on this second opt-in — without it they self-skip and
+            # the skip guard rightly refuses the verdict (round-4 dispatch
+            # caught exactly that). A CI runner has real internet; the
+            # verdict covers the egress path too.
+            if (cd "$REPO_ROOT" && PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
+                    PROXENOS_REQUIRE_LIFECYCLE_PARITY=1 \
+                    "$bin" "$filt" --nocapture --test-threads=1) >>"$avf_log" 2>&1; then
+                echo "  ran: avf: $pkg $filt process exited 0; validating evidence"
+            else
+                fail "avf: $pkg $filt suite FAILED under this session — signing, entitlements, or runner-session restrictions; log tail below"
+                tail -40 "$avf_log" >&2
+                avf_ok=0
+            fi
+        done
+        if [ "$avf_ok" = 1 ]; then
+            # A daemon-suite self-skip prints "skipping <test>: ..." and
+            # returns Ok(()) — libtest still lists the test "... ok", so an
+            # ok-line grep alone cannot tell a pass from a skip (PR #262
+            # review finding), and PROXENOS_REQUIRE_LIFECYCLE_PARITY arms
+            # only the proxenos-sandbox suites. ANY TEST skip marker in the
+            # scoped suites invalidates the verdict. UNANCHORED but scoped:
+            # under --nocapture libtest prints "test <name> ... " with no
+            # newline, so the FIRST streamed marker glues onto that line and
+            # a ^-anchor misses it (observed live). The three spellings below
+            # are the complete test-skip grammar in scope: named daemon skips,
+            # the shared create_live marker used by six daemon tests, and the
+            # sandbox parity marker. A bare "skipping" is deliberately NOT
+            # enough: round 7 (run 32515051485) proved successful guest/kernel
+            # logs contain "skipping root file system", "skipping orphan
+            # cleanup", and "skipping backend probe".
+            skip_re='skipping live_macos_|skipping \(SandboxCreate failed -- no image / backend unavailable\)|PARITY-SKIP'
+            if grep -qE "$skip_re" "$avf_log"; then
+                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E "$skip_re" "$avf_log" | head -3 | tr '\n' ';')"
+            elif ! grep -qE "test .*native_macos_vm::vm_create_destroy_round_trip" "$avf_log"; then
+                fail "avf: the native AVF create-handshake-destroy round-trip was never selected — the filter or the binary is wrong"
+            elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy" "$avf_log"; then
+                fail "avf: the canonical exec-in-guest e2e was never selected — the filter or the binary is wrong"
+            elif ! grep -q "in-guest bun" "$avf_log"; then
+                # Under --nocapture the 'ok' verdict lands on its own line,
+                # so a name+ok same-line grep can no longer match a real
+                # pass (round-5 dispatch). The streamed test output is now
+                # IN the log though, so assert the exec evidence directly:
+                # the canonical e2e prints 'in-guest bun <version>' only
+                # after a real exec inside the booted guest. Selected ∧ no
+                # skip marker ∧ suite exit 0 ∧ this line = a real pass.
+                fail "avf: canonical e2e selected and nothing skipped, but the 'in-guest bun' exec evidence line is absent"
+            else
+                ok "avf: both suite sentinels selected, zero skips, and canonical in-guest exec evidence present"
+            fi
+        fi
+        rm -f "$avf_log"
     fi
-    rm -f "$avf_log"
 fi
 
 # --- Verdict ----------------------------------------------------------------

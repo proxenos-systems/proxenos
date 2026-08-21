@@ -21,12 +21,13 @@ on:
   workflow_dispatch:
     inputs:
       avf:
-        description: "Also run the live AVF self-test (gate avf tier)"
+        description: "Also build, sign, and run the live AVF suites directly"
         type: boolean
         default: false
 
 permissions:
   contents: read
+  actions: read   # the avf path downloads the CI guest-image artifact
 
 jobs:
   macos:
@@ -53,6 +54,32 @@ jobs:
           rustc -vV
       - name: Bootstrap assertions
         run: scripts/runner-bootstrap-assert-macos.sh
+      - name: Fetch the latest CI guest image (avf)
+        # The runner box has no container engine (deliberately), so the avf
+        # self-test embeds the REAL image the guest-image-macos producer job
+        # built on the last main push — the same artifact class every seat's
+        # bundle embeds. The artifact has 1-day retention: dispatch this
+        # within a day of a main push, or re-run the producer first. No gh
+        # on the box (no-PAT posture) — plain curl with the job token.
+        if: inputs.avf
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=macos-guest-image&per_page=1"
+          id="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$api" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          [ -n "$id" ] || { echo "no macos-guest-image artifact found — has a main push run since the producer landed?"; exit 1; }
+          # The id in the path is load-bearing: target/ stays warm, and Cargo
+          # tracks the prebuilt hatch's VALUE rather than the pointed-to bytes.
+          # Same immutable artifact => cache hit; new artifact => build.rs rerun.
+          zip="$RUNNER_TEMP/guest-image-$id.zip"
+          guest="$RUNNER_TEMP/guest-$id"
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+          /usr/bin/ditto -x -k "$zip" "$guest"
+          img="$guest/proxenos-macos-guest.tar.zst"
+          [ -s "$img" ] || { echo "downloaded artifact is missing or empty"; exit 1; }
+          echo "downloaded macos-guest-image artifact $id to $img"
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Live AVF self-test
         if: inputs.avf
         run: scripts/runner-bootstrap-assert-macos.sh --avf
