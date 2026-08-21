@@ -153,6 +153,10 @@ ARTIFACT_SIGNED=""
 ARTIFACT_TAG="${SELFHOST_ARTIFACT_TAG:-}"
 ATTESTED=0
 ATTESTED_TARBALL=""
+# The workflow + ref a bundle's attestation must name. Set once, then restated
+# in BOTH verify calls so one attestation has to satisfy every constraint.
+ATT_WORKFLOW=""
+ATT_REF=""
 # Temp dirs to remove on exit. A bundle is ~160 MB compressed and larger
 # extracted, so leaking one per update is gigabytes across a dogfood week.
 SELFHOST_TMPDIRS=()
@@ -406,7 +410,17 @@ fetch_artifact() {
         || die "gh is required to fetch a bundle (install it, or pass --from <path>)"
     dest="$(mktemp -d)"
     SELFHOST_TMPDIRS+=("$dest")
-    [ "$ref" = latest ] || ARTIFACT_TAG="$ref"
+    if [ "$ref" = latest ]; then
+        # A tag from --tag or SELFHOST_ARTIFACT_TAG describes a LOCAL file's
+        # origin. Carried into a `latest` fetch it would download a main
+        # artifact and then demand release.yml provenance for it — a refusal
+        # that looks like a broken artifact rather than a misused flag.
+        [ -n "$ARTIFACT_TAG" ] \
+            && warn "ignoring --tag/SELFHOST_ARTIFACT_TAG ($ARTIFACT_TAG): it applies to a local --from <path>, not to 'latest'"
+        ARTIFACT_TAG=""
+    else
+        ARTIFACT_TAG="$ref"
+    fi
     if [ "$ref" = latest ]; then
         info "resolving the newest $name artifact on main..."
         # The job must have SUCCEEDED, not merely appeared. A run where
@@ -487,18 +501,17 @@ prepare_artifact() {
     if [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ]; then
         warn "SELFHOST_ALLOW_UNATTESTED=1 — skipping provenance verification"
     elif command -v gh >/dev/null 2>&1; then
-        local want_workflow want_ref
         if [ -n "$ARTIFACT_TAG" ]; then
-            want_workflow="${GH_REPO}/.github/workflows/release.yml"
-            want_ref="refs/tags/${ARTIFACT_TAG}"
+            ATT_WORKFLOW="${GH_REPO}/.github/workflows/release.yml"
+            ATT_REF="refs/tags/${ARTIFACT_TAG}"
         else
-            want_workflow="${GH_REPO}/.github/workflows/ci.yml"
-            want_ref="refs/heads/main"
+            ATT_WORKFLOW="${GH_REPO}/.github/workflows/ci.yml"
+            ATT_REF="refs/heads/main"
         fi
-        info "verifying build provenance (${want_workflow} @ ${want_ref})..."
+        info "verifying build provenance (${ATT_WORKFLOW} @ ${ATT_REF})..."
         gh attestation verify "$tarball" --repo "$GH_REPO" \
-            --signer-workflow "$want_workflow" --source-ref "$want_ref" >/dev/null 2>&1 \
-            || die "provenance verification FAILED for $(basename "$tarball") — expected ${want_workflow} at ${want_ref}. Refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
+            --signer-workflow "$ATT_WORKFLOW" --source-ref "$ATT_REF" >/dev/null 2>&1 \
+            || die "provenance verification FAILED for $(basename "$tarball") — expected ${ATT_WORKFLOW} at ${ATT_REF}. Refusing to install (set SELFHOST_ALLOW_UNATTESTED=1 only for a bundle you built yourself)"
         ATTESTED=1
         ATTESTED_TARBALL="$tarball"
     else
@@ -536,22 +549,31 @@ prepare_artifact() {
     # the attestation would prove the bytes came from ci.yml on main, while the
     # sha the daemon is installed and named under could say anything.
     #
-    # Enforced by a SECOND `gh attestation verify` with --source-digest rather
-    # than by parsing the certificate here. gh does the comparison itself, so
-    # there is no JSON to read and no external jq on the security path — an
-    # earlier version warned-and-continued when jq was absent, which meant the
-    # advertised check silently did not happen on a bare seat. This one has no
-    # such branch: it either passes or the install stops. The digest can only be
-    # known after extraction (the manifest is inside the archive), which is why
-    # this is a second pass rather than part of the first.
+    # Enforced by a SECOND `gh attestation verify` rather than by parsing the
+    # certificate here: gh does the comparison itself, so there is no JSON to
+    # read and no external jq on the security path — an earlier version
+    # warned-and-continued when jq was absent, which meant the advertised check
+    # silently did not happen on a bare seat. This one has no such branch. The
+    # digest can only be known after extraction (the manifest is inside the
+    # archive), which is why it is a second pass rather than part of the first.
+    #
+    # ALL THREE CONSTRAINTS GO IN THIS CALL, not just the digest. Each `gh
+    # attestation verify` succeeds if ANY attestation on the artifact satisfies
+    # the flags it was given, so splitting them across two calls proves only
+    # that some attestation matches workflow+ref and some attestation matches
+    # the commit — possibly two different ones, neither of which satisfies all
+    # three. Restating workflow and ref here is what forces a SINGLE attestation
+    # to carry the whole claim. (The first call still earns its keep: it gates
+    # extraction, which this one cannot, since it needs the extracted manifest.)
     if [ "$ATTESTED" = 1 ]; then
         local m_sha_full
         m_sha_full="$(manifest_field "$payload/manifest.json" git_sha_full)"
         [ -n "$m_sha_full" ] \
             || die "manifest has no git_sha_full, so the attested commit cannot be enforced — refusing to install"
         gh attestation verify "$ATTESTED_TARBALL" --repo "$GH_REPO" \
+            --signer-workflow "$ATT_WORKFLOW" --source-ref "$ATT_REF" \
             --source-digest "$m_sha_full" >/dev/null 2>&1 \
-            || die "the attestation is not bound to the commit this bundle claims (${m_sha_full}) — refusing to install"
+            || die "no single attestation binds this bundle to ${ATT_WORKFLOW} @ ${ATT_REF} at commit ${m_sha_full} — refusing to install"
     fi
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
@@ -1126,8 +1148,12 @@ Usage: tools/selfhost/selfhost <command> [args]
       latest         newest bundle from a successful ci.yml run on main
       <tag>          the bundle attached to that GitHub release
       <path>         a bundle tarball already on disk
-  The bundle's provenance attestation, its SHA256SUMS, and its os/arch are all
-  verified before anything is stamped; any failure leaves the running daemon
+  --tag <tag> pairs with a local <path> to say the file came from that RELEASE.
+  Without it a local file is checked against ci.yml@main and a release asset is
+  correctly rejected. Ignored (with a warning) for latest and for <tag> forms.
+
+  Provenance, checksums, the commit the manifest claims, and os/arch are all
+  verified before the daemon is swapped; any failure leaves the running daemon
   untouched. A bundle you built yourself has no attestation — install it with
   SELFHOST_ALLOW_UNATTESTED=1, and only then.
   rollback           point current back to lkg -> restart. Instant recovery.
@@ -1143,8 +1169,9 @@ Usage: tools/selfhost/selfhost <command> [args]
 Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
   Bundles: SELFHOST_ARTIFACT (a path) / SELFHOST_ARTIFACT_REF (latest|tag) are
-  the env twins of --from; SELFHOST_GH_REPO overrides the source repo;
-  SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with no provenance attestation.
+  the env twins of --from, SELFHOST_ARTIFACT_TAG of --tag; SELFHOST_GH_REPO
+  overrides the source repo; SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with
+  no provenance attestation.
   Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
   images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
   `backend register` arg-strings, one backend per line (unset = local oMLX).

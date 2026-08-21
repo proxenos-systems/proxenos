@@ -135,14 +135,19 @@ deploy itself reported success. The build belongs in CI.
 **What is verified, in order, before anything is installed:**
 
 1. **Provenance** — `gh attestation verify` against the *sealed* tarball,
-   pinned to the workflow and ref that should have produced it (`ci.yml` at
-   `refs/heads/main`, or `release.yml` at the requested tag). Checked first so
-   unverified bytes are never extracted.
+   pinned with `--signer-workflow` and `--source-ref` to the lane that should
+   have produced it (`ci.yml` at `refs/heads/main`, or `release.yml` at the
+   requested tag). Checked first so unverified bytes are never extracted.
 2. **Checksums** — `SHA256SUMS` over the extracted payload.
-3. **Commit** — the manifest's `git_sha_full` must equal the commit the
-   attestation is bound to, so a manifest cannot advertise one revision while
-   the signed provenance names another.
-4. **Platform** — the manifest's `os`/`arch` against this host.
+3. **Platform** — the manifest's `os`/`arch` against this host. Cheap and
+   local, so it runs before the second network round-trip.
+4. **Commit** — a second `gh attestation verify`, restating workflow and ref
+   *and* adding `--source-digest` for the commit the manifest claims. All three
+   constraints go in one call on purpose: each `gh attestation verify` succeeds
+   if **any** attestation on the artifact satisfies the flags it was given, so
+   splitting them would prove only that *some* attestation matches the lane and
+   *some* attestation matches the commit — possibly two different ones. This
+   forces a single attestation to carry the whole claim.
 5. **Smoke** — the existing isolated boot, exactly as for a local build.
 
 Any failure aborts and the running daemon keeps serving. Two details worth
