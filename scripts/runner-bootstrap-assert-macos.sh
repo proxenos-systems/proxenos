@@ -242,8 +242,18 @@ if [ "$MODE" = "avf" ]; then
                 avf_ok=0
             fi
         done
-        if [ "$avf_ok" = 1 ] && ! grep -qE "test .*live_macos_happy_path_create_exec_destroy .*ok" "$avf_log"; then
-            fail "avf: suites exited 0 but the canonical exec-in-guest e2e is not listed ok — green-by-skip is not evidence"
+        if [ "$avf_ok" = 1 ]; then
+            # A daemon-suite self-skip prints "skipping <test>: ..." and
+            # returns Ok(()) — libtest still lists the test "... ok", so an
+            # ok-line grep alone cannot tell a pass from a skip (PR #262
+            # review finding), and PROXENOS_REQUIRE_LIFECYCLE_PARITY arms
+            # only the proxenos-sandbox suites. ANY skip marker in the
+            # scoped suites invalidates the verdict.
+            if grep -qE '^(skipping |PARITY-SKIP)' "$avf_log"; then
+                fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E '^(skipping |PARITY-SKIP)' "$avf_log" | head -3 | tr '\n' ';')"
+            elif ! grep -qE "test .*live_macos_happy_path_create_exec_destroy .*ok" "$avf_log"; then
+                fail "avf: suites exited 0 but the canonical exec-in-guest e2e is not listed ok — green-by-skip is not evidence"
+            fi
         fi
         rm -f "$avf_log"
     fi
