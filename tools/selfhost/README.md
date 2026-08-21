@@ -113,6 +113,92 @@ tools/selfhost/selfhost logs [-f]    # tail proxd stderr
 tools/selfhost/selfhost uninstall [--purge]
 ```
 
+## Installing a prebuilt bundle (`--from`)
+
+`install` and `update` normally compile the tree they live in. `--from` installs
+a **CI-built bundle** instead, so a seat needs neither a Rust toolchain nor a
+checkout:
+
+```
+selfhost update --from latest              # newest ci.yml bundle from main
+selfhost update --from v0.24.1             # the bundle attached to that release
+selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst
+```
+
+This exists because building on the target host is not free. `selfhost update`
+used to run `cargo build --release` in the checkout **on the machine being
+updated**; on frigg that is an ~11 GiB build sharing a 30 GiB box with two
+12 GiB CI guests, and on 2026-08-18 the kernel resolved the contention by
+OOM-killing a guest. Half the CI pool went down for eight hours while the
+deploy itself reported success. The build belongs in CI.
+
+**What is verified, in order, before anything is installed:**
+
+1. **Provenance** — `gh attestation verify` against the *sealed* tarball,
+   pinned with `--signer-workflow` and `--source-ref` to the lane that should
+   have produced it (`ci.yml` at `refs/heads/main`, or `release.yml` at the
+   requested tag). Checked first so unverified bytes are never extracted.
+2. **Checksums** — `SHA256SUMS` over the extracted payload.
+3. **Platform** — the manifest's `os`/`arch` against this host. Cheap and
+   local, so it runs before the second network round-trip.
+4. **Commit** — a second `gh attestation verify`, restating workflow and ref
+   *and* adding `--source-digest` for the commit the manifest claims. All three
+   constraints go in one call on purpose: each `gh attestation verify` succeeds
+   if **any** attestation on the artifact satisfies the flags it was given, so
+   splitting them would prove only that *some* attestation matches the lane and
+   *some* attestation matches the commit — possibly two different ones. This
+   forces a single attestation to carry the whole claim.
+5. **Smoke** — the existing isolated boot, exactly as for a local build.
+
+Any failure aborts and the running daemon keeps serving. Two details worth
+being exact about, because both are easy to overstate:
+
+- Steps 2–4 necessarily follow extraction into a throwaway directory, since
+  those files live *inside* the archive. What is guaranteed is that nothing is
+  **installed**, not that nothing is unpacked.
+- A candidate *is* written into `bin/` as `proxd-<sha>` before smoke runs —
+  smoke boots that stamped copy. What smoke gates is the **swap**: `current`
+  does not move, and the service is not restarted, until it passes.
+
+**Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
+fetches *and* to verify provenance on a local file, so a local path is not
+credential-free. No `jq` is required: the commit binding is enforced by `gh
+attestation verify --source-digest`, not by parsing JSON here.
+
+**A bundle you built yourself** has no attestation. `SELFHOST_ALLOW_UNATTESTED=1`
+accepts one; it is the only legitimate use, and it is deliberately not the
+default.
+
+**A release bundle saved to disk** is signed by `release.yml` at its tag, not by
+`ci.yml` at `main`, and nothing in the file says so. Name the release when
+installing it from a path, or verification will correctly reject it:
+
+```
+selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst --tag v0.24.1
+```
+
+**What lands on the seat.** Each install adds a stamped daemon *and* its
+matching client, plus the updater from the bundle:
+
+```
+bin/proxd-<sha>                    the daemon
+bin/proxenos-test-client-<sha>     the client for THAT daemon
+bin/current -> proxd-<sha>         what the service runs
+bin/test-client -> …-<sha>         moves with `current`, never ahead of it
+bin/selfhost                       the updater, refreshed from the bundle
+```
+
+`test-client` moving with `current` is load-bearing: `register_backend` and the
+alias commands talk to the running daemon's state, so a rollback that left a
+newer client behind would have them disagree. `bin/selfhost` is what makes the
+checkout disposable — it is refreshed only after a new daemon proves healthy,
+since it is also the script that performs a rollback. On a seat with no
+checkout, that is the command to run:
+
+```
+~/.proxenos/selfhost/bin/selfhost update --from latest
+```
+
 **`update`** builds the current tree (with the empty-guest-image hatch by default —
 inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does;
 **on Linux that default does not boot** — set `SELFHOST_BASE_IMAGE`, see below), copies + signs

@@ -215,13 +215,21 @@ jobs:
   appimage-linux:
     name: Build + sign AppImage (Linux)
     runs-on: ubuntu-22.04
+    # Job-scoped: the workflow default is contents:write for the Release
+    # upload, and attesting the proxd bundle needs the two OIDC/attestation
+    # scopes on top. Granted here rather than workflow-wide so the macOS and
+    # manifest jobs keep the narrower set.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Free up runner disk
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # build.rs cross-compiles the entrypoint to musl for the REAL base image
         # (a release AppImage's bundled proxd must create sandboxes — no
@@ -233,8 +241,8 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
-      - uses: Swatinem/rust-cache@v2
-      - uses: oven-sh/setup-bun@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
       - name: Install webkit2gtk-4.1 + build deps
@@ -249,7 +257,7 @@ jobs:
             librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
             libz3-dev pkg-config zstd
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
       - name: Allow unprivileged user namespaces
@@ -276,8 +284,49 @@ jobs:
           # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
+      - name: Package the standalone proxd bundle
+        # The AppImage build already produced a release-profile proxd with the
+        # REAL level-22 base image embedded, at target/release/proxd, and then
+        # swallowed it into the bundle. Packaging it costs an archive write and
+        # gives docs/future/0028 its durable half — the copy that outlives the
+        # 14-day dev artifact ci.yml publishes per merge.
+        #
+        # Unsigned like the dev bundle: there is no Linux codesigning story,
+        # and reusing the Tauri updater key for a different artifact class is a
+        # key-policy decision that has not been made. Provenance comes from the
+        # attestation and SHA256SUMS.
+        #
+        # proxenos-test-client is built HERE because build-app-appimage-linux.sh
+        # builds only the daemon — the AppImage has no use for the client. A
+        # bundle without it is not merely thinner: selfhost's register_backend
+        # is guarded on that binary being executable, so a fresh
+        # `update --from <tag>` would come up healthy with NO backend
+        # registered. The dev lane already carries it; the release lane must
+        # not be the one that ships the green-by-skip case.
+        run: |
+          cargo build --release -p proxenos-test-client
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os linux --arch x86_64 \
+            --binary proxd --binary proxenos-test-client \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - name: Attest the proxd bundle
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ env.PROXD_BUNDLE }}
+      - name: Attach the proxd bundle to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
       - name: Upload the AppImage + updater artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Proxenos-appimage
           path: |
@@ -287,7 +336,7 @@ jobs:
           if-no-files-found: error
       - name: Attach the AppImage to the GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             target/release/bundle/appimage/*.AppImage

@@ -60,6 +60,11 @@ target
 /app/dist/
 /app/src-tauri/gen/schemas/
 
+# scripts/package-proxd-bundle.sh's default output (docs/future/0028). The
+# script refuses to run against a dirty tree, so an unignored staging dir
+# would make it refuse to run twice in a row.
+/dist/
+
 # Working branding sources (symbolon mark, lockups, favicon renders).
 # The app commits copies of exactly what it uses (app/public/favicon.svg,
 # app/src-tauri/icons/icon.png, the inlined mark in Symbolon.svelte);

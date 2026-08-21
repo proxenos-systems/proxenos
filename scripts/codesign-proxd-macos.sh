@@ -33,7 +33,11 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENTITLEMENTS="${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements"
+# PROXD_ENTITLEMENTS lets a caller point at the file explicitly. That is what a
+# seat installing from a prebuilt bundle needs (docs/future/0028): this script
+# ships INSIDE a macOS bundle so the seat can sign — CI never holds a signing
+# identity — and there the repo-relative default resolves to nothing.
+ENTITLEMENTS="${PROXD_ENTITLEMENTS:-${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements}"
 
 if [[ ! -f "${ENTITLEMENTS}" ]]; then
     echo "codesign-proxd-macos.sh: entitlements file missing at ${ENTITLEMENTS}" >&2
