@@ -265,9 +265,30 @@ jobs:
   macos:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    runs-on: macos-14
+    # vars.MACOS_RUNNER is the fulla routing lever
+    # (docs/build/self-hosted-ci-runner-macos.md). Unlike LINUX_RUNNER's
+    # scalar, the variable holds a JSON label ARRAY
+    # ('["self-hosted","proxenos-ci","macos","arm64"]'): fulla is addressed
+    # by its capability-label set (hardening §3.4/§4.1 — no hostname labels),
+    # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
+    # future fleet-wide pool label, and the day it lands on a Linux box a
+    # scalar match would route macOS jobs there silently. Unset ⇒ hosted
+    # macos-14, instantly, independent of the Linux levers.
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-14"') }}
+    # A self-hosted runner that wedges would otherwise hold a job for the
+    # 6-hour default (the linux lane's timeout rationale). Hosted baseline is
+    # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
+    timeout-minutes: 60
     steps:
+      # See the linux job's checkout comment: default `clean` runs
+      # `git clean -ffdx`, and -x deletes the ignored warm target/ a
+      # persistent runner exists to keep.
       - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -275,8 +296,26 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
+      - name: Runner bootstrap assertions (self-hosted)
+        # Hardening §4.4/§3.3: a self-hosted runner claiming a capability it
+        # lacks must fail HERE, loudly, before it can green-by-skip a test
+        # lane. Also asserts the box's credential-ABSENCE posture on every
+        # run. Hosted runners skip via the guard — their image is the
+        # capability claim. AFTER the rustup step on purpose: that step is
+        # how a rust-toolchain.toml pin bump installs itself on the
+        # persistent runner; asserting the pin first would brick the lane on
+        # exactly that PR.
+        if: runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh
+      # Hosted only — same reasoning as the linux lane: on a persistent
+      # runner the warm in-tree target/ IS the cache.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: Install cargo-nextest
+        # Hosted only: a PR job must not mutate a persistent box's tool set.
+        # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
+        # and the bootstrap assertions above enforce its presence.
+        if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
@@ -284,6 +323,12 @@ jobs:
         # z3 provides the system libz3 that proxenos-prover links
         # against (the z3 crate's `bundled` feature is intentionally
         # off).
+        #
+        # Hosted only: the self-hosted runner carries both permanently via
+        # Homebrew (provisioning owns the package set; `brew install` from a
+        # PR job would mutate the box and auto-update makes it slow on a
+        # warm one). Bootstrap assertions enforce presence + versions.
+        if: runner.environment == 'github-hosted'
         run: brew install protobuf z3
       - name: Provide empty prebuilt macOS guest image
         # Hosted macOS runners have no container engine (docker/podman/
@@ -316,6 +361,13 @@ jobs:
         # there is no security cost. macos-14 is Sonoma, where this works from the
         # CLI without the GUI confirmation Sequoia+ added. `|| true`: never fail
         # the job if Apple changes the flag's behavior.
+        #
+        # Hosted only, and not just because Sequoia+ ignores the CLI form: on
+        # owned hardware this would be a PERSISTENT Gatekeeper-off, and fulla
+        # has no passwordless sudo at all (asserted by the bootstrap step).
+        # There the per-code-hash syspolicyd cache persists across runs, so
+        # the warm-up below alone is sufficient.
+        if: runner.environment == 'github-hosted'
         run: sudo spctl --master-disable || true
       - name: warm test binaries (macOS syspolicyd anti-thrash)
         # The first exec of each freshly-built test binary triggers a one-time
@@ -355,6 +407,13 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps -p proxenos-app --features desktop
+      - name: Cache report
+        # Reports only, both runner types (see the script header): on hosted
+        # it documents headroom, on self-hosted it shows whether the warm
+        # target/ is growing — fulla has no eviction timer yet, so this and
+        # the bootstrap disk floor are the visibility.
+        if: always()
+        run: scripts/ci-cache-report.sh
 
   # byzantion/7.3 (ledger entry 4): the hosted Windows cfg tripwire —
   # check/clippy ONLY, no test execution (execution truth stays the Mjolnir

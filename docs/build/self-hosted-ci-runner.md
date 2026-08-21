@@ -63,7 +63,7 @@ bounded by `linux-app-build`.
 | **`linux`** | **→ frigg** | The whole critical path; all ~17m of compressible time is here. |
 | `linux-app-build` | ~~**stay hosted (`ubuntu-22.04`)**~~ **superseded — Phase 2 (below)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. *Both premises expired at milestone 5: the trigger fired, and Phase 2 moves the job inside an ubuntu-22.04 container so the floor holds on frigg.* |
 | `preflight` | stay hosted | 6–8s; keeping it hosted means frigg's health never gates the workflow. |
-| `macos` | stay hosted | No macOS hardware in the fleet. |
+| `macos` | ~~stay hosted~~ **→ Apple-Silicon runner (`vars.MACOS_RUNNER`)** | *The "no macOS hardware" premise expired 2026-08-20 (a Mac mini joined the fleet). The macOS lane's design + rollout ledger: [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md).* |
 | `windows` | stay hosted | 3m24s, off critical path; Mjolnir out of scope. |
 | `app` / `license` / `ee` / `docs-tracker` | stay hosted | ≤47s each. `ee` is new at byzantion/10.3 and unmeasured. |
 
