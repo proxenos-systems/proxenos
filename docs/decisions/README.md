@@ -69,6 +69,12 @@ The table between the markers is generated from the ADR files by
 | [0028](./0028-relay-entitlement-and-subscription-tiering.md) | Relay entitlement & subscription tiering: the voucher trust model (subscription-or-nothing, IAP-first, the AGPL gate / `ee/` source split) | Accepted |
 | [0029](./0029-factor-signed-grant-records.md) | Factor-signed grant records (the third authorization plane) | Accepted |
 | [0030](./0030-device-identity-returns-to-uuid.md) | Device identity returns to the phone-minted UUID | Accepted |
+| [0031](./0031-agent-durable-principal.md) | The agent as a durable principal | Draft |
+| [0032](./0032-continuous-capabilities.md) | Continuous capabilities as a second grant class | Draft |
+| [0033](./0033-off-box-audit-attestation.md) | Off-box audit attestation | Draft |
+| [0034](./0034-runtime-human-approval.md) | Runtime human approval as an authority source | Draft |
+| [0035](./0035-organization-root-of-trust.md) | Organization root of trust as a ceiling authority | Draft |
+| [0036](./0036-org-entitlement-and-seat-licensing.md) | Org entitlement and seat licensing: billing an organization without learning who its seats are | Draft |
 <!-- tracker:index:end -->
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.

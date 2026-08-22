@@ -16,7 +16,8 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-07-16 (the vLLM server-class confirmation folded into
+**Last reviewed:** 2026-08-21 (the nono entry from the Proxenos × nono
+assessment, 2026-08-18; the vLLM server-class confirmation folded into
 the dual-flavor-consolidation entry at the byzantion-arc 0.19.1 patch item;
 the LM Studio entry + the consolidation note from v1.0/9, 2026-06-20; oMLX
 Integrations-pane entry from v1.0/8.6; IronClaw entry from 2026-06-10;
@@ -24,14 +25,18 @@ MXC/OpenShell from 2026-06-03).
 
 ## The systems
 
-Four systems are tracked. The first two are **substrate-layer**
+Five systems are tracked. The first two are **substrate-layer**
 (they occupy the same stack position as proxd); the third is
 **runtime-layer** (it occupies the position `strategos` will occupy in
 the v2/v3 era, and is therefore validation for a *deferred* bet rather
 than competition for a current one); the fourth (**oMLX**) is an
 **inference engine — Proxenos's own supplier** — whose desktop app has
 grown an overlapping *launcher* surface, so it is tracked for **territory**
-(the control-plane layer, v1.0/phase-8), not isolation primitives.
+(the control-plane layer, v1.0/phase-8), not isolation primitives; the
+fifth (**nono**) is **substrate-layer and the closest comparable that
+exists** — a single-purpose agent sandbox occupying the narrowest
+overlap with proxd's own job, from a vendor with no platform of its own
+to defend.
 
 Two relevant substrate systems launched at Microsoft Build 2026
 (2026-06-02). They are **cooperating layers, not competitors**, and
@@ -81,6 +86,21 @@ vertically-integrated system.
   engine's cockpit grew a launcher hub. This touches the **control-plane**
   bet (v1.0/phase-8): it's the nearest neighbour to the Proxenos app's
   "launch a harness" surface.
+- **nono (Nolabs).** A single-purpose **agent sandbox**: OS-enforced
+  least-privilege confinement for agent harnesses and for the tools they
+  delegate to. Rust (4 crates, ~207 K LOC). **Landlock + hand-rolled
+  seccomp-BPF** on Linux, **Seatbelt** on macOS, **WSL2-only** on
+  Windows — explicitly "no daemon, no container, no VM." A composable
+  JSON profile system with 9 built-in profiles and 42 policy groups;
+  agent-specific profiles were deliberately **moved out to a signed
+  registry** (`registry.nono.sh`) whose packs are Sigstore-verified and
+  signer-pinned at install. A 30 K-LOC filtering/credential proxy with
+  **L7 method+path endpoint policy** and opt-in, per-route TLS
+  interception. Hash-chained **and Merkle-rooted** audit with optional
+  Sigstore session attestation. Apache-2.0, DCO, 107 releases in six
+  months, self-described **alpha** ("use in production is not
+  recommended"), OSTIF audit scheduled. Built by the Sigstore team; bus
+  factor effectively 1 (1,410 of 1,640 commits from one author).
 
 **Where Proxenos sits relative to the substrate systems:** it is *both
 layers fused* — its own substrate (`libcontainer`/youki on Linux, Apple
@@ -122,6 +142,25 @@ multi-backend brokering, the territorial calculus reopens; until then the
 differentiation (containment + fleet + audit + multi-backend) holds, and
 oMLX remains the supplier whose improvements accrue to Proxenos pools.
 
+**Where Proxenos sits relative to nono:** *the same layer, one tier up,
+and one job wider.* This is the first tracked system whose core job is
+exactly ours, and the comparison is close enough to be useful rather
+than directional. nono's boundary is a **process** under
+Landlock/Seatbelt; Proxenos's weakest boundary is a container (the
+Linux default tier) and every platform can reach a hardware VM —
+Firecracker on Linux, AVF on macOS, HCS on Windows — a different class
+of boundary, and the one place the gap is categorical rather than
+incremental. Going the
+other way, nono is ahead where Proxenos has spent no budget: shipped
+packages on seven channels, a public signed registry with third-party
+publishing, per-tool child sandboxes with independent credentials, and
+a consumable library. What it is *not*: no fleet or mesh, no
+cross-machine identity, no inference routing or model brokering, no VM
+tier, no formal verification of its authorization model. **Revisit
+rule:** re-read when nono tags 1.0, when it unbundles Sigstore behind a
+feature flag, or when the OSTIF audit publishes — the first two change
+the adoption arithmetic, the third changes the assurance comparison.
+
 **LM Studio (engine) + the local-engine field consolidating (v1.0/9).** LM
 Studio is the second local engine Proxenos consumes (`LmStudioAdapter`,
 v1.0/phase-9) — and the first that runs on **Linux**, where oMLX (Apple-Silicon-
@@ -161,6 +200,23 @@ Arrived at separately, these are the same load-bearing decisions:
 | **Harness-neutral via transparent interception**, not a mandated agent protocol | Principle 17; OCI env + control frames | OpenShell runs agents as ordinary child processes; Claude Code/Codex "out of the box"; notably **no MCP coupling** |
 | **Sandbox-by-default** for harnesses | Amendment 06 | MXC frames *unsandboxed* agents as the threat |
 | **Every action attributed to a principal** | `Requestor` on every consequential audit event | MXC: local/Entra identity attribution |
+
+### Substrate layer (nono)
+
+| Bet | Proxenos | nono |
+| --- | --- | --- |
+| **Sandbox-by-default**, not opt-in | Amendment 06; harnesses ship in sandboxes from first launch | Least-privilege enforced out of the box; `workdir.access` defaults to `none` — the agent gets *nothing* unless granted |
+| **No raw secret in the sandbox**; the broker holds custody | `Secret` with compile-fail-enforced no-`Display`/`Serialize`; the post-handshake `CredentialEnv` frame keeps bytes out of the OCI env and cmdline | Proxy injection with **phantom tokens**: the child env holds a fake token the proxy swaps for the real credential — *"the agent never sees the API key"* |
+| **Egress is allow-listed at a broker-owned proxy**, not left ambient | The per-sandbox CONNECT proxy is the sole off-box path; DNS closed by construction | Child restricted to `NetworkMode::ProxyOnly`; hostname allow-list + a **non-overridable** metadata/link-local deny floor that survives enterprise proxy chaining |
+| **Audit must be tamper-evident**, not a log file | Hash-chained SQLite, permanent hash function, genesis check at startup | `hash_chain()` **plus** a domain-separated Merkle tree over event leaves with inclusion proofs (`audit.rs:676/690/820`), an append-only flock'd ledger, optional Sigstore session signing |
+| **Confinement must be irreversible from inside** | The sandbox holds no daemon session; the control listener accepts only `SandboxControlHello` | *"Once sandbox is applied … there is no API to expand permissions"*; elevation only via a supervisor **outside** the sandbox |
+| **The delegated tool is the real attack surface** | Recipes pre-issue exactly the declared grants; no unbounded factory | Per-tool **child sandboxes** with separate policy, filesystem grants, and credentials, launched by a broker outside the agent's control |
+
+Six bets, arrived at independently by a team whose background is
+software-supply-chain security rather than sandboxing — the strongest
+convergence signal in this file to date. The audit row is the sharpest,
+because tamper-evident hash chaining is the bet that most often reads
+as over-engineering until someone else builds it too.
 
 ### Runtime layer (IronClaw)
 
@@ -202,12 +258,25 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   manifest (capability *opt-ins* + allowlists), not object-capabilities —
   a third independent vote for the declarative surface. Principle 16 is
   theory-stronger (POLA by construction, attenuation, delegation) but
-  adoption-riskier; the market voted the other way, now 3–0. The gap is
-  narrower in practice than in theory (OpenShell's "binary identity
-  matching" is a crude caller-attribution capabilities generalize). The
-  strongest reconciliation is likely a **declarative policy *surface*
+  adoption-riskier; the market voted the other way, now 4–0 with nono
+  (next bullet) as the fourth vote. The gap is narrower in practice than
+  in theory (OpenShell's "binary identity matching" is a crude
+  caller-attribution capabilities generalize). The strongest
+  reconciliation is likely a **declarative policy *surface*
   compiled onto the capability *core*** — operator ergonomics over a
   rigorous substrate, a strict superset of theirs.
+- **nono is the first tracked system to ship the reconciliation this
+  file predicted.** Its library is a policy-free capability primitive
+  (`CapabilitySet`, monotonic, irreversible once applied) and its CLI is
+  a composable JSON profile system that compiles down onto it — *"a
+  declarative policy **surface** compiled onto the capability **core**"*,
+  near-verbatim, built by someone else first. The honest caveat: nono's
+  capabilities are a permission *bundle*, not object-capabilities —
+  there is no attenuation partial order, no unforgeable reference, no
+  delegation. So it validates the **layering**, not the core. That is
+  still the most actionable external signal we have: the ergonomic layer
+  we keep deferring is the layer everyone else leads with, and building
+  it does not require giving up the substrate.
 - **Trusted-native orchestrator vs contained orchestrator.** IronClaw's
   agent loop, memory, and routing run as a trusted host process; only
   tools are contained. 0017's resident-component model inverts this:
@@ -257,6 +326,59 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   [strong-isolation-windows.md](strong-isolation-windows.md). The Entra
   identity binding, however, is a genuine OS-vendor edge a native port
   should *adopt*, not reimplement.
+- **Opt-in interception vs structural refusal.** Both default to a
+  CONNECT tunnel with hostname allow-listing; neither intercepts by
+  default. The fork is what happens when finer policy is wanted. nono
+  makes TLS interception an opt-in, per-route, **fail-closed**
+  capability (ephemeral session CA via `rcgen`, trust bundle handed to
+  the child through `SSL_CERT_FILE`) and buys **method+path** authority
+  with it — a brokered `gh` token bounded to `GET /repos/…/issues/**`.
+  Proxenos refuses `mitm_enabled` at sandbox-create, before the
+  backend-availability guard, and accepts the hostname as its ceiling.
+  nono buys per-endpoint authority at the cost of standing inside the
+  session; we keep the session opaque at the cost of coarser policy.
+  This is the first shipped, credible instance of the other side of
+  `future/0013`, and the clearest thing we could adopt without adopting
+  anything — see `future/0099`.
+- **Deny-by-default vs block-the-known-bad.** Proxenos's container tier
+  runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
+  action, with 284 named syscalls allowed, so a syscall added by a future
+  kernel is denied unless someone names it. nono has **no allow-list
+  profile at all**: its four installers (`install_seccomp_block_network`,
+  `install_seccomp_proxy_filter`, `install_seccomp_af_unix_filter`,
+  `install_seccomp_notify`) each default to `SECCOMP_RET_ALLOW` and
+  carve out named exceptions with `ERRNO` or `USER_NOTIF`. That is
+  targeted deny-listing, and it means the kernel's full syscall surface
+  stays reachable from a nono sandbox by design. Recorded here rather
+  than in the ledger because it is the one substrate primitive where an
+  otherwise-converging project went the other way — and it is the
+  single largest contributor to the isolation gap, more than the
+  container-vs-process framing suggests on its own.
+- **A signed public registry vs seeded local recipes.** nono moved its
+  agent-specific profiles *out* of the binary into `registry.nono.sh`,
+  where packs are Sigstore-verified, namespace-matched to the signer's
+  repo org, and signer-pinned in a lockfile at install. Proxenos seeds
+  its recipes silently and locally; there is no sharing, publishing, or
+  third-party authoring path. Their model makes a policy a
+  **distributable, attestable artifact** and turns recipe coverage into
+  a community surface rather than a maintainer cost — which is precisely
+  why they cover more harnesses than we do with a fraction of the
+  substrate. The supply-chain question their design answers (who signed
+  this policy, and may they?) is one we have not had to ask because we
+  have no distribution. We would inherit it the moment we did.
+- **A process boundary that runs everywhere vs a kernel boundary that
+  does not.** nono's floor is Landlock/Seatbelt with a zero-second start
+  and no disk cost; ours is a container, with a hardware VM available
+  and seeded as the brokered default. Ours is the categorically stronger
+  boundary and we should not trade it. But nono's floor serves a
+  constituency ours does not — KVM-less hosts, CI runners, nested virt,
+  locked-down laptops — the same constituency `future/0050` names for a
+  gVisor middle rung. The honest read is that our tier ladder has no
+  bottom rung, deliberately, and that this costs us reach rather than
+  correctness. Note also nono's own asymmetry, which cuts against its
+  reach claim: Landlock cannot express deny-within-allow, so the
+  sensitive-path `deny` protections its docs present as a defence are
+  **macOS-only guarantees**.
 
 ## IronClaw as input to strategos (forward reference)
 
@@ -277,7 +399,7 @@ brain/limbs decomposition (0017 §"Brain/limbs"):
   install-heavy) vs SQLite (+ Litestream) — their choice reflects
   cloud-deployment intent; ours reflects local-first. Not a gap to close.
 
-## Sandbox-hardening primitives, per platform (corrected 2026-06-03)
+## Sandbox-hardening primitives, per platform (corrected 2026-06-03; updated 2026-08-21)
 
 A primitives-level read of who has the stronger isolation boundary
 *at the substrate layer* (IronClaw is excluded: its host process is
@@ -297,8 +419,18 @@ native macOS hardening (it would run inside a Linux VM via Docker/Podman
 Desktop). The VM tax (weight, Apple-Silicon-only) is the correct price
 because macOS offers a third party nothing better in-kernel.
 
-**Linux — best-in-class *default tier*, one real gap.** All three
-substrate systems are shared-host-kernel containers by default; the
+nono is a second data point for the same verdict: like MXC it uses
+Seatbelt, reached by direct FFI to `sandbox_init` rather than shelling
+out to `sandbox-exec` — the better of the two available approaches to a
+primitive Apple has deprecated in headers, with a documented
+~17,770-rule ceiling. Two independent third parties choosing Seatbelt
+reinforces the reading that macOS offers a non-OS-vendor nothing better
+in-kernel.
+
+**Linux — best-in-class *default tier*, and the micro-VM gap has
+closed.** MXC, OpenShell
+and Proxenos are all shared-host-kernel containers by default (nono, the
+fourth substrate system, is not — see below); among the three the
 ceiling is identical ("the host kernel has no bug reachable from the
 allowed syscall set"). Proxenos's default tier is, if anything, ahead:
 
@@ -325,18 +457,34 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   **user namespaces** (uid-0-inside → daemon-uid-outside), and a
   **capability-gated `CONNECT` egress proxy** with per-connection
   capability re-check + audit round it out.
-- **The one real gap: no separate-kernel tier.** MXC (micro-VM /
-  Hyperlight) and OpenShell (MicroVM backend) can dial up to a KVM
-  micro-VM — the Linux mirror of what AVF gives us on macOS. Proxenos is
-  container-only on Linux. For genuinely untrusted code this is the gap to
-  close; the design is sketched in
+- **nono breaks the container consensus.** The first tracked system
+  whose Linux default is *not* a container: Landlock plus a hand-rolled
+  seccomp-BPF filter set, no namespaces, no rootfs — directly comparable
+  to our container tier's own primitives. It carries one capability we
+  do not have: **seccomp user-notification on `openat`/`openat2` with fd
+  injection via `SECCOMP_IOCTL_NOTIF_ADDFD`**, which turns a denial into
+  a human approval prompt instead of an `EPERM`. A genuinely different
+  answer to the day-two denial problem, worth recording whether or not
+  we ever want it.
+- **The separate-kernel tier — a gap when first written, closed since.**
+  MXC (micro-VM / Hyperlight) and OpenShell (MicroVM backend) can dial
+  up to a KVM micro-VM — the Linux mirror of what AVF gives us on macOS.
+  Proxenos was container-only on Linux when this section was first
+  corrected; the **Firecracker micro-VM backend** (ADR 0023, 0.20.0)
+  closed that — one external micro-VM per sandbox behind the frozen
+  registry. The design sketch that led there is
   [`strong-isolation-linux-microvm.md`](strong-isolation-linux-microvm.md).
+
+**Windows — the HCS Hyper-V backend remains the strongest posture among
+tracked systems that are not Microsoft.** nono has no native Windows
+story at all (WSL2 only; `Sandbox::support_info()` reports Windows as
+unsupported off Linux/macOS), so the gap widens rather than narrows.
 
 **Net:** macOS → Proxenos's AVF choice is the stronger primitive, full
 stop. Linux → Proxenos owns the strongest *default-tier* hardening
 (allow-list seccomp + Landlock + cgroups + userns + capability-gated
-egress); the only thing both substrate rivals can reach and Proxenos
-can't is a separate-kernel micro-VM escalation tier.
+egress) and, since ADR 0023, the same separate-kernel micro-VM
+escalation tier the substrate rivals reach.
 
 ## Sources
 
@@ -346,6 +494,10 @@ can't is a separate-kernel micro-VM escalation tier.
 - Build 2026 — <https://blogs.windows.com/windowsdeveloper/2026/06/02/build-2026-furthering-windows-as-the-trusted-platform-for-development/>
 - NVIDIA × Microsoft — <https://nvidianews.nvidia.com/news/nvidia-microsoft-windows-pcs-agents-rtx-spark>
 - Coverage — VentureBeat (MXC launch), abhs.in (MXC technical)
+- nono — <https://github.com/nolabs-ai/nono> (README, AGENTS.md,
+  NOGENT.md, GOVERNANCE.md, SECURITY.md, `crates/` read at `11fc2446`,
+  captured 2026-08-18, v0.73.0), docs <https://docs.nono.sh>, registry
+  <https://registry.nono.sh>
 - IronClaw — <https://github.com/nearai/ironclaw> (README, captured
   2026-06-10, v0.29.1), docs <https://docs.ironclaw.com/>, product
   <https://www.ironclaw.com/> (TEE hosting + tier structure), launch
@@ -372,3 +524,6 @@ can't is a separate-kernel micro-VM escalation tier.
 - [`../future/0017-wasm-component-host.md`](../future/0017-wasm-component-host.md)
   — the deferred component host IronClaw's WASM architecture
   independently validates; strategos brain/limbs.
+- [`../future/0099-nono-backend.md`](../future/0099-nono-backend.md) — the
+  nono adoption verdict: decline the library and the backend, keep the
+  standalone-proxy sidecar open on a demand trigger.

@@ -25,7 +25,8 @@
 > envelope that makes `FleetPeer` non-forgeable); [`future/0017`](0017-wasm-component-host.md)
 > (strategos — the local agent-spawns-agent era); [`future/0006`](0006-issuance-authority-bounding.md)
 > (the *authorization* side of delegation); `docs/architecture/invariants.md`
-> "Every consequential audit event carries a requestor".
+> "Every consequential audit event carries a requestor"; ADR 0031 (Draft)
+> proposes a `Requestor::Agent` variant — the typed half's next growth.
 
 ## History (why this note exists)
 
