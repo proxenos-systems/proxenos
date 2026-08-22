@@ -119,9 +119,15 @@ foreach ($d in "$env:USERPROFILE\.aws", "$env:APPDATA\gcloud", "$env:USERPROFILE
     else { Ok ('no ' + (Split-Path $d -Leaf)) }
 }
 
-# --- Elevation posture ------------------------------------------------------
-# The runner service must be UNELEVATED so PR code never gets an admin token.
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+# --- Service identity + elevation posture ----------------------------------
+# "Some non-admin account" is not the contract. The runner service must be
+# exactly NETWORK SERVICE, and that token must remain outside Administrators,
+# so PR code gets neither a different resident identity nor an admin token.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$sid = $identity.User.Value
+$isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($sid -eq 'S-1-5-20') { Ok 'identity is NT AUTHORITY\NETWORK SERVICE (S-1-5-20)' }
+else { Fail ('runner identity is ' + $identity.Name + ' (' + $sid + '), expected NT AUTHORITY\NETWORK SERVICE (S-1-5-20)') }
 if (-not $isAdmin) { Ok 'not elevated (the runner service posture)' }
 else { Fail 'the runner session IS elevated -- PR code must never run with an admin token; the service account is wrong' }
 
