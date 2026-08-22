@@ -61,13 +61,32 @@ jobs:
         # bundle embeds. The artifact has 1-day retention: dispatch this
         # within a day of a main push, or re-run the producer first. No gh
         # on the box (no-PAT posture) — plain curl with the job token.
+        #
+        # PROVENANCE, not name (the fix landed with the Windows twin, PR
+        # #277 review — the defect was identical here): the repo-wide
+        # `?name=` artifact list is newest-first across ALL runs, so any
+        # run uploading an artifact of this name would win it, and this
+        # image then boots in a real VM the suite execs into. Resolve the
+        # RUN first — newest fully-green ci.yml run pushed to main (a fork
+        # cannot push to main; whole-run success implies the producer job
+        # succeeded) — then take that run's artifact by name, run-SCOPED.
+        # Fail closed if either step is ambiguous.
         if: inputs.avf
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=macos-guest-image&per_page=1"
-          id="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$api" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ -n "$id" ] || { echo "no macos-guest-image artifact found — has a main push run since the producer landed?"; exit 1; }
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          runs="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "$api/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1")"
+          run_id="$(printf '%s' "$runs" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          [ -n "$run_id" ] || { echo "no fully-green ci.yml run on main found — re-run the producer, or fix main first"; exit 1; }
+          arts="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "$api/actions/runs/${run_id}/artifacts?name=macos-guest-image")"
+          count="$(printf '%s' "$arts" | grep -o '"total_count": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          [ "${count:-0}" = "1" ] || { echo "expected exactly one macos-guest-image artifact on run $run_id, got ${count:-0} — has a main push run since the producer landed?"; exit 1; }
+          printf '%s' "$arts" | grep -q '"expired": *false' || { echo "the artifact on run $run_id has expired (1-day retention) — re-run the producer"; exit 1; }
+          id="$(printf '%s' "$arts" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          echo "staging macos-guest-image artifact $id from main ci.yml run $run_id"
           # The id in the path is load-bearing: target/ stays warm, and Cargo
           # tracks the prebuilt hatch's VALUE rather than the pointed-to bytes.
           # Same immutable artifact => cache hit; new artifact => build.rs rerun.

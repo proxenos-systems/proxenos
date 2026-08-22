@@ -79,14 +79,36 @@ jobs:
         # id in the path is load-bearing: target/ stays warm and Cargo
         # tracks the staged paths' VALUES, so same artifact => warm cache,
         # new artifact => fresh copy.
+        #
+        # PROVENANCE, not name (PR #277 review): this image boots inside
+        # the SYSTEM-elevated UVM, so selecting it must not be a
+        # popularity contest. The repo-wide `?name=` artifact list is
+        # newest-first across ALL runs — any run that uploads an artifact
+        # of this name (a PR adding an upload step, a fork run listed on
+        # the base repo) would win it, and the non-main dispatch refusal
+        # above constrains only the CHECKED-OUT code, not the fetched
+        # bytes. So resolve the RUN first — newest fully-green ci.yml run
+        # pushed to main (a fork cannot push to main; whole-run success
+        # implies the producer job succeeded) — then take that run's
+        # artifact by name, run-SCOPED. Fail closed if either step is
+        # ambiguous.
         if: inputs.hcs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=windows-guest-image&per_page=1"
-          id="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "$api" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ -n "$id" ] || { echo "no windows-guest-image artifact found — has a main push run since the producer landed?"; exit 1; }
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          runs="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "$api/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1")"
+          run_id="$(printf '%s' "$runs" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          [ -n "$run_id" ] || { echo "no fully-green ci.yml run on main found — re-run the producer, or fix main first"; exit 1; }
+          arts="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "$api/actions/runs/${run_id}/artifacts?name=windows-guest-image")"
+          count="$(printf '%s' "$arts" | grep -o '"total_count": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          [ "${count:-0}" = "1" ] || { echo "expected exactly one windows-guest-image artifact on run $run_id, got ${count:-0} — has a main push run since the producer landed?"; exit 1; }
+          printf '%s' "$arts" | grep -q '"expired": *false' || { echo "the artifact on run $run_id has expired (1-day retention) — re-run the producer"; exit 1; }
+          id="$(printf '%s' "$arts" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
+          echo "staging windows-guest-image artifact $id from main ci.yml run $run_id"
           zip="$RUNNER_TEMP/guest-image-$id.zip"
           guest="$RUNNER_TEMP/guest-$id"
           curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
