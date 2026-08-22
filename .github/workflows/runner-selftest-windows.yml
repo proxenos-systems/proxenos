@@ -1,7 +1,8 @@
-# Manual health check for the self-hosted Windows runner (hardening spec
-# §4.4) — the Windows sibling of runner-selftest.yml (a separate file on
-# purpose: workflow_dispatch runs every job in a workflow, and a macOS
-# dispatch must never queue against an offline Windows box or vice versa).
+# Manual unelevated health check for the self-hosted Windows runner
+# (hardening spec §4.4) — the Windows sibling of runner-selftest.yml (a
+# separate file on purpose: workflow_dispatch runs every job in a workflow,
+# and a macOS dispatch must never queue against an offline Windows box or
+# vice versa).
 #
 # runs-on names the capability-label SET, never a hostname (§3.4). GitHub
 # QUEUES a dispatch forever rather than failing it when no online runner
@@ -9,34 +10,18 @@
 # mislabeled; cancel it and look there. Dispatching is safe before the gate
 # lane is flipped: this workflow is the intended way to validate the runner
 # while vars.WINDOWS_RUNNER is still unset.
-#
-# The `hcs` input drives the elevated selftest whose recorded verdict is
-# the ONLY path to the `hcs` runner label: this UNELEVATED job builds the
-# two integration binaries and stages the work order; the pre-provisioned
-# `proxenos-hcs-selftest` scheduled task (SYSTEM, RunLevel Highest —
-# homelab-iac scripts/hcs-selftest-task.ps1) executes the reviewed
-# bootstrap-assert script's -Hcs mode against them and records the
-# verdict. PR code never runs elevated; the elevated path refuses
-# non-main refs below, so it only ever executes reviewed code.
 name: Runner selftest (windows)
 
 on:
   workflow_dispatch:
-    inputs:
-      hcs:
-        description: "Also run the live HCS selftest via the elevated task"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
-  actions: read   # the hcs path downloads the CI guest-image artifact
 
 jobs:
   windows:
     runs-on: [self-hosted, proxenos-ci, windows, x64]
-    # The hcs tier builds the two integration binaries; a cold target/
-    # makes that slow, a wedged box makes it eternal. Bound it.
+    # A wedged box must not hold a runner indefinitely.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -60,111 +45,3 @@ jobs:
       - name: Bootstrap assertions
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
-      - name: Refuse a non-main hcs dispatch
-        # The scheduled task runs at SYSTEM: it must only ever execute
-        # REVIEWED code. workflow_dispatch can target any ref, so the
-        # elevated path is gated to main here, before anything is staged.
-        if: inputs.hcs && github.ref != 'refs/heads/main'
-        shell: bash
-        run: |
-          echo "hcs selftest only dispatches from main (got ${GITHUB_REF})"
-          exit 1
-      - name: Fetch the latest CI guest image (hcs)
-        # The runner box has no container engine (deliberately), so the
-        # selftest boots the REAL image the guest-image-windows producer
-        # built on the last main push — the same artifact class every
-        # seat's bundle embeds. 1-day retention: dispatch within a day of
-        # a main push, or re-run the producer first. No gh on the box
-        # (no-PAT posture) — plain curl with the job token. The artifact
-        # id in the path is load-bearing: target/ stays warm and Cargo
-        # tracks the staged paths' VALUES, so same artifact => warm cache,
-        # new artifact => fresh copy.
-        #
-        # PROVENANCE, not name (PR #277 review): this image boots inside
-        # the SYSTEM-elevated UVM, so selecting it must not be a
-        # popularity contest. The repo-wide `?name=` artifact list is
-        # newest-first across ALL runs — any run that uploads an artifact
-        # of this name (a PR adding an upload step, a fork run listed on
-        # the base repo) would win it, and the non-main dispatch refusal
-        # above constrains only the CHECKED-OUT code, not the fetched
-        # bytes. So resolve the RUN first — newest fully-green ci.yml run
-        # pushed to main (a fork cannot push to main; whole-run success
-        # implies the producer job succeeded) — then take that run's
-        # artifact by name, run-SCOPED. Fail closed if either step is
-        # ambiguous.
-        if: inputs.hcs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          runs="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "$api/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1")"
-          run_id="$(printf '%s' "$runs" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ -n "$run_id" ] || { echo "no fully-green ci.yml run on main found — re-run the producer, or fix main first"; exit 1; }
-          arts="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "$api/actions/runs/${run_id}/artifacts?name=windows-guest-image")"
-          count="$(printf '%s' "$arts" | grep -o '"total_count": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ "${count:-0}" = "1" ] || { echo "expected exactly one windows-guest-image artifact on run $run_id, got ${count:-0} — has a main push run since the producer landed?"; exit 1; }
-          printf '%s' "$arts" | grep -q '"expired": *false' || { echo "the artifact on run $run_id has expired (1-day retention) — re-run the producer"; exit 1; }
-          id="$(printf '%s' "$arts" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          echo "staging windows-guest-image artifact $id from main ci.yml run $run_id"
-          zip="$RUNNER_TEMP/guest-image-$id.zip"
-          guest="$RUNNER_TEMP/guest-$id"
-          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
-          mkdir -p "$guest"
-          # Git-Bash ships no unzip; System32 bsdtar extracts ZIPs. The
-          # inner .tar.zst goes through GNU tar + the provisioned zstd.
-          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$guest")"
-          tar --zstd -xf "$guest/proxenos-windows-guest.tar.zst" -C "$guest"
-          [ -s "$guest/bzImage" ] || { echo "bzImage missing from the guest archive"; exit 1; }
-          [ -s "$guest/rootdisk.vhdx" ] || { echo "rootdisk.vhdx missing from the guest archive"; exit 1; }
-          echo "GUEST_KERNEL=$(cygpath -w "$guest/bzImage")" >> "$GITHUB_ENV"
-          echo "GUEST_ROOTDISK=$(cygpath -w "$guest/rootdisk.vhdx")" >> "$GITHUB_ENV"
-      - name: Build the live-suite binaries (hcs, unelevated)
-        # Built HERE so target/ never gains SYSTEM-owned files; the
-        # elevated task only EXECUTES them.
-        if: inputs.hcs
-        shell: bash
-        run: |
-          for pkg in proxenos-sandbox proxenos-daemon; do
-            bin="$(cargo test --no-run --message-format=json -p "$pkg" --test integration \
-              | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4 | sed 's/\\\\/\\/g')"
-            [ -n "$bin" ] || { echo "could not resolve the $pkg integration binary"; exit 1; }
-            echo "found $pkg binary: $bin"
-            case "$pkg" in
-              proxenos-sandbox) echo "SANDBOX_TEST_BIN=$bin" >> "$GITHUB_ENV" ;;
-              proxenos-daemon)  echo "DAEMON_TEST_BIN=$bin"  >> "$GITHUB_ENV" ;;
-            esac
-          done
-      - name: Run the elevated HCS selftest task
-        # Stages the work order, triggers the pre-provisioned SYSTEM task,
-        # and surfaces its recorded verdict. The task body validates that
-        # everything it executes lives inside this checkout.
-        if: inputs.hcs
-        shell: powershell
-        run: |
-          $work = 'C:\proxenos-ci\hcs-work'
-          Remove-Item (Join-Path $work 'status') -ErrorAction SilentlyContinue
-          $order = @{
-            RepoRoot       = $env:GITHUB_WORKSPACE
-            AssertScript   = (Join-Path $env:GITHUB_WORKSPACE 'scripts\runner-bootstrap-assert-windows.ps1')
-            Kernel         = $env:GUEST_KERNEL
-            Rootdisk       = $env:GUEST_ROOTDISK
-            SandboxTestBin = $env:SANDBOX_TEST_BIN
-            DaemonTestBin  = $env:DAEMON_TEST_BIN
-          }
-          $order | ConvertTo-Json | Set-Content (Join-Path $work 'order.json')
-          schtasks /run /tn proxenos-hcs-selftest
-          if ($LASTEXITCODE -ne 0) { throw 'could not trigger proxenos-hcs-selftest — is the task provisioned?' }
-          $status = Join-Path $work 'status'
-          $deadline = (Get-Date).AddMinutes(45)
-          while (-not (Test-Path $status)) {
-            if ((Get-Date) -gt $deadline) { throw 'hcs selftest task did not report within 45 minutes' }
-            Start-Sleep -Seconds 10
-          }
-          Get-Content (Join-Path $work 'task.log')
-          $code = [int](Get-Content $status)
-          Write-Host ("hcs selftest task exit: " + $code)
-          exit $code

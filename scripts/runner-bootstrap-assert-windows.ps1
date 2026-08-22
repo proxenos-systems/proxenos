@@ -10,23 +10,8 @@
 #   - Non-interactive by construction: nothing here may prompt; a probe
 #     that cannot answer is not a pass.
 #
-# Modes:
-#   default   -- toolchain, platform, virtualization AVAILABILITY, disk,
-#                credential ABSENCE, elevation posture. Cheap; per-job.
-#   -Hcs      -- additionally prove live HCS works by running the two
-#                prebuilt, unelevated-built test suites under THIS
-#                (elevated) process and asserting the evidence conjunction.
-#                Invoked ONLY by the proxenos-hcs-selftest scheduled task
-#                (SYSTEM, RunLevel Highest -- homelab-iac
-#                scripts/hcs-selftest-task.ps1); the task's work-order
-#                environment carries the staged guest artifacts and the
-#                test binaries the unelevated workflow built. Its recorded
-#                verdict is the ONLY path to the `hcs` runner label.
-#
 # Pins are the block below. Bumping one is a provisioning decision, not a
 # drive-by edit: the pin exists so drift on the box is loud, not absorbed.
-
-param([switch]$Hcs)
 
 $ProgressPreference = 'SilentlyContinue'
 
@@ -49,8 +34,7 @@ function Fail([string]$msg) {
 }
 function Ok([string]$msg) { Write-Host ("  ok: " + $msg) }
 
-$Mode = if ($Hcs) { 'hcs' } else { 'default' }
-Write-Host ("== bootstrap assertions (" + $Mode + " mode) ==")
+Write-Host '== bootstrap assertions (default mode) =='
 
 # --- Platform ---------------------------------------------------------------
 if ($env:PROCESSOR_ARCHITECTURE -eq $ExpectedArch) { Ok ("arch " + $ExpectedArch) }
@@ -98,10 +82,9 @@ else { Fail 'git missing' }
 if (Get-Command bash -ErrorAction SilentlyContinue) { Ok 'bash present (Git for Windows -- the shell: bash steps)' }
 else { Fail 'bash missing -- Git for Windows usr\bin must be on the runner PATH' }
 
-# --- Virtualization AVAILABILITY (never claims the hcs label) ---------------
-# The `hcs` capability label may only ever be claimed on a recorded -Hcs
-# selftest verdict; these two checks make a lost capability loud, nothing
-# more.
+# --- Virtualization AVAILABILITY (not a capability verdict) -----------------
+# These checks make a lost platform capability loud. Availability alone does
+# not prove that a live HCS workload can run.
 $vmc = Get-Service vmcompute -ErrorAction SilentlyContinue
 if ($vmc -and $vmc.Status -eq 'Running' -and $vmc.StartType -eq 'Automatic') { Ok 'vmcompute Running/Automatic' }
 else { Fail ('vmcompute not Running/Automatic (S-1-5-83-0 resolution and every HCS call need it): ' + $vmc.Status + '/' + $vmc.StartType) }
@@ -137,100 +120,18 @@ foreach ($d in "$env:USERPROFILE\.aws", "$env:APPDATA\gcloud", "$env:USERPROFILE
 }
 
 # --- Elevation posture ------------------------------------------------------
-# The runner service must be UNELEVATED (PR code never gets an admin
-# token); the -Hcs mode runs only under the SYSTEM scheduled task and must
-# be elevated. Asserted in BOTH directions so a mis-wired task or a
-# mis-configured service is loud, not absorbed.
+# The runner service must be UNELEVATED so PR code never gets an admin token.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if ($Hcs) {
-    if ($isAdmin) { Ok 'elevated (the SYSTEM selftest task context)' }
-    else { Fail 'hcs mode is NOT elevated -- HcsCreateComputeSystem needs a high-integrity token; this mode must run via the proxenos-hcs-selftest task' }
-} else {
-    if (-not $isAdmin) { Ok 'not elevated (the runner service posture)' }
-    else { Fail 'the runner session IS elevated -- PR code must never run with an admin token; the service account is wrong' }
-}
-
-# --- hcs mode: run the prebuilt live suites and assert the evidence ---------
-if ($Hcs -and $Failures.Count -eq 0) {
-    Write-Host '== live HCS self-test =='
-    # The suites were BUILT by the unelevated workflow (cargo test
-    # --no-run) so target/ never gains SYSTEM-owned files; this elevated
-    # pass only EXECUTES the two binaries. Inputs arrive as environment
-    # from the task wrapper's work order:
-    #   PROXENOS_HCS_SANDBOX_TEST_BIN  proxenos-sandbox integration binary
-    #   PROXENOS_HCS_DAEMON_TEST_BIN   proxenos-daemon integration binary
-    #   PROXENOS_WINDOWS_GUEST_KERNEL / _ROOTDISK  staged guest artifacts
-    foreach ($v in 'PROXENOS_HCS_SANDBOX_TEST_BIN', 'PROXENOS_HCS_DAEMON_TEST_BIN',
-            'PROXENOS_WINDOWS_GUEST_KERNEL', 'PROXENOS_WINDOWS_GUEST_ROOTDISK') {
-        $val = [Environment]::GetEnvironmentVariable($v)
-        if (-not $val -or -not (Test-Path $val)) { Fail ('hcs: ' + $v + ' unset or dangling') }
-    }
-    if ($Failures.Count -eq 0) {
-        $log = Join-Path $env:TEMP 'hcs-selftest-suites.log'
-        Remove-Item $log -ErrorAction SilentlyContinue
-        $env:PROXENOS_RUN_WINDOWS_HCS_TESTS = '1'
-        $env:PROXENOS_RUN_WINDOWS_DAEMON_E2E = '1'
-        # The daemon suite's recipe-launch test is part of the verdict (it
-        # proves egress + an in-guest harness install) and needs real
-        # internet; the brokered-flagship test needs a host LM Studio a
-        # CI-only box does not run -- excluded by --skip, so its self-skip
-        # marker never appears and cannot be confused with a silent skip.
-        $env:PROXENOS_LIVE_INTERNET_TESTS = '1'
-        # Session-0 cannot reach the user Credential Manager (DPAPI); the
-        # daemon e2e's backend doctor probe would false-fail there.
-        $env:PROXENOS_SKIP_BACKEND_DOCTOR = '1'
-        # PARITY arms the proxenos-sandbox suites: any parity skip PANICS,
-        # so the sandbox half cannot green-by-skip. The daemon suite is NOT
-        # parity-armed (the macOS avf lesson) -- the skip-grammar grep
-        # below covers it.
-        $env:PROXENOS_REQUIRE_LIFECYCLE_PARITY = '1'
-
-        # --nocapture is load-bearing: libtest discards a passing test's
-        # stderr otherwise and every skip marker + evidence line with it.
-        # --test-threads=1 serializes UVM boots (the serial-sandboxes rule).
-        & $env:PROXENOS_HCS_SANDBOX_TEST_BIN native_windows_vm --nocapture --test-threads=1 *>> $log
-        if ($LASTEXITCODE -ne 0) { Fail ('hcs: the native_windows_vm suite FAILED (exit ' + $LASTEXITCODE + ') -- parity-armed, so a skip is also a failure; log tail follows') }
-        & $env:PROXENOS_HCS_DAEMON_TEST_BIN windows_daemon_ --skip windows_daemon_brokered_flagship_lmstudio --nocapture --test-threads=1 *>> $log
-        if ($LASTEXITCODE -ne 0) { Fail ('hcs: the windows_daemon_e2e suite FAILED (exit ' + $LASTEXITCODE + '); log tail follows') }
-
-        if ($Failures.Count -eq 0) {
-            $text = Get-Content $log -Raw
-            # Skip grammar: every spelling the two suites actually print --
-            # "skipping windows ..." (all three daemon gates), "skipping
-            # vm_..." / "skipping live_hcs..." (the sandbox opt-in texts,
-            # normally fatal under parity but guarded anyway), and
-            # "skipping (" (the generic shared-helper shape the macOS
-            # round-3 review found). Deliberately NOT a bare "skipping":
-            # in-guest npm output is streamed into this log.
-            $skipRe = 'skipping (windows|vm_|live_hcs|\()|PARITY-SKIP'
-            if ($text -match $skipRe) {
-                Fail ('hcs: a scoped test self-skipped -- green-by-skip is not evidence: ' + (($text -split "`n" | Select-String -Pattern $skipRe | Select-Object -First 3) -join ';'))
-            } elseif ($text -notmatch 'test native_windows_vm::vm_create_exec_destroy_round_trip') {
-                Fail 'hcs: the canonical boot-exec-destroy round trip was never selected -- the filter or the binary is wrong'
-            } elseif ($text -notmatch 'test windows_daemon_e2e::windows_daemon_create_exec_destroy_with_dataplanes') {
-                Fail 'hcs: the daemon dataplanes e2e was never selected -- the filter or the binary is wrong'
-            } elseif ($text -notmatch 'in-guest claude --version ->') {
-                # The recipe-launch e2e prints this only after a real exec
-                # inside a booted UVM installed the harness over the
-                # CONNECT egress. Selected + zero skips + exit 0 + this
-                # line = a real pass.
-                Fail 'hcs: suites passed and nothing skipped, but the in-guest exec evidence line is absent'
-            } else {
-                Ok 'hcs: both suites green, zero skips, in-guest exec evidence present'
-            }
-        }
-        if ($Failures.Count -gt 0) { Get-Content $log -Tail 40 | Write-Host }
-        Remove-Item $log -ErrorAction SilentlyContinue
-    }
-}
+if (-not $isAdmin) { Ok 'not elevated (the runner service posture)' }
+else { Fail 'the runner session IS elevated -- PR code must never run with an admin token; the service account is wrong' }
 
 # --- Verdict ----------------------------------------------------------------
 Write-Host ''
 if ($Failures.Count -eq 0) {
-    Write-Host ("bootstrap-assert: ALL CHECKS PASSED (" + $Mode + " mode)")
+    Write-Host 'bootstrap-assert: ALL CHECKS PASSED (default mode)'
     exit 0
 } else {
-    Write-Host ("bootstrap-assert: " + $Failures.Count + " FAILURE(S) (" + $Mode + " mode):")
+    Write-Host ("bootstrap-assert: " + $Failures.Count + " FAILURE(S) (default mode):")
     $Failures | ForEach-Object { Write-Host ("  - " + $_) }
     exit 1
 }
