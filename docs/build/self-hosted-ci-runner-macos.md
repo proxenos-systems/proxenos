@@ -67,18 +67,35 @@ hardening spec.
   dispatch of the same script (± `--avf`); a scheduled daily runner-health
   workflow is a follow-on (ledger).
 
-## Credential posture (the empty deviation ledger)
+## Runtime identity and credential posture
 
-The box is CI-only and holds exactly two secrets-adjacent things: the
-Actions runner registration (minted on the control node, spent immediately,
-never a resident PAT) and its own SSH host keys. Asserted ABSENT on every
-run: Bitwarden (app + CLI), `gh` + any gh credentials file (no gh ⇒ no PAT),
-private keys under `~/.ssh`, cloud credential dirs, and **any** codesigning
+**As built:** `svc.sh` runs as a per-user LaunchAgent in the auto-login
+`proxenos` account, and homelab-iac currently records that account as a local
+administrator. It has no passwordless sudo and the self-hosted workflow invokes
+no sudo, but administrator-group membership is still a least-privilege
+deviation, not an isolation boundary. Before fulla is retained as a post-public
+trusted-main/manual tier, demote the runner account to a standard user and
+re-run both the default and `--avf` selftests. If the service or AVF unexpectedly
+requires administrator membership, disable and remove the runner and review
+that requirement; do not add passwordless elevation.
+
+The box's **resident at-rest inventory** contains exactly two secrets-adjacent
+things: the Actions runner registration (minted on the control node, spent
+immediately, never a resident PAT) and its own SSH host keys. Asserted ABSENT on
+every run: Bitwarden (app + CLI), `gh` + any gh credentials file (no gh ⇒ no
+PAT), private keys under `~/.ssh`, cloud credential dirs, and **any** codesigning
 identity — dev bundles are signed by the SEAT at install from the bundled
-script, never by CI (§3.6). No passwordless sudo exists; the guarded
+script, never by CI (§3.6). No passwordless sudo is provisioned; the guarded
 `ci.yml` never calls sudo on a self-hosted runner (Gatekeeper stays ON; the
 persistent per-code-hash syspolicyd cache plus the warm-up step replace the
 hosted lane's `spctl` disable).
+
+A running job also receives an ephemeral `GITHUB_TOKEN`; `ci.yml` limits it to
+`contents: read`, but checkout v5 persists it for authenticated Git operations
+until post-job cleanup. That is not a resident PAT and does not make untrusted
+execution safe. The per-job `sudo -n true` probe detects the broad passwordless
+path; provisioning/operator inspection owns the stronger claim that no
+command-specific `NOPASSWD` grant exists.
 
 ## Divergences from the hosted macos job
 
@@ -93,6 +110,11 @@ unchanged — no bun exists in either lane.
 
 ## Known limits (accepted at M5)
 
+- **Private-state runner only** — before go-public, unset `MACOS_RUNNER`,
+  disable the LaunchAgent, and remove fulla's repo-scoped registration. Public
+  PR/merge-queue macOS gates use `macos-14`. A retained fulla tier is
+  organization-group-restricted and main-ref-only; JIT registration on the
+  same warm auto-login Mac is not a disposable machine.
 - **No disk eviction timer yet** — the bootstrap disk floor plus the cache
   report are the only backstops (follow-on: an iac sweep timer like
   frigg's).
