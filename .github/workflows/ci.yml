@@ -496,12 +496,25 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: nextest (self-hosted)
         # The first CI execution of the hermetic cfg(windows) tests
-        # (§5.1). The live suites' opt-in envs are deliberately unset here
-        # — they self-skip, and live-HCS proof belongs to the selftest's
-        # -Hcs verdict, never the gate lane. Tee'd for the report step.
+        # (§5.1). The three real-OS windows_seam assertions are hermetic and
+        # explicitly armed here. The live suites' opt-in envs stay unset;
+        # privileged HCS automation remains deferred/manual, never part of the
+        # gate lane. Emit every final status exactly once for the inventory guard.
         if: runner.environment == 'self-hosted'
+        env:
+          PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
         shell: bash
-        run: cargo nextest run --workspace --profile ci 2>&1 | tee "$RUNNER_TEMP/nextest-windows.log"
+        run: |
+          set -euo pipefail
+          for opt_in in PROXENOS_RUN_WINDOWS_HCS_TESTS PROXENOS_RUN_WINDOWS_DAEMON_E2E; do
+            if [ -n "${!opt_in+x}" ]; then
+              echo "::error::$opt_in must stay unset in the hermetic Windows gate"
+              exit 1
+            fi
+          done
+          cargo nextest run --workspace --profile ci --color never \
+            --status-level none --final-status-level all 2>&1 \
+            | tee "$RUNNER_TEMP/nextest-windows.log"
       - name: doctests (self-hosted)
         # nextest does not execute doctests; the workspace's compile_fail
         # doctests are normative structural guards.
@@ -513,16 +526,65 @@ jobs:
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
       - name: Windows test report (self-hosted)
-        # §5.1 acceptance: executed / skipped / live-gated counted
-        # separately, so a green run states what it did NOT exercise.
+        # §5.1 acceptance: the three armed IPC-seam tests must execute, and
+        # every known live-gated test must remain in the collected inventory.
+        # Nextest sees an in-test early return as PASS, so the live counts prove
+        # collection only — never that the gated assertions executed.
         if: runner.environment == 'self-hosted' && always()
         shell: bash
         run: |
+          set -euo pipefail
           log="$RUNNER_TEMP/nextest-windows.log"
-          [ -f "$log" ] || { echo "no nextest log (nextest step did not run)"; exit 0; }
-          tail -n 5 "$log"
-          echo "live-gated tests listed above ran as self-skips by design in this lane:"
-          grep -cE 'native_windows_vm::|windows_daemon_e2e::' "$log" || echo 0
+          if [ ! -s "$log" ]; then
+            echo "::error::no nextest log (nextest step did not run or produced no output)"
+            exit 1
+          fi
+          tail -n 20 "$log"
+
+          final="$RUNNER_TEMP/nextest-windows-final-statuses.log"
+          if ! grep -E '^[[:space:]]+(PASS|FAIL|FLAKY|SLOW|SKIP|LEAK)[[:space:]]+\[' "$log" > "$final"; then
+            echo "::error::nextest log contains no final test statuses"
+            exit 1
+          fi
+
+          failed=0
+          check_count() {
+            local expected="$1"
+            local label="$2"
+            local pattern="$3"
+            local actual
+            actual="$(grep -Ec "$pattern" "$final" || true)"
+            echo "$label: $actual (expected $expected)"
+            if [ "$actual" -ne "$expected" ]; then
+              echo "::error::$label count is $actual; expected exactly $expected"
+              failed=1
+            fi
+          }
+
+          check_count 3 "windows_seam final statuses" \
+            '[[:space:]]windows_seam::'
+          check_count 3 "windows_seam PASS statuses" \
+            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]]windows_seam::'
+
+          check_count 6 "native_windows_vm collected cases" \
+            '[[:space:]]native_windows_vm::'
+          check_count 3 "windows_daemon_e2e collected cases" \
+            '[[:space:]]windows_daemon_e2e::'
+          check_count 1 "hcs_smoke collected cases" \
+            '[[:space:]]hcs_smoke::'
+          check_count 2 "hvsocket_async collected cases" \
+            '[[:space:]]hvsocket_async::'
+          check_count 12 "live-gated collected cases" \
+            '[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
+          check_count 12 "live-gated PASS statuses" \
+            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "windows_seam: 3/3 armed hermetic assertions passed"
+          echo "live-gated inventory: 12/12 cases collected with live opt-ins unset"
+          echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
 
   app:
     needs: preflight

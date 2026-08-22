@@ -14,11 +14,11 @@
 //!     the socketpair proves the constructor + `PeerInfo.vm_id` wiring + the
 //!     async-stream adoption without it.
 //!
-//! Windows-only and **opt-in** (`PROXENOS_RUN_WINDOWS_IPC_TESTS=1`), mirroring
-//! the opt-in macOS AVF suite: they run on the Windows fleet box (Mjolnir) via
-//! `tools/fleet/win-pwsh`, not in the cross-platform gate. The pure logic (the
-//! `Guid` newtype, the `PeerInfo` shape) is covered by cross-platform unit tests
-//! that always run.
+//! Windows-only and **opt-in** (`PROXENOS_RUN_WINDOWS_IPC_TESTS=1`). The routed
+//! self-hosted Windows gate arms the opt-in for its nextest step on baldur, so
+//! all three real-OS seam assertions execute on every routed PR/main run. The
+//! pure logic (the `Guid` newtype, the `PeerInfo` shape) remains covered by
+//! cross-platform unit tests that always run.
 
 #![cfg(windows)]
 
