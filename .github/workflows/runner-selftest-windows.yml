@@ -10,6 +10,10 @@
 # mislabeled; cancel it and look there. Dispatching is safe before the gate
 # lane is flipped: this workflow is the intended way to validate the runner
 # while vars.WINDOWS_RUNNER is still unset.
+#
+# There is deliberately no privileged HCS input. Review round 2 rejected the
+# runner-to-SYSTEM scheduled-task boundary; availability checks below cannot
+# claim the hcs label, which remains absent pending a separate security design.
 name: Runner selftest (windows)
 
 on:

@@ -31,7 +31,7 @@ lane is hosted again on the next run. The levers are independent.
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, `linux-app-build`, nightly refresh | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane | `self-hosted-ci-runner-macos.md` |
-| baldur (Windows 11 Pro, x64) | `[self-hosted, proxenos-ci, windows, x64]` (+ `hcs` only on a recorded selftest verdict) | `windows` gate lane (the §5.1 hermetic tests); live HCS via the elevated selftest task | `self-hosted-ci-runner-windows.md` |
+| baldur (Windows 11 Pro, x64; registration pending M6.2) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed pending a reviewed elevation design) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
@@ -40,15 +40,15 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
 
 - **Runner health (macOS / Windows):** dispatch `runner-selftest.yml` or
   `runner-selftest-windows.yml` (separate files so one platform's dispatch
-  never queues against the other's offline box). Default mode runs the §4.4
-  bootstrap assertions under a real runner session; the `avf` / `hcs` inputs
-  additionally run the live capability self-tests (the Windows one via the
-  elevated `proxenos-hcs-selftest` scheduled task — main-ref dispatches
-  only). A dispatch that sits QUEUED means no online runner carries the
+  never queues against the other's offline box). Both run the §4.4 bootstrap
+  assertions under a real runner session; the macOS `avf` input additionally
+  runs its recorded live capability self-test. Windows deliberately has no
+  privileged dispatch until the rejected scheduled-task boundary is
+  redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux 45,
-  macos 60, windows 60). If a box wedges repeatedly: unset its lever, then debug.
+  macos 60, windows 90). If a box wedges repeatedly: unset its lever, then debug.
 - **Bundle consumption:** `selfhost update --from latest` resolves the
   newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,
   exact job-name match. Producers are hosted-only by trust design.

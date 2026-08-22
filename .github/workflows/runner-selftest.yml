@@ -62,8 +62,9 @@ jobs:
         # within a day of a main push, or re-run the producer first. No gh
         # on the box (no-PAT posture) — plain curl with the job token.
         #
-        # PROVENANCE, not name (the fix landed with the Windows twin, PR
-        # #277 review — the defect was identical here): the repo-wide
+        # PROVENANCE, not name (PR #277 review found the defect in both
+        # selftests; the unsafe Windows HCS twin was subsequently deferred):
+        # the repo-wide
         # `?name=` artifact list is newest-first across ALL runs, so any
         # run uploading an artifact of this name would win it, and this
         # image then boots in a real VM the suite execs into. Resolve the

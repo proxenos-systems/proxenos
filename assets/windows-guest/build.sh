@@ -12,11 +12,12 @@
 # storvsc + a shared host page cache — the byzantion/9.8 finding that the fat
 # initramfs forces a 2 GiB memory floor motivated the change.
 #
-# Unlike the macOS/Linux image builds, this is invoked MANUALLY (typically on the
-# Odin Linux devbox via podman) and supplied to `build.rs` via the
-# `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env hatch (a Windows host cannot build
-# a Linux kernel + ext4 rootdisk). It honors the OUT_DIR / WORKSPACE_DIR env
-# contract; both default for a standalone run.
+# The hosted `guest-image-windows` CI producer invokes this on Linux and passes
+# the artifact to the hosted Windows bundle producer. Manual Linux builds remain
+# supported (typically podman on a devbox); either path supplies the result to
+# `build.rs` via the `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env hatch because a
+# Windows host cannot build a Linux kernel + ext4 rootdisk. It honors the OUT_DIR
+# / WORKSPACE_DIR env contract; both default for a standalone run.
 #
 # Inputs (env, optional):
 #   OUT_DIR        -- where to drop the artifact     (default: $SCRIPT_DIR/out)
@@ -29,7 +30,8 @@
 #                            LinuxKernelDirect.KernelFilePath +
 #                            Devices.Scsi (the read-only VHDX rootdisk).
 #                            Point PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE at it
-#                            for a Mjolnir build; the daemon unpacks it via
+#                            in the hosted bundle producer or a supported manual
+#                            build; the daemon unpacks it via
 #                            windows_guest_image.rs (the .hash-sentinel net).
 #
 # Pipeline:

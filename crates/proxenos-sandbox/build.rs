@@ -194,13 +194,13 @@ fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str
 }
 
 /// Stage (or placeholder-skip) the `proxenos-windows-guest.tar.zst`
-/// artifact the Windows HCS backend embeds (`bzImage` + `initrd.img`).
+/// artifact the Windows HCS backend embeds (`bzImage` + `rootdisk.vhdx`).
 ///
 /// **Never built at cargo time**, unlike the Linux/macOS images: the
-/// guest is a Linux kernel + initramfs, unbuildable on a Windows host
-/// (no podman), so it is produced out-of-band on a Linux box
-/// (`assets/windows-guest/build.sh`, run on Odin) and supplied via the
-/// prebuilt env hatch. Behavior:
+/// guest is a Linux kernel + ext4-in-VHDX rootdisk, unbuildable on a Windows
+/// host (no podman). The hosted Linux `guest-image-windows` job produces it
+/// for the hosted Windows bundle producer; supported manual Linux builds use
+/// the same script. Both supply it through the prebuilt env hatch. Behavior:
 ///
 /// - `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env-var set → copy the named
 ///   file into `OUT_DIR` and skip.

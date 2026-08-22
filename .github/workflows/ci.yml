@@ -422,8 +422,8 @@ jobs:
   # (hardening §5.1) — making this lane, not the Mjolnir dev box, the
   # execution truth for hermetic cfg(windows) tests. Hosted it stays the
   # clean-machine tripwire (§5.1.6) and the instant rollback target. Live
-  # HCS never runs here: it stays behind the verdict-gated `hcs`
-  # capability (runner-selftest-windows.yml).
+  # HCS never runs here: privileged automation is deferred, and no runner
+  # claims the `hcs` capability.
   windows:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
