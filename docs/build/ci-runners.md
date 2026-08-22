@@ -24,6 +24,16 @@ it, and what to check when something queues.
 Every lever is an instant, deploy-free rollback: unset the variable and the
 lane is hosted again on the next run. The levers are independent.
 
+**Visibility boundary.** This table describes the current private-repository
+routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
+`MACOS_RUNNER`, and `WINDOWS_RUNNER`, and clear `LINUX_POOL_MEMBERS`; then
+disable and remove every repo-scoped runner. All `pull_request` and
+`merge_group` gates run hosted. Hardware may return only in the reviewed-main
+or manual tier, or as a clean disposable worker, defined by the
+[fleet go-public design](self-hosted-ci-runner.md#the-go-public-transition-fleet-wide).
+Labels and these failover variables select capacity; neither authorizes
+untrusted code.
+
 ## The boxes
 
 | box | labels | lanes | deep-dive |
@@ -47,6 +57,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
+- **Windows rollout boundary:** M6 stops at M6.3 while
+  `tools/selfhost/selfhost` has no Windows install/update/rollback/promote
+  consumer. `WINDOWS_RUNNER` stays unset and M6.4 cannot start until that
+  acceptance sequence is real. Live HCS remains manual and `hcs` remains
+  unclaimed.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.

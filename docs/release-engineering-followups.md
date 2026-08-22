@@ -263,24 +263,19 @@ links here rather than carrying the detail inline.
   (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
   so queue entries don't cancel each other — the current `${{ github.workflow }}`
   + `cancel-in-progress` would.)
-- **Self-hosted Apple-Silicon AVF CI runner (PARTIALLY DISCHARGED — the
-  runner exists, the AVF lane is verdict-gated)**: the macOS AVF VM tests
-  can't run on hosted GitHub runners (no nested virtualization / no
-  `com.apple.security.virtualization` entitlement), so today they are
-  **opt-in** (`PROXENOS_LIVE_AVF_TESTS`) and enforced **locally** by the
-  `.githooks/pre-push` hook + the phase-close `scripts/gate.sh avf` step
-  (see the `testing` skill). The runner half landed with the fulla macOS
-  lane ([`docs/build/self-hosted-ci-runner-macos.md`](build/self-hosted-ci-runner-macos.md)),
-  registered WITHOUT the `avf` capability label: the AVF tests self-skip on
-  an incapable host, so the label is claimed only if the live self-test
-  (`runner-selftest.yml` with the `avf` input →
-  `runner-bootstrap-assert-macos.sh --avf`, which asserts the boot-exec-
-  destroy e2e actually PASSED, not exited-0) succeeds under a real runner
-  session — signing, entitlements, and runner-session restrictions are the
-  three causes it distinguishes. On a pass: add the label plus a `macos-avf`
-  lane that runs `scripts/gate.sh avf` — the SAME entry point the hook uses,
-  so no new test infra — and the pre-push hook can then relax from block to
-  warn. Until then the local hook remains the AVF gate.
+- **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
+  proved; recurring lane still open)**: fulla carries `avf` only on the
+  definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
+  (both live suites selected, zero scoped skip markers, canonical in-guest
+  exec evidence, immutable guest-artifact id in the Cargo input path). The
+  complete instrument history and superseded verdicts are in
+  [`self-hosted-ci-runner-macos.md`](build/self-hosted-ci-runner-macos.md);
+  availability alone never claims the label. `runner-selftest.yml` with
+  `avf: true` remains a manual capability verdict, not a public-PR lane. The
+  open work is a recurring `macos-avf` tier using `scripts/gate.sh avf`, or an
+  explicit decision to retain the local pre-push/phase-close gate. At
+  go-public, any fulla workflow must follow the fleet cutover below: reviewed
+  main-ref code only, never `pull_request` or `merge_group`.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
   outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
@@ -302,27 +297,54 @@ links here rather than carrying the detail inline.
   already graduated + gated by the mesh lane; the trigger to graduate a further spike
   component stays what it's always been — *it needs to ship as a product crate* (the
   `proxenos-agora` precedent at byzantion/2.1).
-- **Self-hosted Linux CI runner — flip the posture before the repo goes public**: the
-  `linux` job runs on the `frigg` bare-metal box behind the `vars.LINUX_RUNNER` repo
-  variable, and `linux-app-build` behind the independent `vars.LINUX_APP_RUNNER`
-  (plan + design: [`docs/build/self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md),
-  incl. its Phase-2 containerized lane).
-  While the repo is PRIVATE the runners are deliberately **non-ephemeral** with warm
-  build caches (the in-tree `target/` + the containerized lane's cache mounts) — that
-  warmth IS the speedup, and no untrusted code can reach the box. Going public inverts
-  that: a fork PR would execute attacker-controlled code on a persistent machine holding
-  warm build caches and a shared `CARGO_HOME`. Before the go-public / merge-queue
-  milestone, three things must change together — **covering BOTH variables/lanes**:
-  (1) re-register the runners `--ephemeral`; (2) replace the warm caches with
-  **sccache** + a bounded `SCCACHE_CACHE_SIZE` (this is the workload sccache
-  is actually right for — see the "Alternatives considered" entry, which re-opens here by
-  design; the containerized lane is already closer to the ephemeral end-state — its
-  toolchain lives in a rebuildable image, not the host); (3) **ensure fork PRs never
-  target a self-hosted runner** — that routing rule,
-  not `nosmt` and not the cache design, is the real control. Note the SMT karg
-  (`mitigations=auto` without `nosmt`) is NOT a security posture for this: if fork PRs
-  reach a self-hosted runner you already have arbitrary code execution, which dwarfs
-  cross-thread side channels.
+- **Self-hosted CI fleet — remove public-PR reachability before the repository
+  goes public (HARD FLIP BLOCKER)**: the private-repository speed lanes
+  currently use persistent repo-scoped runners and warm writable state. Before
+  changing visibility, perform one fail-closed cutover:
+
+  1. Delete/unset **all four routing variables**: `LINUX_RUNNER`,
+     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER`; also delete or
+     clear `LINUX_POOL_MEMBERS` so the scheduled matrix cannot address pool
+     members directly.
+  2. Make every `pull_request` and `merge_group` gate structurally
+     GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
+     `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-14`,
+     and `windows` → `windows-latest`. The hosted Windows fallback is only the
+     prover-excluded check/clippy tripwire; the full hermetic Windows gate must
+     move to the trusted-hardware tier below or to a clean disposable Windows
+     worker, and that coverage change must be recorded rather than hidden.
+  3. Stop/disable each runner through the trusted OS service manager and remove
+     every **repository-scoped** runner registration through GitHub Settings or
+     API. Clearing labels or variables is scheduling, not authorization. After
+     a runner has executed workflow code, do not execute its writable
+     `config.sh`/`config.cmd` as an administrator merely to remove it; baldur
+     specifically uses its trusted OS/API retirement path.
+  4. Owned hardware may return only as an organization runner-group tier
+     restricted to exact reviewed workflows and code already on protected
+     `main` (protected-main `push`, or `workflow_dispatch` hard-bound to
+     `refs/heads/main`). It must never check out a PR ref or consume a
+     PR-produced executable artifact. Persistent warm state is acceptable only
+     inside that one trusted domain; these jobs are post-merge/manual evidence,
+     not required PR checks. Bundle producers remain hosted permanently.
+  5. If a required PR check genuinely needs owned hardware, the worker is a
+     **fresh disposable machine per job**: JIT/ephemeral registration plus VM
+     or host destruction or restoration from a trusted clean image, no reused
+     writable HOME/workspace/toolchain/cache, and no mounted host credentials.
+     `--ephemeral` removes the runner registration after one job; it does not
+     clean reused hardware. Put untrusted workers on an isolated network that
+     denies the management plane, RFC1918/home/corporate LANs, cloud metadata
+     endpoints, and other sensitive services; allow only the egress required
+     for GitHub and declared dependency sources.
+
+  Pre-flip acceptance: the repository-variable API shows all five variables
+  absent or empty; the repository runner API shows no repo-scoped
+  registrations; the nightly jobs are skipped; an ordinary PR control shows
+  every required job on GitHub-hosted runners; and no workflow reachable from
+  `pull_request` or `merge_group` contains a self-hosted selector. Immediately
+  after the visibility change, but before accepting an external contribution,
+  repeat the routing proof with a synthetic fork PR and merge-queue entry. See
+  the fleet design in
+  [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
