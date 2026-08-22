@@ -54,7 +54,7 @@ jobs:
           rustc -vV
       - name: Bootstrap assertions
         run: scripts/runner-bootstrap-assert-macos.sh
-      - name: Fetch the latest CI guest image (avf)
+      - name: Resolve the latest CI guest image (avf)
         # The runner box has no container engine (deliberately), so the avf
         # self-test embeds the REAL image the guest-image-macos producer job
         # built on the last main push — the same artifact class every seat's
@@ -72,32 +72,123 @@ jobs:
         # succeeded) — then take that run's artifact by name, run-SCOPED.
         # Fail closed if either step is ambiguous.
         if: inputs.avf
+        id: resolve_guest
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const expectedRepository = `${owner}/${repo}`;
+            const expectedWorkflowPath = ".github/workflows/ci.yml";
+            const expectedArtifactName = "macos-guest-image";
+
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: "ci.yml",
+              branch: "main",
+              event: "push",
+              status: "success",
+              per_page: 1,
+            });
+            if (!Array.isArray(runs.workflow_runs) || runs.workflow_runs.length !== 1) {
+              core.setFailed(
+                "expected exactly one latest fully-green ci.yml run on main; " +
+                `API returned ${runs.workflow_runs?.length ?? "no"}`,
+              );
+              return;
+            }
+
+            const run = runs.workflow_runs[0];
+            if (!Number.isSafeInteger(run.id) || run.id <= 0) {
+              core.setFailed(`ci.yml run has an invalid id: ${JSON.stringify(run.id)}`);
+              return;
+            }
+            const runErrors = [];
+            if (run.head_branch !== "main") runErrors.push(`head_branch=${JSON.stringify(run.head_branch)}`);
+            if (run.event !== "push") runErrors.push(`event=${JSON.stringify(run.event)}`);
+            if (run.status !== "completed") runErrors.push(`status=${JSON.stringify(run.status)}`);
+            if (run.conclusion !== "success") runErrors.push(`conclusion=${JSON.stringify(run.conclusion)}`);
+            if (run.path !== expectedWorkflowPath) runErrors.push(`path=${JSON.stringify(run.path)}`);
+            if (run.head_repository?.full_name !== expectedRepository) {
+              runErrors.push(`head_repository=${JSON.stringify(run.head_repository?.full_name)}`);
+            }
+            if (runErrors.length !== 0) {
+              core.setFailed(`ci.yml run ${run.id} failed provenance checks: ${runErrors.join(", ")}`);
+              return;
+            }
+
+            const { data: artifacts } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner,
+              repo,
+              run_id: run.id,
+              name: expectedArtifactName,
+              per_page: 100,
+            });
+            const artifactCount = Array.isArray(artifacts.artifacts)
+              ? artifacts.artifacts.length
+              : 0;
+            if (artifacts.total_count !== 1 || artifactCount !== 1) {
+              core.setFailed(
+                `expected exactly one ${expectedArtifactName} artifact on run ${run.id}; ` +
+                `API reported total_count=${JSON.stringify(artifacts.total_count)}, returned=${artifactCount}`,
+              );
+              return;
+            }
+
+            const artifact = artifacts.artifacts[0];
+            if (!Number.isSafeInteger(artifact.id) || artifact.id <= 0) {
+              core.setFailed(`artifact on run ${run.id} has an invalid id: ${JSON.stringify(artifact.id)}`);
+              return;
+            }
+            const artifactErrors = [];
+            if (artifact.name !== expectedArtifactName) {
+              artifactErrors.push(`name=${JSON.stringify(artifact.name)}`);
+            }
+            if (artifact.expired !== false) {
+              artifactErrors.push(`expired=${JSON.stringify(artifact.expired)}`);
+            }
+            if (artifact.workflow_run?.id !== run.id) {
+              artifactErrors.push(`workflow_run.id=${JSON.stringify(artifact.workflow_run?.id)}`);
+            }
+            if (artifactErrors.length !== 0) {
+              core.setFailed(
+                `artifact ${artifact.id} failed provenance checks: ${artifactErrors.join(", ")}`,
+              );
+              return;
+            }
+
+            core.info(
+              `resolved ${expectedArtifactName} artifact ${artifact.id} from main ci.yml run ${run.id}`,
+            );
+            core.setOutput("run_id", String(run.id));
+            core.setOutput("artifact_id", String(artifact.id));
+      - name: Fetch the resolved CI guest image (avf)
+        if: inputs.avf
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.resolve_guest.outputs.run_id }}
+          ARTIFACT_ID: ${{ steps.resolve_guest.outputs.artifact_id }}
         run: |
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          runs="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "$api/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1")"
-          run_id="$(printf '%s' "$runs" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ -n "$run_id" ] || { echo "no fully-green ci.yml run on main found — re-run the producer, or fix main first"; exit 1; }
-          arts="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
-            "$api/actions/runs/${run_id}/artifacts?name=macos-guest-image")"
-          count="$(printf '%s' "$arts" | grep -o '"total_count": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          [ "${count:-0}" = "1" ] || { echo "expected exactly one macos-guest-image artifact on run $run_id, got ${count:-0} — has a main push run since the producer landed?"; exit 1; }
-          printf '%s' "$arts" | grep -q '"expired": *false' || { echo "the artifact on run $run_id has expired (1-day retention) — re-run the producer"; exit 1; }
-          id="$(printf '%s' "$arts" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')"
-          echo "staging macos-guest-image artifact $id from main ci.yml run $run_id"
+          case "$RUN_ID" in
+            ''|*[!0-9]*) echo "resolver returned an invalid run id"; exit 1 ;;
+          esac
+          case "$ARTIFACT_ID" in
+            ''|*[!0-9]*) echo "resolver returned an invalid artifact id"; exit 1 ;;
+          esac
+          echo "staging macos-guest-image artifact $ARTIFACT_ID from main ci.yml run $RUN_ID"
           # The id in the path is load-bearing: target/ stays warm, and Cargo
           # tracks the prebuilt hatch's VALUE rather than the pointed-to bytes.
           # Same immutable artifact => cache hit; new artifact => build.rs rerun.
-          zip="$RUNNER_TEMP/guest-image-$id.zip"
-          guest="$RUNNER_TEMP/guest-$id"
+          zip="$RUNNER_TEMP/guest-image-$ARTIFACT_ID.zip"
+          guest="$RUNNER_TEMP/guest-$ARTIFACT_ID"
           curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip"
           /usr/bin/ditto -x -k "$zip" "$guest"
           img="$guest/proxenos-macos-guest.tar.zst"
           [ -s "$img" ] || { echo "downloaded artifact is missing or empty"; exit 1; }
-          echo "downloaded macos-guest-image artifact $id to $img"
+          echo "downloaded macos-guest-image artifact $ARTIFACT_ID to $img"
           echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
       - name: Live AVF self-test
         if: inputs.avf
