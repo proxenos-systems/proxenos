@@ -1002,6 +1002,168 @@ jobs:
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
+  guest-image-windows:
+    # Build the HCS guest (bzImage + ext4-in-VHDX rootdisk) the Windows
+    # bundle producer below embeds. On a LINUX runner because
+    # assets/windows-guest/build.sh drives podman/docker and cross-compiles
+    # the entrypoint to x86_64-unknown-linux-musl — a Windows host cannot
+    # build a Linux kernel + ext4 rootdisk. The guest is x86_64, so unlike
+    # guest-image-macos NO binfmt registration is needed. The .vhdx is NOT
+    # byte-reproducible by design (qemu-img stamps header GUIDs — the
+    # build.sh header records it); functional fidelity is what this job
+    # claims, the same posture as the emulated macOS image.
+    #
+    # `main` only, and NO `needs: preflight`, both for the producer's
+    # reasons (see proxd-artifact-linux): preflight skips exactly the
+    # normal-merge case, and a skipped image would skip the bundle.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
+        # list; the kernel builds inside the Containerfile stages.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # Same rationale as guest-image-macos: the entrypoint pulls
+        # proxenos-proto (build.rs needs protoc), the archive packs with
+        # zstd.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/windows-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  proxd-artifact-windows:
+    # The Windows twin of proxd-artifact-{linux,macos}: same trust tier,
+    # same gates, same bundle contract — see the linux job's header for the
+    # full WHY. Windows deltas only:
+    #
+    # HOSTED windows-latest, never baldur. The windows gate lane runs every
+    # PR's unreviewed code on the self-hosted runner and deliberately
+    # preserves a warm target/ across runs — that machine must never attest
+    # a bundle (the same call as both sibling producers). The bundle
+    # additionally carries proxenos-hcs-helper.exe: the narrow LocalSystem
+    # helper is part of the seat contract (docs/future/0028), so it ships
+    # in the same attested artifact as the daemon it serves.
+    #
+    # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-windows`
+    # with no `name:` override — selfhost resolves `latest` by exact
+    # per-platform job name.
+    if: github.ref == 'refs/heads/main'
+    needs: guest-image-windows
+    runs-on: windows-latest
+    # Hosted Windows release builds are the slowest of the three producers;
+    # tighten after the first measured runs.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance signs via OIDC
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Guarded for the same future-flip reason as the macOS producer.
+        if: runner.environment == 'github-hosted'
+      - name: Install protoc
+        # No z3: this job builds only the daemon, test client, and helper —
+        # proxenos-prover is not in the bundle's dependency closure.
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: Ensure zstd
+        # package-proxd-bundle.sh shells out to zstd; the hosted image's
+        # tool set is not part of the contract, so install if absent
+        # rather than assuming.
+        shell: bash
+        run: command -v zstd || choco install zstd -y --no-progress
+      - name: Fetch the real guest image
+        # The gate lanes run with the empty-placeholder hatch; a BUNDLE
+        # embedding an empty guest would be a silent capability downgrade
+        # for every seat installing it (the macOS producer's rationale).
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this job
+        # exists to avoid, so refuse it as loudly as a missing one.
+        shell: bash
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + test client + hcs helper (release, real guest image)
+        shell: bash
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-hcs-helper
+      - name: Package the bundle
+        # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
+        # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
+        # never a path inside the checkout (see the linux twin). Explicit
+        # .exe names: the script copies binaries verbatim and the manifest
+        # must record the names a Windows seat executes.
+        shell: bash
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os windows --arch x86_64 \
+            --binary proxd.exe --binary proxenos-test-client.exe \
+            --binary proxenos-hcs-helper.exe \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ env.PROXD_BUNDLE }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-windows-x86_64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Short on purpose, like both twins: dev bundles have a 14-day
+          # half-life; tagged releases are the durable copy.
+          retention-days: 14
+      - name: Summary
+        shell: bash
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle (Windows)"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| rustc | \`$(rustc -V)\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
   license:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
