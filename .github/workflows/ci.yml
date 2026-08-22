@@ -1088,7 +1088,7 @@ jobs:
       - name: Install protoc
         # No z3: this job builds only the daemon, test client, and helper —
         # proxenos-prover is not in the bundle's dependency closure.
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518 # v2
         with:
           tool: protoc
       - name: Ensure zstd
