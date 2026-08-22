@@ -5,8 +5,9 @@ The Windows sibling of [`self-hosted-ci-runner.md`](self-hosted-ci-runner.md)
 (fulla) — read those first; the caching design, trust reasoning, and
 go-public posture carry over and are not restated. This doc records only
 the Windows deltas and the M6 rollout ledger. Provisioning lives in
-homelab-iac (`scripts/provision-windows-runner.sh` — the fulla shell
-vehicle); the hardening-spec references (§3.x principles, §4.1 labels,
+homelab-iac (`scripts/provision-windows-runner.sh` — a control-node shell
+vehicle whose Windows payloads are ASCII PowerShell sent over SSH); the
+hardening-spec references (§3.x principles, §4.1 labels,
 §4.3 containment, §4.4 bootstrap assertions, §5.1 the Windows test lane)
 are to the operator's runner hardening spec. The governing spec item is
 **§5.1 — "Execute Windows tests automatically"**, the audit's critical
@@ -28,7 +29,8 @@ gap: before this lane, no Windows test had ever executed in CI.
 - **`vars.WINDOWS_RUNNER`** is the one-second failover lever — a JSON
   label **array** (`["self-hosted","proxenos-ci","windows","x64"]`), the
   MACOS_RUNNER idiom for the same reasons. Unset ⇒ hosted
-  `windows-latest`.
+  `windows-latest`. It is an operational routing lever, not an authorization
+  boundary: any reviewed workflow can request runner labels directly.
 - **Labels are capabilities, never hostnames** (§3.4/§4.1):
   `self-hosted, proxenos-ci, windows, x64`. The **`hcs` label remains
   unclaimed**. Availability (vmcompute running, computecore.dll present)
@@ -37,13 +39,39 @@ gap: before this lane, no Windows test had ever executed in CI.
 - **The Actions service runs exactly as `NT AUTHORITY\NETWORK SERVICE` and
   stays UNELEVATED.** PR code never holds an admin token. Review round 2
   rejected the first on-demand SYSTEM-task design before runner registration:
-  its body inherited a runner-writable ACL, its work order selected checkout
-  code and binaries to execute as SYSTEM, and its result lived in the same
-  runner-writable directory. A workflow-side main-ref check cannot protect a
-  machine-wide task from another job running as the same service principal.
-  The task is disabled/deferred, and this repository exposes no privileged
-  Windows selftest path. It must never be made runnable by granting task ACLs
-  or weakening a verdict guard; a replacement is a separate security design.
+  live inspection found `C:\proxenos-ci` and the task body inherited
+  `Authenticated Users:Modify`, while `hcs-work` also granted Network Service
+  Modify. The installed task itself happened to have a SYSTEM/Administrators
+  DACL (so Network Service could not yet run it), but making the intended
+  workflow functional would have joined a runner-replaceable body to a SYSTEM
+  trigger. Independently, its work order selected checkout code and binaries
+  to execute as SYSTEM and its result lived in the same runner-writable tree.
+  A workflow-side main-ref check cannot protect a machine-wide task from
+  another job running as the same service principal. Provisioning unregisters
+  the prototype and removes its legacy tree; this repository exposes no
+  privileged Windows selftest path. It must never be restored by granting task
+  ACLs or weakening a verdict guard; a replacement is a separate security
+  design.
+- **Registration is a one-shot privilege transition, not a convergent admin
+  operation.** Immediately before the only elevated `config.cmd` execution,
+  the control-node provisioner downloads the pinned runner archive again,
+  verifies its SHA-256, extracts it under an exact Administrators/SYSTEM-only
+  DACL at `C:\ProgramData\pxr`, compares the placed tree with the verified
+  manifest, and creates an administrator-owned persistent exposure seal. The
+  runner first registers with GitHub's supported
+  [`--no-default-labels`](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/use-in-a-workflow)
+  mode and only an unguessable
+  transaction label, so no ordinary `self-hosted`/Windows/proxenos selector
+  can dispatch a job during the account and service checks. The control node
+  binds the resulting API id to that label, proves the exact Network Service
+  service and local-group posture, then replaces the private label with
+  exactly `self-hosted, proxenos-ci, windows, x64`. Once activation begins,
+  every future elevated provisioning invocation refuses the persistent seal,
+  runner service/process/configuration markers, or runner-created local
+  group. Rollback disables/stops the local surface through trusted Windows
+  APIs and deletes only the transaction-bound GitHub runner id; it never runs
+  the now runner-writable `config.cmd`. The root and seal remain as evidence,
+  and reuse requires operator inspection or a reimage.
 - **A warm in-tree `target/`** as the single caching mechanism — the
   frigg/fulla trust-domain argument, producer separation unchanged.
 - **Bootstrap assertions every self-hosted run**
@@ -51,8 +79,11 @@ gap: before this lane, no Windows test had ever executed in CI.
   pins (AMD64, build 26200), rustup channel vs `rust-toolchain.toml`,
   MSVC link.exe, protoc floor, the three z3 artifacts +
   `Z3_SYS_Z3_HEADER`, cargo-nextest/git/bash, vmcompute posture, disk
-  floors, credential ABSENCE, and the exact Network Service SID plus
-  non-admin token. A capability the box lost fails the job loudly; nothing
+  floors, fail-closed credential ABSENCE rooted in the protected Network
+  Service profile record (not workflow-controlled environment variables), the
+  exact Network Service SID plus non-admin token, exclusion from Hyper-V
+  Administrators, and absence of the rejected task/tree and privileged helper
+  service. A capability the box lost fails the job loudly; nothing
   green-by-skips.
 
 ## §5.1.1 test inventory (the three classes)
@@ -101,6 +132,29 @@ tests counted separately from the twelve collected live-gated cases).
 Every step carries an explicit shell:
 baldur has no pwsh 7; `bash` comes from Git for Windows, provisioned.
 
+## Live-HCS redesign gate (post-M6)
+
+Do not choose another privileged bridge until a manual baldur experiment
+establishes the actual privilege floor for `HcsCreateComputeSystem`. Use a
+dedicated test identity: first as an ordinary user, then (only if needed) as a
+member of Hyper-V Administrators (`S-1-5-32-578`). Never add the Actions
+runner's Network Service identity to that group. The earlier HvSocket result
+already showed an SDDL-principal gate rather than an elevation gate; the HCS
+create call is the unresolved half. This experiment is an operator action on
+an unregistered box, not CI automation.
+
+If Hyper-V Administrators is sufficient, any automated live-HCS worker still
+uses a separate account and runner from the PR gate. It must be placed in an
+organization runner group restricted to the one reviewed workflow: labels are
+scheduling selectors, not a security boundary. If SYSTEM is genuinely
+required, the privileged component's code, inputs, and result must all be
+administrator-owned and outside the runner's write domain. It consumes
+hosted-produced, provenance-verified binaries rather than a runner checkout or
+a privileged build, and the runner can at most trigger a fixed operation and
+read a result it cannot forge. Either design needs a separate review and a
+recorded passing verdict before `hcs` is claimed. Keeping live HCS manual on
+Mjolnir and leaving §5.1.4 open remains the safe fallback.
+
 ## Known limits (accepted at M6)
 
 - **No disk eviction timer** — the bootstrap disk floor (60 GB against a
@@ -118,10 +172,28 @@ baldur has no pwsh 7; `bash` comes from Git for Windows, provisioned.
   untested on Git-Bash); the disk floor covers the gap until the sweep
   timer lands.
 - **No automated live-HCS verdict** — the first SYSTEM-task boundary failed
-  security review and is disabled. The `hcs` label stays absent; redesigning
+  security review and is removed. The `hcs` label stays absent; redesigning
   the privileged operation and an unforgeable result channel is a separate
   milestone, never a reason to loosen the hermetic gate or availability
   checks.
+- **The persistent runner is intentionally not administratively converged
+  after exposure.** [GitHub documents](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
+  that workflow code can persistently compromise a self-hosted runner, and the
+  Windows runner grants its service
+  identity control of the runner root when it installs the service. Tool or
+  runner upgrades therefore retire/audit or reimage baldur first; the
+  provisioner never executes runner-writable cargo, rustup, or runner files as
+  Administrator after the exposure seal exists.
+- **This contains compromise; it does not provide inter-job isolation.** A
+  hostile job can poison the warm target tree or other Network Service-writable
+  state for a later job. The no-secrets, no-admin, no-HCS, and hosted-producer
+  boundaries keep that compromise away from credentials, elevation, and
+  release provenance, but they do not turn a persistent public-PR worker into
+  a clean machine. GitHub's preferred model is a freshly provisioned
+  ephemeral/JIT runner; moving baldur to disposable Windows VMs is the
+  follow-on if required-check integrity must be isolated between jobs. Until
+  then, hosted Windows remains the immediate rollback and live HCS stays
+  manual.
 
 ## M6 rollout ledger
 
@@ -130,9 +202,9 @@ green.
 
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
-| M6.0 | baldur day-0 + provisioned (homelab-iac `provision-windows-runner.sh`) — **DONE 2026-08-22**: OpenSSH + fleet key, VirtualMachinePlatform + vmcompute auto, toolchain under `C:\tools`, credential sweep clean; the installed SYSTEM-task prototype was disabled after review round 2 rejected its trust boundary | task disabled before runner registration; exact Network Service identity is the only accepted default selftest principal | wipe the box |
+| M6.0 | baldur day-0 + provisioned (homelab-iac `provision-windows-runner.sh`) — **DONE 2026-08-22**: OpenSSH + fleet key, VirtualMachinePlatform + vmcompute auto, toolchain under protected `C:\tools`, credential sweep clean; the rejected SYSTEM-task prototype and its runner-writable tree were removed before registration; a temporary Limited task ran the exact bootstrap successfully as Network Service and was then removed | task/tree/helper service absent; exact bootstrap passes as Network Service outside Administrators and Hyper-V Administrators; static tools are read/execute and only cargo/rustup are runner-writable | wipe the box |
 | M6.1 | the integration PR merged (`infra/m6-windows-ci-lane`), `vars.WINDOWS_RUNNER` UNSET | hosted CI preserves the old prover-excluded clippy tripwire behavior; the next main push publishes `proxd-windows-x86_64`; `gh attestation verify` + per-platform resolver negative controls pass | revert the offending commit — the linux/macos lanes are untouched |
-| M6.2 | runner registered (`--register`), var still unset, privileged task absent/disabled | runner online; `runner-selftest-windows.yml` green under exact Network Service; runner labels remain `[self-hosted, proxenos-ci, windows, x64]` with no `hcs` | `config.sh remove` |
+| M6.2 | runner registered once (`--register`), var still unset, privileged task/tree/helper absent | private transaction label binds one API id; exact Network Service service/group checks pass before final labels become `[self-hosted, proxenos-ci, windows, x64]`; `runner-selftest-windows.yml` green; no `hcs` | keep/unset the var; disable/stop through trusted Windows APIs and delete only the recorded API id, then inspect/reimage — never execute runner-root `config.cmd` after exposure |
 | M6.3 | selfhost Windows consumer (PR B) merged | Mjolnir completes update → rollback → promote against a real published bundle; negative controls refused | revert PR B |
 | M6.4 | **FLIP** `vars.WINDOWS_RUNNER` | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
 

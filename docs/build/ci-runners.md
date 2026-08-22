@@ -47,8 +47,9 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
-- **A wedged self-hosted job** is bounded by `timeout-minutes` (linux 45,
-  macos 60, windows 90). If a box wedges repeatedly: unset its lever, then debug.
+- **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
+  macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
+  wedges repeatedly: unset its lever, then debug.
 - **Bundle consumption:** `selfhost update --from latest` resolves the
   newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,
   exact job-name match. Producers are hosted-only by trust design.
