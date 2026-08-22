@@ -184,29 +184,41 @@ Mjolnir and leaving §5.1.4 open remains the safe fallback.
   runner upgrades therefore retire/audit or reimage baldur first; the
   provisioner never executes runner-writable cargo, rustup, or runner files as
   Administrator after the exposure seal exists.
-- **This contains compromise; it does not provide inter-job isolation.** A
-  hostile job can poison the warm target tree or other Network Service-writable
-  state for a later job. The no-secrets, no-admin, no-HCS, and hosted-producer
-  boundaries keep that compromise away from credentials, elevation, and
-  release provenance, but they do not turn a persistent public-PR worker into
-  a clean machine. GitHub's preferred model is a freshly provisioned
-  ephemeral/JIT runner; moving baldur to disposable Windows VMs is the
-  follow-on if required-check integrity must be isolated between jobs. Until
-  then, hosted Windows remains the immediate rollback and live HCS stays
-  manual.
+- **This contains compromise; it does not provide inter-job isolation or a
+  public-PR boundary.** A hostile job can poison the warm target tree or other
+  Network-Service-writable state for a later job. No secrets, no admin, no HCS,
+  and hosted producers limit the blast radius, but do not make baldur clean.
+  Before go-public, `WINDOWS_RUNNER` is unset, the service is disabled through
+  trusted Windows APIs, and the recorded repo runner id is deleted through
+  GitHub's API — never by executing runner-root `config.cmd` after exposure.
+  Public PR/merge-queue Windows checks use the hosted `windows-latest`
+  tripwire. The full hermetic gate runs only in an
+  organization-group-restricted reviewed-main/manual workflow until a fresh
+  disposable Windows machine can be provisioned per job. `hcs` remains
+  unclaimed and live HCS remains manual. If losing the pre-merge hermetic gate
+  is unacceptable, the disposable worker is a prerequisite to public launch;
+  no guard or privilege boundary is relaxed to preserve coverage.
 
 ## M6 rollout ledger
 
 Each row independently revertible; none entered until the previous is
 green.
 
+**Current M6 stop: M6.3 is not implemented.** `tools/selfhost/selfhost`
+supports macOS and Linux service/install/update/rollback paths, but has no
+Windows consumer. Mjolnir therefore cannot perform M6.3's update → rollback →
+promote acceptance sequence against the hosted Windows bundle, and the serial
+ledger must not advance to the M6.4 routing flip. The automated scope delivered
+here remains the hermetic Windows gate; live HCS is still manual, with no `hcs`
+label or automated privileged verdict.
+
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
 | M6.0 | baldur day-0 + provisioned (homelab-iac `provision-windows-runner.sh`) — **DONE 2026-08-22**: OpenSSH + fleet key, VirtualMachinePlatform + vmcompute auto, toolchain under protected `C:\tools`, credential sweep clean; the rejected SYSTEM-task prototype and its runner-writable tree were removed before registration; a temporary Limited task ran the exact bootstrap successfully as Network Service and was then removed | task/tree/helper service absent; exact bootstrap passes as Network Service outside Administrators and Hyper-V Administrators; static tools are read/execute and only cargo/rustup are runner-writable | wipe the box |
 | M6.1 | the integration PR merged (`infra/m6-windows-ci-lane`), `vars.WINDOWS_RUNNER` UNSET | hosted CI preserves the old prover-excluded clippy tripwire behavior; the next main push publishes `proxd-windows-x86_64`; `gh attestation verify` + per-platform resolver negative controls pass | revert the offending commit — the linux/macos lanes are untouched |
 | M6.2 | runner registered once (`--register`), var still unset, privileged task/tree/helper absent | private transaction label binds one API id; exact Network Service service/group checks pass before final labels become `[self-hosted, proxenos-ci, windows, x64]`; `runner-selftest-windows.yml` green; no `hcs` | keep/unset the var; disable/stop through trusted Windows APIs and delete only the recorded API id, then inspect/reimage — never execute runner-root `config.cmd` after exposure |
-| M6.3 | selfhost Windows consumer (PR B) merged | Mjolnir completes update → rollback → promote against a real published bundle; negative controls refused | revert PR B |
-| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
+| M6.3 | **STOP — Windows selfhost consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir completes update → rollback → promote against a real published bundle and the negative controls refuse | revert the consumer PR; keep `WINDOWS_RUNNER` unset |
+| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — blocked until M6.3 is green | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job
