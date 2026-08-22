@@ -581,6 +581,15 @@ Boot — recovered from the pinned deployment, fixed by enrolling the ublue MOK
 green: CI runner, the llama → proxd chain end-to-end, the vouchered seat
 (8 members), and a full homelab-iac converge replay at zero changed.
 
+**Live-state correction, 2026-08-22:** `/proc/cmdline` again contains
+`processor.max_cstate=1`. Nothing in the recorded evidence identifies which
+later deployment restored it, so the history above is not rewritten into a
+guess. The parameter remains falsified and is not part of the accepted arm;
+homelab-iac's provision-time proof now verifies the compiled ACPI CPUIdle path,
+the effective suppression parameters, `current_driver=none`, and zero idle
+states without treating this karg as evidence. Remove the stale karg on the
+next planned host deployment/reboot.
+
 ## Follow-up (optional, pre-release)
 
 - **(B, do first if the runner is adopted)** codify the `systemd-nsresourced`
