@@ -201,24 +201,21 @@ Mjolnir and leaving §5.1.4 open remains the safe fallback.
 
 ## M6 rollout ledger
 
-Each row independently revertible; none entered until the previous is
-green.
-
-**Current M6 stop: M6.3 is not implemented.** `tools/selfhost/selfhost`
-supports macOS and Linux service/install/update/rollback paths, but has no
-Windows consumer. Mjolnir therefore cannot perform M6.3's update → rollback →
-promote acceptance sequence against the hosted Windows bundle, and the serial
-ledger must not advance to the M6.4 routing flip. The automated scope delivered
-here remains the hermetic Windows gate; live HCS is still manual, with no `hcs`
-label or automated privileged verdict.
+Each row is independently revertible. M6.0, M6.1, M6.2, and M6.4 are the
+serial **runner** rollout. M6.3 exercises the separately hosted-produced bundle
+on Mjolnir, an interactive Windows artifact-consumer seat that has never been a
+GitHub Actions runner; it is useful release-path acceptance but is not a baldur
+routing prerequisite. The automated scope delivered here remains the hermetic
+Windows gate. Live HCS is still manual, with no `hcs` label or automated
+privileged verdict.
 
 | # | milestone | acceptance criterion | rollback |
 |---|---|---|---|
 | M6.0 | baldur day-0 + provisioned (homelab-iac `provision-windows-runner.sh`) — **DONE 2026-08-22**: OpenSSH + fleet key, VirtualMachinePlatform + vmcompute auto, toolchain under protected `C:\tools`, credential sweep clean; the rejected SYSTEM-task prototype and its runner-writable tree were removed before registration; a temporary Limited task ran the exact bootstrap successfully as Network Service and was then removed | task/tree/helper service absent; exact bootstrap passes as Network Service outside Administrators and Hyper-V Administrators; static tools are read/execute and only cargo/rustup are runner-writable | wipe the box |
 | M6.1 | the integration PR merged (`infra/m6-windows-ci-lane`), `vars.WINDOWS_RUNNER` UNSET | hosted CI preserves the old prover-excluded clippy tripwire behavior; the next main push publishes `proxd-windows-x86_64`; `gh attestation verify` + per-platform resolver negative controls pass | revert the offending commit — the linux/macos lanes are untouched |
 | M6.2 | runner registered once (`--register`), var still unset, privileged task/tree/helper absent | private transaction label binds one API id; exact Network Service service/group checks pass before final labels become `[self-hosted, proxenos-ci, windows, x64]`; `runner-selftest-windows.yml` green; no `hcs` | keep/unset the var; disable/stop through trusted Windows APIs and delete only the recorded API id, then inspect/reimage — never execute runner-root `config.cmd` after exposure |
-| M6.3 | **STOP — Windows selfhost consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir completes update → rollback → promote against a real published bundle and the negative controls refuse | revert the consumer PR; keep `WINDOWS_RUNNER` unset |
-| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — blocked until M6.3 is green | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
+| M6.3 | **INDEPENDENT FOLLOW-UP — Windows artifact consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir, as a non-runner consumer host, completes update → health → rollback to LKG → health → reinstall/promote against a real published bundle and the negative controls refuse | revert the consumer PR; baldur routing is independent |
+| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — after M6.2 is green | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job

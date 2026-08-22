@@ -57,11 +57,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
-- **Windows rollout boundary:** M6 stops at M6.3 while
-  `tools/selfhost/selfhost` has no Windows install/update/rollback/promote
-  consumer. `WINDOWS_RUNNER` stays unset and M6.4 cannot start until that
-  acceptance sequence is real. Live HCS remains manual and `hcs` remains
-  unclaimed.
+- **Windows rollout boundary:** baldur routing depends on its own M6.2
+  registration and real runner-session selftest, not on Mjolnir. Mjolnir is a
+  separate Windows artifact-consumer seat; its missing
+  install/update/rollback/promote support remains an independent follow-up.
+  Live HCS remains manual and `hcs` remains unclaimed.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
