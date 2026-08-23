@@ -123,6 +123,8 @@ checkout:
 selfhost update --from latest              # newest ci.yml bundle from main
 selfhost update --from v0.24.1             # the bundle attached to that release
 selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst
+selfhost update --from run:12345678 --accept-unattested     # a branch-bundles run
+selfhost update --from branch:feat/x --accept-unattested    # newest run on that branch
 ```
 
 This exists because building on the target host is not free. `selfhost update`
@@ -177,16 +179,49 @@ installing it from a path, or verification will correctly reject it:
 selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst --tag v0.24.1
 ```
 
+**Branch bundles (`run:` / `branch:`) — unattested by design.** For pre-merge
+fleet testing, `.github/workflows/branch-bundles.yml` (dispatch:
+`gh workflow run branch-bundles.yml --ref <branch>`) builds the same three
+platform bundles from a branch head on hosted runners — with **no provenance
+attestation minted, deliberately**: attestations are a permanent public
+record, and unmerged branch heads that may never merge do not belong in it.
+The honest posture is "unattested test build, operator-acked":
+
+- `--accept-unattested` is required on **every** invocation (flag-only — no
+  env twin, so consent never outlives the decision). Without it the install
+  refuses loudly, naming the run id, branch, and head sha; the re-run with
+  the flag is therefore an informed acceptance of a concrete run. It is
+  refused for every other source, and `SELFHOST_ALLOW_UNATTESTED` ("I built
+  this file myself") does **not** substitute — the two hatches are distinct
+  on purpose.
+- Verification steps 1 and 4 above are replaced by the ack plus a cross-check
+  of the manifest's commit against the run's head sha (API-trust, not
+  cryptographic — exactly the trust the operator exercised by dispatching
+  the run). Steps 2, 3, and 5 run unchanged.
+- Nothing unattested can reach a seat through `latest` or a release tag:
+  those resolvers filter on `ci.yml`+main / `release.yml`+tag and verify
+  attestation fail-closed exactly as before. `run:` conversely refuses a
+  `ci.yml` run id — the trust mapping stays 1:1.
+- `status` shows the installed build's provenance (from the `.origin`
+  sidecar below) and warns while a branch bundle is current;
+  `update --from latest` restores an attested main build.
+
 **What lands on the seat.** Each install adds a stamped daemon *and* its
 matching client, plus the updater from the bundle:
 
 ```
 bin/proxd-<sha>                    the daemon
+bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
 bin/proxenos-test-client-<sha>     the client for THAT daemon
 bin/current -> proxd-<sha>         what the service runs
 bin/test-client -> …-<sha>         moves with `current`, never ahead of it
 bin/selfhost                       the updater, refreshed from the bundle
 ```
+
+The `.origin` sidecar is written on **every** install (so absence means
+exactly "pre-sidecar install") and is what `status` and `promote` read to
+show — and warn about — an unattested branch build. It retires with its
+binary at prune.
 
 `test-client` moving with `current` is load-bearing: `register_backend` and the
 alias commands talk to the running daemon's state, so a rollback that left a
@@ -360,6 +395,11 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_OMLX_ENDPOINT` | `http://127.0.0.1:8000/v1` | oMLX backend to register / probe |
 | `SELFHOST_SMOKE_PORT` | `8646` | Throwaway port for the isolated smoke boot |
 | `SELFHOST_KEEP` | `5` | Stamped binaries to keep (plus current/lkg) |
+| `SELFHOST_ARTIFACT` | _(unset)_ | Env twin of `--from <path>` (a bundle tarball on disk) |
+| `SELFHOST_ARTIFACT_REF` | _(unset)_ | Env twin of `--from` for the fetched forms (`latest`, a tag, `run:`, `branch:`) |
+| `SELFHOST_ARTIFACT_TAG` | _(unset)_ | Env twin of `--tag` (names the release a local file came from) |
+| `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
+| `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
 | `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = local oMLX). |

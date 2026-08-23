@@ -17,4 +17,7 @@ tools/selfhost/selfhost $ARGUMENTS
 If `$ARGUMENTS` is empty, run `tools/selfhost/selfhost status`. Show the output
 verbatim. Common verbs: `status` (health + sha's), `update` (rebuild from the
 current tree and restart, with auto-rollback on failure), `rollback`, `promote`.
-See the `selfhost` skill or `tools/selfhost/README.md` for the full lifecycle.
+`update --from run:/branch:` installs an UNATTESTED branch bundle gated on
+`--accept-unattested` — never add that flag yourself; surface the refusal to
+the human. See the `selfhost` skill or `tools/selfhost/README.md` for the
+full lifecycle.
