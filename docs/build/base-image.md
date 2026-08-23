@@ -301,7 +301,11 @@ change):
 #     bzImage + initrd.img; mirroring the macOS embed; .hash-sentinel unpack + an
 #     icacls S-1-5-83-0 RX grant), and build.rs consumes it through
 #     PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the Linux kernel + ext4/VHDX rootdisk
-#     are unbuildable on a Windows host).
+#     are unbuildable on a Windows host). CI's guest-image-windows job caches
+#     this bzImage keyed on build-kernel.sh's hash and verifies every restore
+#     (and gates every save) against the sha above — a kernel repin must update
+#     the WINGUEST_BZIMAGE_SHA256 constant in ci.yml in the same commit as this
+#     baseline.
 #
 #   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — RE-CAPTURED
 #     2026-07-22 on x86_64 Odin via assets/windows-guest/build.sh at the

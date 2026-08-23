@@ -1088,8 +1088,55 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write # gh cache delete evicts a sha-mismatched kernel entry
+    env:
+      # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
+      # HCS guest kernel"). The kernel cache below verifies every restore —
+      # and gates every save — against it. A kernel repin updates this
+      # constant and the doc baseline in the same commit.
+      WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the kernel cache (bzImage)
+        # ~17 of this job's ~20 minutes rebuild linux-6.6.87 from source,
+        # and build-kernel.sh is the kernel's ONLY in-repo input (the
+        # KERNEL_VERSION pin + the inline CONFIG deltas both live there), so
+        # the key is exactly that file's hash. build.sh phase [5/6] skips
+        # the kernel build whenever $OUT_DIR/bzImage already exists — the
+        # restore IS the integration; the rootfs/entrypoint half keeps
+        # rebuilding every run, so nothing workspace-derived can go stale.
+        # No restore-keys: a different script version's kernel is never an
+        # acceptable fallback.
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/bzImage
+          key: winguest-kernel-${{ runner.os }}-${{ hashFiles('assets/windows-guest/build-kernel.sh') }}
+      - name: Verify the restored bzImage against the doc baseline
+        # The cache-restore checkpoint in the existing integrity trio (doc
+        # baseline pin / runtime .hash sentinel): a restore that does not
+        # match the pinned sha — corruption, truncation (build.sh's
+        # presence hatch is -f, not -s), or a poisoned entry — is evicted
+        # and rebuilt, never shipped and never failed on.
+        id: kernel-verify
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c; then
+            echo "restored bzImage matches the doc-baseline sha"
+          else
+            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256; evicting the cache entry and rebuilding from source"
+            # Entries are immutable and access-refreshed: without eviction a
+            # bad entry would force this rebuild on every future run.
+            gh cache delete "$KERNEL_CACHE_KEY" --repo "$GITHUB_REPOSITORY" || true
+            rm -f "${OUT_DIR}/bzImage"
+            echo "evicted=true" >>"$GITHUB_OUTPUT"
+          fi
       - name: Rust toolchain (rust-toolchain.toml)
         # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
         # list; the kernel builds inside the Containerfile stages.
@@ -1110,6 +1157,30 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/windows-guest/build.sh
+      - name: Gate the kernel cache save on the doc baseline
+        # Only a freshly built kernel is a save candidate (miss, or the
+        # mismatch eviction above), and only when its bytes match the pin:
+        # caching a drifted build (the unpinned trixie-slim toolchain moved,
+        # or a repin forgot this constant) would silently enshrine the
+        # wrong expectation — a loud every-run rebuild is the honest state
+        # until the pin is reconciled. The artifact still ships either way,
+        # exactly as before the cache existed.
+        id: kernel-fresh
+        if: steps.kernel-cache.outputs.cache-hit != 'true' || steps.kernel-verify.outputs.evicted == 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c; then
+            echo "cacheable=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::freshly built bzImage does not match WINGUEST_BZIMAGE_SHA256; not caching it (reconcile the pin with docs/build/base-image.md)"
+            echo "cacheable=false" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.kernel-fresh.outputs.cacheable == 'true'
+        with:
+          path: ${{ runner.temp }}/guest/bzImage
+          key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-guest-image
