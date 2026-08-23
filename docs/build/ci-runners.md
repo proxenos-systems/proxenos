@@ -41,7 +41,7 @@ untrusted code.
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, `linux-app-build`, nightly refresh | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane | `self-hosted-ci-runner-macos.md` |
-| baldur (Windows 11 Pro, x64; registration pending M6.2) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed pending a reviewed elevation design) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
+| baldur (Windows 11 Pro, x64; registered 2026-08-23, runner id 26) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed pending a reviewed elevation design) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
