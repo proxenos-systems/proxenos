@@ -108,7 +108,9 @@ TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
 # The point is that a seat needs no Rust toolchain and no checkout: `selfhost`
 # itself ships inside the bundle, so the script that installs the next one
 # arrives in this one. Building on the target host is what OOM-killed a frigg
-# CI guest on 2026-08-18.
+# CI guest on 2026-08-18. `--from run:<id>` / `branch:<name>` install an
+# UNATTESTED pre-merge bundle from a branch-bundles.yml dispatch, gated on the
+# per-invocation --accept-unattested ack (see usage).
 #
 # REPO_ROOT is only meaningful when this script is running from a checkout. A
 # copy installed into $BIN_DIR resolves it to nonsense, so the paths that need a
@@ -151,6 +153,22 @@ ARTIFACT_SIGNED=""
 # its tag, and verifying it against ci.yml@main would reject a perfectly good
 # bundle.
 ARTIFACT_TAG="${SELFHOST_ARTIFACT_TAG:-}"
+# The unattested branch-bundle lane (`--from run:<id>` / `branch:<name>`).
+# ACK_UNATTESTED is --accept-unattested — per-invocation, deliberately with NO
+# env twin: an exported variable is ambient consent that outlives the decision
+# it acked, and the whole point of the flag is that the operator types the
+# acceptance every time. Distinct from SELFHOST_ALLOW_UNATTESTED, which means
+# "I built this file myself" and never covers a CI branch bundle.
+ACK_UNATTESTED=0
+ARTIFACT_UNATTESTED=0
+ARTIFACT_RUN_ID=""
+ARTIFACT_RUN_BRANCH=""
+ARTIFACT_RUN_SHA=""
+# COUPLING CONTRACT with .github/workflows/branch-bundles.yml: its `name:`
+# stays exactly "Branch bundles" (run: validates workflowName against it) and
+# its job ids mirror ci.yml's producers (branch: resolves by exact job name).
+BB_WORKFLOW_FILE="branch-bundles.yml"
+BB_WORKFLOW_NAME="Branch bundles"
 ATTESTED=0
 ATTESTED_TARBALL=""
 # The workflow + ref a bundle's attestation must name. Set once, then restated
@@ -397,10 +415,24 @@ manifest_field() {
         | head -1
 }
 
+# The explicit operator ack for the unattested branch-bundle lane. Called from
+# the run: fetch arm (a courtesy — refuse before the ~160 MB download) and from
+# prepare_artifact's provenance block (the authoritative gate). No-op for every
+# attested source.
+require_unattested_ack() {
+    [ "$ARTIFACT_UNATTESTED" = 1 ] || return 0
+    [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ] \
+        && warn "SELFHOST_ALLOW_UNATTESTED is for a bundle you built yourself; it does NOT cover a CI branch bundle and is ignored here"
+    [ "$ACK_UNATTESTED" = 1 ] \
+        || die "refusing run ${ARTIFACT_RUN_ID}: it is an UNATTESTED branch bundle (${BB_WORKFLOW_FILE} on '${ARTIFACT_RUN_BRANCH}' at ${ARTIFACT_RUN_SHA}). CI deliberately mints no provenance for branch builds — nothing cryptographic binds these bytes to reviewed code. If you dispatched this run yourself and accept that, re-run with --accept-unattested (per invocation; SELFHOST_ALLOW_UNATTESTED does not apply)"
+    return 0
+}
+
 # Download a bundle from GitHub. `latest` takes the newest successful
-# proxd-artifact run on main; anything else is treated as a release tag.
-# Sets FETCHED_TARBALL rather than echoing it — this function logs progress to
-# stdout, so a command substitution would capture the log lines too.
+# proxd-artifact run on main; `run:<id>` / `branch:<name>` take an UNATTESTED
+# branch-bundles.yml run (ack-gated); anything else is treated as a release
+# tag. Sets FETCHED_TARBALL rather than echoing it — this function logs
+# progress to stdout, so a command substitution would capture the log lines too.
 FETCHED_TARBALL=""
 fetch_artifact() {
     local ref="$1" os arch dest name run_id
@@ -410,18 +442,77 @@ fetch_artifact() {
         || die "gh is required to fetch a bundle (install it, or pass --from <path>)"
     dest="$(mktemp -d)"
     SELFHOST_TMPDIRS+=("$dest")
-    if [ "$ref" = latest ]; then
-        # A tag from --tag or SELFHOST_ARTIFACT_TAG describes a LOCAL file's
-        # origin. Carried into a `latest` fetch it would download a main
-        # artifact and then demand release.yml provenance for it — a refusal
-        # that looks like a broken artifact rather than a misused flag.
-        [ -n "$ARTIFACT_TAG" ] \
-            && warn "ignoring --tag/SELFHOST_ARTIFACT_TAG ($ARTIFACT_TAG): it applies to a local --from <path>, not to 'latest'"
-        ARTIFACT_TAG=""
-    else
-        ARTIFACT_TAG="$ref"
+    case "$ref" in
+        latest | run:* | branch:*)
+            # A tag from --tag or SELFHOST_ARTIFACT_TAG describes a LOCAL
+            # file's origin. Carried into a fetch it would download an
+            # artifact and then demand release.yml provenance for it — a
+            # refusal that looks like a broken artifact rather than a misused
+            # flag.
+            [ -n "$ARTIFACT_TAG" ] \
+                && warn "ignoring --tag/SELFHOST_ARTIFACT_TAG ($ARTIFACT_TAG): it applies to a local --from <path>, not to '$ref'"
+            ARTIFACT_TAG=""
+            ;;
+        *) ARTIFACT_TAG="$ref" ;;
+    esac
+    if [ "${ref#branch:}" != "$ref" ]; then
+        # branch:<name> is sugar over run:<id>: resolve the newest
+        # branch-bundles run on that branch whose job for THIS platform
+        # succeeded, then continue exactly as run:. Resolution happens BEFORE
+        # the ack check downstream, so the operator always acks a concrete
+        # run id, never a class of runs. Same exact-name / completed-not-
+        # success posture as `latest` below.
+        local bb_branch="${ref#branch:}"
+        [ -n "$bb_branch" ] || die "branch: needs a branch name"
+        info "resolving the newest $BB_WORKFLOW_FILE run on '$bb_branch' with a successful proxd-artifact-${os} job..."
+        # `|| true`: under pipefail a gh failure (no such workflow yet, no
+        # network) would abort the substitution and exit with NO diagnostic;
+        # an empty run_id falls through to the die below instead.
+        run_id="$(gh run list --repo "$GH_REPO" --workflow "$BB_WORKFLOW_FILE" --branch "$bb_branch" \
+            --status completed --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
+            | while read -r id; do
+                  if gh run view "$id" --repo "$GH_REPO" --json jobs \
+                       --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | .conclusion" 2>/dev/null \
+                       | grep -qx "success"; then
+                      echo "$id"; break
+                  fi
+              done || true)"
+        [ -n "$run_id" ] || die "no completed $BB_WORKFLOW_FILE run on '$bb_branch' has a successful proxd-artifact-${os} job (branch bundles expire after 7 days; dispatch one with: gh workflow run $BB_WORKFLOW_FILE --ref $bb_branch)"
+        info "resolved branch:$bb_branch -> run:$run_id"
+        ref="run:$run_id"
     fi
-    if [ "$ref" = latest ]; then
+    if [ "${ref#run:}" != "$ref" ]; then
+        run_id="${ref#run:}"
+        [ -n "$run_id" ] || die "run: needs a workflow run id"
+        local run_meta run_wf
+        run_meta="$(gh run view "$run_id" --repo "$GH_REPO" \
+            --json workflowName,headBranch,headSha \
+            --jq '[.workflowName, .headBranch, .headSha] | join("\n")' 2>/dev/null)" \
+            || die "gh run view failed for run $run_id (wrong id, or no access to $GH_REPO)"
+        { read -r run_wf; read -r ARTIFACT_RUN_BRANCH; read -r ARTIFACT_RUN_SHA; } <<<"$run_meta"
+        # run:/branch: is the UNATTESTED lane, 1:1 with the ack. A ci.yml or
+        # release run id is refused rather than routed to the attested path:
+        # `latest` and <tag> already cover those, and keeping the mapping
+        # closed means the ack is never presented for an attested source.
+        [ "$run_wf" = "$BB_WORKFLOW_NAME" ] \
+            || die "run $run_id is a '$run_wf' run, not a '$BB_WORKFLOW_NAME' run — --from run: installs ONLY unattested branch bundles; for a main build use --from latest, for a release use --from <tag>"
+        # Per-job, not run-level: the platforms finish ~40 minutes apart, and
+        # an in-progress run whose job for THIS platform already succeeded is
+        # installable now (which is why this arm does not filter on run
+        # status the way branch: resolution does).
+        gh run view "$run_id" --repo "$GH_REPO" --json jobs \
+            --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | .conclusion" 2>/dev/null \
+            | grep -qx "success" \
+            || die "run $run_id has no successful proxd-artifact-${os} job (still running, failed, or never produced this platform)"
+        ARTIFACT_UNATTESTED=1
+        ARTIFACT_RUN_ID="$run_id"
+        # Courtesy ack check before the ~160 MB download; prepare_artifact's
+        # copy of this call is the authoritative gate.
+        require_unattested_ack
+        info "downloading $name from $BB_WORKFLOW_FILE run $run_id ('$ARTIFACT_RUN_BRANCH' @ $ARTIFACT_RUN_SHA)..."
+        gh run download "$run_id" --repo "$GH_REPO" --name "$name" --dir "$dest" \
+            || die "gh run download failed for run $run_id"
+    elif [ "$ref" = latest ]; then
         info "resolving the newest $name artifact on main..."
         # THIS platform's job must have SUCCEEDED, not merely appeared — and
         # "this platform's job" is an EXACT name match on proxd-artifact-<os>.
@@ -475,10 +566,22 @@ acquire() {
             # that tag instead of ci.yml at main.
             --tag)    ARTIFACT_TAG="${2:?--tag needs a release tag}"; shift 2 ;;
             --tag=*)  ARTIFACT_TAG="${1#--tag=}"; shift ;;
+            # The per-invocation ack for an unattested branch bundle
+            # (--from run:/branch:). Flag-only on purpose — no env twin.
+            --accept-unattested) ACK_UNATTESTED=1; shift ;;
             *)        die "unknown argument: $1 (try 'selfhost help')" ;;
         esac
     done
     [ -z "$from" ] && from="$ARTIFACT"
+    # The ack is scoped to the unattested branch lane. Refusing it anywhere
+    # else keeps the mapping closed: the flag can never be presented for (or
+    # habituated onto) a source whose provenance verifies fail-closed.
+    if [ "$ACK_UNATTESTED" = 1 ]; then
+        case "$from" in
+            run:* | branch:*) : ;;
+            *) die "--accept-unattested only applies to --from run:<id> / branch:<name>; attested sources (latest, a release tag, a local path) never need it" ;;
+        esac
+    fi
     if [ -z "$from" ]; then build; return 0; fi
     if [ -f "$from" ]; then
         prepare_artifact "$from"
@@ -509,7 +612,17 @@ prepare_artifact() {
     # on. The expected pair depends on which lane produced it: dev bundles come
     # from ci.yml on refs/heads/main, release bundles from release.yml at the
     # tag that was asked for.
-    if [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ]; then
+    if [ "$ARTIFACT_UNATTESTED" = 1 ]; then
+        # The unattested-BY-DESIGN branch lane (--from run:/branch:): CI mints
+        # no provenance off main, so there is nothing to verify — the explicit
+        # operator ack replaces the attestation. The fetch-side check was a
+        # download-cost courtesy; this is the authoritative gate, kept in the
+        # same block as every other provenance decision. Everything below the
+        # provenance block (SHA256SUMS, os/arch, git_sha) still runs, plus the
+        # run-headSha cross-check further down.
+        require_unattested_ack
+        warn "installing an UNATTESTED branch bundle: run ${ARTIFACT_RUN_ID}, branch '${ARTIFACT_RUN_BRANCH}', commit ${ARTIFACT_RUN_SHA} — 'selfhost update --from latest' restores an attested main build"
+    elif [ "${SELFHOST_ALLOW_UNATTESTED:-0}" = 1 ]; then
         warn "SELFHOST_ALLOW_UNATTESTED=1 — skipping provenance verification"
     elif command -v gh >/dev/null 2>&1; then
         if [ -n "$ARTIFACT_TAG" ]; then
@@ -585,6 +698,18 @@ prepare_artifact() {
             --signer-workflow "$ATT_WORKFLOW" --source-ref "$ATT_REF" \
             --source-digest "$m_sha_full" >/dev/null 2>&1 \
             || die "no single attestation binds this bundle to ${ATT_WORKFLOW} @ ${ATT_REF} at commit ${m_sha_full} — refusing to install"
+    elif [ "$ARTIFACT_UNATTESTED" = 1 ]; then
+        # The attested path binds the manifest's commit to the provenance
+        # certificate; here the binding is the run's headSha from the GitHub
+        # API — honest but NOT cryptographic (the API and artifact storage
+        # are exactly the trust the operator accepted with the ack). It
+        # catches a wrong-artifact mixup, not a malicious server.
+        local m_sha_full
+        m_sha_full="$(manifest_field "$payload/manifest.json" git_sha_full)"
+        [ -n "$m_sha_full" ] \
+            || die "manifest has no git_sha_full, so the bundle cannot be tied to run ${ARTIFACT_RUN_ID} — refusing to install"
+        [ "$m_sha_full" = "$ARTIFACT_RUN_SHA" ] \
+            || die "manifest claims commit ${m_sha_full} but run ${ARTIFACT_RUN_ID} built ${ARTIFACT_RUN_SHA} — wrong artifact for this run, refusing to install"
     fi
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
@@ -655,11 +780,39 @@ build() {
 # such per-binary signing step (the Secret Service keys by service name, not
 # binary identity). Echoes the stamped path.
 stamp() {
-    local stamp stamped codesign_sh
+    local stamp stamped codesign_sh origin attested_flag
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
     cp "$BUILT" "$stamped"
     chmod +x "$stamped"
+
+    # Provenance sidecar — the durable record of where this binary came from
+    # (the unpacked manifest dies with its tempdir, so the filename sha was
+    # previously the ONLY surviving identity). Written on EVERY install, so
+    # absence means exactly "pre-sidecar install"; status and promote read it
+    # via the current/lkg symlink target, so rollback needs no bookkeeping —
+    # rolling back to a branch build shows it as one automatically.
+    if [ "$ARTIFACT_UNATTESTED" = 1 ]; then
+        origin="branch-bundle"; attested_flag=no
+    elif [ "$ATTESTED" = 1 ] && [ -n "$ARTIFACT_TAG" ]; then
+        origin="release:${ARTIFACT_TAG}"; attested_flag=yes
+    elif [ "$ATTESTED" = 1 ]; then
+        origin="ci-main"; attested_flag=yes
+    elif [ -n "$ARTIFACT_DIR" ]; then
+        origin="local-file-unattested"; attested_flag=no
+    else
+        origin="local-build"; attested_flag=no
+    fi
+    {
+        printf 'origin=%s\n' "$origin"
+        printf 'attested=%s\n' "$attested_flag"
+        if [ "$origin" = branch-bundle ]; then
+            printf 'run_id=%s\n' "$ARTIFACT_RUN_ID"
+            printf 'branch=%s\n' "$ARTIFACT_RUN_BRANCH"
+            printf 'head_sha=%s\n' "$ARTIFACT_RUN_SHA"
+        fi
+        printf 'installed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } >"$stamped.origin"
 
     # The test-client is installed BESIDE the daemon, not left in target/. On a
     # seat with no checkout that is the only copy there is, and without it
@@ -921,17 +1074,49 @@ link_sha() {
     if [ -n "$t" ]; then basename "$t" | sed 's/^proxd-//'; else printf '(none)'; fi
 }
 
+# One key from a stamped binary's .origin sidecar; empty when the install
+# predates the sidecar or the key is absent. Same sed idiom as manifest_field:
+# this must work on a bare seat with nothing installed.
+origin_field() {
+    local file="$1" key="$2"
+    [ -f "$file" ] || return 0
+    sed -n "s/^${key}=//p" "$file" | head -1
+}
+
+# One-line provenance summary for a stamped binary; empty for a pre-sidecar
+# install (status omits the line rather than guessing).
+origin_summary() {
+    local target="$1" o
+    [ -n "$target" ] && [ -f "$target.origin" ] || return 0
+    o="$(origin_field "$target.origin" origin)"
+    case "$o" in
+        branch-bundle)
+            printf "UNATTESTED branch bundle — branch '%s', run %s, commit %s" \
+                "$(origin_field "$target.origin" branch)" \
+                "$(origin_field "$target.origin" run_id)" \
+                "$(origin_field "$target.origin" head_sha)" ;;
+        ci-main)               printf 'attested (ci.yml @ main)' ;;
+        release:*)             printf 'attested (release.yml @ %s)' "${o#release:}" ;;
+        local-file-unattested) printf 'local file, unattested (SELFHOST_ALLOW_UNATTESTED)' ;;
+        local-build)           printf 'built on this seat' ;;
+        *)                     printf '%s' "$o" ;;
+    esac
+}
+
 prune() {
     local keep_current keep_lkg f
     keep_current="$(readlink "$CURRENT" 2>/dev/null || true)"
     keep_lkg="$(readlink "$LKG" 2>/dev/null || true)"
     # ls -t for mtime ordering (BSD find has no portable -printf); stamped names
-    # are alphanumeric+dash, so word-splitting is safe here.
-    # shellcheck disable=SC2012
-    ls -t "$BIN_DIR"/proxd-* 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r f; do
+    # are alphanumeric+dash, so word-splitting is safe here. The .origin
+    # sidecars match the proxd-* glob and must not count against KEEP or skew
+    # the mtime ordering, so they are filtered out and instead retire with
+    # their binary below.
+    # shellcheck disable=SC2012,SC2010
+    ls -t "$BIN_DIR"/proxd-* 2>/dev/null | grep -v '\.origin$' | tail -n +$((KEEP + 1)) | while read -r f; do
         [ "$f" = "$keep_current" ] && continue
         [ "$f" = "$keep_lkg" ] && continue
-        rm -f "$f"
+        rm -f "$f" "$f.origin"
         # The client is versioned alongside its daemon, so it retires with it —
         # otherwise every update leaves one behind forever and the retention
         # bound only ever applied to half the installation.
@@ -1026,6 +1211,10 @@ cmd_promote() {
     [ -e "$CURRENT" ] || die "nothing installed to promote"
     local target
     target="$(readlink "$CURRENT")"
+    # Warn, never refuse: lkg is the operator's judgment call, but promoting
+    # an unattested branch build to the rollback anchor deserves a loud note.
+    [ "$(origin_field "$target.origin" origin)" = branch-bundle ] \
+        && warn "promoting an UNATTESTED branch build ('$(origin_field "$target.origin" branch)' @ $(origin_field "$target.origin" head_sha)) to lkg"
     ln -sfn "$target" "$LKG"
     ok "promoted $(link_sha "$LKG") to last-known-good"
 }
@@ -1053,9 +1242,13 @@ cmd_app_stop() {
 }
 
 cmd_status() {
-    local cur lkg dcode dstate ocode astate
+    local cur lkg dcode dstate ocode astate cur_target lkg_target prov lkg_prov
     cur="$(link_sha "$CURRENT")"
     lkg="$(link_sha "$LKG")"
+    cur_target="$(readlink "$CURRENT" 2>/dev/null || true)"
+    lkg_target="$(readlink "$LKG" 2>/dev/null || true)"
+    prov="$(origin_summary "$cur_target")"
+    lkg_prov="$(origin_summary "$lkg_target")"
     if [ "$OS" = Darwin ]; then
         if svc_loaded; then dstate="loaded"; else dstate="not loaded"; fi
     else
@@ -1071,7 +1264,11 @@ cmd_status() {
 
     echo   "Proxenos self-hosted daemon ($SELFHOST_HOME)"
     printf '  current build : %s\n' "$cur"
+    # Provenance from the .origin sidecar; omitted for a pre-sidecar install.
+    [ -n "$prov" ] && printf '  provenance    : %s\n' "$prov"
     printf '  lkg build     : %s\n' "$lkg"
+    [ "$cur" != "$lkg" ] && [ -n "$lkg_prov" ] && [ "$lkg_prov" != "$prov" ] \
+        && printf '  lkg provenance: %s\n' "$lkg_prov"
     if [ "$OS" = Darwin ]; then
         printf '  LaunchAgent   : %s (%s)\n' "$dstate" "$LABEL"
     else
@@ -1089,6 +1286,8 @@ cmd_status() {
             | grep -oE '"id":"[^"]+"' | sed 's/.*:"//;s/"$//;s/^/    - /' || true
     fi
 
+    [ "$(origin_field "$cur_target.origin" origin)" = branch-bundle ] \
+        && warn "current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build."
     [ "$cur" != "$lkg" ] && warn "current ($cur) != lkg ($lkg) — running an unpromoted build."
     [ "$ocode" != 200 ] && warn "oMLX is unreachable at $OMLX_BASE — start it (port 8000) for inference to route."
     return 0
@@ -1159,14 +1358,28 @@ Usage: tools/selfhost/selfhost <command> [args]
       latest         newest bundle from a successful ci.yml run on main
       <tag>          the bundle attached to that GitHub release
       <path>         a bundle tarball already on disk
+      run:<id>       an UNATTESTED bundle from a branch-bundles.yml dispatch
+                     (requires --accept-unattested, every invocation)
+      branch:<name>  newest successful branch-bundles.yml run on that branch,
+                     then as run:<id>
   --tag <tag> pairs with a local <path> to say the file came from that RELEASE.
   Without it a local file is checked against ci.yml@main and a release asset is
-  correctly rejected. Ignored (with a warning) for latest and for <tag> forms.
+  correctly rejected. Ignored (with a warning) for latest, run:, branch:, and
+  <tag> forms.
 
   Provenance, checksums, the commit the manifest claims, and os/arch are all
   verified before the daemon is swapped; any failure leaves the running daemon
   untouched. A bundle you built yourself has no attestation — install it with
   SELFHOST_ALLOW_UNATTESTED=1, and only then.
+
+  Branch bundles (run:/branch:) are unattested BY DESIGN — CI mints no
+  provenance off main. --accept-unattested is the explicit per-invocation ack
+  (flag-only, no env twin on purpose) and is refused for every other source;
+  SELFHOST_ALLOW_UNATTESTED covers only a bundle you built yourself — neither
+  substitutes for the other. Checksums, os/arch, and the manifest commit
+  (cross-checked against the run's head sha) still verify; `status` shows the
+  installed build's provenance, and `update --from latest` restores an
+  attested main build.
   rollback           point current back to lkg -> restart. Instant recovery.
   promote            mark the running build as lkg (after you confirm it's good)
   status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
