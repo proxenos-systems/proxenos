@@ -29,9 +29,25 @@ Within `0.x`:
   bumps stay rare and land at natural release points.
 - Nothing in code reads the digits beyond monotonic ordering: the app updater and the
   Linux daemon-refresh guard need only "newer than"; `tools/selfhost` stamps builds by
-  git SHA. A bump therefore has exactly three obligations — stay monotonic, update the
-  CLAUDE.md citation in the same commit (see "CI lockstep"), and, at release time,
-  match a `v<version>` git tag.
+  git SHA. A bump therefore has exactly four obligations — stay monotonic, update the
+  CLAUDE.md citation in the same commit (see "CI lockstep"), leave the closing merge's
+  bundle producers green (below), and, at release time, match a `v<version>` git tag.
+- **A version rev's close includes its artifacts** (rule added 2026-08-23). The three
+  bundle producer chains (`proxd-artifact-linux`, `guest-image-macos` →
+  `proxd-artifact-macos`, `guest-image-windows` → `proxd-artifact-windows`) run on
+  every merge to main; on the merge that carries a version bump, the close is not
+  claimed until that run's three producers are green. GitHub cannot gate the merge on
+  post-merge jobs, so this is procedural: a failed producer means fix-forward, and the
+  close text records the fix commit. The point is that every version the ledger names
+  has installable, attested bundles behind it.
+- **Released bytes are unique per version** (rule added 2026-08-23). Anything
+  distributed *as* "the build of version V" — a tagged `release.yml` artifact, or a
+  fleet-wide install treated as V's release — is ONE set of bytes; shipping different
+  bytes under the same V requires the patch bump first. Ordinary dev bundles are
+  exempt by construction: they are identified by git sha
+  (`proxd-<os>-<arch>-<sha>.tar.zst`), many shas legitimately share a version between
+  closes, and the sha stamp — not the version — is their identity. The branch-bundles
+  lane (unattested, sha-identified, opt-in; PR #281) is never a release vehicle.
 
 **`1.0.0` is the first stable public release** — NOT mere feature-completeness
 (reached at `0.8.0`). We deliberately stay `0.x` until the first external party we
