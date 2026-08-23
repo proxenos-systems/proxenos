@@ -155,6 +155,39 @@ read a result it cannot forge. Either design needs a separate review and a
 recorded passing verdict before `hcs` is claimed. Keeping live HCS manual on
 Mjolnir and leaving §5.1.4 open remains the safe fallback.
 
+## What the first routed runs found
+
+The §5.1 gap was not theoretical. Hermetic `cfg(windows)` code had never
+been compiled, tested, or documented by CI, and routing the lane surfaced
+five genuine pre-existing defects before it could go green — each fixed,
+none worked around:
+
+1. **`shell: powershell` cannot load a step body** under this box's
+   `Restricted` execution policy (PR #278). Caught by the §4.4 selftest
+   *before* the flip, so it never held the required check hostage.
+2. **`windows_seam::host_pipe_dacl_…` matched a raw SID** against a
+   descriptor Windows serializes with well-known aliases (`S-1-5-20` →
+   `NS`) — it could only ever pass for an interactive user, and the
+   runner's service identity is exactly the case it could not read. The
+   DACL under test was correct throughout.
+3. **The SDDL length counts its terminating NUL**, so the trustee parsed
+   out as `"NS)"`; `read_dacl_sddl` had carried the same trailing NUL
+   since it was written, harmless only because its callers use
+   `contains()`.
+4. **Four rustdoc intra-doc links** in `proxenos-ipc` and
+   `proxenos-hcs-helper` pointing at private items.
+5. **Ten more in `proxenos-sandbox`**, reachable only once (4) unblocked
+   rustdoc's traversal — three naming items that do not exist on this
+   target at all (`native_macos_vm`, `bind_uds`).
+
+Two lessons worth keeping. Defects (4) and (5) arrived in waves because a
+crate that fails to document blocks its dependents, so "the lane is green"
+is only trustworthy after a run with no `could not document` line. And
+(2) is the sharper one: a platform-gated test that has only ever run under
+one identity proves less than its name suggests — the assertion was
+correct, its instrument was not, and only executing it somewhere new
+distinguished the two.
+
 ## Known limits (accepted at M6)
 
 - **No disk eviction timer** — the bootstrap disk floor (60 GB against a
@@ -224,7 +257,7 @@ privileged verdict.
 | M6.1 | the integration PR merged (`infra/m6-windows-ci-lane`, PR #277 at `5eb48b5`), `vars.WINDOWS_RUNNER` UNSET — **DONE 2026-08-23**: the hosted `windows` job ran the unchanged tripwire (rust-cache + protoc + prover-excluded clippy; all six self-hosted steps skipped), and main run `32608318168` published `proxd-windows-x86_64-5eb48b5.tar.zst` (126 MB, `proxd.exe` + `proxenos-hcs-helper.exe` + `proxenos-test-client.exe`) | hosted CI preserves the old prover-excluded clippy tripwire behavior; the next main push publishes `proxd-windows-x86_64`; `gh attestation verify` resolves `workflow=.github/workflows/ci.yml ref=refs/heads/main` and both negative controls refuse (wrong repo → 404; one flipped byte → 404 on the changed digest), proving the verify discriminates rather than passing vacuously | revert the offending commit — the linux/macos lanes are untouched |
 | M6.2 | runner registered once (`--register`), var still unset, privileged task/tree/helper absent — **DONE 2026-08-23**: runner id 26 online; package sha256 `d59123a4…` matched the pin before the sole elevated `config.cmd`; service `actions.runner.proxenos-systems-proxenos.baldur` Running/Auto as `NT AUTHORITY\NETWORK SERVICE` from `C:\ProgramData\pxr\bin\RunnerService.exe`; sole member of `GITHUB_ActionsRunner_Gb00f1` is S-1-5-20; Hyper-V Administrators empty | private transaction label binds one API id; exact Network Service service/group checks pass before final labels become `[self-hosted, proxenos-ci, windows, x64]`; `runner-selftest-windows.yml` green — 31/31 assertions under a real Network Service runner session (run `32610894807`); no `hcs`. GitHub renders the built-in label as `X64`; `runs-on` matching is case-insensitive, so the workflow's `x64` selects it | keep/unset the var; disable/stop through trusted Windows APIs and delete only the recorded API id, then inspect/reimage — never execute runner-root `config.cmd` after exposure |
 | M6.3 | **INDEPENDENT FOLLOW-UP — Windows artifact consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir, as a non-runner consumer host, completes update → health → rollback to LKG → health → reinstall/promote against a real published bundle and the negative controls refuse | revert the consumer PR; baldur routing is independent |
-| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — after M6.2 is green; **FLIPPED 2026-08-23**, `["self-hosted","proxenos-ci","windows","x64"]`. The first routed run is COLD (no `target/`, no cargo registry on the box) and is judged against the job's 60-minute timeout; the warm bound below governs from the second run on | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
+| M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — after M6.2 is green; **FLIPPED 2026-08-23**, `["self-hosted","proxenos-ci","windows","x64"]`. **VERIFIED 2026-08-23**: the routed job is green end to end in **2 minutes warm** — bootstrap assertions, full-workspace clippy INCLUDING `proxenos-prover` (so §5.1.2 needs no documented blocker: z3 5.1.0 links on this box), `1688 tests run: 1688 passed, 12 skipped`, doctests, rustdoc, and all three report lines. Well inside the 30-minute bound | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job
