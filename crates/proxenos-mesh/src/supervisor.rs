@@ -3447,8 +3447,10 @@ fn round_rtt(ms: f64) -> u32 {
 
 /// The `path_report` log value for a [`PathKind`] — lowercase, the parsing
 /// contract for the live-run harnesses (exhaustive: a new kind extends this
-/// or fails to compile, never logs a guess).
-fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
+/// or fails to compile, never logs a guess). `pub` since gortyn/2.1: the
+/// `ssh.stream_closed` flow-audit payload carries the SAME vocabulary, and
+/// two mappings would drift.
+pub fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
     use proxenos_ipc::PathKind;
     match kind {
         PathKind::Direct => "direct",

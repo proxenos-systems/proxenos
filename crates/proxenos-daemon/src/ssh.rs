@@ -59,6 +59,11 @@ use crate::mesh::hex;
 const ADMISSION_POINT: &str = "ssh_admission";
 const SIGNING_POINT: &str = "ssh_signing";
 
+/// `SshStreamClosedPayload.direction` discriminant for the serving seat
+/// (append-only, closed two-string vocabulary — the dialing seat's
+/// `"dialed"` lands with the P2-2 dial leg).
+const STREAM_DIRECTION_SERVED: &str = "served";
+
 /// The seat's `ssh-admission` enforcement point, and — since gortyn/2.1 —
 /// the target side of the stream bridge: an admission carries the seat's
 /// sshd host public keys (the dialer's pin material) and the seat-local
@@ -386,11 +391,18 @@ impl KernelSshHandler {
         }
     }
 
-    /// One spliced stream's flow record (gortyn/2.1). Called from the mesh
-    /// serving loop's drop guard — sync, teardown-safe, must not block. The
-    /// registered flow-audit kind (`ssh.stream_closed`) lands with P2-5 in
-    /// this same milestone; until that commit the record surfaces as
-    /// structured tracing only.
+    /// One spliced stream's flow record (gortyn/2.1 P2-5): the
+    /// `ssh.stream_closed` row, serving side — direction `"served"`,
+    /// all-`None` actors, the dialer attributed IN-PAYLOAD (the
+    /// `grant.denied` doctrine: a foreign principal the actor columns
+    /// cannot express). Metadata only, structurally: peers, direction,
+    /// counts, duration, path — never content (PRD decision 1).
+    ///
+    /// Called from the mesh serving loop's drop guard — sync, possibly
+    /// during task teardown — so the async append is spawned;
+    /// `Handle::try_current` tolerates a dying runtime, where the row is
+    /// lost and the tracing line above it is the record (`append_or_log`'s
+    /// own posture, one layer earlier).
     fn record_stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
         tracing::info!(
             target: "grants",
@@ -404,6 +416,32 @@ impl KernelSshHandler {
             clean = info.clean,
             "ssh_stream_closed"
         );
+        let payload = audit_proto::SshStreamClosedPayload {
+            peer_device_uuid: info.peer_device_uuid,
+            direction: STREAM_DIRECTION_SERVED.to_owned(),
+            target_service: info.target_service,
+            bytes_up: info.bytes_up,
+            bytes_down: info.bytes_down,
+            duration_ms: info.duration_ms,
+            path_kind: proxenos_mesh::path_kind_str(info.path_kind).to_owned(),
+            clean: info.clean,
+        };
+        let audit = self.audit.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    audit
+                        .append_or_log(proxenos_audit::build_event(payload, None, None, None, None))
+                        .await;
+                });
+            }
+            Err(_) => {
+                tracing::warn!(
+                    target: "grants",
+                    "no runtime context for the ssh flow-audit row; traced only"
+                );
+            }
+        }
     }
 }
 
@@ -1032,6 +1070,48 @@ mod tests {
         accepted(rig.admit().await);
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert!(row.advisory);
+    }
+
+    /// The serving-side flow-audit row (gortyn/2.1 P2-5): `stream_closed`
+    /// lands `ssh.stream_closed` with direction "served", every payload
+    /// field carried through, the path kind in the `path_report` string
+    /// vocabulary, and — the `RecordingAudit::sole` assertion — all-`None`
+    /// actor columns with the dialer attributed in-payload (the
+    /// `grant.denied` doctrine; the dialing seat's actor-column variant is
+    /// P2-2's).
+    #[tokio::test]
+    async fn a_stream_close_report_lands_the_flow_audit_row() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.handler.stream_closed(
+            endpoint(2),
+            SshStreamClosed {
+                target_service: SERVICE.into(),
+                peer_device_uuid: DIALER.into(),
+                bytes_up: 42,
+                bytes_down: 7,
+                duration_ms: 1234,
+                path_kind: proxenos_ipc::PathKind::Direct,
+                clean: true,
+            },
+        );
+        // The append is spawned off the sync drop-guard path; await its
+        // arrival rather than asserting immediately.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while rig.audit.kinds().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the flow-audit row arrives");
+        let row: audit_proto::SshStreamClosedPayload = rig.audit.sole();
+        assert_eq!(row.peer_device_uuid, DIALER);
+        assert_eq!(row.direction, "served");
+        assert_eq!(row.target_service, SERVICE);
+        assert_eq!(row.bytes_up, 42);
+        assert_eq!(row.bytes_down, 7);
+        assert_eq!(row.duration_ms, 1234);
+        assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
+        assert!(row.clean);
     }
 
     /// The advisory collapse admits only what it can actually serve: a

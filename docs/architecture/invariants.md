@@ -112,7 +112,16 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   one row per authorized OPERATION, so a failover chain writes one per
   candidate it walks; `grant.set_aging` fires from the poller tick in every
   posture including `off`, latched once per band entry and reset on install,
-  with `ceiling_source ∈ {signer, local}` append-only). New
+  with `ceiling_source ∈ {signer, local}` append-only) → **58** (+1
+  `ssh.stream_closed`, gortyn/2.1 — the stream bridge's metadata-only flow
+  record, one row per spliced stream per END at close (drop-guard
+  exactly-once, teardown included): peers, direction
+  (`dialed`/`served`, closed two-string vocabulary), byte counts, duration,
+  `path_kind` (the `path_report` vocabulary), `clean` — NEVER content, the
+  phase-2 PRD's decision-1 structural incapacity carried into audit; the
+  serving seat writes all-`None` actors with the dialer in-payload (the
+  `grant.denied` doctrine), the dialing seat carries its real local session
+  in the actor columns with the target in-payload). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at

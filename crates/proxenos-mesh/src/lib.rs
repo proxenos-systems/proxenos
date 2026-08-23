@@ -168,7 +168,7 @@ pub use ssh::{SshAdmission, SshHandler, SshOpen};
 pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError,
     MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
-    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer,
+    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer, path_kind_str,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

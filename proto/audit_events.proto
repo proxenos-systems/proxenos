@@ -847,3 +847,26 @@ message GrantSetAgingPayload {
   // deadline is invisible from the set alone.
   uint64 cert_not_after_unix = 6;
 }
+
+// AUDITED: kind = "ssh.stream_closed"
+// gortyn/2.1 (P2-5): metadata-only flow audit for one spliced ssh stream —
+// peers, direction, byte counts, duration, path kind — never content
+// (structural: proxd carries SSH ciphertext it cannot read, the phase-2 PRD's
+// decision 1). Emitted at close on BOTH ends of the bridge, exactly once per
+// stream (the serving loop's drop-guard close report, teardown and task-abort
+// included). The SERVING seat writes direction "served" with all-None actors
+// and attribution in-payload (the grant.denied doctrine — the foreign
+// principal in peer_device_uuid); the DIALING seat writes direction "dialed"
+// with the local session in the actor columns (a real local session drives a
+// dial, unlike the all-None grant.* kinds), peer_device_uuid then naming the
+// target seat.
+message SshStreamClosedPayload {
+  string peer_device_uuid = 1;  // the OTHER end's device uuid; "" when unresolvable
+  string direction = 2;         // "dialed" | "served" (closed two-string vocabulary)
+  string target_service = 3;    // the admitted service (closed vocabulary, "ssh")
+  uint64 bytes_up = 4;          // dialer→target payload bytes
+  uint64 bytes_down = 5;        // target→dialer payload bytes
+  uint64 duration_ms = 6;       // open/admission to close
+  string path_kind = 7;         // direct | relay | mixed | unknown (the path_report vocabulary)
+  bool clean = 8;               // both directions reached EOF; teardown, abort, and a failed destination connect are false
+}
