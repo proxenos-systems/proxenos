@@ -1117,6 +1117,16 @@ jobs:
         with:
           path: ${{ runner.temp }}/guest/bzImage
           key: winguest-kernel-${{ runner.os }}-${{ hashFiles('assets/windows-guest/build-kernel.sh') }}
+      - name: "TEMP negative control (REVERT BEFORE MERGE): corrupt the restored bzImage"
+        # Proves the verify step's instrument fires: overwrite 7 bytes mid-file
+        # and the sha check below must refuse, evict, and rebuild — a cache
+        # test that passes whether or not the check works pins nothing.
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          printf 'CORRUPT' | dd of="${OUT_DIR}/bzImage" bs=1 seek=1000000 count=7 conv=notrunc
+          echo "flipped 7 bytes at offset 1000000 of ${OUT_DIR}/bzImage"
       - name: Verify the restored bzImage against the doc baseline
         # The cache-restore checkpoint in the existing integrity trio (doc
         # baseline pin / runtime .hash sentinel): a restore that does not
