@@ -187,10 +187,86 @@ async fn host_pipe_dacl_names_only_the_daemon_user_and_system() {
     // And the two principals that MUST be there, so the fix cannot degenerate
     // into "deny everyone, ourselves included".
     assert!(sddl.contains(";SY)"), "LocalSystem must be granted: {sddl}");
+    let own_trustee = sddl_trustee(&own);
     assert!(
-        sddl.contains(&format!(";{own})")),
-        "the daemon's own SID {own} must be granted: {sddl}"
+        sddl.contains(&format!(";{own_trustee})")),
+        "the daemon's own SID {own} (SDDL trustee {own_trustee}) must be granted: {sddl}"
     );
+}
+
+/// The SDDL trustee token Windows itself emits for `sid`.
+///
+/// `ConvertSecurityDescriptorToStringSecurityDescriptorW` abbreviates well-known
+/// trustees to their two-letter SDDL alias — `S-1-5-18` serializes as `SY`,
+/// `S-1-5-20` as `NS` — so matching the raw SID text against a read-back
+/// descriptor silently misses EXACTLY when the daemon runs as a service
+/// account, while passing for an interactive user whose SID has no alias. That
+/// is not hypothetical: the first routed CI run of this suite failed here on
+/// the Windows runner, whose service identity is NETWORK SERVICE, against a
+/// descriptor (`D:P(A;;FA;;;SY)(A;;FA;;;NS)`) that was entirely correct.
+///
+/// Ask Windows which spelling it would use instead of carrying a hand-written
+/// alias table that can drift from the OS: round-trip a one-ACE descriptor
+/// naming this SID through the same serializer the assertion reads.
+fn sddl_trustee(sid: &str) -> String {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    const SDDL_REVISION_1: u32 = 1;
+
+    let input = format!("D:(A;;FA;;;{sid})");
+    let wide: Vec<u16> = input.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut sd: *mut c_void = std::ptr::null_mut();
+    // SAFETY: `wide` is a valid NUL-terminated UTF-16 buffer alive for the call.
+    // On success the function LocalAlloc's a descriptor into `sd`, freed exactly
+    // once below; the optional out-size pointer is null.
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            wide.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(ok != 0, "could not parse the probe descriptor {input}");
+
+    let mut wstr: *mut u16 = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    // SAFETY: `sd` is the descriptor parsed above and is still alive. On success
+    // the function LocalAlloc's a NUL-terminated string into `wstr`, freed once.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut wstr,
+            &mut len,
+        )
+    };
+    assert!(ok != 0, "could not re-serialize the probe descriptor {input}");
+    // SAFETY: `wstr` is a NUL-terminated UTF-16 buffer of `len` code units.
+    let out = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(wstr, len as usize)) };
+    // SAFETY: both allocations came from Win32 LocalAlloc and are freed once.
+    unsafe {
+        LocalFree(wstr.cast());
+        LocalFree(sd.cast());
+    }
+
+    // `D:(A;;FA;;;NS)` -> `NS`. The trustee is the last field of the sole ACE.
+    let trustee = out
+        .rsplit_once(';')
+        .map(|(_, tail)| tail.trim_end_matches(')'))
+        .unwrap_or_default();
+    assert!(
+        !trustee.is_empty(),
+        "unexpected round-tripped descriptor shape: {out}"
+    );
+    trustee.to_string()
 }
 
 /// Read a named pipe's DACL back as an SDDL string.
