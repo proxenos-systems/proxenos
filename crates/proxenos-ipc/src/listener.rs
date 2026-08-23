@@ -393,7 +393,7 @@ impl Listener {
     ///
     /// No on-disk artifact is created; the pipe name *is* the address and the
     /// pipe's DACL is the access boundary (NT has no UID check). That DACL is
-    /// SCOPED — [`pipe_security::host_pipe_sddl`] over the calling process's
+    /// SCOPED — `crate::pipe_security::host_pipe_sddl` over the calling process's
     /// own user SID plus `LocalSystem`, applied to the first instance and to
     /// every successor minted on accept.
     ///

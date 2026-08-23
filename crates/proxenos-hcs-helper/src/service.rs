@@ -32,7 +32,7 @@
 //! - The `Vec<OsString>` the SCM hands to `ServiceMain` — the service *start
 //!   arguments*. These are empty unless someone passes args to `StartService`, so
 //!   they are NOT a dependable config channel (the macro hands them to
-//!   [`service_main`], which ignores them).
+//!   `service_main`, which ignores them).
 //! - The service's **ImagePath** command line — the registry value `create_service`
 //!   writes. The SCM launches the binary with exactly that command line, so it
 //!   reaches the process via `std::env::args()` like any other invocation. This is
@@ -41,7 +41,7 @@
 //! So [`install_service`] bakes `run-service --allow-sid <sid> [--pipe <p>]` into
 //! the ImagePath; the binary's `main()` parses it with clap (the `RunService`
 //! subcommand) and passes the values to [`run_as_service`], which stashes them in a
-//! `OnceLock` for the generated [`service_main`] to read before the dispatcher
+//! `OnceLock` for the generated `service_main` to read before the dispatcher
 //! blocks.
 //!
 //! We deliberately do NOT key this off a `proxenos_store::default_state_dir()`
@@ -98,7 +98,7 @@ static SERVICE_CONFIG: OnceLock<ServiceConfig> = OnceLock::new();
 define_windows_service!(ffi_service_main, service_main);
 
 /// Enter the SCM dispatcher: connect this process to the Service Control Manager
-/// and block in [`service_main`] until the service is stopped. Invoked by the
+/// and block in `service_main` until the service is stopped. Invoked by the
 /// `run-service` subcommand, which the installed service's ImagePath carries — so
 /// `pipe`/`allow_sid` come from the ImagePath args `main()` already parsed (see the
 /// module docs on why ImagePath, not a state-dir config, is the source of truth).
