@@ -415,20 +415,38 @@ jobs:
         if: always()
         run: scripts/ci-cache-report.sh
 
-  # byzantion/7.3 (ledger entry 4): the hosted Windows cfg tripwire —
-  # check/clippy ONLY, no test execution (execution truth stays the Mjolnir
-  # fleet box; live HCS is impossible in hosted CI — the recorded trigger for
-  # a test lane is the Windows seat becoming a supported public posture).
-  # This is the standing guard the 7.1 extraction needs: `control_host.rs`
-  # (and every other cfg(windows) surface) is always-compiled on an OS the
-  # default gate never sees, and always-compiled shared code is
-  # dead-code-linted PER-OS.
+  # byzantion/7.3 established this lane as the hosted Windows cfg tripwire
+  # (check/clippy only). M6 (docs/build/self-hosted-ci-runner-windows.md)
+  # extends it: routed to the self-hosted Windows box it runs the FULL
+  # hermetic gate — clippy WITH prover, nextest, doctests, rustdoc
+  # (hardening §5.1) — making this lane, not the Mjolnir dev box, the
+  # execution truth for hermetic cfg(windows) tests. Hosted it stays the
+  # clean-machine tripwire (§5.1.6) and the instant rollback target. Live
+  # HCS never runs here: privileged automation is deferred, and no runner
+  # claims the `hcs` capability.
   windows:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    runs-on: windows-latest
+    # vars.WINDOWS_RUNNER is the baldur routing lever — MACOS_RUNNER's
+    # JSON-label-ARRAY idiom for the same reason (the box is addressed by
+    # its capability-label set, hardening §3.4/§4.1; a scalar would have
+    # to pick ONE label and collide with fleet-wide labels). Unset ⇒
+    # hosted windows-latest, instantly, independent of the other levers.
+    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # Hosted clippy baseline ~3m30s; 60 covers a cold self-hosted FULL
+    # gate (tighten after measurement) and bounds a wedged box.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          # See the macos job's checkout comment: default `clean` runs
+          # `git clean -ffdx`, and -x deletes the ignored warm target/ a
+          # persistent runner exists to keep.
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: git clean -ffd && git reset --hard HEAD
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -436,25 +454,137 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
           rustc -vV
+      - name: Runner bootstrap assertions (self-hosted)
+        # Hardening §4.4/§3.3 — the macos job's rationale, plus the
+        # elevation posture: this job must NEVER hold an admin token (the
+        # script fails on an elevated session in default mode). AFTER the
+        # rustup step so a rust-toolchain.toml pin bump installs itself
+        # before being asserted.
+        if: runner.environment == 'self-hosted'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
+      # Hosted only — on a persistent runner the warm in-tree target/ IS
+      # the cache.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: Install protoc
+        # Hosted only: the self-hosted runner preprovisions protoc + z3
+        # (homelab-iac scripts/provision-windows-runner.sh); the bootstrap
+        # assertions enforce presence + versions.
+        if: runner.environment == 'github-hosted'
         uses: taiki-e/install-action@v2
         with:
           tool: protoc
-      - name: clippy
-        # --exclude proxenos-prover: no system libz3 on the runner (the same
-        # exclusion the Mjolnir dev loop uses). No guest-image hatch is
-        # needed, unlike the macos job: on a Windows target proxenos-sandbox's
-        # build.rs short-circuits every image to an empty placeholder (the
-        # Linux image returns on target_os != "linux" BEFORE its podman
-        # preflight; the Windows guest image is produced out-of-band by
-        # design — env unset => empty placeholder).
+      - name: clippy (hosted — prover excluded)
+        # --exclude proxenos-prover: no system libz3 on the hosted image
+        # (the exclusion the Mjolnir dev loop used). No guest-image hatch
+        # is needed, unlike the macos job: on a Windows target
+        # proxenos-sandbox's build.rs short-circuits every image to an
+        # empty placeholder (env unset => empty placeholder; the real
+        # image is produced out-of-band and fed to the bundle producer).
         # Mesh coverage rides this same invocation since the 2026-08-07
-        # default flip (the ADR 0015 addendum): workspace feature unification
-        # reaches proxenos-ipc/-mesh via the daemon's default, and
-        # proxenos-agora carries its own — the former per-crate mesh clippy
-        # block (byzantion/7.3, the first Windows mesh coverage) is subsumed.
+        # default flip (the ADR 0015 addendum).
+        if: runner.environment == 'github-hosted'
+        shell: bash
         run: cargo clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
+      - name: clippy (self-hosted — full workspace)
+        # The box provisions z3 5.1.0 + the z3-sys env knobs in the runner
+        # .env (§5.1.2): proxenos-prover is IN — its exclusion anywhere is
+        # never silent (the bootstrap assertions fail if z3 goes missing).
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: nextest (self-hosted)
+        # The first CI execution of the hermetic cfg(windows) tests
+        # (§5.1). The three real-OS windows_seam assertions are hermetic and
+        # explicitly armed here. The live suites' opt-in envs stay unset;
+        # privileged HCS automation remains deferred/manual, never part of the
+        # gate lane. Emit every final status exactly once for the inventory guard.
+        if: runner.environment == 'self-hosted'
+        env:
+          PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for opt_in in PROXENOS_RUN_WINDOWS_HCS_TESTS PROXENOS_RUN_WINDOWS_DAEMON_E2E; do
+            if [ -n "${!opt_in+x}" ]; then
+              echo "::error::$opt_in must stay unset in the hermetic Windows gate"
+              exit 1
+            fi
+          done
+          cargo nextest run --workspace --profile ci --color never \
+            --status-level none --final-status-level all 2>&1 \
+            | tee "$RUNNER_TEMP/nextest-windows.log"
+      - name: doctests (self-hosted)
+        # nextest does not execute doctests; the workspace's compile_fail
+        # doctests are normative structural guards.
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: cargo test --doc --workspace
+      - name: rustdoc (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+      - name: Windows test report (self-hosted)
+        # §5.1 acceptance: the three armed IPC-seam tests must execute, and
+        # every known live-gated test must remain in the collected inventory.
+        # Nextest sees an in-test early return as PASS, so the live counts prove
+        # collection only — never that the gated assertions executed.
+        if: runner.environment == 'self-hosted' && always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/nextest-windows.log"
+          if [ ! -s "$log" ]; then
+            echo "::error::no nextest log (nextest step did not run or produced no output)"
+            exit 1
+          fi
+          tail -n 20 "$log"
+
+          final="$RUNNER_TEMP/nextest-windows-final-statuses.log"
+          if ! grep -E '^[[:space:]]+(PASS|FAIL|FLAKY|SLOW|SKIP|LEAK)[[:space:]]+\[' "$log" > "$final"; then
+            echo "::error::nextest log contains no final test statuses"
+            exit 1
+          fi
+
+          failed=0
+          check_count() {
+            local expected="$1"
+            local label="$2"
+            local pattern="$3"
+            local actual
+            actual="$(grep -Ec "$pattern" "$final" || true)"
+            echo "$label: $actual (expected $expected)"
+            if [ "$actual" -ne "$expected" ]; then
+              echo "::error::$label count is $actual; expected exactly $expected"
+              failed=1
+            fi
+          }
+
+          check_count 3 "windows_seam final statuses" \
+            '[[:space:]]windows_seam::'
+          check_count 3 "windows_seam PASS statuses" \
+            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]]windows_seam::'
+
+          check_count 6 "native_windows_vm collected cases" \
+            '[[:space:]]native_windows_vm::'
+          check_count 3 "windows_daemon_e2e collected cases" \
+            '[[:space:]]windows_daemon_e2e::'
+          check_count 1 "hcs_smoke collected cases" \
+            '[[:space:]]hcs_smoke::'
+          check_count 2 "hvsocket_async collected cases" \
+            '[[:space:]]hvsocket_async::'
+          check_count 12 "live-gated collected cases" \
+            '[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
+          check_count 12 "live-gated PASS statuses" \
+            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "windows_seam: 3/3 armed hermetic assertions passed"
+          echo "live-gated inventory: 12/12 cases collected with live opt-ins unset"
+          echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
 
   app:
     needs: preflight
@@ -932,6 +1062,168 @@ jobs:
             echo '```'
             echo 'selfhost update --from latest'
             echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  guest-image-windows:
+    # Build the HCS guest (bzImage + ext4-in-VHDX rootdisk) the Windows
+    # bundle producer below embeds. On a LINUX runner because
+    # assets/windows-guest/build.sh drives podman/docker and cross-compiles
+    # the entrypoint to x86_64-unknown-linux-musl — a Windows host cannot
+    # build a Linux kernel + ext4 rootdisk. The guest is x86_64, so unlike
+    # guest-image-macos NO binfmt registration is needed. The .vhdx is NOT
+    # byte-reproducible by design (qemu-img stamps header GUIDs — the
+    # build.sh header records it); functional fidelity is what this job
+    # claims, the same posture as the emulated macOS image.
+    #
+    # `main` only, and NO `needs: preflight`, both for the producer's
+    # reasons (see proxd-artifact-linux): preflight skips exactly the
+    # normal-merge case, and a skipped image would skip the bundle.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
+        # list; the kernel builds inside the Containerfile stages.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # Same rationale as guest-image-macos: the entrypoint pulls
+        # proxenos-proto (build.rs needs protoc), the archive packs with
+        # zstd.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/windows-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  proxd-artifact-windows:
+    # The Windows twin of proxd-artifact-{linux,macos}: same trust tier,
+    # same gates, same bundle contract — see the linux job's header for the
+    # full WHY. Windows deltas only:
+    #
+    # HOSTED windows-latest, never baldur. The windows gate lane runs every
+    # PR's unreviewed code on the self-hosted runner and deliberately
+    # preserves a warm target/ across runs — that machine must never attest
+    # a bundle (the same call as both sibling producers). The bundle
+    # additionally carries proxenos-hcs-helper.exe: the narrow LocalSystem
+    # helper is part of the seat contract (docs/future/0028), so it ships
+    # in the same attested artifact as the daemon it serves.
+    #
+    # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-windows`
+    # with no `name:` override — selfhost resolves `latest` by exact
+    # per-platform job name.
+    if: github.ref == 'refs/heads/main'
+    needs: guest-image-windows
+    runs-on: windows-latest
+    # Hosted Windows release builds are the slowest of the three producers;
+    # tighten after the first measured runs.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance signs via OIDC
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Guarded for the same future-flip reason as the macOS producer.
+        if: runner.environment == 'github-hosted'
+      - name: Install protoc
+        # No z3: this job builds only the daemon, test client, and helper —
+        # proxenos-prover is not in the bundle's dependency closure.
+        uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518 # v2
+        with:
+          tool: protoc
+      - name: Ensure zstd
+        # package-proxd-bundle.sh shells out to zstd; the hosted image's
+        # tool set is not part of the contract, so install if absent
+        # rather than assuming.
+        shell: bash
+        run: command -v zstd || choco install zstd -y --no-progress
+      - name: Fetch the real guest image
+        # The gate lanes run with the empty-placeholder hatch; a BUNDLE
+        # embedding an empty guest would be a silent capability downgrade
+        # for every seat installing it (the macOS producer's rationale).
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this job
+        # exists to avoid, so refuse it as loudly as a missing one.
+        shell: bash
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + test client + hcs helper (release, real guest image)
+        shell: bash
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-hcs-helper
+      - name: Package the bundle
+        # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
+        # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
+        # never a path inside the checkout (see the linux twin). Explicit
+        # .exe names: the script copies binaries verbatim and the manifest
+        # must record the names a Windows seat executes.
+        shell: bash
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os windows --arch x86_64 \
+            --binary proxd.exe --binary proxenos-test-client.exe \
+            --binary proxenos-hcs-helper.exe \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ env.PROXD_BUNDLE }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-windows-x86_64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Short on purpose, like both twins: dev bundles have a 14-day
+          # half-life; tagged releases are the durable copy.
+          retention-days: 14
+      - name: Summary
+        shell: bash
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle (Windows)"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| rustc | \`$(rustc -V)\` |"
           } >>"$GITHUB_STEP_SUMMARY"
 
   license:

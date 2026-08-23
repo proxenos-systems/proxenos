@@ -1,0 +1,51 @@
+# Manual unelevated health check for the self-hosted Windows runner
+# (hardening spec §4.4) — the Windows sibling of runner-selftest.yml (a
+# separate file on purpose: workflow_dispatch runs every job in a workflow,
+# and a macOS dispatch must never queue against an offline Windows box or
+# vice versa).
+#
+# runs-on names the capability-label SET, never a hostname (§3.4). GitHub
+# QUEUES a dispatch forever rather than failing it when no online runner
+# carries the set — if a dispatch sits queued, the runner is offline or
+# mislabeled; cancel it and look there. Dispatching is safe before the gate
+# lane is flipped: this workflow is the intended way to validate the runner
+# while vars.WINDOWS_RUNNER is still unset.
+#
+# There is deliberately no privileged HCS input. Review round 2 rejected the
+# runner-to-SYSTEM scheduled-task boundary; availability checks below cannot
+# claim the hcs label, which remains absent pending a separate security design.
+name: Runner selftest (windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: [self-hosted, proxenos-ci, windows, x64]
+    # A wedged box must not hold a runner indefinitely.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Always self-hosted here: keep the warm ignored target/ (see
+          # the windows gate job's checkout comment in ci.yml).
+          clean: false
+      - name: Reset tree, preserving ignored build caches
+        shell: bash
+        run: git clean -ffd && git reset --hard HEAD
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Same idiom as ci.yml, and for the same reason it precedes the
+        # assertions there: a pin bump installs itself before being
+        # asserted.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Bootstrap assertions
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1

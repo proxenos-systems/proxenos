@@ -1,10 +1,53 @@
-# Self-hosted Linux CI runner on `frigg`
+# Self-hosted Linux CI runners on `frigg`
 
-Plan for moving the Linux CI gate off hosted GitHub runners onto the `frigg`
-bare-metal box, to cut CI wall clock. Follows `docs/plan-template.md`.
+The Linux CI design began by moving the gate onto `frigg` bare metal and now
+runs it in the `hlin` / `syn` guest pool on that host. This document keeps the
+original measurements and milestones as the decision record, then documents
+the current pool and its trust boundary. Follows `docs/plan-template.md`.
 
 Companion changes live in the **`homelab-iac`** repo (net-new runner role);
 this doc is the single reference for both halves.
+
+---
+
+## Current guest-pool trust boundary
+
+`hlin` and `syn` are persistent Fedora VMs, each with one repo-scoped runner
+under the unprivileged `ghrunner` account. They are a private-repository speed
+tier, not public-PR isolation. Both normal Linux lanes route on the shared
+`linux-vm` capability; `guest-hlin` / `guest-syn` exist only so the trusted
+nightly refresh can address every cache independently.
+
+The homelab-iac boundary is deliberately small and operationally one-way:
+
+- `provision-vm-runners.yml` refuses retained root or cache disks when a domain
+  is absent. Its guest-storage half refuses once the root-owned runner service
+  exists, so a rebuild starts with both disk paths absent rather than pairing a
+  new root with an old writable cache.
+- `configure-ci-guests.yml` is pre-registration only. Its always-run guard
+  refuses an installed runner service before mutation. A fresh build pins
+  `ghrunner` to uid/gid 1001 with no supplementary groups, requires sudo's
+  complete policy to report no authorization, and proves that identity can
+  actually open `/dev/kvm` read-write before claiming `nested-kvm`.
+- `configure-gh-runner-guests.yml` refuses a local service, local `.runner`, or
+  a same-name GitHub record (and refuses a bounded API page that could be
+  incomplete). Registration is fresh-only and does not use `--replace`.
+  All privileged filesystem and timer setup finishes before the runner service
+  starts; the remaining tasks are controller-side API reads.
+- These are operator guards, not a distributed transaction protocol. The
+  fleet has one trusted operator; concurrent playbook invocations,
+  `--start-at-task`, and in-place label/version repair are unsupported. If
+  activation is interrupted after a GitHub identity is created, or any active
+  runner needs an upgrade or repair, stop it through the trusted service
+  manager, delete the exact API record, and destroy and recreate **both** guest
+  disks. No runner credential, HOME, compiler cache, checkout, or disk crosses
+  that rebuild.
+
+This boundary prevents PR-controlled state from becoming a root provisioning
+input; it does not sanitize warm state between unprivileged jobs. The
+[fleet-wide go-public transition](#the-go-public-transition-fleet-wide)
+therefore routes public PR and merge-queue checks hosted and removes the
+repo-scoped registrations.
 
 ---
 
@@ -45,13 +88,17 @@ regress ~10–20%.** The entire win is in compile + overhead, where 16 threads
 Net: `linux` **27m45s → 11–14m warm**; workflow wall clock **→ ~14–15m**,
 bounded by `linux-app-build`.
 
-### What we commit to
+### What Phase 1 committed to (historical)
+
+The guest-pool move and Phase 2 supersede the topology/job-count statements
+below; they remain here to preserve the decision sequence and its measurements.
 
 - **Exactly one job moves: `linux`.** Everything else stays hosted. It gains one
   new **self-hosted-only step**: the Firecracker live tier, which hosted runners
   cannot execute at all (no `/dev/kvm`) — ~11s, and it must stay an isolated
   invocation. See "The Firecracker tier" below.
-- **Two non-ephemeral runners** on frigg, repo-scoped, label `frigg-ci`.
+- **Two non-ephemeral runners** on frigg, repo-scoped (**private-state
+  topology; retired at the go-public transition below**), label `frigg-ci`.
 - **A warm in-tree `target/`** as the single caching mechanism. No sccache.
 - **XFS project quota** as the hard disk bound, since `/var` is XFS with
   `prjquota` and enforcement is *already on*.
@@ -64,7 +111,7 @@ bounded by `linux-app-build`.
 | `linux-app-build` | ~~**stay hosted (`ubuntu-22.04`)**~~ **superseded — Phase 2 (below)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. *Both premises expired at milestone 5: the trigger fired, and Phase 2 moves the job inside an ubuntu-22.04 container so the floor holds on frigg.* |
 | `preflight` | stay hosted | 6–8s; keeping it hosted means frigg's health never gates the workflow. |
 | `macos` | ~~stay hosted~~ **→ Apple-Silicon runner (`vars.MACOS_RUNNER`)** | *The "no macOS hardware" premise expired 2026-08-20 (a Mac mini joined the fleet). The macOS lane's design + rollout ledger: [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md).* |
-| `windows` | stay hosted | 3m24s, off critical path; Mjolnir out of scope. |
+| `windows` | **stay hosted pending M6.2**; self-hosted route designed behind `vars.WINDOWS_RUNNER` | *baldur exists, but registration and the real runner-session selftest remain before the flip. Mjolnir is a separate Windows artifact-consumer seat, not a runner; its missing `selfhost` consumer does not block the hermetic gate. Design + ledger: [`self-hosted-ci-runner-windows.md`](self-hosted-ci-runner-windows.md).* |
 | `app` / `license` / `ee` / `docs-tracker` | stay hosted | ≤47s each. `ee` is new at byzantion/10.3 and unmeasured. |
 
 **Phase-2 trigger, recorded but not done now:** once `linux` measures
@@ -301,12 +348,15 @@ only; it never deletes. Eviction is a host concern.
   cross-compiles a static-pie musl entrypoint — a large share of compile time
   that sccache cannot touch. On a persistent single-tenant box a warm `target/`
   strictly dominates, and the XFS quota gives a *harder* bound than sccache's
-  advisory `SCCACHE_CACHE_SIZE`. sccache returns at the go-public flip, where
-  workspaces become ephemeral and it becomes the right tool.
-- **Poisoned-cache recovery:** `rm -rf <ci_runner_home>/<n>/_work` and re-run.
-  Reachable without SSH by unsetting `vars.LINUX_RUNNER`, which falls back to
-  hosted — always cold, always authoritative. **Tiebreaker rule: a green
-  self-hosted run that a hosted run contradicts is a cache bug, and hosted wins.**
+  advisory `SCCACHE_CACHE_SIZE`. The later go-public decision routes PRs to
+  GitHub-hosted runners instead of trying to preserve this cache on reused
+  self-hosted hardware.
+- **Poisoned-cache recovery:** unset the Linux routing variables first, stop
+  and retire the exact runner identity through trusted service/API controls,
+  and rebuild both guest disks. Do not run privileged cleanup against a cache
+  that may contain workflow-controlled state. Hosted is always cold and
+  authoritative: a green self-hosted run that a hosted run contradicts is a
+  cache bug, and hosted wins.
 
 ### Cache lifecycle and disk pressure
 
@@ -392,22 +442,38 @@ PR-only warning can never catch. The watchdog also appends
 `timestamp,var_used_pct,quota_used_gb,target_gb` to a rotated
 `metrics.csv` so growth is visible as a trend before it is an incident.
 
-### The go-public transition
+### The go-public transition (fleet-wide)
 
-Warm persistent caches and ephemeral runners genuinely pull in opposite
-directions. Resolve it **temporally** rather than pretending otherwise:
+The current repo-scoped, non-ephemeral runners are a private-repository
+optimization, not a public-PR execution substrate. At the visibility flip,
+`pull_request` and `merge_group` remain entirely hosted. Atomically delete
+`LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER`, clear
+`LINUX_POOL_MEMBERS`, then disable the local services and remove every
+repo-scoped registration through trusted OS and GitHub APIs. Do this before —
+not after — the repository becomes public. A workflow can request labels
+directly, so an unset routing variable and capability labels are not security
+boundaries.
 
-- **While private:** non-ephemeral, warm `target/`. No untrusted code reaches frigg.
-- **At the go-public / merge-queue milestone:** `--ephemeral` registration,
-  sccache with `SCCACHE_CACHE_SIZE` replacing the warm target, and — most
-  important — **fork PRs must never target a self-hosted runner.**
+Owned hardware can remain useful after that cutover, but in a separate trust
+domain: organization runner groups restricted to exact reviewed workflows,
+executing only protected-main pushes or manual dispatches mechanically pinned
+to `refs/heads/main`. Those trusted jobs may retain warm caches. Public PR and
+merge-queue checks stay hosted; the trusted hardware jobs are post-merge/manual
+capability evidence and all release bundle producers stay hosted.
+
+If untrusted PR code ever needs hardware-only coverage, registration lifetime
+and machine lifetime must coincide. Use a fresh disposable machine from a
+trusted image for each job, JIT/ephemeral registration, destroy or restore it
+afterward, and reuse no writable HOME, workspace, compiler, package cache, or
+host mount. GitHub explicitly warns that JIT on reused hardware can expose
+prior state; `--ephemeral` alone is not sanitization. The worker network must
+deny host management, RFC1918/LAN and metadata-service access and contain no
+credentials. If a platform cannot provide that boundary, its specialized tier
+stays trusted-main/manual.
 
 SMT must not be mistaken for a go-public control: if fork PRs ever reach a
-self-hosted runner you already have arbitrary code execution, which dwarfs
-cross-thread side channels. The `nosmt` default guards *mutually distrusting
-tenants*; frigg runs only first-party code.
-
-This trigger is also recorded in
+self-hosted runner, arbitrary code execution already dwarfs cross-thread side
+channels. The exact cutover and acceptance checks live in
 [`docs/release-engineering-followups.md`](../release-engineering-followups.md),
 the repo's canonical pre-1.0 blocker list.
 
@@ -444,7 +510,7 @@ the only reason to keep a `Variables: write` credential on the box.
 | Runner metadata at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | client id + pool metadata, **no key material**, mode 0644 | `root`, `ghrunner` |
 | Watchdog token | **does not exist** — the auto-flip was dropped | n/a | n/a |
 | Backup | none — no credential is backed up; all are re-issuable | n/a | n/a |
-| Revocation / recovery | `config.sh remove`, or Remove in repo settings; the workstation `gh` login is revocable independently | n/a | the operator |
+| Revocation / recovery | stop through the trusted service manager, delete the exact GitHub API record, then rebuild both guest disks; the workstation `gh` login is revocable independently | n/a | the operator |
 
 The 0644 modes on `.runner`/`.credentials` are the agent's own doing and are left
 alone rather than tightened: they carry no key material, `<ci_runner_home>` is
@@ -474,8 +540,9 @@ the go-public posture change is recorded in
 - **sccache instead of a warm `target/`.** Genuinely attractive for its bounded
   LRU. Lost because it caches neither `build.rs` (podman rootfs, musl
   entrypoint) nor linking, so it recovers materially less of the 13m30s, and
-  because XFS quota already supplies a harder bound. **Re-opens automatically
-  at the go-public flip**, when workspaces become ephemeral.
+  because XFS quota already supplies a harder bound. It does **not** reopen
+  automatically at the go-public flip: public PRs move to hosted runners. Revisit
+  it only if a future clean disposable self-hosted worker needs remote cache.
 - **Moving `linux-app-build` to frigg now.** Lost twice over: it would raise
   the AppImage glibc floor (a correctness break for users), and it buys zero
   wall clock while `linux` is slower than it. **Re-open when `linux` is
@@ -488,8 +555,9 @@ the go-public posture change is recorded in
   same thing at zero permission cost. **Re-open** only if annotations prove
   too easy to miss.
 - **Leaving `nosmt` on.** Lost because frigg has no mutually-distrusting
-  tenants and compile is the half we are optimizing. Re-open at go-public — at
-  which point the real control is fork-PR routing, not SMT.
+  tenants and compile is the half we are optimizing. The go-public control is
+  hosted fork-PR routing, not SMT; revisit SMT only if the host later serves
+  mutually distrusting tenants.
 - **One runner instead of two.** Viable and half the disk; lost because the
   per-ref concurrency group lets several runs be in flight and a single runner
   serializes them behind a multi-minute job. Rollout defers the second runner
@@ -790,7 +858,9 @@ Three things worth knowing about the shape:
   this workflow asking for two labels no runner carries, and an unsatisfiable
   `runs-on` queues forever rather than going red. Full rollback is two
   variables: point the lane variables where CI should run, and clear
-  `LINUX_POOL_MEMBERS` to stop this workflow.
+  `LINUX_POOL_MEMBERS` to stop this workflow. The go-public baseline is
+  stricter: delete both lane variables and `LINUX_POOL_MEMBERS` before
+  disabling and removing the repo-scoped pool.
 - **`fail-fast: false`**, because each member is an independent cache on an
   independent machine and a partial refresh beats none. The run's peak load —
   every member building at once — is also the best standing measurement of the

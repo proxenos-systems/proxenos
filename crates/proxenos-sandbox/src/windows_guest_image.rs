@@ -49,10 +49,12 @@ use std::path::{Path, PathBuf};
 /// The raw `.tar.zst` bytes embedded into the daemon binary.
 ///
 /// On Windows: produced by `build.rs` via the
-/// `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` hatch (the manual Odin build, since
-/// the Linux kernel + rootdisk cannot be built at cargo time on a Windows
-/// host). On other platforms: an empty placeholder; [`unpack_if_needed`]
-/// short-circuits before touching the byte slice.
+/// `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` hatch. The hosted Linux producer
+/// builds the kernel + rootdisk for the hosted Windows bundle job; supported
+/// manual Linux builds use the same hatch because those artifacts cannot be
+/// built at cargo time on a Windows host. On other platforms: an empty
+/// placeholder; [`unpack_if_needed`] short-circuits before touching the byte
+/// slice.
 #[cfg(target_os = "windows")]
 pub const WINDOWS_GUEST_IMAGE_TARBALL: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/proxenos-windows-guest.tar.zst"));

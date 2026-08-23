@@ -189,12 +189,14 @@ else
 fi
 
 # --- Sudo posture -----------------------------------------------------------
-# fulla has NO passwordless sudo; the guarded ci.yml never calls sudo on a
-# self-hosted runner. `sudo -n true` SUCCEEDING is therefore the failure.
+# The self-hosted workflow never calls sudo. This probe proves the broad
+# `sudo -n true` path is unavailable; it cannot prove that no command-specific
+# NOPASSWD grant exists. Provisioning/operator inspection owns that stronger
+# claim, so keep the message scoped to exactly what was tested.
 if with_timeout sudo -n true 2>/dev/null; then
-    fail "passwordless sudo works — fulla's posture is no passwordless sudo at all"
+    fail "sudo -n true works — the runner has a broad passwordless elevation path"
 else
-    ok "no passwordless sudo"
+    ok "sudo -n true refused"
 fi
 
 # --- avf mode ---------------------------------------------------------------
