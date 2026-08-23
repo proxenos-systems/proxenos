@@ -275,11 +275,15 @@ async function consumeSSE(res, onDelta) {
 }
 
 // Per-arm body annotations on a model id: `id@k=v[@k=v…]`, e.g.
-// `gpt-oss-120b-vllm@reasoning_effort=high`. The bare id goes on the wire as
-// `model`; each k=v lands in the request body (numeric values coerced), so an
-// arm can carry engine-specific knobs (vLLM's gpt-oss reasoning effort)
-// without a new CLI surface. A part WITHOUT '=' stays part of the id — LM
-// Studio variant ids legitimately contain '@' (`…@4bit`).
+// `gpt-oss-120b-vllm@reasoning_effort=high` or
+// `local/draft@chat_template_kwargs.enable_thinking=false`. The bare id goes
+// on the wire as `model`; each k=v lands in the request body (numeric and
+// true/false values coerced), so an arm can carry engine-specific knobs
+// without a new CLI surface. A DOTTED key builds a nested object — oMLX's
+// only working thinking switch is the nested
+// `chat_template_kwargs.enable_thinking` (top-level is silently ignored), so
+// a flat surface cannot reach it. A part WITHOUT '=' stays part of the id —
+// LM Studio variant ids legitimately contain '@' (`…@4bit`).
 function parseModelAnnotations(model) {
   const parts = String(model).split('@');
   const idParts = [parts[0]];
@@ -288,7 +292,14 @@ function parseModelAnnotations(model) {
     const eq = p.indexOf('=');
     if (eq > 0) {
       const v = p.slice(eq + 1);
-      extras[p.slice(0, eq)] = /^\d+$/.test(v) ? Number(v) : v;
+      const coerced = /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v;
+      const path = p.slice(0, eq).split('.');
+      let o = extras;
+      for (const seg of path.slice(0, -1)) {
+        if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
+        o = o[seg];
+      }
+      o[path[path.length - 1]] = coerced;
     } else {
       idParts.push(p);
     }
