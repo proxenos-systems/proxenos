@@ -154,6 +154,10 @@ Full text + the phase↔version history table:
 - **A phase close bumps the minor, once** — in the closing commit (merge to
   main), whichever track. **Patches (`0.N.x`) are fixes / docs / housekeeping
   between closes**, never per milestone.
+- **A version rev's close includes its artifacts**: the closing merge's three
+  bundle producers must be green before the close is claimed; released bytes
+  are unique per version — re-releasing different bytes bumps the patch (dev
+  bundles stay sha-identified; full text in `docs/versioning.md`).
 - **The minor is a monotonic progress marker, NOT a phase index** — the "0.N.0
   = v1.0/phase-N" reading ended at `0.12.0`; the map is the table in
   `docs/versioning.md`, never arithmetic on the digits.
