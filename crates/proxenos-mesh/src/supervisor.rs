@@ -1903,6 +1903,12 @@ impl SupervisorCore {
     /// survives the discriminating test; splicing that guard out kills it. Do
     /// not remove either, and do not mistake which one is load-bearing.
     ///
+    /// **The `Direction::TheyDialed` conjunct (gortyn/2.1 P2-1) IS directly
+    /// discriminable**, unlike the kind conjunct: its test injects the state
+    /// the record-site guard forbids (a `WeDialed` ssh entry with a recorded
+    /// admission) and asserts the grant clause spares it —
+    /// `the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn`.
+    ///
     /// Retention asks `covered_against`; admission asks `verify_against`. See
     /// the `ssh` module docs.
     ///
@@ -1962,7 +1968,21 @@ impl SupervisorCore {
         for key in relay_kill {
             self.terminate(key, Input::RelayDeauthorized, None);
         }
-        // The grant-coverage clause (gortyn/1.1), SCOPED to `ConnKind::Ssh`.
+        // The grant-coverage clause (gortyn/1.1), SCOPED to `ConnKind::Ssh`
+        // AND, since gortyn/2.1 P2-1, to `Direction::TheyDialed` — the clause
+        // is TARGET-SIDE BY STATEMENT. The `ssh-admission` grant it re-checks
+        // names the SERVING seat as its subject and is evaluated by the
+        // serving seat's own plane; a dialer's outbound entry judged here
+        // would be judged by the WRONG plane (the dialer seat is not the
+        // grant's subject), and a seat that both serves and dials would tear
+        // down its own healthy outbound connection. Before the dialer
+        // existed this was true only vacuously (an outbound entry's
+        // `admitted_services` is empty, and `any()` over an empty set is
+        // false); the conjunct makes the invariant stated rather than
+        // emergent. The dialer still observes revocation ≤ the gate: the
+        // TARGET's sweep closes the connection (`grant-revoked`) and the
+        // dialer's side sees the close. Membership and ceiling clauses stay
+        // kind- and direction-agnostic and cover the outbound entry.
         //
         // A connection with ZERO recorded admissions survives: nothing has
         // been consumed on it, and any new stream re-admits from scratch
@@ -1972,8 +1992,10 @@ impl SupervisorCore {
         // primitive here and keeping the connection up would keep the
         // uncovered stream up with it.
         let grant_kill: Vec<ConnKey> = match &self.ssh_handler {
-            // No handler means no ALPN means no `ConnKind::Ssh` entry can
-            // exist, so this is unreachable rather than merely empty.
+            // No handler means no ALPN means no SERVING `ConnKind::Ssh` entry
+            // can exist (an outbound dial-leg entry can — and is exactly what
+            // the direction conjunct excludes), so on a dialer-only seat this
+            // arm is the honest empty rather than a judgment.
             None => Vec::new(),
             Some(h) => {
                 let set = self
@@ -1987,6 +2009,7 @@ impl SupervisorCore {
                             .iter()
                             .filter(|c| {
                                 c.kind == ConnKind::Ssh
+                                    && c.direction == Direction::TheyDialed
                                     && c.admitted_services
                                         .iter()
                                         .any(|s| !h.retains(*peer, &set, s))
@@ -2394,23 +2417,34 @@ impl SupervisorCore {
                     return;
                 }
             },
-            // gortyn/1.1: fail-closed exactly like a2a/coord. `None` here is
+            // gortyn/1.1 (serving) + gortyn/2.1 P2-1 (dialing). The serving
+            // leg is fail-closed exactly like a2a/coord: `None` is
             // unreachable through the transport — `start()` only offers the
-            // ALPN when a handler is configured — but a missing one must still
-            // refuse rather than panic or hang. Both directions refuse: there
-            // is no outbound exemption (inference's `Direction::WeDialed` leg
-            // has no ssh twin, and will not until phase-2 ships a dialer).
-            ConnKind::Ssh => match &self.ssh_handler {
-                Some(h) => Serving::Ssh(h.clone()),
-                None => {
-                    tracing::warn!(
-                        target: "mesh",
-                        peer = %hex(&conn.peer_id()),
-                        "ssh connection without a configured handler; closing"
-                    );
-                    conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
-                    return;
-                }
+            // ALPN when a handler is configured — but a missing one must
+            // still refuse rather than panic or hang. The OUTBOUND leg is
+            // inference's `Direction::WeDialed` exemption, which ssh now has
+            // a twin of: the dial leg's pump owns its streams, nothing is
+            // served on the connection, and a dialer-only seat (`serve_ssh`
+            // off) has no handler to consult — so `WeDialed` registers
+            // `Serving::Nothing` unconditionally. Its `admitted_services`
+            // stays empty (the `Event::SshAdmitted` record-site guard refuses
+            // non-serving entries), and the sweep's grant clause is
+            // target-side by its stated direction conjunct, so the dialer's
+            // own connection is never judged by the dialer's plane.
+            ConnKind::Ssh => match direction {
+                Direction::WeDialed => Serving::Nothing,
+                Direction::TheyDialed => match &self.ssh_handler {
+                    Some(h) => Serving::Ssh(h.clone()),
+                    None => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&conn.peer_id()),
+                            "ssh connection without a configured handler; closing"
+                        );
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
+                        return;
+                    }
+                },
             },
         };
         let peer = conn.peer_id();
@@ -2760,11 +2794,20 @@ impl SupervisorCore {
                         // left to the sender: `serve_ssh_conn` is the only current
                         // sender, and "the only caller is careful" is not a
                         // property a reviewer can check.
-                        if e.kind != ConnKind::Ssh {
+                        //
+                        // The direction half (gortyn/2.1 P2-1) guards the
+                        // dialer's own OUTBOUND entry the same way: only a
+                        // serving-side (`TheyDialed`) ssh connection runs a
+                        // serve task, so only one can legitimately admit — an
+                        // admission aimed at a `WeDialed` entry is a bug, and
+                        // recording it would put the dialer's connection in
+                        // front of the sweep's grant clause but for that
+                        // clause's own direction conjunct.
+                        if e.kind != ConnKind::Ssh || e.direction != Direction::TheyDialed {
                             tracing::warn!(
                                 target: "mesh",
                                 peer = %hex(&key.peer),
-                                "ssh admission recorded against a non-ssh connection; ignoring"
+                                "ssh admission recorded against a non-serving connection; ignoring"
                             );
                             return false;
                         }
@@ -4479,7 +4522,8 @@ mod tests {
 
     /// gortyn/1.1 PR-2: `proxenos/ssh/1` binds FAIL-CLOSED — offered iff
     /// `[mesh].serve_ssh` configured a handler, and never otherwise. The
-    /// outside-in twin of `register_routes_ssh_fail_closed_and_never_registers`:
+    /// outside-in twin of
+    /// `register_routes_ssh_fail_closed_inbound_and_registers_the_outbound_dial_leg`:
     /// this one proves what reaches `start()`'s offer list, that one proves the
     /// routing arm.
     ///
@@ -8363,11 +8407,13 @@ mod tests {
         assert!(!core.registry.contains_key(&id_d));
     }
 
-    /// register()'s ssh routing (gortyn/1.1) — the fail-closed family's ssh
-    /// member. Serving OFF refuses BOTH directions (there is no outbound
-    /// exemption: inference's `Direction::WeDialed` leg has no ssh twin, and
-    /// will not until phase-2 ships a dialer); serving ON registers
-    /// `ConnKind::Ssh`.
+    /// register()'s ssh routing (gortyn/1.1 serving + gortyn/2.1 P2-1
+    /// dialing) — the fail-closed family's ssh member. Serving OFF refuses
+    /// the INBOUND leg; the OUTBOUND leg registers `Serving::Nothing`
+    /// regardless of the handler (inference's `Direction::WeDialed`
+    /// exemption, which ssh gained with the dialer: a dialer-only seat has
+    /// no handler and its dial-leg connections must still be supervised);
+    /// serving ON registers `ConnKind::Ssh` inbound.
     ///
     /// This family's shape does NOT prove the sweep clause's scoping — every
     /// assertion in it concerns the kind under test, so an ssh clone passes
@@ -8375,9 +8421,10 @@ mod tests {
     /// discharged by
     /// `the_grant_sweep_kills_a_coverage_lost_ssh_conn_and_spares_every_other_kind`,
     /// whose discriminating assertion is complementary: a NON-ssh connection
-    /// survives.
+    /// survives. The direction conjunct's own discriminator is
+    /// `the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn`.
     #[tokio::test]
-    async fn register_routes_ssh_fail_closed_and_never_registers() {
+    async fn register_routes_ssh_fail_closed_inbound_and_registers_the_outbound_dial_leg() {
         let sk = random_secret();
         let (id_self, id_d) = (
             *sk.public().as_bytes(),
@@ -8423,14 +8470,30 @@ mod tests {
         );
         assert!(!core.registry.contains_key(&id_d));
 
-        // Refused identically on the dial leg: there is no outbound
-        // exemption (inference's `Direction::WeDialed` leg has no ssh twin).
+        // The dial leg REGISTERS with no handler (gortyn/2.1 P2-1 — the
+        // inference `WeDialed` exemption's ssh twin): a dialer-only seat
+        // never configures a handler, and its outbound connection must be
+        // supervised (membership + ceiling sweeps) from before first use.
         let outbound = StubConn::with_alpn(id_d, SSH_ALPN);
         core.register(Arc::new(outbound.clone()), Direction::WeDialed);
-        assert_eq!(
-            outbound.closes(),
-            vec![(CLOSE_PROTOCOL_ERROR, b"ssh-not-served".to_vec())]
+        assert!(
+            outbound.closes().is_empty(),
+            "the outbound dial leg registers without a serving handler"
         );
+        let dial_entry = core.registry[&id_d]
+            .iter()
+            .find(|c| c.kind == ConnKind::Ssh)
+            .expect("the dial leg routed to ConnKind::Ssh");
+        assert_eq!(dial_entry.direction, Direction::WeDialed);
+        assert!(
+            dial_entry.admitted_services.is_empty(),
+            "an outbound entry never carries admissions"
+        );
+        let dial_key = ConnKey {
+            peer: id_d,
+            id: dial_entry.id,
+        };
+        core.terminate(dial_key, Input::LocalShutdown, None);
         assert!(!core.registry.contains_key(&id_d));
 
         // The reserved name stays distinguishable from a genuinely unknown
@@ -8632,6 +8695,157 @@ mod tests {
             core.registry[&id_d].iter().all(|c| c.kind != ConnKind::Ssh),
             "the ssh conn is gone from the registry"
         );
+    }
+
+    /// **The direction conjunct's discriminator (gortyn/2.1 P2-1).** The
+    /// grant-coverage clause is TARGET-SIDE: it re-checks a grant whose
+    /// subject is the SERVING seat, so a dialer's own outbound ssh connection
+    /// must never be judged by the dialer's plane — a seat that both serves
+    /// and dials would otherwise tear down its own healthy dial leg the
+    /// moment its handler stops retaining.
+    ///
+    /// Production keeps an outbound entry's `admitted_services` EMPTY (the
+    /// `Event::SshAdmitted` record-site guard refuses `WeDialed` writes), so
+    /// the conjunct is belt-and-braces there — this test therefore INJECTS
+    /// the state the guard forbids, the landmine-test idiom: only a
+    /// non-empty list makes the conjunct observable at all. Splice the
+    /// `Direction::TheyDialed` conjunct out of the grant clause and the
+    /// spared-dialer assertion fails.
+    ///
+    /// Three acts: the record-site guard refuses the `WeDialed` write; the
+    /// grant sweep spares the injected dialer entry while killing the
+    /// serving-side control on the SAME peer (the instrument fires); the
+    /// kind-agnostic membership sweep still kills the dialer entry (the
+    /// dialer is not exempt from teardown, only from GRANT judgment).
+    #[tokio::test]
+    async fn the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        // Epoch 2 drops dev-d: the membership-sweep act.
+        let snap2 = snapshot_bytes(&root, 2, &members[..1], &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        // A handler that retains NOTHING: every recorded admission the grant
+        // clause judges is coverage-lost.
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
+
+        // The serving-side control: a TheyDialed ssh conn with a recorded
+        // admission, on the same peer — proves the clause still fires.
+        let served = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(served.clone()), Direction::TheyDialed);
+        let served_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.direction == Direction::TheyDialed)
+                .expect("the serving conn registered")
+                .id,
+        };
+
+        // The dialer's own outbound conn, injected directly (the raced-insert
+        // idiom) so its id is known and no serve task exists for it.
+        let dialed = StubConn::with_alpn(id_d, SSH_ALPN);
+        let machine = ConnMachine::new(core.thresholds());
+        core.registry.entry(id_d).or_default().push(SupervisedConn {
+            id: 777,
+            conn: Arc::new(dialed.clone()),
+            direction: Direction::WeDialed,
+            kind: ConnKind::Ssh,
+            machine,
+            admitted_services: Vec::new(),
+            last_rtt: None,
+        });
+        let dialed_key = ConnKey {
+            peer: id_d,
+            id: 777,
+        };
+
+        // Act 1 — the record-site guard: an admission aimed at the WeDialed
+        // entry is REFUSED, so production can never construct the state the
+        // conjunct exists for.
+        core.on_event(Event::SshAdmitted {
+            key: dialed_key,
+            target_service: "ssh".into(),
+        });
+        assert!(
+            core.registry[&id_d]
+                .iter()
+                .find(|c| c.id == 777)
+                .unwrap()
+                .admitted_services
+                .is_empty(),
+            "only a serving-side (TheyDialed) ssh connection may record admissions"
+        );
+        // The control's admission goes through the same arm and IS recorded.
+        core.on_event(Event::SshAdmitted {
+            key: served_key,
+            target_service: "ssh".into(),
+        });
+        // The recording sweep already ran (retain: false): the control is
+        // gone before the explicit tick below — assert its close now.
+        assert_eq!(
+            served.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "the serving-side control is torn down — the instrument fires"
+        );
+
+        // Act 2 — inject the forbidden state and sweep: the direction
+        // conjunct alone now stands between the dialer's conn and the grant
+        // clause. No membership change, no epoch advance, handler retains
+        // nothing.
+        core.with_entry(dialed_key, |e| {
+            e.admitted_services.push("ssh".to_string());
+        });
+        core.on_tick(None);
+        assert!(
+            dialed.closes().is_empty(),
+            "the grant clause is target-side by direction: the dialer's own \
+             WeDialed conn is never judged by the dialer's plane"
+        );
+        assert!(
+            core.registry
+                .get(&id_d)
+                .is_some_and(|v| v.iter().any(|c| c.id == 777)),
+            "the dialer entry stays REGISTERED through the grant sweep"
+        );
+
+        // Act 3 — the kind-agnostic membership clause still covers it: the
+        // dialer is exempt from grant JUDGMENT, not from teardown.
+        core.on_tick(Some(snap2));
+        assert_eq!(
+            dialed.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "membership revocation tears the dialer entry down like any kind"
+        );
+        assert!(!core.registry.contains_key(&id_d));
     }
 
     /// An ssh connection with ZERO recorded admissions SURVIVES a sweep whose
