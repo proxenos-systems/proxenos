@@ -248,7 +248,10 @@ fn sddl_trustee(sid: &str) -> String {
             &mut len,
         )
     };
-    assert!(ok != 0, "could not re-serialize the probe descriptor {input}");
+    assert!(
+        ok != 0,
+        "could not re-serialize the probe descriptor {input}"
+    );
     // SAFETY: `wstr` is a NUL-terminated UTF-16 buffer of `len` code units.
     let out = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(wstr, len as usize)) };
     // SAFETY: both allocations came from Win32 LocalAlloc and are freed once.
