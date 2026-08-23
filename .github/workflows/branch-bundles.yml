@@ -1,0 +1,461 @@
+# COUPLING CONTRACT: the workflow display name stays exactly `Branch bundles`
+# and the job ids stay exactly the ci.yml producer ids — tools/selfhost/selfhost
+# validates `workflowName` against this name for `--from run:<id>` and resolves
+# `--from branch:<name>` per-platform by exact job display name (the same
+# exact-name contract the ci.yml producers carry for `latest`).
+name: Branch bundles
+
+# DRIFT CONTRACT (mirror in ci.yml, above proxd-artifact-linux): the five jobs
+# below are COPIES of ci.yml's producer chains — proxd-artifact-linux,
+# guest-image-macos, proxd-artifact-macos, guest-image-windows,
+# proxd-artifact-windows — same order, same job ids, same artifact names, same
+# hosted runners. Deliberate deltas, and ONLY these:
+#   1. no `if: github.ref == 'refs/heads/main'` gates — the dispatch picks the
+#      ref (`gh workflow run branch-bundles.yml --ref <branch>`);
+#   2. NO attest steps and NO id-token/attestations permissions ANYWHERE in
+#      this file — branch bundles are UNATTESTED by operator decision, enforced
+#      structurally (the workflow-level contents:read below is this file's only
+#      permissions block). Attestations are a permanent public provenance
+#      record; unmerged branch heads do not belong in it. Nothing unattested
+#      can reach a seat through `latest`/release — those verify fail-closed
+#      exactly as before; installing from here requires selfhost's explicit
+#      per-invocation `--accept-unattested`;
+#   3. cache-READ-ONLY: rust-cache saves are disabled, and the kernel cache
+#      keeps restore + verify but has no save and no gh-cache-delete eviction
+#      (so no `actions: write`) — a branch dispatch must not write shared
+#      cache state main's runs depend on;
+#   4. bundle retention 7 days (main: 14) — a branch bundle should not outlive
+#      its review cycle;
+#   5. the summary names the branch and prints the
+#      `--from run:<id> --accept-unattested` install command instead of
+#      `--from latest`.
+# Any change to a producer job in ci.yml must be mirrored here minus these
+# deltas. Job-header prose is NOT duplicated — each job points at its ci.yml
+# original for the full WHY; step-level comments that still apply are kept
+# verbatim so a side-by-side diff stays readable.
+on:
+  workflow_dispatch:
+
+# The ONLY permissions block in this file (see DRIFT CONTRACT delta 2).
+permissions:
+  contents: read
+
+# Same rationale as ci.yml's env block: incremental compilation is a
+# within-build optimization a CI job never cashes in.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+# Per-ref, like ci.yml — and namespaced by github.workflow, so a bundle
+# dispatch never cancels (or is cancelled by) a CI run on the same branch;
+# a re-dispatch on the same branch cancels that branch's stale in-flight
+# bundle run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proxd-artifact-linux:
+    # Copy of ci.yml's proxd-artifact-linux (see its header for the full WHY:
+    # trust tier, hosted-runner security call, bundle contract). Branch-lane
+    # deltas are enumerated in the DRIFT CONTRACT at the top of this file.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Free up runner disk
+        # The real base image is built and embedded here, so this job carries
+        # the same target/ weight as the linux lane that ENOSPC'd on the stock
+        # runner volume.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Pins the compiler AND the musl target build.rs needs to cross-compile
+        # the base-image entrypoint.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Restore main's cache, save nothing (DRIFT CONTRACT delta 3).
+        with:
+          save-if: "false"
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libseccomp-dev libdbus-1-dev libz3-dev pkg-config zstd
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
+        with:
+          tool: protoc
+      - name: Build proxd + proxenos-test-client (release, real base image)
+        # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
+        # via Docker (preinstalled here), so the published proxd can create
+        # sandboxes.
+        #
+        # proxenos-test-client is not optional packaging garnish: selfhost's
+        # register_backend is guarded on it being executable, so a bundle
+        # without it installs a daemon with NO backend registered and reports
+        # success. Green-by-skip is the failure mode this lane must not have.
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+      - name: Package the bundle
+        # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
+        # gitignored, and an ignored directory survives `git clean -ffd` — so on
+        # any persistent runner a second run would leave TWO bundles for the
+        # upload glob to match and for `ls` to return as one broken
+        # multi-path value. The exact path is exported so every later step names
+        # one file instead of globbing.
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os linux --arch x86_64 \
+            --binary proxd --binary proxenos-test-client \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-linux-x86_64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Shorter than main's 14 (DRIFT CONTRACT delta 4): a branch bundle
+          # should not outlive its review cycle.
+          retention-days: 7
+      - name: Summary
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle — UNATTESTED branch build"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| branch | \`${{ github.ref_name }}\` |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| rustc | \`$(rustc -V)\` |"
+            echo
+            echo 'This run minted NO provenance attestation (branch bundles are'
+            echo "unattested by design) and can never be selected by \`--from latest\`."
+            echo 'Install on a seat:'
+            echo '```'
+            echo 'selfhost update --from run:${{ github.run_id }} --accept-unattested'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  guest-image-macos:
+    # Copy of ci.yml's guest-image-macos (see its header for why this builds
+    # on a LINUX runner with binfmt emulation). Branch-lane deltas are in the
+    # DRIFT CONTRACT at the top of this file.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # build.sh cross-compiles proxenos-agent-entrypoint to
+        # aarch64-unknown-linux-musl; target and compiler both come from
+        # rust-toolchain.toml.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # protoc is not optional: the entrypoint pulls proxenos-proto, whose
+        # build.rs compiles the control-channel protos. ubuntu-latest apt
+        # ships protoc past the >= 3.15 floor (unlike the 22.04 lanes).
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Register binfmt handlers (arm64 emulation)
+        # Without this the rootfs build dies at `exec /bin/sh: exec format
+        # error`.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/macos-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  proxd-artifact-macos:
+    # Copy of ci.yml's proxd-artifact-macos (see its header for the full WHY:
+    # hosted macos-14 never the self-hosted mac, the seat-signs contract).
+    # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file.
+    needs: guest-image-macos
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Guarded like the ci.yml original, plus save-if: restore main's
+        # cache, save nothing (DRIFT CONTRACT delta 3).
+        if: runner.environment == 'github-hosted'
+        with:
+          save-if: "false"
+      - name: Install protoc + z3 + zstd
+        # z3: the system libz3 proxenos-prover links (the z3 crate's
+        # `bundled` feature is deliberately off). zstd explicitly:
+        # package-proxd-bundle.sh shells out to it — do not rely on the
+        # runner image having it.
+        run: brew install protobuf z3 zstd
+      - name: Fetch the real guest image
+        # Hosted macOS has no container engine, so proxenos-sandbox's
+        # build.rs cannot build the AVF guest image here. guest-image-macos
+        # built the REAL one; this job embeds it via the documented prebuilt
+        # hatch. The empty-file hatch the `macos` gate job uses would ship a
+        # proxd whose AVF backend is disabled — a silent capability
+        # downgrade for every seat installing the bundle.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this job
+        # exists to avoid, so refuse it as loudly as a missing one.
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + proxenos-test-client (release, real guest image)
+        # proxenos-test-client is not packaging garnish — selfhost's
+        # register_backend is guarded on it being executable (see the linux
+        # twin's comment for the green-by-skip failure mode).
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+      - name: Package the bundle
+        # Into RUNNER_TEMP, never a path inside the checkout (see the linux
+        # twin). --os macos also stages codesign-proxd-macos.sh +
+        # proxd.entitlements into the bundle: the SEAT signs at install, no
+        # CI runner holds an identity.
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os macos --arch arm64 \
+            --binary proxd --binary proxenos-test-client \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-macos-arm64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Shorter than main's 14 (DRIFT CONTRACT delta 4).
+          retention-days: 7
+      - name: Summary
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle (macOS) — UNATTESTED branch build"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| branch | \`${{ github.ref_name }}\` |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| rustc | \`$(rustc -V)\` |"
+            echo
+            echo 'This run minted NO provenance attestation (branch bundles are'
+            echo "unattested by design) and can never be selected by \`--from latest\`."
+            echo 'Install on a seat:'
+            echo '```'
+            echo 'selfhost update --from run:${{ github.run_id }} --accept-unattested'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  guest-image-windows:
+    # Copy of ci.yml's guest-image-windows (see its header for why this
+    # builds on a LINUX runner and the .vhdx reproducibility posture).
+    # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file —
+    # here specifically: the kernel cache is READ-ONLY (restore + verify from
+    # main's default-branch cache; no save, no eviction, no actions:write).
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
+      # HCS guest kernel"). The restore below is verified against it. A
+      # kernel repin updates this constant, ci.yml's copy, and the doc
+      # baseline in the same commit.
+      WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the kernel cache (bzImage)
+        # Same key as ci.yml's producer, so a branch run restores MAIN's
+        # kernel entry (GHA serves default-branch caches to branch runs) —
+        # ~5 min instead of ~21 whenever build-kernel.sh is untouched.
+        # build.sh phase [5/6] skips the kernel build whenever
+        # $OUT_DIR/bzImage already exists — the restore IS the integration.
+        # No restore-keys: a different script version's kernel is never an
+        # acceptable fallback.
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/bzImage
+          key: winguest-kernel-${{ runner.os }}-${{ hashFiles('assets/windows-guest/build-kernel.sh') }}
+      - name: Verify the restored bzImage against the doc baseline
+        # Unlike ci.yml's copy, a mismatch here does NOT evict the shared
+        # entry (that would be a cross-trust-tier write needing
+        # actions:write — DRIFT CONTRACT delta 3): drop the local copy,
+        # warn, and rebuild from source. Main's own next run evicts a bad
+        # entry.
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c; then
+            echo "restored bzImage matches the doc-baseline sha"
+          else
+            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256; discarding the local copy and rebuilding from source (branch lane never evicts the shared entry)"
+            rm -f "${OUT_DIR}/bzImage"
+          fi
+      - name: Rust toolchain (rust-toolchain.toml)
+        # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
+        # list; the kernel builds inside the Containerfile stages.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # Same rationale as guest-image-macos: the entrypoint pulls
+        # proxenos-proto (build.rs needs protoc), the archive packs with
+        # zstd.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/windows-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  proxd-artifact-windows:
+    # Copy of ci.yml's proxd-artifact-windows (see its header for the full
+    # WHY: hosted windows-latest never baldur, the hcs-helper seat
+    # contract). Branch-lane deltas are in the DRIFT CONTRACT at the top of
+    # this file.
+    needs: guest-image-windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Guarded like the ci.yml original, plus save-if: restore main's
+        # cache, save nothing (DRIFT CONTRACT delta 3).
+        if: runner.environment == 'github-hosted'
+        with:
+          save-if: "false"
+      - name: Install protoc
+        # No z3: this job builds only the daemon, test client, and helper —
+        # proxenos-prover is not in the bundle's dependency closure.
+        uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518 # v2
+        with:
+          tool: protoc
+      - name: Ensure zstd
+        # package-proxd-bundle.sh shells out to zstd; the hosted image's
+        # tool set is not part of the contract, so install if absent
+        # rather than assuming.
+        shell: bash
+        run: command -v zstd || choco install zstd -y --no-progress
+      - name: Fetch the real guest image
+        # The gate lanes run with the empty-placeholder hatch; a BUNDLE
+        # embedding an empty guest would be a silent capability downgrade
+        # for every seat installing it (the macOS producer's rationale).
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this job
+        # exists to avoid, so refuse it as loudly as a missing one.
+        shell: bash
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + test client + hcs helper (release, real guest image)
+        shell: bash
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-hcs-helper
+      - name: Package the bundle
+        # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
+        # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
+        # never a path inside the checkout (see the linux twin). Explicit
+        # .exe names: the script copies binaries verbatim and the manifest
+        # must record the names a Windows seat executes.
+        shell: bash
+        run: |
+          out="${RUNNER_TEMP}/proxd-bundle"
+          rm -rf "$out"
+          scripts/package-proxd-bundle.sh \
+            --os windows --arch x86_64 \
+            --binary proxd.exe --binary proxenos-test-client.exe \
+            --binary proxenos-hcs-helper.exe \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proxd-windows-x86_64
+          path: |
+            ${{ env.PROXD_BUNDLE }}
+            ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
+          # Shorter than main's 14 (DRIFT CONTRACT delta 4).
+          retention-days: 7
+      - name: Summary
+        shell: bash
+        run: |
+          bundle="$PROXD_BUNDLE"
+          {
+            echo "### Standalone \`proxd\` bundle (Windows) — UNATTESTED branch build"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| branch | \`${{ github.ref_name }}\` |"
+            echo "| commit | \`${{ github.sha }}\` |"
+            echo "| bundle | \`$(basename "$bundle")\` |"
+            echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
+            echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| rustc | \`$(rustc -V)\` |"
+            echo
+            echo 'This run minted NO provenance attestation (branch bundles are'
+            echo "unattested by design) and can never be selected by \`--from latest\`."
+            echo 'The Windows seat is outside selfhost scope; install the bundle by'
+            echo "downloading artifact \`proxd-windows-x86_64\` from run ${{ github.run_id }}."
+          } >>"$GITHUB_STEP_SUMMARY"

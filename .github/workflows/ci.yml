@@ -764,6 +764,11 @@ jobs:
           path: appimage-out/*.AppImage
           if-no-files-found: error
 
+  # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
+  # triggered COPIES of the five producer jobs below (this one through
+  # proxd-artifact-windows). A change to any of them must be mirrored there;
+  # its header enumerates the deliberate deltas (no ref gates, NO attestation,
+  # cache-read-only, 7-day retention, branch-flavored summaries).
   proxd-artifact-linux:
     # Publish a standalone `proxd` bundle a seat installs with no toolchain and
     # no checkout (docs/future/0028; tools/selfhost/selfhost `update --from`).
@@ -771,7 +776,9 @@ jobs:
     # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-<os>` with
     # no `name:` display override — selfhost resolves `latest` by an exact
     # per-platform match on the display name this API returns (the macOS twin
-    # below carries the same contract).
+    # below carries the same contract). branch-bundles.yml carries the same
+    # job id under the same contract — selfhost's `run:`/`branch:` selector
+    # matches it by display name too.
     #
     # WHY THIS EXISTS: `selfhost update` used to run `cargo build --release` ON
     # the target host. On frigg that is an 11 GiB build sharing a 30 GiB box
@@ -972,7 +979,8 @@ jobs:
     #
     # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-macos`
     # with no `name:` override — selfhost resolves `latest` by exact
-    # per-platform job name.
+    # per-platform job name. branch-bundles.yml carries the same job id
+    # under the same contract for `run:`/`branch:`.
     if: github.ref == 'refs/heads/main'
     needs: guest-image-macos
     runs-on: macos-14
@@ -1095,7 +1103,8 @@ jobs:
       # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
       # HCS guest kernel"). The kernel cache below verifies every restore —
       # and gates every save — against it. A kernel repin updates this
-      # constant and the doc baseline in the same commit.
+      # constant, branch-bundles.yml's copy, and the doc baseline in the
+      # same commit.
       WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -1203,7 +1212,8 @@ jobs:
     #
     # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-windows`
     # with no `name:` override — selfhost resolves `latest` by exact
-    # per-platform job name.
+    # per-platform job name. branch-bundles.yml carries the same job id
+    # under the same contract for `run:`/`branch:`.
     if: github.ref == 'refs/heads/main'
     needs: guest-image-windows
     runs-on: windows-latest
