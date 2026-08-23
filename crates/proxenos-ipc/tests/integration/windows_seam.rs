@@ -261,6 +261,9 @@ fn sddl_trustee(sid: &str) -> String {
     }
 
     // `D:(A;;FA;;;NS)` -> `NS`. The trustee is the last field of the sole ACE.
+    // The API's out-length COUNTS the terminating NUL, so the string ends
+    // "NS)\0" and a naive trim_end_matches(')') strips nothing.
+    let out = out.trim_end_matches('\0');
     let trustee = out
         .rsplit_once(';')
         .map(|(_, tail)| tail.trim_end_matches(')'))
@@ -353,5 +356,8 @@ fn read_dacl_sddl(pipe_name: &str) -> Result<String, std::io::Error> {
         LocalFree(wstr.cast());
         LocalFree(sd.cast());
     }
-    Ok(out)
+    // The out-length counts the terminating NUL. Harmless for the contains()
+    // assertions above, but it leaks into their failure messages and would
+    // silently defeat any suffix match.
+    Ok(out.trim_end_matches('\0').to_string())
 }
