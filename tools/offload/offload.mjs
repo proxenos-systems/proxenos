@@ -294,6 +294,16 @@ function parseModelAnnotations(model) {
       const v = p.slice(eq + 1);
       const coerced = /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v;
       const path = p.slice(0, eq).split('.');
+      // Refuse the prototype-reaching segments. On a plain object `o.__proto__`
+      // IS a non-null object (Object.prototype), so the "create it if missing"
+      // guard below happily walks onto it and the final assignment lands on the
+      // global prototype for the whole process. Refused rather than skipped:
+      // no request body has a key by these names, so one here is a mistake or
+      // an attack, and a silently-dropped knob is the failure mode this file
+      // already warns about elsewhere.
+      if (path.some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) {
+        throw new OffloadError(`model annotation '${p}' targets a prototype path — refusing`);
+      }
       let o = extras;
       for (const seg of path.slice(0, -1)) {
         if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
