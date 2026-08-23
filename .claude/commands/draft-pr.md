@@ -9,7 +9,7 @@ Run this pipeline (substitute `<base>` with the base branch; the diff goes strai
 the local model — keep it out of your context):
 
 ```
-tools/offload/git-context <base> | tools/offload/offload run --task draft-pr --model local/draft --input -
+tools/offload/git-context <base> | tools/offload/offload run --task draft-pr --model 'local/draft@chat_template_kwargs.enable_thinking=false' --input -
 ```
 
 Show me the draft verbatim.

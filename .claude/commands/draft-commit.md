@@ -8,7 +8,7 @@ Run this one pipeline (the diff is sent straight to the local model — keep it 
 your context):
 
 ```
-tools/offload/git-context | tools/offload/offload run --task draft-commit --model local/draft --input -
+tools/offload/git-context | tools/offload/offload run --task draft-commit --model 'local/draft@chat_template_kwargs.enable_thinking=false' --input -
 ```
 
 The recent log is the few-shot for this repo's commit style; the staged diff is what it

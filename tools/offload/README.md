@@ -56,7 +56,7 @@ The CLI routes by **alias**. Point the curated `local/*` aliases at your models
 ```
 proxenos-test-client route-alias set local/digest      --model Qwen3.6-35B-A3B-OptiQ-4bit
 proxenos-test-client route-alias set local/digest-long --model Qwen3-30B-A3B-Instruct-2507-8bit
-proxenos-test-client route-alias set local/draft       --model Qwen3.6-35B-A3B-OptiQ-4bit
+proxenos-test-client route-alias set local/draft       --model Qwen3.8-27B-bf16
 proxenos-test-client route local/digest        # dry-run: confirm a local, decided chain
 ```
 
@@ -64,22 +64,27 @@ proxenos-test-client route local/digest        # dry-run: confirm a local, decid
 |---|---|---|
 | `local/digest` | Qwen3.6-35B-A3B-OptiQ-4bit | Summaries — top local summarizer (stage-validated); needs oMLX thinking-off |
 | `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K ctx, intrinsically non-thinking) |
-| `local/draft` | Qwen3.6-35B-A3B-OptiQ-4bit | Commit/PR drafts (fast MoE; needs oMLX thinking-off — see below) |
+| `local/draft` | Qwen3.8-27B-bf16 | Commit/PR drafts (thinking model — callers force thinking off per-request via `@chat_template_kwargs.enable_thinking=false`; see below) |
 
 All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded work
 **never** leaks to a hosted backend even if one is registered. Prefer **non-thinking
 instruct** models — thinking models dump their reasoning into the output. Pinning the
 alias targets in oMLX keeps them warm (removes first-call load latency).
 
-**Qwen3.6-35B-A3B** is the strongest local model on *both* tasks — it drafts cleanest AND
-summarizes most faithfully (stage-validated against opus/sonnet/haiku: it ties Sonnet and
-trails Opus by one point on each), so it backs both `local/draft` and `local/digest`. It
-needs oMLX thinking **off** — an oMLX-side dependency; if thinking is re-enabled it dumps
-chain-of-thought, so `local/digest-long` stays on `Qwen3-30B-A3B-Instruct-2507`
+**Qwen3.8-27B-bf16** backs `local/draft` (2026-08-23): materially more accurate drafts
+than the 4-bit 35B MoE on the same diffs. It is a thinking model with thinking ON by
+default, and oMLX's only working switch is the nested
+`chat_template_kwargs.enable_thinking` — proxd passes it through on both flavor planes
+(the model rewrite is the only body mutation), so callers force it off per-request with
+the dotted annotation `local/draft@chat_template_kwargs.enable_thinking=false` (all
+in-repo call sites carry it). With thinking on it burns the whole token cap on
+chain-of-thought and emits no draft. **Qwen3.6-35B-A3B** stays the summarize champion
+(stage-validated against opus/sonnet/haiku) and backs `local/digest`; it needs oMLX-side
+thinking off, so `local/digest-long` stays on `Qwen3-30B-A3B-Instruct-2507`
 (intrinsically non-thinking, 256K ctx), serving as both the long-input tier and the
 thinking-off fallback. (`Llama-3.3-70B` was the prior `local/digest` model; the summarize
 stage retired it — slow, and it produced near-nothing on a dense doc.) `offload run` prints
-the **resolved** model behind an alias (e.g. `[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`),
+the **resolved** model behind an alias (e.g. `[local/draft → Qwen3.8-27B-bf16 …]`),
 so a `Draft-Provenance` trailer always names the real model, not the alias.
 
 ## Usage — the CLI
@@ -87,7 +92,7 @@ so a `Draft-Provenance` trailer always names the real model, not the alias.
 ```
 offload models                                            # list routable aliases/ids
 offload run --task summarize    --model local/digest --input FILE
-offload run --task draft-commit --model local/draft  --input -      # read stdin
+offload run --task draft-commit --model 'local/draft@chat_template_kwargs.enable_thinking=false' --input -   # read stdin
 offload stage --task draft-commit --models a,b --reference claude-cli --input -
 ```
 
@@ -181,9 +186,13 @@ Proxenos alias or `none` there).
 
 - **"cannot reach Proxenos"** — proxd isn't running, or the host listener is off. Start
   proxd and confirm `config.toml` has `http_listen`. Test: `curl -s 127.0.0.1:8645/healthz`.
-- **Output contains "Thinking Process" / `<think>` noise** — you routed to a *thinking*
-  model. Use a non-thinking instruct alias (`local/digest`, `local/draft`). The CLI strips
-  `<think>` tags but can't strip free-text reasoning.
+- **Output contains "Thinking Process" / `<think>` noise, or the run burns the whole
+  token cap and emits nothing** — you routed to a *thinking* model with thinking on.
+  Force it off per-request with the dotted annotation
+  (`--model 'id@chat_template_kwargs.enable_thinking=false'` — the only switch oMLX
+  honors; top-level `enable_thinking` is silently ignored), or use a non-thinking
+  instruct alias (`local/digest`). The CLI strips `<think>` tags but can't strip
+  free-text reasoning.
 - **`NoEligiblePool` from `route <alias>`** — the alias' model isn't discovered yet (wait
   for the ≤30 s probe) or isn't enabled. Check `proxenos-test-client pool routable`.
 - **First call is slow** — the model loads on demand (~0.16 s/GB). Pin the alias targets
