@@ -123,7 +123,7 @@ pub enum EgressError {
 /// [`SandboxId`]), the per-sandbox [`PolicyRegistry`], and the
 /// [`SandboxStore`](crate::store::SandboxStore) it writes the queryable
 /// `network_connections` mirror to (v1.0/3.8). Construct once at daemon
-/// startup and [`bind_uds`](Self::bind_uds) the Linux listener; backends
+/// startup and `bind_uds` the Linux listener; backends
 /// call [`register_sandbox_policy`](Self::register_sandbox_policy) as
 /// sandboxes start and stop.
 pub struct EgressProxy {

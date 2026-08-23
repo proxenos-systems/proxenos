@@ -3,7 +3,7 @@
 
 //! [`NativeWindowsVmBackend`] — native sandbox creation via the Windows Host
 //! Compute Service (HCS) over a Linux UVM. The structural twin of the macOS AVF
-//! backend ([`super::native_macos_vm::NativeMacOsVmBackend`]): the VMM binding
+//! backend (`super::native_macos_vm::NativeMacOsVmBackend`): the VMM binding
 //! swaps, everything above it (the `SandboxControlFrame` protocol, the
 //! `SandboxControlHello` nonce handshake, the in-guest hardening, the frozen
 //! [`SandboxRegistry`](crate::SandboxRegistry) trait) carries over unchanged.
@@ -40,7 +40,7 @@
 //!
 //! The frozen `SandboxRegistry::attribute_connection_vsock(cid: u32)` cannot carry
 //! a 128-bit compute-system GUID. The Windows backend therefore keeps a
-//! backend-local [`Guid`] -> [`SandboxId`] map ([`NativeWindowsVmBackend::vm_attribution`])
+//! backend-local [`Guid`] -> [`SandboxId`] map (`NativeWindowsVmBackend::vm_attribution`)
 //! and the trait's vsock method returns `None` on Windows — exactly as it already
 //! does on Linux. No trait change; the frozen surface holds.
 //!
@@ -154,7 +154,7 @@ struct DegradedSurvivor {
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
 /// passed positionally (clippy `too_many_arguments`); mirrors
-/// [`super::native_macos_vm`]'s deps struct. The guest boots from a read-only VHDX
+/// `super::native_macos_vm`'s deps struct. The guest boots from a read-only VHDX
 /// rootdisk (`guest_rootdisk`) attached over SCSI (byzantion/9.9); the fat
 /// initramfs boot arm was retired at byzantion/9.10.
 pub struct NativeWindowsVmBackendDeps {
@@ -167,7 +167,7 @@ pub struct NativeWindowsVmBackendDeps {
     pub audit: Arc<dyn AuditLog>,
     /// Shared attribution map. The vsock side stays empty on Windows — HvSocket
     /// `VmId` attribution rides the backend-local
-    /// [`NativeWindowsVmBackend::vm_attribution`] map instead.
+    /// `NativeWindowsVmBackend::vm_attribution` map instead.
     pub attribution: Arc<Attribution>,
     /// Credential broker, used by the post-handshake credential-delivery path.
     pub broker: Arc<dyn Broker>,
@@ -1103,16 +1103,16 @@ impl NativeWindowsVmBackend {
     /// **Degraded start.** The helper is an AutoStart service and proxd starts at
     /// login, so "the helper is not reachable yet" is an ordinary startup race,
     /// not a broken machine. The pass therefore retries
-    /// ([`RECONCILE_SHUTDOWN_ATTEMPTS`] attempts, [`RECONCILE_SHUTDOWN_BACKOFF`]
+    /// (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts, `RECONCILE_SHUTDOWN_BACKOFF`
     /// doubling between them, the whole pass bounded by
-    /// [`RECONCILE_SHUTDOWN_DEADLINE`] so an unresponsive helper cannot hang
+    /// `RECONCILE_SHUTDOWN_DEADLINE` so an unresponsive helper cannot hang
     /// startup — `HelperClient::call` has no timeout of its own), and if
     /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
     /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
     /// Refusing to start would strand the operator with no control plane at
-    /// all. It also retains every row in [`Self::degraded_survivors`], so a
+    /// all. It also retains every row in `Self::degraded_survivors`, so a
     /// later operator `destroy()` can retry an addressable UVM without relying
-    /// on an [`ActiveUvm`] from the prior daemon process — the degraded
+    /// on an `ActiveUvm` from the prior daemon process — the degraded
     /// registry is what makes that running control plane a real cleanup path.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
