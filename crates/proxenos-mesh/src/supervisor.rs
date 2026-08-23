@@ -3456,8 +3456,9 @@ impl MeshSupervisor {
     ///    window — `RelayMode::Custom` via `RelayMap`, or `Disabled` when
     ///    none; never the n0 default);
     /// 5. bind the endpoint on [`PRESENCE_ALPN`] plus each service ALPN whose
-    ///    handler is configured (a2a, inference, coord — fail-closed; the
-    ///    RESERVED [`SSH_ALPN`] is never offered), with the
+    ///    handler is configured (a2a, inference, coord, ssh — fail-closed;
+    ///    [`SSH_ALPN`] is offered iff `[mesh].serve_ssh` resolved an
+    ///    [`crate::ssh::SshHandler`]), with the
     ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared
     ///    set, and schedule the initial static-peer dials;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
