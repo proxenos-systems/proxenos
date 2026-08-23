@@ -11,7 +11,7 @@ it, and what to check when something queues.
 
 ## Lanes and levers
 
-| ci.yml job | runs on | lever (repo variable) | unset ⇒ |
+| job (workflow; bare = ci.yml) | runs on | lever (repo variable) | unset ⇒ |
 |---|---|---|---|
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
 | `linux-app-build` | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
@@ -19,6 +19,7 @@ it, and what to check when something queues.
 | `windows` | baldur (full hermetic gate when routed; hosted = clippy tripwire) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
+| the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 
 Every lever is an instant, deploy-free rollback: unset the variable and the
@@ -68,6 +69,21 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
 - **Bundle consumption:** `selfhost update --from latest` resolves the
   newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,
   exact job-name match. Producers are hosted-only by trust design.
+  `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
+  instead — UNATTESTED by design, so every invocation requires the explicit
+  `--accept-unattested` ack; checksums, os/arch, and the manifest commit
+  (cross-checked against the run's head sha) still verify, and `status`
+  shows the provenance. A branch-bundles run is never selected by `latest`
+  (that resolver filters on ci.yml + main, and the attestation verify is
+  the fail-closed backstop).
+- **Branch bundles (opt-in, pre-merge fleet testing):** dispatch with
+  `gh workflow run branch-bundles.yml --ref <branch>`; a re-dispatch on the
+  same branch cancels its stale in-flight run. The lane is cache-READ-ONLY
+  (it restores main's kernel + rust caches, never writes), so a branch
+  Windows guest build is ~5 min while `build-kernel.sh` is untouched and a
+  full ~21-min kernel rebuild on every dispatch once it is edited. No
+  attestation is minted — the drift/coupling contracts live in the workflow
+  file headers.
 - **Credential posture:** no runner holds a PAT, signing identity, or
   password store. fulla asserts ABSENCE on every run (bootstrap step);
   registration tokens are minted on the control node and spent immediately

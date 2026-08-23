@@ -62,6 +62,11 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
   line, kind-agnostic) registers backends beyond the default local oMLX. It does
   **not** touch `target/`-based dev work beyond a normal `cargo build` (the running
   daemon is a separate signed copy).
+- `update --from run:<id>` / `branch:<name>` installs an UNATTESTED branch
+  bundle and requires the operator's explicit `--accept-unattested` on every
+  invocation. **Never supply that flag on your own** — if the tool refuses,
+  show the refusal to the human and let THEM re-run (or instruct) with the
+  ack; the acceptance is theirs to type, not yours to infer.
 - After `update`, `status` will warn `current != lkg` until you `promote`. That's
   expected, not an error.
 - If `status` shows `:8645` down right after `update`, the auto-rollback already
