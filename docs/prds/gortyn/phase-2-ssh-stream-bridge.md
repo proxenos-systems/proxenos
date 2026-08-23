@@ -1,7 +1,10 @@
 # PRD: gortyn/phase-2 — SSH stream bridge over mesh
 
 > **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
-> landed 2026-08-08. Owner: DD. Peer deliverable to
+> landed 2026-08-08; re-vetted against the tree and amended 2026-08-23
+> (planning session: phase-1 as-built corrections, resolved open decisions,
+> threat-model-review debts N5/N10/N12, ADR 0031 forward alignment).
+> Owner: DD. Peer deliverable to
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
 > consumes the `ssh-admission` grant class from
 > [gortyn/phase-1](phase-1-capability-grant-model.md).
@@ -25,24 +28,34 @@
    metadata-only by construction.
 2. **ProxyCommand architecture.** The ProxyCommand invokes a thin client
    binary that speaks to the local daemon over its control socket; the daemon
-   resolves mesh name → seat, opens a fresh bidi stream on the
-   **`proxenos/ssh/1`** ALPN over the warm iroh connection, and splices
-   stdio. Target-side proxd splices the stream to a stock sshd bound
+   resolves the target `device_uuid` → `EndpointId`, opens a fresh bidi
+   stream on the **`proxenos/ssh/1`** ALPN over a per-peer cached ssh
+   connection (dialed on first use — ALPN is per-connection in QUIC, so ssh
+   streams ride a dedicated cached connection, never the presence
+   connection; "warm" means a stream opened on a live cached connection),
+   and splices stdio. Target-side proxd splices the stream to a stock sshd bound
    `ListenAddress 127.0.0.1` (default port 22 on loopback; a dedicated
    loopback instance is an operator option). Stock sshd, stock ssh, both
    ends.
    - *Naming note (deviation from the draft recorded):* `proxd` names the
      daemon binary specifically and carries no subcommands; per the naming
-     conventions the client is a **`proxenos-*` binary** (working spelling
-     `proxenos-ssh dial %h` / `proxenos-ssh enable`; final name at the build
-     session). The draft's daemon-subcommand spelling is rejected unless
-     `docs/naming.md` is amended first.
+     conventions the client is a **`proxenos-*` binary** — RESOLVED
+     (2026-08-23): **`proxenos-ssh`**, subcommands `dial` / `enable` /
+     `known-hosts`. The draft's daemon-subcommand spelling is rejected.
    - *The dial door* is a new IPC RPC (tags 102+, append-only — 99 is spent on
      gortyn/1.1's installed-grants read, 100/101 are Error/Event) that follows
      the PTY-attach mode-switch pattern (tag 91): every refusal answers in
-     RPC mode BEFORE the connection switches to raw splice framing. It names
-     an engine-plane capability grant (Principle 16; shape at the build
-     session, grant-variant tags 27+).
+     RPC mode BEFORE the connection switches to splice framing — which, as
+     planned, stays length-prefix framed on the IPC leg exactly like tag 91
+     (the mesh stream goes raw after `SshAccepted`); recorded deviation from
+     this decision's earlier "raw" wording, since no raw-mode precedent
+     exists on the IPC surface and a terminal close frame buys clean
+     teardown. It names an engine-plane capability grant (Principle 16) —
+     RESOLVED (2026-08-23): **`SshDial`** at grant-variant tag 27,
+     target-uuid-set-scoped, attenuable by set-subset, NOT template-seeded:
+     minted per dial through the session's `CapabilityIssue` (the
+     app-attach pattern), so every dial's authority is narrow by
+     construction and leaves a `capability.issued` row naming the target.
 3. **One-command client setup.** `proxenos-ssh enable` writes an OpenSSH
    `Include` file (`~/.ssh/config.d/proxenos`) containing a
    `Match host *.mesh` stanza with `ProxyCommand` and `KnownHostsCommand`.
@@ -68,22 +81,41 @@
    to a one-time pin made under channel auth; a changed host key is a hard
    error surfaced with seat context, and the "REMOTE HOST IDENTIFICATION HAS
    CHANGED" ritual retires.
-   - *The resolution chain, stated:* `<name>.mesh` → `device_uuid` →
-     `EndpointId` resolves through the verified snapshot plus the advisory
-     directory. Naming is advisory by invariant — a misresolved name is
-     contained by the admission grant (which names the target `device_uuid`)
-     and by the pin (which a wrong host cannot satisfy).
+   - *The resolution chain, as resolved (2026-08-23):* the daemon resolves
+     ONLY canonical `device_uuid`s — `<uuid>.mesh` → `EndpointId` through
+     the verified snapshot (the advisory directory contributes relay hints
+     only; nothing on the wire carries names, and the fleet-view
+     `node_name` is documented decorative and is NOT a resolution source).
+     Friendly names are OpenSSH alias stanzas in the operator's own config
+     (`Host mac-dev.mesh` / `HostName <uuid>.mesh`) — an operator-side
+     affordance, never wire truth (the future/0065 doctrine; that item now
+     also names phone-signed name bindings as the graduation path serving
+     both surfaces). A misresolved alias is contained by the admission
+     grant (enforced by the target against the dialer's uuid) and by the
+     pin — with the honest caveat that a first-connect misresolution pins
+     the wrong host's key consistently; the alias file sits in the
+     operator's own trust domain, like any ssh config.
 5. **Admission dark by default; revocation is immediate.** Which seats may
    dial the ssh ALPN on a node is an **`ssh-admission` factor grant**
-   (phase-1 grammar: dialer `device_uuid` → target `device_uuid`), checked at
-   ALPN accept on the target, behind membership admission. Grant removal
+   (phase-1 as-built grammar, corrected 2026-08-23: a SET of dialer
+   `device_uuid`s × a SET of `target_services` — closed vocabulary
+   `["ssh"]`; the target seat is the record's own `seat_device_uuid`,
+   never restated in the binding), enforced on the target behind
+   membership admission — membership gates the connection at ALPN accept,
+   the grant gates each STREAM at its open frame (stronger than the
+   per-connection wording this decision previously used: per-session
+   granularity). Grant removal
    (omission from the next grant-set) closes the underlying QUIC connection:
    live sessions drop within the revocation gate below, not at next dial.
    (Deliberate: a revoked operator keeping a warm shell defeats the point.
    Flagged for conscious acceptance — the alternative, drain-with-deadline,
    is recorded and rejected here.) Mechanism, not magic: ssh connections
-   register in the supervisor registry both directions (a `ConnKind` for
-   ssh), grant-set install triggers the immediate sweep, and the poll tick
+   register in the supervisor registry on both ends (`ConnKind::Ssh` — the
+   serving side records admitted services at the guarded write site; the
+   dialing side registers its outbound connection with none, so the grant
+   sweep clause is target-side by direction, and the dialer observes
+   revocation as the target closing the connection with `grant-revoked`),
+   grant-set install triggers the immediate sweep, and the poll tick
    (default 5 s, floor 1 s) is the backstop.
 6. **Authorization stays three-layer.** ALPN admission (may this seat reach
    sshd at all — `ssh-admission`) → agent signing policy (may this key sign
@@ -152,6 +184,31 @@ equivalent to a local attacker at loopback — no worse than baseline. MITM is
 foreclosed by mutual transport auth; host-key substitution by the pin store;
 downgrade paths don't exist (decision 8).
 
+Traffic analysis (threat-model review N10, amended 2026-08-23): splicing
+bytes end to end means an interactive session's one-packet-per-keystroke
+cadence transits any relay on the path as a distinct flow between a known
+pair — timing and volume, never content. This sits inside ADR 0012's
+already-conceded metadata envelope and is not SSH-specific (the same relay
+sees `proxenos/inference/1` flows today); it is conceded here explicitly
+because an interactive shell's cadence is unusually legible.
+
+Host-side hooks (threat-model review N12, amended 2026-08-23):
+`proxenos-ssh enable` writes two executable hooks (`ProxyCommand`,
+`KnownHostsCommand`) into a well-known path, invoked as the operator on
+every subsequent `ssh`, in a product that ships writable host binds. A
+sandbox holding a writable bind over `~/.ssh` (or over the client binary's
+directory) could rewrite them. Mitigation: sandbox create logs a WARN when
+a writable bind covers either path (advisory, never a refusal — the bind
+is an explicit operator grant); the enable flow writes owner-only and
+discloses every path it touches.
+
+Posture caveat (amended 2026-08-23): `audit` posture is WEAKER than `off`
+for this plane — admission advisory-admits denials and retention never
+tears down — so the G1–G6 gates are meaningful only at posture `off` or
+`on`, never `audit`. (Enforcement holds at `off` by construction: the
+grant-set poller installs in every posture, and the admission point has no
+posture-off collapse — serving ssh is the opt-in, the grant is the gate.)
+
 ## Honest limits
 
 Not mosh: QUIC migration buys roaming, not local echo — high-latency links
@@ -160,6 +217,29 @@ traffic on the paid egress line (G6 measures it). Not an L3 VPN: this is a
 single-protocol bridge, and a user who wants "all my devices on one flat
 network, any TCP/UDP app" is better served by Tailscale today — say so
 plainly when asked.
+
+## Forward alignment (ADR 0031 — informing, not scope)
+
+Two anticipated features shape this phase's surfaces without entering it
+(recorded 2026-08-23): granting a particular **agent sandbox** SSH to a
+specific mesh device (a test machine), and granting an agent access to a
+**devcontainer** target (shape TBD). Their seams, named so this phase does
+not make them harder: the agent principal arrives per ADR 0031 as an
+`ssh-admission-v2` binding dimension via ceremony v6, gated on
+`Requestor::Agent` (ADR 0031 decision 2) — none of which this phase
+builds; this phase consumes admission-v1, answering that ADR's
+"gortyn/2 should consider being born at v2" question in the negative
+(the v1 profile froze with golden vectors in gortyn/1.1 before the ADR
+was drafted, and its decision-2 gate is unbuilt), with the answer
+recorded into the ADR at phase close. The engine-plane `SshDial` grant is
+the attachment point for a future recipe-declared, pre-issued,
+`AgentBound` dial authority — the dial door is caller-agnostic by
+construction. A devcontainer target is `target_services` vocabulary
+growth on the same `admission-v2` seam, and the target-side splice
+destination dispatches on `target_service` from day one, so a second
+service is a new match arm, not a refactor. Agent audit attribution, when
+it comes, is an append-only payload field on existing kinds (ADR 0031
+decision 8), never a new kind.
 
 ## Competitive analysis — Tailscale
 
@@ -265,7 +345,7 @@ same message at every altitude.
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
 | Host-key pin store | Target `device_uuid` → sshd host-key fingerprint (public material) | Written at first-connect/enrollment; served locally to `KnownHostsCommand` | Seat-local state dir | Until the operator re-pins or removes the seat |
-| Flow audit rows | Dialer seat, target seat, timestamps, byte counts, duration, path kind — never content | Local hash-chained audit log on each end | `audit_entries` | Indefinite (append-only chain) |
+| Flow audit rows | Dialer seat, target seat, timestamps, byte counts, duration, path kind — never content | Local hash-chained audit log on each end; **fleet-readable** (threat-model review N5): any member seat holding a `query_audit` capability envelope reads them via the a2a `QueryAudit` door | `audit_entries` | Indefinite (append-only chain) |
 | Latency/relay measurements (G5/G6) | RTT/overhead samples, path attribution | Recorded to results JSONL; feeds the relay cost model | `results/` | Committed capstone evidence |
 
 ## Custody table
@@ -290,11 +370,16 @@ document, don't build).
 
 ## Open decisions (owned)
 
-Client binary name + the dial-door engine-plane grant shape — build session.
-Final latency targets — after first baselines. ControlMaster guidance —
-resolved: recommend in docs (it amortizes dial overhead); write with the
-enable-flow docs. Service/port dimension on the `ssh-admission` binding —
-deferred until a second target service exists (one loopback sshd at launch).
+Client binary name — RESOLVED (2026-08-23): `proxenos-ssh` (decision 2).
+Dial-door grant shape — RESOLVED (2026-08-23): `CapabilityGrant::SshDial`,
+tag 27, mint-per-dial (decision 2). Final latency targets — after first
+baselines. ControlMaster guidance — resolved: recommend in docs (it
+amortizes dial + stream-open overhead); write with the enable-flow docs.
+Service/port dimension — CORRECTED (2026-08-23): the phase-1 as-built
+already carries `target_services` (required, closed vocabulary `["ssh"]`);
+a second service is an `admission-v2` profile + domain label, never an
+in-place field (the canonical-bytes re-encode refuses non-default appends
+and an all-default append is invisible) — decided when one exists.
 
 ## Terminal artifacts
 
