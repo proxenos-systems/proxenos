@@ -47,5 +47,9 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - name: Bootstrap assertions
-        shell: powershell
+        # shell: cmd for the reason the ci.yml windows job records: a
+        # `shell: powershell` step body is loaded through a temp .ps1 wrapper
+        # invoked without -ExecutionPolicy, which a Restricted-policy box
+        # refuses before the Bypass below is ever read.
+        shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1

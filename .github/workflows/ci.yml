@@ -460,8 +460,15 @@ jobs:
         # script fails on an elevated session in default mode). AFTER the
         # rustup step so a rust-toolchain.toml pin bump installs itself
         # before being asserted.
+        #
+        # shell: cmd, NOT powershell: `shell: powershell` writes the run
+        # body to a temp .ps1 and invokes it as `powershell -command ". '<tmp>'"`
+        # with NO -ExecutionPolicy flag, so on a box whose effective policy is
+        # Restricted (baldur — every scope Undefined, unlike the hosted images'
+        # RemoteSigned) the WRAPPER fails to load and the Bypass below is never
+        # reached. cmd has no such wrapper.
         if: runner.environment == 'self-hosted'
-        shell: powershell
+        shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\runner-bootstrap-assert-windows.ps1
       # Hosted only — on a persistent runner the warm in-tree target/ IS
       # the cache.
