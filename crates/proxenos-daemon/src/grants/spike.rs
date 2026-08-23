@@ -2,10 +2,15 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The gortyn/1.1 increment-0 spike's live leg (Chunk D) — **G3's
-//! instrument**: a REAL parked `proxenos/ssh/1` stream between two live iroh
-//! endpoints, admitted by the production `KernelSshHandler` over a real
-//! `GrantPlane`, torn down by a grant-set advance whose seq-2 set revokes the
-//! admission by omission.
+//! instrument**, upgraded by gortyn/2.1 to the thing phase 1 could not
+//! prove: a REAL SPLICED `proxenos/ssh/1` stream between two live iroh
+//! endpoints — admitted by the production `KernelSshHandler` over a real
+//! `GrantPlane`, spliced to a live TCP destination (the rig's stand-in
+//! sshd), bytes proven to cross BOTH directions — torn down by a grant-set
+//! advance whose seq-2 set revokes the admission by omission. gortyn/1.1
+//! measured teardown of PARKED streams only; these runs are the
+//! install-wake ≤ gate proof on a real splice (the phase-2 plan's P2-3
+//! migration, done deliberately — no parked-stream rig remains).
 //!
 //! Two runs, two causes, deliberately separated:
 //!
@@ -61,6 +66,8 @@ use crate::ssh::KernelSshHandler;
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+/// The rig's served host public key (pin material the acceptance must carry).
+const SPIKE_HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISpikeKey";
 /// Generous outer bound for every await (the supervisor matrix's ~20x
 /// multiplier discipline; re-run, don't debug, if it fires under load).
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -229,6 +236,29 @@ impl LiveLeg {
         ));
         let audit = Arc::new(SinkAudit::default());
 
+        // gortyn/2.1: an admitted stream SPLICES, so the rig runs a
+        // stand-in sshd — a loopback TCP echo — and serves one host public
+        // key. The splice destination knob points at the echo's port.
+        let sshd = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the stand-in sshd");
+        let sshd_port = sshd.local_addr().expect("sshd addr").port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = sshd.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = sock.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        let host_keys_dir = dir.path().join("hostkeys");
+        std::fs::create_dir_all(&host_keys_dir).unwrap();
+        std::fs::write(
+            host_keys_dir.join("ssh_host_ed25519_key.pub"),
+            format!("{SPIKE_HOST_KEY} root@spike\n"),
+        )
+        .unwrap();
+
         let cfg = MeshConfig {
             root_pub_path,
             snapshot_path,
@@ -258,6 +288,8 @@ impl LiveLeg {
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
                 audit.clone(),
+                host_keys_dir,
+                sshd_port,
             ))),
             advertise_inference: false,
             serve_coordinator: false,
@@ -322,11 +354,14 @@ impl LiveLeg {
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
     }
 
-    /// Dial, open, be admitted, and confirm the stream PARKS: the settle read
-    /// must time out rather than EOF. This is a liveness assertion, not an
-    /// event-ordering barrier; the supervisor makes either relative ordering
-    /// of `SshAdmitted` and `GrantSetInstalled` safe.
-    async fn park_admitted_stream(
+    /// Dial, open, be admitted, and prove the stream is a LIVE SPLICE: the
+    /// acceptance carries the rig's pin material, and a payload byte crosses
+    /// to the stand-in sshd and back (gortyn/2.1 — the parked-stream settle
+    /// read this replaced proved only openness, never a byte path). This is
+    /// a liveness assertion, not an event-ordering barrier; the supervisor
+    /// makes either relative ordering of `SshAdmitted` and
+    /// `GrantSetInstalled` safe.
+    async fn splice_admitted_stream(
         &self,
     ) -> (
         Box<dyn proxenos_ipc::MeshConn>,
@@ -355,17 +390,27 @@ impl LiveLeg {
         assert_eq!(
             decision.body,
             Some(ssh_decision::Body::Accepted(
-                proxenos_mesh::ssh::SshAccepted {}
+                proxenos_mesh::ssh::SshAccepted {
+                    host_keys: vec![SPIKE_HOST_KEY.to_string()],
+                }
             )),
-            "the covering seq-1 grant admits the dialer"
+            "the covering seq-1 grant admits the dialer and serves the pin material"
         );
-        let mut byte = [0u8; 1];
-        let settle = tokio::time::timeout(
-            Duration::from_millis(300),
-            tokio::io::AsyncReadExt::read(&mut stream, &mut byte),
+        // The stream is RAW from here: a byte to the stand-in sshd and back
+        // proves a live byte path in BOTH directions — what the parked rig
+        // never could.
+        tokio::io::AsyncWriteExt::write_all(&mut stream, b"ping")
+            .await
+            .expect("write into the splice");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut echo),
         )
-        .await;
-        assert!(settle.is_err(), "the admitted stream parks open");
+        .await
+        .expect("the echo returns")
+        .expect("read the echo");
+        assert_eq!(&echo, b"ping", "payload crossed the splice both ways");
         (conn, stream)
     }
 
@@ -391,20 +436,21 @@ impl LiveLeg {
     }
 }
 
-/// **G3, run A — the install-triggered sweep.** The poll tick is parked at an
-/// hour: after the boot install and the run loop's one immediate first tick
-/// (both before the stream exists), NO cadence can sweep within `PATIENCE`.
-/// The teardown observed here is therefore caused by the seq-2 install's
-/// wake, end to end through the production chain: `install_grant_set` →
-/// `GrantSweepClient` → `Event::GrantSetInstalled` → `sweep()` →
-/// `KernelSshHandler::retains` (false: the empty set revoked by omission) →
-/// connection close, observed by the dialer as the park ending and the
-/// grant-revoked close cause.
+/// **G3, run A — the install-triggered sweep, on a REAL SPLICED SESSION**
+/// (gortyn/2.1: what phase 1 proved only for parked streams). The poll tick
+/// is parked at an hour: after the boot install and the run loop's one
+/// immediate first tick (both before the stream exists), NO cadence can
+/// sweep within `PATIENCE`. The teardown observed here is therefore caused
+/// by the seq-2 install's wake, end to end through the production chain:
+/// `install_grant_set` → `GrantSweepClient` → `Event::GrantSetInstalled` →
+/// `sweep()` → `KernelSshHandler::retains` (false: the empty set revoked by
+/// omission) → connection close, observed by the dialer as the live splice
+/// dying and the grant-revoked close cause.
 #[tokio::test]
-async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_tick() {
+async fn g3_an_installed_revocation_tears_down_a_live_spliced_stream_without_a_tick() {
     let leg = LiveLeg::start(Duration::from_secs(3600)).await;
     leg.install(1, true, false).await;
-    let (conn, _stream) = leg.park_admitted_stream().await;
+    let (conn, _stream) = leg.splice_admitted_stream().await;
 
     let t_install = Instant::now();
     leg.install(2, false, true).await;
@@ -517,7 +563,7 @@ async fn g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back(
 async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
     let leg = LiveLeg::start(Duration::from_millis(500)).await;
     leg.install(1, true, false).await;
-    let (conn, _stream) = leg.park_admitted_stream().await;
+    let (conn, _stream) = leg.splice_admitted_stream().await;
 
     let t_install = Instant::now();
     leg.install(2, false, false).await;

@@ -3023,8 +3023,26 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   semantics stay a two-way door behind the ALPN version);
   `proxenos/ssh/1` (**BOUND**, gortyn/1.1, ADR 0029 — the fleet-SSH stream
   bridge's admission point; offered IFF a `MeshConfig` `ssh_handler` is
-  configured, fail-closed on BOTH directions, the `serve_inference` shape.
-  Two guards keep its `sweep` clause from applying ssh admission policy to
+  configured — fail-closed on the SERVING direction; since gortyn/2.1 P2-1
+  the OUTBOUND dial leg registers `Serving::Nothing` with no handler at all,
+  the inference `WeDialed` exemption's ssh twin (a dialer-only seat serves
+  nothing on the connection, and its entry is still covered by the
+  kind-agnostic membership and ceiling sweeps). An admitted stream SPLICES
+  (gortyn/2.1 P2-3; the gortyn/1.1 park is gone and the Chunk-D teardown
+  instrument now measures a real spliced session): the acceptance carries
+  the seat's sshd host public keys (`SshAccepted.host_keys`, field 1
+  appended from empty — an EMPTY set from an old-binary target makes the
+  dialer refuse pre-splice, version-skew fail-closed) and a seat-local
+  destination the daemon dispatches FROM `target_service` (one arm today:
+  `"ssh"` → loopback `127.0.0.1:{ssh_target_port}`, default 22 — the ADR
+  0031 devcontainer hook is a new arm there, never a mesh change); the
+  serving loop then goes raw, copies both directions with half-close
+  propagation, and hands byte/duration/path telemetry to
+  `SshHandler::stream_closed` EXACTLY once per stream through a drop guard,
+  so teardown and task abort report like a normal EOF (the sweep's kill must
+  not lose the flow record; the discriminating test aborts a live splice and
+  still receives the record).
+  THREE guards keep its `sweep` clause from applying ssh admission policy to
   every connection kind, and **only one of them is checkable** — a
   distinction the staged text got backwards and the splices corrected. The
   clause IS scoped to `ConnKind::Ssh`, but that scoping is not what protects
@@ -3036,9 +3054,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   rather than a property of a careful sender: `Event::SshAdmitted`'s arm
   refuses to record an admitted service on a non-`Ssh` connection. Splicing
   THAT guard is what kills the discriminating test, which aims an
-  `SshAdmitted` at a live COORD connection. Both guards are kept; only the
-  write-site one is load-bearing, and a future reader must not "simplify"
-  away the one doing the work. Note also the predicate split: retention asks
+  `SshAdmitted` at a live COORD connection. The THIRD conjunct (gortyn/2.1
+  P2-1) is direction: the clause applies to `Direction::TheyDialed` entries
+  only — TARGET-SIDE BY STATEMENT, because the `ssh-admission` grant it
+  re-checks names the SERVING seat as its subject, and judging a dialer's
+  own outbound entry by the dialer's plane would tear down a healthy dial
+  leg on any seat that both serves and dials. Unlike the kind conjunct this
+  one IS directly discriminable: its test injects the state the record-site
+  guard forbids (a `WeDialed` ssh entry with a recorded admission — the
+  guard gained the direction half at the same one-write-site) and asserts
+  the grant sweep spares it while membership revocation still kills it. All
+  three guards are kept; of the first two only the write-site one is
+  load-bearing, and a future reader must not "simplify" away the ones doing
+  the work. Note also the predicate split: retention asks
   `covered` (ledger and staleness skipped by design), admission asks `verify`
   (a new operation — budget spent, staleness enforced). The Rust seam
   (`SshHandler`) is NOT frozen by the ALPN registration — only the string

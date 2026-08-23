@@ -1397,8 +1397,14 @@ async fn main() -> anyhow::Result<()> {
         // posture.
         let entitlement_settings = entitlement::Settings::resolve(mesh_file.entitlement.as_ref());
         // gortyn/1.1: read BEFORE the move — the handler is wired further down,
-        // once the resolved config exists.
+        // once the resolved config exists. gortyn/2.1 adds the handler's two
+        // bridge knobs, defaulted here (the wiring-time-default convention).
         let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
+        let ssh_host_keys_dir = mesh_file
+            .ssh_host_keys_dir
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssh"));
+        let ssh_target_port = mesh_file.ssh_target_port.unwrap_or(22);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
         // H7's wake channel: capacity 1, so a full channel already means "a
@@ -1462,6 +1468,8 @@ async fn main() -> anyhow::Result<()> {
             cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
                 grant_plane.clone(),
                 audit.clone(),
+                ssh_host_keys_dir,
+                ssh_target_port,
             )));
         }
         let capability_key_path = cfg.capability_key_path.clone();

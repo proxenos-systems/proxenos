@@ -8540,7 +8540,10 @@ mod tests {
             _open: crate::ssh::SshOpen,
         ) -> crate::ssh::SshAdmission {
             if self.admit {
-                crate::ssh::SshAdmission::Accepted
+                crate::ssh::SshAdmission::Accepted {
+                    host_keys: vec![],
+                    destination: ([127, 0, 0, 1], 1).into(),
+                }
             } else {
                 crate::ssh::SshAdmission::Refused {
                     reason: "no_grant_set".into(),
@@ -8551,6 +8554,8 @@ mod tests {
         fn retains(&self, _peer: MeshId, _set: &AuthorizedSet, _target_service: &str) -> bool {
             self.retain
         }
+
+        fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
     }
 
     /// **The landmine test** (gortyn/1.1). The grant-coverage sweep clause is

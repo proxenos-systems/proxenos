@@ -285,6 +285,8 @@ mod tests {
             serve_inference: None,
             serve_coordinator: None,
             serve_ssh: None,
+            ssh_host_keys_dir: None,
+            ssh_target_port: None,
             use_fleet_inference: None,
             fleet_view_poll_secs: None,
             entitlement: None,

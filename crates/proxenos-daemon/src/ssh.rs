@@ -39,6 +39,8 @@
 //! in the other. Retention writes NO audit row: a sweep is not an operation,
 //! and one row per live ssh connection per tick would drown the chain.
 
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
@@ -46,7 +48,7 @@ use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKin
 use proxenos_ipc::MeshId;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::AuthorizedSet;
-use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen};
+use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use proxenos_proto::audit as audit_proto;
 
 use crate::mesh::hex;
@@ -57,16 +59,123 @@ use crate::mesh::hex;
 const ADMISSION_POINT: &str = "ssh_admission";
 const SIGNING_POINT: &str = "ssh_signing";
 
-/// The seat's `ssh-admission` enforcement point.
+/// The seat's `ssh-admission` enforcement point, and — since gortyn/2.1 —
+/// the target side of the stream bridge: an admission carries the seat's
+/// sshd host public keys (the dialer's pin material) and the seat-local
+/// splice destination.
 pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
+    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`): where the sshd host
+    /// PUBLIC keys are read from, per admission — never cached, so a host-key
+    /// rotation is served without a daemon restart. Public halves only.
+    host_keys_dir: PathBuf,
+    /// `[mesh].ssh_target_port` (default 22): the loopback port the `"ssh"`
+    /// service splices to.
+    target_port: u16,
 }
 
 impl KernelSshHandler {
-    pub(crate) fn new(plane: Arc<GrantPlane>, audit: Arc<dyn AuditLog>) -> Self {
-        Self { plane, audit }
+    pub(crate) fn new(
+        plane: Arc<GrantPlane>,
+        audit: Arc<dyn AuditLog>,
+        host_keys_dir: PathBuf,
+        target_port: u16,
+    ) -> Self {
+        Self {
+            plane,
+            audit,
+            host_keys_dir,
+            target_port,
+        }
     }
+
+    /// The target-side splice destination, dispatched FROM the admitted
+    /// `target_service` — the ADR 0031 devcontainer hook: a second service is
+    /// a new arm HERE, never a refactor of the mesh splice. Always loopback:
+    /// the bridge only ever reaches the seat's own local services.
+    ///
+    /// `None` is structurally unreachable — the vocabulary is closed at the
+    /// grant layer (`binding_covers` is exact membership over
+    /// `TARGET_SERVICES = ["ssh"]`), so an Allow verdict guarantees a known
+    /// service — but an unknown one must still refuse, never panic.
+    fn destination_for(&self, target_service: &str) -> Option<SocketAddr> {
+        match target_service {
+            "ssh" => Some(SocketAddr::from(([127, 0, 0, 1], self.target_port))),
+            _ => None,
+        }
+    }
+
+    /// Build the acceptance: pin material read fresh plus the dispatched
+    /// destination. `None` iff the service has no destination arm.
+    fn accept(&self, target_service: &str) -> Option<SshAdmission> {
+        let destination = self.destination_for(target_service)?;
+        Some(SshAdmission::Accepted {
+            host_keys: read_host_keys(&self.host_keys_dir),
+            destination,
+        })
+    }
+}
+
+/// Read the seat's sshd host public keys: every `ssh_host_*_key.pub` in
+/// `dir`, sorted by file name, each first line reduced to `"<type> <base64>"`
+/// (the trailing comment stripped — pin material only, no hostnames in the
+/// wire frame). An unreadable dir or file degrades to fewer (or zero) keys
+/// with a WARN: an EMPTY set makes the DIALER refuse pre-splice, which is the
+/// honest failure for a mis-pointed dir.
+///
+/// Small local files, read per admission on an already-spawn-isolated path —
+/// a blocking read here is microseconds and buys rotation-without-restart.
+fn read_host_keys(dir: &Path) -> Vec<String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!(
+                target: "grants",
+                dir = %dir.display(),
+                error = %e,
+                "ssh host-key dir unreadable; serving no pin material"
+            );
+            return Vec::new();
+        }
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("ssh_host_") && n.ends_with("_key.pub"))
+        })
+        .collect();
+    paths.sort();
+    let mut keys = Vec::new();
+    for path in paths {
+        let line = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    target: "grants",
+                    path = %path.display(),
+                    error = %e,
+                    "ssh host public key unreadable; skipping"
+                );
+                continue;
+            }
+        };
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some(kind), Some(base64)) => keys.push(format!("{kind} {base64}")),
+            _ => {
+                tracing::warn!(
+                    target: "grants",
+                    path = %path.display(),
+                    "ssh host public key malformed; skipping"
+                );
+            }
+        }
+    }
+    keys
 }
 
 #[async_trait::async_trait]
@@ -85,6 +194,7 @@ impl SshHandler for KernelSshHandler {
                     advisory,
                     String::new(),
                     peer,
+                    &open.target_service,
                 )
                 .await;
         };
@@ -122,7 +232,8 @@ impl SshHandler for KernelSshHandler {
                 Verdict::Deny(DenyReason::LedgerUnavailable)
             }
         };
-        self.record_admission(verdict, advisory, dialer, peer).await
+        self.record_admission(verdict, advisory, dialer, peer, &open.target_service)
+            .await
     }
 
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool {
@@ -161,6 +272,10 @@ impl SshHandler for KernelSshHandler {
             now_unix(),
         )
     }
+
+    fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
+        self.record_stream_closed(peer, info);
+    }
 }
 
 impl KernelSshHandler {
@@ -176,6 +291,7 @@ impl KernelSshHandler {
         advisory: bool,
         dialer: String,
         peer: MeshId,
+        target_service: &str,
     ) -> SshAdmission {
         match verdict {
             Verdict::Allow { grant_id } => {
@@ -202,7 +318,24 @@ impl KernelSshHandler {
                         None,
                     ))
                     .await;
-                SshAdmission::Accepted
+                match self.accept(target_service) {
+                    Some(a) => a,
+                    None => {
+                        // Structurally unreachable: the closed TARGET_SERVICES
+                        // vocabulary means verify_against cannot Allow an
+                        // unknown service — but an invariant break refuses,
+                        // never panics, and "no grant covers it" is the true
+                        // statement about a service outside the vocabulary.
+                        tracing::error!(
+                            target: "grants",
+                            target_service,
+                            "ssh admission allowed a service with no destination arm; refusing"
+                        );
+                        SshAdmission::Refused {
+                            reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                        }
+                    }
+                }
             }
             Verdict::Deny(reason) => {
                 // See `grants::egress::record`: the stale-set row is one per
@@ -234,7 +367,16 @@ impl KernelSshHandler {
                         .await;
                 }
                 if advisory {
-                    SshAdmission::Accepted
+                    // The advisory collapse admits what it can actually
+                    // serve: a service with no destination arm (denied above,
+                    // recorded) has nowhere to splice — advisory observes
+                    // policy, it cannot manufacture a destination.
+                    match self.accept(target_service) {
+                        Some(a) => a,
+                        None => SshAdmission::Refused {
+                            reason: reason.as_str().to_owned(),
+                        },
+                    }
                 } else {
                     SshAdmission::Refused {
                         reason: reason.as_str().to_owned(),
@@ -242,6 +384,26 @@ impl KernelSshHandler {
                 }
             }
         }
+    }
+
+    /// One spliced stream's flow record (gortyn/2.1). Called from the mesh
+    /// serving loop's drop guard — sync, teardown-safe, must not block. The
+    /// registered flow-audit kind (`ssh.stream_closed`) lands with P2-5 in
+    /// this same milestone; until that commit the record surfaces as
+    /// structured tracing only.
+    fn record_stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
+        tracing::info!(
+            target: "grants",
+            peer = %hex(&peer),
+            peer_device_uuid = %info.peer_device_uuid,
+            target_service = %info.target_service,
+            bytes_up = info.bytes_up,
+            bytes_down = info.bytes_down,
+            duration_ms = info.duration_ms,
+            path_kind = ?info.path_kind,
+            clean = info.clean,
+            "ssh_stream_closed"
+        );
     }
 }
 
@@ -606,6 +768,25 @@ mod tests {
         plane: Arc<GrantPlane>,
         set: AuthorizedSet,
         root: MeshRoot,
+        /// The rig's fake `/etc/ssh`: one ed25519 host public key (plus a
+        /// decoy the name filter must skip), so every acceptance carries
+        /// real-shaped pin material.
+        _keys: tempfile::TempDir,
+    }
+
+    /// The pin line every rig acceptance serves (comment already stripped
+    /// by the reader).
+    const RIG_HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRigKey";
+
+    /// Unwrap an acceptance into its bridge halves.
+    fn accepted(a: SshAdmission) -> (Vec<String>, std::net::SocketAddr) {
+        match a {
+            SshAdmission::Accepted {
+                host_keys,
+                destination,
+            } => (host_keys, destination),
+            other => panic!("expected acceptance, got {other:?}"),
+        }
     }
 
     impl Rig {
@@ -649,12 +830,28 @@ mod tests {
                 posture,
             ));
             let audit = Arc::new(RecordingAudit::default());
+            let keys = tempfile::tempdir().expect("keys dir");
+            std::fs::write(
+                keys.path().join("ssh_host_ed25519_key.pub"),
+                format!("{RIG_HOST_KEY} root@rig\n"),
+            )
+            .expect("write host key");
+            // The decoy: matched files are `ssh_host_*_key.pub` ONLY — a
+            // stray private half or unrelated file is never read.
+            std::fs::write(keys.path().join("ssh_host_ed25519_key"), "PRIVATE")
+                .expect("write decoy");
             Self {
-                handler: KernelSshHandler::new(plane.clone(), audit.clone()),
+                handler: KernelSshHandler::new(
+                    plane.clone(),
+                    audit.clone(),
+                    keys.path().to_path_buf(),
+                    22,
+                ),
                 audit,
                 plane,
                 set,
                 root,
+                _keys: keys,
             }
         }
 
@@ -832,16 +1029,54 @@ mod tests {
     #[tokio::test]
     async fn an_audit_posture_admits_and_records_the_denial_as_advisory() {
         let rig = Rig::new(EnforcePosture::Audit);
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        accepted(rig.admit().await);
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert!(row.advisory);
+    }
+
+    /// The advisory collapse admits only what it can actually serve: a
+    /// service with no destination arm has nowhere to splice, so even
+    /// `audit` posture refuses it (the denial is recorded either way).
+    /// Advisory observes policy — it cannot manufacture a destination.
+    #[tokio::test]
+    async fn an_advisory_admission_of_an_unknown_service_still_refuses() {
+        let rig = Rig::new(EnforcePosture::Audit);
+        let verdict = rig
+            .handler
+            .admit(
+                endpoint(2),
+                rig.set.clone(),
+                SshOpen {
+                    target_service: "telnet".into(),
+                },
+            )
+            .await;
+        assert_eq!(
+            verdict,
+            SshAdmission::Refused {
+                reason: "no_grant_set".into()
+            },
+            "no destination arm exists for the service, so advisory cannot admit it"
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert!(row.advisory, "the denial is still recorded as advisory");
     }
 
     #[tokio::test]
     async fn a_covering_grant_admits_and_records_the_grant_id() {
         let rig = Rig::new(EnforcePosture::On);
         rig.grant(None);
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        let (host_keys, destination) = accepted(rig.admit().await);
+        assert_eq!(
+            host_keys,
+            vec![RIG_HOST_KEY.to_string()],
+            "the acceptance serves the .pub pin material, comment stripped, decoy skipped"
+        );
+        assert_eq!(
+            destination,
+            std::net::SocketAddr::from(([127, 0, 0, 1], 22)),
+            "the \"ssh\" service dispatches to the loopback sshd"
+        );
         let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
         assert_eq!(row.grant_id, "g-ssh");
         assert_eq!(row.class, "ssh-admission");
@@ -860,7 +1095,7 @@ mod tests {
         rig.grant(Some(1));
 
         // Admission spends the single use.
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        accepted(rig.admit().await);
         // The budget is now exhausted for any NEW admission...
         assert_eq!(
             rig.admit().await,
@@ -931,11 +1166,7 @@ mod tests {
     async fn an_audit_posture_never_sweeps_an_admitted_stream() {
         let rig = Rig::new(EnforcePosture::Audit);
         // No grant set at all — the harshest coverage answer there is.
-        assert_eq!(
-            rig.admit().await,
-            SshAdmission::Accepted,
-            "audit admits advisory"
-        );
+        accepted(rig.admit().await);
         assert!(
             rig.retains(),
             "audit observes and never enforces, the sweep included — what it \

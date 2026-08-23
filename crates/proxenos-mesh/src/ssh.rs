@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The `proxenos/ssh/1` admission plane (gortyn/1.1, ADR 0029) — **BOUND**.
+//! The `proxenos/ssh/1` admission plane + stream bridge (gortyn/1.1 admission,
+//! ADR 0029; gortyn/2.1 splice) — **BOUND**.
 //!
-//! PR-1 reserved the ALPN name and the serving-side seam and stopped there.
-//! This module now carries the wire: the open/decision frames, the serving
-//! loop, and the two-method [`SshHandler`] the daemon injects. Binding is
-//! still FAIL-CLOSED and opt-in — the supervisor offers `proxenos/ssh/1` iff
-//! `[mesh].serve_ssh` resolved a handler, and `register()`'s `None` leg is the
-//! unconditional refusal PR-1 shipped.
+//! This module carries the wire: the open/decision frames, the serving loop,
+//! the splice, and the [`SshHandler`] the daemon injects. Binding is
+//! FAIL-CLOSED and opt-in — the supervisor offers `proxenos/ssh/1` iff
+//! `[mesh].serve_ssh` resolved a handler, and `register()`'s `None` leg on the
+//! serving direction is the refusal gortyn/1.1 shipped.
 //!
 //! Like the a2a and inference modules, this crate carries the WIRE only and
 //! stays audit-free and grant-blind: the injected handler (the daemon) runs
 //! the whole gate and writes the seat's audit chain.
 //!
-//! **What an admitted stream does: nothing, deliberately.** There is no byte
-//! bridge here — that is gortyn/phase-2's stream bridge, and there is no
-//! dialer until then either, so this plane serves openers that do not yet
-//! exist. An accepted stream is PARKED open (read to EOF; any inbound byte is
-//! a protocol violation and closes it). Parking is not a placeholder: it gives
-//! the Chunk D spike a live stream to measure teardown latency against, and it
-//! gives the sweep something real to kill. A stream that closed immediately
-//! would make both unmeasurable.
+//! **What an admitted stream does (gortyn/2.1): splice.** The handler's
+//! acceptance names a seat-local TCP destination (dispatched from
+//! `target_service` on the daemon side — `"ssh"` → loopback sshd); the serving
+//! loop writes the decision frame carrying the seat's sshd host public keys,
+//! then goes RAW: bytes are copied both directions between the mesh stream and
+//! the destination socket, half-closes propagate, and byte/duration/path
+//! telemetry is handed to [`SshHandler::stream_closed`] exactly once per
+//! stream, teardown included (a drop guard fires on task abort — the sweep
+//! killing a connection must not lose the close record). gortyn/1.1's park is
+//! gone: the Chunk D teardown instrument now measures a REAL spliced session.
 //!
 //! ## The two predicates, and why they are one trait
 //!
@@ -76,6 +78,7 @@
 //! keep singular. A connection with zero admissions therefore SURVIVES —
 //! nothing has been consumed on it, and a new stream re-admits from scratch.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use prost::Message;
@@ -111,7 +114,7 @@ pub mod ssh_decision {
     /// One decision kind.
     #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Body {
-        /// Admitted; the stream parks open.
+        /// Admitted; the stream splices (gortyn/2.1).
         #[prost(message, tag = "1")]
         Accepted(super::SshAccepted),
         /// Refused; the STREAM finishes and the connection stands.
@@ -120,10 +123,20 @@ pub mod ssh_decision {
     }
 }
 
-/// An admission. Deliberately empty: everything an admitted stream needs is
-/// already established by the ALPN version and the open it answers.
+/// An admission. Carries the accepting seat's sshd host public keys so the
+/// dialer can pin them under channel auth (gortyn/2.1, the decision-4 pin
+/// store's source of truth). Field 1 was appended FROM EMPTY — gortyn/1.1
+/// shipped this message with no fields — and an empty list from an old-binary
+/// target makes the DIALER refuse pre-splice (version-skew fail-closed; both
+/// ends ship together at launch).
 #[derive(Clone, PartialEq, Message)]
-pub struct SshAccepted {}
+pub struct SshAccepted {
+    /// The accepting seat's sshd host public keys, one `"<type> <base64>"`
+    /// line per key, exactly as read from the target's `ssh_host_*_key.pub`
+    /// files (public material only; comments stripped).
+    #[prost(string, repeated, tag = "1")]
+    pub host_keys: Vec<String>,
+}
 
 /// A refusal. `reason` is the daemon's append-only `DenyReason::as_str`
 /// vocabulary, carried verbatim (the [`crate::a2a::A2aRefused`] discipline).
@@ -151,13 +164,69 @@ pub struct SshOpen {
 /// The accepting seat's admission verdict for one ssh stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SshAdmission {
-    /// Admitted — the stream parks open (see the module docs).
-    Accepted,
+    /// Admitted — the stream splices to `destination` (gortyn/2.1).
+    Accepted {
+        /// The seat's sshd host public keys, served to the dialer for
+        /// pinning via [`SshAccepted::host_keys`].
+        host_keys: Vec<String>,
+        /// The seat-local socket the admitted stream splices to. The daemon
+        /// dispatches this FROM `target_service` (a one-arm match today:
+        /// `"ssh"` → loopback sshd) — a second service is a new arm there,
+        /// never a change here (the ADR 0031 devcontainer hook).
+        destination: std::net::SocketAddr,
+    },
     /// Refused with an append-only reason string.
     Refused {
         /// Why (append-only vocabulary).
         reason: String,
     },
+}
+
+/// What one spliced stream's life amounted to — handed to
+/// [`SshHandler::stream_closed`] exactly once per admitted stream, teardown
+/// and task-abort included (the serving loop's drop guard owns the "exactly
+/// once"). Byte directions are named from the DIALER's point of view, the
+/// same convention the flow-audit payload will carry on both ends: `up` is
+/// dialer→target payload, `down` is target→dialer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshStreamClosed {
+    /// The service the stream was admitted for.
+    pub target_service: String,
+    /// The dialer's device uuid, resolved from the stream's OWN admission
+    /// snapshot by sole binding (never from anything the dialer asserts);
+    /// empty when unresolvable.
+    pub peer_device_uuid: String,
+    /// Dialer→target payload bytes (written to the local destination).
+    pub bytes_up: u64,
+    /// Target→dialer payload bytes (read from the local destination).
+    pub bytes_down: u64,
+    /// Wall-clock life of the splice, admission to close.
+    pub duration_ms: u64,
+    /// The connection's path over the stream's life: the one-shot
+    /// [`proxenos_ipc::MeshConn::path`] reads at open and close, combined by
+    /// [`combine_path`].
+    pub path_kind: proxenos_ipc::PathKind,
+    /// Both directions reached EOF and every write landed. `false` covers
+    /// I/O errors, a failed destination connect, and teardown mid-splice
+    /// (the sweep's kill is deliberately not a clean close).
+    pub clean: bool,
+}
+
+/// Combine the open- and close-time path reads into the one recorded kind:
+/// agreement keeps the kind, a late measurement (`Unknown` on either end)
+/// defers to the measured one, and genuine disagreement is `Mixed` — the
+/// meaning [`proxenos_ipc::PathKind::Mixed`] already carries.
+pub fn combine_path(
+    open: proxenos_ipc::PathKind,
+    close: proxenos_ipc::PathKind,
+) -> proxenos_ipc::PathKind {
+    use proxenos_ipc::PathKind::*;
+    match (open, close) {
+        (a, b) if a == b => a,
+        (Unknown, b) => b,
+        (a, Unknown) => a,
+        _ => Mixed,
+    }
 }
 
 /// The serving-side admission seam: injected via
@@ -166,9 +235,9 @@ pub enum SshAdmission {
 /// never depends on the kernel and never learns what a grant is.
 /// **Fail-closed binding** (the [`crate::a2a::A2aHandler`] precedent): the
 /// supervisor offers `proxenos/ssh/1` iff a handler is configured, so no
-/// handler means no ALPN and therefore no `ConnKind::Ssh` connection can
-/// exist — which is also what makes the sweep clause below unreachable rather
-/// than merely unused on a seat that does not serve ssh.
+/// handler means no ALPN and therefore no serving `ConnKind::Ssh` connection
+/// can exist — which is also what makes the sweep clause below unreachable
+/// rather than merely unused on a seat that does not serve ssh.
 #[async_trait::async_trait]
 pub trait SshHandler: Send + Sync {
     /// Admit or refuse one stream from the TLS-verified `peer`. `set` is the
@@ -199,6 +268,18 @@ pub trait SshHandler: Send + Sync {
     /// teardown triggers are revocation-by-omission, TTL expiry, and
     /// membership loss.
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool;
+
+    /// One admitted stream closed (gortyn/2.1): the serving loop reports the
+    /// flow's metadata — bytes, duration, path, clean flag — EXACTLY once,
+    /// through a drop guard, so teardown and task abort report like a normal
+    /// EOF. The daemon's implementor owns what becomes of it (the flow-audit
+    /// row); this crate stays audit-free.
+    ///
+    /// **Sync, and called from `Drop`**: the implementor must not block —
+    /// hand the work to a task (or a channel) and return. A guard can fire
+    /// while the runtime is tearing the task down, so an implementor that
+    /// spawns must tolerate a missing runtime context.
+    fn stream_closed(&self, peer: MeshId, info: SshStreamClosed);
 }
 
 // =============================================================================
@@ -209,15 +290,17 @@ pub trait SshHandler: Send + Sync {
 ///
 /// Diverges from [`crate::a2a::serve_conn`]'s shape in exactly one way, and
 /// for one reason: **each stream runs in its own task.** An admitted stream
-/// PARKS (see the module docs), so a sequential loop would let the first
-/// admitted stream block every later one on the same connection. a2a and
-/// inference stay sequential because their streams are short by protocol;
-/// this one's are long-lived by design.
+/// SPLICES for the life of an ssh session (see the module docs), so a
+/// sequential loop would let the first admitted stream block every later one
+/// on the same connection. a2a and inference stay sequential because their
+/// streams are short by protocol; this one's are long-lived by design.
 ///
 /// The child tasks live in a local [`tokio::task::JoinSet`], so returning
-/// from this function aborts every parked stream — the connection is going
-/// away anyway, and leaking a park past its connection would keep a
-/// registry-less stream alive.
+/// from this function aborts every live splice — the connection is going
+/// away anyway, and leaking a splice past its connection would keep a
+/// registry-less byte path alive. The abort races the splice's own
+/// error-observation of the closing connection; the close-report drop guard
+/// makes the race unobservable (either path reports exactly once).
 ///
 /// `key` + `tx` are the second divergence: an accepted stream must reach the
 /// supervisor loop so the connection records what it admitted (the sweep's
@@ -230,21 +313,22 @@ pub(crate) async fn serve_ssh_conn(
     key: ConnKey,
     tx: mpsc::Sender<Event>,
 ) {
-    let peer = conn.peer_id();
     let mut streams = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             accepted = conn.accept_stream() => {
                 let Ok(stream) = accepted else {
                     // Connection closing/closed — the watcher attributes the
-                    // cause; dropping `streams` aborts every park.
+                    // cause; dropping `streams` aborts every splice (each
+                    // one's guard reports on the way down).
                     return;
                 };
                 let handler = handler.clone();
                 let authorized = authorized.clone();
                 let tx = tx.clone();
+                let conn = conn.clone();
                 streams.spawn(async move {
-                    serve_one_ssh_stream(stream, peer, key, handler, authorized, tx).await;
+                    serve_one_ssh_stream(stream, conn, key, handler, authorized, tx).await;
                 });
             }
             // Reap finished streams so a long-lived connection does not
@@ -254,15 +338,16 @@ pub(crate) async fn serve_ssh_conn(
     }
 }
 
-/// One admission stream: open → decision → (park | finish).
+/// One admission stream: open → decision → (splice | finish).
 async fn serve_one_ssh_stream(
     stream: Box<dyn proxenos_ipc::MeshStream>,
-    peer: MeshId,
+    conn: Arc<dyn MeshConn>,
     key: ConnKey,
     handler: Arc<dyn SshHandler>,
     authorized: Arc<RwLock<AuthorizedSet>>,
     tx: mpsc::Sender<Event>,
 ) {
+    let peer = conn.peer_id();
     let (mut rd, mut wr) = tokio::io::split(stream);
     let open: SshOpenFrame = match read_frame(&mut rd).await {
         Ok(f) => f,
@@ -278,6 +363,14 @@ async fn serve_one_ssh_stream(
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
+    // The dialer's stable name for the close report, resolved from the SAME
+    // snapshot the admission is judged against (sole binding — an ambiguous
+    // or missing binding records empty; the handler's own admit re-resolves
+    // and refuses independently).
+    let peer_device_uuid = set
+        .sole_device_uuid_of(&peer)
+        .map(str::to_owned)
+        .unwrap_or_default();
     let target_service = open.target_service.clone();
     let decision = handler
         .admit(
@@ -304,54 +397,195 @@ async fn serve_one_ssh_stream(
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh refusal write error");
             }
         }
-        SshAdmission::Accepted => {
+        SshAdmission::Accepted {
+            host_keys,
+            destination,
+        } => {
             let frame = SshDecision {
-                body: Some(ssh_decision::Body::Accepted(SshAccepted {})),
+                body: Some(ssh_decision::Body::Accepted(SshAccepted { host_keys })),
             };
             if let Err(e) = write_frame(&mut wr, &frame).await {
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh acceptance write error");
                 return;
             }
-            // Queue the admission BEFORE parking. A full channel backpressures
+            // Queue the admission BEFORE splicing. A full channel backpressures
             // this task until the loop makes room; a closed channel means the
-            // supervisor is gone and refuses the park. When the loop processes
-            // the event it records the service and immediately rechecks the
-            // current grant set, so an install wake that overtook this send
-            // cannot leave the parked stream unsweepable.
+            // supervisor is gone and refuses the splice. When the loop
+            // processes the event it records the service and immediately
+            // rechecks the current grant set, so an install wake that overtook
+            // this send cannot leave the spliced stream unsweepable.
             if tx
                 .send(Event::SshAdmitted {
                     key,
-                    target_service,
+                    target_service: target_service.clone(),
                 })
                 .await
                 .is_err()
             {
                 return;
             }
-            park(rd, peer).await;
+            // The close-report guard exists from BEFORE the destination
+            // connect (its open-time path read included), so a dead sshd
+            // still leaves a (clean = false, zero-byte) record; and it
+            // reports through `Drop`, so the serve loop aborting this task at
+            // connection teardown reports exactly like an observed error
+            // would have. From here the stream is RAW — the decision frame
+            // above was the last framed byte in either direction.
+            let guard = CloseGuard {
+                path_open: conn.path().path_kind,
+                handler,
+                conn,
+                target_service,
+                peer_device_uuid,
+                bytes_up: Arc::new(AtomicU64::new(0)),
+                bytes_down: Arc::new(AtomicU64::new(0)),
+                started: std::time::Instant::now(),
+                clean: false,
+            };
+            splice(rd, wr, destination, guard).await;
         }
     }
 }
 
-/// Hold an admitted stream open until EOF.
+/// The exactly-once close report: fires on `Drop`, which covers the normal
+/// return, every error path, AND the serve loop aborting the stream task at
+/// connection teardown — the sweep's kill must not lose the flow record.
+struct CloseGuard {
+    handler: Arc<dyn SshHandler>,
+    conn: Arc<dyn MeshConn>,
+    target_service: String,
+    peer_device_uuid: String,
+    bytes_up: Arc<AtomicU64>,
+    bytes_down: Arc<AtomicU64>,
+    started: std::time::Instant,
+    /// The one-shot open-time `conn.path()` read (its close-time twin
+    /// happens in `Drop`).
+    path_open: proxenos_ipc::PathKind,
+    /// Set by `splice` just before its normal return; an abort or early
+    /// return leaves it `false`.
+    clean: bool,
+}
+
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        let path_close = self.conn.path().path_kind;
+        let info = SshStreamClosed {
+            target_service: std::mem::take(&mut self.target_service),
+            peer_device_uuid: std::mem::take(&mut self.peer_device_uuid),
+            bytes_up: self.bytes_up.load(Ordering::Relaxed),
+            bytes_down: self.bytes_down.load(Ordering::Relaxed),
+            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            path_kind: combine_path(self.path_open, path_close),
+            clean: self.clean,
+        };
+        self.handler.stream_closed(self.conn.peer_id(), info);
+    }
+}
+
+/// How long the destination connect may take before the stream is closed
+/// non-clean. Loopback connects settle in microseconds; this bounds the
+/// pathological case (a firewalled non-loopback destination black-holing the
+/// SYN) so the serve task never wedges pre-splice.
+const DESTINATION_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Copy chunk size for each splice direction: 32 KiB, comfortably under the
+/// relay plan's 64 KiB IPC-chunk ceiling; interactive traffic never fills
+/// it. (A literal, not `32 * 1024`: any positive size here is semantically
+/// equivalent, so an arithmetic mutant on it is an unkillable survivor —
+/// the one the first sweep classified.)
+const SPLICE_BUF_BYTES: usize = 32_768;
+
+/// The raw byte bridge: mesh stream ↔ the seat-local destination, both
+/// directions, half-closes propagated, byte counts kept in the guard's
+/// atomics so an abort still reports what actually moved.
 ///
-/// There is no byte bridge in gortyn/1.1 — phase-2's stream bridge owns that —
-/// so an admitted stream carries no payload, and any inbound byte is a
-/// protocol violation by a peer that has nothing legitimate to say. The park
-/// ends on EOF, on the peer's reset, on the sweep closing the connection
-/// underneath it, or on this task being aborted with its connection.
-async fn park(mut rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>, peer: MeshId) {
-    use tokio::io::AsyncReadExt as _;
-    let mut byte = [0u8; 1];
-    match rd.read(&mut byte).await {
-        Ok(0) | Err(_) => {}
-        Ok(_) => {
-            tracing::debug!(
+/// Direction lifecycle: a direction ending in EOF (`Ok`) shuts down its write
+/// side and the OTHER direction keeps running — `ssh` clients half-close
+/// stdin while output is still draining. A direction ending in an ERROR stops
+/// the whole splice: the peer or the destination is gone, and dropping both
+/// halves propagates the reset. `clean` is "both directions reached EOF".
+async fn splice(
+    rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    destination: std::net::SocketAddr,
+    mut guard: CloseGuard,
+) {
+    let peer = guard.conn.peer_id();
+    let tcp = match tokio::time::timeout(
+        DESTINATION_CONNECT_TIMEOUT,
+        tokio::net::TcpStream::connect(destination),
+    )
+    .await
+    {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => {
+            tracing::warn!(
                 target: "mesh",
                 peer = %hex(&peer),
-                "ssh stream sent data on an admission-only plane; closing the stream"
+                %destination,
+                error = %e,
+                "ssh splice destination connect failed; closing the admitted stream"
             );
+            return; // the guard reports clean = false, zero bytes
         }
+        Err(_) => {
+            tracing::warn!(
+                target: "mesh",
+                peer = %hex(&peer),
+                %destination,
+                "ssh splice destination connect timed out; closing the admitted stream"
+            );
+            return;
+        }
+    };
+    let (tcp_rd, tcp_wr) = tcp.into_split();
+    let up = pump(rd, tcp_wr, guard.bytes_up.clone());
+    let down = pump(tcp_rd, wr, guard.bytes_down.clone());
+    tokio::pin!(up, down);
+    let (mut up_done, mut down_done) = (false, false);
+    let clean = loop {
+        tokio::select! {
+            r = &mut up, if !up_done => {
+                up_done = true;
+                if r.is_err() {
+                    break false;
+                }
+            }
+            r = &mut down, if !down_done => {
+                down_done = true;
+                if r.is_err() {
+                    break false;
+                }
+            }
+            else => break true,
+        }
+    };
+    guard.clean = clean;
+    // `guard` drops here: the one report, `clean` as computed.
+}
+
+/// One splice direction: read → count → write(+flush), EOF propagated as a
+/// write-side shutdown. The count lands BEFORE the write so an abort
+/// mid-write over-reports by at most one chunk rather than losing it —
+/// flow-audit rounds up, never silently down.
+async fn pump<R, W>(mut rd: R, mut wr: W, count: Arc<AtomicU64>) -> std::io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut buf = vec![0u8; SPLICE_BUF_BYTES];
+    loop {
+        let n = rd.read(&mut buf).await?;
+        if n == 0 {
+            wr.shutdown().await?;
+            return Ok(());
+        }
+        count.fetch_add(n as u64, Ordering::Relaxed);
+        wr.write_all(&buf[..n]).await?;
+        // Interactive latency: a keystroke must not sit in a buffer waiting
+        // for a full chunk (no-op on TCP, load-bearing on buffered writers).
+        wr.flush().await?;
     }
 }
 
@@ -367,7 +601,10 @@ mod tests {
             // `proxenos_grants::binding::TARGET_SERVICES` is the frozen
             // vocabulary and holds exactly `["ssh"]`.
             if open.target_service == "ssh" {
-                SshAdmission::Accepted
+                SshAdmission::Accepted {
+                    host_keys: vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake".into()],
+                    destination: ([127, 0, 0, 1], 22).into(),
+                }
             } else {
                 SshAdmission::Refused {
                     reason: "unknown_service".into(),
@@ -378,14 +615,14 @@ mod tests {
         fn retains(&self, _peer: MeshId, _set: &AuthorizedSet, target_service: &str) -> bool {
             target_service == "ssh"
         }
+
+        fn stream_closed(&self, _peer: MeshId, _info: SshStreamClosed) {}
     }
 
-    /// The seam has no production implementor in this PR, so the ONE property worth
-    /// pinning is that it can be held exactly as the supervisor will hold it:
-    /// `Arc<dyn SshHandler>`, `Send + Sync`. That makes the enforcement
-    /// increment's wiring a compile-time certainty rather than an inspection
-    /// — dyn-compatibility is easy to lose to a signature change and
-    /// expensive to discover in the PR that depends on it.
+    /// The ONE property worth pinning at the seam alone: it can be held
+    /// exactly as the supervisor holds it — `Arc<dyn SshHandler>`,
+    /// `Send + Sync`. Dyn-compatibility is easy to lose to a signature change
+    /// and expensive to discover in the PR that depends on it.
     #[tokio::test]
     async fn the_seam_is_dyn_compatible_and_round_trips() {
         fn assert_send_sync<T: Send + Sync>(_: &T) {}
@@ -402,7 +639,16 @@ mod tests {
                 },
             )
             .await;
-        assert_eq!(admitted, SshAdmission::Accepted);
+        match admitted {
+            SshAdmission::Accepted {
+                host_keys,
+                destination,
+            } => {
+                assert_eq!(host_keys.len(), 1);
+                assert_eq!(destination.port(), 22);
+            }
+            other => panic!("expected acceptance, got {other:?}"),
+        }
 
         let refused = handler
             .admit(
@@ -420,22 +666,53 @@ mod tests {
             }
         );
     }
+
+    /// The open/close path combination rule: agreement keeps the kind, an
+    /// `Unknown` on either end defers to the measured one, and genuine
+    /// disagreement is `Mixed`.
+    #[test]
+    fn combine_path_table() {
+        use proxenos_ipc::PathKind::*;
+        let rows = [
+            (Direct, Direct, Direct),
+            (Relay, Relay, Relay),
+            (Unknown, Unknown, Unknown),
+            (Unknown, Direct, Direct),
+            (Relay, Unknown, Relay),
+            (Direct, Relay, Mixed),
+            (Relay, Direct, Mixed),
+            (Direct, Mixed, Mixed),
+            (Mixed, Relay, Mixed),
+        ];
+        for (open, close, want) in rows {
+            assert_eq!(
+                combine_path(open, close),
+                want,
+                "combine_path({open:?}, {close:?})"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod wire_tests {
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use proxenos_ipc::{CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::mpsc;
 
     use super::*;
     use crate::supervisor::ConnKey;
 
     const PEER: MeshId = [9u8; 32];
+    const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake";
 
     /// The supervisor's `CloseRecord` shape, restated locally.
     type Closes = Arc<Mutex<Vec<(u32, Vec<u8>)>>>;
+    /// Everything `stream_closed` was handed, in arrival order.
+    type ClosedRecords = Arc<Mutex<Vec<(MeshId, SshStreamClosed)>>>;
 
     /// A connection that hands out pre-seeded in-memory streams, then pends.
     /// Records closes like the supervisor's own `StubConn`.
@@ -467,7 +744,7 @@ mod wire_tests {
                 Some(s) => Ok(s),
                 // Every seeded stream consumed: behave like a live connection
                 // with no further opens rather than ending the serve loop, so
-                // the park under test is not raced by a loop exit.
+                // the splice under test is not raced by a loop exit.
                 None => std::future::pending().await,
             }
         }
@@ -479,14 +756,22 @@ mod wire_tests {
         }
     }
 
-    /// A handler with a fixed admission answer.
-    struct Fixed(bool);
+    /// A handler with a fixed admission answer that records every
+    /// `stream_closed` report.
+    struct Recording {
+        admit: bool,
+        destination: std::net::SocketAddr,
+        closed: ClosedRecords,
+    }
 
     #[async_trait::async_trait]
-    impl SshHandler for Fixed {
+    impl SshHandler for Recording {
         async fn admit(&self, _: MeshId, _: AuthorizedSet, _: SshOpen) -> SshAdmission {
-            if self.0 {
-                SshAdmission::Accepted
+            if self.admit {
+                SshAdmission::Accepted {
+                    host_keys: vec![HOST_KEY.into()],
+                    destination: self.destination,
+                }
             } else {
                 SshAdmission::Refused {
                     reason: "budget_exhausted".into(),
@@ -496,20 +781,26 @@ mod wire_tests {
         fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str) -> bool {
             true
         }
+        fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
+            self.closed.lock().unwrap().push((peer, info));
+        }
     }
 
-    /// Drive one stream through `serve_ssh_conn` and return the peer's half
-    /// plus the events the loop was sent.
+    /// Drive one stream through `serve_ssh_conn` against `destination` and
+    /// return the peer's half plus every observation channel.
     async fn drive(
         admit: bool,
+        destination: std::net::SocketAddr,
     ) -> (
         tokio::io::DuplexStream,
         mpsc::Receiver<Event>,
         Closes,
+        ClosedRecords,
         tokio::task::JoinHandle<()>,
     ) {
         let (theirs, ours) = tokio::io::duplex(64 * 1024);
         let closes = Arc::new(Mutex::new(Vec::new()));
+        let closed = Arc::new(Mutex::new(Vec::new()));
         let conn = Arc::new(DuplexConn {
             streams: Mutex::new(vec![Box::new(ours) as Box<dyn MeshStream>]),
             closes: closes.clone(),
@@ -518,12 +809,66 @@ mod wire_tests {
         let key = ConnKey { peer: PEER, id: 1 };
         let task = tokio::spawn(serve_ssh_conn(
             conn,
-            Arc::new(Fixed(admit)),
+            Arc::new(Recording {
+                admit,
+                destination,
+                closed: closed.clone(),
+            }),
             Arc::new(RwLock::new(AuthorizedSet::default())),
             key,
             tx,
         ));
-        (theirs, rx, closes, task)
+        (theirs, rx, closes, closed, task)
+    }
+
+    /// A destination nothing listens on: bind, capture the port, drop the
+    /// listener — connects there are refused.
+    async fn dead_destination() -> std::net::SocketAddr {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        drop(l);
+        addr
+    }
+
+    /// Open a stream, be admitted, and return the decision's host keys.
+    async fn open_admitted(theirs: &mut tokio::io::DuplexStream) -> Vec<String> {
+        write_frame(
+            theirs,
+            &SshOpenFrame {
+                target_service: "ssh".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let decision: SshDecision = read_frame(theirs).await.unwrap();
+        match decision.body {
+            Some(ssh_decision::Body::Accepted(a)) => a.host_keys,
+            other => panic!("expected acceptance, got {other:?}"),
+        }
+    }
+
+    /// Bound a raw-phase read: a wedged splice must FAIL the test, never
+    /// hang the suite (a hung test reads as `mutant_timeout` — incomplete
+    /// evidence — where a failing one convicts the mutant; the `pump`
+    /// EOF-inversion mutant is the case in point).
+    async fn bounded<T>(fut: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), fut)
+            .await
+            .expect("raw-phase I/O completes within the bound")
+    }
+
+    /// Await the exactly-once close report.
+    async fn await_record(closed: &ClosedRecords) -> (MeshId, SshStreamClosed) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(r) = closed.lock().unwrap().first().cloned() {
+                    return r;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the close report arrives")
     }
 
     /// A REFUSAL finishes the stream and leaves the connection standing. The
@@ -531,9 +876,11 @@ mod wire_tests {
     /// discipline applies a fortiori to a policy refusal: teardown authority
     /// belongs to the sweep, and closing here would also hand any peer a way
     /// to drop its own live admitted streams by opening one it knows refuses.
+    /// A refused stream never spliced, so it reports NO close record.
     #[tokio::test]
     async fn a_refusal_answers_on_the_stream_and_leaves_the_connection_up() {
-        let (mut theirs, mut rx, closes, task) = drive(false).await;
+        let (mut theirs, mut rx, closes, closed, task) =
+            drive(false, dead_destination().await).await;
         write_frame(
             &mut theirs,
             &SshOpenFrame {
@@ -559,29 +906,39 @@ mod wire_tests {
             "a refusal records no admission, so the sweep has nothing to \
              re-check and the connection survives it"
         );
+        assert!(
+            closed.lock().unwrap().is_empty(),
+            "no splice, no flow record"
+        );
         task.abort();
     }
 
-    /// An ACCEPTANCE answers, queues the admission for the supervisor BEFORE
-    /// parking, and then holds the stream open. The supervisor-side test pins
-    /// processing and the immediate retention recheck.
+    /// The happy splice: the acceptance serves the handler's host keys
+    /// verbatim, queues the admission BEFORE going raw, then bytes cross both
+    /// directions and the half-closed teardown reports a clean, fully-counted
+    /// flow record.
     #[tokio::test]
-    async fn an_acceptance_queues_the_admission_then_parks_the_stream() {
-        let (mut theirs, mut rx, closes, task) = drive(true).await;
-        write_frame(
-            &mut theirs,
-            &SshOpenFrame {
-                target_service: "ssh".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let decision: SshDecision = read_frame(&mut theirs).await.unwrap();
+    async fn an_acceptance_serves_host_keys_then_splices_raw_bytes_both_ways() {
+        // A fake sshd: echo every accepted socket.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = sock.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+
+        let (mut theirs, mut rx, closes, closed, task) = drive(true, destination).await;
+        let host_keys = open_admitted(&mut theirs).await;
         assert_eq!(
-            decision.body,
-            Some(ssh_decision::Body::Accepted(SshAccepted {}))
+            host_keys,
+            vec![HOST_KEY.to_string()],
+            "the acceptance serves the handler's host keys verbatim"
         );
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
             .await
             .expect("the admission reaches the loop")
             .expect("channel open");
@@ -595,18 +952,157 @@ mod wire_tests {
             }
             _ => panic!("the loop must be sent SshAdmitted, not another event"),
         }
+
+        // RAW bytes from here: the decision frame was the last framed byte.
+        theirs.write_all(b"ping-1").await.unwrap();
+        theirs.flush().await.unwrap();
+        let mut echo = [0u8; 6];
+        bounded(theirs.read_exact(&mut echo)).await.unwrap();
+        assert_eq!(&echo, b"ping-1", "bytes cross the splice and come back");
+
+        // Half-close the dialer side: EOF propagates to the destination, the
+        // echo drains, and the splice ends cleanly.
+        theirs.shutdown().await.unwrap();
+        let mut rest = Vec::new();
+        bounded(theirs.read_to_end(&mut rest)).await.unwrap();
+        assert!(rest.is_empty(), "nothing unread after the echo drained");
+
+        let (peer, info) = await_record(&closed).await;
+        assert_eq!(peer, PEER);
+        assert_eq!(info.target_service, "ssh");
+        assert_eq!(
+            info.peer_device_uuid, "",
+            "an empty admission snapshot resolves no name; the field is empty, never invented"
+        );
+        assert_eq!(info.bytes_up, 6, "dialer→target payload counted");
+        assert_eq!(info.bytes_down, 6, "target→dialer payload counted");
+        assert!(info.clean, "both directions reached EOF");
+        assert_eq!(
+            info.path_kind,
+            proxenos_ipc::PathKind::Unknown,
+            "the stub conn never measures a path; unknown is reported, not invented"
+        );
+        assert_eq!(closed.lock().unwrap().len(), 1, "exactly one report");
         assert!(closes.lock().unwrap().is_empty());
-        // The stream is PARKED: nothing more arrives, and it does not close on
-        // its own. Reading with a short deadline must TIME OUT, not EOF —
-        // a stream that closed itself would give the Chunk D spike nothing to
-        // measure teardown latency against and the sweep nothing to kill.
-        let mut buf = [0u8; 1];
-        let read = tokio::time::timeout(
-            std::time::Duration::from_millis(200),
-            tokio::io::AsyncReadExt::read(&mut theirs, &mut buf),
-        )
-        .await;
-        assert!(read.is_err(), "the admitted stream stays open");
         task.abort();
+    }
+
+    /// The half-close matrix: whichever side sends EOF first, the other
+    /// direction keeps flowing until its own EOF, and the flow record counts
+    /// both payloads. Row A: the dialer half-closes first and the destination
+    /// still answers. Row B: the destination half-closes first and the dialer
+    /// still sends.
+    #[tokio::test]
+    async fn half_close_matrix_either_side_first_delivers_the_other_directions_bytes() {
+        for client_first in [true, false] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let destination = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                if client_first {
+                    // Read to the client's EOF, THEN answer.
+                    let mut got = Vec::new();
+                    let (mut r, mut w) = sock.split();
+                    r.read_to_end(&mut got).await.unwrap();
+                    assert_eq!(got, b"abc");
+                    w.write_all(b"xyz").await.unwrap();
+                    w.shutdown().await.unwrap();
+                } else {
+                    // Answer and half-close FIRST, then read the client out.
+                    let (mut r, mut w) = sock.split();
+                    w.write_all(b"xyz").await.unwrap();
+                    w.shutdown().await.unwrap();
+                    let mut got = Vec::new();
+                    r.read_to_end(&mut got).await.unwrap();
+                    assert_eq!(got, b"abc");
+                }
+            });
+
+            let (mut theirs, _rx, _closes, closed, task) = drive(true, destination).await;
+            let _ = open_admitted(&mut theirs).await;
+            if client_first {
+                theirs.write_all(b"abc").await.unwrap();
+                theirs.shutdown().await.unwrap();
+                let mut got = Vec::new();
+                bounded(theirs.read_to_end(&mut got)).await.unwrap();
+                assert_eq!(got, b"xyz", "the late direction still delivers");
+            } else {
+                let mut got = [0u8; 3];
+                bounded(theirs.read_exact(&mut got)).await.unwrap();
+                assert_eq!(&got, b"xyz");
+                theirs.write_all(b"abc").await.unwrap();
+                theirs.shutdown().await.unwrap();
+                let mut rest = Vec::new();
+                bounded(theirs.read_to_end(&mut rest)).await.unwrap();
+                assert!(rest.is_empty());
+            }
+            let (_, info) = await_record(&closed).await;
+            assert_eq!(info.bytes_up, 3, "client_first={client_first}");
+            assert_eq!(info.bytes_down, 3, "client_first={client_first}");
+            assert!(
+                info.clean,
+                "client_first={client_first}: both EOFs are a clean close"
+            );
+            task.abort();
+        }
+    }
+
+    /// A dead destination: the acceptance is already on the wire (admission
+    /// preceded the connect), the stream then just ends, and the flow record
+    /// says what happened — zero bytes, not clean. The connection stands.
+    #[tokio::test]
+    async fn a_dead_destination_closes_the_admitted_stream_nonclean_with_zero_bytes() {
+        let (mut theirs, _rx, closes, closed, task) = drive(true, dead_destination().await).await;
+        let host_keys = open_admitted(&mut theirs).await;
+        assert_eq!(host_keys, vec![HOST_KEY.to_string()]);
+        // The splice never starts: EOF, no bytes.
+        let mut rest = Vec::new();
+        bounded(theirs.read_to_end(&mut rest)).await.unwrap();
+        assert!(rest.is_empty());
+        let (_, info) = await_record(&closed).await;
+        assert_eq!(info.bytes_up, 0);
+        assert_eq!(info.bytes_down, 0);
+        assert!(
+            !info.clean,
+            "a failed destination connect is not a clean close"
+        );
+        assert!(
+            closes.lock().unwrap().is_empty(),
+            "a dead LOCAL destination is a stream fault, never a connection close"
+        );
+        task.abort();
+    }
+
+    /// **The teardown-report guarantee.** Aborting the serve task mid-splice —
+    /// exactly what the sweep's connection close does through the serve
+    /// loop's JoinSet — still yields the flow record, with the bytes that
+    /// actually moved and `clean = false`. Splice the `CloseGuard` out of the
+    /// splice path (report only on the normal return) and this fails.
+    #[tokio::test]
+    async fn teardown_mid_splice_still_reports_the_flow_record() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = sock.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        let (mut theirs, _rx, _closes, closed, task) = drive(true, destination).await;
+        let _ = open_admitted(&mut theirs).await;
+        theirs.write_all(b"ping-1").await.unwrap();
+        let mut echo = [0u8; 6];
+        bounded(theirs.read_exact(&mut echo)).await.unwrap();
+
+        // The mid-splice kill: the serve task's JoinSet aborts the stream
+        // task without it ever observing an I/O error.
+        task.abort();
+        let (_, info) = await_record(&closed).await;
+        assert_eq!(info.bytes_up, 6, "the bytes that moved are reported");
+        assert_eq!(info.bytes_down, 6);
+        assert!(!info.clean, "an aborted splice is not a clean close");
+        assert_eq!(closed.lock().unwrap().len(), 1, "exactly one report");
     }
 }
