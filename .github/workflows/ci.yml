@@ -1085,7 +1085,10 @@ jobs:
     # `main` only, and NO `needs: preflight`, both for the producer's
     # reasons (see proxd-artifact-linux): preflight skips exactly the
     # normal-merge case, and a skipped image would skip the bundle.
-    if: github.ref == 'refs/heads/main'
+    #
+    # TEMP evidence-run scaffolding (REVERT BEFORE MERGE): also run on this
+    # PR's pushes to record the kernel-cache miss/hit/negative-control runs.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -1204,7 +1207,10 @@ jobs:
     # COUPLING CONTRACT: the job id stays exactly `proxd-artifact-windows`
     # with no `name:` override — selfhost resolves `latest` by exact
     # per-platform job name.
-    if: github.ref == 'refs/heads/main'
+    #
+    # TEMP evidence-run scaffolding (REVERT BEFORE MERGE): see
+    # guest-image-windows above.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     needs: guest-image-windows
     runs-on: windows-latest
     # Hosted Windows release builds are the slowest of the three producers;
