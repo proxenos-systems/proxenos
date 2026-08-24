@@ -793,7 +793,50 @@ pub struct SshClient {
     pub(crate) tx: mpsc::Sender<Event>,
 }
 
+/// The reply half of an ssh dial that has been successfully enqueued into the
+/// supervisor loop. The split is load-bearing for cancellation ownership:
+/// before this value exists, dropping [`SshClient::enqueue_open`] cancels a
+/// backpressured send and no operation reaches the supervisor; afterward the
+/// supervisor owns the dial, so a caller that needs cleanup for an orphaned
+/// success can move this value into an independently-owned task.
+#[must_use = "an enqueued ssh dial's reply must be awaited or deliberately abandoned"]
+pub struct EnqueuedSshDial {
+    reply: oneshot::Receiver<SshDialReply>,
+}
+
+impl EnqueuedSshDial {
+    /// Wait for the supervisor-owned dial leg's result.
+    pub async fn wait(self) -> SshDialReply {
+        self.reply
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?
+    }
+}
+
 impl SshClient {
+    /// Enqueue one ssh open request and return its reply half. The channel send
+    /// deliberately remains in the caller's future: cancellation while the
+    /// loop is backpressured must cancel the operation, not detach a task that
+    /// dials later. A successful return is the precise ownership boundary —
+    /// the supervisor now owns `Event::SshDial` and may finish it even if the
+    /// original caller disappears.
+    pub async fn enqueue_open(
+        &self,
+        peer_device_uuid: String,
+        target_service: String,
+    ) -> Result<EnqueuedSshDial, A2aCallError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Event::SshDial {
+                peer_device_uuid,
+                target_service,
+                reply,
+            })
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?;
+        Ok(EnqueuedSshDial { reply: rx })
+    }
+
     /// Open one admitted ssh stream to `target_service` on
     /// `peer_device_uuid`, reusing a live outbound connection when the
     /// registry holds one. The returned stream is RAW from byte 0 — the
@@ -806,16 +849,10 @@ impl SshClient {
         peer_device_uuid: String,
         target_service: String,
     ) -> Result<SshDialed, A2aCallError> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Event::SshDial {
-                peer_device_uuid,
-                target_service,
-                reply,
-            })
+        self.enqueue_open(peer_device_uuid, target_service)
+            .await?
+            .wait()
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
-        rx.await.map_err(|_| A2aCallError::SupervisorStopped)?
     }
 }
 
@@ -894,6 +931,40 @@ mod tests {
             SshAdmission::Refused {
                 reason: "unknown_service".into()
             }
+        );
+    }
+
+    /// The PRE-enqueue cancellation boundary: a full supervisor channel must
+    /// keep the request in the caller's future. Poll it into backpressure,
+    /// drop it, then free the slot — no detached sender may wake later and
+    /// turn that canceled request into a real `Event::SshDial`.
+    #[tokio::test]
+    async fn a_canceled_backpressured_enqueue_never_reaches_the_supervisor() {
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.send(Event::GrantSetInstalled)
+            .await
+            .expect("seed the one-slot channel");
+        let client = SshClient { tx };
+
+        {
+            let enqueue = client.enqueue_open("peer-canceled".into(), "ssh".into());
+            tokio::pin!(enqueue);
+            tokio::select! {
+                biased;
+                _ = &mut enqueue => panic!("a full channel cannot accept the ssh dial"),
+                () = std::future::ready(()) => {}
+            }
+        } // dropping the pending send is the caller cancellation
+
+        assert!(
+            matches!(rx.recv().await, Some(Event::GrantSetInstalled)),
+            "the seed event occupied the only slot"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "freeing the slot after cancellation must not wake a detached ssh dial"
         );
     }
 

@@ -754,14 +754,80 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
         actor_user: Option<proxenos_types::UserId>,
         actor_session: Option<proxenos_types::SessionId>,
     ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError> {
-        let dialed = self
-            .client
-            .open(peer_device_uuid.clone(), target_service.clone())
-            .await
-            .map_err(map_ssh_dial_error)?;
+        let client = self.client.clone();
+        let dial_peer = peer_device_uuid.clone();
+        let dial_service = target_service.clone();
+        enqueue_then_guard_dial(
+            async move {
+                let enqueued = client.enqueue_open(dial_peer, dial_service).await?;
+                Ok(async move { enqueued.wait().await })
+            },
+            self.audit.clone(),
+            peer_device_uuid,
+            target_service,
+            actor_user,
+            actor_session,
+        )
+        .await
+    }
+}
+
+async fn enqueue_then_guard_dial<E, R>(
+    enqueue: E,
+    audit: Arc<dyn AuditLog>,
+    peer_device_uuid: String,
+    target_service: String,
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
+where
+    E: std::future::Future<Output = Result<R, proxenos_mesh::A2aCallError>> + Send,
+    R: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+        + Send
+        + 'static,
+{
+    // Keep enqueue in THIS cancellable future. Only after the supervisor owns
+    // Event::SshDial does the reply + guard construction move to the
+    // detached-on-caller-drop task. This split is intentionally a helper (not
+    // two careful statements at one call site) so the pre-enqueue cancellation
+    // boundary has a direct discriminating test below.
+    let reply = enqueue.await.map_err(map_ssh_dial_error)?;
+    guard_enqueued_dial_result(
+        reply,
+        audit,
+        peer_device_uuid,
+        target_service,
+        actor_user,
+        actor_session,
+    )
+    .await
+}
+
+async fn guard_enqueued_dial_result<F>(
+    dial: F,
+    audit: Arc<dyn AuditLog>,
+    peer_device_uuid: String,
+    target_service: String,
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
+where
+    F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+        + Send
+        + 'static,
+{
+    // Event::SshDial is already enqueued, so the supervisor owns the mesh
+    // operation. Isolate the matching receive + guard construction too:
+    // canceling this caller drops the JoinHandle (which DETACHES, never
+    // aborts, its task), so a later successful reply is wrapped before the
+    // orphaned result is dropped. Without this boundary, cancellation drops
+    // the oneshot receiver while the supervisor keeps dialing, and its
+    // eventual raw SshDialed can disappear without this END's flow row.
+    match tokio::spawn(async move {
+        let dialed = dial.await.map_err(map_ssh_dial_error)?;
         let guard = DialedStreamGuard {
             inner: dialed.stream,
-            audit: self.audit.clone(),
+            audit,
             peer_device_uuid,
             target_service,
             path_open: dialed.path_open,
@@ -777,6 +843,20 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
             stream: Box::new(guard),
             host_keys: dialed.host_keys,
         })
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::error!(
+                target: "grants",
+                error = %e,
+                "the ssh dial guard task did not complete"
+            );
+            Err(proxenos_kernel::ssh::SshDialError::Unavailable(format!(
+                "ssh dial task did not complete: {e}"
+            )))
+        }
     }
 }
 
@@ -1694,6 +1774,126 @@ mod tests {
         })
         .await
         .expect("the flow-audit row arrives");
+    }
+
+    /// The daemon's PRE-enqueue composition pin: `MeshSshDialer::open_ssh`
+    /// routes through this helper, whose enqueue stage must stay caller-owned.
+    /// If the whole helper were detached, freeing the full channel after
+    /// cancellation would wake the orphan and deliver the second marker — the
+    /// same ordering that would create a late `Event::SshDial` in production.
+    #[tokio::test]
+    async fn a_canceled_backpressured_open_does_not_detach_its_enqueue() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (queue_tx, mut queue_rx) = tokio::sync::mpsc::channel(1);
+        queue_tx
+            .send(())
+            .await
+            .expect("seed the one-slot synthetic supervisor channel");
+        let keep_channel_open = queue_tx.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (user, session) = dial_actors();
+        let caller = tokio::spawn(enqueue_then_guard_dial(
+            async move {
+                let _ = started_tx.send(());
+                queue_tx
+                    .send(())
+                    .await
+                    .map_err(|_| proxenos_mesh::A2aCallError::SupervisorStopped)?;
+                Ok(std::future::pending::<
+                    Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+                >())
+            },
+            audit.clone(),
+            SEAT.into(),
+            SERVICE.into(),
+            Some(user),
+            Some(session),
+        ));
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the enqueue stage starts")
+            .expect("the start barrier sender stays live");
+        caller.abort();
+        let canceled = caller.await;
+        assert!(
+            matches!(canceled, Err(ref e) if e.is_cancelled()),
+            "the caller is canceled while enqueue is backpressured"
+        );
+
+        assert_eq!(
+            queue_rx.recv().await,
+            Some(()),
+            "the seed marker occupied the only slot"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), queue_rx.recv(),)
+                .await
+                .is_err(),
+            "freeing capacity must not wake a detached enqueue"
+        );
+        assert!(
+            audit.kinds().is_empty(),
+            "a request that never enqueued has no stream to audit"
+        );
+        drop(keep_channel_open);
+    }
+
+    /// The POST-enqueue cancellation boundary: cancellation at the mesh reply
+    /// cannot outrun construction of the dialed close guard. The supervisor
+    /// already owns this dial; once it yields an admitted raw stream, dropping
+    /// that orphan must still land this END's flow row with the local actors.
+    #[tokio::test]
+    async fn a_canceled_enqueued_open_still_guards_and_records_the_dialed_row() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
+            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+        >();
+        let (user, session) = dial_actors();
+        let caller = tokio::spawn(guard_enqueued_dial_result(
+            async move {
+                let _ = started_tx.send(());
+                reply_rx.await.expect("the synthetic mesh dial replies")
+            },
+            audit.clone(),
+            SEAT.into(),
+            SERVICE.into(),
+            Some(user),
+            Some(session),
+        ));
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the dial future starts")
+            .expect("the start barrier sender stays live");
+        caller.abort();
+        let canceled = caller.await;
+        assert!(
+            matches!(canceled, Err(ref e) if e.is_cancelled()),
+            "the cancellation lands while the mesh reply is pending"
+        );
+
+        let (_far, near) = tokio::io::duplex(4096);
+        assert!(
+            reply_tx
+                .send(Ok(proxenos_mesh::SshDialed {
+                    stream: Box::new(near),
+                    host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
+                    path_open: proxenos_ipc::PathKind::Direct,
+                }))
+                .is_ok(),
+            "guard construction remains independently owned after caller cancellation"
+        );
+
+        await_row(&audit).await;
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.peer_device_uuid, SEAT);
+        assert_eq!(row.target_service, SERVICE);
+        assert_eq!(row.bytes_up, 0);
+        assert_eq!(row.bytes_down, 0);
+        assert!(!row.clean, "an orphaned stream never observed target EOF");
     }
 
     /// The dialed-side flow-audit row (gortyn/2.1 P2-5, dialer half):
