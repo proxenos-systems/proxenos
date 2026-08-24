@@ -1513,6 +1513,16 @@ async fn main() -> anyhow::Result<()> {
             .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
             )));
+        // gortyn/2.1 P2-2: the outbound ssh dial seam — wired whenever mesh
+        // is on (the mesh_status discipline, NOT gated on serve_ssh: a
+        // dialer-only seat is legal; the ALPN offer gates only the SERVING
+        // side).
+        let _ = kernel
+            .ssh_dialer
+            .set(std::sync::Arc::new(ssh::MeshSshDialer::new(
+                supervisor.ssh_client(),
+                audit.clone(),
+            )));
         // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
         // seat, like the status wiring and for the same reason — the gate that
         // decides whether it does anything is the seat's relay POSTURE, not a
