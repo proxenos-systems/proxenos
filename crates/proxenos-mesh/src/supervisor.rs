@@ -52,7 +52,10 @@ use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
 use crate::relays::{RelayCeiling, effective_relays};
-use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN, SSH_ALPN};
+use crate::{
+    A2A_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
+    SSH_ALPN,
+};
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
 
@@ -479,26 +482,34 @@ pub(crate) enum Event {
     /// admission authority lives on the TARGET (its plane judges the
     /// dialer's uuid at admission), so the wire carries no envelope. The
     /// loop hands the leg any live cached `WeDialed` ssh conn to the peer
-    /// (the registry IS the cache) and spawns the dial leg; the leg
-    /// registers a fresh connection and hands `(stream, host_keys)` back
-    /// through the oneshot. **The loop never pumps ssh bytes** — the pump
+    /// (the registry IS the cache) and spawns the dial leg; a fresh leg asks
+    /// the loop to register or coalesce its physical candidate, then hands
+    /// `(stream, host_keys)` back through the oneshot. **The loop never pumps
+    /// ssh bytes** — the pump
     /// runs on the client caller's task (proxd never terminates SSH).
     SshDial {
         peer_device_uuid: String,
         target_service: String,
         reply: oneshot::Sender<crate::ssh::SshDialReply>,
     },
-    /// The ssh dial leg's FRESH connection, funneled back for registration
-    /// (the `InferenceOutbound` twin): `register()` routes it by ALPN to
-    /// `ConnKind::Ssh`, whose `WeDialed` arm registers `Serving::Nothing`
-    /// (gortyn/2.1 P2-1) — membership/ceiling sweeps cover it; the grant
-    /// sweep is target-side by direction and never judges it.
+    /// The ssh dial leg's FRESH physical candidate, funneled back for
+    /// canonical selection. The first candidate registers as `ConnKind::Ssh`
+    /// in direction `WeDialed`; a concurrent loser receives that Arc instead
+    /// and retires itself after proving the canonical opens. Membership and
+    /// ceiling sweeps cover the survivor; the grant sweep remains target-side
+    /// by direction and never judges it.
     SshOutbound {
         conn: Arc<dyn MeshConn>,
-        /// Completion acknowledgment: `true` only after the connection is
-        /// retained in the registry and the insert-then-current-set check
-        /// succeeds. The dial leg must not open a stream before this fires.
-        registered: oneshot::Sender<bool>,
+        /// The exact cached connection whose `open_stream` failed before
+        /// this fresh candidate was dialed. Only pointer identity can prove
+        /// that the CURRENT canonical entry is the stale one: a different
+        /// fresh leg may have replaced it while this dial was in flight.
+        stale: Option<Arc<dyn MeshConn>>,
+        /// Completion acknowledgment. `Some` is the ONE registered outbound
+        /// ssh connection this leg must use (possibly an earlier cold-dial
+        /// winner); `None` means registration failed its current-set check.
+        /// No leg may open a stream before this fires.
+        registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
     /// An inbound coord `Publish` (byzantion/5.4 — the embedded
     /// [`CoordInstallSink`] sends these from `serve_conn` tasks): the loop
@@ -2816,8 +2827,9 @@ impl SupervisorCore {
             } => {
                 // The InferenceDial discipline MINUS the mint: membership +
                 // address resolution in the loop, then spawn the dial leg —
-                // which registers any fresh connection and hands the raw
-                // stream to the client's pump. The loop never pumps.
+                // which registers or coalesces any fresh physical candidate
+                // and hands the raw stream to the client's pump. The loop
+                // never pumps.
                 let audience = self
                     .authorized
                     .read()
@@ -2828,7 +2840,7 @@ impl SupervisorCore {
                         let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
                     }
                     Some(audience) => {
-                        let cached = self.live_dialed_ssh_conn(audience);
+                        let cached = self.live_dialed_ssh(audience).map(|(_, conn)| conn);
                         let (relay_url, hints) = self.address_for_peer(audience);
                         self.tasks.spawn(crate::ssh::dial(
                             self.transport.clone(),
@@ -2843,9 +2855,22 @@ impl SupervisorCore {
                     }
                 }
             }
-            Event::SshOutbound { conn, registered } => {
-                let retained = self.register(conn, Direction::WeDialed);
-                let _ = registered.send(retained);
+            Event::SshOutbound {
+                conn,
+                stale,
+                registered,
+            } => {
+                let candidate = conn.clone();
+                let selected = self.select_dialed_ssh(conn, stale);
+                // A failed send means the dial leg was torn down after this
+                // event was queued. A retained candidate belongs to the
+                // registry, and a rejected one was already closed; only a
+                // never-registered losing candidate needs cleanup here.
+                if let Err(Some(selected)) = registered.send(selected)
+                    && !Arc::ptr_eq(&selected, &candidate)
+                {
+                    candidate.close(CLOSE_SHUTDOWN, b"ssh-cache-coalesced");
+                }
             }
             Event::SshAdmitted {
                 key,
@@ -3303,17 +3328,56 @@ impl SupervisorCore {
             .map(f)
     }
 
-    /// The per-peer dialed-conn cache (gortyn/2.1 P2-2) IS the registry: a
-    /// live `ConnKind::Ssh` + `Direction::WeDialed` entry for the peer. The
-    /// watcher removes dead conns, so a hit is live at lookup time; a stale
-    /// survivor's `open_stream` failure falls through to a fresh dial inside
-    /// the leg (dead conn = cache miss), never back here.
-    fn live_dialed_ssh_conn(&self, peer: MeshId) -> Option<Arc<dyn MeshConn>> {
-        self.registry
+    /// The per-peer dialed-conn cache (gortyn/2.1 P2-2) IS the registry: the
+    /// ONE `ConnKind::Ssh` + `Direction::WeDialed` entry for the peer. The
+    /// key lets fresh-dial registration replace an entry whose exact Arc was
+    /// proven stale by a failed `open_stream`; pointer identity prevents a
+    /// late failure from tearing down a newer winner.
+    fn live_dialed_ssh(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
+        let entry = self
+            .registry
             .get(&peer)?
             .iter()
-            .find(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
-            .map(|c| c.conn.clone())
+            .find(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)?;
+        Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
+    }
+
+    /// Select the ONE supervised outbound ssh connection a fresh dial leg
+    /// may use. The first cold candidate registers normally. A racing later
+    /// candidate is held outside the registry while the leg proves the
+    /// canonical can open its stream; only then is that candidate closed.
+    /// If the open fails, the leg re-submits it with `stale = canonical`, and
+    /// only an exact pointer match permits replacement. Streams therefore
+    /// remain independently multiplexed without allowing parallel cold dials
+    /// to leave parallel cached connections behind.
+    fn select_dialed_ssh(
+        &mut self,
+        candidate: Arc<dyn MeshConn>,
+        stale: Option<Arc<dyn MeshConn>>,
+    ) -> Option<Arc<dyn MeshConn>> {
+        let peer = candidate.peer_id();
+        if let Some((key, canonical)) = self.live_dialed_ssh(peer) {
+            if stale
+                .as_ref()
+                .is_some_and(|failed| Arc::ptr_eq(failed, &canonical))
+            {
+                // An `open_stream` error is direct evidence that THIS cached
+                // Arc is dying. Remove it now so registering the fallback
+                // candidate cannot leave two canonical entries until its
+                // watcher event arrives. Close is idempotent at the transport
+                // and makes the deterministic stub posture supervised too.
+                self.terminate(
+                    key,
+                    Input::TransportError("ssh cached open_stream failed".into()),
+                    Some((CLOSE_SHUTDOWN, b"ssh-cache-stale")),
+                );
+            } else {
+                return Some(canonical);
+            }
+        }
+
+        self.register(candidate.clone(), Direction::WeDialed)
+            .then_some(candidate)
     }
 
     /// Feed a terminal input to the entry's machine, then execute the
@@ -9049,10 +9113,11 @@ mod tests {
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: Arc::new(conn.clone()),
+            stale: None,
             registered,
         });
         assert!(
-            !registration.await.unwrap(),
+            registration.await.unwrap().is_none(),
             "the completion acknowledgment refuses a connection removed by the current-set check"
         );
         assert_eq!(
@@ -9066,6 +9131,281 @@ mod tests {
         );
     }
 
+    /// Two cold dials can finish their physical QUIC handshakes before the
+    /// loop handles either `SshOutbound`. Both legs are held at the
+    /// registration acknowledgment, then the first event chooses candidate
+    /// A and the second must choose that SAME registered Arc. Each leg opens
+    /// its own stream without a supervisor waiter queue; candidate B is
+    /// closed unused. Remove the canonical-selection arm and this leaves two
+    /// registry entries and consumes B's seeded stream.
+    #[tokio::test]
+    async fn concurrent_cold_ssh_candidates_share_one_registered_connection() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let (_a_far_one, a_near_one) = tokio::io::duplex(64);
+        let (_a_far_two, a_near_two) = tokio::io::duplex(64);
+        let (_b_far, b_near) = tokio::io::duplex(64);
+        let candidate_a = SeededConn::new(
+            id_d,
+            vec![
+                Box::new(a_near_one) as Box<dyn MeshStream>,
+                Box::new(a_near_two) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_b = SeededConn::new(id_d, vec![Box::new(b_near) as Box<dyn MeshStream>]);
+        let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
+        let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+
+        let open_a = {
+            let conn = conn_a.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate A reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        let open_b = {
+            let conn = conn_b.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate B reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(!open_a.is_finished() && !open_b.is_finished());
+        assert_eq!(candidate_a.streams.lock().unwrap().len(), 2);
+        assert_eq!(candidate_b.streams.lock().unwrap().len(), 1);
+
+        core.on_event(event_a);
+        core.on_event(event_b);
+        let (selected_a, stream_a) = tokio::time::timeout(Duration::from_secs(5), open_a)
+            .await
+            .expect("candidate A opens after registration")
+            .unwrap()
+            .unwrap();
+        let (selected_b, stream_b) = tokio::time::timeout(Duration::from_secs(5), open_b)
+            .await
+            .expect("candidate B reuses A without serializing behind its stream")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected_a, &conn_a));
+        assert!(Arc::ptr_eq(&selected_b, &conn_a));
+        drop((stream_a, stream_b));
+
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1, "one canonical outbound ssh entry");
+        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(
+            candidate_a.streams.lock().unwrap().is_empty(),
+            "both independent opens multiplex on candidate A"
+        );
+        assert_eq!(
+            candidate_b.streams.lock().unwrap().len(),
+            1,
+            "the losing physical candidate is never used"
+        );
+        assert_eq!(
+            candidate_b.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-coalesced".to_vec())]
+        );
+    }
+
+    /// A canonical can die after it is selected but before `open_stream`.
+    /// Keep the fresh candidate alive until that open succeeds; on failure,
+    /// re-submit it with the exact failed Arc. The loop then removes only
+    /// that stale entry and registers the candidate before opening it. A
+    /// mutant that closes the candidate at first selection, or that ignores
+    /// the stale token and keeps reselecting the dead entry, fails this pin.
+    /// The second half sends the OLD stale token after replacement and proves
+    /// pointer identity protects the newer canonical from a late retry.
+    #[tokio::test]
+    async fn a_fresh_candidate_replaces_the_exact_canonical_that_fails_to_open() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let stale = SeededConn::new(id_d, vec![]);
+        let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
+        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        let (_far_one, near_one) = tokio::io::duplex(64);
+        let (_far_two, near_two) = tokio::io::duplex(64);
+        let candidate = SeededConn::new(
+            id_d,
+            vec![
+                Box::new(near_one) as Box<dyn MeshStream>,
+                Box::new(near_two) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+        let open = {
+            let conn = candidate_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+
+        let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the fresh candidate reaches its first selection")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(
+            matches!(&first, Event::SshOutbound { stale: None, .. }),
+            "the candidate has not sampled the current canonical yet"
+        );
+        core.on_event(first);
+
+        let retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("failed canonical open re-submits the candidate")
+            .expect("the synthetic supervisor channel stays open");
+        match &retry {
+            Event::SshOutbound { conn, stale, .. } => {
+                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(
+                    stale
+                        .as_ref()
+                        .is_some_and(|failed| Arc::ptr_eq(failed, &stale_conn)),
+                    "replacement evidence names the exact failed canonical"
+                );
+            }
+            _ => panic!("expected the retried SshOutbound"),
+        }
+        assert_eq!(
+            candidate.streams.lock().unwrap().len(),
+            2,
+            "the fallback remains unused until replacement registration"
+        );
+        core.on_event(retry);
+
+        let (selected, stream) = tokio::time::timeout(Duration::from_secs(5), open)
+            .await
+            .expect("the registered fallback opens within the bound")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected, &candidate_conn));
+        drop(stream);
+        assert_eq!(
+            stale.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-stale".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+
+        // A second leg was already carrying evidence that stale_conn failed,
+        // but its retry arrives only after candidate_conn replaced it. Exact
+        // Arc identity must select the newer canonical, never evict it merely
+        // because the event carries SOME stale token.
+        let (_late_far, late_near) = tokio::io::duplex(64);
+        let late_candidate =
+            SeededConn::new(id_d, vec![Box::new(late_near) as Box<dyn MeshStream>]);
+        let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
+        let late_open = {
+            let conn = late_conn.clone();
+            let stale = stale_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(
+                async move { crate::ssh::open_registered_stream(conn, Some(stale), &tx).await },
+            )
+        };
+        let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the late retry reaches canonical selection")
+            .expect("the synthetic supervisor channel stays open");
+        core.on_event(late_retry);
+        let (late_selected, late_stream) = tokio::time::timeout(Duration::from_secs(5), late_open)
+            .await
+            .expect("the late retry joins the newer canonical")
+            .unwrap()
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&late_selected, &candidate_conn),
+            "an old stale token cannot replace the newer canonical"
+        );
+        drop(late_stream);
+        assert!(candidate.streams.lock().unwrap().is_empty());
+        assert_eq!(
+            late_candidate.streams.lock().unwrap().len(),
+            1,
+            "the late physical candidate is never used"
+        );
+        assert_eq!(
+            late_candidate.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-coalesced".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1);
+        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+    }
+
     /// **The dial arm's cache hit (gortyn/2.1 P2-2): a live `WeDialed` ssh
     /// registry entry is handed to the leg, and no fresh dial happens.** The
     /// injected entry's conn carries a seeded stream whose far end runs the
@@ -9073,7 +9413,7 @@ mod tests {
     /// UNREACHABLE over the live transport, so a mutant that misses the
     /// cache fresh-dials into `FIRST_FRAME_TIMEOUT` (30 s) and fails this
     /// test's 5 s bound — a conviction, never a `mutant_timeout`. Splice
-    /// `live_dialed_ssh_conn` to `None` and the bound fails the same way.
+    /// `live_dialed_ssh` to `None` and the bound fails the same way.
     #[tokio::test]
     async fn the_ssh_dial_arm_hands_the_leg_the_live_cached_dialed_conn() {
         const UUID_D: &str = "00000000-0000-4000-8000-0000000000dd";
