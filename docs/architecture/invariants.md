@@ -3170,6 +3170,37 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
+- **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
+  fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
+  holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
+  across transport-key rotation): `<uuid>.mesh <type> <base64>` lines plus a
+  `# pinned <uuid>.mesh <rfc3339>` comment — OpenSSH known_hosts format, a
+  recorded deviation from the phase plan's `host-pins.toml` (one whitespace
+  parser, no serde in the kernel, and the operator's re-pin remedy is stock
+  `ssh-keygen -R <uuid>.mesh -f <path>`). The material is the target's sshd
+  PUBLIC host keys as served in `SshAccepted.host_keys` under channel auth —
+  never private, never inspected beyond string equality. The node.rs table:
+  no entry → the served set is pinned and the dial proceeds; entry EQUALS
+  the served set (exact set equality of canonicalized `"<type> <base64>"`
+  lines, order- and duplicate-insensitive) → proceed; entry DIFFERS (any
+  rotation, addition or removal — never a per-type merge, never silent
+  growth) → the door refuses PRE-SPLICE naming the seat, the pinned-at
+  time, the file and the remedy; entry removed → the next dial re-pins.
+  Every call re-reads the file under one process-wide mutex, so a manual
+  removal is honoured without a restart; writes are atomic (exclusive
+  `.tmp` + rename), the directory 0700 and the file 0600 on Unix (owner-only
+  DACL on Windows). A file that cannot be read or parsed (a non-comment
+  line that is not `<uuid>.mesh <type> <base64>`) is a fault the door maps
+  to `internal` — NEVER "no pin". The store rides `Kernel::ssh_pins`, a
+  `OnceLock` set on EVERY daemon (mesh or not — the `fleet_view` idiom, not
+  a 16th constructor argument); unset only in kernel-level tests, where
+  BOTH ssh doors answer `unavailable` — an unset seam refuses, it never
+  dials unpinned. Pinned by the `ssh::pin_tests` table (first-connect pins,
+  order/duplicate-insensitive verify, rotated/added/removed mismatch naming
+  `pinned_at`, removal re-pins and drops the orphan comment, manual removal
+  without restart, empty served set refused, malformed line fails closed
+  naming the line, owner-only modes) and the daemon e2e that reads tag 103
+  on a fresh mesh-less daemon (proves the production `set`).
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no

@@ -537,6 +537,9 @@ back into this file.
   phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
   (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
+- The ssh host-key pin store (`<state_dir>/ssh/host-pins`, known_hosts
+  format, public keys only) pins on first connect, refuses a mismatch
+  PRE-SPLICE naming the seat, re-pins on removal; unset ⇒ `unavailable`.
 - The cert binds authorization; mutable operational policy lives in the
   coordinator/`ee/` layer (ADR 0012).
 - Self-host has no plaintext mode: backends are localhost-only behind the

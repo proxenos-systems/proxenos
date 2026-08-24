@@ -1236,6 +1236,12 @@ async fn main() -> anyhow::Result<()> {
             view: fleet_view.clone(),
             route_merge: use_fleet_inference,
         });
+    // gortyn/2.2 P2-11: the ssh host-key pin store, on every daemon (mesh
+    // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
+    // when it is unset, so this set is load-bearing.
+    let _ = kernel
+        .ssh_pins
+        .set(Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir)));
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no

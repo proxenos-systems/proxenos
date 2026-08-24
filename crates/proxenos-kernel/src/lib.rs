@@ -182,6 +182,15 @@ pub struct Kernel {
     /// hides both behind this trait, and no capability key exists anywhere
     /// on this path (admission authority lives on the TARGET).
     pub ssh_dialer: std::sync::OnceLock<Arc<dyn ssh::SshDialer>>,
+    /// The ssh host-key pin store (gortyn/2.2 P2-11). Set ONCE by the daemon
+    /// at startup on EVERY daemon, mesh or not (the `fleet_view` idiom: its
+    /// only input is the state dir, and the tag-103 read must answer on a
+    /// mesh-less seat); unset only in kernel-level tests, where BOTH ssh
+    /// doors answer `unavailable` — fail-closed, never "dial without
+    /// pinning". Not a constructor argument: an unset seam here cannot be
+    /// bypassed, only refused, which is the property the `grants` argument
+    /// protects, at zero constructor churn (the 2.2 plan's recorded call).
+    pub ssh_pins: std::sync::OnceLock<Arc<ssh::SshPinStore>>,
 }
 
 impl Kernel {
@@ -230,6 +239,7 @@ impl Kernel {
             fleet_view: std::sync::OnceLock::new(),
             mesh_status: std::sync::OnceLock::new(),
             ssh_dialer: std::sync::OnceLock::new(),
+            ssh_pins: std::sync::OnceLock::new(),
         }
     }
 }
