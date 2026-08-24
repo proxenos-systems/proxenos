@@ -1290,6 +1290,13 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let vsock_listener: Option<Listener> = None;
 
+    // gortyn/2.1: close-flow rows originate in synchronous stream drop
+    // guards. Keep their append pump separate from `tasks`: shutdown first
+    // drains every producer-owning connection task, then drops the kernel's
+    // dialer producer and awaits this pump before closing the shared DB pool.
+    #[cfg(feature = "mesh")]
+    let (ssh_flow_audit, ssh_flow_audit_task) = ssh::start_flow_audit(audit.clone());
+
     let mut tasks: JoinSet<()> = JoinSet::new();
 
     // Graceful-shutdown trigger: SIGINT/SIGTERM on Unix, Ctrl-C on Windows
@@ -1468,6 +1475,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
                 grant_plane.clone(),
                 audit.clone(),
+                ssh_flow_audit.clone(),
                 ssh_host_keys_dir,
                 ssh_target_port,
             )));
@@ -1521,7 +1529,7 @@ async fn main() -> anyhow::Result<()> {
             .ssh_dialer
             .set(std::sync::Arc::new(ssh::MeshSshDialer::new(
                 supervisor.ssh_client(),
-                audit.clone(),
+                ssh_flow_audit.clone(),
             )));
         // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
         // seat, like the status wiring and for the same reason — the gate that
@@ -1713,6 +1721,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     drop(kernel);
+    #[cfg(feature = "mesh")]
+    ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
     tracing::info!("shutdown complete");
     Ok(())

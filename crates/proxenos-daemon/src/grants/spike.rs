@@ -61,7 +61,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::install::{GrantSetOutcome, GrantSetPoller, GrantSetSource, install_grant_set};
 use super::now_unix;
-use crate::ssh::{KernelSshHandler, MeshSshDialer};
+use crate::ssh::{KernelSshHandler, MeshSshDialer, start_flow_audit};
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
@@ -235,6 +235,7 @@ impl LiveLeg {
             EnforcePosture::On,
         ));
         let audit = Arc::new(SinkAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
 
         // gortyn/2.1: an admitted stream SPLICES, so the rig runs a
         // stand-in sshd — a loopback TCP echo — and serves one host public
@@ -288,6 +289,7 @@ impl LiveLeg {
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
                 audit.clone(),
+                flow_audit,
                 host_keys_dir,
                 sshd_port,
             ))),
@@ -659,6 +661,7 @@ impl TwoSeatRig {
             EnforcePosture::On,
         ));
         let target_audit = Arc::new(SinkAudit::default());
+        let (target_flow_audit, _target_flow_audit_task) = start_flow_audit(target_audit.clone());
         let sshd = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind the stand-in sshd");
@@ -706,6 +709,7 @@ impl TwoSeatRig {
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
                 target_audit.clone(),
+                target_flow_audit,
                 host_keys_dir,
                 sshd_port,
             ))),
@@ -762,7 +766,8 @@ impl TwoSeatRig {
             .await
             .expect("dialer supervisor start");
         let dialer_audit = Arc::new(SinkAudit::default());
-        let dialer = MeshSshDialer::new(dialer_sup.ssh_client(), dialer_audit.clone());
+        let (dialer_flow_audit, _dialer_flow_audit_task) = start_flow_audit(dialer_audit.clone());
+        let dialer = MeshSshDialer::new(dialer_sup.ssh_client(), dialer_flow_audit);
         let dialer_token = CancellationToken::new();
         let dialer_run = tokio::spawn(dialer_sup.run(dialer_token.clone()));
 

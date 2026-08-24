@@ -71,6 +71,7 @@ const STREAM_DIRECTION_DIALED: &str = "dialed";
 pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
     /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`): where the sshd host
     /// PUBLIC keys are read from, per admission — never cached, so a host-key
     /// rotation is served without a daemon restart. Public halves only.
@@ -84,12 +85,14 @@ impl KernelSshHandler {
     pub(crate) fn new(
         plane: Arc<GrantPlane>,
         audit: Arc<dyn AuditLog>,
+        flow_audit: FlowAuditSink,
         host_keys_dir: PathBuf,
         target_port: u16,
     ) -> Self {
         Self {
             plane,
             audit,
+            flow_audit,
             host_keys_dir,
             target_port,
         }
@@ -399,10 +402,8 @@ impl KernelSshHandler {
     /// counts, duration, path — never content (PRD decision 1).
     ///
     /// Called from the mesh serving loop's drop guard — sync, possibly
-    /// during task teardown — so the async append is spawned;
-    /// `Handle::try_current` tolerates a dying runtime, where the row is
-    /// lost and the tracing line above it is the record (`append_or_log`'s
-    /// own posture, one layer earlier).
+    /// during task teardown — so it only enqueues onto the daemon-owned
+    /// audit pump. Shutdown drains that pump before closing the store pool.
     fn record_stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
         tracing::info!(
             target: "grants",
@@ -426,42 +427,84 @@ impl KernelSshHandler {
             path_kind: proxenos_mesh::path_kind_str(info.path_kind).to_owned(),
             clean: info.clean,
         };
-        spawn_flow_row(self.audit.clone(), payload, None, None);
+        self.flow_audit.record(payload, None, None);
     }
 }
 
-/// Spawn the async flow-row append off a sync `Drop`-path caller — the one
-/// posture both directions share: `Handle::try_current` tolerates a dying
-/// runtime, where the row is lost and the caller's tracing line is the
-/// record (`append_or_log`'s own posture, one layer earlier). The serving
-/// side passes all-`None` actors (a foreign principal rides in-payload);
-/// the dialed side passes the LOCAL session that drove the dial.
-fn spawn_flow_row(
-    audit: Arc<dyn AuditLog>,
+/// One close row handed from a synchronous drop guard to the daemon-owned
+/// audit pump. The serving side passes all-`None` actors (a foreign principal
+/// rides in-payload); the dialed side passes the LOCAL session that drove the
+/// dial.
+struct FlowAuditRow {
     payload: audit_proto::SshStreamClosedPayload,
     actor_user: Option<proxenos_types::UserId>,
     actor_session: Option<proxenos_types::SessionId>,
-) {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn(async move {
-                audit
-                    .append_or_log(proxenos_audit::build_event(
-                        payload,
-                        actor_user,
-                        actor_session,
-                        None,
-                        None,
-                    ))
-                    .await;
-            });
-        }
-        Err(_) => {
+}
+
+/// Nonblocking, cloneable producer for SSH close-flow audit rows. Drop guards
+/// only enqueue; the daemon owns and drains the one consumer before it closes
+/// the shared store pool.
+#[derive(Clone)]
+pub(crate) struct FlowAuditSink {
+    tx: tokio::sync::mpsc::UnboundedSender<FlowAuditRow>,
+}
+
+impl FlowAuditSink {
+    fn record(
+        &self,
+        payload: audit_proto::SshStreamClosedPayload,
+        actor_user: Option<proxenos_types::UserId>,
+        actor_session: Option<proxenos_types::SessionId>,
+    ) {
+        if self
+            .tx
+            .send(FlowAuditRow {
+                payload,
+                actor_user,
+                actor_session,
+            })
+            .is_err()
+        {
             tracing::warn!(
                 target: "grants",
-                "no runtime context for the ssh flow-audit row; traced only"
+                "ssh flow-audit pump stopped before a close row; traced only"
             );
         }
+    }
+}
+
+/// Start the daemon-owned SSH flow-audit pump. Its unbounded channel is
+/// deliberate: [`SshHandler::stream_closed`] is synchronous and runs from
+/// `Drop`, where blocking is forbidden. The receiver drains until every
+/// handler/guard producer is gone; main awaits that drain before pool close.
+pub(crate) fn start_flow_audit(
+    audit: Arc<dyn AuditLog>,
+) -> (FlowAuditSink, tokio::task::JoinHandle<()>) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<FlowAuditRow>();
+    let task = tokio::spawn(async move {
+        while let Some(row) = rx.recv().await {
+            audit
+                .append_or_log(proxenos_audit::build_event(
+                    row.payload,
+                    row.actor_user,
+                    row.actor_session,
+                    None,
+                    None,
+                ))
+                .await;
+        }
+        tracing::debug!(target: "grants", "ssh flow-audit pump stopped");
+    });
+    (FlowAuditSink { tx }, task)
+}
+
+/// Close the daemon's last producer and wait until every already-enqueued SSH
+/// close row has finished appending. Call only after all connection tasks and
+/// producer-owning kernel state have been dropped.
+pub(crate) async fn drain_flow_audit(sink: FlowAuditSink, task: tokio::task::JoinHandle<()>) {
+    drop(sink);
+    if let Err(e) = task.await {
+        tracing::error!(target: "grants", error = %e, "ssh flow-audit pump failed");
     }
 }
 
@@ -736,12 +779,12 @@ fn now_unix() -> u64 {
 /// how the 2.2 door's pump ends.
 pub(crate) struct MeshSshDialer {
     client: proxenos_mesh::SshClient,
-    audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
 }
 
 impl MeshSshDialer {
-    pub(crate) fn new(client: proxenos_mesh::SshClient, audit: Arc<dyn AuditLog>) -> Self {
-        Self { client, audit }
+    pub(crate) fn new(client: proxenos_mesh::SshClient, flow_audit: FlowAuditSink) -> Self {
+        Self { client, flow_audit }
     }
 }
 
@@ -762,7 +805,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
                 let enqueued = client.enqueue_open(dial_peer, dial_service).await?;
                 Ok(async move { enqueued.wait().await })
             },
-            self.audit.clone(),
+            self.flow_audit.clone(),
             peer_device_uuid,
             target_service,
             actor_user,
@@ -774,7 +817,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
 
 async fn enqueue_then_guard_dial<E, R>(
     enqueue: E,
-    audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
     peer_device_uuid: String,
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
@@ -794,7 +837,7 @@ where
     let reply = enqueue.await.map_err(map_ssh_dial_error)?;
     guard_enqueued_dial_result(
         reply,
-        audit,
+        flow_audit,
         peer_device_uuid,
         target_service,
         actor_user,
@@ -805,7 +848,7 @@ where
 
 async fn guard_enqueued_dial_result<F>(
     dial: F,
-    audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
     peer_device_uuid: String,
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
@@ -827,7 +870,7 @@ where
         let dialed = dial.await.map_err(map_ssh_dial_error)?;
         let guard = DialedStreamGuard {
             inner: dialed.stream,
-            audit,
+            flow_audit,
             peer_device_uuid,
             target_service,
             path_open: dialed.path_open,
@@ -899,7 +942,7 @@ fn map_ssh_dial_error(e: proxenos_mesh::A2aCallError) -> proxenos_kernel::ssh::S
 /// row.
 struct DialedStreamGuard {
     inner: Box<dyn proxenos_ipc::MeshStream>,
-    audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
     peer_device_uuid: String,
     target_service: String,
     path_open: proxenos_ipc::PathKind,
@@ -1015,12 +1058,8 @@ impl Drop for DialedStreamGuard {
             path_kind: proxenos_mesh::path_kind_str(self.path_open).to_owned(),
             clean,
         };
-        spawn_flow_row(
-            self.audit.clone(),
-            payload,
-            self.actor_user,
-            self.actor_session,
-        );
+        self.flow_audit
+            .record(payload, self.actor_user, self.actor_session);
     }
 }
 
@@ -1222,6 +1261,7 @@ mod tests {
                 posture,
             ));
             let audit = Arc::new(RecordingAudit::default());
+            let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
             let keys = tempfile::tempdir().expect("keys dir");
             std::fs::write(
                 keys.path().join("ssh_host_ed25519_key.pub"),
@@ -1236,6 +1276,7 @@ mod tests {
                 handler: KernelSshHandler::new(
                     plane.clone(),
                     audit.clone(),
+                    flow_audit,
                     keys.path().to_path_buf(),
                     22,
                 ),
@@ -1448,7 +1489,7 @@ mod tests {
                 clean: true,
             },
         );
-        // The append is spawned off the sync drop-guard path; await its
+        // The append is pumped off the sync drop-guard path; await its
         // arrival rather than asserting immediately.
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while rig.audit.kinds().is_empty() {
@@ -1748,9 +1789,10 @@ mod tests {
         inner: Box<dyn proxenos_ipc::MeshStream>,
     ) -> DialedStreamGuard {
         let (user, session) = dial_actors();
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit);
         DialedStreamGuard {
             inner,
-            audit,
+            flow_audit,
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
             path_open: proxenos_ipc::PathKind::Direct,
@@ -1764,7 +1806,7 @@ mod tests {
         }
     }
 
-    /// Await the spawned flow-row append (the drop-guard barrier the served
+    /// Await the pumped flow-row append (the drop-guard barrier the served
     /// test uses, restated).
     async fn await_row(audit: &RecordingAudit) {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -1784,6 +1826,7 @@ mod tests {
     #[tokio::test]
     async fn a_canceled_backpressured_open_does_not_detach_its_enqueue() {
         let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
         let (queue_tx, mut queue_rx) = tokio::sync::mpsc::channel(1);
         queue_tx
             .send(())
@@ -1803,7 +1846,7 @@ mod tests {
                     Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
                 >())
             },
-            audit.clone(),
+            flow_audit,
             SEAT.into(),
             SERVICE.into(),
             Some(user),
@@ -1846,6 +1889,7 @@ mod tests {
     #[tokio::test]
     async fn a_canceled_enqueued_open_still_guards_and_records_the_dialed_row() {
         let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
             Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
@@ -1856,7 +1900,7 @@ mod tests {
                 let _ = started_tx.send(());
                 reply_rx.await.expect("the synthetic mesh dial replies")
             },
-            audit.clone(),
+            flow_audit,
             SEAT.into(),
             SERVICE.into(),
             Some(user),
@@ -1894,6 +1938,84 @@ mod tests {
         assert_eq!(row.bytes_up, 0);
         assert_eq!(row.bytes_down, 0);
         assert!(!row.clean, "an orphaned stream never observed target EOF");
+    }
+
+    /// The daemon's supported shutdown closes the shared store pool after
+    /// connection tasks have drained. A close report emitted by a drop guard
+    /// at the tail of that drain must land before the pool is closed; merely
+    /// spawning the append gives the scheduler no such ordering guarantee.
+    #[tokio::test(flavor = "current_thread")]
+    async fn shutdown_drains_the_last_flow_row_before_closing_the_store() {
+        let dir = tempfile::tempdir().expect("state dir");
+        let store = proxenos_store::Store::open(dir.path())
+            .await
+            .expect("open store");
+        let audit = Arc::new(
+            proxenos_audit::SqliteAuditLog::open(store.pool().clone())
+                .await
+                .expect("open audit"),
+        );
+        let (flow_audit, flow_audit_task) = start_flow_audit(audit.clone());
+        let (_far, near) = tokio::io::duplex(64);
+        let guard = DialedStreamGuard {
+            inner: Box::new(near),
+            flow_audit: flow_audit.clone(),
+            peer_device_uuid: SEAT.into(),
+            target_service: SERVICE.into(),
+            path_open: proxenos_ipc::PathKind::Direct,
+            // This lifecycle fixture has no identity/session rows to satisfy
+            // the audit table's actor foreign keys. Attribution is pinned by
+            // the dialed-row test below; shutdown ordering is independent.
+            actor_user: None,
+            actor_session: None,
+            bytes_up: 0,
+            bytes_down: 0,
+            started: std::time::Instant::now(),
+            eof_seen: false,
+            errored: false,
+        };
+        // Model the serving loop's nested JoinSet: its handle is dropped
+        // after abort without an explicit join, so the guard may enqueue only
+        // after the outer connection task has already completed.
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let nested = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+            drop(guard);
+        });
+        started_rx.await.expect("nested task started");
+        nested.abort();
+        drop(nested);
+
+        // Mirror the production shutdown order: all producers disappear, the
+        // pump drains, and only then does pool close mark the shared pool
+        // closed. The bound makes a leaked-producer mutant fail rather than
+        // turning the test into a hang.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            drain_flow_audit(flow_audit, flow_audit_task),
+        )
+        .await
+        .expect("the flow-audit pump drains after every producer is gone");
+        store.close().await;
+        drop(audit);
+
+        let reopened = proxenos_store::Store::open(dir.path())
+            .await
+            .expect("reopen store");
+        let reopened_audit = proxenos_audit::SqliteAuditLog::open(reopened.pool().clone())
+            .await
+            .expect("reopen audit");
+        let rows = reopened_audit
+            .query(AuditQuery {
+                event_kind: Some("ssh.stream_closed".into()),
+                ..AuditQuery::default()
+            })
+            .await
+            .expect("query flow rows");
+        assert_eq!(rows.len(), 1, "the final flow row survives shutdown");
+        drop(reopened_audit);
+        reopened.close().await;
     }
 
     /// The dialed-side flow-audit row (gortyn/2.1 P2-5, dialer half):
