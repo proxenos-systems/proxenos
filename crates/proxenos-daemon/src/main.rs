@@ -1290,6 +1290,13 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let vsock_listener: Option<Listener> = None;
 
+    // gortyn/2.1: close-flow rows originate in synchronous stream drop
+    // guards. Keep their append pump separate from `tasks`: shutdown first
+    // drains every producer-owning connection task, then drops the kernel's
+    // dialer producer and awaits this pump before closing the shared DB pool.
+    #[cfg(feature = "mesh")]
+    let (ssh_flow_audit, ssh_flow_audit_task) = ssh::start_flow_audit(audit.clone());
+
     let mut tasks: JoinSet<()> = JoinSet::new();
 
     // Graceful-shutdown trigger: SIGINT/SIGTERM on Unix, Ctrl-C on Windows
@@ -1397,8 +1404,17 @@ async fn main() -> anyhow::Result<()> {
         // posture.
         let entitlement_settings = entitlement::Settings::resolve(mesh_file.entitlement.as_ref());
         // gortyn/1.1: read BEFORE the move — the handler is wired further down,
-        // once the resolved config exists.
+        // once the resolved config exists. gortyn/2.1 adds the handler's two
+        // bridge knobs, defaulted here (the wiring-time-default convention).
         let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
+        let ssh_host_keys_dir = mesh_file
+            .ssh_host_keys_dir
+            .clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssh"));
+        let ssh_target_port = mesh_file
+            .ssh_target_port
+            .map(std::num::NonZeroU16::get)
+            .unwrap_or(22);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
         // H7's wake channel: capacity 1, so a full channel already means "a
@@ -1447,9 +1463,12 @@ async fn main() -> anyhow::Result<()> {
         // gortyn/1.1 (ADR 0029): the serving-side ssh admission handler — the
         // ssh ALPN binds IFF this is Some (fail-closed), and the grant sweep's
         // retention clause is gated on the SAME object, so admission and
-        // retention cannot be configured apart. Absent = OFF: a seat that does
-        // not set `serve_ssh` offers no ssh ALPN and can hold no
-        // `ConnKind::Ssh` connection at all.
+        // retention cannot be configured apart. Absent = SERVING OFF: a seat
+        // that does not set `serve_ssh` offers no ssh ALPN and accepts no
+        // inbound `ConnKind::Ssh` connection. The independently installed
+        // outbound dial seam remains live: a dialer-only seat may hold
+        // `WeDialed` ssh connections, but those register as `Serving::Nothing`
+        // and give it no serving authority.
         //
         // Deliberately NOT gated on the grant posture. Arming ssh on an `off`
         // seat is inert-by-REFUSAL rather than inert-by-absence: the plane
@@ -1462,6 +1481,9 @@ async fn main() -> anyhow::Result<()> {
             cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
                 grant_plane.clone(),
                 audit.clone(),
+                ssh_flow_audit.clone(),
+                ssh_host_keys_dir,
+                ssh_target_port,
             )));
         }
         let capability_key_path = cfg.capability_key_path.clone();
@@ -1504,6 +1526,16 @@ async fn main() -> anyhow::Result<()> {
             .mesh_status
             .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
+            )));
+        // gortyn/2.1 P2-2: the outbound ssh dial seam — wired whenever mesh
+        // is on (the mesh_status discipline, NOT gated on serve_ssh: a
+        // dialer-only seat is legal; the ALPN offer gates only the SERVING
+        // side).
+        let _ = kernel
+            .ssh_dialer
+            .set(std::sync::Arc::new(ssh::MeshSshDialer::new(
+                supervisor.ssh_client(),
+                ssh_flow_audit.clone(),
             )));
         // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
         // seat, like the status wiring and for the same reason — the gate that
@@ -1695,6 +1727,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     drop(kernel);
+    #[cfg(feature = "mesh")]
+    ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
     tracing::info!("shutdown complete");
     Ok(())

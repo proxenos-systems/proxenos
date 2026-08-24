@@ -62,6 +62,14 @@ expect = "all-caught"
 timeout = "45m"
 description = "file-scoped mutation sweep; {file} is a glob, slash-containing globs match the whole path"
 
+[suite.mutants-file-features]
+cmd = ["cargo", "mutants", "--file", "{file}", "--features", "{features}", "--test-tool=nextest"]
+params = ["file", "features"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "45m"
+description = "file-scoped sweep with crate features passed through — for feature-gated crates (proxenos-mesh keeps ALL code behind `mesh`, default empty, so the plain file sweep's baseline runs zero tests and instrument-errors with baseline_failed)"
+
 [suite.mutants-diff]
 cmd = ["cargo", "mutants", "--in-diff", "{diff}", "--test-tool=nextest"]
 params = ["diff"]

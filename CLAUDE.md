@@ -77,7 +77,7 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **57**; workspace version **0.24.1** (the
+Registered audit kinds total **58**; workspace version **0.24.1** (the
 repo-correctness hardening batch — eight PRs, one patch; the `0.18.1`
 precedent). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
@@ -233,7 +233,7 @@ back into this file.
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **57** (test `proto_audited_markers_match_registered_kinds`; the
+  total **58** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.

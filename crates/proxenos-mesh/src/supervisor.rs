@@ -52,7 +52,10 @@ use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
 use crate::relays::{RelayCeiling, effective_relays};
-use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN, SSH_ALPN};
+use crate::{
+    A2A_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
+    SSH_ALPN,
+};
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
 
@@ -473,6 +476,41 @@ pub(crate) enum Event {
     /// `ConnKind::Inference` — the sweep covers the outbound direction
     /// exactly like the inbound one.
     InferenceOutbound { conn: Arc<dyn MeshConn> },
+    /// An outbound ssh dial (gortyn/2.1 P2-2 — the daemon's
+    /// [`crate::SshClient`] sends these): loop-owned resolution is the
+    /// membership lookup plus the address half of the mint with NO mint —
+    /// admission authority lives on the TARGET (its plane judges the
+    /// dialer's uuid at admission), so the wire carries no envelope. The
+    /// loop hands the leg any live cached `WeDialed` ssh conn to the peer
+    /// (the registry IS the cache) and spawns the dial leg; a fresh leg asks
+    /// the loop to register or coalesce its physical candidate, then hands
+    /// `(stream, host_keys)` back through the oneshot. **The loop never pumps
+    /// ssh bytes** — the pump
+    /// runs on the client caller's task (proxd never terminates SSH).
+    SshDial {
+        peer_device_uuid: String,
+        target_service: String,
+        reply: oneshot::Sender<crate::ssh::SshDialReply>,
+    },
+    /// The ssh dial leg's FRESH physical candidate, funneled back for
+    /// canonical selection. The first candidate registers as `ConnKind::Ssh`
+    /// in direction `WeDialed`; a concurrent loser receives that Arc instead
+    /// and retires itself after proving the canonical opens. Membership and
+    /// ceiling sweeps cover the survivor; the grant sweep remains target-side
+    /// by direction and never judges it.
+    SshOutbound {
+        conn: Arc<dyn MeshConn>,
+        /// The exact cached connection whose `open_stream` failed before
+        /// this fresh candidate was dialed. Only pointer identity can prove
+        /// that the CURRENT canonical entry is the stale one: a different
+        /// fresh leg may have replaced it while this dial was in flight.
+        stale: Option<Arc<dyn MeshConn>>,
+        /// Completion acknowledgment. `Some` is the ONE registered outbound
+        /// ssh connection this leg must use (possibly an earlier cold-dial
+        /// winner); `None` means registration failed its current-set check.
+        /// No leg may open a stream before this fires.
+        registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
+    },
     /// An inbound coord `Publish` (byzantion/5.4 — the embedded
     /// [`CoordInstallSink`] sends these from `serve_conn` tasks): the loop
     /// runs the ONE install gate (`SnapshotSource::Publish`) and, on
@@ -1903,6 +1941,12 @@ impl SupervisorCore {
     /// survives the discriminating test; splicing that guard out kills it. Do
     /// not remove either, and do not mistake which one is load-bearing.
     ///
+    /// **The `Direction::TheyDialed` conjunct (gortyn/2.1 P2-1) IS directly
+    /// discriminable**, unlike the kind conjunct: its test injects the state
+    /// the record-site guard forbids (a `WeDialed` ssh entry with a recorded
+    /// admission) and asserts the grant clause spares it —
+    /// `the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn`.
+    ///
     /// Retention asks `covered_against`; admission asks `verify_against`. See
     /// the `ssh` module docs.
     ///
@@ -1962,7 +2006,21 @@ impl SupervisorCore {
         for key in relay_kill {
             self.terminate(key, Input::RelayDeauthorized, None);
         }
-        // The grant-coverage clause (gortyn/1.1), SCOPED to `ConnKind::Ssh`.
+        // The grant-coverage clause (gortyn/1.1), SCOPED to `ConnKind::Ssh`
+        // AND, since gortyn/2.1 P2-1, to `Direction::TheyDialed` — the clause
+        // is TARGET-SIDE BY STATEMENT. The `ssh-admission` grant it re-checks
+        // names the SERVING seat as its subject and is evaluated by the
+        // serving seat's own plane; a dialer's outbound entry judged here
+        // would be judged by the WRONG plane (the dialer seat is not the
+        // grant's subject), and a seat that both serves and dials would tear
+        // down its own healthy outbound connection. Before the dialer
+        // existed this was true only vacuously (an outbound entry's
+        // `admitted_services` is empty, and `any()` over an empty set is
+        // false); the conjunct makes the invariant stated rather than
+        // emergent. The dialer still observes revocation ≤ the gate: the
+        // TARGET's sweep closes the connection (`grant-revoked`) and the
+        // dialer's side sees the close. Membership and ceiling clauses stay
+        // kind- and direction-agnostic and cover the outbound entry.
         //
         // A connection with ZERO recorded admissions survives: nothing has
         // been consumed on it, and any new stream re-admits from scratch
@@ -1972,8 +2030,10 @@ impl SupervisorCore {
         // primitive here and keeping the connection up would keep the
         // uncovered stream up with it.
         let grant_kill: Vec<ConnKey> = match &self.ssh_handler {
-            // No handler means no ALPN means no `ConnKind::Ssh` entry can
-            // exist, so this is unreachable rather than merely empty.
+            // No handler means no ALPN means no SERVING `ConnKind::Ssh` entry
+            // can exist (an outbound dial-leg entry can — and is exactly what
+            // the direction conjunct excludes), so on a dialer-only seat this
+            // arm is the honest empty rather than a judgment.
             None => Vec::new(),
             Some(h) => {
                 let set = self
@@ -1987,6 +2047,7 @@ impl SupervisorCore {
                             .iter()
                             .filter(|c| {
                                 c.kind == ConnKind::Ssh
+                                    && c.direction == Direction::TheyDialed
                                     && c.admitted_services
                                         .iter()
                                         .any(|s| !h.retains(*peer, &set, s))
@@ -2317,8 +2378,10 @@ impl SupervisorCore {
     /// share the registry so the epoch sweep tears them down like any other,
     /// but never feed presence derivation. Any other ALPN is closed unread
     /// (fail closed; the endpoint binds only known ALPNs, so reaching that
-    /// arm is a transport invariant violation, logged loudly).
-    fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) {
+    /// arm is a transport invariant violation, logged loudly). Returns true
+    /// only when the inserted entry survives the immediate current-set
+    /// check; the ssh fresh-dial acknowledgment relies on this completion.
+    fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
             ConnKind::Presence
@@ -2338,7 +2401,7 @@ impl SupervisorCore {
                 "unexpected ALPN; closing unread"
             );
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
-            return;
+            return false;
         };
         // Fail closed: an a2a/inference/coord connection can only exist
         // when the ALPN was offered, which start() gates on a configured
@@ -2364,7 +2427,7 @@ impl SupervisorCore {
                         "a2a connection without a configured handler; closing"
                     );
                     conn.close(CLOSE_PROTOCOL_ERROR, b"a2a-not-served");
-                    return;
+                    return false;
                 }
             },
             ConnKind::Inference => match direction {
@@ -2378,7 +2441,7 @@ impl SupervisorCore {
                             "inference connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"inference-not-served");
-                        return;
+                        return false;
                     }
                 },
             },
@@ -2391,26 +2454,37 @@ impl SupervisorCore {
                         "coord connection without serve_coordinator; closing"
                     );
                     conn.close(CLOSE_PROTOCOL_ERROR, b"coord-not-served");
-                    return;
+                    return false;
                 }
             },
-            // gortyn/1.1: fail-closed exactly like a2a/coord. `None` here is
+            // gortyn/1.1 (serving) + gortyn/2.1 P2-1 (dialing). The serving
+            // leg is fail-closed exactly like a2a/coord: `None` is
             // unreachable through the transport — `start()` only offers the
-            // ALPN when a handler is configured — but a missing one must still
-            // refuse rather than panic or hang. Both directions refuse: there
-            // is no outbound exemption (inference's `Direction::WeDialed` leg
-            // has no ssh twin, and will not until phase-2 ships a dialer).
-            ConnKind::Ssh => match &self.ssh_handler {
-                Some(h) => Serving::Ssh(h.clone()),
-                None => {
-                    tracing::warn!(
-                        target: "mesh",
-                        peer = %hex(&conn.peer_id()),
-                        "ssh connection without a configured handler; closing"
-                    );
-                    conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
-                    return;
-                }
+            // ALPN when a handler is configured — but a missing one must
+            // still refuse rather than panic or hang. The OUTBOUND leg is
+            // inference's `Direction::WeDialed` exemption, which ssh now has
+            // a twin of: the dial leg's pump owns its streams, nothing is
+            // served on the connection, and a dialer-only seat (`serve_ssh`
+            // off) has no handler to consult — so `WeDialed` registers
+            // `Serving::Nothing` unconditionally. Its `admitted_services`
+            // stays empty (the `Event::SshAdmitted` record-site guard refuses
+            // non-serving entries), and the sweep's grant clause is
+            // target-side by its stated direction conjunct, so the dialer's
+            // own connection is never judged by the dialer's plane.
+            ConnKind::Ssh => match direction {
+                Direction::WeDialed => Serving::Nothing,
+                Direction::TheyDialed => match &self.ssh_handler {
+                    Some(h) => Serving::Ssh(h.clone()),
+                    None => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&conn.peer_id()),
+                            "ssh connection without a configured handler; closing"
+                        );
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
+                        return false;
+                    }
+                },
             },
         };
         let peer = conn.peer_id();
@@ -2519,12 +2593,16 @@ impl SupervisorCore {
             .unwrap_or(false);
         if !authorized {
             self.terminate(key, Input::Revoked, None);
+            return false;
         }
+        true
     }
 
     pub(crate) fn on_event(&mut self, ev: Event) {
         match ev {
-            Event::Accepted(conn) => self.register(Arc::from(conn), Direction::TheyDialed),
+            Event::Accepted(conn) => {
+                self.register(Arc::from(conn), Direction::TheyDialed);
+            }
             Event::Dialed { peer, conn } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
                     state.attempt = 0;
@@ -2739,7 +2817,61 @@ impl SupervisorCore {
                     }
                 }
             }
-            Event::InferenceOutbound { conn } => self.register(conn, Direction::WeDialed),
+            Event::InferenceOutbound { conn } => {
+                self.register(conn, Direction::WeDialed);
+            }
+            Event::SshDial {
+                peer_device_uuid,
+                target_service,
+                reply,
+            } => {
+                // The InferenceDial discipline MINUS the mint: membership +
+                // address resolution in the loop, then spawn the dial leg —
+                // which registers or coalesces any fresh physical candidate
+                // and hands the raw stream to the client's pump. The loop
+                // never pumps.
+                let audience = self
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .endpoint_of(&peer_device_uuid);
+                match audience {
+                    None => {
+                        let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
+                    }
+                    Some(audience) => {
+                        let cached = self.live_dialed_ssh(audience).map(|(_, conn)| conn);
+                        let (relay_url, hints) = self.address_for_peer(audience);
+                        self.tasks.spawn(crate::ssh::dial(
+                            self.transport.clone(),
+                            audience,
+                            relay_url,
+                            hints,
+                            cached,
+                            target_service,
+                            self.tx.clone(),
+                            reply,
+                        ));
+                    }
+                }
+            }
+            Event::SshOutbound {
+                conn,
+                stale,
+                registered,
+            } => {
+                let candidate = conn.clone();
+                let selected = self.select_dialed_ssh(conn, stale);
+                // A failed send means the dial leg was torn down after this
+                // event was queued. A retained candidate belongs to the
+                // registry, and a rejected one was already closed; only a
+                // never-registered losing candidate needs cleanup here.
+                if let Err(Some(selected)) = registered.send(selected)
+                    && !Arc::ptr_eq(&selected, &candidate)
+                {
+                    candidate.close(CLOSE_SHUTDOWN, b"ssh-cache-coalesced");
+                }
+            }
             Event::SshAdmitted {
                 key,
                 target_service,
@@ -2760,11 +2892,20 @@ impl SupervisorCore {
                         // left to the sender: `serve_ssh_conn` is the only current
                         // sender, and "the only caller is careful" is not a
                         // property a reviewer can check.
-                        if e.kind != ConnKind::Ssh {
+                        //
+                        // The direction half (gortyn/2.1 P2-1) guards the
+                        // dialer's own OUTBOUND entry the same way: only a
+                        // serving-side (`TheyDialed`) ssh connection runs a
+                        // serve task, so only one can legitimately admit — an
+                        // admission aimed at a `WeDialed` entry is a bug, and
+                        // recording it would put the dialer's connection in
+                        // front of the sweep's grant clause but for that
+                        // clause's own direction conjunct.
+                        if e.kind != ConnKind::Ssh || e.direction != Direction::TheyDialed {
                             tracing::warn!(
                                 target: "mesh",
                                 peer = %hex(&key.peer),
-                                "ssh admission recorded against a non-ssh connection; ignoring"
+                                "ssh admission recorded against a non-serving connection; ignoring"
                             );
                             return false;
                         }
@@ -3133,10 +3274,19 @@ impl SupervisorCore {
             on_behalf_of_session: on_behalf_of,
         };
         let envelope = mint_envelope(key, payload).map_err(|e| A2aCallError::Mint(e.reason()))?;
-        // Address resolution mirrors derived dialing: a static entry is the
-        // manual override (operator hints/relay), else the directory's
-        // advisory relay URL. No path is also fine — iroh discovery may
-        // still connect; failures surface as Unreachable.
+        let (relay_url, hints) = self.address_for_peer(audience_endpoint);
+        Ok((envelope, audience_endpoint, relay_url, hints))
+    }
+
+    /// The shared dial-address half of outbound resolution (gortyn/2.1 P2-2
+    /// split it out of the mint — ssh dials resolve addresses without
+    /// minting): a static entry is the manual override (operator
+    /// hints/relay), else the directory's advisory relay URL. No path is
+    /// also fine — iroh discovery may still connect; failures surface as
+    /// Unreachable. Every caller passes through the ceiling chokepoint here
+    /// (byzantion/5.3) — a2a, inference, and ssh dials share this
+    /// resolution.
+    fn address_for_peer(&mut self, audience_endpoint: MeshId) -> (Option<String>, Vec<SocketAddr>) {
         let (relay_url, hints) = match self.static_peers.iter().find(|p| p.id == audience_endpoint)
         {
             Some(p) => (p.relay_url.clone(), p.hints.clone()),
@@ -3146,10 +3296,7 @@ impl SupervisorCore {
                 vec![],
             ),
         };
-        // The second composition site's ceiling chokepoint (byzantion/5.3) —
-        // a2a and inference dials share this resolution.
-        let relay_url = self.filter_relay_hint(audience_endpoint, relay_url);
-        Ok((envelope, audience_endpoint, relay_url, hints))
+        (self.filter_relay_hint(audience_endpoint, relay_url), hints)
     }
 
     /// Daemon shutdown: every supervised connection is closed
@@ -3179,6 +3326,58 @@ impl SupervisorCore {
             .get_mut(&key.peer)
             .and_then(|conns| conns.iter_mut().find(|c| c.id == key.id))
             .map(f)
+    }
+
+    /// The per-peer dialed-conn cache (gortyn/2.1 P2-2) IS the registry: the
+    /// ONE `ConnKind::Ssh` + `Direction::WeDialed` entry for the peer. The
+    /// key lets fresh-dial registration replace an entry whose exact Arc was
+    /// proven stale by a failed `open_stream`; pointer identity prevents a
+    /// late failure from tearing down a newer winner.
+    fn live_dialed_ssh(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
+        let entry = self
+            .registry
+            .get(&peer)?
+            .iter()
+            .find(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)?;
+        Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
+    }
+
+    /// Select the ONE supervised outbound ssh connection a fresh dial leg
+    /// may use. The first cold candidate registers normally. A racing later
+    /// candidate is held outside the registry while the leg proves the
+    /// canonical can open its stream; only then is that candidate closed.
+    /// If the open fails, the leg re-submits it with `stale = canonical`, and
+    /// only an exact pointer match permits replacement. Streams therefore
+    /// remain independently multiplexed without allowing parallel cold dials
+    /// to leave parallel cached connections behind.
+    fn select_dialed_ssh(
+        &mut self,
+        candidate: Arc<dyn MeshConn>,
+        stale: Option<Arc<dyn MeshConn>>,
+    ) -> Option<Arc<dyn MeshConn>> {
+        let peer = candidate.peer_id();
+        if let Some((key, canonical)) = self.live_dialed_ssh(peer) {
+            if stale
+                .as_ref()
+                .is_some_and(|failed| Arc::ptr_eq(failed, &canonical))
+            {
+                // An `open_stream` error is direct evidence that THIS cached
+                // Arc is dying. Remove it now so registering the fallback
+                // candidate cannot leave two canonical entries until its
+                // watcher event arrives. Close is idempotent at the transport
+                // and makes the deterministic stub posture supervised too.
+                self.terminate(
+                    key,
+                    Input::TransportError("ssh cached open_stream failed".into()),
+                    Some((CLOSE_SHUTDOWN, b"ssh-cache-stale")),
+                );
+            } else {
+                return Some(canonical);
+            }
+        }
+
+        self.register(candidate.clone(), Direction::WeDialed)
+            .then_some(candidate)
     }
 
     /// Feed a terminal input to the entry's machine, then execute the
@@ -3404,8 +3603,10 @@ fn round_rtt(ms: f64) -> u32 {
 
 /// The `path_report` log value for a [`PathKind`] — lowercase, the parsing
 /// contract for the live-run harnesses (exhaustive: a new kind extends this
-/// or fails to compile, never logs a guess).
-fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
+/// or fails to compile, never logs a guess). `pub` since gortyn/2.1: the
+/// `ssh.stream_closed` flow-audit payload carries the SAME vocabulary, and
+/// two mappings would drift.
+pub fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
     use proxenos_ipc::PathKind;
     match kind {
         PathKind::Direct => "direct",
@@ -3456,8 +3657,9 @@ impl MeshSupervisor {
     ///    window — `RelayMode::Custom` via `RelayMap`, or `Disabled` when
     ///    none; never the n0 default);
     /// 5. bind the endpoint on [`PRESENCE_ALPN`] plus each service ALPN whose
-    ///    handler is configured (a2a, inference, coord — fail-closed; the
-    ///    RESERVED [`SSH_ALPN`] is never offered), with the
+    ///    handler is configured (a2a, inference, coord, ssh — fail-closed;
+    ///    [`SSH_ALPN`] is offered iff `[mesh].serve_ssh` resolved an
+    ///    [`crate::ssh::SshHandler`]), with the
     ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared
     ///    set, and schedule the initial static-peer dials;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
@@ -3787,6 +3989,17 @@ impl MeshSupervisor {
     /// dial; the byte pump runs on the caller's task.
     pub fn inference_client(&self) -> crate::inference::InferenceClient {
         crate::inference::InferenceClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
+    /// The outbound ssh handle (gortyn/2.1 P2-2): the daemon's `SshDialer`
+    /// seam wires it into the kernel's OnceLock, obtained like
+    /// [`a2a_client`](Self::a2a_client). The loop owns membership + address
+    /// resolution and the dial (NO mint — admission authority is the
+    /// target's); the byte pump runs on the caller's task.
+    pub fn ssh_client(&self) -> crate::ssh::SshClient {
+        crate::ssh::SshClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -4478,7 +4691,8 @@ mod tests {
 
     /// gortyn/1.1 PR-2: `proxenos/ssh/1` binds FAIL-CLOSED — offered iff
     /// `[mesh].serve_ssh` configured a handler, and never otherwise. The
-    /// outside-in twin of `register_routes_ssh_fail_closed_and_never_registers`:
+    /// outside-in twin of
+    /// `register_routes_ssh_fail_closed_inbound_and_registers_the_outbound_dial_leg`:
     /// this one proves what reaches `start()`'s offer list, that one proves the
     /// routing arm.
     ///
@@ -8362,11 +8576,13 @@ mod tests {
         assert!(!core.registry.contains_key(&id_d));
     }
 
-    /// register()'s ssh routing (gortyn/1.1) — the fail-closed family's ssh
-    /// member. Serving OFF refuses BOTH directions (there is no outbound
-    /// exemption: inference's `Direction::WeDialed` leg has no ssh twin, and
-    /// will not until phase-2 ships a dialer); serving ON registers
-    /// `ConnKind::Ssh`.
+    /// register()'s ssh routing (gortyn/1.1 serving + gortyn/2.1 P2-1
+    /// dialing) — the fail-closed family's ssh member. Serving OFF refuses
+    /// the INBOUND leg; the OUTBOUND leg registers `Serving::Nothing`
+    /// regardless of the handler (inference's `Direction::WeDialed`
+    /// exemption, which ssh gained with the dialer: a dialer-only seat has
+    /// no handler and its dial-leg connections must still be supervised);
+    /// serving ON registers `ConnKind::Ssh` inbound.
     ///
     /// This family's shape does NOT prove the sweep clause's scoping — every
     /// assertion in it concerns the kind under test, so an ssh clone passes
@@ -8374,9 +8590,10 @@ mod tests {
     /// discharged by
     /// `the_grant_sweep_kills_a_coverage_lost_ssh_conn_and_spares_every_other_kind`,
     /// whose discriminating assertion is complementary: a NON-ssh connection
-    /// survives.
+    /// survives. The direction conjunct's own discriminator is
+    /// `the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn`.
     #[tokio::test]
-    async fn register_routes_ssh_fail_closed_and_never_registers() {
+    async fn register_routes_ssh_fail_closed_inbound_and_registers_the_outbound_dial_leg() {
         let sk = random_secret();
         let (id_self, id_d) = (
             *sk.public().as_bytes(),
@@ -8422,14 +8639,30 @@ mod tests {
         );
         assert!(!core.registry.contains_key(&id_d));
 
-        // Refused identically on the dial leg: there is no outbound
-        // exemption (inference's `Direction::WeDialed` leg has no ssh twin).
+        // The dial leg REGISTERS with no handler (gortyn/2.1 P2-1 — the
+        // inference `WeDialed` exemption's ssh twin): a dialer-only seat
+        // never configures a handler, and its outbound connection must be
+        // supervised (membership + ceiling sweeps) from before first use.
         let outbound = StubConn::with_alpn(id_d, SSH_ALPN);
         core.register(Arc::new(outbound.clone()), Direction::WeDialed);
-        assert_eq!(
-            outbound.closes(),
-            vec![(CLOSE_PROTOCOL_ERROR, b"ssh-not-served".to_vec())]
+        assert!(
+            outbound.closes().is_empty(),
+            "the outbound dial leg registers without a serving handler"
         );
+        let dial_entry = core.registry[&id_d]
+            .iter()
+            .find(|c| c.kind == ConnKind::Ssh)
+            .expect("the dial leg routed to ConnKind::Ssh");
+        assert_eq!(dial_entry.direction, Direction::WeDialed);
+        assert!(
+            dial_entry.admitted_services.is_empty(),
+            "an outbound entry never carries admissions"
+        );
+        let dial_key = ConnKey {
+            peer: id_d,
+            id: dial_entry.id,
+        };
+        core.terminate(dial_key, Input::LocalShutdown, None);
         assert!(!core.registry.contains_key(&id_d));
 
         // The reserved name stays distinguishable from a genuinely unknown
@@ -8476,7 +8709,10 @@ mod tests {
             _open: crate::ssh::SshOpen,
         ) -> crate::ssh::SshAdmission {
             if self.admit {
-                crate::ssh::SshAdmission::Accepted
+                crate::ssh::SshAdmission::Accepted {
+                    host_keys: vec![],
+                    destination: ([127, 0, 0, 1], 1).into(),
+                }
             } else {
                 crate::ssh::SshAdmission::Refused {
                     reason: "no_grant_set".into(),
@@ -8487,6 +8723,8 @@ mod tests {
         fn retains(&self, _peer: MeshId, _set: &AuthorizedSet, _target_service: &str) -> bool {
             self.retain
         }
+
+        fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
     }
 
     /// **The landmine test** (gortyn/1.1). The grant-coverage sweep clause is
@@ -8630,6 +8868,772 @@ mod tests {
         assert!(
             core.registry[&id_d].iter().all(|c| c.kind != ConnKind::Ssh),
             "the ssh conn is gone from the registry"
+        );
+    }
+
+    /// **The direction conjunct's discriminator (gortyn/2.1 P2-1).** The
+    /// grant-coverage clause is TARGET-SIDE: it re-checks a grant whose
+    /// subject is the SERVING seat, so a dialer's own outbound ssh connection
+    /// must never be judged by the dialer's plane — a seat that both serves
+    /// and dials would otherwise tear down its own healthy dial leg the
+    /// moment its handler stops retaining.
+    ///
+    /// Production keeps an outbound entry's `admitted_services` EMPTY (the
+    /// `Event::SshAdmitted` record-site guard refuses `WeDialed` writes), so
+    /// the conjunct is belt-and-braces there — this test therefore INJECTS
+    /// the state the guard forbids, the landmine-test idiom: only a
+    /// non-empty list makes the conjunct observable at all. Splice the
+    /// `Direction::TheyDialed` conjunct out of the grant clause and the
+    /// spared-dialer assertion fails.
+    ///
+    /// Three acts: the record-site guard refuses the `WeDialed` write; the
+    /// grant sweep spares the injected dialer entry while killing the
+    /// serving-side control on the SAME peer (the instrument fires); the
+    /// kind-agnostic membership sweep still kills the dialer entry (the
+    /// dialer is not exempt from teardown, only from GRANT judgment).
+    #[tokio::test]
+    async fn the_grant_sweep_is_target_side_by_direction_and_spares_the_dialers_own_conn() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        // Epoch 2 drops dev-d: the membership-sweep act.
+        let snap2 = snapshot_bytes(&root, 2, &members[..1], &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        // A handler that retains NOTHING: every recorded admission the grant
+        // clause judges is coverage-lost.
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: true,
+            retain: false,
+        }));
+
+        // The serving-side control: a TheyDialed ssh conn with a recorded
+        // admission, on the same peer — proves the clause still fires.
+        let served = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(served.clone()), Direction::TheyDialed);
+        let served_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.direction == Direction::TheyDialed)
+                .expect("the serving conn registered")
+                .id,
+        };
+
+        // The dialer's own outbound conn, injected directly (the raced-insert
+        // idiom) so its id is known and no serve task exists for it.
+        let dialed = StubConn::with_alpn(id_d, SSH_ALPN);
+        let machine = ConnMachine::new(core.thresholds());
+        core.registry.entry(id_d).or_default().push(SupervisedConn {
+            id: 777,
+            conn: Arc::new(dialed.clone()),
+            direction: Direction::WeDialed,
+            kind: ConnKind::Ssh,
+            machine,
+            admitted_services: Vec::new(),
+            last_rtt: None,
+        });
+        let dialed_key = ConnKey {
+            peer: id_d,
+            id: 777,
+        };
+
+        // Act 1 — the record-site guard: an admission aimed at the WeDialed
+        // entry is REFUSED, so production can never construct the state the
+        // conjunct exists for.
+        core.on_event(Event::SshAdmitted {
+            key: dialed_key,
+            target_service: "ssh".into(),
+        });
+        assert!(
+            core.registry[&id_d]
+                .iter()
+                .find(|c| c.id == 777)
+                .unwrap()
+                .admitted_services
+                .is_empty(),
+            "only a serving-side (TheyDialed) ssh connection may record admissions"
+        );
+        // The control's admission goes through the same arm and IS recorded.
+        core.on_event(Event::SshAdmitted {
+            key: served_key,
+            target_service: "ssh".into(),
+        });
+        // The recording sweep already ran (retain: false): the control is
+        // gone before the explicit tick below — assert its close now.
+        assert_eq!(
+            served.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "the serving-side control is torn down — the instrument fires"
+        );
+
+        // Act 2 — inject the forbidden state and sweep: the direction
+        // conjunct alone now stands between the dialer's conn and the grant
+        // clause. No membership change, no epoch advance, handler retains
+        // nothing.
+        core.with_entry(dialed_key, |e| {
+            e.admitted_services.push("ssh".to_string());
+        });
+        core.on_tick(None);
+        assert!(
+            dialed.closes().is_empty(),
+            "the grant clause is target-side by direction: the dialer's own \
+             WeDialed conn is never judged by the dialer's plane"
+        );
+        assert!(
+            core.registry
+                .get(&id_d)
+                .is_some_and(|v| v.iter().any(|c| c.id == 777)),
+            "the dialer entry stays REGISTERED through the grant sweep"
+        );
+
+        // Act 3 — the kind-agnostic membership clause still covers it: the
+        // dialer is exempt from grant JUDGMENT, not from teardown.
+        core.on_tick(Some(snap2));
+        assert_eq!(
+            dialed.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "membership revocation tears the dialer entry down like any kind"
+        );
+        assert!(!core.registry.contains_key(&id_d));
+    }
+
+    /// A `MeshConn` stub whose `open_stream` hands out pre-seeded in-memory
+    /// streams (the wire_tests `DuplexConn` shape, from the DIALER's side):
+    /// the cached-conn arm of the dial leg opens streams rather than
+    /// accepting them. Empty = a dying conn (`open_stream` errs, the
+    /// fall-through trigger). Records closes like `StubConn`.
+    #[derive(Clone)]
+    struct SeededConn {
+        peer: MeshId,
+        streams: Arc<std::sync::Mutex<Vec<Box<dyn MeshStream>>>>,
+        closes: Arc<std::sync::Mutex<CloseRecord>>,
+    }
+
+    impl SeededConn {
+        fn new(peer: MeshId, streams: Vec<Box<dyn MeshStream>>) -> Self {
+            Self {
+                peer,
+                streams: Arc::new(std::sync::Mutex::new(streams)),
+                closes: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for SeededConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            SSH_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            // Guard dropped before any await (Send-future discipline).
+            let next = self.streams.lock().unwrap().pop();
+            next.ok_or_else(|| MeshError::Stream("seeded streams exhausted".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// **Ordering A of the async-evidence pair (gortyn/2.1 P2-2): a mid-dial
+    /// revocation tears the fresh conn down at registration.** The dial
+    /// leg's register-before-first-use send lands `Event::SshOutbound` in
+    /// the loop, whose `register()` insert-then-check re-reads the CURRENT
+    /// set — a peer revoked between the address resolution and the
+    /// registration is closed immediately, killing the stream the leg would
+    /// open next. Splice the `SshOutbound` arm to a no-op and the close
+    /// assertion fails (the conn would idle unregistered, unsupervised).
+    #[tokio::test]
+    async fn an_ssh_outbound_conn_from_a_revoked_peer_is_torn_down_at_register() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        // dev-d is NOT a member: the mid-dial revocation's end state.
+        let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        let conn = StubConn::with_alpn(id_d, SSH_ALPN);
+        let (registered, registration) = oneshot::channel();
+        core.on_event(Event::SshOutbound {
+            conn: Arc::new(conn.clone()),
+            stale: None,
+            registered,
+        });
+        assert!(
+            registration.await.unwrap().is_none(),
+            "the completion acknowledgment refuses a connection removed by the current-set check"
+        );
+        assert_eq!(
+            conn.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "insert-then-check tears down a revoked peer's fresh dial conn"
+        );
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the torn-down entry does not linger in the registry"
+        );
+    }
+
+    /// Two cold dials can finish their physical QUIC handshakes before the
+    /// loop handles either `SshOutbound`. Both legs are held at the
+    /// registration acknowledgment, then the first event chooses candidate
+    /// A and the second must choose that SAME registered Arc. Each leg opens
+    /// its own stream without a supervisor waiter queue; candidate B is
+    /// closed unused. Remove the canonical-selection arm and this leaves two
+    /// registry entries and consumes B's seeded stream.
+    #[tokio::test]
+    async fn concurrent_cold_ssh_candidates_share_one_registered_connection() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let (_a_far_one, a_near_one) = tokio::io::duplex(64);
+        let (_a_far_two, a_near_two) = tokio::io::duplex(64);
+        let (_b_far, b_near) = tokio::io::duplex(64);
+        let candidate_a = SeededConn::new(
+            id_d,
+            vec![
+                Box::new(a_near_one) as Box<dyn MeshStream>,
+                Box::new(a_near_two) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_b = SeededConn::new(id_d, vec![Box::new(b_near) as Box<dyn MeshStream>]);
+        let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
+        let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+
+        let open_a = {
+            let conn = conn_a.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate A reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        let open_b = {
+            let conn = conn_b.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate B reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(!open_a.is_finished() && !open_b.is_finished());
+        assert_eq!(candidate_a.streams.lock().unwrap().len(), 2);
+        assert_eq!(candidate_b.streams.lock().unwrap().len(), 1);
+
+        core.on_event(event_a);
+        core.on_event(event_b);
+        let (selected_a, stream_a) = tokio::time::timeout(Duration::from_secs(5), open_a)
+            .await
+            .expect("candidate A opens after registration")
+            .unwrap()
+            .unwrap();
+        let (selected_b, stream_b) = tokio::time::timeout(Duration::from_secs(5), open_b)
+            .await
+            .expect("candidate B reuses A without serializing behind its stream")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected_a, &conn_a));
+        assert!(Arc::ptr_eq(&selected_b, &conn_a));
+        drop((stream_a, stream_b));
+
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1, "one canonical outbound ssh entry");
+        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(
+            candidate_a.streams.lock().unwrap().is_empty(),
+            "both independent opens multiplex on candidate A"
+        );
+        assert_eq!(
+            candidate_b.streams.lock().unwrap().len(),
+            1,
+            "the losing physical candidate is never used"
+        );
+        assert_eq!(
+            candidate_b.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-coalesced".to_vec())]
+        );
+    }
+
+    /// A canonical can die after it is selected but before `open_stream`.
+    /// Keep the fresh candidate alive until that open succeeds; on failure,
+    /// re-submit it with the exact failed Arc. The loop then removes only
+    /// that stale entry and registers the candidate before opening it. A
+    /// mutant that closes the candidate at first selection, or that ignores
+    /// the stale token and keeps reselecting the dead entry, fails this pin.
+    /// The second half sends the OLD stale token after replacement and proves
+    /// pointer identity protects the newer canonical from a late retry.
+    #[tokio::test]
+    async fn a_fresh_candidate_replaces_the_exact_canonical_that_fails_to_open() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let stale = SeededConn::new(id_d, vec![]);
+        let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
+        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        let (_far_one, near_one) = tokio::io::duplex(64);
+        let (_far_two, near_two) = tokio::io::duplex(64);
+        let candidate = SeededConn::new(
+            id_d,
+            vec![
+                Box::new(near_one) as Box<dyn MeshStream>,
+                Box::new(near_two) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+        let open = {
+            let conn = candidate_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+        };
+
+        let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the fresh candidate reaches its first selection")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(
+            matches!(&first, Event::SshOutbound { stale: None, .. }),
+            "the candidate has not sampled the current canonical yet"
+        );
+        core.on_event(first);
+
+        let retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("failed canonical open re-submits the candidate")
+            .expect("the synthetic supervisor channel stays open");
+        match &retry {
+            Event::SshOutbound { conn, stale, .. } => {
+                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(
+                    stale
+                        .as_ref()
+                        .is_some_and(|failed| Arc::ptr_eq(failed, &stale_conn)),
+                    "replacement evidence names the exact failed canonical"
+                );
+            }
+            _ => panic!("expected the retried SshOutbound"),
+        }
+        assert_eq!(
+            candidate.streams.lock().unwrap().len(),
+            2,
+            "the fallback remains unused until replacement registration"
+        );
+        core.on_event(retry);
+
+        let (selected, stream) = tokio::time::timeout(Duration::from_secs(5), open)
+            .await
+            .expect("the registered fallback opens within the bound")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected, &candidate_conn));
+        drop(stream);
+        assert_eq!(
+            stale.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-stale".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+
+        // A second leg was already carrying evidence that stale_conn failed,
+        // but its retry arrives only after candidate_conn replaced it. Exact
+        // Arc identity must select the newer canonical, never evict it merely
+        // because the event carries SOME stale token.
+        let (_late_far, late_near) = tokio::io::duplex(64);
+        let late_candidate =
+            SeededConn::new(id_d, vec![Box::new(late_near) as Box<dyn MeshStream>]);
+        let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
+        let late_open = {
+            let conn = late_conn.clone();
+            let stale = stale_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(
+                async move { crate::ssh::open_registered_stream(conn, Some(stale), &tx).await },
+            )
+        };
+        let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the late retry reaches canonical selection")
+            .expect("the synthetic supervisor channel stays open");
+        core.on_event(late_retry);
+        let (late_selected, late_stream) = tokio::time::timeout(Duration::from_secs(5), late_open)
+            .await
+            .expect("the late retry joins the newer canonical")
+            .unwrap()
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&late_selected, &candidate_conn),
+            "an old stale token cannot replace the newer canonical"
+        );
+        drop(late_stream);
+        assert!(candidate.streams.lock().unwrap().is_empty());
+        assert_eq!(
+            late_candidate.streams.lock().unwrap().len(),
+            1,
+            "the late physical candidate is never used"
+        );
+        assert_eq!(
+            late_candidate.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"ssh-cache-coalesced".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1);
+        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+    }
+
+    /// **The dial arm's cache hit (gortyn/2.1 P2-2): a live `WeDialed` ssh
+    /// registry entry is handed to the leg, and no fresh dial happens.** The
+    /// injected entry's conn carries a seeded stream whose far end runs the
+    /// serving half of the handshake; the peer id is deliberately
+    /// UNREACHABLE over the live transport, so a mutant that misses the
+    /// cache fresh-dials into `FIRST_FRAME_TIMEOUT` (30 s) and fails this
+    /// test's 5 s bound — a conviction, never a `mutant_timeout`. Splice
+    /// `live_dialed_ssh` to `None` and the bound fails the same way.
+    #[tokio::test]
+    async fn the_ssh_dial_arm_hands_the_leg_the_live_cached_dialed_conn() {
+        const UUID_D: &str = "00000000-0000-4000-8000-0000000000dd";
+        const HK: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, UUID_D),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        // The live cached conn: injected directly (the raced-insert idiom),
+        // seeded with one duplex stream whose far end serves the handshake.
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let cached = SeededConn::new(id_d, vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let far_end = tokio::spawn(async move {
+            let open: crate::ssh::SshOpenFrame =
+                crate::coord::read_frame(&mut theirs).await.unwrap();
+            assert_eq!(open.target_service, "ssh");
+            crate::coord::write_frame(
+                &mut theirs,
+                &crate::ssh::SshDecision {
+                    body: Some(crate::ssh::ssh_decision::Body::Accepted(
+                        crate::ssh::SshAccepted {
+                            host_keys: vec![HK.into()],
+                        },
+                    )),
+                },
+            )
+            .await
+            .unwrap();
+            // The raw phase: prove the returned stream is THIS stream.
+            let mut buf = [0u8; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut theirs, &mut buf)
+                .await
+                .unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut theirs, &buf)
+                .await
+                .unwrap();
+        });
+        let machine = ConnMachine::new(core.thresholds());
+        core.registry.entry(id_d).or_default().push(SupervisedConn {
+            id: 777,
+            conn: Arc::new(cached.clone()),
+            direction: Direction::WeDialed,
+            kind: ConnKind::Ssh,
+            machine,
+            admitted_services: Vec::new(),
+            last_rtt: None,
+        });
+
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        core.on_event(Event::SshDial {
+            peer_device_uuid: UUID_D.into(),
+            target_service: "ssh".into(),
+            reply,
+        });
+        let mut dialed = tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .expect("a cache hit resolves without a fresh dial")
+            .unwrap()
+            .expect("the cached-conn handshake succeeds");
+        assert_eq!(dialed.host_keys, vec![HK.to_string()]);
+        tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
+            .await
+            .unwrap();
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read_exact(&mut dialed.stream, &mut echo),
+        )
+        .await
+        .expect("the raw phase answers within the bound")
+        .unwrap();
+        assert_eq!(&echo, b"ping", "raw bytes cross the cached conn's stream");
+        far_end.await.unwrap();
+        assert!(
+            cached.closes.lock().unwrap().is_empty(),
+            "a cache hit never closes the cached conn"
+        );
+    }
+
+    /// The dial arm's membership gate (gortyn/2.1 P2-2): a device uuid with
+    /// no endpoint in the installed set refuses `UnknownPeer` in the loop —
+    /// before any address resolution or dial-leg spawn.
+    #[tokio::test]
+    async fn an_ssh_dial_for_an_unknown_peer_refuses_without_dialing() {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        core.on_event(Event::SshDial {
+            peer_device_uuid: "00000000-0000-4000-8000-0000000000ee".into(),
+            target_service: "ssh".into(),
+            reply,
+        });
+        match tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .expect("the refusal is synchronous in the loop")
+            .unwrap()
+        {
+            Err(A2aCallError::UnknownPeer(uuid)) => {
+                assert_eq!(uuid, "00000000-0000-4000-8000-0000000000ee");
+            }
+            other => panic!("expected UnknownPeer, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    /// The THIRD composition site (gortyn/2.1 P2-2 — a2a/inference mint
+    /// resolution and now ssh dials share `address_for_peer`): an
+    /// out-of-ceiling static-peer hint strips at the chokepoint on the ssh
+    /// dial path, tap-observed. The strip itself is
+    /// `mint_for_peer_strips_out_of_ceiling_hints_once_per_epoch`'s
+    /// obligation; this pins that the SSH arm resolves through the SAME
+    /// chokepoint rather than reading the static entry raw.
+    #[tokio::test]
+    async fn an_ssh_dial_resolves_addresses_through_the_ceiling_chokepoint() {
+        const UUID_D: &str = "00000000-0000-4000-8000-0000000000dd";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, UUID_D),
+        ];
+        // The installed relay set IS the ceiling: 9092 in, everything else out.
+        let snap =
+            snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        let (tap_tx, mut tap) = mpsc::unbounded_channel();
+        core.tap = Some(tap_tx);
+        core.static_peers = vec![StaticPeer {
+            id: id_d,
+            relay_url: Some("https://127.0.0.1:9777".into()),
+            hints: vec![],
+        }];
+        // Install WITHOUT a tick: a tick composes derived dial targets,
+        // which would spend this (peer, epoch)'s once-per-epoch strip tap
+        // before the arm under test runs.
+        assert!(core.try_install(&snap, SnapshotSource::File).installed());
+        while tap.try_recv().is_ok() {}
+
+        // The leg is spawned against an unreachable peer and never resolves
+        // within this test; the chokepoint tap is the observation.
+        let (reply, _rx) = tokio::sync::oneshot::channel();
+        core.on_event(Event::SshDial {
+            peer_device_uuid: UUID_D.into(),
+            target_service: "ssh".into(),
+            reply,
+        });
+        assert_eq!(
+            tap.try_recv().ok(),
+            Some(TapEvent::RelayHintStripped {
+                peer: id_d,
+                url: "https://127.0.0.1:9777".into(),
+            }),
+            "the ssh dial's address resolution passes the ceiling chokepoint"
         );
     }
 

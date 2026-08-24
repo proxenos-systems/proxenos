@@ -23,6 +23,7 @@ pub mod grant_plane;
 pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
+pub mod ssh;
 
 pub use dispatch::handle_connection;
 pub use error::KernelError;
@@ -173,6 +174,14 @@ pub struct Kernel {
     /// an error). The kernel never sees iroh — the daemon's adapter hides
     /// the supervisor client behind this trait.
     pub mesh_status: std::sync::OnceLock<Arc<dyn a2a::MeshStatusSource>>,
+    /// The outbound ssh dial seam (gortyn/2.1 P2-2). Set ONCE by the daemon
+    /// after the mesh supervisor starts (the `peer_audit` idiom; NOT gated
+    /// on `serve_ssh` — a dialer-only seat is legal by design); never set
+    /// when mesh is off, and the 2.2 dispatch arm answers `unavailable`
+    /// then. The kernel never sees iroh or an ALPN — the daemon's dialer
+    /// hides both behind this trait, and no capability key exists anywhere
+    /// on this path (admission authority lives on the TARGET).
+    pub ssh_dialer: std::sync::OnceLock<Arc<dyn ssh::SshDialer>>,
 }
 
 impl Kernel {
@@ -220,6 +229,7 @@ impl Kernel {
             peer_audit: std::sync::OnceLock::new(),
             fleet_view: std::sync::OnceLock::new(),
             mesh_status: std::sync::OnceLock::new(),
+            ssh_dialer: std::sync::OnceLock::new(),
         }
     }
 }

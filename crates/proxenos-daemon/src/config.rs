@@ -30,6 +30,7 @@ use anyhow::Context;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use serde::Deserialize;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 /// The on-disk `<state_dir>/config.toml` shape: every field optional, so
@@ -183,16 +184,33 @@ pub struct MeshFileConfig {
     /// (the byte-identical-daemon default): `true` binds `proxenos/ssh/1`
     /// (fail-closed — the ALPN is offered iff the handler is configured) and
     /// arms the grant sweep's retention clause. It publishes NO directory
-    /// service: nothing can dial this plane until gortyn/phase-2 ships the
-    /// bridge, and advertising a service no peer can use is an honest-signal
-    /// violation. The rollout ordering rider (binary-before-config, the
-    /// `serve_inference` precedent) applies.
+    /// service (a recorded gortyn/2 decision, revisit at 2.4): the dialer
+    /// resolves purely by uuid through the verified snapshot, so a directory
+    /// hint adds nothing the relay-hint path does not already give. The
+    /// rollout ordering rider (binary-before-config, the `serve_inference`
+    /// precedent) applies.
     ///
     /// Arming it on a seat whose `[grants]` posture is `off` is legal and
     /// inert-by-refusal, not inert-by-absence: the handler exists, the ALPN
     /// binds, and every admission denies `no_grant_set` (or whatever the plane
     /// answers). There is no configuration in which an unarmed seat admits.
     pub serve_ssh: Option<bool>,
+    /// Where a serving seat's sshd host PUBLIC keys are read from
+    /// (gortyn/2.1): every `ssh_host_*_key.pub` here rides `SshAccepted` to
+    /// the dialer as first-connect pin material. **Absent = `/etc/ssh`**
+    /// (applied at wiring). Only the `.pub` halves are ever read; an empty or
+    /// mis-pointed dir serves no keys, which the dialer refuses pre-splice.
+    /// Meaningless without `serve_ssh`.
+    pub ssh_host_keys_dir: Option<PathBuf>,
+    /// The loopback port an admitted `"ssh"` stream splices to (gortyn/2.1).
+    /// **Absent = 22** (applied at wiring). The host is always `127.0.0.1` —
+    /// the bridge reaches only the seat's own loopback sshd, and this knob
+    /// exists for the dedicated-loopback-instance rollout option. Zero is
+    /// refused while parsing the config rather than surviving until a remote
+    /// stream has been admitted and then failing the impossible destination
+    /// connect.
+    /// Meaningless without `serve_ssh`.
+    pub ssh_target_port: Option<NonZeroU16>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -576,6 +594,14 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/1.1)"
         );
         assert!(
+            mesh.ssh_host_keys_dir.is_none(),
+            "absent = /etc/ssh, applied at wiring (gortyn/2.1)"
+        );
+        assert!(
+            mesh.ssh_target_port.is_none(),
+            "absent = 22, applied at wiring (gortyn/2.1)"
+        );
+        assert!(
             mesh.entitlement.is_none(),
             "absent = all defaults, which is the DORMANT posture (byzantion/10.5a)"
         );
@@ -637,6 +663,7 @@ mod tests {
              serve_inference = true\n\
              serve_coordinator = true\n\
              serve_ssh = true\n\
+             ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
              \n\
@@ -676,6 +703,7 @@ mod tests {
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
+        assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
@@ -719,6 +747,27 @@ mod tests {
     }
 
     #[test]
+    fn mesh_rejects_a_zero_ssh_target_port_at_config_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\nserve_ssh = true\nssh_target_port = 0\n",
+        )
+        .unwrap();
+
+        let err = load(dir.path()).expect_err("port zero must fail before mesh wiring");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("ssh_target_port"),
+            "names the key: {message}"
+        );
+        assert!(
+            message.contains("nonzero"),
+            "names the constraint: {message}"
+        );
+    }
+
+    #[test]
     fn mesh_peer_entry_requires_endpoint_id() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -751,6 +800,8 @@ mod tests {
                 serve_inference: None,
                 serve_coordinator: None,
                 serve_ssh: None,
+                ssh_host_keys_dir: None,
+                ssh_target_port: None,
                 use_fleet_inference: None,
                 fleet_view_poll_secs: None,
                 entitlement: None,

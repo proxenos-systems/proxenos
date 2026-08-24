@@ -2,10 +2,15 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The gortyn/1.1 increment-0 spike's live leg (Chunk D) — **G3's
-//! instrument**: a REAL parked `proxenos/ssh/1` stream between two live iroh
-//! endpoints, admitted by the production `KernelSshHandler` over a real
-//! `GrantPlane`, torn down by a grant-set advance whose seq-2 set revokes the
-//! admission by omission.
+//! instrument**, upgraded by gortyn/2.1 to the thing phase 1 could not
+//! prove: a REAL SPLICED `proxenos/ssh/1` stream between two live iroh
+//! endpoints — admitted by the production `KernelSshHandler` over a real
+//! `GrantPlane`, spliced to a live TCP destination (the rig's stand-in
+//! sshd), bytes proven to cross BOTH directions — torn down by a grant-set
+//! advance whose seq-2 set revokes the admission by omission. gortyn/1.1
+//! measured teardown of PARKED streams only; these runs are the
+//! install-wake ≤ gate proof on a real splice (the phase-2 plan's P2-3
+//! migration, done deliberately — no parked-stream rig remains).
 //!
 //! Two runs, two causes, deliberately separated:
 //!
@@ -47,7 +52,7 @@ use proxenos_mesh::coord::{read_frame, write_frame};
 use proxenos_mesh::ssh::{SshDecision, SshOpenFrame, ssh_decision};
 use proxenos_mesh::{
     AuthorizedSet, CLOSE_REVOKED, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshSupervisor,
-    PRESENCE_ALPN, SSH_ALPN, VerifierPolicy, load_or_create_transport_key,
+    PRESENCE_ALPN, SSH_ALPN, StaticPeer, VerifierPolicy, load_or_create_transport_key,
 };
 use proxenos_mesh_cert::{
     CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload, MeshRoot,
@@ -56,11 +61,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::install::{GrantSetOutcome, GrantSetPoller, GrantSetSource, install_grant_set};
 use super::now_unix;
-use crate::ssh::KernelSshHandler;
+use crate::ssh::{KernelSshHandler, MeshSshDialer, start_flow_audit};
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+/// The rig's served host public key (pin material the acceptance must carry).
+const SPIKE_HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISpikeKey";
 /// Generous outer bound for every await (the supervisor matrix's ~20x
 /// multiplier discipline; re-run, don't debug, if it fires under load).
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -228,6 +235,30 @@ impl LiveLeg {
             EnforcePosture::On,
         ));
         let audit = Arc::new(SinkAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+
+        // gortyn/2.1: an admitted stream SPLICES, so the rig runs a
+        // stand-in sshd — a loopback TCP echo — and serves one host public
+        // key. The splice destination knob points at the echo's port.
+        let sshd = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the stand-in sshd");
+        let sshd_port = sshd.local_addr().expect("sshd addr").port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = sshd.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = sock.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        let host_keys_dir = dir.path().join("hostkeys");
+        std::fs::create_dir_all(&host_keys_dir).unwrap();
+        std::fs::write(
+            host_keys_dir.join("ssh_host_ed25519_key.pub"),
+            format!("{SPIKE_HOST_KEY} root@spike\n"),
+        )
+        .unwrap();
 
         let cfg = MeshConfig {
             root_pub_path,
@@ -258,6 +289,9 @@ impl LiveLeg {
             ssh_handler: Some(Arc::new(KernelSshHandler::new(
                 plane.clone(),
                 audit.clone(),
+                flow_audit,
+                host_keys_dir,
+                sshd_port,
             ))),
             advertise_inference: false,
             serve_coordinator: false,
@@ -322,11 +356,14 @@ impl LiveLeg {
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
     }
 
-    /// Dial, open, be admitted, and confirm the stream PARKS: the settle read
-    /// must time out rather than EOF. This is a liveness assertion, not an
-    /// event-ordering barrier; the supervisor makes either relative ordering
-    /// of `SshAdmitted` and `GrantSetInstalled` safe.
-    async fn park_admitted_stream(
+    /// Dial, open, be admitted, and prove the stream is a LIVE SPLICE: the
+    /// acceptance carries the rig's pin material, and a payload byte crosses
+    /// to the stand-in sshd and back (gortyn/2.1 — the parked-stream settle
+    /// read this replaced proved only openness, never a byte path). This is
+    /// a liveness assertion, not an event-ordering barrier; the supervisor
+    /// makes either relative ordering of `SshAdmitted` and
+    /// `GrantSetInstalled` safe.
+    async fn splice_admitted_stream(
         &self,
     ) -> (
         Box<dyn proxenos_ipc::MeshConn>,
@@ -355,17 +392,27 @@ impl LiveLeg {
         assert_eq!(
             decision.body,
             Some(ssh_decision::Body::Accepted(
-                proxenos_mesh::ssh::SshAccepted {}
+                proxenos_mesh::ssh::SshAccepted {
+                    host_keys: vec![SPIKE_HOST_KEY.to_string()],
+                }
             )),
-            "the covering seq-1 grant admits the dialer"
+            "the covering seq-1 grant admits the dialer and serves the pin material"
         );
-        let mut byte = [0u8; 1];
-        let settle = tokio::time::timeout(
-            Duration::from_millis(300),
-            tokio::io::AsyncReadExt::read(&mut stream, &mut byte),
+        // The stream is RAW from here: a byte to the stand-in sshd and back
+        // proves a live byte path in BOTH directions — what the parked rig
+        // never could.
+        tokio::io::AsyncWriteExt::write_all(&mut stream, b"ping")
+            .await
+            .expect("write into the splice");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut echo),
         )
-        .await;
-        assert!(settle.is_err(), "the admitted stream parks open");
+        .await
+        .expect("the echo returns")
+        .expect("read the echo");
+        assert_eq!(&echo, b"ping", "payload crossed the splice both ways");
         (conn, stream)
     }
 
@@ -391,20 +438,21 @@ impl LiveLeg {
     }
 }
 
-/// **G3, run A — the install-triggered sweep.** The poll tick is parked at an
-/// hour: after the boot install and the run loop's one immediate first tick
-/// (both before the stream exists), NO cadence can sweep within `PATIENCE`.
-/// The teardown observed here is therefore caused by the seq-2 install's
-/// wake, end to end through the production chain: `install_grant_set` →
-/// `GrantSweepClient` → `Event::GrantSetInstalled` → `sweep()` →
-/// `KernelSshHandler::retains` (false: the empty set revoked by omission) →
-/// connection close, observed by the dialer as the park ending and the
-/// grant-revoked close cause.
+/// **G3, run A — the install-triggered sweep, on a REAL SPLICED SESSION**
+/// (gortyn/2.1: what phase 1 proved only for parked streams). The poll tick
+/// is parked at an hour: after the boot install and the run loop's one
+/// immediate first tick (both before the stream exists), NO cadence can
+/// sweep within `PATIENCE`. The teardown observed here is therefore caused
+/// by the seq-2 install's wake, end to end through the production chain:
+/// `install_grant_set` → `GrantSweepClient` → `Event::GrantSetInstalled` →
+/// `sweep()` → `KernelSshHandler::retains` (false: the empty set revoked by
+/// omission) → connection close, observed by the dialer as the live splice
+/// dying and the grant-revoked close cause.
 #[tokio::test]
-async fn g3_an_installed_revocation_tears_down_a_live_parked_stream_without_a_tick() {
+async fn g3_an_installed_revocation_tears_down_a_live_spliced_stream_without_a_tick() {
     let leg = LiveLeg::start(Duration::from_secs(3600)).await;
     leg.install(1, true, false).await;
-    let (conn, _stream) = leg.park_admitted_stream().await;
+    let (conn, _stream) = leg.splice_admitted_stream().await;
 
     let t_install = Instant::now();
     leg.install(2, false, true).await;
@@ -517,7 +565,7 @@ async fn g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back(
 async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
     let leg = LiveLeg::start(Duration::from_millis(500)).await;
     leg.install(1, true, false).await;
-    let (conn, _stream) = leg.park_admitted_stream().await;
+    let (conn, _stream) = leg.splice_admitted_stream().await;
 
     let t_install = Instant::now();
     leg.install(2, false, false).await;
@@ -539,4 +587,424 @@ async fn g3_backstop_the_poll_tick_tears_down_without_the_wake() {
         }),
     );
     leg.stop().await;
+}
+
+// =============================================================================
+// The two-supervisor dial-plane rig (gortyn/2.1 P2-2)
+// =============================================================================
+
+/// The dialer's synthetic local session (the 2.2 door supplies a real one).
+const DIAL_SESSION: &str = "7f000000-aaaa-4bbb-8ccc-000000000002";
+
+fn dial_actors() -> (proxenos_types::UserId, proxenos_types::SessionId) {
+    (
+        proxenos_types::UserId(USER.parse().expect("fixture uuid")),
+        proxenos_types::SessionId(DIAL_SESSION.parse().expect("fixture uuid")),
+    )
+}
+
+/// The two-SUPERVISOR rig: the same production target seat as [`LiveLeg`],
+/// but the dialer is a FULL second `MeshSupervisor` driven through the
+/// daemon's [`MeshSshDialer`] — a real `Event::SshDial`, the loop's
+/// membership + address resolution (the static-peer override branch), the
+/// dial leg's register-before-first-use, and the dialed-direction flow row,
+/// all in one run. `LiveLeg` stays untouched: its raw dialer is exactly
+/// right for G3/G6, and its evidence is landed.
+struct TwoSeatRig {
+    _dir: tempfile::TempDir,
+    root: MeshRoot,
+    root_pub: Vec<u8>,
+    plane: Arc<GrantPlane>,
+    target_audit: Arc<SinkAudit>,
+    sweep: GrantSweepClient,
+    dialer: MeshSshDialer,
+    dialer_audit: Arc<SinkAudit>,
+    target_token: CancellationToken,
+    target_run: tokio::task::JoinHandle<()>,
+    dialer_token: CancellationToken,
+    dialer_run: tokio::task::JoinHandle<()>,
+}
+
+impl TwoSeatRig {
+    async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let seat_key_path = dir.path().join("seat/mesh/transport.key");
+        let seat_ep = load_or_create_transport_key(&seat_key_path)
+            .expect("seat transport key")
+            .endpoint_id();
+        // The dialer's identity comes from ITS OWN key file — a supervisor
+        // reads its identity from `transport_key_path`, so the snapshot must
+        // bind the id that file will yield.
+        let dialer_key_path = dir.path().join("dialer/mesh/transport.key");
+        let dialer_ep = load_or_create_transport_key(&dialer_key_path)
+            .expect("dialer transport key")
+            .endpoint_id();
+
+        let root = MeshRoot::generate();
+        let root_pub = root.root_public_sec1();
+        let snap = snapshot_bytes(&root, seat_ep, dialer_ep);
+        // One root, one snapshot, two seats: both configs read the SAME
+        // files — that shared membership is what makes them mutually member.
+        let root_pub_path = dir.path().join("root-pub.sec1");
+        let snapshot_path = dir.path().join("snapshot.bin");
+        std::fs::write(&root_pub_path, &root_pub).unwrap();
+        std::fs::write(&snapshot_path, &snap).unwrap();
+
+        // ---- the target seat: LiveLeg's wiring, restated ----
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let plane = Arc::new(GrantPlane::new(
+            Arc::new(NullLedger),
+            authorized.clone(),
+            seat_ep,
+            Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            EnforcePosture::On,
+        ));
+        let target_audit = Arc::new(SinkAudit::default());
+        let (target_flow_audit, _target_flow_audit_task) = start_flow_audit(target_audit.clone());
+        let sshd = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the stand-in sshd");
+        let sshd_port = sshd.local_addr().expect("sshd addr").port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = sshd.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = sock.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        let host_keys_dir = dir.path().join("hostkeys");
+        std::fs::create_dir_all(&host_keys_dir).unwrap();
+        std::fs::write(
+            host_keys_dir.join("ssh_host_ed25519_key.pub"),
+            format!("{SPIKE_HOST_KEY} root@spike\n"),
+        )
+        .unwrap();
+        let target_cfg = MeshConfig {
+            root_pub_path: root_pub_path.clone(),
+            snapshot_path: snapshot_path.clone(),
+            transport_key_path: seat_key_path.clone(),
+            capability_key_path: seat_key_path.with_file_name("capability.key"),
+            policy: VerifierPolicy::AllowDevSoftware,
+            relay_urls: vec![],
+            relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
+            keepalive: KeepaliveConfig {
+                interval: Duration::from_secs(600),
+                degraded_misses: 2,
+                gone_misses: 4,
+            },
+            // Parked: teardown attribution must be the install WAKE's.
+            poll_interval: Duration::from_secs(3600),
+            static_peers: vec![],
+            coordinators: vec![],
+            lan_discovery: false,
+            loopback_only: true,
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            ssh_handler: Some(Arc::new(KernelSshHandler::new(
+                plane.clone(),
+                target_audit.clone(),
+                target_flow_audit,
+                host_keys_dir,
+                sshd_port,
+            ))),
+            advertise_inference: false,
+            serve_coordinator: false,
+            authorized: Some(authorized.clone()),
+        };
+        let target_sup = MeshSupervisor::start(target_cfg)
+            .await
+            .expect("target supervisor start");
+        assert_eq!(plane.seat_device_uuid().as_deref(), Some(SEAT));
+        let sweep = target_sup.grant_sweep_client();
+        let seat_hints = target_sup.bound_sockets();
+        let target_token = CancellationToken::new();
+        let target_run = tokio::spawn(target_sup.run(target_token.clone()));
+
+        // ---- the dialer seat: a dialer-only supervisor (`ssh_handler:
+        // None` — legal by design; the ALPN offer gates only serving) whose
+        // static peer entry is the production route to the target ----
+        let dialer_cfg = MeshConfig {
+            root_pub_path,
+            snapshot_path,
+            transport_key_path: dialer_key_path.clone(),
+            capability_key_path: dialer_key_path.with_file_name("capability.key"),
+            policy: VerifierPolicy::AllowDevSoftware,
+            relay_urls: vec![],
+            relay_selection: None,
+            relay_auth_token: None,
+            managed_relay_suffixes: vec![],
+            entitlement_refresh: None,
+            keepalive: KeepaliveConfig {
+                interval: Duration::from_secs(600),
+                degraded_misses: 2,
+                gone_misses: 4,
+            },
+            poll_interval: Duration::from_secs(3600),
+            static_peers: vec![StaticPeer {
+                id: seat_ep,
+                relay_url: None,
+                hints: seat_hints,
+            }],
+            coordinators: vec![],
+            lan_discovery: false,
+            loopback_only: true,
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            ssh_handler: None,
+            advertise_inference: false,
+            serve_coordinator: false,
+            authorized: None,
+        };
+        let dialer_sup = MeshSupervisor::start(dialer_cfg)
+            .await
+            .expect("dialer supervisor start");
+        let dialer_audit = Arc::new(SinkAudit::default());
+        let (dialer_flow_audit, _dialer_flow_audit_task) = start_flow_audit(dialer_audit.clone());
+        let dialer = MeshSshDialer::new(dialer_sup.ssh_client(), dialer_flow_audit);
+        let dialer_token = CancellationToken::new();
+        let dialer_run = tokio::spawn(dialer_sup.run(dialer_token.clone()));
+
+        Self {
+            _dir: dir,
+            root,
+            root_pub,
+            plane,
+            target_audit,
+            sweep,
+            dialer,
+            dialer_audit,
+            target_token,
+            target_run,
+            dialer_token,
+            dialer_run,
+        }
+    }
+
+    /// The target seat's install gate — [`LiveLeg::install`], restated.
+    async fn install(&self, seq: u64, with_grant: bool, wake: bool) {
+        let bytes = grant_set_bytes(&self.root, seq, with_grant);
+        let outcome = install_grant_set(
+            &self.plane,
+            self.target_audit.as_ref(),
+            &self.root_pub,
+            &bytes,
+            GrantSetSource::File,
+            wake.then_some(&self.sweep),
+        )
+        .await;
+        assert_eq!(outcome, GrantSetOutcome::Installed { seq });
+    }
+
+    /// One production dial: `Event::SshDial` through the daemon seam, with
+    /// the synthetic local session in the actor tuple.
+    async fn open_ssh(&self) -> proxenos_kernel::ssh::SshDialed {
+        use proxenos_kernel::ssh::SshDialer as _;
+        let (user, session) = dial_actors();
+        tokio::time::timeout(
+            PATIENCE,
+            self.dialer
+                .open_ssh(SEAT.into(), "ssh".into(), Some(user), Some(session)),
+        )
+        .await
+        .expect("the dial resolves within the bound")
+        .expect("the covering grant admits the dial")
+    }
+
+    /// Await one `ssh.stream_closed` row in `sink` whose direction matches,
+    /// returning the decoded payload and the row's actor columns.
+    async fn await_flow_row(
+        sink: &SinkAudit,
+        direction: &str,
+    ) -> (
+        proxenos_proto::audit::SshStreamClosedPayload,
+        Option<proxenos_types::UserId>,
+        Option<proxenos_types::SessionId>,
+    ) {
+        use proxenos_audit::AuditPayload as _;
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                {
+                    let events = sink.0.lock().unwrap();
+                    if let Some((payload, user, session)) = events.iter().find_map(|e| {
+                        if e.kind != proxenos_proto::audit::SshStreamClosedPayload::KIND {
+                            return None;
+                        }
+                        let p = proxenos_proto::audit::SshStreamClosedPayload::decode(
+                            e.payload.as_slice(),
+                        )
+                        .expect("decode flow row");
+                        (p.direction == direction).then_some((p, e.actor_user, e.actor_session))
+                    }) {
+                        return (payload, user, session);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the {direction} flow row arrives"))
+    }
+
+    async fn stop(self) {
+        self.dialer_token.cancel();
+        let _ = self.dialer_run.await;
+        self.target_token.cancel();
+        let _ = self.target_run.await;
+    }
+}
+
+/// **The P2-2 E2E, ordering A: a real `Event::SshDial` → admission →
+/// splice → revoke-mid-session, across TWO live supervisors.** The dial
+/// runs the production plane end to end (loop resolution over the static
+/// peer, register-before-first-use, handshake, pin material), payload
+/// crosses both ways, then the target's seq-2 install (revocation by
+/// omission, wake fired, poll parked at an hour) kills the live splice
+/// under the dialer's reader — and BOTH flow rows land: the target's
+/// "served" row and the dialer's "dialed" row with the LOCAL session in the
+/// actor columns.
+#[tokio::test]
+async fn e2e_a_supervisor_driven_ssh_dial_splices_and_a_revocation_tears_it_down_mid_session() {
+    let rig = TwoSeatRig::start().await;
+    rig.install(1, true, false).await;
+
+    let mut dialed = rig.open_ssh().await;
+    assert_eq!(
+        dialed.host_keys,
+        vec![SPIKE_HOST_KEY.to_string()],
+        "the acceptance carries the target's pin material"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
+        .await
+        .expect("write into the splice");
+    let mut echo = [0u8; 4];
+    tokio::time::timeout(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read_exact(&mut dialed.stream, &mut echo),
+    )
+    .await
+    .expect("the echo returns")
+    .expect("read the echo");
+    assert_eq!(&echo, b"ping", "payload crossed the dial plane both ways");
+
+    let t_install = Instant::now();
+    rig.install(2, false, true).await;
+    // The splice dies under the reader: the next read observes the
+    // teardown (an error from the closed connection, or a bare EOF) —
+    // never further payload.
+    let mut buf = [0u8; 1];
+    let outcome = tokio::time::timeout(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read(&mut dialed.stream, &mut buf),
+    )
+    .await
+    .expect("the revocation must kill the live splice");
+    let saw_eof = matches!(outcome, Ok(0));
+    assert!(
+        saw_eof || outcome.is_err(),
+        "no further payload crosses after the teardown"
+    );
+    let install_to_teardown = t_install.elapsed();
+
+    drop(dialed);
+    let (row, user, session) = TwoSeatRig::await_flow_row(&rig.dialer_audit, "dialed").await;
+    let (want_user, want_session) = dial_actors();
+    assert_eq!(
+        user,
+        Some(want_user),
+        "the LOCAL user rides the actor column"
+    );
+    assert_eq!(
+        session,
+        Some(want_session),
+        "the LOCAL session rides the actor column"
+    );
+    assert_eq!(row.peer_device_uuid, SEAT);
+    assert_eq!(row.target_service, "ssh");
+    assert_eq!(row.bytes_up, 4, "one ping up (dialer-POV counts)");
+    assert_eq!(row.bytes_down, 4, "one echo down");
+    // The guard's `clean` mirrors what the reader observed: a hard error is
+    // not clean; a bare EOF is (the one-ended `clean` contract).
+    assert_eq!(row.clean, saw_eof, "clean iff the teardown surfaced as EOF");
+
+    let (served, s_user, s_session) = TwoSeatRig::await_flow_row(&rig.target_audit, "served").await;
+    assert!(
+        s_user.is_none() && s_session.is_none(),
+        "the served row keeps all-None actors (foreign principal in-payload)"
+    );
+    assert_eq!(served.peer_device_uuid, DIALER);
+    assert_eq!(served.bytes_up, 4);
+    assert_eq!(served.bytes_down, 4);
+
+    emit_evidence(
+        "p2-2-e2e-revoke-mid-session.json",
+        serde_json::json!({
+            "leg": "p2-2-e2e-revoke-mid-session",
+            "poll_interval_secs": 3600,
+            "install_to_teardown_ms": install_to_teardown.as_millis() as u64,
+            "install_to_teardown_us": install_to_teardown.as_micros() as u64,
+        }),
+    );
+    rig.stop().await;
+}
+
+/// **The P2-2 E2E, ordering B: the dead-conn re-dial.** The first session's
+/// connection is killed by a revocation; a re-grant then re-dials — and the
+/// dial plane must succeed IN ONE request whichever race it lands in: the
+/// watcher already reaped the dead registry entry (fresh dial), or the
+/// stale entry is still cached and its `open_stream` failure falls through
+/// to the fresh dial (dead conn = cache miss). The second splice carries
+/// payload both ways.
+#[tokio::test]
+async fn e2e_a_dead_conn_re_dials_and_the_second_session_splices() {
+    let rig = TwoSeatRig::start().await;
+    rig.install(1, true, false).await;
+
+    let mut first = rig.open_ssh().await;
+    tokio::io::AsyncWriteExt::write_all(&mut first.stream, b"ping")
+        .await
+        .expect("write into the first splice");
+    let mut echo = [0u8; 4];
+    tokio::time::timeout(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read_exact(&mut first.stream, &mut echo),
+    )
+    .await
+    .expect("the first echo returns")
+    .expect("read the first echo");
+
+    // Revoke: the target sweep closes the ssh CONNECTION under the session.
+    rig.install(2, false, true).await;
+    let _ = tokio::time::timeout(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read(&mut first.stream, &mut [0u8; 1]),
+    )
+    .await
+    .expect("the revocation must kill the first splice");
+    drop(first);
+
+    // Re-grant and re-dial: one request, either race arm.
+    rig.install(3, true, true).await;
+    let mut second = rig.open_ssh().await;
+    tokio::io::AsyncWriteExt::write_all(&mut second.stream, b"ping")
+        .await
+        .expect("write into the second splice");
+    let mut echo2 = [0u8; 4];
+    tokio::time::timeout(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read_exact(&mut second.stream, &mut echo2),
+    )
+    .await
+    .expect("the second echo returns")
+    .expect("read the second echo");
+    assert_eq!(&echo2, b"ping", "the re-dialed session splices payload");
+
+    drop(second);
+    rig.stop().await;
 }

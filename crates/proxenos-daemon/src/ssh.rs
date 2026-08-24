@@ -39,6 +39,8 @@
 //! in the other. Retention writes NO audit row: a sweep is not an operation,
 //! and one row per live ssh connection per tick would drown the chain.
 
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
@@ -46,7 +48,7 @@ use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKin
 use proxenos_ipc::MeshId;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::AuthorizedSet;
-use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen};
+use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use proxenos_proto::audit as audit_proto;
 
 use crate::mesh::hex;
@@ -57,16 +59,131 @@ use crate::mesh::hex;
 const ADMISSION_POINT: &str = "ssh_admission";
 const SIGNING_POINT: &str = "ssh_signing";
 
-/// The seat's `ssh-admission` enforcement point.
+/// `SshStreamClosedPayload.direction` discriminants (append-only, closed
+/// two-string vocabulary): the serving seat's row and the dialing seat's.
+const STREAM_DIRECTION_SERVED: &str = "served";
+const STREAM_DIRECTION_DIALED: &str = "dialed";
+
+/// The seat's `ssh-admission` enforcement point, and — since gortyn/2.1 —
+/// the target side of the stream bridge: an admission carries the seat's
+/// sshd host public keys (the dialer's pin material) and the seat-local
+/// splice destination.
 pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
+    flow_audit: FlowAuditSink,
+    /// `[mesh].ssh_host_keys_dir` (default `/etc/ssh`): where the sshd host
+    /// PUBLIC keys are read from, per admission — never cached, so a host-key
+    /// rotation is served without a daemon restart. Public halves only.
+    host_keys_dir: PathBuf,
+    /// `[mesh].ssh_target_port` (default 22): the loopback port the `"ssh"`
+    /// service splices to.
+    target_port: u16,
 }
 
 impl KernelSshHandler {
-    pub(crate) fn new(plane: Arc<GrantPlane>, audit: Arc<dyn AuditLog>) -> Self {
-        Self { plane, audit }
+    pub(crate) fn new(
+        plane: Arc<GrantPlane>,
+        audit: Arc<dyn AuditLog>,
+        flow_audit: FlowAuditSink,
+        host_keys_dir: PathBuf,
+        target_port: u16,
+    ) -> Self {
+        Self {
+            plane,
+            audit,
+            flow_audit,
+            host_keys_dir,
+            target_port,
+        }
     }
+
+    /// The target-side splice destination, dispatched FROM the admitted
+    /// `target_service` — the ADR 0031 devcontainer hook: a second service is
+    /// a new arm HERE, never a refactor of the mesh splice. Always loopback:
+    /// the bridge only ever reaches the seat's own local services.
+    ///
+    /// `None` is structurally unreachable — the vocabulary is closed at the
+    /// grant layer (`binding_covers` is exact membership over
+    /// `TARGET_SERVICES = ["ssh"]`), so an Allow verdict guarantees a known
+    /// service — but an unknown one must still refuse, never panic.
+    fn destination_for(&self, target_service: &str) -> Option<SocketAddr> {
+        match target_service {
+            "ssh" => Some(SocketAddr::from(([127, 0, 0, 1], self.target_port))),
+            _ => None,
+        }
+    }
+
+    /// Build the acceptance: pin material read fresh plus the dispatched
+    /// destination. `None` iff the service has no destination arm.
+    fn accept(&self, target_service: &str) -> Option<SshAdmission> {
+        let destination = self.destination_for(target_service)?;
+        Some(SshAdmission::Accepted {
+            host_keys: read_host_keys(&self.host_keys_dir),
+            destination,
+        })
+    }
+}
+
+/// Read the seat's sshd host public keys: every `ssh_host_*_key.pub` in
+/// `dir`, sorted by file name, each first line reduced to `"<type> <base64>"`
+/// (the trailing comment stripped — pin material only, no hostnames in the
+/// wire frame). An unreadable dir or file degrades to fewer (or zero) keys
+/// with a WARN: an EMPTY set makes the DIALER refuse pre-splice, which is the
+/// honest failure for a mis-pointed dir.
+///
+/// Small local files, read per admission on an already-spawn-isolated path —
+/// a blocking read here is microseconds and buys rotation-without-restart.
+fn read_host_keys(dir: &Path) -> Vec<String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!(
+                target: "grants",
+                dir = %dir.display(),
+                error = %e,
+                "ssh host-key dir unreadable; serving no pin material"
+            );
+            return Vec::new();
+        }
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("ssh_host_") && n.ends_with("_key.pub"))
+        })
+        .collect();
+    paths.sort();
+    let mut keys = Vec::new();
+    for path in paths {
+        let line = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    target: "grants",
+                    path = %path.display(),
+                    error = %e,
+                    "ssh host public key unreadable; skipping"
+                );
+                continue;
+            }
+        };
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next()) {
+            (Some(kind), Some(base64)) => keys.push(format!("{kind} {base64}")),
+            _ => {
+                tracing::warn!(
+                    target: "grants",
+                    path = %path.display(),
+                    "ssh host public key malformed; skipping"
+                );
+            }
+        }
+    }
+    keys
 }
 
 #[async_trait::async_trait]
@@ -85,6 +202,7 @@ impl SshHandler for KernelSshHandler {
                     advisory,
                     String::new(),
                     peer,
+                    &open.target_service,
                 )
                 .await;
         };
@@ -122,7 +240,8 @@ impl SshHandler for KernelSshHandler {
                 Verdict::Deny(DenyReason::LedgerUnavailable)
             }
         };
-        self.record_admission(verdict, advisory, dialer, peer).await
+        self.record_admission(verdict, advisory, dialer, peer, &open.target_service)
+            .await
     }
 
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool {
@@ -161,6 +280,10 @@ impl SshHandler for KernelSshHandler {
             now_unix(),
         )
     }
+
+    fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
+        self.record_stream_closed(peer, info);
+    }
 }
 
 impl KernelSshHandler {
@@ -176,6 +299,7 @@ impl KernelSshHandler {
         advisory: bool,
         dialer: String,
         peer: MeshId,
+        target_service: &str,
     ) -> SshAdmission {
         match verdict {
             Verdict::Allow { grant_id } => {
@@ -202,7 +326,24 @@ impl KernelSshHandler {
                         None,
                     ))
                     .await;
-                SshAdmission::Accepted
+                match self.accept(target_service) {
+                    Some(a) => a,
+                    None => {
+                        // Structurally unreachable: the closed TARGET_SERVICES
+                        // vocabulary means verify_against cannot Allow an
+                        // unknown service — but an invariant break refuses,
+                        // never panics, and "no grant covers it" is the true
+                        // statement about a service outside the vocabulary.
+                        tracing::error!(
+                            target: "grants",
+                            target_service,
+                            "ssh admission allowed a service with no destination arm; refusing"
+                        );
+                        SshAdmission::Refused {
+                            reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                        }
+                    }
+                }
             }
             Verdict::Deny(reason) => {
                 // See `grants::egress::record`: the stale-set row is one per
@@ -234,7 +375,16 @@ impl KernelSshHandler {
                         .await;
                 }
                 if advisory {
-                    SshAdmission::Accepted
+                    // The advisory collapse admits what it can actually
+                    // serve: a service with no destination arm (denied above,
+                    // recorded) has nowhere to splice — advisory observes
+                    // policy, it cannot manufacture a destination.
+                    match self.accept(target_service) {
+                        Some(a) => a,
+                        None => SshAdmission::Refused {
+                            reason: reason.as_str().to_owned(),
+                        },
+                    }
                 } else {
                     SshAdmission::Refused {
                         reason: reason.as_str().to_owned(),
@@ -242,6 +392,119 @@ impl KernelSshHandler {
                 }
             }
         }
+    }
+
+    /// One spliced stream's flow record (gortyn/2.1 P2-5): the
+    /// `ssh.stream_closed` row, serving side — direction `"served"`,
+    /// all-`None` actors, the dialer attributed IN-PAYLOAD (the
+    /// `grant.denied` doctrine: a foreign principal the actor columns
+    /// cannot express). Metadata only, structurally: peers, direction,
+    /// counts, duration, path — never content (PRD decision 1).
+    ///
+    /// Called from the mesh serving loop's drop guard — sync, possibly
+    /// during task teardown — so it only enqueues onto the daemon-owned
+    /// audit pump. Shutdown drains that pump before closing the store pool.
+    fn record_stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
+        tracing::info!(
+            target: "grants",
+            peer = %hex(&peer),
+            peer_device_uuid = %info.peer_device_uuid,
+            target_service = %info.target_service,
+            bytes_up = info.bytes_up,
+            bytes_down = info.bytes_down,
+            duration_ms = info.duration_ms,
+            path_kind = ?info.path_kind,
+            clean = info.clean,
+            "ssh_stream_closed"
+        );
+        let payload = audit_proto::SshStreamClosedPayload {
+            peer_device_uuid: info.peer_device_uuid,
+            direction: STREAM_DIRECTION_SERVED.to_owned(),
+            target_service: info.target_service,
+            bytes_up: info.bytes_up,
+            bytes_down: info.bytes_down,
+            duration_ms: info.duration_ms,
+            path_kind: proxenos_mesh::path_kind_str(info.path_kind).to_owned(),
+            clean: info.clean,
+        };
+        self.flow_audit.record(payload, None, None);
+    }
+}
+
+/// One close row handed from a synchronous drop guard to the daemon-owned
+/// audit pump. The serving side passes all-`None` actors (a foreign principal
+/// rides in-payload); the dialed side passes the LOCAL session that drove the
+/// dial.
+struct FlowAuditRow {
+    payload: audit_proto::SshStreamClosedPayload,
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+}
+
+/// Nonblocking, cloneable producer for SSH close-flow audit rows. Drop guards
+/// only enqueue; the daemon owns and drains the one consumer before it closes
+/// the shared store pool.
+#[derive(Clone)]
+pub(crate) struct FlowAuditSink {
+    tx: tokio::sync::mpsc::UnboundedSender<FlowAuditRow>,
+}
+
+impl FlowAuditSink {
+    fn record(
+        &self,
+        payload: audit_proto::SshStreamClosedPayload,
+        actor_user: Option<proxenos_types::UserId>,
+        actor_session: Option<proxenos_types::SessionId>,
+    ) {
+        if self
+            .tx
+            .send(FlowAuditRow {
+                payload,
+                actor_user,
+                actor_session,
+            })
+            .is_err()
+        {
+            tracing::warn!(
+                target: "grants",
+                "ssh flow-audit pump stopped before a close row; traced only"
+            );
+        }
+    }
+}
+
+/// Start the daemon-owned SSH flow-audit pump. Its unbounded channel is
+/// deliberate: [`SshHandler::stream_closed`] is synchronous and runs from
+/// `Drop`, where blocking is forbidden. The receiver drains until every
+/// handler/guard producer is gone; main awaits that drain before pool close.
+pub(crate) fn start_flow_audit(
+    audit: Arc<dyn AuditLog>,
+) -> (FlowAuditSink, tokio::task::JoinHandle<()>) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<FlowAuditRow>();
+    let task = tokio::spawn(async move {
+        while let Some(row) = rx.recv().await {
+            audit
+                .append_or_log(proxenos_audit::build_event(
+                    row.payload,
+                    row.actor_user,
+                    row.actor_session,
+                    None,
+                    None,
+                ))
+                .await;
+        }
+        tracing::debug!(target: "grants", "ssh flow-audit pump stopped");
+    });
+    (FlowAuditSink { tx }, task)
+}
+
+/// Close the daemon's last producer and wait until every already-enqueued SSH
+/// close row has finished appending. Call only after all connection tasks and
+/// producer-owning kernel state have been dropped.
+pub(crate) async fn drain_flow_audit(sink: FlowAuditSink, task: tokio::task::JoinHandle<()>) {
+    drop(sink);
+    if let Err(e) = task.await {
+        tracing::error!(target: "grants", error = %e, "ssh flow-audit pump failed");
     }
 }
 
@@ -501,6 +764,305 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+// =============================================================================
+// The dial side (gortyn/2.1 P2-2)
+// =============================================================================
+
+/// The outbound ssh seam: the kernel's
+/// [`SshDialer`](proxenos_kernel::ssh::SshDialer) impl over the mesh
+/// supervisor's [`proxenos_mesh::SshClient`], installed into
+/// `Kernel::ssh_dialer` after mesh startup — the `MeshPeerAuditDialer`
+/// pattern minus everything mint-shaped (no capability key exists anywhere
+/// on an ssh dial). Wraps the returned raw stream in the dialed-direction
+/// flow-audit close guard before handing it up, so every dialed stream's
+/// life lands an `ssh.stream_closed` row (the P2-5 dialer half) no matter
+/// how the 2.2 door's pump ends.
+pub(crate) struct MeshSshDialer {
+    client: proxenos_mesh::SshClient,
+    flow_audit: FlowAuditSink,
+}
+
+impl MeshSshDialer {
+    pub(crate) fn new(client: proxenos_mesh::SshClient, flow_audit: FlowAuditSink) -> Self {
+        Self { client, flow_audit }
+    }
+}
+
+#[async_trait::async_trait]
+impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
+    async fn open_ssh(
+        &self,
+        peer_device_uuid: String,
+        target_service: String,
+        actor_user: Option<proxenos_types::UserId>,
+        actor_session: Option<proxenos_types::SessionId>,
+    ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError> {
+        let client = self.client.clone();
+        let dial_peer = peer_device_uuid.clone();
+        let dial_service = target_service.clone();
+        enqueue_then_guard_dial(
+            async move {
+                let enqueued = client.enqueue_open(dial_peer, dial_service).await?;
+                Ok(async move { enqueued.wait().await })
+            },
+            self.flow_audit.clone(),
+            peer_device_uuid,
+            target_service,
+            actor_user,
+            actor_session,
+        )
+        .await
+    }
+}
+
+async fn enqueue_then_guard_dial<E, R>(
+    enqueue: E,
+    flow_audit: FlowAuditSink,
+    peer_device_uuid: String,
+    target_service: String,
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
+where
+    E: std::future::Future<Output = Result<R, proxenos_mesh::A2aCallError>> + Send,
+    R: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+        + Send
+        + 'static,
+{
+    // Keep enqueue in THIS cancellable future. Only after the supervisor owns
+    // Event::SshDial does the reply + guard construction move to the
+    // detached-on-caller-drop task. This split is intentionally a helper (not
+    // two careful statements at one call site) so the pre-enqueue cancellation
+    // boundary has a direct discriminating test below.
+    let reply = enqueue.await.map_err(map_ssh_dial_error)?;
+    guard_enqueued_dial_result(
+        reply,
+        flow_audit,
+        peer_device_uuid,
+        target_service,
+        actor_user,
+        actor_session,
+    )
+    .await
+}
+
+async fn guard_enqueued_dial_result<F>(
+    dial: F,
+    flow_audit: FlowAuditSink,
+    peer_device_uuid: String,
+    target_service: String,
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
+where
+    F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+        + Send
+        + 'static,
+{
+    // Event::SshDial is already enqueued, so the supervisor owns the mesh
+    // operation. Isolate the matching receive + guard construction too:
+    // canceling this caller drops the JoinHandle (which DETACHES, never
+    // aborts, its task), so a later successful reply is wrapped before the
+    // orphaned result is dropped. Without this boundary, cancellation drops
+    // the oneshot receiver while the supervisor keeps dialing, and its
+    // eventual raw SshDialed can disappear without this END's flow row.
+    match tokio::spawn(async move {
+        let dialed = dial.await.map_err(map_ssh_dial_error)?;
+        let guard = DialedStreamGuard {
+            inner: dialed.stream,
+            flow_audit,
+            peer_device_uuid,
+            target_service,
+            path_open: dialed.path_open,
+            actor_user,
+            actor_session,
+            bytes_up: 0,
+            bytes_down: 0,
+            started: std::time::Instant::now(),
+            eof_seen: false,
+            errored: false,
+        };
+        Ok(proxenos_kernel::ssh::SshDialed {
+            stream: Box::new(guard),
+            host_keys: dialed.host_keys,
+        })
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::error!(
+                target: "grants",
+                error = %e,
+                "the ssh dial guard task did not complete"
+            );
+            Err(proxenos_kernel::ssh::SshDialError::Unavailable(format!(
+                "ssh dial task did not complete: {e}"
+            )))
+        }
+    }
+}
+
+/// Map the mesh-layer call error onto the kernel ssh seam's vocabulary (the
+/// `map_call_error` twin in `a2a.rs`). `Refused` carries the target's
+/// append-only denial reason VERBATIM (future/0096). The mint-shaped
+/// variants are structurally unreachable for an ssh dial — nothing on this
+/// path mints — but map defensively rather than panic.
+fn map_ssh_dial_error(e: proxenos_mesh::A2aCallError) -> proxenos_kernel::ssh::SshDialError {
+    use proxenos_kernel::ssh::SshDialError;
+    use proxenos_mesh::A2aCallError;
+    match e {
+        A2aCallError::UnknownPeer(device) => SshDialError::UnknownPeer(device),
+        A2aCallError::Unreachable(_)
+        | A2aCallError::SupervisorStopped
+        | A2aCallError::SelfNotInSet
+        | A2aCallError::NoCapabilityKey { .. } => SshDialError::Unavailable(e.to_string()),
+        A2aCallError::Refused(reason) => SshDialError::Refused(reason),
+        A2aCallError::Mint(_) | A2aCallError::Protocol(_) => SshDialError::Protocol(e.to_string()),
+    }
+}
+
+/// The dialed-direction flow-audit close guard (gortyn/2.1 P2-5, dialer
+/// half): byte counts from the DIALER's point of view — write = `bytes_up`,
+/// read = `bytes_down`, the SAME convention the serving side records
+/// (`proxenos_mesh::ssh::SshStreamClosed`'s doc) — with the row emitted
+/// exactly once on `Drop`, so the 2.2 door's pump ending ANY way (EOF,
+/// error, abort) still lands the record.
+///
+/// `clean` is the dialed HALF of the serving side's meaning: the target's
+/// EOF was read and no I/O error was observed. A one-ended wrapper can
+/// attest exactly its own half — the serving side's `clean` (both pumps hit
+/// EOF error-free) needs the splice loop, which lives on the target.
+/// Dropping the stream before EOF is therefore not clean, deliberately.
+///
+/// `path_kind` is the OPEN-time read only: the conn stays with the mesh
+/// registry (returning it here would leak a closeable handle past the
+/// sweep), so the serving side's open+close combined read has no dialed
+/// twin — a mid-stream path migration shows as `Mixed` only in the served
+/// row.
+struct DialedStreamGuard {
+    inner: Box<dyn proxenos_ipc::MeshStream>,
+    flow_audit: FlowAuditSink,
+    peer_device_uuid: String,
+    target_service: String,
+    path_open: proxenos_ipc::PathKind,
+    /// The LOCAL session that drove the dial, captured at construction —
+    /// `Drop` has no context to read them from.
+    actor_user: Option<proxenos_types::UserId>,
+    actor_session: Option<proxenos_types::SessionId>,
+    bytes_up: u64,
+    bytes_down: u64,
+    started: std::time::Instant,
+    eof_seen: bool,
+    errored: bool,
+}
+
+impl tokio::io::AsyncRead for DialedStreamGuard {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // `Box<dyn MeshStream>` is `Unpin`, so plain field access suffices.
+        let this = self.get_mut();
+        let pre = buf.filled().len();
+        let had_capacity = buf.remaining() > 0;
+        match std::pin::Pin::new(&mut this.inner).poll_read(cx, buf) {
+            std::task::Poll::Ready(Ok(())) => {
+                let n = buf.filled().len() - pre;
+                if n == 0 && had_capacity {
+                    this.eof_seen = true;
+                } else {
+                    this.bytes_down += n as u64;
+                }
+                std::task::Poll::Ready(Ok(()))
+            }
+            std::task::Poll::Ready(Err(e)) => {
+                this.errored = true;
+                std::task::Poll::Ready(Err(e))
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for DialedStreamGuard {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        match std::pin::Pin::new(&mut this.inner).poll_write(cx, data) {
+            std::task::Poll::Ready(Ok(n)) => {
+                this.bytes_up += n as u64;
+                std::task::Poll::Ready(Ok(n))
+            }
+            std::task::Poll::Ready(Err(e)) => {
+                this.errored = true;
+                std::task::Poll::Ready(Err(e))
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        match std::pin::Pin::new(&mut this.inner).poll_flush(cx) {
+            std::task::Poll::Ready(Err(e)) => {
+                this.errored = true;
+                std::task::Poll::Ready(Err(e))
+            }
+            other => other,
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        match std::pin::Pin::new(&mut this.inner).poll_shutdown(cx) {
+            std::task::Poll::Ready(Err(e)) => {
+                this.errored = true;
+                std::task::Poll::Ready(Err(e))
+            }
+            other => other,
+        }
+    }
+}
+
+impl Drop for DialedStreamGuard {
+    fn drop(&mut self) {
+        let clean = self.eof_seen && !self.errored;
+        tracing::info!(
+            target: "grants",
+            peer_device_uuid = %self.peer_device_uuid,
+            target_service = %self.target_service,
+            bytes_up = self.bytes_up,
+            bytes_down = self.bytes_down,
+            path_kind = ?self.path_open,
+            clean,
+            "ssh_stream_closed_dialed"
+        );
+        let payload = audit_proto::SshStreamClosedPayload {
+            peer_device_uuid: std::mem::take(&mut self.peer_device_uuid),
+            direction: STREAM_DIRECTION_DIALED.to_owned(),
+            target_service: std::mem::take(&mut self.target_service),
+            bytes_up: self.bytes_up,
+            bytes_down: self.bytes_down,
+            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            path_kind: proxenos_mesh::path_kind_str(self.path_open).to_owned(),
+            clean,
+        };
+        self.flow_audit
+            .record(payload, self.actor_user, self.actor_session);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +1118,37 @@ mod tests {
             );
             P::decode(event.payload.as_slice()).expect("decode payload")
         }
+
+        /// The dialed-direction twin of [`sole`]: exactly one row, the
+        /// expected kind, and the LOCAL-session actor columns the dialed
+        /// row carries (P2-5's dialer half) — `sole`'s all-`None` assertion
+        /// would reject exactly the rows this accessor exists for.
+        fn sole_with_actors<P: proxenos_audit::AuditPayload + Default>(
+            &self,
+            user: proxenos_types::UserId,
+            session: proxenos_types::SessionId,
+        ) -> P {
+            let events = self.0.lock().unwrap();
+            let [event] = events.as_slice() else {
+                panic!("expected exactly one audit row, got {:?}", self.kinds());
+            };
+            assert_eq!(event.kind, P::KIND, "wrong kind appended");
+            assert_eq!(
+                event.actor_user,
+                Some(user),
+                "the dialing session's user rides the actor column"
+            );
+            assert_eq!(
+                event.actor_session,
+                Some(session),
+                "the dialing session rides the actor column"
+            );
+            assert!(
+                event.actor_task.is_none() && event.actor_sandbox.is_none(),
+                "no task/sandbox attribution on a dial"
+            );
+            P::decode(event.payload.as_slice()).expect("decode payload")
+        }
     }
 
     #[async_trait::async_trait]
@@ -606,6 +1199,25 @@ mod tests {
         plane: Arc<GrantPlane>,
         set: AuthorizedSet,
         root: MeshRoot,
+        /// The rig's fake `/etc/ssh`: one ed25519 host public key (plus a
+        /// decoy the name filter must skip), so every acceptance carries
+        /// real-shaped pin material.
+        _keys: tempfile::TempDir,
+    }
+
+    /// The pin line every rig acceptance serves (comment already stripped
+    /// by the reader).
+    const RIG_HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRigKey";
+
+    /// Unwrap an acceptance into its bridge halves.
+    fn accepted(a: SshAdmission) -> (Vec<String>, std::net::SocketAddr) {
+        match a {
+            SshAdmission::Accepted {
+                host_keys,
+                destination,
+            } => (host_keys, destination),
+            other => panic!("expected acceptance, got {other:?}"),
+        }
     }
 
     impl Rig {
@@ -649,12 +1261,30 @@ mod tests {
                 posture,
             ));
             let audit = Arc::new(RecordingAudit::default());
+            let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+            let keys = tempfile::tempdir().expect("keys dir");
+            std::fs::write(
+                keys.path().join("ssh_host_ed25519_key.pub"),
+                format!("{RIG_HOST_KEY} root@rig\n"),
+            )
+            .expect("write host key");
+            // The decoy: matched files are `ssh_host_*_key.pub` ONLY — a
+            // stray private half or unrelated file is never read.
+            std::fs::write(keys.path().join("ssh_host_ed25519_key"), "PRIVATE")
+                .expect("write decoy");
             Self {
-                handler: KernelSshHandler::new(plane.clone(), audit.clone()),
+                handler: KernelSshHandler::new(
+                    plane.clone(),
+                    audit.clone(),
+                    flow_audit,
+                    keys.path().to_path_buf(),
+                    22,
+                ),
                 audit,
                 plane,
                 set,
                 root,
+                _keys: keys,
             }
         }
 
@@ -832,16 +1462,96 @@ mod tests {
     #[tokio::test]
     async fn an_audit_posture_admits_and_records_the_denial_as_advisory() {
         let rig = Rig::new(EnforcePosture::Audit);
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        accepted(rig.admit().await);
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert!(row.advisory);
+    }
+
+    /// The serving-side flow-audit row (gortyn/2.1 P2-5): `stream_closed`
+    /// lands `ssh.stream_closed` with direction "served", every payload
+    /// field carried through, the path kind in the `path_report` string
+    /// vocabulary, and — the `RecordingAudit::sole` assertion — all-`None`
+    /// actor columns with the dialer attributed in-payload (the
+    /// `grant.denied` doctrine; the dialing seat's actor-column variant is
+    /// P2-2's).
+    #[tokio::test]
+    async fn a_stream_close_report_lands_the_flow_audit_row() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.handler.stream_closed(
+            endpoint(2),
+            SshStreamClosed {
+                target_service: SERVICE.into(),
+                peer_device_uuid: DIALER.into(),
+                bytes_up: 42,
+                bytes_down: 7,
+                duration_ms: 1234,
+                path_kind: proxenos_ipc::PathKind::Direct,
+                clean: true,
+            },
+        );
+        // The append is pumped off the sync drop-guard path; await its
+        // arrival rather than asserting immediately.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while rig.audit.kinds().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the flow-audit row arrives");
+        let row: audit_proto::SshStreamClosedPayload = rig.audit.sole();
+        assert_eq!(row.peer_device_uuid, DIALER);
+        assert_eq!(row.direction, "served");
+        assert_eq!(row.target_service, SERVICE);
+        assert_eq!(row.bytes_up, 42);
+        assert_eq!(row.bytes_down, 7);
+        assert_eq!(row.duration_ms, 1234);
+        assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
+        assert!(row.clean);
+    }
+
+    /// The advisory collapse admits only what it can actually serve: a
+    /// service with no destination arm has nowhere to splice, so even
+    /// `audit` posture refuses it (the denial is recorded either way).
+    /// Advisory observes policy — it cannot manufacture a destination.
+    #[tokio::test]
+    async fn an_advisory_admission_of_an_unknown_service_still_refuses() {
+        let rig = Rig::new(EnforcePosture::Audit);
+        let verdict = rig
+            .handler
+            .admit(
+                endpoint(2),
+                rig.set.clone(),
+                SshOpen {
+                    target_service: "telnet".into(),
+                },
+            )
+            .await;
+        assert_eq!(
+            verdict,
+            SshAdmission::Refused {
+                reason: "no_grant_set".into()
+            },
+            "no destination arm exists for the service, so advisory cannot admit it"
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert!(row.advisory, "the denial is still recorded as advisory");
     }
 
     #[tokio::test]
     async fn a_covering_grant_admits_and_records_the_grant_id() {
         let rig = Rig::new(EnforcePosture::On);
         rig.grant(None);
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        let (host_keys, destination) = accepted(rig.admit().await);
+        assert_eq!(
+            host_keys,
+            vec![RIG_HOST_KEY.to_string()],
+            "the acceptance serves the .pub pin material, comment stripped, decoy skipped"
+        );
+        assert_eq!(
+            destination,
+            std::net::SocketAddr::from(([127, 0, 0, 1], 22)),
+            "the \"ssh\" service dispatches to the loopback sshd"
+        );
         let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
         assert_eq!(row.grant_id, "g-ssh");
         assert_eq!(row.class, "ssh-admission");
@@ -860,7 +1570,7 @@ mod tests {
         rig.grant(Some(1));
 
         // Admission spends the single use.
-        assert_eq!(rig.admit().await, SshAdmission::Accepted);
+        accepted(rig.admit().await);
         // The budget is now exhausted for any NEW admission...
         assert_eq!(
             rig.admit().await,
@@ -931,11 +1641,7 @@ mod tests {
     async fn an_audit_posture_never_sweeps_an_admitted_stream() {
         let rig = Rig::new(EnforcePosture::Audit);
         // No grant set at all — the harshest coverage answer there is.
-        assert_eq!(
-            rig.admit().await,
-            SshAdmission::Accepted,
-            "audit admits advisory"
-        );
+        accepted(rig.admit().await);
         assert!(
             rig.retains(),
             "audit observes and never enforces, the sweep included — what it \
@@ -1065,5 +1771,344 @@ mod tests {
             row.presenting_endpoint_id, "",
             "this seam carries no EndpointId; the requester arrives resolved"
         );
+    }
+
+    // ---- gortyn/2.1 P2-2: the dialed-direction flow audit ----
+
+    const DIAL_SESSION: &str = "7f000000-aaaa-4bbb-8ccc-000000000001";
+
+    fn dial_actors() -> (proxenos_types::UserId, proxenos_types::SessionId) {
+        (
+            proxenos_types::UserId(USER.parse().expect("fixture uuid")),
+            proxenos_types::SessionId(DIAL_SESSION.parse().expect("fixture uuid")),
+        )
+    }
+
+    fn dialed_guard(
+        audit: Arc<RecordingAudit>,
+        inner: Box<dyn proxenos_ipc::MeshStream>,
+    ) -> DialedStreamGuard {
+        let (user, session) = dial_actors();
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit);
+        DialedStreamGuard {
+            inner,
+            flow_audit,
+            peer_device_uuid: SEAT.into(),
+            target_service: SERVICE.into(),
+            path_open: proxenos_ipc::PathKind::Direct,
+            actor_user: Some(user),
+            actor_session: Some(session),
+            bytes_up: 0,
+            bytes_down: 0,
+            started: std::time::Instant::now(),
+            eof_seen: false,
+            errored: false,
+        }
+    }
+
+    /// Await the pumped flow-row append (the drop-guard barrier the served
+    /// test uses, restated).
+    async fn await_row(audit: &RecordingAudit) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while audit.kinds().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the flow-audit row arrives");
+    }
+
+    /// The daemon's PRE-enqueue composition pin: `MeshSshDialer::open_ssh`
+    /// routes through this helper, whose enqueue stage must stay caller-owned.
+    /// If the whole helper were detached, freeing the full channel after
+    /// cancellation would wake the orphan and deliver the second marker — the
+    /// same ordering that would create a late `Event::SshDial` in production.
+    #[tokio::test]
+    async fn a_canceled_backpressured_open_does_not_detach_its_enqueue() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+        let (queue_tx, mut queue_rx) = tokio::sync::mpsc::channel(1);
+        queue_tx
+            .send(())
+            .await
+            .expect("seed the one-slot synthetic supervisor channel");
+        let keep_channel_open = queue_tx.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (user, session) = dial_actors();
+        let caller = tokio::spawn(enqueue_then_guard_dial(
+            async move {
+                let _ = started_tx.send(());
+                queue_tx
+                    .send(())
+                    .await
+                    .map_err(|_| proxenos_mesh::A2aCallError::SupervisorStopped)?;
+                Ok(std::future::pending::<
+                    Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+                >())
+            },
+            flow_audit,
+            SEAT.into(),
+            SERVICE.into(),
+            Some(user),
+            Some(session),
+        ));
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the enqueue stage starts")
+            .expect("the start barrier sender stays live");
+        caller.abort();
+        let canceled = caller.await;
+        assert!(
+            matches!(canceled, Err(ref e) if e.is_cancelled()),
+            "the caller is canceled while enqueue is backpressured"
+        );
+
+        assert_eq!(
+            queue_rx.recv().await,
+            Some(()),
+            "the seed marker occupied the only slot"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), queue_rx.recv(),)
+                .await
+                .is_err(),
+            "freeing capacity must not wake a detached enqueue"
+        );
+        assert!(
+            audit.kinds().is_empty(),
+            "a request that never enqueued has no stream to audit"
+        );
+        drop(keep_channel_open);
+    }
+
+    /// The POST-enqueue cancellation boundary: cancellation at the mesh reply
+    /// cannot outrun construction of the dialed close guard. The supervisor
+    /// already owns this dial; once it yields an admitted raw stream, dropping
+    /// that orphan must still land this END's flow row with the local actors.
+    #[tokio::test]
+    async fn a_canceled_enqueued_open_still_guards_and_records_the_dialed_row() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
+            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+        >();
+        let (user, session) = dial_actors();
+        let caller = tokio::spawn(guard_enqueued_dial_result(
+            async move {
+                let _ = started_tx.send(());
+                reply_rx.await.expect("the synthetic mesh dial replies")
+            },
+            flow_audit,
+            SEAT.into(),
+            SERVICE.into(),
+            Some(user),
+            Some(session),
+        ));
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the dial future starts")
+            .expect("the start barrier sender stays live");
+        caller.abort();
+        let canceled = caller.await;
+        assert!(
+            matches!(canceled, Err(ref e) if e.is_cancelled()),
+            "the cancellation lands while the mesh reply is pending"
+        );
+
+        let (_far, near) = tokio::io::duplex(4096);
+        assert!(
+            reply_tx
+                .send(Ok(proxenos_mesh::SshDialed {
+                    stream: Box::new(near),
+                    host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
+                    path_open: proxenos_ipc::PathKind::Direct,
+                }))
+                .is_ok(),
+            "guard construction remains independently owned after caller cancellation"
+        );
+
+        await_row(&audit).await;
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.peer_device_uuid, SEAT);
+        assert_eq!(row.target_service, SERVICE);
+        assert_eq!(row.bytes_up, 0);
+        assert_eq!(row.bytes_down, 0);
+        assert!(!row.clean, "an orphaned stream never observed target EOF");
+    }
+
+    /// The daemon's supported shutdown closes the shared store pool after
+    /// connection tasks have drained. A close report emitted by a drop guard
+    /// at the tail of that drain must land before the pool is closed; merely
+    /// spawning the append gives the scheduler no such ordering guarantee.
+    #[tokio::test(flavor = "current_thread")]
+    async fn shutdown_drains_the_last_flow_row_before_closing_the_store() {
+        let dir = tempfile::tempdir().expect("state dir");
+        let store = proxenos_store::Store::open(dir.path())
+            .await
+            .expect("open store");
+        let audit = Arc::new(
+            proxenos_audit::SqliteAuditLog::open(store.pool().clone())
+                .await
+                .expect("open audit"),
+        );
+        let (flow_audit, flow_audit_task) = start_flow_audit(audit.clone());
+        let (_far, near) = tokio::io::duplex(64);
+        let guard = DialedStreamGuard {
+            inner: Box::new(near),
+            flow_audit: flow_audit.clone(),
+            peer_device_uuid: SEAT.into(),
+            target_service: SERVICE.into(),
+            path_open: proxenos_ipc::PathKind::Direct,
+            // This lifecycle fixture has no identity/session rows to satisfy
+            // the audit table's actor foreign keys. Attribution is pinned by
+            // the dialed-row test below; shutdown ordering is independent.
+            actor_user: None,
+            actor_session: None,
+            bytes_up: 0,
+            bytes_down: 0,
+            started: std::time::Instant::now(),
+            eof_seen: false,
+            errored: false,
+        };
+        // Model the serving loop's nested JoinSet: its handle is dropped
+        // after abort without an explicit join, so the guard may enqueue only
+        // after the outer connection task has already completed.
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let nested = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+            drop(guard);
+        });
+        started_rx.await.expect("nested task started");
+        nested.abort();
+        drop(nested);
+
+        // Mirror the production shutdown order: all producers disappear, the
+        // pump drains, and only then does pool close mark the shared pool
+        // closed. The bound makes a leaked-producer mutant fail rather than
+        // turning the test into a hang.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            drain_flow_audit(flow_audit, flow_audit_task),
+        )
+        .await
+        .expect("the flow-audit pump drains after every producer is gone");
+        store.close().await;
+        drop(audit);
+
+        let reopened = proxenos_store::Store::open(dir.path())
+            .await
+            .expect("reopen store");
+        let reopened_audit = proxenos_audit::SqliteAuditLog::open(reopened.pool().clone())
+            .await
+            .expect("reopen audit");
+        let rows = reopened_audit
+            .query(AuditQuery {
+                event_kind: Some("ssh.stream_closed".into()),
+                ..AuditQuery::default()
+            })
+            .await
+            .expect("query flow rows");
+        assert_eq!(rows.len(), 1, "the final flow row survives shutdown");
+        drop(reopened_audit);
+        reopened.close().await;
+    }
+
+    /// Bound raw-phase I/O: a forwarding or EOF-propagation regression must
+    /// fail this test, never hang until the suite-wide slow timeout.
+    async fn bounded<T>(fut: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(5), fut)
+            .await
+            .expect("raw-phase I/O completes within the bound")
+    }
+
+    /// The dialed-side flow-audit row (gortyn/2.1 P2-5, dialer half):
+    /// direction "dialed", the LOCAL session in the actor columns (the
+    /// serving side's foreign-principal doctrine does not apply — the
+    /// dialer IS local), dialer-POV byte counts (write = up, read = down),
+    /// and `clean` = the target's EOF was read with no I/O error.
+    #[tokio::test]
+    async fn a_dialed_stream_close_report_lands_the_flow_audit_row_with_local_actors() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let audit = Arc::new(RecordingAudit::default());
+        let (mut far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+
+        bounded(guard.write_all(b"ping")).await.unwrap();
+        let mut up = [0u8; 4];
+        bounded(far.read_exact(&mut up)).await.unwrap();
+        bounded(far.write_all(b"ok")).await.unwrap();
+        drop(far); // the target's EOF
+        let mut down = [0u8; 2];
+        bounded(guard.read_exact(&mut down)).await.unwrap();
+        assert_eq!(&down, b"ok");
+        let n = bounded(guard.read(&mut [0u8; 8])).await.unwrap();
+        assert_eq!(n, 0, "EOF observed");
+        drop(guard);
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.peer_device_uuid, SEAT);
+        assert_eq!(row.target_service, SERVICE);
+        assert_eq!(row.bytes_up, 4, "write = up (the dialer-POV convention)");
+        assert_eq!(row.bytes_down, 2, "read = down");
+        assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
+        assert!(row.clean, "EOF read, no error: the dialed half of clean");
+    }
+
+    /// Dropping the dialed stream BEFORE reading the target's EOF is not a
+    /// clean close — a torn-down pump (the 2.2 door aborting, the process
+    /// racing shutdown) must never masquerade as one.
+    #[tokio::test]
+    async fn a_dialed_guard_dropped_before_eof_records_unclean() {
+        use tokio::io::AsyncWriteExt as _;
+        let audit = Arc::new(RecordingAudit::default());
+        let (_far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        bounded(guard.write_all(b"ping")).await.unwrap();
+        drop(guard); // no EOF was ever read
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.bytes_up, 4);
+        assert_eq!(row.bytes_down, 0);
+        assert!(!row.clean, "pre-EOF teardown is not clean");
+    }
+
+    /// The mesh→kernel error map: `Refused` carries the target's
+    /// append-only denial reason VERBATIM (future/0096), and every variant
+    /// lands in the seam vocabulary the 2.2 arm maps onto wire codes.
+    #[test]
+    fn the_dial_error_map_carries_the_refusal_reason_verbatim() {
+        use proxenos_kernel::ssh::SshDialError;
+        use proxenos_mesh::A2aCallError;
+        match map_ssh_dial_error(A2aCallError::Refused("budget_exhausted".into())) {
+            SshDialError::Refused(reason) => assert_eq!(reason, "budget_exhausted"),
+            other => panic!("expected Refused, got {other:?}"),
+        }
+        match map_ssh_dial_error(A2aCallError::UnknownPeer("dev-x".into())) {
+            SshDialError::UnknownPeer(dev) => assert_eq!(dev, "dev-x"),
+            other => panic!("expected UnknownPeer, got {other:?}"),
+        }
+        assert!(matches!(
+            map_ssh_dial_error(A2aCallError::Unreachable("gone".into())),
+            SshDialError::Unavailable(_)
+        ));
+        assert!(matches!(
+            map_ssh_dial_error(A2aCallError::SupervisorStopped),
+            SshDialError::Unavailable(_)
+        ));
+        assert!(matches!(
+            map_ssh_dial_error(A2aCallError::Protocol("empty ssh decision".into())),
+            SshDialError::Protocol(_)
+        ));
     }
 }

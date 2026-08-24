@@ -486,6 +486,10 @@ impl AuditPayload for proxenos_proto::audit::GrantSetAgingPayload {
     const KIND: &'static str = "grant.set_aging";
 }
 
+impl AuditPayload for proxenos_proto::audit::SshStreamClosedPayload {
+    const KIND: &'static str = "ssh.stream_closed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -548,6 +552,7 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::GrantAllowedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::GrantDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::GrantSetAgingPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SshStreamClosedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for
