@@ -353,10 +353,20 @@ async fn serve_one_ssh_stream(
 ) {
     let peer = conn.peer_id();
     let (mut rd, mut wr) = tokio::io::split(stream);
-    let open: SshOpenFrame = match read_frame(&mut rd).await {
-        Ok(f) => f,
-        Err(e) => {
+    let open: SshOpenFrame = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut rd))
+        .await
+    {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
             tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh open frame error");
+            return;
+        }
+        Err(_) => {
+            // iroh keeps a reachable connection alive below this protocol,
+            // so its transport idle timeout cannot reclaim a stream whose
+            // opener never sends the first frame. Finish only this stream:
+            // a broken stream is not authority to close the connection.
+            tracing::debug!(target: "mesh", peer = %hex(&peer), "ssh open frame timed out");
             return;
         }
     };
@@ -598,9 +608,10 @@ where
 // The dial plane (gortyn/2.1 P2-2)
 // =============================================================================
 
-/// Bound on the dial and on the wait for the decision frame (the inference
-/// leg's parity) — a wedged peer must not park the caller. Module-local:
-/// inference's constant is module-private by the same reasoning.
+/// Bound on each first protocol exchange: the serving open-frame read, the
+/// fresh dial, and the dialer's decision-frame read (the inference leg's
+/// parity). A wedged peer must not park either end. Module-local: inference's
+/// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The dial leg's success payload: the RAW admitted stream (raw from byte 0
@@ -1212,6 +1223,85 @@ mod wire_tests {
             closed.lock().unwrap().is_empty(),
             "no splice, no flow record"
         );
+        task.abort();
+    }
+
+    /// A peer that opens a bidi stream but never sends `SshOpenFrame` cannot
+    /// hold one of the transport's finite concurrent-stream slots forever.
+    /// The deadline reaps only that stream: a sibling still receives its
+    /// refusal, the connection stands, and no never-admitted flow is reported.
+    ///
+    /// Paused time makes the production 30 s deadline deterministic. Removing
+    /// the inner timeout leaves `silent` pending until the 31 s outer bound and
+    /// fails this test, rather than turning the regression into a suite hang.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_opener_is_reaped_without_affecting_a_sibling_stream() {
+        let (mut silent, silent_ours) = tokio::io::duplex(64 * 1024);
+        let (mut sibling, sibling_ours) = tokio::io::duplex(64 * 1024);
+        let closes = Arc::new(Mutex::new(Vec::new()));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let conn = Arc::new(DuplexConn {
+            // `accept_stream` pops: take the silent stream first, then prove
+            // its pending read does not head-of-line-block this sibling.
+            streams: Mutex::new(vec![
+                Box::new(sibling_ours) as Box<dyn MeshStream>,
+                Box::new(silent_ours) as Box<dyn MeshStream>,
+            ]),
+            closes: closes.clone(),
+        });
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(serve_ssh_conn(
+            conn,
+            Arc::new(Recording {
+                admit: false,
+                // Refusal never consults the destination.
+                destination: ([127, 0, 0, 1], 22).into(),
+                closed: closed.clone(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey { peer: PEER, id: 1 },
+            tx,
+        ));
+
+        write_frame(
+            &mut sibling,
+            &SshOpenFrame {
+                target_service: "ssh".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let decision: SshDecision =
+            tokio::time::timeout(Duration::from_secs(5), read_frame(&mut sibling))
+                .await
+                .expect("the silent opener does not block a sibling stream")
+                .unwrap();
+        assert_eq!(
+            decision.body,
+            Some(ssh_decision::Body::Refused(SshRefused {
+                reason: "budget_exhausted".into(),
+            }))
+        );
+
+        let mut byte = [0u8; 1];
+        let n = tokio::time::timeout(
+            FIRST_FRAME_TIMEOUT + Duration::from_secs(1),
+            silent.read(&mut byte),
+        )
+        .await
+        .expect("the silent stream is reaped at the first-frame deadline")
+        .unwrap();
+        assert_eq!(n, 0, "reaping drops the stream without a decision frame");
+        assert!(
+            closes.lock().unwrap().is_empty(),
+            "a silent stream is not authority to close its connection"
+        );
+        assert!(
+            closed.lock().unwrap().is_empty(),
+            "neither silent nor refused streams were admitted"
+        );
+        assert!(rx.try_recv().is_err(), "no admission was recorded");
+        assert!(!task.is_finished(), "the connection continues serving");
         task.abort();
     }
 
