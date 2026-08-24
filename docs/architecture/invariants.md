@@ -333,7 +333,18 @@ See also `docs/architecture/capabilities.md`,
   the `recipe_manage = 24` unit-grant variant, and `byzantion/4.3` the
   `mesh_inference = 25` variant (`MeshInference { model_patterns }` — the fleet
   inference data plane's envelope wrap; `SandboxExec`-shaped pattern-subset
-  attenuation; never template-seeded — the owner set stays 8). The
+  attenuation; never template-seeded — the owner set stays 8), and
+  `gortyn/2.2` the `ssh_dial = 27` variant (`SshDial { target_device_uuids }`
+  — the fleet-SSH dial door's engine-plane grant; EXACT uuid-set subset
+  attenuation, the `CredentialUse` shape — a device uuid is an identity,
+  never a pattern, so `"*"` is a literal admitting nothing; the decoder
+  canonicalizes every target to lowercase-hyphenated and refuses a non-uuid,
+  so a client-minted grant compares equal to the door's canonical target;
+  never template-seeded — `proxenos-ssh` mints a single-target instance per
+  dial through the session's `CapabilityIssue`, the app-attach pattern, and
+  the owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
+  tag, `ssh_dial_subset_is_at_most` + `ssh_dial_narrows_on_target_set` for the
+  lattice, `ssh_dial_is_never_template_seeded` for the seed). The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only. Message-field tags are append-only as well (e.g.
   `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).

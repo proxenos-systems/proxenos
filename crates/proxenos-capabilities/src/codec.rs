@@ -58,6 +58,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         PoolManage => "pool_manage",
         RecipeManage => "recipe_manage",
         MeshInference { .. } => "mesh_inference",
+        SshDial { .. } => "ssh_dial",
     }
 }
 
@@ -219,6 +220,11 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
                 model_patterns: model_patterns.clone(),
             })
         }
+        CapabilityGrant::SshDial {
+            target_device_uuids,
+        } => V::SshDial(proto::SshDialGrant {
+            target_device_uuids: target_device_uuids.clone(),
+        }),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -347,7 +353,24 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         V::MeshInference(g) => CapabilityGrant::MeshInference {
             model_patterns: g.model_patterns,
         },
+        V::SshDial(g) => CapabilityGrant::SshDial {
+            target_device_uuids: g
+                .target_device_uuids
+                .into_iter()
+                .map(decode_device_uuid)
+                .collect::<Result<_, _>>()?,
+        },
     })
+}
+
+/// A dial target must be a uuid, and is stored CANONICAL (lowercase,
+/// hyphenated) so the door's canonicalized target compares equal to a
+/// grant minted with any accepted spelling — validate-at-decode, the
+/// `decode_path_glob` precedent.
+fn decode_device_uuid(s: String) -> Result<String, CapabilityError> {
+    Uuid::parse_str(&s)
+        .map(|u| u.to_string())
+        .map_err(|_| CapabilityError::InvalidBinding("ssh_dial target_device_uuid is not a uuid"))
 }
 
 fn decode_path_glob(s: String) -> Result<PathGlob, CapabilityError> {
@@ -877,6 +900,88 @@ mod tests {
                 model_patterns: vec![]
             }),
             "mesh_inference"
+        );
+    }
+
+    // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+
+    const UUID_A: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const UUID_B: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+
+    #[test]
+    fn roundtrip_ssh_dial() {
+        roundtrip(CapabilityGrant::SshDial {
+            target_device_uuids: vec![UUID_A.into(), UUID_B.into()],
+        });
+        roundtrip(CapabilityGrant::SshDial {
+            target_device_uuids: vec![],
+        });
+    }
+
+    #[test]
+    fn ssh_dial_discriminant_is_stable() {
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::SshDial {
+                target_device_uuids: vec![]
+            }),
+            "ssh_dial"
+        );
+    }
+
+    /// The oneof tag is the wire contract: field 27, wire type 2 encodes
+    /// as the varint `0xDA 0x01`. A renumbered `.proto` fails here even
+    /// though every round-trip still passes.
+    #[test]
+    fn ssh_dial_encodes_at_oneof_tag_27() {
+        let bytes = encode_grant(&CapabilityGrant::SshDial {
+            target_device_uuids: vec![UUID_A.into()],
+        });
+        assert_eq!(&bytes[..2], &[0xDA, 0x01], "oneof tag 27, wire type 2");
+    }
+
+    #[test]
+    fn ssh_dial_rejects_non_uuid_targets() {
+        for bad in [
+            "mac-dev",
+            "",
+            "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh",
+            "*",
+        ] {
+            let msg = proto::CapabilityGrantProto {
+                variant: Some(proto::capability_grant_proto::Variant::SshDial(
+                    proto::SshDialGrant {
+                        target_device_uuids: vec![UUID_A.into(), bad.into()],
+                    },
+                )),
+            };
+            assert!(
+                decode_grant(&msg.encode_to_vec()).is_err(),
+                "{bad:?} must not decode as a dial target"
+            );
+        }
+    }
+
+    /// Any accepted uuid spelling decodes to the canonical lowercase
+    /// hyphenated form, so a client-minted grant compares equal to the
+    /// door's canonical target.
+    #[test]
+    fn ssh_dial_canonicalizes_targets_at_decode() {
+        let upper = UUID_A.to_uppercase();
+        let braced = format!("{{{UUID_A}}}");
+        let simple = UUID_A.replace('-', "");
+        let msg = proto::CapabilityGrantProto {
+            variant: Some(proto::capability_grant_proto::Variant::SshDial(
+                proto::SshDialGrant {
+                    target_device_uuids: vec![upper, braced, simple],
+                },
+            )),
+        };
+        let decoded = decode_grant(&msg.encode_to_vec()).unwrap();
+        assert_eq!(
+            decoded,
+            CapabilityGrant::SshDial {
+                target_device_uuids: vec![UUID_A.into(), UUID_A.into(), UUID_A.into()],
+            }
         );
     }
 }

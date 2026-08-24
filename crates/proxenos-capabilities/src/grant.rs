@@ -444,6 +444,26 @@ pub enum CapabilityGrant {
         /// Glob patterns over `model_variant_id`s this grant admits.
         model_patterns: Vec<String>,
     },
+
+    // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+    /// Authority to dial the fleet-SSH bridge (IPC tag 102) to the named
+    /// target seats. The target set is the ONLY attenuation axis — the
+    /// serving seat's `ssh-admission` grant is the authority that matters
+    /// (it names the dialer; it lives on the TARGET), so this engine-plane
+    /// grant only scopes which seats a local session may ask the daemon
+    /// to dial. Never template-seeded: `proxenos-ssh` mints a
+    /// single-target instance per dial through the session's
+    /// `CapabilityIssue` (the app-attach pattern), so each dial's
+    /// authority is narrow by construction and leaves a
+    /// `capability.issued` row naming the target. ADR 0031's future
+    /// recipe-declared, pre-issued `AgentBound` dial authority attaches
+    /// here — the attenuation axis is exactly what a pre-issue narrows.
+    SshDial {
+        /// Canonical lowercase hyphenated device uuids this grant admits
+        /// as dial targets. Exact strings, never patterns: a device uuid
+        /// is an identity. Empty = the lattice bottom (dials nothing).
+        target_device_uuids: Vec<String>,
+    },
 }
 
 impl CapabilityGrant {
@@ -643,6 +663,19 @@ impl Attenuable for CapabilityGrant {
             (MeshInference { model_patterns: c }, MeshInference { model_patterns: p }) => c
                 .iter()
                 .all(|cp| p.iter().any(|pp| pattern_is_subset(cp, pp))),
+
+            // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+            // Exact set-subset (the `CredentialUse` shape): a uuid is an
+            // identity, never a pattern, so `["*"]` is a literal that
+            // admits nothing real.
+            (
+                SshDial {
+                    target_device_uuids: c,
+                },
+                SshDial {
+                    target_device_uuids: p,
+                },
+            ) => c.iter().all(|id| p.contains(id)),
 
             // Cross-variant pairs are never comparable.
             _ => false,

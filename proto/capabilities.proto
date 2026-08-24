@@ -72,6 +72,13 @@ message CapabilityGrantProto {
     // destroy/signal-only element), distinguishable from the legacy
     // empty at tag 6 by tag number.
     SandboxLifecycleGrant sandbox_lifecycle_tiered = 26;
+
+    // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+    // Exact uuid-set subset attenuation (a device uuid is an identity,
+    // never a pattern); never template-seeded — minted per dial through
+    // the session's CapabilityIssue, so each dial's authority names its
+    // target and leaves a capability.issued row saying so.
+    SshDialGrant ssh_dial = 27;
   }
 }
 
@@ -173,6 +180,16 @@ message MemoryNamespaceGrant {
 // only attenuation axis by design (phase-4 ledger entry 5).
 message MeshInferenceGrant {
   repeated string model_patterns = 1;
+}
+
+// Authority to dial the fleet-SSH bridge (IPC tag 102, gortyn/2.2) to the
+// named target seats. Each entry is a canonical lowercase hyphenated
+// device uuid — the decoder canonicalizes and refuses anything that is
+// not a uuid, so a grant minted with a differently-spelled uuid still
+// compares equal to the door's canonical target. An empty set is the
+// lattice bottom (dials nothing).
+message SshDialGrant {
+  repeated string target_device_uuids = 1;
 }
 
 // =============================================================================

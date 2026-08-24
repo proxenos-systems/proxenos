@@ -68,6 +68,7 @@ Phase 2 variants and their narrowing rules:
 | `HttpRequest { hosts, methods }` | Each child host is a subset of a parent host (`Exact ⊆ SuffixMatch ⊆ Any`); each child method-set is a bitmask subset. |
 | `McpTool { server_id, tool_patterns }` | `server_id` must equal; tool patterns subset. |
 | `MemoryRead/Write/Attest { namespace_prefix }` | Child prefix starts with parent + `/` boundary check (so `user/al` is **not** a parent of `user/alice`). |
+| `SshDial { target_device_uuids }` (gortyn/2.2) | `child_uuids ⊆ parent_uuids` — exact canonical uuid strings, no globs (`"*"` is a literal). |
 
 The trait `Attenuable` and its impl in
 `crates/proxenos-capabilities/src/grant.rs` are the canonical

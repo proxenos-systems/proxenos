@@ -255,7 +255,7 @@ back into this file.
 - The `Attenuable` partial order is canonical; `attenuate` is bounded (child ≤
   parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only — grant variants
-  22–26 (tag 6 retained decode-only), message-field and sandbox-proto tags
+  22–27 (tag 6 retained decode-only), message-field and sandbox-proto tags
   too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
   set and `allow_writable_binds` (absent on the wire ⇒ `true`).
