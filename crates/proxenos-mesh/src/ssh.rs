@@ -1832,6 +1832,54 @@ mod dial_tests {
         );
     }
 
+    /// A REGISTERED candidate whose own `open_stream` fails is terminal:
+    /// there is no second unused candidate to fall back to, so the leg
+    /// returns `Unreachable` without re-submitting itself. A mutant that
+    /// drops the self-identity guard on the failure arm re-enters the loop
+    /// with itself as its own stale evidence, terminating and re-registering
+    /// its dead connection forever — under it, this pin sees a second
+    /// `SshOutbound` and the open never resolves inside the bound.
+    #[tokio::test]
+    async fn a_registered_candidates_own_open_failure_is_terminal_not_a_retry() {
+        let (conn, closes) = DialerConn::new(vec![]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(
+                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
+            );
+        let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
+            .await
+            .expect("the registration event is queued within the bound")
+            .expect("the registration channel stays open");
+        let Event::SshOutbound {
+            conn: registered_conn,
+            registered,
+            ..
+        } = event
+        else {
+            panic!("expected SshOutbound");
+        };
+        assert!(registered.send(Some(registered_conn)).is_ok());
+
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("the failed open resolves within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            "a registered candidate's own open failure is unreachable, never a retry"
+        );
+        assert!(
+            loop_rx.try_recv().is_err(),
+            "no second SshOutbound: the leg never re-submits itself as stale evidence"
+        );
+        assert!(
+            closes.lock().unwrap().is_empty(),
+            "the registered connection is watcher-owned; the leg never closes it"
+        );
+    }
+
     /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
     /// the receiver must wake the acknowledgment wait, explicitly close the
     /// unregistered connection, and leave its first stream unopened.
