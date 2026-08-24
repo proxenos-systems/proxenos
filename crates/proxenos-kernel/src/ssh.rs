@@ -607,6 +607,65 @@ mod pin_tests {
             .to_owned()
     }
 
+    /// A pin PATH that cannot be read for any reason other than absence is
+    /// an I/O fault — never "no pin" (fail-closed): a directory squatting on
+    /// the path makes both doors refuse rather than silently re-pin.
+    #[test]
+    fn an_unreadable_pin_path_is_an_io_fault_not_no_pin() {
+        let (_dir, store) = store();
+        std::fs::create_dir_all(store.path()).unwrap();
+        assert!(matches!(
+            store.pinned_keys(SEAT).unwrap_err(),
+            PinError::Io { .. }
+        ));
+        assert!(matches!(
+            store.pin_or_verify(SEAT, &served(&[ED])).unwrap_err(),
+            PinError::Io { .. }
+        ));
+    }
+
+    /// A non-comment line with the wrong field count fails closed naming
+    /// ITS line — the bad line sits in the middle so the number is not
+    /// derivable from the line count.
+    #[test]
+    fn a_wrong_field_count_line_fails_closed_naming_its_line() {
+        let (_dir, store) = store();
+        std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+        std::fs::write(
+            store.path(),
+            format!("# header\n{SEAT}.mesh {ED}\ntwo fields\n{OTHER}.mesh {RSA}\n# trailer\n"),
+        )
+        .unwrap();
+        match store.pinned_keys(SEAT).unwrap_err() {
+            PinError::Malformed { line, .. } => assert_eq!(line, 3),
+            other => panic!("expected Malformed, got {other:?}"),
+        }
+    }
+
+    /// A stale `.tmp` that cannot be removed (a directory squats on it)
+    /// surfaces the REMOVAL error — the write never proceeds to a later
+    /// `create_new`, whose `AlreadyExists` would misdescribe the fault.
+    #[test]
+    fn an_unremovable_stale_tmp_surfaces_the_removal_error() {
+        let (_dir, store) = store();
+        let tmp = store
+            .path()
+            .parent()
+            .unwrap()
+            .join(format!("{SSH_PIN_FILE}.tmp"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("squatter"), b"x").unwrap();
+        match store.pin_or_verify(SEAT, &served(&[ED])).unwrap_err() {
+            PinError::Io { source, .. } => assert_ne!(
+                source.kind(),
+                std::io::ErrorKind::AlreadyExists,
+                "the removal error, not a later create error: {source}"
+            ),
+            other => panic!("expected Io, got {other:?}"),
+        }
+        assert!(!store.path().exists(), "nothing was pinned");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_pin_dir_and_file_are_owner_only() {
