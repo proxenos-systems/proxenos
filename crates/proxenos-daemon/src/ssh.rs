@@ -2018,6 +2018,14 @@ mod tests {
         reopened.close().await;
     }
 
+    /// Bound raw-phase I/O: a forwarding or EOF-propagation regression must
+    /// fail this test, never hang until the suite-wide slow timeout.
+    async fn bounded<T>(fut: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(5), fut)
+            .await
+            .expect("raw-phase I/O completes within the bound")
+    }
+
     /// The dialed-side flow-audit row (gortyn/2.1 P2-5, dialer half):
     /// direction "dialed", the LOCAL session in the actor columns (the
     /// serving side's foreign-principal doctrine does not apply — the
@@ -2030,15 +2038,15 @@ mod tests {
         let (mut far, near) = tokio::io::duplex(4096);
         let mut guard = dialed_guard(audit.clone(), Box::new(near));
 
-        guard.write_all(b"ping").await.unwrap();
+        bounded(guard.write_all(b"ping")).await.unwrap();
         let mut up = [0u8; 4];
-        far.read_exact(&mut up).await.unwrap();
-        far.write_all(b"ok").await.unwrap();
+        bounded(far.read_exact(&mut up)).await.unwrap();
+        bounded(far.write_all(b"ok")).await.unwrap();
         drop(far); // the target's EOF
         let mut down = [0u8; 2];
-        guard.read_exact(&mut down).await.unwrap();
+        bounded(guard.read_exact(&mut down)).await.unwrap();
         assert_eq!(&down, b"ok");
-        let n = guard.read(&mut [0u8; 8]).await.unwrap();
+        let n = bounded(guard.read(&mut [0u8; 8])).await.unwrap();
         assert_eq!(n, 0, "EOF observed");
         drop(guard);
 
@@ -2063,7 +2071,7 @@ mod tests {
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
         let mut guard = dialed_guard(audit.clone(), Box::new(near));
-        guard.write_all(b"ping").await.unwrap();
+        bounded(guard.write_all(b"ping")).await.unwrap();
         drop(guard); // no EOF was ever read
 
         await_row(&audit).await;
