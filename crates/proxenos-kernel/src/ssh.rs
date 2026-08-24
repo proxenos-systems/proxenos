@@ -16,6 +16,15 @@
 use async_trait::async_trait;
 use proxenos_types::{SessionId, UserId};
 
+/// The dial's stream bound — the kernel's OWN trait, not the transport
+/// crate's `MeshStream`, because that seam is `mesh`-feature-gated and this
+/// module compiles in the no-mesh build too (the opt-out lane; the seam is
+/// simply never SET there). The bound is identical, so any transport stream
+/// — and the daemon's counting guard around one — boxes into it via the
+/// blanket impl.
+pub trait SshStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> SshStream for T {}
+
 /// Why an outbound ssh dial failed — [`crate::a2a::PeerAuditError`]'s shape
 /// minus the mint variants (see the module docs). The 2.2 dispatch arm maps
 /// these onto the eight wire error codes (no new codes, the standing rule):
@@ -43,7 +52,7 @@ pub enum SshDialError {
 pub struct SshDialed {
     /// The admitted stream, raw both ways from byte 0. The caller pumps —
     /// proxd never terminates SSH.
-    pub stream: Box<dyn proxenos_ipc::MeshStream>,
+    pub stream: Box<dyn SshStream>,
     /// The target's sshd host public keys, one `"<type> <base64>"` line per
     /// key — the 2.2 pin store's input.
     pub host_keys: Vec<String>,
