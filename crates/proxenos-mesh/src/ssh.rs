@@ -412,12 +412,29 @@ async fn serve_one_ssh_stream(
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh acceptance write error");
                 return;
             }
+            // Acceptance makes this stream reportable. Own the close guard
+            // before the admission-registration wait so connection teardown
+            // cannot abort a successfully accepted stream through the one
+            // unguarded interval. A send failure or abort reports zero bytes,
+            // non-clean; splice still cannot start until the send succeeds.
+            let guard = CloseGuard {
+                path_open: conn.path().path_kind,
+                handler,
+                conn,
+                target_service: target_service.clone(),
+                peer_device_uuid,
+                bytes_up: Arc::new(AtomicU64::new(0)),
+                bytes_down: Arc::new(AtomicU64::new(0)),
+                started: std::time::Instant::now(),
+                clean: false,
+            };
             // Queue the admission BEFORE splicing. A full channel backpressures
             // this task until the loop makes room; a closed channel means the
-            // supervisor is gone and refuses the splice. When the loop
-            // processes the event it records the service and immediately
-            // rechecks the current grant set, so an install wake that overtook
-            // this send cannot leave the spliced stream unsweepable.
+            // supervisor is gone and refuses the splice (the guard still
+            // reports the accepted stream). When the loop processes the event
+            // it records the service and immediately rechecks the current
+            // grant set, so an install wake that overtook this send cannot
+            // leave the spliced stream unsweepable.
             if tx
                 .send(Event::SshAdmitted {
                     key,
@@ -428,24 +445,8 @@ async fn serve_one_ssh_stream(
             {
                 return;
             }
-            // The close-report guard exists from BEFORE the destination
-            // connect (its open-time path read included), so a dead sshd
-            // still leaves a (clean = false, zero-byte) record; and it
-            // reports through `Drop`, so the serve loop aborting this task at
-            // connection teardown reports exactly like an observed error
-            // would have. From here the stream is RAW — the decision frame
-            // above was the last framed byte in either direction.
-            let guard = CloseGuard {
-                path_open: conn.path().path_kind,
-                handler,
-                conn,
-                target_service,
-                peer_device_uuid,
-                bytes_up: Arc::new(AtomicU64::new(0)),
-                bytes_down: Arc::new(AtomicU64::new(0)),
-                started: std::time::Instant::now(),
-                clean: false,
-            };
+            // From here the stream is RAW — the decision frame above was the
+            // last framed byte in either direction.
             splice(rd, wr, destination, guard).await;
         }
     }
@@ -1372,6 +1373,77 @@ mod wire_tests {
             "a dead LOCAL destination is a stream fault, never a connection close"
         );
         task.abort();
+    }
+
+    /// Acceptance makes the stream reportable even while admission
+    /// registration is backpressured. The full event channel parks the child
+    /// before splice; tearing down the serving connection at that exact point
+    /// must still emit one zero-byte, non-clean close record. Move the guard
+    /// back below the send and this times out waiting for the record.
+    #[tokio::test]
+    async fn teardown_while_admission_registration_is_backpressured_still_reports() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
+        let closes = Arc::new(Mutex::new(Vec::new()));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let conn = Arc::new(DuplexConn {
+            streams: Mutex::new(vec![Box::new(ours) as Box<dyn MeshStream>]),
+            closes: closes.clone(),
+        });
+        let key = ConnKey { peer: PEER, id: 1 };
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(Event::SshAdmitted {
+            key,
+            target_service: "occupies-channel".into(),
+        })
+        .unwrap();
+        let task = tokio::spawn(serve_ssh_conn(
+            conn,
+            Arc::new(Recording {
+                admit: true,
+                destination,
+                closed: closed.clone(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            key,
+            tx,
+        ));
+
+        let host_keys = open_admitted(&mut theirs).await;
+        assert_eq!(host_keys, vec![HOST_KEY.to_string()]);
+
+        // The child is parked sending the real admission behind the sentinel.
+        // Killing the parent drops its JoinSet and aborts that child exactly as
+        // connection teardown does in production.
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+
+        let (peer, info) = await_record(&closed).await;
+        assert_eq!(peer, PEER);
+        assert_eq!(info.target_service, "ssh");
+        assert_eq!(info.bytes_up, 0);
+        assert_eq!(info.bytes_down, 0);
+        assert!(!info.clean, "registration-wait teardown is not clean");
+        assert_eq!(closed.lock().unwrap().len(), 1, "exactly one report");
+        assert!(closes.lock().unwrap().is_empty());
+
+        match rx.try_recv().unwrap() {
+            Event::SshAdmitted { target_service, .. } => {
+                assert_eq!(target_service, "occupies-channel")
+            }
+            _ => panic!("the sentinel must remain at the head of the full channel"),
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "the parked admission never bypasses registration"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "splice must not connect before admission registration"
+        );
     }
 
     /// **The teardown-report guarantee.** Aborting the serve task mid-splice —
