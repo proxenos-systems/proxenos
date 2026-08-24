@@ -93,6 +93,16 @@ Three pieces, ordered by cost:
    grant plane is the version worth building; a capability-only one is the
    version worth building first.
 
+**Discharged for the ssh plane (2026-08-24, gortyn/2.2):** the fleet-SSH
+dial door (IPC tag 102) relays the target's `DenyReason` string byte-exact
+in its `permission_denied` message when it is one of the twelve registered
+reasons, and `proxenos-ssh dial` prints it on stderr — which OpenSSH
+inherits from a `ProxyCommand`, so the operator reads
+`proxenos-ssh: permission_denied: target <uuid> refused the ssh dial:
+no_matching_grant` directly above ssh's own "Connection closed". Piece 1
+above, for one plane; an unregistered (peer-authored) string is replaced by
+`unregistered_refusal_reason`, never printed.
+
 ## Bounds worth stating up front
 
 - **A reason is not a capability.** Telling a sandbox why it was denied leaks a

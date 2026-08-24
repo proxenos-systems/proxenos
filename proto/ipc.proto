@@ -125,6 +125,19 @@ message ClientFrame {
     // hand every peer holding a query_audit envelope this seat's whole binding
     // graph with no new authorization decision anywhere.
     QueryInstalledGrantsRequest query_installed_grants = 99;
+
+    // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+    // The SECOND mode-switching RPC (the tag-91 contract, verbatim): every
+    // refusal answers Error in RPC mode BEFORE any switch, and the empty OK
+    // IS the switch — the connection then carries SshClientFrame /
+    // SshServerFrame until close. Authority: a client-supplied SshDial
+    // capability (oneof tag 27) whose target set covers the named seat;
+    // admission authority lives on the TARGET (its ssh-admission grant).
+    SshDialRequest ssh_dial = 102;
+    // The KnownHostsCommand read: the pinned sshd host keys for ONE seat.
+    // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the a2a
+    // vocabulary), RAM+file only, never a dial.
+    SshKnownHostsRequest ssh_known_hosts = 103;
   }
 }
 
@@ -202,6 +215,11 @@ message ServerFrame {
     QueryInstalledGrantsResponse query_installed_grants = 99;
     Error error = 100;
     Event event = 101;
+    // ---- gortyn/2.2 (the fleet-SSH dial door): numerically above
+    // Error/Event, which spent 100/101 — oneof tag order is not
+    // wire-significant, and 100/101 stay where every client expects them.
+    SshDialResponse ssh_dial = 102;
+    SshKnownHostsResponse ssh_known_hosts = 103;
   }
 }
 
@@ -1456,4 +1474,89 @@ message JobProto {
   bytes result_payload = 6;
   string error_code = 7;
   string error_message = 8;
+}
+
+// =============================================================================
+// gortyn/2.2: the fleet-SSH dial door (tags 102–103)
+// =============================================================================
+//
+// SshDial (tag 102) asks the local daemon to dial the fleet-SSH bridge
+// (`proxenos/ssh/1`, gortyn/2.1) to one seat and — like SandboxAttach (tag
+// 91) — MODE-SWITCHES the connection after the OK: the daemon answers the
+// empty SshDialResponse, then the connection stops carrying
+// ClientFrame/ServerFrame and becomes a length-prefixed relay of
+// SshClientFrame (client → daemon → mesh stream) / SshServerFrame (mesh
+// stream → daemon → client) until close. The bytes are the SSH client's own
+// transport bytes: proxd never terminates SSH (PRD decision 1). One
+// connection per dial; the connection never returns to RPC mode.
+//
+// The refusal ladder answers Error BEFORE any switch, in this order:
+// bad_request (target_device_uuid not a uuid; target_service not in the
+// closed vocabulary) → unavailable (the dial seam is unset: mesh off, or the
+// pin store is unset) → the SshDial capability check (its own codes) →
+// not_found (the seat is not in the installed authorized set) →
+// unavailable (dial failure) → permission_denied (the target's admission
+// refusal; the message carries the target's append-only DenyReason string
+// BYTE-EXACT when it is one of the registered reasons, else the
+// project-authored `unregistered_refusal_reason`) → internal (protocol
+// fault) → permission_denied (host-key pin mismatch: the message names the
+// seat, the pinned-at time, the pin file and the `ssh-keygen -R` remedy;
+// the dialed stream is dropped pre-splice) → the OK.
+//
+// Post-switch contract: chunks are ≤ 64 KiB in BOTH directions (an oversize
+// stdin_chunk ends the relay with closed{reason: "error"}); `closed` is
+// always the FINAL frame and the daemon closes the connection after it;
+// reason ∈ {"eof", "error", "shutdown"} (append-only: eof = the target
+// closed, error = a stream fault, shutdown = the daemon is stopping);
+// bytes_up/bytes_down are the door's own tallies of relayed payload
+// (client→target / target→client). The client closing its side ends the
+// relay with NO closed frame (nobody to send it to) and the daemon FINs the
+// mesh stream. Seq-2 grants are UNCOUNTED on this door (the named deferred
+// pair: counted ssh budgets + the tag-99 spent-count read).
+
+message SshDialRequest {
+  // The target seat's canonical device uuid — the daemon resolves ONLY
+  // uuids; `<name>.mesh` aliases live in the operator's ssh config.
+  string target_device_uuid = 1;
+  // "" ⇒ "ssh" (the closed TARGET_SERVICES vocabulary; a second service is
+  // an admission-v2 profile, never an in-place widening).
+  string target_service = 2;
+  // The minted SshDial capability (check_supplied_capability).
+  string dial_capability_id = 3;
+}
+
+// Empty: the OK IS the mode switch.
+message SshDialResponse {}
+
+message SshClientFrame {
+  oneof body {
+    bytes stdin_chunk = 1;
+  }
+}
+
+message SshServerFrame {
+  oneof body {
+    bytes output_chunk = 1;
+    SshClosed closed = 2;
+  }
+}
+
+message SshClosed {
+  string reason = 1;    // "eof" | "error" | "shutdown" (append-only)
+  uint64 bytes_up = 2;  // client → target payload bytes relayed
+  uint64 bytes_down = 3;  // target → client payload bytes relayed
+}
+
+// SshKnownHosts (tag 103): the pinned host keys for one seat, for the
+// operator's KnownHostsCommand. `host` tolerates the bare uuid and
+// `<uuid>.mesh`. `lines` are `"<type> <base64>"` — the CLIENT prefixes the
+// exact host token OpenSSH asked for (`%H`), so a non-default port's
+// `[<uuid>.mesh]:port` form matches too. Empty = no pin yet (a state, never
+// an error; OpenSSH then falls back to its own known_hosts policy).
+message SshKnownHostsRequest {
+  string host = 1;
+}
+
+message SshKnownHostsResponse {
+  repeated string lines = 1;
 }

@@ -312,7 +312,7 @@ back into this file.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
 - A writable bind over `~/.ssh` or the daemon's binary dir WARNS at create
-  (threat-model N12), never refuses; lexical overlap, no symlink resolution.
+  (N12), never refuses; lexical overlap, no symlink resolution.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
@@ -537,9 +537,10 @@ back into this file.
   phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
   (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
-- The ssh host-key pin store (`<state_dir>/ssh/host-pins`, known_hosts
-  format, public keys only) pins on first connect, refuses a mismatch
-  PRE-SPLICE naming the seat, re-pins on removal; unset ⇒ `unavailable`.
+- The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract);
+  the pin store (`<state_dir>/ssh/host-pins`, known_hosts format) pins first
+  connect, refuses a mismatch pre-splice naming the seat, re-pins on removal;
+  unset ⇒ `unavailable`; refusal reasons relay only from the registered 12.
 - The cert binds authorization; mutable operational policy lives in the
   coordinator/`ee/` layer (ADR 0012).
 - Self-host has no plaintext mode: backends are localhost-only behind the

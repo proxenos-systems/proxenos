@@ -326,8 +326,13 @@ See also `docs/architecture/capabilities.md`,
   `SystemMetadata`-gated like its nearest twin `QueryAudit` at tag 13; a
   LOCAL read, deliberately absent from the a2a vocabulary, and behind a
   single `require_grant_read` wrapper so the recorded `GrantObserve` split
-  is a one-function edit; full text in the grant-plane section). The
-  network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
+  is a one-function edit; full text in the grant-plane section); **the
+  `gortyn/2.2` fleet-SSH door occupies 102–103** (`SshDial`=102 — the SECOND
+  mode-switching RPC, the tag-91 contract verbatim: every refusal answers in
+  RPC mode before any switch; `SshKnownHosts`=103 — the `KnownHostsCommand`
+  read of the pin store, `SystemMetadata`-gated like the local audit read, a
+  LOCAL read absent from the a2a vocabulary; full text in the mesh section).
+  The network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
   the `recipe_manage = 24` unit-grant variant, and `byzantion/4.3` the
@@ -3201,6 +3206,48 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   without restart, empty served set refused, malformed line fails closed
   naming the line, owner-only modes) and the daemon e2e that reads tag 103
   on a fresh mesh-less daemon (proves the production `set`).
+- **The fleet-SSH dial door (IPC tag 102) refuses ENTIRELY pre-switch and
+  relays the target's refusal only from the registered vocabulary
+  (gortyn/2.2 P2-7/P2-9).** The tag-91 contract verbatim: every rung answers
+  an Error frame in RPC mode and leaves the connection dispatching; the
+  empty OK IS the switch to `SshClientFrame`/`SshServerFrame`. The ladder
+  ORDER is normative: `target_device_uuid` not a uuid → `bad_request`;
+  `target_service` outside `TARGET_SERVICES` (one home for the vocabulary,
+  `""` ⇒ `"ssh"`) → `bad_request`; `Kernel::ssh_dialer` unset (mesh off, or
+  the opt-out build) → `unavailable`; `Kernel::ssh_pins` unset →
+  `unavailable`; the client-supplied `SshDial` capability
+  (`check_supplied_capability`, target-covering, `"ssh_dial"`) → its own
+  codes; then the seam's documented map — `UnknownPeer` → `not_found`,
+  `Unavailable` → `unavailable`, `Refused` → `permission_denied`,
+  `Protocol` → `internal`; then the pin check (mismatch →
+  `permission_denied` naming the seat, the pinned-at time, the file and the
+  `ssh-keygen -R` remedy — `failed_precondition` does not exist: the eight
+  wire codes are append-only and this is a trust refusal, not a transient;
+  the dialed stream is dropped pre-splice, landing the zero-byte
+  `clean = false` flow row by design). A `Refused` reason reaches the
+  operator BYTE-EXACT iff it is one of the twelve registered `DenyReason`
+  strings (`GRANT_DENIAL_REASONS`); any other peer-authored string is
+  replaced by the project-authored `unregistered_refusal_reason` — the
+  tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
+  the whole vocabulary without ever printing untrusted bytes. Post-switch:
+  chunks ≤ 64 KiB both ways (an oversize inbound chunk ends the relay
+  `closed{error}`); `SshClosed.reason` ∈ {`eof`, `error`, `shutdown`} is
+  append-only and `closed` is always the final frame; the byte counts are
+  the door's own tallies; a vanished client gets no frame and the door
+  FINs the mesh stream. The relay runs INLINE on the connection task (the
+  attach-relay precedent) so the dialed stream's flow-audit guard drops
+  before the daemon's connection drain reaches the flow-audit pump; the
+  session closes with reason `ssh_closed`. NO new audit kind: the trail is
+  `capability.issued` (the mint) + `capability.checked` (the door) +
+  `ssh.stream_closed` (the guard) — the 58 total stands. Seq-2 grants are
+  UNCOUNTED on this door (`GrantLedger` untouched, no per-dial budget): the
+  named deferred pair is counted ssh budgets + the tag-99 spent-count read.
+  Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
+  code AND message, then a `Ping` still answers), the unset-seam tests, the
+  relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
+  `ssh_dial_error_wire_codes_are_the_pinned_table`,
+  `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
+  (tag 103 answers EMPTY, tag 102 answers `unavailable`).
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no

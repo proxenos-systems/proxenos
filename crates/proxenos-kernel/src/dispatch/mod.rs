@@ -34,6 +34,7 @@
 //! | 92–95 | [`jobs`] | async jobs |
 //! | 96, 98 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
 //! | 99 | [`grants`] | the installed-grants read (gortyn/1.1) |
+//! | 102–103 | [`ssh`] | the fleet-SSH dial door + the known-hosts read (gortyn/2.2) |
 //!
 //! **To add an RPC:** add the match arm in [`run_dispatch`] here, and the
 //! `handle_*` fn in the submodule for its tag range. Thread `Requestor`
@@ -97,6 +98,7 @@ mod recipes;
 mod routing;
 mod sandbox;
 mod shared;
+mod ssh;
 
 // Re-export the per-subsystem handlers + helpers so `run_dispatch`'s arms
 // (and the cross-submodule helper calls each submodule reaches through its
@@ -111,6 +113,7 @@ use recipes::*;
 use routing::*;
 use sandbox::*;
 use shared::*;
+use ssh::*;
 
 /// Server-side cap on a single `QueryAudit` response. Keeps a malicious
 /// or unbounded client from forcing the daemon to materialise an
@@ -642,6 +645,21 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::QueryInstalledGrants(_)) => {
                 handle_query_installed_grants(&mut ctx).await?;
+            }
+            // ---- gortyn/2.2 (the fleet-SSH dial door) ----
+            Some(proto::client_frame::Body::SshDial(req)) => {
+                // The second mode-switching RPC (the tag-91 contract): on
+                // success the relay has consumed the connection, so exit
+                // the dispatch loop and let the normal session teardown
+                // run; on any refusal the handler already answered an
+                // Error frame and the connection stays in RPC mode.
+                if handle_ssh_dial(&mut ctx, req).await? {
+                    *close_reason = "ssh_closed";
+                    return Ok(());
+                }
+            }
+            Some(proto::client_frame::Body::SshKnownHosts(req)) => {
+                handle_ssh_known_hosts(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
