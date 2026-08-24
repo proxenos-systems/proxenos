@@ -1,0 +1,613 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `proxenos-ssh enable`: the `~/.ssh/config.d/proxenos` include and the
+//! ONE line `~/.ssh/config` needs to reach it. Pure functions render and
+//! repair; one writer touches the filesystem, owner-only, tmp+rename.
+//!
+//! The include is a `Match host "*.mesh"` block — ssh's own alias
+//! resolution happens first, so an operator's `Host odin` with
+//! `HostName <uuid>.mesh` routes here. The `Include` must sit BEFORE the
+//! first `Host`/`Match` block of `config`: an Include inside a block
+//! applies only to that block, which is the silent failure `repair_include`
+//! exists to fix.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail};
+
+/// The line `~/.ssh/config` needs — relative, as ssh resolves `Include`
+/// against `~/.ssh` for a user config.
+pub const INCLUDE_LINE: &str = "Include config.d/proxenos";
+
+/// What `enable` did to one path — `main` prints one line per entry.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Wrote,
+    MovedInclude,
+    Unchanged,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Written {
+    pub path: PathBuf,
+    pub outcome: Outcome,
+}
+
+impl fmt::Display for Written {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = self.path.display();
+        match self.outcome {
+            Outcome::Wrote => write!(f, "wrote {path}"),
+            Outcome::MovedInclude => write!(f, "moved Include to the top of {path}"),
+            Outcome::Unchanged => write!(f, "unchanged {path}"),
+        }
+    }
+}
+
+/// `~/.ssh` — `HOME`, else `USERPROFILE` (Windows).
+pub fn ssh_dir() -> Result<PathBuf> {
+    ssh_dir_from(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
+}
+
+/// The pure half of [`ssh_dir`]: the first non-empty of the two, joined
+/// with `.ssh`. Split out so both arms are testable without mutating the
+/// test process's environment.
+fn ssh_dir_from(home: Option<OsString>, userprofile: Option<OsString>) -> Result<PathBuf> {
+    let home = home
+        .filter(|h| !h.is_empty())
+        .or_else(|| userprofile.filter(|h| !h.is_empty()))
+        .context("neither HOME nor USERPROFILE is set")?;
+    Ok(PathBuf::from(home).join(".ssh"))
+}
+
+/// This executable, as the include will name it. Canonicalized on Unix
+/// (absolute, symlink-free — the include outlives a moved cwd); NOT on
+/// Windows, where `canonicalize` yields a `\\?\` path ssh cannot run.
+pub fn client_exe() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("locate this executable")?;
+    #[cfg(unix)]
+    let exe = exe
+        .canonicalize()
+        .with_context(|| format!("canonicalize {}", exe.display()))?;
+    Ok(exe)
+}
+
+/// The golden include text for a client at `exe`.
+pub fn render_include(exe: &Path) -> String {
+    let exe = exe.display();
+    format!(
+        r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
+# Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
+# ~/.ssh/config, never in this file.
+#
+# Every host ending in `.mesh` is dialed through the local proxd, over the
+# encrypted fleet mesh, to a seat the local grant set admits. proxd
+# resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
+# it (template at the bottom). `*.mesh` is a glob -- any hostname ending
+# in `.mesh`, a real DNS name included, takes this route.
+Match host "*.mesh"
+    ProxyCommand "{exe}" dial %h
+    KnownHostsCommand "{exe}" known-hosts %H
+    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
+    # broker the agent through proxd; until then ssh's own agent applies.
+    #
+    # Recommended: multiplex, so one mesh dial serves later sessions to
+    # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
+    # a refused dial shows only on the MASTER's terminal.
+    #ControlMaster auto
+    #ControlPath ~/.ssh/proxenos-%C
+    #ControlPersist 10m
+
+# Alias template (goes in ~/.ssh/config, not here):
+#Host odin
+#    HostName 00000000-0000-4000-8000-000000000000.mesh
+#    User operator
+"#
+    )
+}
+
+/// The new `config` text, or `None` when the existing one already
+/// includes `config.d/proxenos` globally. Absent → the one line; present
+/// without a covering `Include` → the line prepended; present with it
+/// AFTER the first `Host`/`Match` → exactly that line moved to the top,
+/// every other byte preserved.
+pub fn repair_include(existing: Option<&str>) -> Option<String> {
+    let Some(text) = existing else {
+        return Some(format!("{INCLUDE_LINE}\n"));
+    };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let first_block = lines.iter().position(|l| is_block_start(l));
+    let include = lines.iter().position(|l| is_covering_include(l));
+    match (include, first_block) {
+        (None, _) => Some(format!("{INCLUDE_LINE}\n{text}")),
+        (Some(i), Some(b)) if i > b => {
+            let mut out = String::with_capacity(text.len() + 1);
+            out.push_str(lines[i]);
+            if !lines[i].ends_with('\n') {
+                out.push('\n');
+            }
+            for (k, line) in lines.iter().enumerate() {
+                if k != i {
+                    out.push_str(line);
+                }
+            }
+            Some(out)
+        }
+        (Some(_), _) => None,
+    }
+}
+
+/// ssh_config's `keyword value` / `keyword=value` split; `None` for blank
+/// and comment lines.
+fn keyword_and_value(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (keyword, rest) = line.split_once(|c: char| c.is_whitespace() || c == '=')?;
+    Some((
+        keyword,
+        rest.trim_matches(|c: char| c.is_whitespace() || c == '='),
+    ))
+}
+
+fn is_block_start(line: &str) -> bool {
+    matches!(keyword_and_value(line), Some((k, _))
+        if k.eq_ignore_ascii_case("Host") || k.eq_ignore_ascii_case("Match"))
+}
+
+/// An `Include` whose patterns reach `config.d/proxenos` — the file
+/// itself or the `config.d/*` glob, with or without the `~/.ssh/` prefix.
+fn is_covering_include(line: &str) -> bool {
+    let Some((keyword, value)) = keyword_and_value(line) else {
+        return false;
+    };
+    keyword.eq_ignore_ascii_case("Include")
+        && value.split_whitespace().any(|pattern| {
+            let pattern = pattern.trim_matches('"');
+            let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
+            pattern == "config.d/proxenos" || pattern == "config.d/*"
+        })
+}
+
+/// The writer. `config.d/proxenos` is refused when it exists with other
+/// content unless `force`; `config` is never force-overwritten — only the
+/// Include line moves or appears, and its mode is preserved.
+pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
+    let config_d = ssh_dir.join("config.d");
+    create_private_dir(ssh_dir)?;
+    create_private_dir(&config_d)?;
+
+    let include_path = config_d.join("proxenos");
+    let golden = render_include(exe);
+    let include = match read_optional(&include_path)? {
+        Some(existing) if existing == golden => Outcome::Unchanged,
+        Some(_) if !force => bail!(
+            "{} exists with different content; re-run with --force to overwrite it",
+            include_path.display()
+        ),
+        _ => {
+            write_atomic(&include_path, &golden, None)?;
+            Outcome::Wrote
+        }
+    };
+
+    let config_path = ssh_dir.join("config");
+    let existing = read_optional(&config_path)?;
+    let config = match repair_include(existing.as_deref()) {
+        None => Outcome::Unchanged,
+        Some(repaired) => {
+            let outcome = match &existing {
+                Some(text) if text.lines().any(is_covering_include) => Outcome::MovedInclude,
+                _ => Outcome::Wrote,
+            };
+            let mode = existing
+                .is_some()
+                .then(|| std::fs::metadata(&config_path).map(|m| m.permissions()))
+                .transpose()
+                .with_context(|| format!("stat {}", config_path.display()))?;
+            write_atomic(&config_path, &repaired, mode)?;
+            outcome
+        }
+    };
+
+    Ok(vec![
+        Written {
+            path: include_path,
+            outcome: include,
+        },
+        Written {
+            path: config_path,
+            outcome: config,
+        },
+    ])
+}
+
+/// `mkdir -p`, 0700 when THIS call created it (an existing dir's mode is
+/// the operator's).
+fn create_private_dir(dir: &Path) -> Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("chmod 0700 {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+fn read_optional(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// Owner-only tmp + rename (the pin store's `write_atomic` shape). `perms`
+/// re-applies an existing file's mode before the rename.
+fn write_atomic(path: &Path, text: &str, perms: Option<std::fs::Permissions>) -> Result<()> {
+    let dir = path
+        .parent()
+        .with_context(|| format!("{} has no parent", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .with_context(|| format!("{} has no file name", path.display()))?;
+    let tmp = dir.join(format!(".{name}.proxenos-tmp"));
+    match std::fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("remove stale {}", tmp.display())),
+    }
+    #[cfg(unix)]
+    let mut f = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .with_context(|| format!("create {}", tmp.display()))?
+    };
+    #[cfg(windows)]
+    let mut f = proxenos_ipc::create_owner_only_file(&tmp)
+        .with_context(|| format!("create {}", tmp.display()))?;
+    f.write_all(text.as_bytes())
+        .and_then(|()| f.sync_all())
+        .with_context(|| format!("write {}", tmp.display()))?;
+    if let Some(perms) = perms {
+        f.set_permissions(perms)
+            .with_context(|| format!("restore the mode of {}", path.display()))?;
+    }
+    drop(f);
+    std::fs::rename(&tmp, path)
+        .with_context(|| format!("rename {} → {}", tmp.display(), path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXE: &str = "/opt/proxenos/bin/proxenos-ssh";
+
+    fn exe() -> PathBuf {
+        PathBuf::from(EXE)
+    }
+
+    #[test]
+    fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
+        let text = render_include(&exe());
+        assert!(text.contains("Match host \"*.mesh\"\n"));
+        assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial %h\n")));
+        assert!(text.contains(&format!("    KnownHostsCommand \"{EXE}\" known-hosts %H\n")));
+        // The reserved slot, the mux note, the glob caveat, the alias
+        // template — each present, each as a comment.
+        for needle in [
+            "# IdentityAgent: reserved",
+            "#ControlMaster auto",
+            "never spawn the ProxyCommand",
+            "`*.mesh` is a glob",
+            "#Host odin\n#    HostName 00000000-0000-4000-8000-000000000000.mesh\n",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?}");
+        }
+        // Exactly two directives are live; everything else is a comment,
+        // a blank, or the Match line.
+        let live: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        assert_eq!(live.len(), 3, "{live:?}");
+        assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn written_renders_the_three_operator_lines() {
+        let path = PathBuf::from("/x/.ssh/config");
+        let line = |outcome| {
+            Written {
+                path: path.clone(),
+                outcome,
+            }
+            .to_string()
+        };
+        assert_eq!(line(Outcome::Wrote), "wrote /x/.ssh/config");
+        assert_eq!(
+            line(Outcome::MovedInclude),
+            "moved Include to the top of /x/.ssh/config"
+        );
+        assert_eq!(line(Outcome::Unchanged), "unchanged /x/.ssh/config");
+    }
+
+    #[test]
+    fn ssh_dir_prefers_a_non_empty_home_then_userprofile_then_refuses() {
+        let p = |s: &str| Some(OsString::from(s));
+        assert_eq!(
+            ssh_dir_from(p("/home/me"), p("C:\\Users\\me")).unwrap(),
+            PathBuf::from("/home/me/.ssh")
+        );
+        assert_eq!(
+            ssh_dir_from(p(""), p("C:\\Users\\me")).unwrap(),
+            PathBuf::from("C:\\Users\\me/.ssh")
+        );
+        assert_eq!(
+            ssh_dir_from(None, p("C:\\Users\\me")).unwrap(),
+            PathBuf::from("C:\\Users\\me/.ssh")
+        );
+        assert!(ssh_dir_from(p(""), p("")).is_err());
+        assert!(ssh_dir_from(None, None).is_err());
+        // The env-reading wrapper agrees with the pure half for THIS
+        // process's environment (read, never mutated).
+        assert_eq!(
+            ssh_dir().ok(),
+            ssh_dir_from(std::env::var_os("HOME"), std::env::var_os("USERPROFILE")).ok()
+        );
+    }
+
+    #[test]
+    fn client_exe_is_this_absolute_existing_binary() {
+        let exe = client_exe().unwrap();
+        assert!(exe.is_absolute(), "{exe:?}");
+        assert!(exe.is_file(), "{exe:?}");
+        assert_eq!(
+            exe.file_name(),
+            std::env::current_exe().unwrap().file_name(),
+            "the same binary, only the path shape may differ"
+        );
+    }
+
+    #[test]
+    fn keyword_and_value_splits_ssh_config_lines() {
+        let rows: [(&str, Option<(&str, &str)>); 9] = [
+            ("Host a", Some(("Host", "a"))),
+            (
+                "  Include config.d/proxenos  ",
+                Some(("Include", "config.d/proxenos")),
+            ),
+            (
+                "Include=config.d/proxenos",
+                Some(("Include", "config.d/proxenos")),
+            ),
+            (
+                "Include = config.d/proxenos",
+                Some(("Include", "config.d/proxenos")),
+            ),
+            ("Match all", Some(("Match", "all"))),
+            ("Host", None),
+            ("", None),
+            ("   ", None),
+            ("# Host a", None),
+        ];
+        for (line, want) in rows {
+            assert_eq!(keyword_and_value(line), want, "{line:?}");
+        }
+        assert!(!is_block_start("# Host a"));
+        assert!(!is_block_start("User me"));
+        assert!(is_block_start("host a"));
+        assert!(is_block_start("  MATCH all"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unremovable_stale_tmp_is_reported_as_such_not_as_a_create_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let config_d = ssh.join("config.d");
+        std::fs::create_dir_all(&config_d).unwrap();
+        // A DIRECTORY where the tmp file goes: remove_file fails with
+        // something other than NotFound, and that is the step named.
+        std::fs::create_dir(config_d.join(".proxenos.proxenos-tmp")).unwrap();
+        let err = format!("{:#}", enable(&ssh, &exe(), false).unwrap_err());
+        assert!(err.contains("remove stale"), "{err}");
+        assert!(!config_d.join("proxenos").exists(), "nothing was written");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_optional_passes_a_real_read_error_through() {
+        let dir = tempfile::tempdir().unwrap();
+        // Absent is a state; a directory where a file should be is an
+        // error (EISDIR), never "absent".
+        assert_eq!(read_optional(&dir.path().join("nope")).unwrap(), None);
+        assert!(read_optional(dir.path()).is_err());
+    }
+
+    #[test]
+    fn repair_include_table() {
+        let host_first = "Host *\n    ServerAliveInterval 30\nInclude config.d/proxenos\n";
+        let match_first = "Match all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n";
+        let rows: [(Option<&str>, Option<&str>); 10] = [
+            (None, Some("Include config.d/proxenos\n")),
+            (Some(""), Some("Include config.d/proxenos\n")),
+            (
+                Some("# just a comment\n"),
+                Some("Include config.d/proxenos\n# just a comment\n"),
+            ),
+            (
+                Some("Host *\n  User me\n"),
+                Some("Include config.d/proxenos\nHost *\n  User me\n"),
+            ),
+            (
+                Some(host_first),
+                Some("Include config.d/proxenos\nHost *\n    ServerAliveInterval 30\n"),
+            ),
+            (Some("Include config.d/proxenos\nHost *\n  User me\n"), None),
+            // Comments before a global Include do not make it "buried".
+            (
+                Some("# mine\n\nInclude config.d/proxenos\nHost *\n  User me\n"),
+                None,
+            ),
+            (Some("include \"config.d/*\"\n\nHost a\n"), None),
+            (
+                Some(match_first),
+                Some("  Include ~/.ssh/config.d/*\nMatch all\nHost x\n  User y\n"),
+            ),
+            // A non-covering Include is not ours: prepend.
+            (
+                Some("Include config.d/work\nHost a\n"),
+                Some("Include config.d/proxenos\nInclude config.d/work\nHost a\n"),
+            ),
+        ];
+        for (existing, want) in rows {
+            assert_eq!(
+                repair_include(existing).as_deref(),
+                want,
+                "existing = {existing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_moved_include_preserves_every_other_byte_and_terminates_the_line() {
+        // The Include is the LAST line, unterminated, indented, CRLF tail
+        // above it: the move keeps the tail byte-exact and adds only the
+        // newline the moved line lacked.
+        let existing = "Host a\r\n  User me\r\n\tInclude   config.d/proxenos";
+        let got = repair_include(Some(existing)).unwrap();
+        assert_eq!(
+            got,
+            "\tInclude   config.d/proxenos\nHost a\r\n  User me\r\n"
+        );
+        // Idempotent: the repaired text is already global.
+        assert_eq!(repair_include(Some(&got)), None);
+    }
+
+    #[test]
+    fn enable_writes_then_reports_unchanged_and_refuses_a_drifted_include_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let include = ssh.join("config.d").join("proxenos");
+        let config = ssh.join("config");
+
+        let first = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(
+            first,
+            vec![
+                Written {
+                    path: include.clone(),
+                    outcome: Outcome::Wrote
+                },
+                Written {
+                    path: config.clone(),
+                    outcome: Outcome::Wrote
+                },
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&include).unwrap(),
+            render_include(&exe())
+        );
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            "Include config.d/proxenos\n"
+        );
+
+        let second = enable(&ssh, &exe(), false).unwrap();
+        assert!(
+            second.iter().all(|w| w.outcome == Outcome::Unchanged),
+            "{second:?}"
+        );
+
+        std::fs::write(&include, "# hand-edited\n").unwrap();
+        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        assert!(err.contains("--force"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&include).unwrap(),
+            "# hand-edited\n"
+        );
+
+        let forced = enable(&ssh, &exe(), true).unwrap();
+        assert_eq!(forced[0].outcome, Outcome::Wrote);
+        assert_eq!(forced[1].outcome, Outcome::Unchanged);
+        assert_eq!(
+            std::fs::read_to_string(&include).unwrap(),
+            render_include(&exe())
+        );
+    }
+
+    #[test]
+    fn enable_moves_a_buried_include_and_leaves_the_rest_of_config_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        std::fs::write(&config, "Host *\n  User me\n  Include config.d/proxenos\n").unwrap();
+
+        let written = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(written[1].outcome, Outcome::MovedInclude);
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            "  Include config.d/proxenos\nHost *\n  User me\n"
+        );
+        // `--force` never applies to config: a second run with it is a
+        // no-op on the now-global Include.
+        let again = enable(&ssh, &exe(), true).unwrap();
+        assert_eq!(again[1].outcome, Outcome::Unchanged);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enable_creates_owner_only_paths_and_preserves_an_existing_config_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let written = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(mode(&ssh), 0o700);
+        assert_eq!(mode(&ssh.join("config.d")), 0o700);
+        assert_eq!(mode(&written[0].path), 0o600);
+        assert_eq!(mode(&written[1].path), 0o600, "a NEW config is owner-only");
+
+        // An operator's 0644 config keeps its mode through the rewrite.
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        std::fs::write(&config, "Host a\n").unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let written = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(written[1].outcome, Outcome::Wrote);
+        assert_eq!(mode(&config), 0o644);
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            "Include config.d/proxenos\nHost a\n"
+        );
+        // No tmp file survives.
+        assert!(std::fs::read_dir(&ssh).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".proxenos-tmp")
+        }));
+    }
+}

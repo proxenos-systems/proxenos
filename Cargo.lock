@@ -5911,6 +5911,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-ssh"
+version = "0.24.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "proxenos-capabilities",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-store",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "proxenos-store"
 version = "0.24.1"
 dependencies = [

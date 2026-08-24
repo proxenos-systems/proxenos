@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `proxenos-ssh` — the OpenSSH `ProxyCommand` / `KnownHostsCommand`
+//! client for the Proxenos fleet-SSH bridge (gortyn/2.2 P2-10).
+//!
+//! Three subcommands, one per hook: `dial <host>` (the ProxyCommand: dial
+//! one seat through the local proxd and relay ssh's OWN transport bytes
+//! over stdio — proxd never terminates SSH), `known-hosts <host>` (the
+//! KnownHostsCommand: the seat's pinned host keys), and `enable` (write
+//! the `~/.ssh/config.d/proxenos` include and make sure `~/.ssh/config`
+//! reaches it). No `unsafe`, no raw mode, no signal handling: ssh owns
+//! the terminal.
+//!
+//! Exit codes: `0` · `255` for anything ssh should read as "the proxy
+//! failed" (a refused or failed dial, an unreachable daemon) · `2` for
+//! clap usage · `1` for a refused `enable`. Every failure is ONE stderr
+//! line prefixed `proxenos-ssh:` — ssh inherits the ProxyCommand's stderr,
+//! so that line is what the operator reads (future/0096).
+
+mod cli;
+mod dial;
+mod enable;
+mod host_token;
+
+use anyhow::Context as _;
+use clap::Parser as _;
+use proxenos_ipc::Connection;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let args = cli::Args::parse();
+    let code = match run(args).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("proxenos-ssh: {}", render_chain(&e));
+            dial::EXIT_FAILURE
+        }
+    };
+    std::process::exit(code);
+}
+
+/// `{e:#}` minus the echo: `IpcError`'s Display already embeds its
+/// source, and the alternate form would print that cause a second time.
+/// A cause whose text its parent already contains is skipped.
+fn render_chain(e: &anyhow::Error) -> String {
+    let mut out = String::new();
+    let mut parent: Option<String> = None;
+    for cause in e.chain() {
+        let text = cause.to_string();
+        if parent.as_deref().is_some_and(|p| p.contains(&text)) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
+        out.push_str(&text);
+        parent = Some(text);
+    }
+    out
+}
+
+async fn run(args: cli::Args) -> anyhow::Result<i32> {
+    match &args.command {
+        cli::Command::Enable { force } => Ok(run_enable(*force)),
+        cli::Command::Dial { host } => {
+            let uuid = host_token::parse_host_token(host)?;
+            let mut conn = connect(&args).await?;
+            dial::dial(&mut conn, &uuid).await
+        }
+        cli::Command::KnownHosts { host } => {
+            let uuid = match host_token::parse_host_token(host) {
+                Ok(uuid) => uuid,
+                Err(e) => {
+                    // OpenSSH may ask for names this hook does not own (a
+                    // broader Match, or `%I` pre-KEX forms). A non-zero
+                    // exit TERMINATES the connection, so "not ours" is an
+                    // honest empty answer, not a failure.
+                    eprintln!(
+                        "proxenos-ssh: known-hosts: no pins from proxenos for {host:?}: {}",
+                        render_chain(&e)
+                    );
+                    return Ok(dial::EXIT_OK);
+                }
+            };
+            // An unreachable daemon is deliberately LOUD (255): a silent
+            // empty answer would let ssh fall back to its own policy and
+            // degrade the pin to trust-on-first-use.
+            let mut conn = connect(&args).await?;
+            dial::known_hosts(&mut conn, host, &uuid).await
+        }
+    }
+}
+
+/// `enable` never connects: it is pure filesystem work on `~/.ssh`.
+fn run_enable(force: bool) -> i32 {
+    let written = enable::ssh_dir()
+        .and_then(|dir| enable::client_exe().map(|exe| (dir, exe)))
+        .and_then(|(dir, exe)| enable::enable(&dir, &exe, force));
+    match written {
+        Ok(written) => {
+            for w in written {
+                println!("{w}");
+            }
+            dial::EXIT_OK
+        }
+        Err(e) => {
+            eprintln!("proxenos-ssh: enable: {}", render_chain(&e));
+            1
+        }
+    }
+}
+
+// Socket discovery is the test-client's: `--socket` ▸ `--state-dir` ▸
+// `default_state_dir()`, then `<state_dir>/socket-path` (Unix); `--pipe` ▸
+// `default_pipe_name()` (Windows).
+#[cfg(unix)]
+async fn connect(args: &cli::Args) -> anyhow::Result<Connection> {
+    let socket_path = match &args.socket {
+        Some(p) => p.clone(),
+        None => {
+            let state_dir = match &args.state_dir {
+                Some(p) => p.clone(),
+                None => proxenos_store::default_state_dir().context("resolve the state dir")?,
+            };
+            let discovery = state_dir.join("socket-path");
+            let raw = std::fs::read_to_string(&discovery).with_context(|| {
+                format!(
+                    "read {} (is proxd running with this state dir?)",
+                    discovery.display()
+                )
+            })?;
+            std::path::PathBuf::from(raw.trim())
+        }
+    };
+    Connection::connect(&socket_path)
+        .await
+        .with_context(|| format!("connect to proxd at {}", socket_path.display()))
+}
+
+#[cfg(windows)]
+async fn connect(args: &cli::Args) -> anyhow::Result<Connection> {
+    let pipe_name = args.pipe.clone().unwrap_or_else(|| {
+        proxenos_ipc::default_pipe_name()
+            .to_string_lossy()
+            .into_owned()
+    });
+    Connection::connect_pipe(&pipe_name)
+        .await
+        .with_context(|| format!("connect to proxd pipe {pipe_name}"))
+}
