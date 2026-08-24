@@ -493,7 +493,13 @@ pub(crate) enum Event {
     /// `ConnKind::Ssh`, whose `WeDialed` arm registers `Serving::Nothing`
     /// (gortyn/2.1 P2-1) — membership/ceiling sweeps cover it; the grant
     /// sweep is target-side by direction and never judges it.
-    SshOutbound { conn: Arc<dyn MeshConn> },
+    SshOutbound {
+        conn: Arc<dyn MeshConn>,
+        /// Completion acknowledgment: `true` only after the connection is
+        /// retained in the registry and the insert-then-current-set check
+        /// succeeds. The dial leg must not open a stream before this fires.
+        registered: oneshot::Sender<bool>,
+    },
     /// An inbound coord `Publish` (byzantion/5.4 — the embedded
     /// [`CoordInstallSink`] sends these from `serve_conn` tasks): the loop
     /// runs the ONE install gate (`SnapshotSource::Publish`) and, on
@@ -2361,8 +2367,10 @@ impl SupervisorCore {
     /// share the registry so the epoch sweep tears them down like any other,
     /// but never feed presence derivation. Any other ALPN is closed unread
     /// (fail closed; the endpoint binds only known ALPNs, so reaching that
-    /// arm is a transport invariant violation, logged loudly).
-    fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) {
+    /// arm is a transport invariant violation, logged loudly). Returns true
+    /// only when the inserted entry survives the immediate current-set
+    /// check; the ssh fresh-dial acknowledgment relies on this completion.
+    fn register(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
             ConnKind::Presence
@@ -2382,7 +2390,7 @@ impl SupervisorCore {
                 "unexpected ALPN; closing unread"
             );
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
-            return;
+            return false;
         };
         // Fail closed: an a2a/inference/coord connection can only exist
         // when the ALPN was offered, which start() gates on a configured
@@ -2408,7 +2416,7 @@ impl SupervisorCore {
                         "a2a connection without a configured handler; closing"
                     );
                     conn.close(CLOSE_PROTOCOL_ERROR, b"a2a-not-served");
-                    return;
+                    return false;
                 }
             },
             ConnKind::Inference => match direction {
@@ -2422,7 +2430,7 @@ impl SupervisorCore {
                             "inference connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"inference-not-served");
-                        return;
+                        return false;
                     }
                 },
             },
@@ -2435,7 +2443,7 @@ impl SupervisorCore {
                         "coord connection without serve_coordinator; closing"
                     );
                     conn.close(CLOSE_PROTOCOL_ERROR, b"coord-not-served");
-                    return;
+                    return false;
                 }
             },
             // gortyn/1.1 (serving) + gortyn/2.1 P2-1 (dialing). The serving
@@ -2463,7 +2471,7 @@ impl SupervisorCore {
                             "ssh connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
-                        return;
+                        return false;
                     }
                 },
             },
@@ -2574,12 +2582,16 @@ impl SupervisorCore {
             .unwrap_or(false);
         if !authorized {
             self.terminate(key, Input::Revoked, None);
+            return false;
         }
+        true
     }
 
     pub(crate) fn on_event(&mut self, ev: Event) {
         match ev {
-            Event::Accepted(conn) => self.register(Arc::from(conn), Direction::TheyDialed),
+            Event::Accepted(conn) => {
+                self.register(Arc::from(conn), Direction::TheyDialed);
+            }
             Event::Dialed { peer, conn } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
                     state.attempt = 0;
@@ -2794,7 +2806,9 @@ impl SupervisorCore {
                     }
                 }
             }
-            Event::InferenceOutbound { conn } => self.register(conn, Direction::WeDialed),
+            Event::InferenceOutbound { conn } => {
+                self.register(conn, Direction::WeDialed);
+            }
             Event::SshDial {
                 peer_device_uuid,
                 target_service,
@@ -2829,7 +2843,10 @@ impl SupervisorCore {
                     }
                 }
             }
-            Event::SshOutbound { conn } => self.register(conn, Direction::WeDialed),
+            Event::SshOutbound { conn, registered } => {
+                let retained = self.register(conn, Direction::WeDialed);
+                let _ = registered.send(retained);
+            }
             Event::SshAdmitted {
                 key,
                 target_service,
@@ -9029,9 +9046,15 @@ mod tests {
         assert!(core.try_install(&snap1, SnapshotSource::File).installed());
 
         let conn = StubConn::with_alpn(id_d, SSH_ALPN);
+        let (registered, registration) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: Arc::new(conn.clone()),
+            registered,
         });
+        assert!(
+            !registration.await.unwrap(),
+            "the completion acknowledgment refuses a connection removed by the current-set check"
+        );
         assert_eq!(
             conn.closes(),
             vec![(CLOSE_REVOKED, b"revoked".to_vec())],

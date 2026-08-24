@@ -673,25 +673,66 @@ pub(crate) async fn dial(
     // must cover the stream's whole life — `register()`'s insert-then-check
     // tears down a revoked peer's fresh conn immediately, killing the
     // stream below.
-    if loop_tx
-        .send(Event::SshOutbound { conn: conn.clone() })
-        .await
-        .is_err()
-    {
-        conn.close(CLOSE_SHUTDOWN, b"shutdown");
-        let _ = reply.send(Err(A2aCallError::SupervisorStopped));
-        return;
-    }
-    match conn.open_stream().await {
+    match open_registered_stream(conn.clone(), &loop_tx).await {
         Ok(stream) => {
             let _ = reply.send(handshake(&*conn, stream, &target_service).await);
         }
         Err(e) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(e));
         }
     }
-    // The registry owns the connection from here (watcher + sweep); this
-    // leg deliberately drops its handle without closing.
+    // After a positive acknowledgment the registry owns the connection
+    // (watcher + sweep), so this leg deliberately drops its handle without
+    // closing. Rejection and shutdown close it before returning above.
+}
+
+/// Funnel a fresh ssh connection through the supervisor registry before its
+/// first stream is opened. The acknowledgment is the ordering boundary: a
+/// successful channel send only queues the event and says nothing about
+/// whether `register()` has completed its insert-then-current-set check.
+async fn open_registered_stream(
+    conn: Arc<dyn MeshConn>,
+    loop_tx: &mpsc::Sender<Event>,
+) -> Result<Box<dyn MeshStream>, A2aCallError> {
+    let (registration_complete, registered) = oneshot::channel();
+    if loop_tx
+        .send(Event::SshOutbound {
+            conn: conn.clone(),
+            registered: registration_complete,
+        })
+        .await
+        .is_err()
+    {
+        conn.close(CLOSE_SHUTDOWN, b"shutdown");
+        return Err(A2aCallError::SupervisorStopped);
+    }
+    let retained = tokio::select! {
+        result = registered => match result {
+            Ok(retained) => retained,
+            Err(_) => {
+                conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                return Err(A2aCallError::SupervisorStopped);
+            }
+        },
+        // `run()` closes the receiver before draining leaf tasks. Observe
+        // that directly so a queued SshOutbound cannot make shutdown wait
+        // for the drain timeout while this task waits on its undelivered ack.
+        _ = loop_tx.closed() => {
+            conn.close(CLOSE_SHUTDOWN, b"shutdown");
+            return Err(A2aCallError::SupervisorStopped);
+        }
+    };
+    if !retained {
+        // `register()` already removed and closed the connection. Keep the
+        // dial leg from touching it, and classify the mid-dial revocation as
+        // reachability rather than a target admission refusal.
+        return Err(A2aCallError::Unreachable(
+            "peer left the installed authorized set during ssh dial".into(),
+        ));
+    }
+    conn.open_stream()
+        .await
+        .map_err(|e| A2aCallError::Unreachable(e.to_string()))
 }
 
 /// The dialer's half of the one-frame handshake, shared by the cached and
@@ -1430,6 +1471,115 @@ mod dial_tests {
         }
     }
 
+    /// The completion acknowledgment, not the channel enqueue, is the
+    /// register-before-first-use boundary. Holding that acknowledgment must
+    /// leave the seeded stream untouched; a mutant that opens immediately
+    /// after `send()` pops it before the assertion and is convicted without
+    /// relying on scheduler timing.
+    #[tokio::test]
+    async fn a_fresh_stream_stays_unopened_until_registration_completes() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(async move { open_registered_stream(conn_for_open, &loop_tx).await });
+
+        let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
+            .await
+            .expect("the registration event is queued within the bound")
+            .expect("the registration channel stays open");
+        let Event::SshOutbound { registered, .. } = event else {
+            panic!("expected SshOutbound");
+        };
+        assert_eq!(
+            conn.streams.lock().unwrap().len(),
+            1,
+            "no stream opens while registration is merely queued"
+        );
+        assert!(
+            !open.is_finished(),
+            "the fresh-open task remains parked on registration completion"
+        );
+
+        registered.send(true).unwrap();
+        let stream = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("the acknowledged open completes within the bound")
+            .unwrap()
+            .expect("a retained connection opens its first stream");
+        assert!(
+            conn.streams.lock().unwrap().is_empty(),
+            "the stream opens only after the positive acknowledgment"
+        );
+        drop(stream);
+    }
+
+    /// Rejection is also a completed registration outcome: `register()` has
+    /// already removed and closed the fresh connection, so the dial leg must
+    /// refuse without attempting a stream on it.
+    #[tokio::test]
+    async fn a_rejected_fresh_registration_never_opens_a_stream() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(async move { open_registered_stream(conn_for_open, &loop_tx).await });
+        let event = loop_rx.recv().await.unwrap();
+        let Event::SshOutbound { registered, .. } = event else {
+            panic!("expected SshOutbound");
+        };
+
+        registered.send(false).unwrap();
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("the rejected open completes within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            "registration rejection is an unreachable peer, never a raw stream"
+        );
+        assert_eq!(
+            conn.streams.lock().unwrap().len(),
+            1,
+            "a rejected connection's stream is never opened"
+        );
+    }
+
+    /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
+    /// the receiver must wake the acknowledgment wait, explicitly close the
+    /// unregistered connection, and leave its first stream unopened.
+    #[tokio::test]
+    async fn supervisor_shutdown_while_registration_is_queued_closes_without_opening() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(async move { open_registered_stream(conn_for_open, &loop_tx).await });
+        let queued = loop_rx.recv().await.unwrap();
+        let Event::SshOutbound { registered, .. } = queued else {
+            panic!("expected SshOutbound");
+        };
+
+        loop_rx.close();
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("loop closure wakes the registration wait within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::SupervisorStopped)),
+            "shutdown preserves the supervisor-stopped error"
+        );
+        assert_eq!(
+            closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+        assert_eq!(conn.streams.lock().unwrap().len(), 1);
+        drop(registered);
+    }
+
     /// Run the dial leg over a seeded cached conn against a scripted far
     /// end, returning the reply and every observation channel.
     async fn drive_cached(
@@ -1652,39 +1802,42 @@ mod dial_tests {
         let (dead, dead_closes) = DialerConn::new(vec![]);
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        tokio::time::timeout(
-            PATIENCE,
-            dial(
-                // The clone keeps the endpoint driver alive past the leg's
-                // return (production's supervisor holds the transport; the
-                // leg dropping ITS handle must not kill the conn).
-                dialer_transport.clone(),
-                id_target,
-                None,
-                hints,
-                Some(dead),
-                "ssh".into(),
-                loop_tx,
-                reply,
-            ),
-        )
-        .await
-        .expect("the fall-through dial completes within the bound");
+        let dial_task = tokio::spawn(dial(
+            // The clone keeps the endpoint driver alive past the leg's
+            // return (production's supervisor holds the transport; the
+            // leg dropping ITS handle must not kill the conn).
+            dialer_transport.clone(),
+            id_target,
+            None,
+            hints,
+            Some(dead),
+            "ssh".into(),
+            loop_tx,
+            reply,
+        ));
+
+        // Register-before-first-use: the leg parks until the loop confirms
+        // that register + insert-then-current-set validation completed.
+        match tokio::time::timeout(PATIENCE, loop_rx.recv())
+            .await
+            .expect("the registration request arrives within the bound")
+        {
+            Some(Event::SshOutbound { conn, registered }) => {
+                assert_eq!(conn.peer_id(), id_target);
+                assert_eq!(conn.alpn(), SSH_ALPN.to_vec());
+                registered.send(true).unwrap();
+            }
+            Some(_) => panic!("expected the queued SshOutbound, got another event"),
+            None => panic!("registration channel closed before SshOutbound"),
+        }
+        tokio::time::timeout(PATIENCE, dial_task)
+            .await
+            .expect("the fall-through dial completes after registration")
+            .unwrap();
         let mut dialed = rx
             .await
             .unwrap()
             .expect("the fresh dial succeeds in the SAME request");
-
-        // Register-before-first-use: the leg queued SshOutbound before it
-        // opened the stream, so the event is already here by reply time.
-        match loop_rx.try_recv() {
-            Ok(Event::SshOutbound { conn }) => {
-                assert_eq!(conn.peer_id(), id_target);
-                assert_eq!(conn.alpn(), SSH_ALPN.to_vec());
-            }
-            Ok(_) => panic!("expected the queued SshOutbound, got another event"),
-            Err(e) => panic!("expected the queued SshOutbound, got {e:?}"),
-        }
         assert!(
             dead_closes.lock().unwrap().is_empty(),
             "the dying cached conn is never closed by the leg — the \
