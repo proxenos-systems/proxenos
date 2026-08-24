@@ -174,8 +174,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // the grant plane, which config resolution never sees). Deliberately
         // NO `advertise_ssh` bool twin: the handler IS the resolved value of
         // `[mesh].serve_ssh`, so the bind and the gate have nothing to
-        // disagree about — and there is no directory flag to publish, because
-        // nothing can dial this plane until gortyn/phase-2.
+        // disagree about. It publishes no ssh directory flag: gortyn/2.1
+        // P2-2 resolves canonical device UUIDs through the verified snapshot;
+        // the advisory directory contributes only relay hints, so an ssh flag
+        // would add no routing fact.
         ssh_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,

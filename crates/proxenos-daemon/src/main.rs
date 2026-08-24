@@ -1463,9 +1463,12 @@ async fn main() -> anyhow::Result<()> {
         // gortyn/1.1 (ADR 0029): the serving-side ssh admission handler — the
         // ssh ALPN binds IFF this is Some (fail-closed), and the grant sweep's
         // retention clause is gated on the SAME object, so admission and
-        // retention cannot be configured apart. Absent = OFF: a seat that does
-        // not set `serve_ssh` offers no ssh ALPN and can hold no
-        // `ConnKind::Ssh` connection at all.
+        // retention cannot be configured apart. Absent = SERVING OFF: a seat
+        // that does not set `serve_ssh` offers no ssh ALPN and accepts no
+        // inbound `ConnKind::Ssh` connection. The independently installed
+        // outbound dial seam remains live: a dialer-only seat may hold
+        // `WeDialed` ssh connections, but those register as `Serving::Nothing`
+        // and give it no serving authority.
         //
         // Deliberately NOT gated on the grant posture. Arming ssh on an `off`
         // seat is inert-by-REFUSAL rather than inert-by-absence: the plane
