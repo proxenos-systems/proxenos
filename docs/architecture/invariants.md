@@ -3544,6 +3544,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   still the seat's OWN state — its cached voucher, decoded WITHOUT verification
   because the seat pins no issuer key, reported only while unexpired
   (byzantion/10 audit P21), display only, never admission.
+  **gortyn/2.2 appends field 10 `bound_addrs`**: the transport's bound
+  sockets rendered `ip:port` exactly as bound (a wildcard bind reports as
+  `0.0.0.0:P` / `[::]:P`; the reader rewrites), advisory and append-only
+  like the rest, filled by the daemon's `MeshStatusAdapter` from
+  `bound_sockets()` captured once at startup — never by the supervisor loop
+  — so a same-host peer discovers this seat's port from the read instead of
+  from logs (pinned by `mesh_status_adapter_fills_bound_addrs_at_construction`
+  and the two-seat e2e's non-empty assertion).
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry

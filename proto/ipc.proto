@@ -502,6 +502,13 @@ message QueryMeshStatusResponse {
   // snapshot's — a pending rotation shows as divergence (gortyn/1.1).
   // RAM-only advisory like the rest of this message.
   bytes local_capability_pubkey = 9;
+  // gortyn/2.2: the transport's locally bound sockets, "ip:port" exactly as
+  // bound — a wildcard bind appears as `0.0.0.0:P` / `[::]:P`, and the
+  // reader rewrites it to a dialable address itself. Filled by the DAEMON's
+  // adapter (captured once at startup), not the supervisor loop; the
+  // same-host dial hint the two-real-proxd E2E discovers its peer by.
+  // RAM-only advisory, append-only like every field here.
+  repeated string bound_addrs = 10;
 }
 
 message QueryInstalledGrantsRequest {}

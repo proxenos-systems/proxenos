@@ -1532,6 +1532,10 @@ async fn main() -> anyhow::Result<()> {
             .mesh_status
             .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
+                // gortyn/2.2: the bound sockets ride tag 98 (field 10) so a
+                // same-host peer can discover this seat's port without
+                // scraping logs.
+                supervisor.bound_sockets(),
             )));
         // gortyn/2.1 P2-2: the outbound ssh dial seam — wired whenever mesh
         // is on (the mesh_status discipline, NOT gated on serve_ssh: a

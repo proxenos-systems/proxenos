@@ -3446,6 +3446,7 @@ mod pool_discriminant_tests {
             device_uuid: "dev-a".to_string(),
             endpoint_id: vec![0xab, 0xcd],
             local_capability_pubkey: vec![],
+            bound_addrs: vec![],
             installed_epoch: 2,
             members: vec![],
             relays: None,
@@ -3499,6 +3500,7 @@ mod pool_discriminant_tests {
             // The live keyfile holds a key the snapshot does not yet bind —
             // the mid-rotation window.
             local_capability_pubkey: vec![0x22; 32],
+            bound_addrs: vec![],
             installed_epoch: 2,
             members: vec![member("dev-self", 0x11), {
                 let mut bare = member("dev-peer", 0x33);

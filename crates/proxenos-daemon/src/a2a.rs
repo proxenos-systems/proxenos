@@ -452,14 +452,25 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
 /// installed into `Kernel::mesh_status` after mesh startup — beside the
 /// dialer, and like the dialer NOT gated on `use_fleet_inference`. The
 /// report is assembled inside the supervisor loop; this adapter only
-/// carries it across the kernel's mesh-free boundary.
+/// carries it across the kernel's mesh-free boundary — plus ONE field of
+/// its own (gortyn/2.2): the transport's bound sockets (tag-98 field 10),
+/// captured at construction because they are fixed for the daemon's life
+/// and the loop never carries them.
 pub(crate) struct MeshStatusAdapter {
     client: proxenos_mesh::MeshStatusClient,
+    /// `bound_sockets()` rendered once, "ip:port" exactly as bound.
+    bound: Vec<String>,
 }
 
 impl MeshStatusAdapter {
-    pub(crate) fn new(client: proxenos_mesh::MeshStatusClient) -> Self {
-        Self { client }
+    pub(crate) fn new(
+        client: proxenos_mesh::MeshStatusClient,
+        bound: Vec<std::net::SocketAddr>,
+    ) -> Self {
+        Self {
+            client,
+            bound: bound.iter().map(ToString::to_string).collect(),
+        }
     }
 }
 
@@ -469,9 +480,11 @@ impl MeshStatusSource for MeshStatusAdapter {
         &self,
     ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, MeshStatusError> {
         // The one failure is the supervisor being gone mid-shutdown.
-        self.client.status().await.map_err(|e| MeshStatusError {
+        let mut report = self.client.status().await.map_err(|e| MeshStatusError {
             message: e.to_string(),
-        })
+        })?;
+        report.bound_addrs = self.bound.clone();
+        Ok(report)
     }
 }
 
@@ -627,6 +640,8 @@ mod tests {
         token: CancellationToken,
         run: tokio::task::JoinHandle<()>,
         bound: Vec<std::net::SocketAddr>,
+        /// The daemon's tag-98 source, built the main.rs way (gortyn/2.2).
+        mesh_status: MeshStatusAdapter,
     }
 
     /// Bring up one full seat: kernel + supervisor (handler configured, a2a
@@ -709,6 +724,7 @@ mod tests {
         let client = supervisor.a2a_client();
         let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
+        let mesh_status = MeshStatusAdapter::new(supervisor.mesh_status_client(), bound.clone());
         let token = CancellationToken::new();
         let run = tokio::spawn(supervisor.run(token.clone()));
         Seat {
@@ -721,6 +737,7 @@ mod tests {
             token,
             run,
             bound,
+            mesh_status,
         }
     }
 
@@ -1031,6 +1048,61 @@ mod tests {
         }
     }
 
+    /// gortyn/2.2 (C5): tag-98 field 10 is the ADAPTER's — the supervisor
+    /// loop hands back an empty list, and the daemon's construction-time
+    /// capture is what fills it. Two adapters over ONE live seat: the
+    /// main.rs-shaped one carries the bound set; one built with nothing
+    /// carries nothing (the field is never invented from loop state).
+    #[tokio::test]
+    async fn mesh_status_adapter_fills_bound_addrs_at_construction() {
+        let root = MeshRoot::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let seed = [9u8; 32];
+        let members = vec![member_payload(
+            id,
+            "00000000-0000-4000-8000-0000000000d9",
+            CapabilityKey::from_seed(&seed).public_bytes().to_vec(),
+        )];
+        let snap = snapshot_bytes(&root, 1, &members);
+        let s = seat(dir.path(), &root, &snap, Some(seed), vec![], false).await;
+
+        let filled = tokio::time::timeout(PATIENCE, s.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(filled.enabled);
+        assert!(
+            !s.bound.is_empty(),
+            "the rig's seat bound at least one socket"
+        );
+        assert_eq!(
+            filled.bound_addrs,
+            s.bound.iter().map(ToString::to_string).collect::<Vec<_>>()
+        );
+        for addr in &filled.bound_addrs {
+            addr.parse::<std::net::SocketAddr>()
+                .unwrap_or_else(|e| panic!("{addr:?} is not ip:port as bound: {e}"));
+        }
+
+        let empty = MeshStatusAdapter::new(s.mesh_status.client.clone(), vec![]);
+        let none = tokio::time::timeout(PATIENCE, empty.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(none.enabled, "same live seat, same report");
+        assert!(
+            none.bound_addrs.is_empty(),
+            "nothing captured ⇒ nothing reported: the loop never fills field 10"
+        );
+        assert_eq!(none.installed_epoch, filled.installed_epoch);
+
+        s.token.cancel();
+        s.run.await.unwrap();
+    }
+
     #[tokio::test]
     async fn a2a_two_seat_end_to_end() {
         let root = MeshRoot::generate();
@@ -1109,6 +1181,22 @@ mod tests {
             false,
         )
         .await;
+
+        // gortyn/2.2 (C5): a LIVE seat's tag-98 report names its bound
+        // sockets — the port a same-host peer dials it on.
+        let b_report = tokio::time::timeout(PATIENCE, b.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !b_report.bound_addrs.is_empty(),
+            "a live seat reports at least one bound socket"
+        );
+        assert_eq!(
+            b_report.bound_addrs,
+            b.bound.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "field 10 is the transport's bound set, rendered ip:port as bound"
+        );
 
         // A marker on B's chain so the happy path returns a recognizable
         // entry (any registered kind works; the payload names itself).

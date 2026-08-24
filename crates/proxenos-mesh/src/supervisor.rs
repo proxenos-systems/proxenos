@@ -3167,6 +3167,10 @@ impl SupervisorCore {
 
         proto::QueryMeshStatusResponse {
             enabled: true,
+            // gortyn/2.2: the daemon's adapter fills the bound sockets — the
+            // loop never carries them (they are transport facts fixed at
+            // start, not loop state).
+            bound_addrs: Vec::new(),
             device_uuid: set
                 .device_uuid_of(&self.local_id)
                 .unwrap_or_default()
