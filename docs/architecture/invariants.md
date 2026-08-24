@@ -114,8 +114,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   posture including `off`, latched once per band entry and reset on install,
   with `ceiling_source ∈ {signer, local}` append-only) → **58** (+1
   `ssh.stream_closed`, gortyn/2.1 — the stream bridge's metadata-only flow
-  record, one row per spliced stream per END at close (drop-guard
-  exactly-once, teardown included): peers, direction
+  record, one row per ACCEPTED stream per END at close (drop-guard
+  exactly-once, teardown included — an accepted stream that never spliced,
+  dead sshd or teardown mid-registration, reports a zero-byte `clean = false`
+  row by design): peers, direction
   (`dialed`/`served`, closed two-string vocabulary), byte counts, duration,
   `path_kind` (the `path_report` vocabulary), `clean` — NEVER content, the
   phase-2 PRD's decision-1 structural incapacity carried into audit; the
