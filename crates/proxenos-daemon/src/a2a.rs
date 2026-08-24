@@ -924,6 +924,16 @@ mod tests {
         (kernel, store, entered_rx, release, real)
     }
 
+    /// A wait that FAILS instead of hanging: the happens-before tests below
+    /// block on a channel the handler feeds from inside its audit append, so
+    /// a handler that never appends (a mutant, a regression) must show up
+    /// as a red assertion within `PATIENCE`, not as a sweep timeout.
+    async fn within<F: std::future::Future>(what: &str, f: F) -> F::Output {
+        tokio::time::timeout(PATIENCE, f)
+            .await
+            .unwrap_or_else(|_| panic!("{what} did not happen within {PATIENCE:?}"))
+    }
+
     fn fleet_peer(device: &str) -> Requestor {
         Requestor::FleetPeer {
             device_uuid: device.to_string(),
@@ -969,7 +979,9 @@ mod tests {
         });
         // Happens-before, not a timeout: the first request is INSIDE its
         // append when the second one is issued.
-        entered.recv().await.expect("first append entered");
+        within("the first append being entered", entered.recv())
+            .await
+            .expect("first append entered");
 
         let h2 = handler.clone();
         let second = tokio::spawn(async move {
@@ -988,8 +1000,8 @@ mod tests {
         // Two permits: the first append, and (post-fix) the second request's
         // own append once it inherits the guard.
         release.add_permits(2);
-        let a = first.await.unwrap();
-        let b = second.await.unwrap();
+        let a = within("the first request", first).await.unwrap();
+        let b = within("the second request", second).await.unwrap();
 
         assert_eq!(refused_reason(&a), "internal");
         assert_eq!(
@@ -1020,7 +1032,9 @@ mod tests {
             h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
                 .await
         });
-        entered.recv().await.expect("first append entered");
+        within("the first append being entered", entered.recv())
+            .await
+            .expect("first append entered");
         let h2 = handler.clone();
         let second = tokio::spawn(async move {
             h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
@@ -1028,7 +1042,10 @@ mod tests {
         });
         release.add_permits(2);
 
-        for r in [first.await.unwrap(), second.await.unwrap()] {
+        for r in [
+            within("the first request", first).await.unwrap(),
+            within("the second request", second).await.unwrap(),
+        ] {
             assert!(
                 matches!(r.body, Some(a2a_response::Body::QueryPools(_))),
                 "both requests are served: {r:?}"
@@ -1046,6 +1063,47 @@ mod tests {
             Some(a2a_response::Body::Refused(r)) => &r.reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// The outbound pre-check's two arms (byzantion/3.2): a keyless seat
+    /// refuses naming the keyfile BEFORE any dial; a keyed one passes. The
+    /// kernel's dispatch-arm test pins the seam with a fake dialer — this
+    /// pins the daemon's real impl (the a2a.rs sweep's one survivor).
+    #[tokio::test]
+    async fn outbound_ready_refuses_without_a_capability_key_naming_the_keyfile() {
+        let root = MeshRoot::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let seed = [11u8; 32];
+        let members = vec![member_payload(
+            id,
+            "00000000-0000-4000-8000-0000000000dd",
+            CapabilityKey::from_seed(&seed).public_bytes().to_vec(),
+        )];
+        let snap = snapshot_bytes(&root, 1, &members);
+        let s = seat(dir.path(), &root, &snap, Some(seed), vec![], false).await;
+
+        let keyfile = dir.path().join("mesh/capability.key");
+        let keyless = MeshPeerAuditDialer::new(s.client.clone(), false, keyfile.clone());
+        match keyless.outbound_ready() {
+            Err(PeerAuditError::NoCapabilityKey { path }) => {
+                assert_eq!(
+                    path,
+                    keyfile.display().to_string(),
+                    "the refusal names the keyfile"
+                );
+            }
+            other => panic!("a keyless dialer refuses up front, got {other:?}"),
+        }
+        assert!(
+            s.dialer.outbound_ready().is_ok(),
+            "the keyed seat's dialer passes the pre-check"
+        );
+
+        s.token.cancel();
+        s.run.await.unwrap();
     }
 
     /// gortyn/2.2 (C5): tag-98 field 10 is the ADAPTER's — the supervisor
