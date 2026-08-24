@@ -30,6 +30,7 @@ use anyhow::Context;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use serde::Deserialize;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 /// The on-disk `<state_dir>/config.toml` shape: every field optional, so
@@ -204,9 +205,12 @@ pub struct MeshFileConfig {
     /// The loopback port an admitted `"ssh"` stream splices to (gortyn/2.1).
     /// **Absent = 22** (applied at wiring). The host is always `127.0.0.1` —
     /// the bridge reaches only the seat's own loopback sshd, and this knob
-    /// exists for the dedicated-loopback-instance rollout option.
+    /// exists for the dedicated-loopback-instance rollout option. Zero is
+    /// refused while parsing the config rather than surviving until a remote
+    /// stream has been admitted and then failing the impossible destination
+    /// connect.
     /// Meaningless without `serve_ssh`.
-    pub ssh_target_port: Option<u16>,
+    pub ssh_target_port: Option<NonZeroU16>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -659,6 +663,7 @@ mod tests {
              serve_inference = true\n\
              serve_coordinator = true\n\
              serve_ssh = true\n\
+             ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
              \n\
@@ -698,6 +703,7 @@ mod tests {
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
+        assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
@@ -737,6 +743,27 @@ mod tests {
         assert!(
             load(dir.path()).is_err(),
             "coordinator entries have NO direct_hints (deliberate; refused)"
+        );
+    }
+
+    #[test]
+    fn mesh_rejects_a_zero_ssh_target_port_at_config_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\nserve_ssh = true\nssh_target_port = 0\n",
+        )
+        .unwrap();
+
+        let err = load(dir.path()).expect_err("port zero must fail before mesh wiring");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("ssh_target_port"),
+            "names the key: {message}"
+        );
+        assert!(
+            message.contains("nonzero"),
+            "names the constraint: {message}"
         );
     }
 

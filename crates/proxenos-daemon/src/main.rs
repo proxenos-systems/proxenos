@@ -1411,7 +1411,10 @@ async fn main() -> anyhow::Result<()> {
             .ssh_host_keys_dir
             .clone()
             .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssh"));
-        let ssh_target_port = mesh_file.ssh_target_port.unwrap_or(22);
+        let ssh_target_port = mesh_file
+            .ssh_target_port
+            .map(std::num::NonZeroU16::get)
+            .unwrap_or(22);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
         // H7's wake channel: capacity 1, so a full channel already means "a
