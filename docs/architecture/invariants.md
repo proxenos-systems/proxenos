@@ -259,6 +259,25 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
+- **A writable bind over an ssh hook path WARNS, never refuses (threat-model
+  N12, gortyn/2.2 P2-12).** `proxenos-ssh enable` writes two executable hooks
+  (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
+  operator on every later `ssh`, in a product that ships writable host binds;
+  a sandbox holding a writable `Bind` over that directory — or over the
+  directory the client binary lives in — could rewrite them. The create core
+  (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
+  emits ONE `WARN` per offending writable bind, AFTER both capability gates
+  (an unauthorized caller leaves no log line). Advisory by decision: the bind
+  is an explicit operator grant the `allow_writable_binds` axis already
+  authorized, and the PRD's mitigation is visibility. The overlap rule is
+  LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
+  is not `~/.ssh`), with no symlink resolution — a bind reached through a
+  symlink is not detected. "The client binary's directory" is APPROXIMATED
+  as the daemon's own `current_exe()` parent (the bundle places
+  `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
+  detected. Read-only binds, tmpfs and socket mounts open no host write
+  surface and are skipped. Pinned by `ssh_hook_overlaps_table` +
+  `warn_on_ssh_hook_binds_counts_only_writable_offending_binds`.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
   proto3 cannot distinguish an unset scalar from its default, so any field
   where the default is itself a legal, distinct answer is declared `optional`
