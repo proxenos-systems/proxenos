@@ -163,7 +163,7 @@ pub use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
 };
 #[cfg(feature = "mesh")]
-pub use ssh::{SshAdmission, SshHandler, SshOpen};
+pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError,
