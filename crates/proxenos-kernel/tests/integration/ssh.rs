@@ -573,6 +573,82 @@ async fn ssh_dial_an_oversize_stdin_chunk_ends_the_relay_with_error() {
     rig.h.shutdown().await;
 }
 
+/// The chunk bound is EXACTLY 64 KiB: a stdin chunk of that size relays
+/// intact (one byte more ends the relay — the oversize test), and the
+/// target's bytes come back whole.
+#[tokio::test]
+async fn ssh_dial_relays_a_chunk_of_exactly_the_bound() {
+    let rig = start_rig(true, true).await;
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[SEAT])).await;
+    dial_and_switch(&mut conn, 3, SEAT, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+
+    let payload: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
+    conn.send(&stdin_frame(&payload)).await.unwrap();
+    let mut got = vec![0u8; payload.len()];
+    tokio::time::timeout(PATIENCE, far.read_exact(&mut got))
+        .await
+        .expect("a 64 KiB chunk must relay")
+        .unwrap();
+    assert_eq!(got, payload);
+
+    far.write_all(&payload).await.unwrap();
+    let mut back = Vec::new();
+    while back.len() < payload.len() {
+        match recv_ssh(&mut conn).await.body {
+            Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                assert!(chunk.len() <= 64 * 1024, "output chunks respect the bound");
+                back.extend_from_slice(&chunk);
+            }
+            other => panic!("expected OutputChunk, got {other:?}"),
+        }
+    }
+    assert_eq!(back, payload);
+
+    drop(far);
+    let closed = expect_closed(&mut conn).await;
+    assert_eq!(closed.reason, "eof");
+    assert_eq!(closed.bytes_up, payload.len() as u64);
+    assert_eq!(closed.bytes_down, payload.len() as u64);
+    rig.h.shutdown().await;
+}
+
+/// A pin store that cannot be read (a directory squats on the pin path) is
+/// an `internal` fault on BOTH doors — named as the pin store's, never
+/// "no pin": the dial refuses pre-switch after the stream was handed out
+/// (dropped daemon-side), and the read refuses instead of answering empty.
+#[tokio::test]
+async fn ssh_doors_report_a_pin_store_fault_as_internal() {
+    let rig = start_rig(true, true).await;
+    std::fs::create_dir_all(rig.pins.path()).unwrap();
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[SEAT])).await;
+
+    conn.send(&dial_frame(3, SEAT, "", &cap)).await.unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::INTERNAL).await;
+    assert!(msg.starts_with("ssh host-key pin store fault: "), "{msg}");
+    assert!(
+        msg.contains(&rig.pins.path().display().to_string()),
+        "{msg}"
+    );
+    assert_eq!(
+        rig.dialer.calls().len(),
+        1,
+        "the dial happened; the pin rung refused"
+    );
+
+    conn.send(&known_hosts_frame(4, SEAT)).await.unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::INTERNAL).await;
+    assert!(msg.starts_with("ssh host-key pin store fault: "), "{msg}");
+
+    ping_answers(&mut conn, 5).await;
+    drop(conn);
+    rig.h.shutdown().await;
+}
+
 /// The node.rs table over the wire: first connect pins; a matching second
 /// dial verifies; a rotation refuses pre-switch (the connection still
 /// dispatches); removing the pin file re-pins the new set, which the
