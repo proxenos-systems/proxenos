@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! gortyn/2.3 P2-13: the local baseline rigs over the two-real-`proxd`
+//! pair in `rig.rs`. They MEASURE and RECORD — every assert is causal (a
+//! fact the rig's construction guarantees), never a latency bound (the
+//! house rule: targets are proposed from baselines, not asserted by
+//! tests). The numbers land under `PROXENOS_SPIKE_EVIDENCE_DIR` for the
+//! collection runner (`tools/gortyn-m23/`); the default gate run keeps
+//! the knobs small and writes nothing.
+
+use super::rig::*;
+use crate::common::{
+    issue_capability_on, locate_proxenos_ssh_bin, open_attach_session, serial_guard,
+};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use proxenos_capabilities::{CapabilityGrant, encode_grant};
+use proxenos_proto::ipc as proto;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// The one line every session carries; its echo is the session's end.
+const LINE: &[u8] = b"hello\n";
+/// The label on the test-driven dial's mint — distinguishable in the
+/// `capability.issued` trail from the client's own `proxenos-ssh dial`.
+const IPC_DIAL_LABEL: &str = "g5 ipc dial";
+
+/// `PROXENOS_BASELINE_SAMPLES` / `PROXENOS_BASELINE_BOOTS`: a positive
+/// integer, else the default (the gate's small run; the runner sets 30/5).
+fn knob(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(default)
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+fn us(d: Duration) -> u64 {
+    u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// Nearest-rank percentiles in the caller's unit (`p95` at N = 30 is the
+/// second-largest sample; at N ≤ 20 it is the max). Empty ⇒ `{n: 0}`.
+fn stats(values: &[f64]) -> serde_json::Value {
+    if values.is_empty() {
+        return serde_json::json!({ "n": 0 });
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).max(1) - 1];
+    serde_json::json!({
+        "p50": rank(0.50),
+        "p95": rank(0.95),
+        "max": sorted[sorted.len() - 1],
+        "n": sorted.len(),
+    })
+}
+
+fn short_hostname() -> String {
+    let raw = gethostname::gethostname().to_string_lossy().into_owned();
+    raw.split('.').next().unwrap_or(&raw).to_owned()
+}
+
+/// `ssh -V` (it prints to stderr); `""` when OpenSSH is absent.
+fn ssh_version() -> String {
+    std::process::Command::new("ssh")
+        .arg("-V")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned())
+        .unwrap_or_default()
+}
+
+struct TimedClientRun {
+    run: ClientRun,
+    /// Spawn → the first stdout byte (the stand-in's banner: the dial and
+    /// the splice, not the client's own write). `None` if no byte came.
+    spawn_to_first_byte: Option<Duration>,
+    spawn_to_exit: Duration,
+}
+
+/// `rig::run_client` with the stopwatch, bounded by `CLIENT_PATIENCE`.
+async fn run_client_timed(
+    bin: &Path,
+    state_dir: &Path,
+    host: &str,
+    stdin: &[u8],
+) -> Result<TimedClientRun> {
+    let spawned = Instant::now();
+    let mut child = tokio::process::Command::new(bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(["dial", host])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("spawn proxenos-ssh")?;
+    let mut child_stdin = child.stdin.take().expect("piped stdin");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let input = stdin.to_vec();
+    let feed = tokio::spawn(async move {
+        let _ = child_stdin.write_all(&input).await;
+        drop(child_stdin);
+    });
+    let errs = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf).await;
+        buf
+    });
+    let (out, first, status) = tokio::time::timeout(CLIENT_PATIENCE, async {
+        let mut out = Vec::new();
+        let mut first = None;
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stdout.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    first.get_or_insert_with(|| spawned.elapsed());
+                    out.extend_from_slice(&chunk[..n]);
+                }
+            }
+        }
+        let status = child.wait().await;
+        (out, first, status)
+    })
+    .await
+    .map_err(|_| anyhow!("proxenos-ssh dial {host} did not exit within {CLIENT_PATIENCE:?}"))?;
+    let status = status.context("await proxenos-ssh")?;
+    let spawn_to_exit = spawned.elapsed();
+    let _ = feed.await;
+    let stderr = errs.await.unwrap_or_default();
+    Ok(TimedClientRun {
+        run: ClientRun {
+            code: status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        },
+        spawn_to_first_byte: first,
+        spawn_to_exit,
+    })
+}
+
+struct IpcDial {
+    /// Connect + `OpenSession`.
+    session: Duration,
+    /// `IssueCapability(SshDial)` — a store write per dial.
+    mint: Duration,
+    /// Tag 102 sent → `SshDialResponse`: the door's whole pre-switch
+    /// ladder (the mesh dial or the warm open, the handshake, the target's
+    /// admission, the served host keys, the pin check).
+    dial: Duration,
+    /// `SshDialResponse` → the first `OutputChunk` (the banner: one
+    /// target→dialer leg after the splice).
+    first_output: Duration,
+    /// `stdin_chunk` sent → `closed{eof}` (dialer→target, the stand-in's
+    /// echo, its close, the door's EOF).
+    echo: Duration,
+    total: Duration,
+    output: Vec<u8>,
+    closed: proto::SshClosed,
+}
+
+/// The door driven from the test itself: connect → `OpenSession` →
+/// `IssueCapability(SshDial)` → tag 102 → `SshDialResponse` (the
+/// dial-complete stamp: the door answers it after the pin check, before
+/// the relay) → the stand-in's banner → one `stdin_chunk` → its echo →
+/// `closed{eof}`. The client's whole-process number decomposes into
+/// these phases. One fresh connection: the mode switch never returns to
+/// RPC, so `LiveDaemon::conn` stays the management connection.
+async fn ipc_dial_timed(dialer_state: &Path, stdin: &[u8]) -> Result<IpcDial> {
+    let socket_path = std::fs::read_to_string(dialer_state.join("socket-path"))
+        .context("the dialer's socket-path discovery file")?;
+    let socket_path = Path::new(socket_path.trim()).to_path_buf();
+    tokio::time::timeout(PATIENCE, async move {
+        let started = Instant::now();
+        let (mut conn, mut rid) = open_attach_session(&socket_path).await?;
+        let session = started.elapsed();
+
+        let t = Instant::now();
+        let grant = encode_grant(&CapabilityGrant::SshDial {
+            target_device_uuids: vec![TARGET.to_owned()],
+        });
+        let capability_id =
+            issue_capability_on(&mut conn, &mut rid, &grant, IPC_DIAL_LABEL).await?;
+        let mint = t.elapsed();
+
+        let t = Instant::now();
+        conn.send(&proto::ClientFrame {
+            request_id: rid,
+            body: Some(proto::client_frame::Body::SshDial(proto::SshDialRequest {
+                target_device_uuid: TARGET.to_owned(),
+                target_service: String::new(),
+                dial_capability_id: capability_id,
+            })),
+        })
+        .await?;
+        let resp: proto::ServerFrame = conn
+            .recv()
+            .await?
+            .ok_or_else(|| anyhow!("eof on SshDial"))?;
+        match resp.body {
+            Some(proto::server_frame::Body::SshDial(_)) => {}
+            Some(proto::server_frame::Body::Error(e)) => {
+                bail!("tag 102 refused {}: {}", e.code, e.message)
+            }
+            other => bail!("unexpected answer to SshDial: {other:?}"),
+        }
+        let dial = t.elapsed();
+
+        let t = Instant::now();
+        let mut output = Vec::new();
+        let mut first_output = None;
+        let mut sent = None;
+        let closed = loop {
+            let frame: proto::SshServerFrame = conn
+                .recv()
+                .await?
+                .ok_or_else(|| anyhow!("proxd closed the relay without a closed frame"))?;
+            match frame.body {
+                Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                    output.extend_from_slice(&chunk);
+                    if first_output.is_none() {
+                        first_output = Some(t.elapsed());
+                        // The banner is in hand: now the one line.
+                        conn.send(&proto::SshClientFrame {
+                            body: Some(proto::ssh_client_frame::Body::StdinChunk(stdin.to_vec())),
+                        })
+                        .await?;
+                        sent = Some(Instant::now());
+                    }
+                }
+                Some(proto::ssh_server_frame::Body::Closed(closed)) => break closed,
+                None => {}
+            }
+        };
+        let first_output =
+            first_output.ok_or_else(|| anyhow!("the relay closed before any output"))?;
+        let echo = sent.expect("stamped with the first output").elapsed();
+        Ok(IpcDial {
+            session,
+            mint,
+            dial,
+            first_output,
+            echo,
+            total: started.elapsed(),
+            output,
+            closed,
+        })
+    })
+    .await
+    .map_err(|_| anyhow!("the IPC-driven dial did not finish within {PATIENCE:?}"))?
+}
+
+/// **G5 — warm stream-open and cold dial, direct, through the REAL door
+/// and the REAL client.** Per boot (a fresh pair — no connection to the
+/// target can pre-exist): `PROXENOS_BASELINE_SAMPLES` client dials, #1
+/// the cold sample and #2..N the warm series on the cached registry
+/// connection, each timed spawn → first byte (the stand-in's banner) and
+/// spawn → exit; then ONE dial driven over IPC from the test, phased at
+/// the wire (connect/session, mint, tag 102 → `SshDialResponse`, banner,
+/// echo). The rows are joined by order (rows append at each guard's
+/// drop, sessions are sequential, the audit query is sequence-ascending)
+/// and every row must carry the one-line signature — `LINE` up, the
+/// banner + its echo down, clean — so a misjoin cannot pass as a sample;
+/// `dial_kind` and `path_kind` come from the row, never inferred. Series
+/// are labelled BY the row's `dial_kind`: a #2..N dial that came back
+/// cold (a swept or idle-closed connection) lands in the cold series with
+/// its `gap_since_prev_dial_ms`, never relabelled. Causal asserts only:
+/// N+1 dialed rows, served rows and mints per boot; dial #1 `cold`;
+/// at least one `warm`; every row `direct`. Everything else is recorded.
+#[tokio::test]
+async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()> {
+    let _serial = serial_guard().await;
+    let Some(client) = locate_proxenos_ssh_bin() else {
+        eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+        return Ok(());
+    };
+    let samples = knob("PROXENOS_BASELINE_SAMPLES", 3);
+    let boots = knob("PROXENOS_BASELINE_BOOTS", 1);
+    ensure!(
+        samples >= 2,
+        "PROXENOS_BASELINE_SAMPLES must be ≥ 2: dial #1 is the cold sample, the rest the warm series"
+    );
+    let sshd_port = spawn_banner_echo_close_sshd().await?;
+    let expected_output = [STUB_BANNER, LINE].concat();
+    let expected_stdout = String::from_utf8(expected_output.clone())?;
+    let (bytes_up, bytes_down) = (LINE.len() as u64, expected_output.len() as u64);
+
+    let mut rows = Vec::new();
+    let (mut cold_first, mut cold_exit, mut warm_first, mut warm_exit) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut ipc: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
+    let mut ipc_kinds: std::collections::BTreeMap<String, usize> = Default::default();
+
+    for boot in 0..boots {
+        let mut pair = boot_pair(
+            client.clone(),
+            sshd_port,
+            &format!("{HOST_KEY_ONE} root@target\n"),
+        )
+        .await?;
+        let mut client_runs: Vec<(Option<Duration>, TimedClientRun)> = Vec::with_capacity(samples);
+        let mut prev_end: Option<Instant> = None;
+        for i in 1..=samples {
+            let gap = prev_end.map(|t| t.elapsed());
+            let timed =
+                run_client_timed(&pair.client, &pair.dialer_state, &pair.host, LINE).await?;
+            prev_end = Some(Instant::now());
+            ensure!(
+                timed.run.code == 0,
+                "boot {boot} dial #{i}: code {} stderr {:?}",
+                timed.run.code,
+                timed.run.stderr
+            );
+            ensure!(
+                timed.run.stdout == expected_stdout,
+                "boot {boot} dial #{i}: stdout {:?}",
+                timed.run.stdout
+            );
+            client_runs.push((gap, timed));
+        }
+        let ipc_gap = prev_end.map(|t| t.elapsed());
+        let ipc_run = ipc_dial_timed(&pair.dialer_state, LINE).await?;
+        ensure!(
+            ipc_run.closed.reason == "eof",
+            "the IPC-driven session ends on the target's close: {:?}",
+            ipc_run.closed
+        );
+        ensure!(
+            ipc_run.output == expected_output,
+            "the IPC-driven session saw the banner and its echo: {:?}",
+            String::from_utf8_lossy(&ipc_run.output)
+        );
+
+        let (dialed, issued, served) = closed_rows(&mut pair).await?;
+        let n = samples + 1;
+        ensure!(
+            dialed.len() == n,
+            "boot {boot}: {n} dialed rows ({samples} client dials + the IPC dial): {dialed:?}"
+        );
+        ensure!(
+            served.len() == n,
+            "boot {boot}: {n} served rows on the target: {served:?}"
+        );
+        ensure!(
+            issued.len() == n
+                && issued
+                    .iter()
+                    .filter(|p| p.label == "proxenos-ssh dial")
+                    .count()
+                    == samples
+                && issued.iter().filter(|p| p.label == IPC_DIAL_LABEL).count() == 1,
+            "boot {boot}: one SshDial mint per dial ({samples} by the client, 1 by the test): {issued:?}"
+        );
+        // The signature on every row: one line up, the banner + its echo
+        // down, both directions at EOF — each row is one complete session.
+        ensure!(
+            dialed.iter().all(|p| p.direction == "dialed"
+                && p.peer_device_uuid == TARGET
+                && p.bytes_up == bytes_up
+                && p.bytes_down == bytes_down
+                && p.clean),
+            "boot {boot}: every dialed row carries the one-line signature ({bytes_up} up / {bytes_down} down, clean): {dialed:?}"
+        );
+        ensure!(
+            served.iter().all(|p| p.direction == "served"
+                && p.peer_device_uuid == DIALER
+                && p.bytes_up == bytes_up
+                && p.bytes_down == bytes_down
+                && p.dial_kind.is_empty()),
+            "boot {boot}: every served row carries the signature and no dial_kind: {served:?}"
+        );
+        // The causal facts.
+        ensure!(
+            dialed[0].dial_kind == "cold",
+            "boot {boot}: dial #1 after a fresh boot dials (no connection to the target can pre-exist): {:?}",
+            dialed[0]
+        );
+        ensure!(
+            dialed.iter().any(|p| p.dial_kind == "warm"),
+            "boot {boot}: no dial reused the cached connection — the rig measured no warm open: {dialed:?}"
+        );
+        ensure!(
+            dialed.iter().all(|p| p.path_kind == "direct"),
+            "boot {boot}: loopback iroh is a direct path: {dialed:?}"
+        );
+        ensure!(
+            dialed
+                .iter()
+                .all(|p| p.dial_kind == "warm" || p.dial_kind == "cold"),
+            "boot {boot}: the closed vocabulary: {dialed:?}"
+        );
+
+        for (i, ((gap, timed), row)) in client_runs.iter().zip(&dialed).enumerate() {
+            let first = timed
+                .spawn_to_first_byte
+                .ok_or_else(|| anyhow!("boot {boot} dial #{}: no first byte", i + 1))?;
+            let (first_ms, exit_ms) = (ms(first), ms(timed.spawn_to_exit));
+            match row.dial_kind.as_str() {
+                "warm" => {
+                    warm_first.push(first_ms);
+                    warm_exit.push(exit_ms);
+                }
+                _ => {
+                    cold_first.push(first_ms);
+                    cold_exit.push(exit_ms);
+                }
+            }
+            rows.push(serde_json::json!({
+                "boot": boot,
+                "index": i + 1,
+                "source": "client",
+                "dial_kind": row.dial_kind,
+                "path_kind": row.path_kind,
+                "client_spawn_to_first_byte_ms": first_ms,
+                "client_spawn_to_exit_ms": exit_ms,
+                "gap_since_prev_dial_ms": gap.map(ms),
+                "stream_duration_ms": row.duration_ms,
+                "bytes_up": row.bytes_up,
+                "bytes_down": row.bytes_down,
+            }));
+        }
+        let ipc_row = &dialed[samples];
+        *ipc_kinds.entry(ipc_row.dial_kind.clone()).or_default() += 1;
+        for (phase, d) in [
+            ("session_us", ipc_run.session),
+            ("mint_us", ipc_run.mint),
+            ("dial_us", ipc_run.dial),
+            ("first_output_us", ipc_run.first_output),
+            ("echo_us", ipc_run.echo),
+            ("total_us", ipc_run.total),
+        ] {
+            ipc.entry(phase).or_default().push(us(d) as f64);
+        }
+        rows.push(serde_json::json!({
+            "boot": boot,
+            "index": samples + 1,
+            "source": "ipc",
+            "dial_kind": ipc_row.dial_kind,
+            "path_kind": ipc_row.path_kind,
+            "ipc_session_us": us(ipc_run.session),
+            "ipc_mint_us": us(ipc_run.mint),
+            "ipc_dial_us": us(ipc_run.dial),
+            "ipc_first_output_us": us(ipc_run.first_output),
+            "ipc_echo_us": us(ipc_run.echo),
+            "ipc_total_us": us(ipc_run.total),
+            "gap_since_prev_dial_ms": ipc_gap.map(ms),
+            "stream_duration_ms": ipc_row.duration_ms,
+            "bytes_up": ipc_row.bytes_up,
+            "bytes_down": ipc_row.bytes_down,
+        }));
+    }
+
+    let ipc_stats: serde_json::Map<String, serde_json::Value> = ipc
+        .iter()
+        .map(|(phase, values)| ((*phase).to_owned(), stats(values)))
+        .collect();
+    emit_evidence(
+        "g5.json",
+        &serde_json::json!({
+            "leg": "g5-warm-cold-direct",
+            "host": short_hostname(),
+            "os": std::env::consts::OS,
+            "ssh_version": ssh_version(),
+            "boots": boots,
+            "samples_per_boot": samples,
+            "samples": rows,
+            "client_cold": stats(&cold_first),
+            "client_cold_exit": stats(&cold_exit),
+            "client_warm": stats(&warm_first),
+            "client_warm_exit": stats(&warm_exit),
+            "ipc": ipc_stats,
+            "ipc_dial_kinds": ipc_kinds,
+            "notes": [
+                "client_* series are ms (spawn → the stand-in's banner = dial-complete + one target→dialer leg; spawn → exit = the whole ProxyCommand life, one line echoed); ipc_* are µs, phased at the wire from a second connection of the test process",
+                "series are labelled by the audit row's dial_kind: cold = the first dial after a fresh boot (and any later dial that had to dial again), warm = a stream opened on the cached connection",
+                "p50/p95/max are nearest-rank over the series (at N = 30, p95 is the second-largest sample)",
+                "direct only: loopback iroh; the relay column is 2.4's on the real pair",
+                "no latency is asserted — the asserts are the row counts, dial #1 cold, ≥ 1 warm, every row direct, and the per-row byte signature",
+            ],
+        }),
+    );
+    Ok(())
+}

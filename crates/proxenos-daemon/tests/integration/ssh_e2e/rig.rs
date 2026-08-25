@@ -111,10 +111,26 @@ pub(super) fn grant_set_bytes(root: &MeshRoot, subject_user: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
+/// The banner the banner-first stand-in writes on accept — what a real
+/// sshd sends first, so a client's time-to-first-byte is dial-complete
+/// plus one target→dialer leg, never gated on the client's own first write.
+pub(super) const STUB_BANNER: &[u8] = b"SSH-2.0-stub\r\n";
+
 /// The stand-in sshd: reads until the first `\n`, echoes what it read,
 /// closes — so a client that writes one line sees its echo and then a
 /// clean `closed{eof}`.
 pub(super) async fn spawn_echo_then_close_sshd() -> Result<u16> {
+    spawn_stub_sshd(b"").await
+}
+
+/// The banner-first stand-in (gortyn/2.3 C4): `STUB_BANNER` on accept,
+/// then the echo-and-close above — the client sees the banner, its echo,
+/// then `closed{eof}`.
+pub(super) async fn spawn_banner_echo_close_sshd() -> Result<u16> {
+    spawn_stub_sshd(STUB_BANNER).await
+}
+
+async fn spawn_stub_sshd(banner: &'static [u8]) -> Result<u16> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .context("bind the stand-in sshd")?;
@@ -122,6 +138,9 @@ pub(super) async fn spawn_echo_then_close_sshd() -> Result<u16> {
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             tokio::spawn(async move {
+                if sock.write_all(banner).await.is_err() {
+                    return;
+                }
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 1024];
                 loop {
@@ -141,6 +160,20 @@ pub(super) async fn spawn_echo_then_close_sshd() -> Result<u16> {
         }
     });
     Ok(port)
+}
+
+/// Write a measurement transcript iff `PROXENOS_SPIKE_EVIDENCE_DIR` is
+/// set — the spike's collection seam (`grants/spike.rs` keeps its own
+/// copy; the two test trees stay independent). The default run is silent.
+pub(super) fn emit_evidence(name: &str, value: &serde_json::Value) {
+    let Ok(dir) = std::env::var("PROXENOS_SPIKE_EVIDENCE_DIR") else {
+        return;
+    };
+    let path = Path::new(&dir).join(name);
+    match std::fs::write(&path, format!("{value:#}\n")) {
+        Ok(()) => eprintln!("evidence: {}", path.display()),
+        Err(e) => eprintln!("evidence write failed at {}: {e}", path.display()),
+    }
 }
 
 pub(super) fn write_config(state_dir: &Path, body: &str) -> Result<()> {
