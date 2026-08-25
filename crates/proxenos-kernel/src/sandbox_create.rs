@@ -27,7 +27,7 @@ use proxenos_sandbox::{
     Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec,
 };
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -154,12 +154,32 @@ pub(crate) const SSH_HOOK_CONFIG_DIR: &str = "ssh_config_dir";
 /// See [`SSH_HOOK_CONFIG_DIR`].
 pub(crate) const SSH_HOOK_CLIENT_BINARY_DIR: &str = "client_binary_dir";
 
-/// Lexical, component-wise overlap: either path is a prefix of the other.
-/// No symlink resolution, no canonicalization — this feeds an ADVISORY
-/// warn, and resolving would turn a log line into a filesystem probe on
-/// every create.
+/// Lexical, component-wise overlap: after collapsing `.` and `..`, either
+/// path is a prefix of the other. No symlink resolution or filesystem
+/// canonicalization — this feeds an ADVISORY warn, and resolving would turn
+/// a log line into a filesystem probe on every create.
 fn paths_overlap(a: &Path, b: &Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
+    fn normalized_components(path: &Path) -> Vec<Component<'_>> {
+        let mut normalized = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => match normalized.last() {
+                    Some(Component::Normal(_)) => {
+                        normalized.pop();
+                    }
+                    Some(Component::RootDir | Component::Prefix(_)) => {}
+                    _ => normalized.push(component),
+                },
+                _ => normalized.push(component),
+            }
+        }
+        normalized
+    }
+
+    let a = normalized_components(a);
+    let b = normalized_components(b);
+    a.starts_with(&b) || b.starts_with(&a)
 }
 
 /// Which ssh hook paths a host bind path covers (threat-model N12).
@@ -411,9 +431,10 @@ mod tests {
 
     /// gortyn/2.2 P2-12 (threat-model N12): the overlap predicate is
     /// lexical and component-wise — a bind over `~`, `~/.ssh`, a child of
-    /// `~/.ssh`, or `/` covers the ssh config dir; `~/.sshx` and a sibling
-    /// project dir do not; the client-binary dir is checked the same way;
-    /// an unresolvable path (`None`) is simply not checked.
+    /// `~/.ssh`, or `/` covers the ssh config dir; `.` and `..` components
+    /// are collapsed without probing the filesystem; `~/.sshx` and a sibling
+    /// project dir do not; the client-binary dir is checked the same way; an
+    /// unresolvable path (`None`) is simply not checked.
     #[test]
     fn ssh_hook_overlaps_table() {
         let home = Path::new("/home/u");
@@ -442,6 +463,12 @@ mod tests {
             ("/home/u/.sshx", Some(home), Some(exe_dir), &[]),
             ("/home/u/project", Some(home), Some(exe_dir), &[]),
             (
+                "/home/u/project/../.ssh",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR],
+            ),
+            (
                 "/opt/px/bin",
                 Some(home),
                 Some(exe_dir),
@@ -455,6 +482,12 @@ mod tests {
             ),
             (
                 "/opt/px/bin/proxd",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            (
+                "/tmp/../opt/px/bin",
                 Some(home),
                 Some(exe_dir),
                 &[SSH_HOOK_CLIENT_BINARY_DIR],
