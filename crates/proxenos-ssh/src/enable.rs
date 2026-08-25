@@ -5,12 +5,13 @@
 //! ONE line `~/.ssh/config` needs to reach it. Pure functions render and
 //! repair; one writer touches the filesystem, owner-only, tmp+rename.
 //!
-//! The include is a `Match host "*.mesh"` block — ssh's own alias
-//! resolution happens first, so an operator's `Host odin` with
-//! `HostName <uuid>.mesh` routes here. The `Include` must sit BEFORE the
-//! first `Host`/`Match` block of `config`: an Include inside a block
-//! applies only to that block, which is the silent failure `repair_include`
-//! exists to fix.
+//! The include is a `Match final host "*.mesh"` block. `final` makes ssh
+//! re-read the config after resolving an operator's later `Host odin` /
+//! `HostName <uuid>.mesh` alias; without that pass, a global Include at the
+//! top sees only `odin` and silently skips the hooks. The `Include` must sit
+//! BEFORE the first `Host`/`Match` block of `config`: an Include inside a
+//! block applies only to that block, which is the other silent failure
+//! `repair_include` exists to fix.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -101,7 +102,7 @@ pub fn render_include(exe: &Path) -> Result<String> {
 # resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
 # it (template at the bottom). `*.mesh` is a glob -- any hostname ending
 # in `.mesh`, a real DNS name included, takes this route.
-Match host "*.mesh"
+Match final host "*.mesh"
     ProxyCommand "{exe}" dial %h
     KnownHostsCommand "{exe}" known-hosts %H
     # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
@@ -320,7 +321,7 @@ mod tests {
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
         let text = render_include(&exe()).unwrap();
-        assert!(text.contains("Match host \"*.mesh\"\n"));
+        assert!(text.contains("Match final host \"*.mesh\"\n"));
         assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial %h\n")));
         assert!(text.contains(&format!("    KnownHostsCommand \"{EXE}\" known-hosts %H\n")));
         // The reserved slot, the mux note, the glob caveat, the alias
@@ -343,6 +344,57 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 3, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn openssh_final_pass_applies_the_global_include_to_a_later_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let include = dir.path().join("proxenos");
+        let config = dir.path().join("config");
+        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "Include \"{}\"\nHost odin\n    HostName {TARGET}.mesh\n",
+                include.display(),
+                TARGET = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b"
+            ),
+        )
+        .unwrap();
+
+        let output = match std::process::Command::new("ssh")
+            .arg("-G")
+            .arg("-F")
+            .arg(&config)
+            .arg("odin")
+            .output()
+        {
+            Ok(output) => output,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skip: OpenSSH is not installed");
+                return;
+            }
+            Err(e) => panic!("run ssh -G: {e}"),
+        };
+        assert!(
+            output.status.success(),
+            "ssh -G failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rendered = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            rendered
+                .lines()
+                .any(|line| line.starts_with("proxycommand ") && line.contains(" dial %h")),
+            "the later alias did not acquire ProxyCommand: {rendered}"
+        );
+        assert!(
+            rendered.lines().any(|line| {
+                line.starts_with("knownhostscommand ") && line.contains(" known-hosts %H")
+            }),
+            "the later alias did not acquire KnownHostsCommand: {rendered}"
+        );
     }
 
     #[test]

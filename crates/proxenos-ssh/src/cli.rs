@@ -53,7 +53,7 @@ pub enum Command {
         host: String,
     },
     /// Write `~/.ssh/config.d/proxenos` and make sure `~/.ssh/config`
-    /// includes it (globally, before any Host/Match block).
+    /// includes it globally; its final-pass match sees aliases declared later.
     Enable {
         /// Overwrite an existing `config.d/proxenos` whose content differs.
         /// Never touches `config` beyond the Include line.

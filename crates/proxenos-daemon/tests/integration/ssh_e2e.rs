@@ -775,7 +775,7 @@ mod two_proxd {
     }
 
     /// The live proof: what C7's echo stand-in cannot show — OpenSSH accepts
-    /// the include grammar, `KnownHostsCommand` output satisfies
+    /// the global-include-before-alias grammar, `KnownHostsCommand` output satisfies
     /// `StrictHostKeyChecking yes` (both `%H` forms), and the splice is
     /// transparent under KEX, a 1 MiB `cat >`, and scp flow control. A
     /// transcript is written when `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` is set
@@ -844,21 +844,29 @@ mod two_proxd {
         // ---- The pair, splicing to that sshd and serving its real .pub ----
         let mut pair = boot_pair(client, sshd_port, &host_key_pub_contents).await?;
 
-        // ---- An isolated client config: the include grammar `enable` writes ----
-        let config = live.path().join("ssh_config");
+        // ---- An isolated client config: the exact include-before-alias shape ----
+        let include = live.path().join("proxenos_include");
         std::fs::write(
-            &config,
+            &include,
             format!(
-                "Host target\n    HostName {host}\nMatch host \"*.mesh\"\n\
+                "Match final host \"*.mesh\"\n\
                  \x20   ProxyCommand \"{client}\" --state-dir \"{state}\" dial %h\n\
                  \x20   KnownHostsCommand \"{client}\" --state-dir \"{state}\" known-hosts %H\n\
                  \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
                  \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
                  \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
-                host = pair.host,
                 client = pair.client.display(),
                 state = pair.dialer_state.display(),
                 key = client_key.display(),
+            ),
+        )?;
+        let config = live.path().join("ssh_config");
+        std::fs::write(
+            &config,
+            format!(
+                "Include \"{}\"\nHost target\n    HostName {host}\n",
+                include.display(),
+                host = pair.host,
             ),
         )?;
 

@@ -8,7 +8,7 @@ per hook:
 |---|---|---|
 | `dial <host>` | `ProxyCommand … dial %h` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
 | `known-hosts <host>` | `KnownHostsCommand … known-hosts %H` | Prints the seat's pinned host keys (tag 103) as `known_hosts` lines, prefixed with the exact `%H` token ssh asked for — so a non-default-port `[host]:port` lookup matches too. |
-| `enable [--force]` | — | Writes `~/.ssh/config.d/proxenos` (a `Match host "*.mesh"` block naming this executable) and makes sure `~/.ssh/config` reaches it with a global `Include` — moving a buried one above the first `Host`/`Match` block, every other byte preserved. Never connects. |
+| `enable [--force]` | — | Writes `~/.ssh/config.d/proxenos` (a `Match final host "*.mesh"` block naming this executable) and makes sure `~/.ssh/config` reaches it with a global `Include` — moving a buried one above the first `Host`/`Match` block, every other byte preserved. The final pass lets the block see `HostName` from aliases declared after the Include. Never connects. |
 
 `<host>` is the `%h` / `%H` token: `<device-uuid>.mesh`, a bare uuid, or
 `[<device-uuid>.mesh]:port`. The daemon resolves **only** device uuids —
