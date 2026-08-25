@@ -22,20 +22,27 @@
 #     tell" must never read as "not exposed". `nmap -Pn` enriches into
 #     staging when present, never required.
 #   on-node — over `ssh <target>`: Linux `ss -ltnH 'sport = :<port>'`,
-#     macOS `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Classified BY ADDRESS
-#     only: 127.0.0.0/8 + `::1` -> loopback; `0.0.0.0` / `*` / `[::]` ->
-#     wildcard; any other literal -> lan. Mixed bindings: the WORST wins
-#     (wildcard > lan > loopback). Windows seats: the external leg only,
-#     plus the carve-out line — `Get-NetTCPConnection -LocalPort <port>
-#     -State Listen` over tools/fleet/win-pwsh is noted, not driven, in 2.3.
+#     macOS `netstat -an -p tcp` filtered to the port's LISTEN rows — NOT
+#     `lsof`: unprivileged `lsof -iTCP:22 -sTCP:LISTEN` cannot see the
+#     listener launchd holds for sshd on macOS (fulla answered `open` from
+#     off the box while lsof printed nothing; netstat showed `*.22`).
+#     Classified BY ADDRESS only: 127.0.0.0/8 + `::1` -> loopback;
+#     `0.0.0.0` / `*` / `[::]` -> wildcard; any other literal -> lan. Mixed
+#     bindings: the WORST wins (wildcard > lan > loopback). A seat marked
+#     `local` (the operator's own box) runs the on-node command in place —
+#     no ssh to self, so a box with Remote Login off still classifies, and
+#     an empty result there is a definite `none`. Windows seats: the
+#     external leg only, plus the carve-out line — `Get-NetTCPConnection
+#     -LocalPort <port> -State Listen` over tools/fleet/win-pwsh is noted,
+#     not driven, in 2.3.
 #
-# The raw `ss`/`lsof`/`nmap` lines (which carry addresses) stay in the
+# The raw `ss`/`netstat`/`nmap` lines (which carry addresses) stay in the
 # staging dir and are deleted on exit. Output is NAMES + CLASS only, in both
 # the table and `--json` — no IPs or FQDNs in committed output (the M2.2
 # seat-name precedent).
 #
 # NOT wrapped in tools/fleet/fleet-lock.sh: the on-node leg is one `ss` /
-# `lsof` invocation, and the README's own rule is "never wrap light
+# `netstat` invocation, and the README's own rule is "never wrap light
 # commands" — making this queue behind a 40-minute gate is worse than the
 # contention it would avoid. A recorded deviation from the phase kickoff's
 # blanket "take the lock for anything that runs ON a shared box" line.
@@ -62,7 +69,7 @@ usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
   --port N              the sshd port to probe (default 22)
   --json                emit the class-only report as JSON
   --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only
-  --seat 'n os tgt'     add a seat inline (repeatable); else FLEET_SEATS from fleet.env
+  --seat 'n os tgt [local]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
   --on-node-cmd CMD     run CMD (with name + os appended) instead of ssh — the self-test seam
   --self-test           hermetic checks (canned ss/lsof, real local listeners); touches no fleet box
 EOF
@@ -91,7 +98,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-# ---- the on-node classifier: raw ss/lsof text on stdin -> one class word ----
+# ---- the on-node classifier: raw ss/netstat text on stdin -> one class word ----
 # loopback | wildcard | lan | none. The raw text never leaves this function.
 classify_on_node() {
   local os="$1"
@@ -99,14 +106,14 @@ classify_on_node() {
     BEGIN { rank["loopback"]=1; rank["lan"]=2; rank["wildcard"]=3; worst="" }
     function note(cls) { if (rank[cls] > rank[worst]) worst = cls }
     {
-      # The local address:port token, out of either format:
-      #   ss -ltnH : LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
-      #   lsof     : sshd 1 root 3u IPv4 0x0 0t0 TCP 127.0.0.1:22 (LISTEN)
+      # The local address token, out of either format:
+      #   ss -ltnH        : LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
+      #   netstat -an -p tcp (macOS): tcp4 0 0 127.0.0.1.22 *.* LISTEN
+      #     (the port hangs off a DOT, so `::1.22` and `*.22` are legal)
       addr = ""
-      if (os == "linux") { addr = $4 }
-      else { for (i = 1; i < NF; i++) if ($i ~ /:/ && $(i+1) ~ /LISTEN/) { addr = $i; break } }
+      if (os == "linux") { addr = $4; sub(/:[0-9]+$/, "", addr) }
+      else if ($NF == "LISTEN") { addr = $4; sub(/\.[0-9]+$/, "", addr) }
       if (addr == "") next
-      sub(/:[0-9]+$/, "", addr)     # [::1]:22 -> [::1], 0.0.0.0:22 -> 0.0.0.0, *:22 -> *
       sub(/^\[/, "", addr); sub(/\]$/, "", addr)
       if (addr == "::1" || addr ~ /^127\./) note("loopback")
       else if (addr == "0.0.0.0" || addr == "::" || addr == "*") note("wildcard")
@@ -162,8 +169,21 @@ PY
 }
 
 # ---- one seat -> SEAT_EXTERNAL + SEAT_CLASS ----
+# The macOS on-node command is the whole listening table, filtered HERE to
+# the port's LISTEN rows (netstat takes no port filter, and the raw table's
+# peer addresses never leave this function).
+on_node_cmd_for() {
+  local os="$1"
+  if [[ "$os" == "linux" ]]; then printf "ss -ltnH 'sport = :%s'" "$port"
+  else printf 'netstat -an -p tcp'; fi
+}
+on_node_filter() {
+  local os="$1"
+  if [[ "$os" == "linux" ]]; then cat
+  else awk -v p="$port" '$NF == "LISTEN" && $4 ~ ("[.]" p "$")'; fi
+}
 scan_seat() {
-  local name="$1" os="$2" target="$3" raw addr
+  local name="$1" os="$2" target="$3" marker="${4:-}" raw addr
   addr="$(resolve_target "$target")"
   SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
   if command -v nmap >/dev/null 2>&1; then
@@ -176,12 +196,15 @@ scan_seat() {
   fi
   if [[ -n "$on_node_cmd" ]]; then
     raw="$(eval "$on_node_cmd" "$name" "$os" 2>>"$stage/errors" || true)"
-  elif [[ "$os" == "linux" ]]; then
-    raw="$(ssh -o BatchMode=yes "$target" "ss -ltnH 'sport = :$port'" 2>>"$stage/errors" || true)"
+  elif [[ "$marker" == "local" ]]; then
+    raw="$(bash -c "$(on_node_cmd_for "$os")" 2>>"$stage/errors" | on_node_filter "$os" || true)"
   else
-    raw="$(ssh -o BatchMode=yes "$target" "lsof -nP -iTCP:$port -sTCP:LISTEN" 2>>"$stage/errors" || true)"
+    raw="$(ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" 2>>"$stage/errors" | on_node_filter "$os" || true)"
   fi
-  if [[ -z "$raw" ]]; then
+  if [[ -z "$raw" && "$marker" == "local" ]]; then
+    # Run in place, an empty table is a definite answer: nothing listens.
+    SEAT_CLASS="none"
+  elif [[ -z "$raw" ]]; then
     # No listener AND an unreachable box look the same from here; the
     # external leg disambiguates, so this stays honest rather than guessing.
     SEAT_CLASS="no-listener-or-unreachable"
@@ -206,18 +229,24 @@ if [[ "$self_test" == 1 ]]; then
 LISTEN 0 128 [::]:22 [::]:*'
   lan_ss='LISTEN 0 128 192.168.1.9:22 0.0.0.0:*'
   lo6_ss='LISTEN 0 128 [::1]:22 [::]:*'
-  lo_lsof='COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
-sshd 1 root 3u IPv4 0x0 0t0 TCP 127.0.0.1:22 (LISTEN)
-sshd 1 root 4u IPv6 0x0 0t0 TCP [::1]:22 (LISTEN)'
-  wild_lsof='sshd 1 root 3u IPv4 0x0 0t0 TCP *:22 (LISTEN)'
-  lan_lsof='sshd 1 root 3u IPv4 0x0 0t0 TCP 192.168.1.25:22 (LISTEN)'
-  chk 'classify linux loopback'   "$(printf '%s\n' "$lo_ss"     | classify_on_node linux)" loopback
-  chk 'classify linux loopback6'  "$(printf '%s\n' "$lo6_ss"    | classify_on_node linux)" loopback
-  chk 'classify linux wildcard'   "$(printf '%s\n' "$wild_ss"   | classify_on_node linux)" wildcard
-  chk 'classify linux lan'        "$(printf '%s\n' "$lan_ss"    | classify_on_node linux)" lan
-  chk 'classify macos loopback'   "$(printf '%s\n' "$lo_lsof"   | classify_on_node macos)" loopback
-  chk 'classify macos wildcard'   "$(printf '%s\n' "$wild_lsof" | classify_on_node macos)" wildcard
-  chk 'classify macos lan'        "$(printf '%s\n' "$lan_lsof"  | classify_on_node macos)" lan
+  # macOS: `netstat -an -p tcp` rows (the header + a non-LISTEN row must be
+  # ignored; the port hangs off a dot, so `::1.22` and `*.22` are real).
+  lo_netstat='Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN
+tcp6       0      0  ::1.22                 *.*                    LISTEN'
+  wild_netstat='tcp4       0      0  *.22                   *.*                    LISTEN
+tcp6       0      0  *.22                   *.*                    LISTEN'
+  lan_netstat='tcp4       0      0  192.168.1.25.22        *.*                    LISTEN'
+  established_netstat='tcp4       0      0  192.168.1.25.22        192.168.1.88.51234     ESTABLISHED'
+  chk 'classify linux loopback'   "$(printf '%s\n' "$lo_ss"       | classify_on_node linux)" loopback
+  chk 'classify linux loopback6'  "$(printf '%s\n' "$lo6_ss"      | classify_on_node linux)" loopback
+  chk 'classify linux wildcard'   "$(printf '%s\n' "$wild_ss"     | classify_on_node linux)" wildcard
+  chk 'classify linux lan'        "$(printf '%s\n' "$lan_ss"      | classify_on_node linux)" lan
+  chk 'classify macos loopback'   "$(printf '%s\n' "$lo_netstat"  | classify_on_node macos)" loopback
+  chk 'classify macos wildcard'   "$(printf '%s\n' "$wild_netstat" | classify_on_node macos)" wildcard
+  chk 'classify macos lan'        "$(printf '%s\n' "$lan_netstat" | classify_on_node macos)" lan
+  chk 'classify macos ignores non-LISTEN rows' "$(printf '%s\n' "$established_netstat" | classify_on_node macos)" none
   # The worst binding wins across lines, and empty input is `none`.
   chk 'classify worst-wins' "$(printf '%s\n%s\n' "$lo_ss" "$wild_ss" | classify_on_node linux)" wildcard
   chk 'classify empty'      "$(printf ''                             | classify_on_node linux)" none
@@ -264,6 +293,14 @@ print('' if ip.startswith('127.') else ip)
   else
     printf 'SKIP  off-loopback reachability (no routable v4 address on this box)\n'
   fi
+  # (2c) the `local` seat runs the on-node leg IN PLACE (no ssh to self):
+  # the helper's real listeners classify through this box's own ss/netstat,
+  # and an empty table on a closed port is a definite `none`.
+  self_os="$([[ "$(uname -s)" == Darwin ]] && echo macos || echo linux)"
+  local_class() { "$0" --port "$1" --seat "seat-l $self_os 127.0.0.1 local" --json | sed -n 's/.*"on_node_class":"\([^"]*\)".*/\1/p'; }
+  chk 'local seat: wildcard listener classifies in place' "$(local_class "$wild_port")" wildcard
+  chk 'local seat: loopback listener classifies in place' "$(local_class "$lo_port")" loopback
+  chk 'local seat: a closed port is a definite none'      "$(local_class "$closed_port")" none
   port="$saved_port"
   kill "$helper_pid" 2>/dev/null || true
   wait "$helper_pid" 2>/dev/null || true
@@ -342,16 +379,20 @@ rows_txt=""
 rows_json=""
 gate_fail=0
 for spec in "${seats[@]}"; do
-  read -r name os target _rest <<< "$spec"
+  read -r name os target marker _rest <<< "$spec"
   if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" ]]; then
-    echo "error: bad seat spec '$spec' (want 'name os ssh-target')" >&2
+    echo "error: bad seat spec '$spec' (want 'name os ssh-target [local]')" >&2
     exit 2
   fi
   case "$os" in
     linux|macos|windows) ;;
     *) echo "error: seat '$name' has os '$os' (want linux|macos|windows)" >&2; exit 2 ;;
   esac
-  scan_seat "$name" "$os" "$target"
+  case "${marker:-}" in
+    ""|local) ;;
+    *) echo "error: seat '$name' has marker '$marker' (only 'local' is defined)" >&2; exit 2 ;;
+  esac
+  scan_seat "$name" "$os" "$target" "${marker:-}"
   rows_txt+="$(printf '%-14s %-8s external[%s]  on-node[%s]' "$name" "$os" "$SEAT_EXTERNAL" "$SEAT_CLASS")"$'\n'
   # SEAT_EXTERNAL is "v4=<state> v6=<state>" — split into class-only fields.
   ev4="${SEAT_EXTERNAL%% *}"

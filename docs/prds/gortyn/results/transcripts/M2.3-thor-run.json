@@ -1,0 +1,23 @@
+{
+  "leg": "run",
+  "host": "thor",
+  "os": "macos",
+  "kernel": "Darwin 25.6.0",
+  "head": "d9f9df0fab26778d2c862d3cdaccab918a0f4366",
+  "tree_clean": false,
+  "dirty": ["tools/fleet/README.md", "tools/fleet/fleet.env.example", "tools/fleet/scan-ssh-exposure.sh", "docs/prds/gortyn/results/transcripts/M2.3-g2-scan-before.json", "docs/prds/gortyn/results/transcripts/M2.3-g2-scan-before.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-baselines-nextest.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-probe-self-test.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-scan-self-test.txt", "tools/gortyn-m23/run-baselines.sh"],
+  "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+  "cargo_nextest": "cargo-nextest 0.9.137 (75ddba7e9 2026-05-26)",
+  "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "js_runtime": "v26.7.0 (node)",
+  "started": "2026-08-25T23:09:22Z",
+  "ended": "2026-08-25T23:12:13Z",
+  "knobs": {
+    "PROXENOS_BASELINE_SAMPLES": 30,
+    "PROXENOS_BASELINE_BOOTS": 5,
+    "PROXENOS_LIVE_SSH_TESTS": "1",
+    "nextest": "--no-capture --no-fail-fast (one test at a time)"
+  },
+  "nextest_summary": "Summary [ 166.490s] 5 tests run: 5 passed, 164 skipped",
+  "legs": ["g5", "g4-delivery", "g4-run-a-install-wake", "g4-run-b-tick-backstop", "g6-local"]
+}

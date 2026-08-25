@@ -1,0 +1,203 @@
+   Compiling proxenos-types v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-types)
+   Compiling proxenos-proto v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-proto)
+   Compiling proxenos-store v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-store)
+   Compiling proxenos-mesh-cert v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-mesh-cert)
+   Compiling p9 v0.3.2 (/var/home/dustin/fleet/proxenos/third_party/p9)
+   Compiling proxenos-sandbox v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-sandbox)
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-grants v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-grants)
+   Compiling proxenos-audit v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-audit)
+   Compiling proxenos-ipc v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-ipc)
+   Compiling proxenos-capabilities v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-capabilities)
+   Compiling proxenos-pools v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-pools)
+   Compiling proxenos-identity v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-identity)
+   Compiling proxenos-routing v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-routing)
+   Compiling proxenos-credentials v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-credentials)
+   Compiling proxenos-mesh v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-mesh)
+   Compiling proxenos-backends v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-backends)
+   Compiling proxenos-endpoint v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-endpoint)
+   Compiling proxenos-recipes v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-kernel)
+   Compiling proxenos-daemon v0.24.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.51s
+────────────
+ Nextest run ID e58bbf85-d48a-4eb7-b18d-cf8e30ed9e8d with nextest profile: default
+    Starting 5 tests across 2 binaries (174 tests skipped)
+       START [         ] (1/5) proxenos-daemon::integration ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session
+
+running 1 test
+2026-08-25T23:13:48.805940Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:13:48.805991Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:13:48.808647Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:13:49.828015Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:51.156458Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:13:51.156525Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:13:51.159093Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:13:51.828684Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=2 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:52.828643Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=3 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:53.827691Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=4 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:54.828214Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=5 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:55.827466Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=6 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:56.828326Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=7 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:57.828491Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=8 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:58.828067Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=9 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:13:59.827413Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=10 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:00.828094Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=11 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:01.827863Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=12 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:02.828711Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:03.827686Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=14 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:04.828035Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=15 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:05.828902Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=16 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:06.827661Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=17 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:07.828507Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=18 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:08.827989Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=19 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:09.828206Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=20 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:10.827616Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=21 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:11.827766Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=22 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:12.828205Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=23 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:13.827515Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=24 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:14.827594Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=25 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:15.827600Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=26 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:16.828020Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=27 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:17.827847Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=28 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:18.828211Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=29 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:19.828493Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=30 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:20.828332Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=31 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:21.828035Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=32 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:22.828332Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=33 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:23.827432Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=34 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:24.827909Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=35 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:25.828153Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=36 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:26.829324Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=37 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:27.827338Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=38 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:28.827585Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=39 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:29.828286Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=40 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:30.828145Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=41 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:31.827869Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=42 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:32.827476Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=43 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:33.826715Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=44 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:34.828734Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=45 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:35.827223Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=46 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:36.828576Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=47 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:37.829081Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=48 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:38.827491Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=49 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:39.827387Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=50 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:40.828823Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=51 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:41.828003Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=52 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:42.828447Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=53 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:43.827131Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=54 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:44.828212Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=55 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:45.827695Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=56 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:46.828622Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=57 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+test ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session has been running for over 60 seconds
+2026-08-25T23:14:47.828523Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=58 age_secs=0 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:48.827299Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=59 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:50.828239Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=60 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786027
+2026-08-25T23:14:50.830452Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:14:50.843143Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+evidence: /tmp/tmp.OjieFIN9me/g4-delivery.json
+test ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 63.44s
+
+        PASS [  63.444s] (1/5) proxenos-daemon::integration ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session
+       START [         ] (2/5) proxenos-daemon::integration ssh_e2e::baselines::g5_warm_and_cold_dials_through_the_real_door_and_client
+
+running 1 test
+2026-08-25T23:14:52.255486Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:14:52.255539Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:14:52.258095Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:14:53.275130Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786090
+2026-08-25T23:14:54.609082Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:14:54.609127Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:14:54.612068Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:14:54.862840Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:14:54.873654Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:14:56.241371Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:14:56.241422Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:14:56.244076Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:14:57.262674Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786094
+2026-08-25T23:14:58.611294Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:14:58.611341Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:14:58.613918Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:14:58.858067Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:14:58.870181Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:00.252537Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:00.252588Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:00.255163Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:01.270272Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786098
+2026-08-25T23:15:02.617268Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:02.617322Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:02.620119Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:02.855898Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:02.866578Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:04.237748Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:04.237801Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:04.240699Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:05.263165Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786102
+2026-08-25T23:15:06.599490Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:06.599537Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:06.602153Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:06.847770Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:06.866905Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:08.239520Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:08.239572Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:08.242611Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:09.259233Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786106
+2026-08-25T23:15:10.610058Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:10.610104Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:10.613273Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:10.882968Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:10.894052Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+evidence: /tmp/tmp.OjieFIN9me/g5.json
+test ssh_e2e::baselines::g5_warm_and_cold_dials_through_the_real_door_and_client ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 20.03s
+
+        PASS [  20.036s] (2/5) proxenos-daemon::integration ssh_e2e::baselines::g5_warm_and_cold_dials_through_the_real_door_and_client
+       START [         ] (3/5) proxenos-daemon::integration ssh_e2e::baselines::g6_rtt_probe_over_the_local_pair
+
+running 1 test
+2026-08-25T23:15:12.395274Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:12.395325Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:12.398028Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:13.416291Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1787786111
+2026-08-25T23:15:14.755160Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-08-25T23:15:14.755207Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-08-25T23:15:14.757671Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-08-25T23:15:34.943042Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-08-25T23:15:34.952203Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+evidence: /tmp/tmp.OjieFIN9me/g6-local.json
+test ssh_e2e::baselines::g6_rtt_probe_over_the_local_pair ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 24.06s
+
+        PASS [  24.064s] (3/5) proxenos-daemon::integration ssh_e2e::baselines::g6_rtt_probe_over_the_local_pair
+       START [         ] (4/5) proxenos-daemon::bin/proxd grants::spike::g4_sampled_install_wake_teardown
+
+running 1 test
+test grants::spike::g4_sampled_install_wake_teardown ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 0.71s
+
+        PASS [   0.715s] (4/5) proxenos-daemon::bin/proxd grants::spike::g4_sampled_install_wake_teardown
+       START [         ] (5/5) proxenos-daemon::bin/proxd grants::spike::g4_sampled_tick_backstop_teardown
+
+running 1 test
+test grants::spike::g4_sampled_tick_backstop_teardown ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 15.54s
+
+        PASS [  15.545s] (5/5) proxenos-daemon::bin/proxd grants::spike::g4_sampled_tick_backstop_teardown
+────────────
+     Summary [ 123.806s] 5 tests run: 5 passed, 174 skipped

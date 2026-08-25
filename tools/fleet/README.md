@@ -164,11 +164,19 @@ repeated `--seat 'name os target'` flags.
   **inconclusive** leg (`unresolved`/`error`) fails the gate: "could not tell"
   must never read as "not exposed". `nmap -Pn` enriches into the staging dir
   when installed, and is never required (odin has no nmap). *On-node:*
-  over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS
-  `lsof -nP -iTCP:<port> -sTCP:LISTEN`, classified **by address only** —
+  over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS `netstat -an -p tcp`
+  filtered to the port's `LISTEN` rows, classified **by address only** —
   `127.0.0.0/8` + `::1` → `loopback`, `0.0.0.0` / `*` / `[::]` → `wildcard`,
-  anything else → `lan`. Mixed bindings: **the worst wins**.
-- **Names and classes only leave the tool.** The raw `ss`/`lsof`/`nmap` lines
+  anything else → `lan`. Mixed bindings: **the worst wins**. Not `lsof` on
+  macOS: unprivileged `lsof -iTCP:22 -sTCP:LISTEN` cannot see the listener
+  launchd holds for sshd — the first real scan had fulla answering `open`
+  from off the box while its on-node leg saw nothing; `netstat` shows the
+  `*.22` binding to any user.
+- **A seat marked `local`** (a fourth field; the operator's own box) runs the
+  on-node leg **in place** — no ssh to self, so a Mac with Remote Login off
+  still classifies, and an empty table there is a definite `none`. The
+  external leg still probes the seat's address like any other.
+- **Names and classes only leave the tool.** The raw `ss`/`netstat`/`nmap` lines
   carry addresses, so they stay in a `mktemp` staging dir that the exit trap
   deletes; the table and `--json` carry the seat NAME, its os, the per-family
   external state, and the on-node class. That is what gets committed (the M2.2
@@ -177,19 +185,22 @@ repeated `--seat 'name os target'` flags.
   the output (`n/a-windows`). `Get-NetTCPConnection -LocalPort 22 -State
   Listen` over [`win-pwsh`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir)
   is the on-node equivalent when someone wants it; 2.3 does not drive it.
-- **An empty on-node result is reported as `no-listener-or-unreachable`**, not
-  guessed at — the external leg is what disambiguates the two.
+- **An empty on-node result over ssh is reported as
+  `no-listener-or-unreachable`**, not guessed at — the external leg is what
+  disambiguates the two.
 - **No `fleet-lock.sh` wrap**, deliberately: the on-node leg is a single `ss` /
-  `lsof`, and this README's own rule is *never wrap light commands*. Queueing
+  `netstat`, and this README's own rule is *never wrap light commands*. Queueing
   a two-second scan behind a 40-minute gate would be worse than the contention
   it avoids.
-- **`--self-test`** covers the classifier on canned `ss` AND `lsof` output from
-  one host (both OS formats, worst-wins, empty), the external leg against real
-  local listeners (open, closed, a v6-only listener, and — where the box has a
-  routable address — that a wildcard bind answers off-loopback while a
-  loopback bind does not), and the seat driver end to end with a canned
-  on-node command, including a positive AND a negative `--expect-loopback`
-  control. It prints its own check count.
+- **`--self-test`** covers the classifier on canned `ss` AND `netstat` output
+  from one host (both OS formats, a non-`LISTEN` row ignored, worst-wins,
+  empty), the external leg against real local listeners (open, closed, a
+  v6-only listener, and — where the box has a routable address — that a
+  wildcard bind answers off-loopback while a loopback bind does not), the
+  `local` seat classifying those same real listeners in place (wildcard,
+  loopback, and a closed port as `none`), and the seat driver end to end with
+  a canned on-node command, including a positive AND a negative
+  `--expect-loopback` control. It prints its own check count.
 
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 

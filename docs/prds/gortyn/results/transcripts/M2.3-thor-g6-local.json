@@ -1,0 +1,39 @@
+{
+  "bytes_down": 12586,
+  "bytes_per_keystroke_down": 62.93,
+  "bytes_per_keystroke_up": 62.45,
+  "bytes_up": 12490,
+  "clean": false,
+  "cost_model": {
+    "filled_in": "2.4",
+    "formula": "relay egress per session ≈ keystrokes × (bytes_per_keystroke_up + bytes_per_keystroke_down), the door's tallies at the SSH transport layer (KEX, MAC, padding included); the relay's budget is the provider allowance (ADR 0028, the H3c rule) — 2.4 fills the relay column and the per-seat monthly figure on the real pair"
+  },
+  "dial_kind": "cold",
+  "direct": {
+    "max_ms": 70.595,
+    "median_ms": 1.889,
+    "n": 200,
+    "p95_ms": 2.312
+  },
+  "echoed": 200,
+  "echoes_lost": 0,
+  "gate": "G6, the local twin: DIRECT only — the relay column is 2.4's on the real pair through fsn1",
+  "host": "thor",
+  "interval_ms": 100,
+  "keystrokes": 200,
+  "leg": "g6-local-direct",
+  "max_inter_echo_gap_ms": 103.014,
+  "notes": [
+    "the probe's session is the pair's FIRST dial (no warm-up), so dial_kind is cold and the byte tallies include the SSH handshake",
+    "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count: one keystroke line is 2–4 bytes of payload and ~36+ bytes on the wire each way",
+    "no RTT is asserted — the asserts are survived, nothing lost, one row per end, direct"
+  ],
+  "os": "macos",
+  "path_kind": "direct",
+  "relay": null,
+  "runtime": "node 26.7.0",
+  "served_bytes_down": 12586,
+  "served_bytes_up": 12490,
+  "ssh_version": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "stream_duration_ms": 20197
+}

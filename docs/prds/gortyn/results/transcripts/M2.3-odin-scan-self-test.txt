@@ -1,0 +1,27 @@
+PASS  classify linux loopback
+PASS  classify linux loopback6
+PASS  classify linux wildcard
+PASS  classify linux lan
+PASS  classify macos loopback
+PASS  classify macos wildcard
+PASS  classify macos lan
+PASS  classify macos ignores non-LISTEN rows
+PASS  classify worst-wins
+PASS  classify empty
+PASS  external sees an open v4 listener
+PASS  external reports a closed port
+PASS  external sees a v6-only listener
+PASS  external: wildcard bind is reachable off-loopback
+PASS  external: loopback bind is NOT reachable off-loopback
+PASS  local seat: wildcard listener classifies in place
+PASS  local seat: loopback listener classifies in place
+PASS  local seat: a closed port is a definite none
+PASS  resolve strips user@
+PASS  resolve passes a literal through
+PASS  seat driver reports the class
+PASS  report carries no seat addresses
+PASS  --expect-loopback passes a loopback seat
+PASS  --expect-loopback fails an inconclusive probe
+PASS  --expect-loopback fails a wildcard seat
+
+scan-ssh-exposure self-test: 25 checks, OK
