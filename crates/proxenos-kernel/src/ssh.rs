@@ -254,8 +254,9 @@ impl SshPinStore {
     }
 
     /// The pinned `"<type> <base64>"` lines for a seat — the tag-103 read's
-    /// payload (the client prefixes the host token OpenSSH asked for).
-    /// Empty = no pin yet, which is a state, never an error.
+    /// key-only payload. The current client renders each as an invocation-local
+    /// wildcard line after querying this exact device UUID. Empty = no pin yet,
+    /// which is a state, never an error.
     pub fn pinned_keys(&self, device_uuid: &str) -> Result<Vec<String>, PinError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let file = self.read_file()?;

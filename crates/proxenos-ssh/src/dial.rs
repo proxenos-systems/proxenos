@@ -182,7 +182,8 @@ async fn switch_to_relay(conn: &mut Connection, uuid: &str, capability_id: &str)
     }
 }
 
-/// Tag 103: `lines` are `"<type> <base64>"`, the caller prefixes the token.
+/// Tag 103: `lines` are key-only `"<type> <base64>"` payloads; [`known_hosts`]
+/// renders each with its invocation-local wildcard pattern.
 async fn query_known_hosts(conn: &mut Connection, uuid: &str) -> Result<Vec<String>> {
     let frame = proto::ClientFrame {
         request_id: 2,

@@ -1556,10 +1556,12 @@ message SshClosed {
 
 // SshKnownHosts (tag 103): the pinned host keys for one seat, for the
 // operator's KnownHostsCommand. `host` tolerates the bare uuid and
-// `<uuid>.mesh`. `lines` are `"<type> <base64>"` — the CLIENT prefixes the
-// exact host token OpenSSH asked for (`%H`), so a non-default port's
-// `[<uuid>.mesh]:port` form matches too. Empty = no pin yet (a state, never
-// an error; OpenSSH then falls back to its own known_hosts policy).
+// `<uuid>.mesh`. `lines` are `"<type> <base64>"` — the current client renders
+// each as an invocation-local `* <type> <base64>` line. The query is already
+// bound to this UUID, while the wildcard also matches aliases, HostKeyAlias,
+// and non-default ports without putting OpenSSH's unescaped `%H` in a shell
+// command. Empty = no pin yet (a state, never an error; OpenSSH then falls
+// back to its own known_hosts policy).
 message SshKnownHostsRequest {
   string host = 1;
 }
