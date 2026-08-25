@@ -315,74 +315,82 @@ fn pin_fault_message(err: &PinError) -> String {
     format!("ssh host-key pin store fault: {err}")
 }
 
-/// One step of the post-switch relay select — lowered into a value so the
-/// `select!` arms only construct (the `run_attach_relay` shape).
-enum SshRelayStep {
-    Shutdown,
-    Read(std::io::Result<usize>),
-    Inbound(Result<Option<proto::SshClientFrame>, IpcError>),
-}
-
 /// The post-switch relay: mesh-stream bytes → `output_chunk`s, client
 /// `stdin_chunk`s → the mesh stream, until the target closes (`closed{eof}`),
 /// a stream fault (`closed{error}`), the daemon stops (`closed{shutdown}`), or
 /// the client goes away (no frame — nobody to send it to). Runs INLINE on
 /// the connection task, like the attach relay, so the dialed stream's
 /// flow-audit guard drops here, before the daemon's connection drain
-/// reaches the flow-audit pump. The one-select shape accepts head-of-line
-/// blocking (a stalled write starves reads) exactly as tag 91 does; the
-/// target's splice pumps its two directions independently, so it cannot
-/// deadlock, and shutdown's drain-then-abort bounds a wedged relay.
+/// reaches the flow-audit pump. Each direction is its own future: target
+/// input backpressure cannot starve target output (or shutdown), and partial
+/// target writes are counted as they succeed.
 pub(crate) async fn run_ssh_relay(
     conn: &mut Connection,
-    mut stream: Box<dyn SshStream>,
+    stream: Box<dyn SshStream>,
     shutdown: &CancellationToken,
 ) {
-    let mut buf = vec![0u8; SSH_CHUNK_MAX];
+    let (mut client_tx, mut client_rx) = conn.split();
+    let (mut target_rx, mut target_tx) = tokio::io::split(stream);
     let mut bytes_up: u64 = 0;
     let mut bytes_down: u64 = 0;
     // `None` = the client vanished: nothing to tell, nobody to tell it to.
-    let reason: Option<&'static str> = loop {
-        let step = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => SshRelayStep::Shutdown,
-            n = stream.read(&mut buf) => SshRelayStep::Read(n),
-            inbound = conn.recv::<proto::SshClientFrame>() => SshRelayStep::Inbound(inbound),
+    let reason: Option<&'static str> = {
+        let upstream = async {
+            loop {
+                let frame = match client_rx.recv::<proto::SshClientFrame>().await {
+                    Ok(Some(frame)) => frame,
+                    // Client gone (clean EOF or error).
+                    Ok(None) | Err(_) => return None,
+                };
+                let Some(proto::ssh_client_frame::Body::StdinChunk(chunk)) = frame.body else {
+                    continue;
+                };
+                if chunk.len() > SSH_CHUNK_MAX {
+                    return Some(SSH_CLOSE_ERROR);
+                }
+
+                let mut written = 0;
+                while written < chunk.len() {
+                    match target_tx.write(&chunk[written..]).await {
+                        Ok(0) | Err(_) => return Some(SSH_CLOSE_ERROR),
+                        Ok(n) => {
+                            written += n;
+                            bytes_up += n as u64;
+                        }
+                    }
+                }
+            }
         };
-        match step {
-            SshRelayStep::Shutdown => break Some(SSH_CLOSE_SHUTDOWN),
-            SshRelayStep::Read(Ok(0)) => break Some(SSH_CLOSE_EOF),
-            SshRelayStep::Read(Ok(n)) => {
+        let downstream = async {
+            let mut buf = vec![0u8; SSH_CHUNK_MAX];
+            loop {
+                let n = match target_rx.read(&mut buf).await {
+                    Ok(0) => return Some(SSH_CLOSE_EOF),
+                    Ok(n) => n,
+                    Err(_) => return Some(SSH_CLOSE_ERROR),
+                };
                 bytes_down += n as u64;
                 let frame = proto::SshServerFrame {
                     body: Some(proto::ssh_server_frame::Body::OutputChunk(
                         buf[..n].to_vec(),
                     )),
                 };
-                if conn.send(&frame).await.is_err() {
-                    break None;
+                if client_tx.send(&frame).await.is_err() {
+                    return None;
                 }
             }
-            SshRelayStep::Read(Err(_)) => break Some(SSH_CLOSE_ERROR),
-            SshRelayStep::Inbound(Ok(Some(frame))) => match frame.body {
-                Some(proto::ssh_client_frame::Body::StdinChunk(chunk)) => {
-                    if chunk.len() > SSH_CHUNK_MAX {
-                        break Some(SSH_CLOSE_ERROR);
-                    }
-                    if stream.write_all(&chunk).await.is_err() {
-                        break Some(SSH_CLOSE_ERROR);
-                    }
-                    bytes_up += chunk.len() as u64;
-                }
-                None => {}
-            },
-            // Client gone (clean EOF or error).
-            SshRelayStep::Inbound(Ok(None) | Err(_)) => break None,
+        };
+        tokio::pin!(upstream, downstream);
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => Some(SSH_CLOSE_SHUTDOWN),
+            result = &mut downstream => result,
+            result = &mut upstream => result,
         }
     };
     // Courtesy FIN so the target's splice reads EOF rather than a reset; a
     // no-op error on a stream that is already dead.
-    let _ = stream.shutdown().await;
+    let _ = target_tx.shutdown().await;
     if let Some(reason) = reason {
         let frame = proto::SshServerFrame {
             body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
@@ -391,9 +399,9 @@ pub(crate) async fn run_ssh_relay(
                 bytes_down,
             })),
         };
-        let _ = conn.send(&frame).await;
+        let _ = client_tx.send(&frame).await;
     }
-    // `stream` drops HERE, on the connection task: the daemon's
+    // The target halves drop HERE, on the connection task: the daemon's
     // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row.
 }
 

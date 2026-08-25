@@ -38,6 +38,9 @@ const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
 const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
 /// `Protocol` (the empty-host_keys skew refusal).
 const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
+/// A successful dial whose one-byte stream buffer makes partial-write
+/// backpressure deterministic.
+const BACKPRESSURED: &str = "44444444-4444-4444-8444-444444444444";
 const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
 const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
 const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
@@ -107,7 +110,12 @@ impl SshDialer for FakeSshDialer {
                 "ssh acceptance carried no host keys".into(),
             )),
             _ => {
-                let (near, far) = tokio::io::duplex(64 * 1024);
+                let capacity = if peer_device_uuid == BACKPRESSURED {
+                    1
+                } else {
+                    64 * 1024
+                };
+                let (near, far) = tokio::io::duplex(capacity);
                 self.far_ends.lock().unwrap().push(far);
                 Ok(SshDialed {
                     stream: Box::new(near),
@@ -612,6 +620,47 @@ async fn ssh_dial_relays_a_chunk_of_exactly_the_bound() {
     assert_eq!(closed.reason, "eof");
     assert_eq!(closed.bytes_up, payload.len() as u64);
     assert_eq!(closed.bytes_down, payload.len() as u64);
+    rig.h.shutdown().await;
+}
+
+/// A blocked target write must not stop the independent target-to-client
+/// direction. One byte read from the target side proves the daemon selected
+/// and began the large stdin write; the one-byte duplex buffer then keeps
+/// that write pending while reverse-direction output has to cross.
+#[tokio::test]
+async fn ssh_dial_keeps_output_flowing_while_target_input_is_backpressured() {
+    let rig = start_rig(true, true).await;
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[BACKPRESSURED])).await;
+    dial_and_switch(&mut conn, 3, BACKPRESSURED, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+
+    let payload = vec![0x5a; 4096];
+    conn.send(&stdin_frame(&payload)).await.unwrap();
+    let mut received = vec![0; payload.len()];
+    tokio::time::timeout(PATIENCE, far.read_exact(&mut received[..1]))
+        .await
+        .expect("the daemon never began the backpressured target write")
+        .unwrap();
+
+    far.write_all(b"!").await.unwrap();
+    match recv_ssh(&mut conn).await.body {
+        Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => assert_eq!(chunk, b"!"),
+        other => panic!("expected OutputChunk during the blocked write, got {other:?}"),
+    }
+
+    tokio::time::timeout(PATIENCE, far.read_exact(&mut received[1..]))
+        .await
+        .expect("the target write did not resume after backpressure cleared")
+        .unwrap();
+    assert_eq!(received, payload);
+    drop(far);
+
+    let closed = expect_closed(&mut conn).await;
+    assert_eq!(closed.reason, "eof");
+    assert_eq!(closed.bytes_up, payload.len() as u64);
+    assert_eq!(closed.bytes_down, 1);
     rig.h.shutdown().await;
 }
 

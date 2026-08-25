@@ -62,7 +62,7 @@ mod vsock;
 #[cfg(any(unix, windows))]
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
-pub use connection::Connection;
+pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 #[cfg(windows)]
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
 #[cfg(any(unix, windows))]
