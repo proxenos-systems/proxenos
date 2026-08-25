@@ -7,7 +7,7 @@ per hook:
 | Subcommand | Hook | What it does |
 |---|---|---|
 | `dial <host>` | `ProxyCommand … dial "%h"` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
-| `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID; the wildcard lets the returned pin match an alias, `HostKeyAlias`, or non-default port without interpolating OpenSSH's unescaped `%H` into a shell command. |
+| `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
 | `enable [--force]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass `Match host "*.mesh,!*$*,!*`*,!*\"*"` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one above the first `Host`/`Match` block, every other byte preserved. The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. Never connects. |
 
 **Requirements:** OpenSSH ≥ 8.5 on the client (`KnownHostsCommand` landed in
@@ -41,6 +41,11 @@ buys two things and costs two (measured with `ssh -G` on OpenSSH 10.3):
 2. A globally included `Match final` makes OpenSSH run a second config
    pass for EVERY host, not only `.mesh`, so an operator `Match exec` body
    runs twice per ssh.
+
+The Match exclusions (`!*$*`, `` !*`* ``, `!*\"*`) exist for `ProxyCommand`
+alone: OpenSSH runs it through `$SHELL -c`, where those stay active inside
+the double-quoted `"%h"`. `KnownHostsCommand` is exec'd directly
+(`argv_split` → `subprocess`/`execve`, no shell) and needs none of them.
 
 Host-key policy rides in both blocks: `StrictHostKeyChecking yes` and
 `UpdateHostKeys no`, scoped to `*.mesh`. proxd is the host-key authority —

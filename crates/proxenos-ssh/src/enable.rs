@@ -87,6 +87,13 @@ pub fn render_include(exe: &Path) -> Result<String> {
     let exe = exe
         .to_str()
         .context("the proxenos-ssh executable path is not UTF-8")?;
+    // Measured against OpenSSH: ProxyCommand runs through `$SHELL -c`, where
+    // `$`, backticks and `\` stay active inside double quotes;
+    // KnownHostsCommand is exec'd directly (`argv_split` -> `subprocess`,
+    // no shell), where `\` and `"` are argv_split's own escapes. `%` is the
+    // token prefix in both hooks, and a newline or CR ends the config line.
+    // Spaces and apostrophes are literal inside double quotes in both, so
+    // the macOS app-bundle path passes.
     let unsafe_char = exe
         .chars()
         .find(|c| matches!(c, '\n' | '\r' | '"' | '$' | '`' | '%') || cfg!(unix) && *c == '\\');
@@ -119,9 +126,10 @@ pub fn render_include(exe: &Path) -> Result<String> {
 # encrypted fleet mesh, to a seat the local grant set admits. proxd
 # resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
 # it (template at the bottom). `*.mesh` is a glob -- any hostname ending
-# in `.mesh`, a real DNS name included, takes this route. OpenSSH expands
-# hook tokens without shell escaping; the negative patterns exclude the
-# characters that remain active inside the double quotes below.
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted "%h" below.
 #
 # Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
 # and evaluates `Match final` blocks only on a second pass, so the first
@@ -221,14 +229,24 @@ fn is_covering_include(line: &str) -> bool {
 }
 
 fn is_covering_include_pattern(pattern: &str) -> bool {
+    matches!(
+        include_pattern_relative_to_ssh_dir(pattern),
+        "config.d/proxenos" | "config.d/*"
+    )
+}
+
+/// One Include pattern as ssh resolves it against `~/.ssh`: quotes off,
+/// an explicit `~/.ssh/` prefix off.
+fn include_pattern_relative_to_ssh_dir(pattern: &str) -> &str {
     let pattern = pattern.trim_matches('"');
-    let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
-    pattern == "config.d/proxenos" || pattern == "config.d/*"
+    pattern.strip_prefix("~/.ssh/").unwrap_or(pattern)
 }
 
 /// Moving is safe only when this line names the exact managed file and
 /// nothing else. A wildcard includes operator-owned files; a second pattern
-/// has its own original scope. Neither may be globalized as collateral.
+/// has its own original scope. Neither may be globalized as collateral —
+/// which is why this is NOT `is_covering_include_pattern` (that admits the
+/// wildcard).
 fn is_movable_include(line: &str) -> bool {
     let Some((keyword, value)) = keyword_and_value(line) else {
         return false;
@@ -240,20 +258,17 @@ fn is_movable_include(line: &str) -> bool {
     let Some(pattern) = patterns.next() else {
         return false;
     };
-    patterns.next().is_none() && {
-        let pattern = pattern.trim_matches('"');
-        let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
-        pattern == "config.d/proxenos"
-    }
+    patterns.next().is_none() && include_pattern_relative_to_ssh_dir(pattern) == "config.d/proxenos"
 }
 
 /// The writer. `config.d/proxenos` is refused when it exists with other
 /// content unless `force`; `config` is never force-overwritten — only the
 /// Include line moves or appears, and its mode is preserved.
 pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
-    // Validate the shell command BEFORE touching ~/.ssh. OpenSSH expands
-    // percent tokens and executes these directives through the user's shell;
-    // a path we cannot represent literally must fail without partial setup.
+    // Validate the hook commands BEFORE touching ~/.ssh. OpenSSH runs
+    // ProxyCommand through the user's shell and exec's KnownHostsCommand
+    // directly after `argv_split`; a path we cannot represent literally in
+    // BOTH must fail without partial setup.
     let golden = render_include(exe)?;
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
@@ -671,6 +686,7 @@ mod tests {
             PathBuf::from("/opt/%h/proxenos-ssh"),
             PathBuf::from("/opt/a\"b/proxenos-ssh"),
             PathBuf::from("/opt/a\nb/proxenos-ssh"),
+            PathBuf::from("/opt/a\rb/proxenos-ssh"),
         ];
         #[cfg(unix)]
         paths.push(PathBuf::from("/opt/a\\b/proxenos-ssh"));
@@ -681,6 +697,31 @@ mod tests {
             assert!(
                 !ssh.exists(),
                 "an unsafe path must be refused before ~/.ssh is touched: {path:?}"
+            );
+        }
+
+        // Spaces and apostrophes are literal inside double quotes — for
+        // `sh -c` (ProxyCommand) and for OpenSSH's own `argv_split`
+        // (KnownHostsCommand) alike — so the macOS app-bundle path and a
+        // name with an apostrophe are accepted and rendered quoted, verbatim.
+        for path in [
+            "/Users/Jane Doe/Library/Application Support/Proxenos/proxenos-ssh",
+            "/Users/O'Brien/bin/proxenos-ssh",
+        ] {
+            let text = render_include(Path::new(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(
+                text.matches(&format!("    ProxyCommand \"{path}\" dial \"%h\"\n"))
+                    .count(),
+                2,
+                "{path}: {text}"
+            );
+            assert_eq!(
+                text.matches(&format!(
+                    "    KnownHostsCommand \"{path}\" known-hosts \"%h\"\n"
+                ))
+                .count(),
+                2,
+                "{path}: {text}"
             );
         }
     }

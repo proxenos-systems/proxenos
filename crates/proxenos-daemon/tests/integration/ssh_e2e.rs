@@ -580,7 +580,12 @@ mod two_proxd {
         ensure!(pin_key(&std::fs::read_to_string(&pin_path)?).as_deref() == Some(HOST_KEY_TWO));
 
         // (5) known-hosts: the invocation-local wildcard works for both
-        // accepted input forms without putting `%H` into a shell command.
+        // accepted input forms. The hook takes `%h` (always the resolved
+        // `<uuid>.mesh`) because `%H` is the lookup key — a HostKeyAlias or
+        // `[host]:port` — the client cannot map to a uuid, so strict checking
+        // failed; `*` is safe because OpenSSH feeds this stdout only into the
+        // in-memory key list for the host being verified (and exec's the
+        // hook directly — no shell is involved).
         let run = run_client(&client, &dialer_state, &["known-hosts", &host], b"").await?;
         ensure!(run.code == 0, "{:?}", run.stderr);
         ensure!(
