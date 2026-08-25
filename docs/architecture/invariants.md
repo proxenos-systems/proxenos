@@ -271,8 +271,16 @@ See also `docs/architecture/capabilities.md`,
   is an explicit operator grant the `allow_writable_binds` axis already
   authorized, and the PRD's mitigation is visibility. The overlap rule is
   LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
-  is not `~/.ssh`), with no symlink resolution — a bind reached through a
-  symlink is not detected. "The client binary's directory" is APPROXIMATED
+  is not `~/.ssh`): `.` and `..` are collapsed before the component-prefix
+  test, and because NO symlink is resolved that collapse is unsound in BOTH
+  directions — it can MISS a real overlap (`~/.ssh/../x` collapses to
+  `~/x`, but if `~/.ssh` is a symlink the kernel walks the LINK's parent)
+  and it can REPORT one that does not exist (`~/link/../.ssh` collapses to
+  `~/.ssh` even when `link` points elsewhere); a bind reached through a
+  symlink is not detected at all. Advisory-only is what makes that
+  acceptable: the cost is a spurious or a missing log line, never an
+  admission decision — the house precedent is ADR 0027's recorded residual
+  for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
   detected. Read-only binds, tmpfs and socket mounts open no host write

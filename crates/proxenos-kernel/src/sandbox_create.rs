@@ -147,7 +147,6 @@ pub(crate) async fn check_supplied_capability_value(
     }
 }
 
-/// Validate the authorizing capabilities and create the sandbox — the
 /// The ssh hook-path names a writable bind can cover (threat-model N12,
 /// gortyn/2.2 P2-12). Log vocabulary only — never a refusal reason.
 pub(crate) const SSH_HOOK_CONFIG_DIR: &str = "ssh_config_dir";
@@ -158,6 +157,15 @@ pub(crate) const SSH_HOOK_CLIENT_BINARY_DIR: &str = "client_binary_dir";
 /// path is a prefix of the other. No symlink resolution or filesystem
 /// canonicalization — this feeds an ADVISORY warn, and resolving would turn
 /// a log line into a filesystem probe on every create.
+///
+/// Collapsing `..` without resolving symlinks is unsound in BOTH
+/// directions, and knowingly so: it can MISS a real overlap (`~/.ssh/../x`
+/// collapses to `~/x`, but if `~/.ssh` is a symlink the kernel walks the
+/// LINK's parent, so the real path may sit under a hook after all), and it
+/// can REPORT one that does not exist (`~/link/../.ssh` collapses to
+/// `~/.ssh` even when `link` points somewhere else entirely). The check is
+/// advisory precisely because it is allowed to be wrong either way: the
+/// cost is a spurious or a missing log line, never an admission decision.
 fn paths_overlap(a: &Path, b: &Path) -> bool {
     fn normalized_components(path: &Path) -> Vec<Component<'_>> {
         let mut normalized = Vec::new();
@@ -468,6 +476,20 @@ mod tests {
                 Some(exe_dir),
                 &[SSH_HOOK_CONFIG_DIR],
             ),
+            // The other direction of the same collapse, frozen: before
+            // `..` was collapsed these two matched the hook by raw
+            // component prefix and warned. Suppressing them is the
+            // deliberate half of that change.
+            ("/home/u/.ssh/../project", Some(home), Some(exe_dir), &[]),
+            ("/opt/px/bin/../../other", Some(home), Some(exe_dir), &[]),
+            // The root clamp: `..` above `/` stays at `/`, so a bind on
+            // `/..` still covers everything.
+            (
+                "/..",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR, SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
             (
                 "/opt/px/bin",
                 Some(home),
@@ -495,7 +517,14 @@ mod tests {
             ("/home/u/.ssh", None, Some(exe_dir), &[]),
             ("/opt/px/bin", Some(home), None, &[]),
             ("/", None, None, &[]),
+            // A relative bind never overlaps an absolute hook — and the
+            // leading `./` is the ONLY way a `CurDir` component survives
+            // (`Path::components` drops interior `.`), so that arm of the
+            // normalizer cannot change an answer here. Nothing at the wire
+            // door requires a bind `host` to be absolute: a relative one is
+            // simply not checked (pre-existing residual).
             (".ssh", Some(home), Some(exe_dir), &[]),
+            ("./.ssh", Some(home), Some(exe_dir), &[]),
         ];
         for (host, home, exe_dir, expected) in cases {
             assert_eq!(
