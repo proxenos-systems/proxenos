@@ -5,13 +5,18 @@
 //! ONE line `~/.ssh/config` needs to reach it. Pure functions render and
 //! repair; one writer touches the filesystem, owner-only, tmp+rename.
 //!
-//! The include is a `Match final host "*.mesh"` block. `final` makes ssh
-//! re-read the config after resolving an operator's later `Host odin` /
-//! `HostName <uuid>.mesh` alias; without that pass, a global Include at the
-//! top sees only `odin` and silently skips the hooks. The `Include` must sit
-//! BEFORE the first `Host`/`Match` block of `config`: an Include inside a
-//! block applies only to that block, which is the other silent failure
-//! `repair_include` exists to fix.
+//! The include is TWO `*.mesh` blocks with one body: a first-pass
+//! `Match host` and a `Match final host`. ssh_config keeps the first value
+//! it obtains and evaluates `Match final` blocks only on a second pass, so
+//! the first-pass block wins the transport for a direct `<uuid>.mesh`
+//! target even when a later operator `Host *` sets `ProxyCommand`; `final`
+//! makes ssh re-read the config after resolving an operator's later
+//! `Host odin` / `HostName <uuid>.mesh` alias, which the first pass sees
+//! only as `odin` and silently skips. The `Include` must sit BEFORE the
+//! first `Host`/`Match` block of `config`: that placement buys the
+//! first-pass block its precedence AND the final-pass block its scope — an
+//! Include inside a block applies only to that block, which is the other
+//! silent failure `repair_include` exists to fix.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -92,10 +97,23 @@ pub fn render_include(exe: &Path) -> Result<String> {
              backslashes"
         );
     }
+    // One body, rendered twice: the two blocks below must never drift
+    // apart, or a direct target and an alias would get different policy.
+    let body = format!(
+        "    ProxyCommand \"{exe}\" dial \"%h\"\n\
+         \x20   KnownHostsCommand \"{exe}\" known-hosts \"%h\"\n\
+         \x20   StrictHostKeyChecking yes\n\
+         \x20   UpdateHostKeys no\n"
+    );
     Ok(format!(
         r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
 # Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
 # ~/.ssh/config, never in this file.
+#
+# Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
+# `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
+# error for the WHOLE config -- every host, not only `.mesh` -- so do not
+# run `proxenos-ssh enable` on such a box (`ssh -V` tells).
 #
 # Every host ending in `.mesh` is dialed through the local proxd, over the
 # encrypted fleet mesh, to a seat the local grant set admits. proxd
@@ -104,10 +122,25 @@ pub fn render_include(exe: &Path) -> Result<String> {
 # in `.mesh`, a real DNS name included, takes this route. OpenSSH expands
 # hook tokens without shell escaping; the negative patterns exclude the
 # characters that remain active inside the double quotes below.
-Match final host "*.mesh,!*$*,!*`*,!*\"*"
-    ProxyCommand "{exe}" dial "%h"
-    KnownHostsCommand "{exe}" known-hosts "%h"
-    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
+#
+# Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
+# and evaluates `Match final` blocks only on a second pass, so the first
+# block wins the transport for a direct `<uuid>.mesh` target even when a
+# later `Host *` sets ProxyCommand, and the `final` block reaches an alias
+# whose HostName resolves to `.mesh` only after the first pass. Measured
+# limits (OpenSSH 10.3): a `Host *` ProxyCommand still wins pass one for a
+# SHORT alias -- nothing beats `Host *` on a pass-1 name, and the final
+# block cannot take it back -- and a globally included `Match final` makes
+# ssh run a second config pass for EVERY host, so a `Match exec` body of
+# yours runs twice per ssh.
+#
+# Host keys: proxd is the authority. It pins a seat's key on first connect
+# and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
+# that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
+# and UpdateHostKeys would copy mesh keys into your real known_hosts.
+Match host "*.mesh,!*$*,!*`*,!*\"*"
+{body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
+{body}    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
     # broker the agent through proxd; until then ssh's own agent applies.
     #
     # Recommended: multiplex, so one mesh dial serves later sessions to
@@ -354,14 +387,33 @@ mod tests {
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
         let text = render_include(&exe()).unwrap();
-        assert!(text.contains("Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n"));
-        assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial \"%h\"\n")));
-        assert!(text.contains(&format!(
-            "    KnownHostsCommand \"{EXE}\" known-hosts \"%h\"\n"
-        )));
-        // The reserved slot, the mux note, the glob caveat, the alias
-        // template — each present, each as a comment.
+        // The first-pass block precedes the final-pass block, and both
+        // carry the SAME four directives: an operator's later `Host *`
+        // must not win the transport for a direct target, and an alias
+        // resolved on the final pass must get the same policy.
+        let first = text
+            .find("Match host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n")
+            .expect("the first-pass Match line");
+        let last = text
+            .find("Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n")
+            .expect("the final-pass Match line");
+        assert!(first < last, "the first-pass block comes first");
+        for directive in [
+            format!("    ProxyCommand \"{EXE}\" dial \"%h\"\n"),
+            format!("    KnownHostsCommand \"{EXE}\" known-hosts \"%h\"\n"),
+            "    StrictHostKeyChecking yes\n".to_owned(),
+            "    UpdateHostKeys no\n".to_owned(),
+        ] {
+            assert_eq!(text.matches(&directive).count(), 2, "{directive:?}");
+        }
+        // The OpenSSH floor, the precedence costs, the host-key policy, the
+        // reserved slot, the mux note, the glob caveat, the alias template
+        // — each present, each as a comment.
         for needle in [
+            "# Requires OpenSSH >= 8.5",
+            "twice per ssh",
+            "nothing beats `Host *` on a pass-1 name",
+            "# Host keys: proxd is the authority",
             "# IdentityAgent: reserved",
             "#ControlMaster auto",
             "never spawn the ProxyCommand",
@@ -370,20 +422,147 @@ mod tests {
         ] {
             assert!(text.contains(needle), "missing {needle:?}");
         }
-        // Exactly two directives are live; everything else is a comment,
-        // a blank, or the Match line.
+        // Exactly the two Match lines and their eight directives are live;
+        // everything else is a comment or a blank.
         let live: Vec<&str> = text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .collect();
-        assert_eq!(live.len(), 3, "{live:?}");
+        assert_eq!(live.len(), 10, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    /// `ssh -V`'s `OpenSSH_X.Y…` as `(X, Y)`; `None` for any other banner.
+    /// The Windows build says `OpenSSH_for_Windows_X.Y`, hence the skip to
+    /// the first digit.
+    fn parse_openssh_version(banner: &str) -> Option<(u32, u32)> {
+        let rest = banner.split_once("OpenSSH_")?.1;
+        let rest = rest.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let (major, rest) = rest.split_once('.')?;
+        let minor: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        Some((major.parse().ok()?, minor.parse().ok()?))
+    }
+
+    #[test]
+    fn parse_openssh_version_table() {
+        let rows: [(&str, Option<(u32, u32)>); 6] = [
+            ("OpenSSH_10.3p1, LibreSSL 3.3.6", Some((10, 3))),
+            ("OpenSSH_8.5p1 Ubuntu-1, OpenSSL 1.1.1f", Some((8, 5))),
+            ("OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2", Some((9, 5))),
+            ("OpenSSH_7.9", Some((7, 9))),
+            ("Dropbear v2022.83", None),
+            ("", None),
+        ];
+        for (banner, want) in rows {
+            assert_eq!(parse_openssh_version(banner), want, "{banner:?}");
+        }
+    }
+
+    /// The `ssh -G` tests need OpenSSH >= 8.5: below that `KnownHostsCommand`
+    /// is an unknown keyword and ssh dies with an opaque `Bad configuration
+    /// option` before it says anything about precedence. `false` (with the
+    /// reason printed) when ssh is absent or too old.
+    #[cfg(unix)]
+    fn openssh_can_parse_the_include() -> bool {
+        let output = match std::process::Command::new("ssh").arg("-V").output() {
+            Ok(output) => output,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skip: OpenSSH is not installed");
+                return false;
+            }
+            Err(e) => panic!("run ssh -V: {e}"),
+        };
+        // `-V` writes to stderr; read both streams in case a build differs.
+        let banner = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        match parse_openssh_version(&banner) {
+            Some(version) if version >= (8, 5) => true,
+            Some((major, minor)) => {
+                eprintln!("skip: OpenSSH {major}.{minor} < 8.5 (no KnownHostsCommand)");
+                false
+            }
+            None => {
+                eprintln!("skip: ssh is not OpenSSH: {}", banner.trim());
+                false
+            }
+        }
+    }
+
+    /// `ssh -G -F <config> <host>`'s stdout, asserting ssh accepted the
+    /// config.
+    #[cfg(unix)]
+    fn ssh_g(config: &Path, host: &str) -> String {
+        let output = std::process::Command::new("ssh")
+            .arg("-G")
+            .arg("-F")
+            .arg(config)
+            .arg(host)
+            .output()
+            .unwrap_or_else(|e| panic!("run ssh -G for {host}: {e}"));
+        assert!(
+            output.status.success(),
+            "ssh -G for {host} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// The F3 regression: a `Match final`-only include let an operator's
+    /// LATER `Host *` / `ProxyCommand` win the transport for a direct
+    /// `<uuid>.mesh` target (first-obtained-value-wins, and the final pass
+    /// runs last) while our KnownHostsCommand still supplied the pins. The
+    /// first-pass block takes the transport back, and the host-key policy
+    /// rides in the same block.
+    #[cfg(unix)]
+    #[test]
+    fn openssh_first_pass_block_beats_a_later_operator_proxycommand_for_a_direct_target() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let include = dir.path().join("proxenos");
+        let config = dir.path().join("config");
+        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "Include \"{}\"\nHost *\n    ProxyCommand /usr/bin/nc %h %p\n",
+                include.display()
+            ),
+        )
+        .unwrap();
+
+        let rendered = ssh_g(&config, "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh");
+        let value = |keyword: &str| {
+            rendered
+                .lines()
+                .find_map(|line| line.strip_prefix(keyword).and_then(|v| v.strip_prefix(' ')))
+                .unwrap_or_else(|| panic!("no {keyword} in: {rendered}"))
+        };
+        assert_eq!(
+            value("proxycommand"),
+            "\"/bin/echo\" dial \"%h\"",
+            "the later Host * ProxyCommand won the direct target: {rendered}"
+        );
+        assert_eq!(
+            value("knownhostscommand"),
+            "\"/bin/echo\" known-hosts \"%h\""
+        );
+        // `ssh -G` spells the multistate booleans `true`/`false`.
+        assert_eq!(value("stricthostkeychecking"), "true", "{rendered}");
+        assert_eq!(value("updatehostkeys"), "false", "{rendered}");
     }
 
     #[cfg(unix)]
     #[test]
     fn openssh_final_pass_applies_the_global_include_to_a_later_alias() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let include = dir.path().join("proxenos");
         let config = dir.path().join("config");
@@ -398,26 +577,7 @@ mod tests {
         )
         .unwrap();
 
-        let output = match std::process::Command::new("ssh")
-            .arg("-G")
-            .arg("-F")
-            .arg(&config)
-            .arg("odin")
-            .output()
-        {
-            Ok(output) => output,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("skip: OpenSSH is not installed");
-                return;
-            }
-            Err(e) => panic!("run ssh -G: {e}"),
-        };
-        assert!(
-            output.status.success(),
-            "ssh -G failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let rendered = String::from_utf8_lossy(&output.stdout);
+        let rendered = ssh_g(&config, "odin");
         assert!(
             rendered
                 .lines()
@@ -435,6 +595,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn openssh_match_rejects_shell_active_hostnames_before_hook_expansion() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let include = dir.path().join("proxenos");
         let config = dir.path().join("config");
@@ -452,26 +615,7 @@ mod tests {
         .unwrap();
 
         for alias in ["dollar", "backtick", "quote"] {
-            let output = match std::process::Command::new("ssh")
-                .arg("-G")
-                .arg("-F")
-                .arg(&config)
-                .arg(alias)
-                .output()
-            {
-                Ok(output) => output,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    eprintln!("skip: OpenSSH is not installed");
-                    return;
-                }
-                Err(e) => panic!("run ssh -G for {alias}: {e}"),
-            };
-            assert!(
-                output.status.success(),
-                "ssh -G for {alias} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let rendered = String::from_utf8_lossy(&output.stdout);
+            let rendered = ssh_g(&config, alias);
             assert!(
                 !rendered.lines().any(|line| {
                     line.starts_with("proxycommand ") || line.starts_with("knownhostscommand ")
