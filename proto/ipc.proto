@@ -1511,8 +1511,12 @@ message JobProto {
 // the dialed stream is dropped pre-splice) → the OK.
 //
 // Post-switch contract: chunks are ≤ 64 KiB in BOTH directions (an oversize
-// stdin_chunk ends the relay with closed{reason: "error"}); `closed` is
-// always the FINAL frame and the daemon closes the connection after it;
+// stdin_chunk ends the relay with closed{reason: "error"}; the client half
+// is asymmetric BY VOCABULARY — SshClientFrame has no close arm, so an
+// oversize output_chunk ends the relay client-side with NO frame at all and
+// the client exits 255, which ssh reports as "proxy command exited with
+// status 255"); `closed` is always the FINAL frame and the daemon closes
+// the connection after it;
 // reason ∈ {"eof", "error", "shutdown"} (append-only: eof = the target
 // closed, error = a stream fault, shutdown = the daemon is stopping);
 // bytes_up/bytes_down are the door's own tallies of relayed payload
@@ -1556,12 +1560,24 @@ message SshClosed {
 
 // SshKnownHosts (tag 103): the pinned host keys for one seat, for the
 // operator's KnownHostsCommand. `host` tolerates the bare uuid and
-// `<uuid>.mesh`. `lines` are `"<type> <base64>"` — the current client renders
-// each as an invocation-local `* <type> <base64>` line. The query is already
-// bound to this UUID, while the wildcard also matches aliases, HostKeyAlias,
-// and non-default ports without putting OpenSSH's unescaped `%H` in a shell
-// command. Empty = no pin yet (a state, never an error; OpenSSH then falls
-// back to its own known_hosts policy).
+// `<uuid>.mesh`. The CONTRACT is key-only: `lines` carry `"<type> <base64>"`
+// and NO host pattern — rendering one is the caller's job (the shipped
+// client prints each as an invocation-local `* <type> <base64>` line).
+//
+// Why the caller renders a wildcard is a FUNCTIONAL matter, not a quoting
+// one: OpenSSH exec's KnownHostsCommand DIRECTLY (argv_split + subprocess;
+// only ProxyCommand runs through `$SHELL -c`), so `%H` would be safe to
+// pass — but `%H` expands to the LOOKUP key being verified (a HostKeyAlias,
+// or `[host]:port`), which the daemon cannot map back to a device uuid, so
+// strict checking failed. The hook passes `%h` instead, which is always the
+// resolved `<uuid>.mesh`, and `*` is safe because OpenSSH feeds the
+// command's stdout only into the in-memory key list for the host it is
+// verifying right now — nothing is written to any known_hosts file — while
+// the query itself is already bound to one canonical device uuid. The
+// wildcard is what lets aliases, HostKeyAlias and non-default ports match.
+//
+// Empty = no pin yet (a state, never an error; OpenSSH then falls back to
+// its own known_hosts policy).
 message SshKnownHostsRequest {
   string host = 1;
 }

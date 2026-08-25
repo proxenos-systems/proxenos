@@ -3256,8 +3256,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   replaced by the project-authored `unregistered_refusal_reason` — the
   tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
   the whole vocabulary without ever printing untrusted bytes. Post-switch:
-  chunks ≤ 64 KiB both ways (an oversize inbound chunk ends the relay
-  `closed{error}`); `SshClosed.reason` ∈ {`eof`, `error`, `shutdown`} is
+  chunks ≤ 64 KiB both ways, enforced asymmetrically BY VOCABULARY — an
+  oversize inbound chunk ends the relay `closed{error}`, while an oversize
+  `output_chunk` ends it CLIENT-side with no frame at all (`SshClientFrame`
+  has no close arm) and the client exits 255, which ssh reports as "proxy
+  command exited with status 255"; `SshClosed.reason` ∈ {`eof`, `error`,
+  `shutdown`} is
   append-only and `closed` is always the final frame; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
   FINs the mesh stream. The relay runs INLINE on the connection task (the
