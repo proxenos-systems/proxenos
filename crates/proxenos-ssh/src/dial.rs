@@ -230,7 +230,9 @@ fn daemon_error(e: proto::Error) -> anyhow::Error {
 
 /// The post-switch pump. Runs until the daemon's `closed` frame, the
 /// daemon closing the connection, a relay error, or ssh going away
-/// (stdout EPIPE) — NOT until stdin EOF (module docs).
+/// (stdout EPIPE: the writer thread's exit is raced against the daemon
+/// read, so it ends the relay at once even when the target is silent) —
+/// NOT until stdin EOF (module docs).
 async fn relay(conn: &mut Connection) -> i32 {
     let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIN_QUEUE);
     std::thread::spawn(move || {
@@ -347,7 +349,20 @@ async fn relay_directions(
     };
     let downstream = async {
         loop {
-            match daemon_rx.recv::<proto::SshServerFrame>().await {
+            // Race the daemon read against the stdout worker's death: the
+            // worker drops its receiver on EPIPE (ssh went away), and a
+            // silent target would otherwise keep this future parked in
+            // `recv` — the ProxyCommand lingering forever, holding an
+            // admitted mesh stream. `Sender::closed` completes only when
+            // the receiver is gone, which only the worker's error path does.
+            let received = tokio::select! {
+                biased;
+                () = stdout_tx.closed() => {
+                    return RelayEnd::Failed("stdout worker stopped".into());
+                }
+                received = daemon_rx.recv::<proto::SshServerFrame>() => received,
+            };
+            match received {
                 Ok(Some(frame)) => match frame.body {
                     Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
                         if let Some(message) = output_chunk_bound_error(chunk.len()) {
@@ -392,6 +407,16 @@ mod tests {
     /// Fill the output queue before offering stdin. The second output frame
     /// then keeps the downstream future pending; stdin must still cross on
     /// the independently polled upstream future before output is drained.
+    ///
+    /// Deterministic without a sleep: the server writes both frames in ONE
+    /// task poll (its first write parks once for readiness, the second
+    /// finds it set), so the relay's first read takes both. After queuing
+    /// `a` (the observable: capacity 0) the relay decodes `b` from the same
+    /// read buffer without yielding and parks in `send(b)` — a serial pump
+    /// is stuck there BEFORE stdin is offered, whichever branch its select
+    /// favours. A permit held from before the spawn is NOT an instrument:
+    /// the stdin chunk is queued before the daemon frames are readable, so
+    /// a serial pump forwards it before it ever blocks.
     #[tokio::test]
     async fn relay_keeps_stdin_flowing_while_stdout_is_backpressured() {
         let dir = tempfile::tempdir().unwrap();
@@ -446,9 +471,8 @@ mod tests {
         })
         .await
         .expect("the first output frame never filled the queue");
-        // Let the already-buffered second frame reach the blocked send before
-        // offering input; this makes the old serial pump fail deterministically.
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // `a` queued ⇒ `b` decoded and its send parked (doc above): the
+        // backpressure is established, no sleep needed.
         stdin_tx.send(b"!".to_vec()).await.unwrap();
         tokio::time::timeout(PATIENCE, stdin_seen_rx)
             .await
@@ -459,6 +483,46 @@ mod tests {
         assert_eq!(stdout_rx.recv().await.unwrap(), b"b");
         close_tx.send(()).unwrap();
         assert!(matches!(relay.await.unwrap(), RelayEnd::Closed(_)));
+        server.await.unwrap();
+    }
+
+    /// ssh going away is noticed WITHOUT the target's help: the stdout
+    /// worker's receiver is dropped while the server stays silent and stdin
+    /// is at EOF (the upstream future is pending forever), and the relay
+    /// must still end. A relay that only learns at the next `OutputChunk`
+    /// would hold the admitted mesh stream until the target next spoke.
+    #[tokio::test]
+    async fn relay_ends_when_the_stdout_worker_dies_under_a_silent_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (_, conn) = listener.accept().await.unwrap();
+            // Silent: no frame, no close, until the test is over.
+            let _ = release_rx.await;
+            drop(conn);
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        drop(stdin_tx);
+        let (stdout_tx, stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let relay =
+            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+
+        drop(stdout_rx);
+        let end = tokio::time::timeout(PATIENCE, relay)
+            .await
+            .expect("a dead stdout worker must end the relay while the target is silent")
+            .unwrap();
+        match end {
+            RelayEnd::Failed(message) => assert_eq!(message, "stdout worker stopped"),
+            RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
+        }
+        release_tx.send(()).unwrap();
         server.await.unwrap();
     }
 
