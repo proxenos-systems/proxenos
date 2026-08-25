@@ -274,6 +274,12 @@ enum RelayEnd {
     Failed(String),
 }
 
+fn output_chunk_bound_error(size: usize) -> Option<String> {
+    (size > CHUNK_MAX).then(|| {
+        format!("relay: proxd sent an output chunk of {size} bytes; maximum is {CHUNK_MAX}")
+    })
+}
+
 /// Pump each relay direction independently. Output backpressure may stop
 /// further daemon reads (preserving frame order and a bounded queue), but it
 /// cannot stop stdin frames from being sent in the other direction.
@@ -300,6 +306,9 @@ async fn relay_directions(
             match daemon_rx.recv::<proto::SshServerFrame>().await {
                 Ok(Some(frame)) => match frame.body {
                     Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                        if let Some(message) = output_chunk_bound_error(chunk.len()) {
+                            return RelayEnd::Failed(message);
+                        }
                         if stdout_tx.send(chunk).await.is_err() {
                             return RelayEnd::Failed("stdout worker stopped".into());
                         }
@@ -407,5 +416,16 @@ mod tests {
         close_tx.send(()).unwrap();
         assert!(matches!(relay.await.unwrap(), RelayEnd::Closed(_)));
         server.await.unwrap();
+    }
+
+    /// The post-switch 64 KiB bound applies in both directions. The exact
+    /// ceiling passes and one byte more produces the terminal-facing refusal;
+    /// the `>` edge is load-bearing for legitimate full-sized frames.
+    #[test]
+    fn output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more() {
+        assert_eq!(output_chunk_bound_error(CHUNK_MAX), None);
+        let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
+        assert!(message.contains("65537 bytes"), "{message}");
+        assert!(message.contains("maximum is 65536"), "{message}");
     }
 }
