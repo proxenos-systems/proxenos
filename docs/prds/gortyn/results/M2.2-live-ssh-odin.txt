@@ -1,0 +1,279 @@
+# gortyn/2.2 C8 — live ssh/scp through the real ProxyCommand
+host: odin
+ssh: OpenSSH_10.2p1, OpenSSL 3.6.3 9 Jun 2026
+sshd: /usr/sbin/sshd
+sftp-server: /usr/libexec/openssh/sftp-server
+stand-in sshd port: 46613
+target: 00000000-0000-4000-8000-000000005ea7
+dialer: 00000000-0000-4000-8000-00000000bee2
+
+$ ssh -F <cfg> target true
+exit=0 stdout=0 B stderr=0 B
+
+$ ssh -F <cfg> target cat > /tmp/.tmpw4VjCH/out
+exit=0 stdout=0 B stderr=0 B
+
+$ scp -F <cfg> /tmp/.tmpw4VjCH/in target:/tmp/.tmpw4VjCH/out2
+exit=0 stdout=0 B stderr=0 B
+
+$ ssh -F <cfg> -p 2222 target true
+exit=0 stdout=0 B stderr=0 B
+
+$ ssh -F <cfg> -vvv target true
+exit=0 stdout=0 B stderr=15120 B
+
+## audit: dialer ssh.stream_closed
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-000000005ea7", direction: "dialed", target_service: "ssh", bytes_up: 3722, bytes_down: 3722, duration_ms: 114, path_kind: "direct", clean: false }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-000000005ea7", direction: "dialed", target_service: "ssh", bytes_up: 1053562, bytes_down: 4262, duration_ms: 109, path_kind: "direct", clean: false }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-000000005ea7", direction: "dialed", target_service: "ssh", bytes_up: 1054118, bytes_down: 4958, duration_ms: 170, path_kind: "direct", clean: false }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-000000005ea7", direction: "dialed", target_service: "ssh", bytes_up: 3818, bytes_down: 3722, duration_ms: 108, path_kind: "direct", clean: false }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-000000005ea7", direction: "dialed", target_service: "ssh", bytes_up: 3818, bytes_down: 3722, duration_ms: 107, path_kind: "direct", clean: false }
+## audit: target ssh.stream_closed
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-00000000bee2", direction: "served", target_service: "ssh", bytes_up: 3722, bytes_down: 3722, duration_ms: 115, path_kind: "direct", clean: true }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-00000000bee2", direction: "served", target_service: "ssh", bytes_up: 1053562, bytes_down: 4262, duration_ms: 110, path_kind: "direct", clean: true }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-00000000bee2", direction: "served", target_service: "ssh", bytes_up: 1054118, bytes_down: 4958, duration_ms: 171, path_kind: "direct", clean: true }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-00000000bee2", direction: "served", target_service: "ssh", bytes_up: 3818, bytes_down: 3722, duration_ms: 108, path_kind: "direct", clean: true }
+SshStreamClosedPayload { peer_device_uuid: "00000000-0000-4000-8000-00000000bee2", direction: "served", target_service: "ssh", bytes_up: 3818, bytes_down: 3722, duration_ms: 108, path_kind: "direct", clean: true }
+
+## ssh -vvv target true (stderr)
+debug1: OpenSSH_10.2p1, OpenSSL 3.6.3 9 Jun 2026
+debug3: Running on Linux 7.1.7-200.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Thu Aug  6 21:13:02 UTC 2026 x86_64
+debug3: Started with: ssh -F /tmp/.tmpw4VjCH/ssh_config -vvv target true
+debug1: Reading configuration data /tmp/.tmpw4VjCH/ssh_config
+debug1: /tmp/.tmpw4VjCH/ssh_config line 1: Applying options for target
+debug2: checking match for 'host "*.mesh"' host 00000000-0000-4000-8000-000000005ea7.mesh originally target
+debug3: /tmp/.tmpw4VjCH/ssh_config line 3: matched 'host "00000000-0000-4000-8000-000000005ea7.mesh"' 
+debug2: match found
+debug3: channel_clear_timeouts: clearing
+debug1: Executing proxy command: exec "/var/home/dustin/fleet/proxenos/target/debug/proxenos-ssh" --state-dir "/tmp/.tmp4GMnfk" dial 00000000-0000-4000-8000-000000005ea7.mesh
+debug3: pkcs11_init: called, interactive = 0
+debug1: loaded pubkey from /tmp/.tmpw4VjCH/clientkey: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+debug1: identity file /tmp/.tmpw4VjCH/clientkey type 2
+debug1: no identity pubkey loaded from /tmp/.tmpw4VjCH/clientkey
+debug1: Local version string SSH-2.0-OpenSSH_10.2
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2
+debug1: compat_banner: match: OpenSSH_10.2 pat OpenSSH* compat 0x04000000
+debug2: fd 5 setting O_NONBLOCK
+debug2: fd 4 setting O_NONBLOCK
+debug1: Authenticating to 00000000-0000-4000-8000-000000005ea7.mesh:22 as 'dustin'
+debug3: subprocess: KnownHostsCommand-ORDER command "/var/home/dustin/fleet/proxenos/target/debug/proxenos-ssh --state-dir /tmp/.tmp4GMnfk known-hosts 00000000-0000-4000-8000-000000005ea7.mesh" running as dustin (flags 0x1a)
+debug3: subprocess: KnownHostsCommand-ORDER pid 205129
+debug3: sigaction(Killed): Invalid argument
+debug3: sigaction(Stopped (signal)): Invalid argument
+debug3: sigaction(Unknown signal 32): Invalid argument
+debug3: sigaction(Unknown signal 33): Invalid argument
+debug3: sshd_selinux_setup_variables: setting execution context
+debug3: record_hostkey: found key type ED25519 in file KnownHostsCommand-ORDER:1
+debug3: load_hostkeys_file: loaded 1 keys from 00000000-0000-4000-8000-000000005ea7.mesh
+debug3: order_hostkeyalgs: have matching best-preference key type ssh-ed25519-cert-v01@openssh.com, using HostkeyAlgorithms verbatim
+debug3: send packet: type 20
+debug1: SSH2_MSG_KEXINIT sent
+debug3: receive packet: type 20
+debug1: SSH2_MSG_KEXINIT received
+debug2: local client KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug2: peer server KEXINIT proposal
+debug2: KEX algorithms: mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,ext-info-s,kex-strict-s-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug3: kex_choose_conf: will use strict KEX ordering
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: kex: mlkem768x25519-sha256 need=64 dh_need=64
+debug1: kex: mlkem768x25519-sha256 need=64 dh_need=64
+debug3: send packet: type 30
+debug1: expecting SSH2_MSG_KEX_ECDH_REPLY
+debug3: receive packet: type 31
+debug1: SSH2_MSG_KEX_ECDH_REPLY received
+debug1: Server host key: ssh-ed25519 SHA256:5iIn65uYMKFxRNTpbnCXPRHQ4ruAxvNqQhKa2e5DevU
+debug3: subprocess: KnownHostsCommand-HOSTNAME command "/var/home/dustin/fleet/proxenos/target/debug/proxenos-ssh --state-dir /tmp/.tmp4GMnfk known-hosts 00000000-0000-4000-8000-000000005ea7.mesh" running as dustin (flags 0x1a)
+debug3: subprocess: KnownHostsCommand-HOSTNAME pid 205130
+debug3: sigaction(Killed): Invalid argument
+debug3: sigaction(Stopped (signal)): Invalid argument
+debug3: sigaction(Unknown signal 32): Invalid argument
+debug3: sigaction(Unknown signal 33): Invalid argument
+debug3: sshd_selinux_setup_variables: setting execution context
+debug3: record_hostkey: found key type ED25519 in file KnownHostsCommand-HOSTNAME:1
+debug3: load_hostkeys_file: loaded 1 keys from 00000000-0000-4000-8000-000000005ea7.mesh
+debug1: Host '00000000-0000-4000-8000-000000005ea7.mesh' is known and matches the ED25519 host key.
+debug1: Found key in KnownHostsCommand-HOSTNAME:1
+debug3: send packet: type 21
+debug1: ssh_packet_send2_wrapped: resetting send seqnr 3
+debug2: ssh_set_newkeys: mode 1
+debug1: rekey out after 134217728 blocks
+debug1: SSH2_MSG_NEWKEYS sent
+debug1: Sending SSH2_MSG_EXT_INFO
+debug3: send packet: type 7
+debug1: expecting SSH2_MSG_NEWKEYS
+debug3: receive packet: type 21
+debug1: ssh_packet_read_poll2: resetting read seqnr 3
+debug1: SSH2_MSG_NEWKEYS received
+debug2: ssh_set_newkeys: mode 0
+debug1: rekey in after 134217728 blocks
+debug2: KEX algorithms: mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-c,kex-strict-c-v00@openssh.com
+debug2: host key algorithms: ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+debug2: ciphers ctos: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: ciphers stoc: chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+debug2: MACs ctos: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: MACs stoc: umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+debug2: compression ctos: none,zlib@openssh.com
+debug2: compression stoc: none,zlib@openssh.com
+debug2: languages ctos: 
+debug2: languages stoc: 
+debug2: first_kex_follows 0 
+debug2: reserved 0 
+debug3: send packet: type 5
+debug3: receive packet: type 7
+debug1: SSH2_MSG_EXT_INFO received
+debug3: kex_input_ext_info: extension server-sig-algs
+debug1: kex_ext_info_client_parse: server-sig-algs=<ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256>
+debug3: kex_input_ext_info: extension publickey-hostbound@openssh.com
+debug1: kex_ext_info_check_ver: publickey-hostbound@openssh.com=<0>
+debug3: kex_input_ext_info: extension ping@openssh.com
+debug1: kex_ext_info_check_ver: ping@openssh.com=<0>
+debug3: receive packet: type 6
+debug2: service_accept: ssh-userauth
+debug1: SSH2_MSG_SERVICE_ACCEPT received
+debug3: send packet: type 50
+debug3: receive packet: type 7
+debug1: SSH2_MSG_EXT_INFO received
+debug3: kex_input_ext_info: extension server-sig-algs
+debug1: kex_ext_info_client_parse: server-sig-algs=<ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256>
+debug3: receive packet: type 51
+debug1: Authentications that can continue: publickey
+debug3: start over, passed a different list publickey
+debug3: preferred publickey
+debug3: authmethod_lookup publickey
+debug3: remaining preferred: 
+debug3: authmethod_is_enabled publickey
+debug1: Next authentication method: publickey
+debug1: Will attempt key: /tmp/.tmpw4VjCH/clientkey ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk explicit
+debug2: pubkey_prepare: done
+debug1: Offering public key: /tmp/.tmpw4VjCH/clientkey ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk explicit
+debug3: send packet: type 50
+debug2: we sent a publickey packet, wait for reply
+debug3: receive packet: type 60
+debug1: Server accepts key: /tmp/.tmpw4VjCH/clientkey ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk explicit
+debug3: sign_and_send_pubkey: using publickey-hostbound-v00@openssh.com with ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+debug3: send packet: type 50
+debug3: receive packet: type 52
+Authenticated to 00000000-0000-4000-8000-000000005ea7.mesh (via proxy) using "publickey".
+debug1: pkcs11_del_provider: called, provider_id = (null)
+debug3: pkcs11_terminate: called
+debug2: fd 3 setting O_NONBLOCK
+debug2: fd 6 setting O_NONBLOCK
+debug2: fd 7 setting O_NONBLOCK
+debug1: channel 0: new session [client-session] (inactive timeout: 0)
+debug3: ssh_session2_open: channel_new: 0
+debug2: channel 0: send open
+debug3: send packet: type 90
+debug1: Requesting no-more-sessions@openssh.com
+debug3: send packet: type 80
+debug1: Entering interactive session.
+debug1: pledge: proc
+debug3: client_repledge: enter
+debug2: client_loop: session QoS is now interactive
+debug3: receive packet: type 80
+debug1: client_input_global_request: rtype hostkeys-00@openssh.com want_reply 0
+debug3: receive packet: type 4
+debug1: Remote: /tmp/.tmpw4VjCH/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding
+debug3: receive packet: type 4
+debug1: Remote: /tmp/.tmpw4VjCH/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding
+debug3: receive packet: type 91
+debug2: channel_input_open_confirmation: channel 0: callback start
+debug2: client_session2_setup: id 0
+debug1: Sending command: true
+debug2: channel 0: request exec confirm 1
+debug3: send packet: type 98
+debug3: client_repledge: enter
+debug1: pledge: fork
+debug2: channel_input_open_confirmation: channel 0: callback done
+debug2: channel 0: open confirm rwindow 0 rmax 32768
+debug2: client_loop: session QoS is now non-interactive
+debug2: channel 0: rcvd adjust 2097152
+debug3: receive packet: type 99
+debug2: channel_input_status_confirm: type 99 id 0
+debug2: exec request accepted on channel 0
+debug2: channel 0: read failed rfd 3 maxlen 32768: Broken pipe
+debug2: channel 0: read failed
+debug2: chan_shutdown_read: channel 0: (i0 o0 sock -1 wfd 3 efd 7 [write])
+debug2: channel 0: input open -> drain
+debug2: channel 0: ibuf empty
+debug2: channel 0: send eof
+debug3: send packet: type 96
+debug2: channel 0: input drain -> closed
+debug3: receive packet: type 96
+debug2: channel 0: rcvd eof
+debug2: channel 0: output open -> drain
+debug2: channel 0: obuf empty
+debug2: chan_shutdown_write: channel 0: (i3 o1 sock -1 wfd 6 efd 7 [write])
+debug2: channel 0: output drain -> closed
+debug3: receive packet: type 98
+debug1: client_input_channel_req: channel 0 rtype exit-status reply 0
+debug3: receive packet: type 97
+debug2: channel 0: rcvd close
+debug3: channel 0: will not send data after close
+debug2: channel 0: almost dead
+debug2: channel 0: gc: notify user
+debug2: channel 0: gc: user detached
+debug2: channel 0: send_close2
+debug2: channel 0: send close for remote id 0
+debug3: send packet: type 97
+debug2: channel 0: is dead
+debug2: channel 0: garbage collecting
+debug1: channel 0: free: client-session, nchannels 1
+debug3: channel 0: status: The following connections are open:
+  #0 client-session (t4 [session] r0 nm0 i3/0 o3/0 e[write]/0 fd -1/-1/7 sock -1 cc -1 nc0 io 0x00/0x00 B)
+
+debug2: client_loop: session QoS is now interactive
+debug3: send packet: type 1
+Transferred: sent 3620, received 3460 bytes, in 0.0 seconds
+Bytes per second: sent 113163.1, received 108161.4
+debug1: Exit status 0
+
+## sshd -e log
+Server listening on 127.0.0.1 port 46613.
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Connection closed by 127.0.0.1 port 47756
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Accepted publickey for dustin from 127.0.0.1 port 47762 ssh2: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+Connection closed by 127.0.0.1 port 47762
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Accepted publickey for dustin from 127.0.0.1 port 47770 ssh2: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+Received disconnect from 127.0.0.1 port 47770:11: disconnected by user
+Disconnected from user dustin 127.0.0.1 port 47770
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Accepted publickey for dustin from 127.0.0.1 port 47786 ssh2: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+Received disconnect from 127.0.0.1 port 47786:11: disconnected by user
+Disconnected from user dustin 127.0.0.1 port 47786
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Accepted publickey for dustin from 127.0.0.1 port 47798 ssh2: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+Received disconnect from 127.0.0.1 port 47798:11: disconnected by user
+Disconnected from user dustin 127.0.0.1 port 47798
+WARNING: 'UsePAM no' is not supported in this build and may cause several problems.
+Accepted publickey for dustin from 127.0.0.1 port 47812 ssh2: ED25519 SHA256:ZRY6t93K8lkHy5y4ikcwgfw6d3dtRjecOnI3FXVzVZk
+Received disconnect from 127.0.0.1 port 47812:11: disconnected by user
+Disconnected from user dustin 127.0.0.1 port 47812

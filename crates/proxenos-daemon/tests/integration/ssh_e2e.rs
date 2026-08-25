@@ -357,15 +357,32 @@ mod two_proxd {
             .map(|(_, key)| key.to_string())
     }
 
-    #[tokio::test]
-    async fn two_proxd_dial_pin_lifecycle_through_real_client() -> Result<()> {
-        let _serial = serial_guard().await;
-        let Some(client) = locate_proxenos_ssh_bin() else {
-            eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
-            return Ok(());
-        };
+    /// The booted pair: target (serving, admitting DIALER at seq 1) and
+    /// dialer (static-hinted at the target's tag-98 bound socket), plus the
+    /// paths the lifecycle steps touch.
+    struct Pair {
+        target: LiveDaemon,
+        dialer: LiveDaemon,
+        client: std::path::PathBuf,
+        dialer_state: std::path::PathBuf,
+        pin_path: std::path::PathBuf,
+        host_key_pub: std::path::PathBuf,
+        host: String,
+        // Held for their lifetimes: the shared root/snapshot dir.
+        _shared: TempDir,
+    }
 
-        // ---- Rig: keys → snapshot → target ----
+    /// Rig order: keys → snapshot → target → open_session + GetIdentity
+    /// (the FIRST session latches the plane's subject user) → tag 98 until
+    /// installed (+ `bound_addrs`) → sign the seq-1 grant set → tag 99 →
+    /// dialer (static hints) → tag 98 until installed. `sshd_port` is the
+    /// target's splice destination; `host_key_pub_contents` is the served
+    /// `ssh_host_ed25519_key.pub`.
+    async fn boot_pair(
+        client: std::path::PathBuf,
+        sshd_port: u16,
+        host_key_pub_contents: &str,
+    ) -> Result<Pair> {
         let target_dir = TempDir::new()?;
         let dialer_dir = TempDir::new()?;
         let shared = TempDir::new()?;
@@ -381,11 +398,10 @@ mod two_proxd {
         std::fs::write(&root_pub, root.root_public_sec1())?;
         std::fs::write(&snapshot, snapshot_bytes(&root, target_ep, dialer_ep))?;
 
-        let sshd_port = spawn_echo_then_close_sshd().await?;
         let host_keys = shared.path().join("hostkeys");
         std::fs::create_dir_all(&host_keys)?;
         let host_key_pub = host_keys.join("ssh_host_ed25519_key.pub");
-        std::fs::write(&host_key_pub, format!("{HOST_KEY_ONE} root@target\n"))?;
+        std::fs::write(&host_key_pub, host_key_pub_contents)?;
 
         let shared_mesh = format!(
             "root_pub_path = {:?}\nsnapshot_path = {:?}\nsnapshot_poll_secs = 1\n\
@@ -400,8 +416,6 @@ mod two_proxd {
             ),
         )?;
         let mut target = LiveDaemon::spawn_prepared(target_dir, &[]).await?;
-        // The FIRST session latches the plane's subject user — the grant
-        // record must name it.
         let session = open_session(&mut target).await?;
         let id = target.req_id();
         let identity = match round_trip(
@@ -429,7 +443,6 @@ mod two_proxd {
         )?;
         wait_grant_seq_1(&mut target).await?;
 
-        // ---- Dialer ----
         let hints_toml: Vec<String> = hints.iter().map(|h| format!("{h:?}")).collect();
         write_config(
             dialer_dir.path(),
@@ -443,8 +456,67 @@ mod two_proxd {
         open_session(&mut dialer).await?;
         wait_installed(&mut dialer, DIALER).await?;
         let dialer_state = dialer.state_dir.path().to_path_buf();
-        let pin_path = dialer_state.join("ssh").join("host-pins");
-        let host = format!("{TARGET}.mesh");
+        Ok(Pair {
+            target,
+            dialer,
+            client,
+            pin_path: dialer_state.join("ssh").join("host-pins"),
+            dialer_state,
+            host_key_pub,
+            host: format!("{TARGET}.mesh"),
+            _shared: shared,
+        })
+    }
+
+    /// Both ends' `ssh.stream_closed` rows, decoded, after a graceful
+    /// shutdown of both daemons.
+    async fn closed_rows(
+        pair: &mut Pair,
+    ) -> Result<(
+        Vec<audit_proto::SshStreamClosedPayload>,
+        Vec<audit_proto::CapabilityIssuedPayload>,
+        Vec<audit_proto::SshStreamClosedPayload>,
+    )> {
+        let (_dialer_store, dialer_audit) = pair.dialer.shutdown_and_open_audit().await?;
+        let (_target_store, target_audit) = pair.target.shutdown_and_open_audit().await?;
+        let dialer_entries = dialer_audit.query(AuditQuery::default()).await?;
+        let dialed = dialer_entries
+            .iter()
+            .filter(|e| e.event_kind == "ssh.stream_closed")
+            .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
+            .collect();
+        let issued = dialer_entries
+            .iter()
+            .filter(|e| e.event_kind == "capability.issued")
+            .map(|e| audit_proto::CapabilityIssuedPayload::decode(e.payload.as_slice()).unwrap())
+            .filter(|p| p.grant_kind == "ssh_dial")
+            .collect();
+        let served = target_audit
+            .query(AuditQuery::default())
+            .await?
+            .iter()
+            .filter(|e| e.event_kind == "ssh.stream_closed")
+            .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
+            .collect();
+        Ok((dialed, issued, served))
+    }
+
+    #[tokio::test]
+    async fn two_proxd_dial_pin_lifecycle_through_real_client() -> Result<()> {
+        let _serial = serial_guard().await;
+        let Some(client) = locate_proxenos_ssh_bin() else {
+            eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+            return Ok(());
+        };
+        let sshd_port = spawn_echo_then_close_sshd().await?;
+        let mut pair =
+            boot_pair(client, sshd_port, &format!("{HOST_KEY_ONE} root@target\n")).await?;
+        let (client, dialer_state, pin_path, host) = (
+            pair.client.clone(),
+            pair.dialer_state.clone(),
+            pair.pin_path.clone(),
+            pair.host.clone(),
+        );
 
         // (1) First dial: echo round-trip, clean close, first-connect pin.
         let run = run_client(&client, &dialer_state, &["dial", &host], b"hello\n").await?;
@@ -473,7 +545,7 @@ mod two_proxd {
         // (3) Rotate the target's host key (read per accept — no restart):
         // the dial is admitted target-side, then REFUSED dialer-side
         // pre-splice, naming the seat and the pin file.
-        std::fs::write(&host_key_pub, format!("{HOST_KEY_TWO} root@target\n"))?;
+        std::fs::write(&pair.host_key_pub, format!("{HOST_KEY_TWO} root@target\n"))?;
         let run = run_client(&client, &dialer_state, &["dial", &host], b"hello\n").await?;
         ensure!(
             run.code == 255,
@@ -546,15 +618,7 @@ mod two_proxd {
         );
 
         // (7) The audit trails on BOTH ends.
-        let (_dialer_store, dialer_audit) = dialer.shutdown_and_open_audit().await?;
-        let (_target_store, target_audit) = target.shutdown_and_open_audit().await?;
-        let dialed: Vec<_> = dialer_audit
-            .query(AuditQuery::default())
-            .await?
-            .into_iter()
-            .filter(|e| e.event_kind == "ssh.stream_closed")
-            .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
-            .collect();
+        let (dialed, issued, served) = closed_rows(&mut pair).await?;
         ensure!(dialed.iter().all(|p| p.direction == "dialed"), "{dialed:?}");
         ensure!(
             dialed.len() >= 3,
@@ -569,14 +633,6 @@ mod two_proxd {
             "hello\\n both ways on the three OK dials: {dialed:?}"
         );
         ensure!(clean.iter().all(|p| p.peer_device_uuid == TARGET));
-        let issued: Vec<_> = dialer_audit
-            .query(AuditQuery::default())
-            .await?
-            .into_iter()
-            .filter(|e| e.event_kind == "capability.issued")
-            .map(|e| audit_proto::CapabilityIssuedPayload::decode(e.payload.as_slice()).unwrap())
-            .filter(|p| p.grant_kind == "ssh_dial")
-            .collect();
         ensure!(
             issued.len() == 5,
             "one SshDial mint per client dial that reached the daemon (4 to the target + the unknown seat): {issued:?}"
@@ -586,13 +642,6 @@ mod two_proxd {
                 .iter()
                 .all(|p| p.label == "proxenos-ssh dial" && p.binding == "session")
         );
-        let served: Vec<_> = target_audit
-            .query(AuditQuery::default())
-            .await?
-            .into_iter()
-            .filter(|e| e.event_kind == "ssh.stream_closed")
-            .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
-            .collect();
         ensure!(
             served
                 .iter()
@@ -608,6 +657,354 @@ mod two_proxd {
                 == 3,
             "{served:?}"
         );
+        Ok(())
+    }
+
+    // =====================================================================
+    // C8 — opt-in live: stock `ssh` + `scp` through the real ProxyCommand
+    // =====================================================================
+
+    fn which(name: &str) -> Option<std::path::PathBuf> {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join(name))
+                .find(|p| p.is_file())
+        })
+    }
+
+    /// `sshd` lives outside the user PATH on most hosts.
+    fn sshd_path() -> Option<std::path::PathBuf> {
+        [
+            "/usr/sbin/sshd",
+            "/usr/local/sbin/sshd",
+            "/opt/homebrew/sbin/sshd",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_file())
+        .or_else(|| which("sshd"))
+    }
+
+    /// OpenSSH ≥ 9 `scp` speaks SFTP by default, so the stand-in sshd needs
+    /// a `Subsystem sftp` line; the binary's home varies by distro.
+    fn sftp_server_path() -> Option<std::path::PathBuf> {
+        [
+            "/usr/libexec/sftp-server",
+            "/usr/lib/openssh/sftp-server",
+            "/usr/libexec/openssh/sftp-server",
+            "/usr/lib/ssh/sftp-server",
+        ]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_file())
+    }
+
+    /// `Some(reason)` unless `PROXENOS_LIVE_SSH_TESTS` is set non-empty AND
+    /// the OpenSSH tools resolve (the `live_pty_skip_reason` idiom; never
+    /// `#[ignore]`).
+    fn live_ssh_skip_reason() -> Option<String> {
+        match std::env::var_os("PROXENOS_LIVE_SSH_TESTS") {
+            Some(v) if !v.is_empty() => {}
+            _ => return Some("PROXENOS_LIVE_SSH_TESTS not set (opt-in live ssh test)".into()),
+        }
+        for tool in ["ssh", "scp", "ssh-keygen"] {
+            if which(tool).is_none() {
+                return Some(format!("{tool} not on PATH"));
+            }
+        }
+        if sshd_path().is_none() {
+            return Some(
+                "sshd not found (/usr/sbin, /usr/local/sbin, /opt/homebrew/sbin, PATH)".into(),
+            );
+        }
+        None
+    }
+
+    fn keygen(path: &Path) -> Result<()> {
+        let status = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", ""])
+            .arg("-f")
+            .arg(path)
+            .status()
+            .context("ssh-keygen")?;
+        ensure!(status.success(), "ssh-keygen failed for {}", path.display());
+        Ok(())
+    }
+
+    fn free_port() -> Result<u16> {
+        Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port())
+    }
+
+    struct SshRun {
+        args: Vec<String>,
+        code: i32,
+        stdout: Vec<u8>,
+        stderr: String,
+    }
+
+    /// One stock `ssh`/`scp` invocation with the isolated `-F` config.
+    async fn run_openssh(tool: &str, config: &Path, args: &[&str], stdin: &[u8]) -> Result<SshRun> {
+        let mut child = tokio::process::Command::new(tool)
+            .arg("-F")
+            .arg(config)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("spawn {tool}"))?;
+        let mut child_stdin = child.stdin.take().expect("piped stdin");
+        let input = stdin.to_vec();
+        let feed = tokio::spawn(async move {
+            let _ = child_stdin.write_all(&input).await;
+            drop(child_stdin);
+        });
+        let out = tokio::time::timeout(PATIENCE, child.wait_with_output())
+            .await
+            .map_err(|_| anyhow!("{tool} {args:?} did not exit within {PATIENCE:?}"))??;
+        let _ = feed.await;
+        Ok(SshRun {
+            args: args.iter().map(|s| s.to_string()).collect(),
+            code: out.status.code().unwrap_or(-1),
+            stdout: out.stdout,
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    /// The live proof: what C7's echo stand-in cannot show — OpenSSH accepts
+    /// the include grammar, `KnownHostsCommand` output satisfies
+    /// `StrictHostKeyChecking yes` (both `%H` forms), and the splice is
+    /// transparent under KEX, a 1 MiB `cat >`, and scp flow control. A
+    /// transcript is written when `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` is set
+    /// (the spike's evidence-dir idiom).
+    #[tokio::test]
+    async fn live_ssh_and_scp_through_the_real_proxy_command() -> Result<()> {
+        let _serial = serial_guard().await;
+        if let Some(reason) = live_ssh_skip_reason() {
+            eprintln!("skip: {reason}");
+            return Ok(());
+        }
+        let Some(client) = locate_proxenos_ssh_bin() else {
+            eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+            return Ok(());
+        };
+        let sshd = sshd_path().expect("checked by the skip reason");
+        let user = std::env::var("USER").context("USER is unset")?;
+
+        // ---- A real, unprivileged sshd on loopback ----
+        let live = TempDir::new()?;
+        let host_key = live.path().join("hostkey");
+        let client_key = live.path().join("clientkey");
+        keygen(&host_key)?;
+        keygen(&client_key)?;
+        std::fs::copy(
+            live.path().join("clientkey.pub"),
+            live.path().join("authorized_keys"),
+        )?;
+        let sshd_port = free_port()?;
+        let mut sshd_config = format!(
+            "Port {sshd_port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+             PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
+             KbdInteractiveAuthentication no\n",
+            host_key.display(),
+            live.path().join("authorized_keys").display()
+        );
+        let sftp_server = sftp_server_path();
+        if let Some(sftp) = &sftp_server {
+            sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
+        }
+        let sshd_config_path = live.path().join("sshd_config");
+        std::fs::write(&sshd_config_path, &sshd_config)?;
+        let sshd_log = std::fs::File::create(live.path().join("sshd.log"))?;
+        let _sshd = tokio::process::Command::new(&sshd)
+            .args(["-D", "-e", "-f"])
+            .arg(&sshd_config_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(sshd_log)
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("spawn {}", sshd.display()))?;
+        let deadline = Instant::now() + PATIENCE;
+        while tokio::net::TcpStream::connect(("127.0.0.1", sshd_port))
+            .await
+            .is_err()
+        {
+            ensure!(
+                Instant::now() < deadline,
+                "sshd did not listen on {sshd_port} within {PATIENCE:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let host_key_pub_contents = std::fs::read_to_string(live.path().join("hostkey.pub"))?;
+
+        // ---- The pair, splicing to that sshd and serving its real .pub ----
+        let mut pair = boot_pair(client, sshd_port, &host_key_pub_contents).await?;
+
+        // ---- An isolated client config: the include grammar `enable` writes ----
+        let config = live.path().join("ssh_config");
+        std::fs::write(
+            &config,
+            format!(
+                "Host target\n    HostName {host}\nMatch host \"*.mesh\"\n\
+                 \x20   ProxyCommand \"{client}\" --state-dir \"{state}\" dial %h\n\
+                 \x20   KnownHostsCommand \"{client}\" --state-dir \"{state}\" known-hosts %H\n\
+                 \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
+                 \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
+                 \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
+                host = pair.host,
+                client = pair.client.display(),
+                state = pair.dialer_state.display(),
+                key = client_key.display(),
+            ),
+        )?;
+
+        let mut runs: Vec<SshRun> = Vec::new();
+        // ssh target true — the first connect pins the real host key.
+        let run = run_openssh("ssh", &config, &["target", "true"], b"").await?;
+        ensure!(run.code == 0, "ssh target true: {}", run.stderr);
+        let pins = std::fs::read_to_string(&pair.pin_path)?;
+        let expected_pin = host_key_pub_contents
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        ensure!(
+            pins.lines()
+                .any(|l| l == format!("{} {expected_pin}", pair.host)),
+            "the REAL host key is pinned: {pins:?}"
+        );
+        runs.push(run);
+
+        // 1 MiB up through `cat >`, byte-equal.
+        let mut payload = vec![0u8; 1 << 20];
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b = (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[i % 4] ^ (i as u8);
+        }
+        let out = live.path().join("out");
+        let run = run_openssh(
+            "ssh",
+            &config,
+            &["target", &format!("cat > {}", out.display())],
+            &payload,
+        )
+        .await?;
+        ensure!(run.code == 0, "ssh cat >: {}", run.stderr);
+        ensure!(std::fs::read(&out)? == payload, "1 MiB round trip up");
+        runs.push(run);
+
+        // scp the same file, byte-equal (SFTP mode when the subsystem
+        // exists, legacy `-O` otherwise).
+        let input = live.path().join("in");
+        std::fs::write(&input, &payload)?;
+        let out2 = live.path().join("out2");
+        let scp_target = format!("target:{}", out2.display());
+        let mut scp_args = vec![input.to_str().unwrap(), scp_target.as_str()];
+        if sftp_server.is_none() {
+            scp_args.insert(0, "-O");
+        }
+        let run = run_openssh("scp", &config, &scp_args, b"").await?;
+        ensure!(run.code == 0, "scp: {}", run.stderr);
+        ensure!(std::fs::read(&out2)? == payload, "1 MiB scp round trip");
+        runs.push(run);
+
+        // A non-default port: `%H` is `[<uuid>.mesh]:2222` end to end.
+        let run = run_openssh("ssh", &config, &["-p", "2222", "target", "true"], b"").await?;
+        ensure!(run.code == 0, "ssh -p 2222: {}", run.stderr);
+        runs.push(run);
+
+        // The -vvv transcript.
+        let run = run_openssh("ssh", &config, &["-vvv", "target", "true"], b"").await?;
+        ensure!(run.code == 0, "ssh -vvv: {}", run.stderr);
+        ensure!(
+            run.stderr.contains("Executing proxy command") || run.stderr.contains("proxy command"),
+            "the -vvv transcript shows the ProxyCommand: {}",
+            run.stderr
+        );
+        let transcript = run.stderr.clone();
+        runs.push(run);
+
+        // ---- Both audit trails ----
+        let (dialed, issued, served) = closed_rows(&mut pair).await?;
+        ensure!(dialed.len() >= 5, "five ssh sessions dialed: {dialed:?}");
+        ensure!(
+            dialed.iter().all(|p| p.direction == "dialed"
+                && p.peer_device_uuid == TARGET
+                && p.bytes_up > 0
+                && p.bytes_down > 0),
+            "{dialed:?}"
+        );
+        ensure!(issued.len() >= 5, "{issued:?}");
+        ensure!(served.len() >= 5, "five ssh sessions served: {served:?}");
+        ensure!(
+            served.iter().all(|p| p.direction == "served"
+                && p.peer_device_uuid == DIALER
+                && p.bytes_up > 0
+                && p.bytes_down > 0),
+            "{served:?}"
+        );
+        let one_mib_rows = served.iter().filter(|p| p.bytes_up > (1 << 20)).count();
+        ensure!(
+            one_mib_rows >= 2,
+            "the cat> and scp sessions carried ≥ 1 MiB up: {served:?}"
+        );
+
+        // ---- Evidence (opt-in) ----
+        if let Some(dir) = std::env::var_os("PROXENOS_LIVE_SSH_TRANSCRIPT_DIR") {
+            let hostname = std::process::Command::new("hostname")
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|_| "unknown".into());
+            let ssh_v = std::process::Command::new("ssh")
+                .arg("-V")
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+                .unwrap_or_default();
+            let mut text = format!(
+                "# gortyn/2.2 C8 — live ssh/scp through the real ProxyCommand\n\
+                 host: {hostname}\nssh: {ssh_v}\nsshd: {}\nsftp-server: {}\n\
+                 stand-in sshd port: {sshd_port}\ntarget: {TARGET}\ndialer: {DIALER}\n\n",
+                sshd.display(),
+                sftp_server
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "none (scp -O)".into()),
+            );
+            for r in &runs {
+                text.push_str(&format!(
+                    "$ {} -F <cfg> {}\nexit={} stdout={} B stderr={} B\n\n",
+                    if r.args.iter().any(|a| a.starts_with("target:")) {
+                        "scp"
+                    } else {
+                        "ssh"
+                    },
+                    r.args.join(" "),
+                    r.code,
+                    r.stdout.len(),
+                    r.stderr.len()
+                ));
+            }
+            text.push_str("## audit: dialer ssh.stream_closed\n");
+            for p in &dialed {
+                text.push_str(&format!("{p:?}\n"));
+            }
+            text.push_str("## audit: target ssh.stream_closed\n");
+            for p in &served {
+                text.push_str(&format!("{p:?}\n"));
+            }
+            text.push_str("\n## ssh -vvv target true (stderr)\n");
+            text.push_str(&transcript);
+            text.push_str("\n## sshd -e log\n");
+            text.push_str(
+                &std::fs::read_to_string(live.path().join("sshd.log")).unwrap_or_default(),
+            );
+            let path = Path::new(&dir).join(format!("M2.2-live-ssh-{hostname}.txt"));
+            std::fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+            eprintln!("transcript: {}", path.display());
+        }
         Ok(())
     }
 }
