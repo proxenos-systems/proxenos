@@ -48,7 +48,7 @@ impl<T> AsyncReadWriteUnpin for T where T: AsyncRead + AsyncWrite + Unpin + Send
 
 /// A length-delimited prost transport over an arbitrary stream socket.
 pub struct Connection {
-    framed: Framed<Box<dyn AsyncReadWriteUnpin>, LengthDelimitedCodec>,
+    framed: FramedTransport,
     peer: PeerInfo,
 }
 
@@ -187,10 +187,13 @@ impl Connection {
     /// Connect to a daemon listening on the named pipe `name` (Windows host
     /// client; the analog of the unix-only `Self::connect` over a UDS path —
     /// plain text, not a doc link: the target is `cfg(unix)` and a link would
-    /// break the Windows-target doc build). Retries
-    /// briefly on `ERROR_PIPE_BUSY` — the transient window where every server
-    /// instance is momentarily busy between accepts. The resulting [`PeerInfo`]
-    /// records the daemon (server) side; the client does not itself verify it.
+    /// break the Windows-target doc build). Retries on `ERROR_PIPE_BUSY` —
+    /// the window where every server instance is momentarily busy between
+    /// accepts — WITHOUT bound: a pipe that stays busy keeps this future
+    /// pending, so a caller that must not hang bounds the call itself
+    /// (`proxenos-ssh` runs it inside its pre-switch deadline). The resulting
+    /// [`PeerInfo`] records the daemon (server) side; the client does not
+    /// itself verify it.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
         use tokio::net::windows::named_pipe::ClientOptions;

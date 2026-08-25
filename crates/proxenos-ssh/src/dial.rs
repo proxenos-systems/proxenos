@@ -12,6 +12,7 @@
 //! signal-terminated at session end, so nothing lingers; the consequence
 //! for a manual driver is that `dial` is not a netcat (README).
 
+use std::future::Future;
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -59,51 +60,59 @@ impl std::fmt::Display for DaemonError {
 
 impl std::error::Error for DaemonError {}
 
-/// Start the one budget shared by daemon connection and all pre-switch RPCs.
-pub(crate) fn preswitch_deadline() -> tokio::time::Instant {
-    tokio::time::Instant::now() + PRESWITCH_TIMEOUT
-}
-
-/// Run one stage without resetting the shared pre-switch budget.
-pub(crate) async fn before_preswitch_deadline<T>(
-    deadline: tokio::time::Instant,
-    work: impl std::future::Future<Output = Result<T>>,
+/// The one budget over daemon connection and every pre-switch RPC, minted
+/// HERE: each door invokes its connect closure inside `work`, so a caller
+/// has no way to connect outside it (a convention in `main.rs` was the
+/// previous shape, and nothing enforced it). The relay is deliberately
+/// outside — a session runs for hours. `endpoint` names the daemon in the
+/// refusal: the fast-failure path already named it; the timeout path did
+/// not.
+async fn before_preswitch_deadline<T>(
+    endpoint: &str,
+    work: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    tokio::time::timeout_at(deadline, work)
+    tokio::time::timeout(PRESWITCH_TIMEOUT, work)
         .await
-        .map_err(|_| anyhow!("no connection or answer from proxd within {PRESWITCH_TIMEOUT:?}"))?
+        .map_err(|_| {
+            anyhow!("no connection or answer from proxd at {endpoint} within {PRESWITCH_TIMEOUT:?}")
+        })?
 }
 
-/// The ProxyCommand: session → SshDial capability → tag 102 → relay.
-/// Returns the process exit code; every pre-switch failure is an `Err`
-/// (the caller prints it and exits 255).
+/// The ProxyCommand: connect → session → SshDial capability → tag 102 →
+/// relay. `connect` runs INSIDE the pre-switch budget; `endpoint` is its
+/// name for the timeout refusal. Returns the process exit code; every
+/// pre-switch failure is an `Err` (the caller prints it and exits 255).
 pub async fn dial(
-    conn: &mut Connection,
+    endpoint: &str,
+    connect: impl AsyncFnOnce() -> Result<Connection>,
     uuid: &str,
-    deadline: tokio::time::Instant,
 ) -> Result<i32> {
-    before_preswitch_deadline(deadline, async {
-        open_session(conn).await?;
-        let capability_id = issue_dial_capability(conn, uuid).await?;
-        switch_to_relay(conn, uuid, &capability_id).await
+    let mut conn = before_preswitch_deadline(endpoint, async {
+        let mut conn = connect().await?;
+        open_session(&mut conn).await?;
+        let capability_id = issue_dial_capability(&mut conn, uuid).await?;
+        switch_to_relay(&mut conn, uuid, &capability_id).await?;
+        Ok(conn)
     })
     .await?;
-    Ok(relay(conn).await)
+    Ok(relay(&mut conn).await)
 }
 
-/// The KnownHostsCommand: session → tag 103 → one line per pin. The `*`
-/// host pattern is scoped to this command invocation, whose daemon query is
-/// already bound to `uuid`; it matches aliases and non-default ports without
-/// putting OpenSSH's unescaped `%H` token into a shell command. Empty output
-/// is "no pin yet" — exit 0.
+/// The KnownHostsCommand: connect → session → tag 103 → one line per pin,
+/// wholly inside the pre-switch budget. The `*` host pattern is scoped to
+/// this command invocation, whose daemon query is already bound to `uuid`;
+/// it matches aliases and non-default ports without putting OpenSSH's
+/// unescaped `%H` token into a shell command. Empty output is "no pin yet"
+/// — exit 0.
 pub async fn known_hosts(
-    conn: &mut Connection,
+    endpoint: &str,
+    connect: impl AsyncFnOnce() -> Result<Connection>,
     uuid: &str,
-    deadline: tokio::time::Instant,
 ) -> Result<i32> {
-    before_preswitch_deadline(deadline, async {
-        open_session(conn).await?;
-        let lines = query_known_hosts(conn, uuid).await?;
+    before_preswitch_deadline(endpoint, async {
+        let mut conn = connect().await?;
+        open_session(&mut conn).await?;
+        let lines = query_known_hosts(&mut conn, uuid).await?;
         let mut out = std::io::stdout().lock();
         for line in &lines {
             writeln!(out, "* {line}").context("write stdout")?;
@@ -111,7 +120,7 @@ pub async fn known_hosts(
         out.flush().context("flush stdout")?;
         // Best effort: the daemon closes the session with the connection
         // anyway.
-        let _ = close_session(conn).await;
+        let _ = close_session(&mut conn).await;
         Ok::<(), anyhow::Error>(())
     })
     .await?;
@@ -323,21 +332,38 @@ mod tests {
         assert!(message.contains("maximum is 65536"), "{message}");
     }
 
-    #[tokio::test]
-    async fn expired_preswitch_deadline_refuses_work_that_would_later_succeed() {
-        let expired = tokio::time::Instant::now()
-            .checked_sub(Duration::from_millis(1))
-            .unwrap();
-        let error = before_preswitch_deadline(expired, async {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            Ok::<(), anyhow::Error>(())
-        })
+    const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const ENDPOINT: &str = "/nowhere/proxd.sock";
+    const BOUNDED_REFUSAL: &str =
+        "no connection or answer from proxd at /nowhere/proxd.sock within 30s";
+
+    /// A connect that never completes (a permanently busy pipe) is bounded
+    /// by the door ITSELF: `start_paused` runs the 30 s budget in zero
+    /// wall-clock time, and the outer bound of twice the budget makes a door
+    /// that connected outside its budget fail here instead of hanging.
+    #[tokio::test(start_paused = true)]
+    async fn dial_bounds_a_connect_that_never_completes() {
+        let outcome = tokio::time::timeout(
+            2 * PRESWITCH_TIMEOUT,
+            dial(ENDPOINT, async || std::future::pending().await, UUID),
+        )
         .await
-        .expect_err("an expired shared deadline must not be reset");
-        assert_eq!(
-            error.to_string(),
-            "no connection or answer from proxd within 30s"
-        );
+        .expect("the dial door must bound its own connect");
+        let error = outcome.expect_err("a connect that never completes must fail");
+        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
+    }
+
+    /// The known-hosts door is wholly inside the budget: same instrument.
+    #[tokio::test(start_paused = true)]
+    async fn known_hosts_bounds_a_connect_that_never_completes() {
+        let outcome = tokio::time::timeout(
+            2 * PRESWITCH_TIMEOUT,
+            known_hosts(ENDPOINT, async || std::future::pending().await, UUID),
+        )
+        .await
+        .expect("the known-hosts door must bound its own connect");
+        let error = outcome.expect_err("a connect that never completes must fail");
+        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
     }
 }
 

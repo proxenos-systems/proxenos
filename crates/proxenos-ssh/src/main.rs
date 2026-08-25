@@ -65,9 +65,8 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
         cli::Command::Enable { force } => Ok(run_enable(*force)),
         cli::Command::Dial { host } => {
             let uuid = host_token::parse_host_token(host)?;
-            let deadline = dial::preswitch_deadline();
-            let mut conn = dial::before_preswitch_deadline(deadline, connect(&args)).await?;
-            dial::dial(&mut conn, &uuid, deadline).await
+            let (endpoint, connect) = connector(&args)?;
+            dial::dial(&endpoint, connect, &uuid).await
         }
         cli::Command::KnownHosts { host } => {
             let uuid = match host_token::parse_host_token(host) {
@@ -87,9 +86,8 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             // An unreachable daemon is deliberately LOUD (255): a silent
             // empty answer would let ssh fall back to its own policy and
             // degrade the pin to trust-on-first-use.
-            let deadline = dial::preswitch_deadline();
-            let mut conn = dial::before_preswitch_deadline(deadline, connect(&args)).await?;
-            dial::known_hosts(&mut conn, &uuid, deadline).await
+            let (endpoint, connect) = connector(&args)?;
+            dial::known_hosts(&endpoint, connect, &uuid).await
         }
     }
 }
@@ -115,9 +113,17 @@ fn run_enable(force: bool) -> i32 {
 
 // Socket discovery is the test-client's: `--socket` ▸ `--state-dir` ▸
 // `default_state_dir()`, then `<state_dir>/socket-path` (Unix); `--pipe` ▸
-// `default_pipe_name()` (Windows).
+// `default_pipe_name()` (Windows). The endpoint is resolved HERE, before the
+// door starts its pre-switch budget, so the timeout refusal can name it; the
+// connect itself is the returned closure, which the door invokes INSIDE the
+// budget. Residual: the blocking `read_to_string` of `socket-path` runs on
+// the current-thread runtime and could not be preempted by a tokio timeout
+// wherever it sat — instantaneous on a real filesystem; a hung mount is out
+// of scope.
 #[cfg(unix)]
-async fn connect(args: &cli::Args) -> anyhow::Result<Connection> {
+fn connector(
+    args: &cli::Args,
+) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
     let socket_path = match &args.socket {
         Some(p) => p.clone(),
         None => {
@@ -135,19 +141,29 @@ async fn connect(args: &cli::Args) -> anyhow::Result<Connection> {
             std::path::PathBuf::from(raw.trim())
         }
     };
-    Connection::connect(&socket_path)
-        .await
-        .with_context(|| format!("connect to proxd at {}", socket_path.display()))
+    let endpoint = socket_path.display().to_string();
+    let connect = async move || {
+        Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("connect to proxd at {}", socket_path.display()))
+    };
+    Ok((endpoint, connect))
 }
 
 #[cfg(windows)]
-async fn connect(args: &cli::Args) -> anyhow::Result<Connection> {
+fn connector(
+    args: &cli::Args,
+) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
     let pipe_name = args.pipe.clone().unwrap_or_else(|| {
         proxenos_ipc::default_pipe_name()
             .to_string_lossy()
             .into_owned()
     });
-    Connection::connect_pipe(&pipe_name)
-        .await
-        .with_context(|| format!("connect to proxd pipe {pipe_name}"))
+    let endpoint = pipe_name.clone();
+    let connect = async move || {
+        Connection::connect_pipe(&pipe_name)
+            .await
+            .with_context(|| format!("connect to proxd pipe {pipe_name}"))
+    };
+    Ok((endpoint, connect))
 }

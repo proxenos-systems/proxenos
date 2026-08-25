@@ -32,6 +32,9 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# `test-util` on top of the runtime features: paused-clock tests only
+# (`start_paused` runs the 30 s pre-switch budget in zero wall-clock time).
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
