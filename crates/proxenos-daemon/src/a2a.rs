@@ -452,14 +452,25 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
 /// installed into `Kernel::mesh_status` after mesh startup — beside the
 /// dialer, and like the dialer NOT gated on `use_fleet_inference`. The
 /// report is assembled inside the supervisor loop; this adapter only
-/// carries it across the kernel's mesh-free boundary.
+/// carries it across the kernel's mesh-free boundary — plus ONE field of
+/// its own (gortyn/2.2): the transport's bound sockets (tag-98 field 10),
+/// captured at construction because they are fixed for the daemon's life
+/// and the loop never carries them.
 pub(crate) struct MeshStatusAdapter {
     client: proxenos_mesh::MeshStatusClient,
+    /// `bound_sockets()` rendered once, "ip:port" exactly as bound.
+    bound: Vec<String>,
 }
 
 impl MeshStatusAdapter {
-    pub(crate) fn new(client: proxenos_mesh::MeshStatusClient) -> Self {
-        Self { client }
+    pub(crate) fn new(
+        client: proxenos_mesh::MeshStatusClient,
+        bound: Vec<std::net::SocketAddr>,
+    ) -> Self {
+        Self {
+            client,
+            bound: bound.iter().map(ToString::to_string).collect(),
+        }
     }
 }
 
@@ -469,9 +480,11 @@ impl MeshStatusSource for MeshStatusAdapter {
         &self,
     ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, MeshStatusError> {
         // The one failure is the supervisor being gone mid-shutdown.
-        self.client.status().await.map_err(|e| MeshStatusError {
+        let mut report = self.client.status().await.map_err(|e| MeshStatusError {
             message: e.to_string(),
-        })
+        })?;
+        report.bound_addrs = self.bound.clone();
+        Ok(report)
     }
 }
 
@@ -627,6 +640,8 @@ mod tests {
         token: CancellationToken,
         run: tokio::task::JoinHandle<()>,
         bound: Vec<std::net::SocketAddr>,
+        /// The daemon's tag-98 source, built the main.rs way (gortyn/2.2).
+        mesh_status: MeshStatusAdapter,
     }
 
     /// Bring up one full seat: kernel + supervisor (handler configured, a2a
@@ -709,6 +724,7 @@ mod tests {
         let client = supervisor.a2a_client();
         let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
+        let mesh_status = MeshStatusAdapter::new(supervisor.mesh_status_client(), bound.clone());
         let token = CancellationToken::new();
         let run = tokio::spawn(supervisor.run(token.clone()));
         Seat {
@@ -721,6 +737,7 @@ mod tests {
             token,
             run,
             bound,
+            mesh_status,
         }
     }
 
@@ -907,6 +924,16 @@ mod tests {
         (kernel, store, entered_rx, release, real)
     }
 
+    /// A wait that FAILS instead of hanging: the happens-before tests below
+    /// block on a channel the handler feeds from inside its audit append, so
+    /// a handler that never appends (a mutant, a regression) must show up
+    /// as a red assertion within `PATIENCE`, not as a sweep timeout.
+    async fn within<F: std::future::Future>(what: &str, f: F) -> F::Output {
+        tokio::time::timeout(PATIENCE, f)
+            .await
+            .unwrap_or_else(|_| panic!("{what} did not happen within {PATIENCE:?}"))
+    }
+
     fn fleet_peer(device: &str) -> Requestor {
         Requestor::FleetPeer {
             device_uuid: device.to_string(),
@@ -952,7 +979,9 @@ mod tests {
         });
         // Happens-before, not a timeout: the first request is INSIDE its
         // append when the second one is issued.
-        entered.recv().await.expect("first append entered");
+        within("the first append being entered", entered.recv())
+            .await
+            .expect("first append entered");
 
         let h2 = handler.clone();
         let second = tokio::spawn(async move {
@@ -971,8 +1000,8 @@ mod tests {
         // Two permits: the first append, and (post-fix) the second request's
         // own append once it inherits the guard.
         release.add_permits(2);
-        let a = first.await.unwrap();
-        let b = second.await.unwrap();
+        let a = within("the first request", first).await.unwrap();
+        let b = within("the second request", second).await.unwrap();
 
         assert_eq!(refused_reason(&a), "internal");
         assert_eq!(
@@ -1003,7 +1032,9 @@ mod tests {
             h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
                 .await
         });
-        entered.recv().await.expect("first append entered");
+        within("the first append being entered", entered.recv())
+            .await
+            .expect("first append entered");
         let h2 = handler.clone();
         let second = tokio::spawn(async move {
             h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
@@ -1011,7 +1042,10 @@ mod tests {
         });
         release.add_permits(2);
 
-        for r in [first.await.unwrap(), second.await.unwrap()] {
+        for r in [
+            within("the first request", first).await.unwrap(),
+            within("the second request", second).await.unwrap(),
+        ] {
             assert!(
                 matches!(r.body, Some(a2a_response::Body::QueryPools(_))),
                 "both requests are served: {r:?}"
@@ -1029,6 +1063,102 @@ mod tests {
             Some(a2a_response::Body::Refused(r)) => &r.reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// The outbound pre-check's two arms (byzantion/3.2): a keyless seat
+    /// refuses naming the keyfile BEFORE any dial; a keyed one passes. The
+    /// kernel's dispatch-arm test pins the seam with a fake dialer — this
+    /// pins the daemon's real impl (the a2a.rs sweep's one survivor).
+    #[tokio::test]
+    async fn outbound_ready_refuses_without_a_capability_key_naming_the_keyfile() {
+        let root = MeshRoot::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let seed = [11u8; 32];
+        let members = vec![member_payload(
+            id,
+            "00000000-0000-4000-8000-0000000000dd",
+            CapabilityKey::from_seed(&seed).public_bytes().to_vec(),
+        )];
+        let snap = snapshot_bytes(&root, 1, &members);
+        let s = seat(dir.path(), &root, &snap, Some(seed), vec![], false).await;
+
+        let keyfile = dir.path().join("mesh/capability.key");
+        let keyless = MeshPeerAuditDialer::new(s.client.clone(), false, keyfile.clone());
+        match keyless.outbound_ready() {
+            Err(PeerAuditError::NoCapabilityKey { path }) => {
+                assert_eq!(
+                    path,
+                    keyfile.display().to_string(),
+                    "the refusal names the keyfile"
+                );
+            }
+            other => panic!("a keyless dialer refuses up front, got {other:?}"),
+        }
+        assert!(
+            s.dialer.outbound_ready().is_ok(),
+            "the keyed seat's dialer passes the pre-check"
+        );
+
+        s.token.cancel();
+        s.run.await.unwrap();
+    }
+
+    /// gortyn/2.2 (C5): tag-98 field 10 is the ADAPTER's — the supervisor
+    /// loop hands back an empty list, and the daemon's construction-time
+    /// capture is what fills it. Two adapters over ONE live seat: the
+    /// main.rs-shaped one carries the bound set; one built with nothing
+    /// carries nothing (the field is never invented from loop state).
+    #[tokio::test]
+    async fn mesh_status_adapter_fills_bound_addrs_at_construction() {
+        let root = MeshRoot::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let seed = [9u8; 32];
+        let members = vec![member_payload(
+            id,
+            "00000000-0000-4000-8000-0000000000d9",
+            CapabilityKey::from_seed(&seed).public_bytes().to_vec(),
+        )];
+        let snap = snapshot_bytes(&root, 1, &members);
+        let s = seat(dir.path(), &root, &snap, Some(seed), vec![], false).await;
+
+        let filled = tokio::time::timeout(PATIENCE, s.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(filled.enabled);
+        assert!(
+            !s.bound.is_empty(),
+            "the rig's seat bound at least one socket"
+        );
+        assert_eq!(
+            filled.bound_addrs,
+            s.bound.iter().map(ToString::to_string).collect::<Vec<_>>()
+        );
+        for addr in &filled.bound_addrs {
+            addr.parse::<std::net::SocketAddr>()
+                .unwrap_or_else(|e| panic!("{addr:?} is not ip:port as bound: {e}"));
+        }
+
+        let empty = MeshStatusAdapter::new(s.mesh_status.client.clone(), vec![]);
+        let none = tokio::time::timeout(PATIENCE, empty.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(none.enabled, "same live seat, same report");
+        assert!(
+            none.bound_addrs.is_empty(),
+            "nothing captured ⇒ nothing reported: the loop never fills field 10"
+        );
+        assert_eq!(none.installed_epoch, filled.installed_epoch);
+
+        s.token.cancel();
+        s.run.await.unwrap();
     }
 
     #[tokio::test]
@@ -1109,6 +1239,22 @@ mod tests {
             false,
         )
         .await;
+
+        // gortyn/2.2 (C5): a LIVE seat's tag-98 report names its bound
+        // sockets — the port a same-host peer dials it on.
+        let b_report = tokio::time::timeout(PATIENCE, b.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !b_report.bound_addrs.is_empty(),
+            "a live seat reports at least one bound socket"
+        );
+        assert_eq!(
+            b_report.bound_addrs,
+            b.bound.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "field 10 is the transport's bound set, rendered ip:port as bound"
+        );
 
         // A marker on B's chain so the happy path returns a recognizable
         // entry (any registered kind works; the payload names itself).

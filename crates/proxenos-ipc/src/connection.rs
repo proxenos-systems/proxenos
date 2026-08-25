@@ -23,7 +23,8 @@ use crate::codec::{MAX_FRAME_BYTES, build_codec};
 use crate::error::IpcError;
 use crate::peer::PeerInfo;
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use std::io;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -47,8 +48,26 @@ impl<T> AsyncReadWriteUnpin for T where T: AsyncRead + AsyncWrite + Unpin + Send
 
 /// A length-delimited prost transport over an arbitrary stream socket.
 pub struct Connection {
-    framed: Framed<Box<dyn AsyncReadWriteUnpin>, LengthDelimitedCodec>,
+    framed: FramedTransport,
     peer: PeerInfo,
+}
+
+type FramedTransport = Framed<Box<dyn AsyncReadWriteUnpin>, LengthDelimitedCodec>;
+
+/// The independently pollable write half of a borrowed [`Connection`].
+///
+/// Created by [`Connection::split`]. Dropping both halves releases the
+/// borrow and makes the original connection usable again.
+pub struct ConnectionWriteHalf<'a> {
+    framed: SplitSink<&'a mut FramedTransport, Bytes>,
+}
+
+/// The independently pollable read half of a borrowed [`Connection`].
+///
+/// Created by [`Connection::split`]. Dropping both halves releases the
+/// borrow and makes the original connection usable again.
+pub struct ConnectionReadHalf<'a> {
+    framed: SplitStream<&'a mut FramedTransport>,
 }
 
 impl Connection {
@@ -168,10 +187,13 @@ impl Connection {
     /// Connect to a daemon listening on the named pipe `name` (Windows host
     /// client; the analog of the unix-only `Self::connect` over a UDS path —
     /// plain text, not a doc link: the target is `cfg(unix)` and a link would
-    /// break the Windows-target doc build). Retries
-    /// briefly on `ERROR_PIPE_BUSY` — the transient window where every server
-    /// instance is momentarily busy between accepts. The resulting [`PeerInfo`]
-    /// records the daemon (server) side; the client does not itself verify it.
+    /// break the Windows-target doc build). Retries on `ERROR_PIPE_BUSY` —
+    /// the window where every server instance is momentarily busy between
+    /// accepts — WITHOUT bound: a pipe that stays busy keeps this future
+    /// pending, so a caller that must not hang bounds the call itself
+    /// (`proxenos-ssh` runs it inside its pre-switch deadline). The resulting
+    /// [`PeerInfo`] records the daemon (server) side; the client does not
+    /// itself verify it.
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
         use tokio::net::windows::named_pipe::ClientOptions;
@@ -278,31 +300,73 @@ impl Connection {
         &self.peer
     }
 
+    /// Borrow independently pollable framed write and read halves.
+    ///
+    /// This is intended for full-duplex relays where a pending write in one
+    /// direction must not prevent reads in the other. The halves retain the
+    /// same frame-size and prost encoding checks as [`Self::send`] and
+    /// [`Self::recv`].
+    pub fn split(&mut self) -> (ConnectionWriteHalf<'_>, ConnectionReadHalf<'_>) {
+        let (write, read) = (&mut self.framed).split();
+        (
+            ConnectionWriteHalf { framed: write },
+            ConnectionReadHalf { framed: read },
+        )
+    }
+
     /// Send a prost message as a 4-byte BE length-prefixed frame.
     ///
     /// Returns `FrameTooLarge` rather than truncating if the encoded message
     /// exceeds [`MAX_FRAME_BYTES`].
     pub async fn send<M: prost::Message>(&mut self, msg: &M) -> Result<(), IpcError> {
-        let len = msg.encoded_len();
-        if len > MAX_FRAME_BYTES {
-            return Err(IpcError::FrameTooLarge {
-                size: len,
-                max: MAX_FRAME_BYTES,
-            });
-        }
-        let mut buf = BytesMut::with_capacity(len);
-        msg.encode(&mut buf)?;
-        self.framed.send(buf.freeze()).await?;
+        self.framed.send(encode_message(msg)?).await?;
         Ok(())
     }
 
     /// Receive the next prost message. Returns `Ok(None)` on clean EOF.
     pub async fn recv<M: prost::Message + Default>(&mut self) -> Result<Option<M>, IpcError> {
-        match self.framed.next().await {
-            None => Ok(None),
-            Some(Ok(bytes)) => Ok(Some(M::decode(bytes)?)),
-            Some(Err(e)) => Err(map_decode_error(e)),
-        }
+        decode_message(self.framed.next().await)
+    }
+}
+
+impl ConnectionWriteHalf<'_> {
+    /// Send a prost message as a 4-byte BE length-prefixed frame.
+    ///
+    /// Returns `FrameTooLarge` rather than truncating if the encoded message
+    /// exceeds [`MAX_FRAME_BYTES`].
+    pub async fn send<M: prost::Message>(&mut self, msg: &M) -> Result<(), IpcError> {
+        self.framed.send(encode_message(msg)?).await?;
+        Ok(())
+    }
+}
+
+impl ConnectionReadHalf<'_> {
+    /// Receive the next prost message. Returns `Ok(None)` on clean EOF.
+    pub async fn recv<M: prost::Message + Default>(&mut self) -> Result<Option<M>, IpcError> {
+        decode_message(self.framed.next().await)
+    }
+}
+
+fn encode_message<M: prost::Message>(msg: &M) -> Result<Bytes, IpcError> {
+    let len = msg.encoded_len();
+    if len > MAX_FRAME_BYTES {
+        return Err(IpcError::FrameTooLarge {
+            size: len,
+            max: MAX_FRAME_BYTES,
+        });
+    }
+    let mut buf = BytesMut::with_capacity(len);
+    msg.encode(&mut buf)?;
+    Ok(buf.freeze())
+}
+
+fn decode_message<M: prost::Message + Default>(
+    frame: Option<Result<BytesMut, io::Error>>,
+) -> Result<Option<M>, IpcError> {
+    match frame {
+        None => Ok(None),
+        Some(Ok(bytes)) => Ok(Some(M::decode(bytes)?)),
+        Some(Err(e)) => Err(map_decode_error(e)),
     }
 }
 

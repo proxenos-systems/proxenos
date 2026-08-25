@@ -14,8 +14,8 @@
 > the operator thinks it is. Same doctrine as the phone: naming is an
 > approver/operator-side affordance, never wire truth.
 > **Note:** gortyn/phase-2 (2026-08-23) added a second consumer of the
-> same doctrine: SSH `<name>.mesh` resolution is operator-side OpenSSH
-> alias stanzas (`Host mac-dev.mesh` / `HostName <uuid>.mesh`) beside
+> same doctrine: SSH friendly-name resolution is operator-side OpenSSH
+> alias stanzas (`Host mac-dev` / `HostName <uuid>.mesh`) beside
 > the enable-flow include — the daemon resolves only canonical uuids,
 > and the fleet-view `node_name` (self-asserted, documented decorative)
 > is deliberately NOT a resolution source. Any future authoritative

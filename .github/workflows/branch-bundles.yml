@@ -90,7 +90,7 @@ jobs:
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
-      - name: Build proxd + proxenos-test-client (release, real base image)
+      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes.
@@ -99,7 +99,7 @@ jobs:
         # register_backend is guarded on it being executable, so a bundle
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -113,6 +113,7 @@ jobs:
           scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
+            --binary proxenos-ssh \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -234,11 +235,11 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Build proxd + proxenos-test-client (release, real guest image)
+      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real guest image)
         # proxenos-test-client is not packaging garnish — selfhost's
         # register_backend is guarded on it being executable (see the linux
         # twin's comment for the green-by-skip failure mode).
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
@@ -250,6 +251,7 @@ jobs:
           scripts/package-proxd-bundle.sh \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
+            --binary proxenos-ssh \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -408,9 +410,9 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Build proxd + test client + hcs helper (release, real guest image)
+      - name: Build proxd + test client + proxenos-ssh + hcs helper (release, real guest image)
         shell: bash
-        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-hcs-helper
+        run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh -p proxenos-hcs-helper
       - name: Package the bundle
         # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
         # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
@@ -424,7 +426,7 @@ jobs:
           scripts/package-proxd-bundle.sh \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
-            --binary proxenos-hcs-helper.exe \
+            --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }

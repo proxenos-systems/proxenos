@@ -259,6 +259,33 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
+- **A writable bind over an ssh hook path WARNS, never refuses (threat-model
+  N12, gortyn/2.2 P2-12).** `proxenos-ssh enable` writes two executable hooks
+  (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
+  operator on every later `ssh`, in a product that ships writable host binds;
+  a sandbox holding a writable `Bind` over that directory — or over the
+  directory the client binary lives in — could rewrite them. The create core
+  (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
+  emits ONE `WARN` per offending writable bind, AFTER both capability gates
+  (an unauthorized caller leaves no log line). Advisory by decision: the bind
+  is an explicit operator grant the `allow_writable_binds` axis already
+  authorized, and the PRD's mitigation is visibility. The overlap rule is
+  LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
+  is not `~/.ssh`): `.` and `..` are collapsed before the component-prefix
+  test, and because NO symlink is resolved that collapse is unsound in BOTH
+  directions — it can MISS a real overlap (`~/.ssh/../x` collapses to
+  `~/x`, but if `~/.ssh` is a symlink the kernel walks the LINK's parent)
+  and it can REPORT one that does not exist (`~/link/../.ssh` collapses to
+  `~/.ssh` even when `link` points elsewhere); a bind reached through a
+  symlink is not detected at all. Advisory-only is what makes that
+  acceptable: the cost is a spurious or a missing log line, never an
+  admission decision — the house precedent is ADR 0027's recorded residual
+  for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
+  as the daemon's own `current_exe()` parent (the bundle places
+  `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
+  detected. Read-only binds, tmpfs and socket mounts open no host write
+  surface and are skipped. Pinned by `ssh_hook_overlaps_table` +
+  `warn_on_ssh_hook_binds_counts_only_writable_offending_binds`.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
   proto3 cannot distinguish an unset scalar from its default, so any field
   where the default is itself a legal, distinct answer is declared `optional`
@@ -307,14 +334,30 @@ See also `docs/architecture/capabilities.md`,
   `SystemMetadata`-gated like its nearest twin `QueryAudit` at tag 13; a
   LOCAL read, deliberately absent from the a2a vocabulary, and behind a
   single `require_grant_read` wrapper so the recorded `GrantObserve` split
-  is a one-function edit; full text in the grant-plane section). The
-  network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
+  is a one-function edit; full text in the grant-plane section); **the
+  `gortyn/2.2` fleet-SSH door occupies 102–103** (`SshDial`=102 — the SECOND
+  mode-switching RPC, the tag-91 contract verbatim: every refusal answers in
+  RPC mode before any switch; `SshKnownHosts`=103 — the `KnownHostsCommand`
+  read of the pin store, `SystemMetadata`-gated like the local audit read, a
+  LOCAL read absent from the a2a vocabulary; full text in the mesh section).
+  The network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
   the `recipe_manage = 24` unit-grant variant, and `byzantion/4.3` the
   `mesh_inference = 25` variant (`MeshInference { model_patterns }` — the fleet
   inference data plane's envelope wrap; `SandboxExec`-shaped pattern-subset
-  attenuation; never template-seeded — the owner set stays 8). The
+  attenuation; never template-seeded — the owner set stays 8), and
+  `gortyn/2.2` the `ssh_dial = 27` variant (`SshDial { target_device_uuids }`
+  — the fleet-SSH dial door's engine-plane grant; EXACT uuid-set subset
+  attenuation, the `CredentialUse` shape — a device uuid is an identity,
+  never a pattern, so `"*"` is a literal admitting nothing; the decoder
+  canonicalizes every target to lowercase-hyphenated and refuses a non-uuid,
+  so a client-minted grant compares equal to the door's canonical target;
+  never template-seeded — `proxenos-ssh` mints a single-target instance per
+  dial through the session's `CapabilityIssue`, the app-attach pattern, and
+  the owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
+  tag, `ssh_dial_subset_is_at_most` + `ssh_dial_narrows_on_target_set` for the
+  lattice, `ssh_dial_is_never_template_seeded` for the seed). The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only. Message-field tags are append-only as well (e.g.
   `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
@@ -3140,6 +3183,101 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
+- **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
+  fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
+  holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
+  across transport-key rotation): `<uuid>.mesh <type> <base64>` lines plus a
+  `# pinned <uuid>.mesh <rfc3339>` comment — OpenSSH known_hosts format, a
+  recorded deviation from the phase plan's `host-pins.toml` (one whitespace
+  parser, no serde in the kernel, and the operator's re-pin remedy is stock
+  `ssh-keygen -R <uuid>.mesh -f <path>`). The material is the target's sshd
+  PUBLIC host keys as served in `SshAccepted.host_keys` under channel auth —
+  never private, never inspected beyond string equality. Served material is
+  refused PRE-LOCK and pre-write unless every non-empty line is exactly
+  `"<type> <base64>"` (two whitespace-separated tokens), the set holds at
+  most `MAX_SERVED_KEYS = 16` lines (sshd serves one key per `HostKey`
+  type), and each line is at most `MAX_SERVED_KEY_BYTES` — 16 KiB, against
+  a ~2.8 KiB worst-case 16384-bit RSA key. The refusal is `internal`
+  naming only the 1-based position (and, for the size bound, the length):
+  never the peer's bytes. The ceilings are load-bearing because the served
+  set's only OTHER bound is the mesh decision frame's 4 MiB cap — an
+  admitted target could otherwise persist megabytes of well-formed lines
+  under its own uuid into the file that EVERY later dial and tag-103 read
+  re-parses, whole, under the store's process-wide mutex. The node.rs table:
+  no entry → the served set is pinned and the dial proceeds; entry EQUALS
+  the served set (exact set equality of canonicalized `"<type> <base64>"`
+  lines, order- and duplicate-insensitive) → proceed; entry DIFFERS (any
+  rotation, addition or removal — never a per-type merge, never silent
+  growth) → the door refuses PRE-SPLICE naming the seat, the pinned-at
+  time, the file and the remedy; entry removed → the next dial re-pins.
+  Every call re-reads the file under one process-wide mutex, so a manual
+  removal is honoured without a restart; writes are atomic (exclusive
+  `.tmp` + rename), the directory 0700 and the file 0600 on Unix (owner-only
+  DACL on Windows). A file that cannot be read or parsed (a non-comment
+  line that is not `<uuid>.mesh <type> <base64>`) is a fault the door maps
+  to `internal` — NEVER "no pin". The store rides `Kernel::ssh_pins`, a
+  `OnceLock` set on EVERY daemon (mesh or not — the `fleet_view` idiom, not
+  a 16th constructor argument); unset only in kernel-level tests, where
+  BOTH ssh doors answer `unavailable` — an unset seam refuses, it never
+  dials unpinned. Pinned by the `ssh::pin_tests` table (first-connect pins,
+  order/duplicate-insensitive verify, rotated/added/removed mismatch naming
+  `pinned_at`, removal re-pins and drops the orphan comment, manual removal
+  without restart, empty served set refused, malformed line fails closed
+  naming the line, owner-only modes), by
+  `a_malformed_served_key_is_refused_before_it_can_poison_the_store` (both
+  malformed shapes at the same index, each naming position 2),
+  `the_served_key_count_ceiling_is_exactly_sixteen`,
+  `the_served_key_size_ceiling_is_exactly_sixteen_kib`,
+  `ssh_dial_refuses_malformed_peer_keys_without_poisoning_the_store` (the
+  wire door refuses pre-switch, no bytes cross, RPC mode survives), and
+  the daemon e2e that reads tag 103 on a fresh mesh-less daemon (proves
+  the production `set`).
+- **The fleet-SSH dial door (IPC tag 102) refuses ENTIRELY pre-switch and
+  relays the target's refusal only from the registered vocabulary
+  (gortyn/2.2 P2-7/P2-9).** The tag-91 contract verbatim: every rung answers
+  an Error frame in RPC mode and leaves the connection dispatching; the
+  empty OK IS the switch to `SshClientFrame`/`SshServerFrame`. The ladder
+  ORDER is normative: `target_device_uuid` not a uuid → `bad_request`;
+  `target_service` outside `TARGET_SERVICES` (one home for the vocabulary,
+  `""` ⇒ `"ssh"`) → `bad_request`; `Kernel::ssh_dialer` unset (mesh off, or
+  the opt-out build) → `unavailable`; `Kernel::ssh_pins` unset →
+  `unavailable`; the client-supplied `SshDial` capability
+  (`check_supplied_capability`, target-covering, `"ssh_dial"`) → its own
+  codes; then the seam's documented map — `UnknownPeer` → `not_found`,
+  `Unavailable` → `unavailable`, `Refused` → `permission_denied`,
+  `Protocol` → `internal`; then the pin check (mismatch →
+  `permission_denied` naming the seat, the pinned-at time, the file and the
+  `ssh-keygen -R` remedy — `failed_precondition` does not exist: the eight
+  wire codes are append-only and this is a trust refusal, not a transient;
+  the dialed stream is dropped pre-splice, landing the zero-byte
+  `clean = false` flow row by design). A `Refused` reason reaches the
+  operator BYTE-EXACT iff it is one of the twelve registered `DenyReason`
+  strings (`GRANT_DENIAL_REASONS`); any other peer-authored string is
+  replaced by the project-authored `unregistered_refusal_reason` — the
+  tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
+  the whole vocabulary without ever printing untrusted bytes. Post-switch:
+  chunks ≤ 64 KiB both ways, enforced asymmetrically BY VOCABULARY — an
+  oversize inbound chunk ends the relay `closed{error}`, while an oversize
+  `output_chunk` ends it CLIENT-side with no frame at all (`SshClientFrame`
+  has no close arm) and the client exits 255, which ssh reports as "proxy
+  command exited with status 255"; `SshClosed.reason` ∈ {`eof`, `error`,
+  `shutdown`} is
+  append-only and `closed` is always the final frame; the byte counts are
+  the door's own tallies; a vanished client gets no frame and the door
+  FINs the mesh stream. The relay runs INLINE on the connection task (the
+  attach-relay precedent) so the dialed stream's flow-audit guard drops
+  before the daemon's connection drain reaches the flow-audit pump; the
+  session closes with reason `ssh_closed`. NO new audit kind: the trail is
+  `capability.issued` (the mint) + `capability.checked` (the door) +
+  `ssh.stream_closed` (the guard) — the 58 total stands. Seq-2 grants are
+  UNCOUNTED on this door (`GrantLedger` untouched, no per-dial budget): the
+  named deferred pair is counted ssh budgets + the tag-99 spent-count read.
+  Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
+  code AND message, then a `Ping` still answers), the unset-seam tests, the
+  relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
+  `ssh_dial_error_wire_codes_are_the_pinned_table`,
+  `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
+  (tag 103 answers EMPTY, tag 102 answers `unavailable`).
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
@@ -3436,6 +3574,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   still the seat's OWN state — its cached voucher, decoded WITHOUT verification
   because the seat pins no issuer key, reported only while unexpired
   (byzantion/10 audit P21), display only, never admission.
+  **gortyn/2.2 appends field 10 `bound_addrs`**: the transport's bound
+  sockets rendered `ip:port` exactly as bound (a wildcard bind reports as
+  `0.0.0.0:P` / `[::]:P`; the reader rewrites), advisory and append-only
+  like the rest, filled by the daemon's `MeshStatusAdapter` from
+  `bound_sockets()` captured once at startup — never by the supervisor loop
+  — so a same-host peer discovers this seat's port from the read instead of
+  from logs (pinned by `mesh_status_adapter_fills_bound_addrs_at_construction`
+  and the two-seat e2e's non-empty assertion).
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry

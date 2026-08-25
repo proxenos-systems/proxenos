@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The client's daemon-free surface from OUTSIDE: clap usage, `--help`,
+//! and the token-parse paths that answer before any connect. This file
+//! also exists for a structural reason: cargo builds a package's plain
+//! binary under `cargo test` ONLY when the package has an integration
+//! test, and the daemon's two-`proxd` ssh e2e locates
+//! `target/<profile>/proxenos-ssh` beside `proxd` (the test-client's
+//! `tests/cli_help.rs` precedent) — without this file that e2e would
+//! self-skip under the workspace gate.
+
+use std::process::Command;
+
+fn run(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_proxenos-ssh"))
+        .args(args)
+        .output()
+        .expect("spawn proxenos-ssh");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn help_names_the_three_hooks() {
+    let (code, stdout, _) = run(&["--help"]);
+    assert_eq!(code, 0);
+    for sub in ["dial", "known-hosts", "enable"] {
+        assert!(stdout.contains(sub), "--help lacks {sub}: {stdout}");
+    }
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    assert_eq!(run(&[]).0, 2, "no subcommand");
+    assert_eq!(run(&["dial"]).0, 2, "dial without a host");
+    assert_eq!(
+        run(&["--socket", "/x", "--state-dir", "/y", "dial", "h"]).0,
+        2,
+        "--socket conflicts with --state-dir"
+    );
+}
+
+#[test]
+fn a_non_uuid_token_answers_before_any_connect() {
+    // No daemon anywhere near `/nonexistent`: these must not try to reach one.
+    let (code, stdout, stderr) = run(&["--state-dir", "/nonexistent", "dial", "mac-dev.mesh"]);
+    assert_eq!(code, 255);
+    assert!(stdout.is_empty());
+    assert!(stderr.starts_with("proxenos-ssh: "), "{stderr}");
+    assert!(
+        stderr.contains("put `HostName <uuid>.mesh` in your alias"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
+
+    let (code, stdout, stderr) =
+        run(&["--state-dir", "/nonexistent", "known-hosts", "mac-dev.mesh"]);
+    assert_eq!(
+        code, 0,
+        "not ours is an honest empty answer, never a failure"
+    );
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("no pins from proxenos"), "{stderr}");
+}
+
+#[test]
+fn an_unreachable_daemon_is_loud_on_both_doors() {
+    let uuid = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    #[cfg(unix)]
+    let (flag, endpoint, needle) = (
+        "--state-dir",
+        "/nonexistent".to_owned(),
+        "/nonexistent/socket-path".to_owned(),
+    );
+    #[cfg(windows)]
+    let (flag, endpoint, needle) = {
+        let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
+        ("--pipe", pipe.clone(), pipe)
+    };
+    let host = format!("{uuid}.mesh");
+    for sub in ["dial", "known-hosts"] {
+        let (code, stdout, stderr) = run(&[flag, &endpoint, sub, &host]);
+        assert_eq!(code, 255, "{sub}");
+        assert!(stdout.is_empty(), "{sub}");
+        assert!(stderr.starts_with("proxenos-ssh: "), "{sub}: {stderr}");
+        assert!(stderr.contains(&needle), "{sub}: {stderr}");
+    }
+}

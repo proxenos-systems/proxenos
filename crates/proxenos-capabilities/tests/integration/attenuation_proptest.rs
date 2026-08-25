@@ -83,6 +83,25 @@ fn tier_set_strategy() -> impl Strategy<Value = Vec<IsolationTier>> {
     })
 }
 
+/// Three fixed device uuids — the dial-target alphabet (gortyn/2.2).
+const DEVICE_UUIDS: [&str; 3] = [
+    "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
+    "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+];
+
+/// A (possibly empty, deduped) subset of the dial-target alphabet — the
+/// shape of an `SshDial` grant's `target_device_uuids`.
+fn device_uuid_set_strategy() -> impl Strategy<Value = Vec<String>> {
+    vec(0usize..DEVICE_UUIDS.len(), 0..4).prop_map(|mut idx| {
+        idx.sort_unstable();
+        idx.dedup();
+        idx.into_iter()
+            .map(|i| DEVICE_UUIDS[i].to_string())
+            .collect()
+    })
+}
+
 // =============================================================================
 // Reflexivity: every grant generated is ≤ itself.
 // =============================================================================
@@ -168,6 +187,14 @@ proptest! {
     fn mesh_inference_reflexive(model in "[a-z0-9/._-]{1,16}") {
         let g = CapabilityGrant::MeshInference {
             model_patterns: vec![model.to_string()],
+        };
+        prop_assert!(g.is_at_most_as_permissive_as(&g));
+    }
+
+    #[test]
+    fn ssh_dial_reflexive(targets in device_uuid_set_strategy()) {
+        let g = CapabilityGrant::SshDial {
+            target_device_uuids: targets,
         };
         prop_assert!(g.is_at_most_as_permissive_as(&g));
     }
@@ -341,6 +368,24 @@ proptest! {
         let pg = CapabilityGrant::SandboxLifecycle {
             allowed_tiers: parent,
             allow_writable_binds: parent_writable,
+        };
+        prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
+    }
+
+    #[test]
+    fn ssh_dial_subset_is_at_most(
+        parent in device_uuid_set_strategy(),
+        child in device_uuid_set_strategy(),
+    ) {
+        // gortyn/2.2: child ≤ parent IFF the child's target set is a subset
+        // of the parent's — exact strings, both directions (narrowing
+        // accepted, widening rejected) for every generated pair.
+        let child_is_subset = child.iter().all(|t| parent.contains(t));
+        let cg = CapabilityGrant::SshDial {
+            target_device_uuids: child,
+        };
+        let pg = CapabilityGrant::SshDial {
+            target_device_uuids: parent,
         };
         prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
     }
@@ -562,6 +607,10 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         // PoolManage pairing is the clause-5 refusal arm.
         CapabilityGrant::MeshInference {
             model_patterns: vec!["**".into()],
+        },
+        // gortyn/2.2 (the fleet-SSH dial door) — same lockstep.
+        CapabilityGrant::SshDial {
+            target_device_uuids: vec![DEVICE_UUIDS[0].into()],
         },
     ]
 }

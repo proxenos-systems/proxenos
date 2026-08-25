@@ -3,7 +3,9 @@
 > **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
 > landed 2026-08-08; re-vetted against the tree and amended 2026-08-23
 > (planning session: phase-1 as-built corrections, resolved open decisions,
-> threat-model-review debts N5/N10/N12, ADR 0031 forward alignment).
+> threat-model-review debts N5/N10/N12, ADR 0031 forward alignment) and
+> 2026-08-25 (PR #288 review: decision 3's match-pass annotation, the
+> OpenSSH version floor).
 > Owner: DD. Peer deliverable to
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
 > consumes the `ssh-admission` grant class from
@@ -58,8 +60,21 @@
      construction and leaves a `capability.issued` row naming the target.
 3. **One-command client setup.** `proxenos-ssh enable` writes an OpenSSH
    `Include` file (`~/.ssh/config.d/proxenos`) containing a
-   `Match host *.mesh` stanza with `ProxyCommand` and `KnownHostsCommand`.
-   Zero per-host configuration thereafter.
+   `Match final host` stanza for `*.mesh` (excluding shell-active host tokens)
+   with `ProxyCommand` and `KnownHostsCommand`. The final pass makes a short
+   alias acquire the hooks after its `HostName <uuid>.mesh` resolves. Zero
+   per-host configuration thereafter.
+   - *Match-pass note (amended 2026-08-25, PR #288 review):* the draft's
+     single first-pass `Match host *.mesh` is SUPERSEDED by a first-pass
+     block PLUS a `Match final host` block. Both are needed and neither
+     alone is sufficient: the first-pass block keeps precedence for the
+     direct `<uuid>.mesh` form against an operator's later `ProxyCommand`,
+     while the final pass runs after `HostName` resolution and is what makes
+     a short alias (`Host odin` + `HostName <uuid>.mesh`) acquire the hooks
+     at all. The generated block's negative host patterns
+     (``!*$*,!*`*,!*\"*``) exclude shell-active tokens for
+     `ProxyCommand`'s sake ALONE — OpenSSH runs `ProxyCommand` through
+     `$SHELL -c`, while `KnownHostsCommand` is exec'd directly.
    - *Suffix note:* `.mesh` is an OpenSSH `Match host` glob — ProxyCommand
      bypasses DNS entirely, so no resolver is involved. Two honesty caveats,
      recorded: `.mesh` is not an IANA-reserved TLD (a future public `.mesh`
@@ -87,7 +102,7 @@
      only; nothing on the wire carries names, and the fleet-view
      `node_name` is documented decorative and is NOT a resolution source).
      Friendly names are OpenSSH alias stanzas in the operator's own config
-     (`Host mac-dev.mesh` / `HostName <uuid>.mesh`) — an operator-side
+     (`Host mac-dev` / `HostName <uuid>.mesh`) — an operator-side
      affordance, never wire truth (the future/0065 doctrine; that item now
      also names phone-signed name bindings as the graduation path serving
      both surfaces). A misresolved alias is contained by the admission
@@ -170,8 +185,9 @@ reachable until the bridge is proven on that seat; the loopback-only flip is
 per-seat and reversible, and the out-of-band recovery path (KVM where it
 exists) is confirmed before flipping a remote seat. Windows: target deferred
 with the source-only posture (no service packaging until OV); the Windows
-*client* works today anywhere OpenSSH + ProxyCommand does — note the
-asymmetry in docs.
+*client* works anywhere a recent-enough OpenSSH does — the floor is
+**OpenSSH 8.5** (`KnownHostsCommand` landed in 8.5, `Match final` in 8.0),
+not ProxyCommand's own much older one — note the asymmetry in docs.
 
 ## Threat model
 

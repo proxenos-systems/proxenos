@@ -216,6 +216,18 @@ bin/proxenos-test-client-<sha>     the client for THAT daemon
 bin/current -> proxd-<sha>         what the service runs
 bin/test-client -> …-<sha>         moves with `current`, never ahead of it
 bin/selfhost                       the updater, refreshed from the bundle
+
+(gortyn/2.2 follow-up: the bundle now carries a THIRD binary, `proxenos-ssh` —
+the OpenSSH ProxyCommand/KnownHostsCommand client. selfhost stages only `proxd` +
+`proxenos-test-client` today; a bundle carrying `proxenos-ssh` installs cleanly and
+the extra binary is simply not staged. Staging it beside `bin/` as
+`proxenos-ssh-<sha>` + a `ssh-client` symlink that moves with `current`, AND
+teaching `proxenos-ssh enable` to retain that invoked symlink instead of resolving
+it on Unix to the versioned binary, so the generated hook names a stable path, is
+the recorded follow-up. The retained path must be the ABSOLUTIZED invocation
+path, never raw `argv[0]`: `enable` canonicalizes today precisely so the hook
+survives a moved cwd, and a relative invocation retained verbatim would write a
+hook that only works from the directory it was run in.)
 ```
 
 The `.origin` sidecar is written on **every** install (so absence means

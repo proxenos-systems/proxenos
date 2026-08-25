@@ -27,6 +27,7 @@ use proxenos_sandbox::{
     Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec,
 };
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
+use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -146,7 +147,134 @@ pub(crate) async fn check_supplied_capability_value(
     }
 }
 
-/// Validate the authorizing capabilities and create the sandbox — the
+/// The ssh hook-path names a writable bind can cover (threat-model N12,
+/// gortyn/2.2 P2-12). Log vocabulary only — never a refusal reason.
+pub(crate) const SSH_HOOK_CONFIG_DIR: &str = "ssh_config_dir";
+/// See [`SSH_HOOK_CONFIG_DIR`].
+pub(crate) const SSH_HOOK_CLIENT_BINARY_DIR: &str = "client_binary_dir";
+
+/// Lexical, component-wise overlap: after collapsing `.` and `..`, either
+/// path is a prefix of the other. No symlink resolution or filesystem
+/// canonicalization — this feeds an ADVISORY warn, and resolving would turn
+/// a log line into a filesystem probe on every create.
+///
+/// Collapsing `..` without resolving symlinks is unsound in BOTH
+/// directions, and knowingly so: it can MISS a real overlap (`~/.ssh/../x`
+/// collapses to `~/x`, but if `~/.ssh` is a symlink the kernel walks the
+/// LINK's parent, so the real path may sit under a hook after all), and it
+/// can REPORT one that does not exist (`~/link/../.ssh` collapses to
+/// `~/.ssh` even when `link` points somewhere else entirely). The check is
+/// advisory precisely because it is allowed to be wrong either way: the
+/// cost is a spurious or a missing log line, never an admission decision.
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    fn normalized_components(path: &Path) -> Vec<Component<'_>> {
+        let mut normalized = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => match normalized.last() {
+                    Some(Component::Normal(_)) => {
+                        normalized.pop();
+                    }
+                    Some(Component::RootDir | Component::Prefix(_)) => {}
+                    _ => normalized.push(component),
+                },
+                _ => normalized.push(component),
+            }
+        }
+        normalized
+    }
+
+    let a = normalized_components(a);
+    let b = normalized_components(b);
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// Which ssh hook paths a host bind path covers (threat-model N12).
+///
+/// `proxenos-ssh enable` writes two executable hooks (`ProxyCommand`,
+/// `KnownHostsCommand`) under `~/.ssh`, invoked as the operator on every
+/// later `ssh`; a sandbox holding a writable bind over that directory — or
+/// over the directory the client binary lives in — could rewrite them. Two
+/// paths are checked: `<home>/.ssh` and `exe_dir`. `exe_dir` is the
+/// daemon's own binary directory, an APPROXIMATION of "where the client
+/// lives": the bundle places `proxenos-ssh` beside `proxd`, so a client
+/// installed anywhere else is not detected. A bind reached through a
+/// symlink is not detected either (lexical rule above). `None` for a path
+/// the daemon cannot resolve means that hook is simply not checked.
+pub(crate) fn ssh_hook_overlaps(
+    host: &Path,
+    home: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Vec<&'static str> {
+    let mut covers = Vec::new();
+    if let Some(home) = home
+        && paths_overlap(host, &home.join(".ssh"))
+    {
+        covers.push(SSH_HOOK_CONFIG_DIR);
+    }
+    if let Some(exe_dir) = exe_dir
+        && paths_overlap(host, exe_dir)
+    {
+        covers.push(SSH_HOOK_CLIENT_BINARY_DIR);
+    }
+    covers
+}
+
+/// Emit ONE `WARN` per writable host bind that covers an ssh hook path
+/// (threat-model N12). Advisory by decision — the bind is an explicit
+/// operator grant (the `allow_writable_binds` axis already authorized it)
+/// and the PRD's mitigation is visibility, never a refusal. Read-only
+/// binds, tmpfs and socket mounts open no host write surface and are
+/// skipped. Returns the number of warns emitted (the test seam).
+pub(crate) fn warn_on_ssh_hook_binds(
+    mounts: &[Mount],
+    home: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> usize {
+    let mut emitted = 0;
+    for mount in mounts {
+        let Mount::Bind {
+            host,
+            guest,
+            readonly: false,
+        } = mount
+        else {
+            continue;
+        };
+        let covers = ssh_hook_overlaps(host, home, exe_dir);
+        if covers.is_empty() {
+            continue;
+        }
+        tracing::warn!(
+            host = %host.display(),
+            guest = %guest.display(),
+            covers = ?covers,
+            "writable bind covers an ssh hook path (threat-model N12): a sandbox \
+             holding it can rewrite the ProxyCommand/KnownHostsCommand hooks or \
+             the client binary; advisory only — the bind is an explicit operator \
+             grant"
+        );
+        emitted += 1;
+    }
+    emitted
+}
+
+/// The operator's home directory as the daemon sees it (`HOME` on Unix,
+/// `USERPROFILE` on Windows — the `proxenos_store::default_state_dir`
+/// precedent; no `dirs` crate). The daemon runs as the operator, so this is
+/// the `~` that `proxenos-ssh enable` writes under.
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
+}
+
 /// shared core of `handle_sandbox_create` (wire) and `recipe_launch`
 /// (in-process).
 ///
@@ -263,6 +391,13 @@ pub(crate) async fn create_sandbox_in_process(
             None
         }
     };
+    // gortyn/2.2 P2-12 (threat-model N12): the advisory hook-path warn.
+    // AFTER both capability gates — an unauthorized caller leaves no log
+    // line — and in this shared core so `recipe_launch` is covered too.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    warn_on_ssh_hook_binds(&spec.mounts, home_dir().as_deref(), exe_dir.as_deref());
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         return Ok(Err(CreateRefusal::Unavailable));
     };
@@ -300,5 +435,169 @@ mod tests {
             IsolationTier::Container
         );
         assert_eq!(tier_of(SandboxKindRequest::Wasm), IsolationTier::Container);
+    }
+
+    /// gortyn/2.2 P2-12 (threat-model N12): the overlap predicate is
+    /// lexical and component-wise — a bind over `~`, `~/.ssh`, a child of
+    /// `~/.ssh`, or `/` covers the ssh config dir; `.` and `..` components
+    /// are collapsed without probing the filesystem; `~/.sshx` and a sibling
+    /// project dir do not; the client-binary dir is checked the same way; an
+    /// unresolvable path (`None`) is simply not checked.
+    #[test]
+    fn ssh_hook_overlaps_table() {
+        let home = Path::new("/home/u");
+        let exe_dir = Path::new("/opt/px/bin");
+        type Row<'a> = (&'a str, Option<&'a Path>, Option<&'a Path>, &'a [&'a str]);
+        let cases: &[Row<'_>] = &[
+            (
+                "/home/u/.ssh",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR],
+            ),
+            (
+                "/home/u/.ssh/config.d",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR],
+            ),
+            ("/home/u", Some(home), Some(exe_dir), &[SSH_HOOK_CONFIG_DIR]),
+            (
+                "/",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR, SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            ("/home/u/.sshx", Some(home), Some(exe_dir), &[]),
+            ("/home/u/project", Some(home), Some(exe_dir), &[]),
+            (
+                "/home/u/project/../.ssh",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR],
+            ),
+            // The other direction of the same collapse, frozen: before
+            // `..` was collapsed these two matched the hook by raw
+            // component prefix and warned. Suppressing them is the
+            // deliberate half of that change.
+            ("/home/u/.ssh/../project", Some(home), Some(exe_dir), &[]),
+            ("/opt/px/bin/../../other", Some(home), Some(exe_dir), &[]),
+            // The root clamp: `..` above `/` stays at `/`, so a bind on
+            // `/..` still covers everything.
+            (
+                "/..",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CONFIG_DIR, SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            (
+                "/opt/px/bin",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            (
+                "/opt/px",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            (
+                "/opt/px/bin/proxd",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            (
+                "/tmp/../opt/px/bin",
+                Some(home),
+                Some(exe_dir),
+                &[SSH_HOOK_CLIENT_BINARY_DIR],
+            ),
+            ("/home/u/.ssh", None, Some(exe_dir), &[]),
+            ("/opt/px/bin", Some(home), None, &[]),
+            ("/", None, None, &[]),
+            // A relative bind never overlaps an absolute hook — and the
+            // leading `./` is the ONLY way a `CurDir` component survives
+            // (`Path::components` drops interior `.`), so that arm of the
+            // normalizer cannot change an answer here. Nothing at the wire
+            // door requires a bind `host` to be absolute: a relative one is
+            // simply not checked (pre-existing residual).
+            (".ssh", Some(home), Some(exe_dir), &[]),
+            ("./.ssh", Some(home), Some(exe_dir), &[]),
+        ];
+        for (host, home, exe_dir, expected) in cases {
+            assert_eq!(
+                ssh_hook_overlaps(Path::new(host), *home, *exe_dir),
+                *expected,
+                "host {host}"
+            );
+        }
+    }
+
+    /// Only WRITABLE binds that cover a hook path warn — one warn per
+    /// offending bind (a `/` bind covering both hooks is still ONE line);
+    /// read-only binds, non-hook binds and tmpfs emit nothing.
+    #[test]
+    fn warn_on_ssh_hook_binds_counts_only_writable_offending_binds() {
+        let home = Path::new("/home/u");
+        let exe_dir = Path::new("/opt/px/bin");
+        let bind = |host: &str, readonly: bool| Mount::Bind {
+            host: PathBuf::from(host),
+            guest: PathBuf::from("/mnt"),
+            readonly,
+        };
+        let cases: &[(Vec<Mount>, usize)] = &[
+            (vec![bind("/home/u/.ssh", true)], 0),
+            (vec![bind("/home/u/.ssh", false)], 1),
+            (vec![bind("/tmp/x", false)], 0),
+            (
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/home/u/.ssh"),
+                    size_bytes: 1,
+                }],
+                0,
+            ),
+            (vec![bind("/", false)], 1),
+            (
+                vec![
+                    bind("/home/u/.ssh", false),
+                    bind("/opt/px/bin", false),
+                    bind("/srv/data", false),
+                    bind("/home/u", true),
+                ],
+                2,
+            ),
+        ];
+        for (mounts, expected) in cases {
+            assert_eq!(
+                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir)),
+                *expected,
+                "mounts {mounts:?}"
+            );
+        }
+        assert_eq!(
+            warn_on_ssh_hook_binds(&[bind("/", false)], None, None),
+            0,
+            "nothing to check ⇒ nothing emitted"
+        );
+    }
+
+    /// `home_dir` reads the operator's home from the environment (`HOME` on
+    /// Unix, `USERPROFILE` on Windows) — the value the create path hands to
+    /// `warn_on_ssh_hook_binds`; a stub returning `None` or an empty path
+    /// would silently disable the `~/.ssh` half of the check.
+    #[test]
+    fn home_dir_reads_the_operator_home_from_the_environment() {
+        #[cfg(unix)]
+        let expected = std::env::var_os("HOME").map(PathBuf::from);
+        #[cfg(windows)]
+        let expected = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        let home = home_dir();
+        assert_eq!(home, expected);
+        assert!(
+            home.as_deref().is_some_and(|h| !h.as_os_str().is_empty()),
+            "the test environment must carry a home directory"
+        );
     }
 }

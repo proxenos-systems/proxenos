@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The fleet-SSH dial door — IPC tags 102–103 (gortyn/2.2 P2-7, P2-9,
+//! P2-11): the second mode-switching RPC on this surface (the tag-91
+//! contract verbatim — every refusal answers in RPC mode BEFORE any switch),
+//! the post-switch byte relay over the kernel's [`SshStream`], and the
+//! `KnownHostsCommand` read of the pin store.
+//!
+//! proxd never terminates SSH: the relay moves the ssh client's own
+//! transport bytes and counts them; it cannot read them.
+
+use super::*;
+use crate::ssh::{PinError, PinVerdict, SshDialError, SshStream};
+use std::path::Path;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// Post-switch chunk bound, BOTH directions — the workspace's ONE
+/// `proxenos_types::SSH_CHUNK_MAX`, shared with the client so the two ends
+/// cannot drift. The mesh splice reads 32 KiB chunks and the IPC frame cap
+/// is 16 MiB; 64 KiB is the plan's ceiling and the client's read size. An
+/// oversize inbound chunk is a non-conforming client and ends the relay.
+pub(crate) const SSH_CHUNK_MAX: usize = proxenos_types::SSH_CHUNK_MAX;
+/// `SshClosed.reason` — the target closed the stream cleanly.
+pub(crate) const SSH_CLOSE_EOF: &str = "eof";
+/// `SshClosed.reason` — a stream fault (read/write error, or an oversize
+/// inbound chunk). A revoked admission surfaces here: the target closes the
+/// QUIC connection and the dialer's read errors.
+pub(crate) const SSH_CLOSE_ERROR: &str = "error";
+/// `SshClosed.reason` — the daemon is shutting down.
+pub(crate) const SSH_CLOSE_SHUTDOWN: &str = "shutdown";
+/// The project-authored substitute for a target refusal reason that is not
+/// one of the registered `DenyReason` strings — a peer-authored string never
+/// reaches an operator's terminal unclassified (the tag-98 `gate_reason`
+/// rule); every registered reason passes byte-exact (future/0096).
+pub(crate) const UNREGISTERED_REFUSAL_REASON: &str = "unregistered_refusal_reason";
+
+/// `SshDial` (tag 102): dial the fleet-SSH bridge to one seat and
+/// mode-switch this connection into the byte relay.
+///
+/// Returns `Ok(true)` iff the switch happened (the caller must then exit
+/// the dispatch loop). Every refusal answers an Error frame BEFORE any
+/// switch and returns `Ok(false)` with the connection still in RPC mode —
+/// the ladder order is normative (`invariants.md` §Mesh): uuid → service →
+/// dial seam → pin store → capability → dial → pin.
+pub(crate) async fn handle_ssh_dial(
+    ctx: &mut DispatchCtx<'_>,
+    req: proto::SshDialRequest,
+) -> Result<bool, KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
+    let shutdown = ctx.shutdown;
+
+    let Ok(target) = Uuid::parse_str(&req.target_device_uuid).map(|u| u.to_string()) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "target_device_uuid is not a UUID",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let service = if req.target_service.is_empty() {
+        proxenos_grants::binding::TARGET_SERVICES[0]
+    } else {
+        req.target_service.as_str()
+    };
+    // ONE home for the service vocabulary: the grant class's own list. A
+    // second service arrives as an admission-v2 profile there, never as a
+    // door-local string.
+    if !proxenos_grants::binding::TARGET_SERVICES.contains(&service) {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "target_service is not a known fleet-SSH service",
+        )
+        .await?;
+        return Ok(false);
+    }
+    let Some(dialer) = kernel.ssh_dialer.get() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "ssh dialing is not configured on this seat (no [mesh] config, or a mesh-less build)",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let Some(pins) = kernel.ssh_pins.get() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "the ssh host-key pin store is not available on this daemon",
+        )
+        .await?;
+        return Ok(false);
+    };
+    // gortyn/2.2 P2-9: seq-2 grants are UNCOUNTED on this door. The target's
+    // ssh-admission verdict spends nothing (`GrantLedger` untouched) and the
+    // dialer keeps no per-dial budget; the pass proves the local check ran
+    // and binds nothing further — the seam takes no pass because admission
+    // authority lives on the TARGET. The named deferred pair: counted ssh
+    // budgets + the tag-99 spent-count read (phase-1's deferral does not
+    // fire this phase).
+    let required = CapabilityGrant::SshDial {
+        target_device_uuids: vec![target.clone()],
+    };
+    let Some(_pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.dial_capability_id,
+        &required,
+        "ssh_dial",
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    let dialed = match dialer
+        .open_ssh(
+            target.clone(),
+            service.to_owned(),
+            Some(user_id),
+            Some(session_id),
+        )
+        .await
+    {
+        Ok(d) => d,
+        Err(e) => {
+            let (code, message) = ssh_dial_error_wire_code(&e, &target);
+            send_error(conn, request_id, code, &message).await?;
+            return Ok(false);
+        }
+    };
+    // The pin check is the LAST rung and runs on the admitted stream's
+    // material; a refusal here drops the stream pre-splice — the guard
+    // lands a zero-byte `clean = false` flow row by design (one row per
+    // ACCEPTED stream per end).
+    match pins.pin_or_verify(&target, &dialed.host_keys) {
+        Ok(PinVerdict::Pinned | PinVerdict::Verified) => {}
+        Ok(PinVerdict::Mismatch { pinned_at }) => {
+            drop(dialed);
+            let message = pin_mismatch_message(&target, &pinned_at, pins.path());
+            send_error(conn, request_id, error_codes::PERMISSION_DENIED, &message).await?;
+            return Ok(false);
+        }
+        Err(e) => {
+            drop(dialed);
+            send_error(
+                conn,
+                request_id,
+                error_codes::INTERNAL,
+                &pin_fault_message(&e),
+            )
+            .await?;
+            return Ok(false);
+        }
+    }
+
+    // The mode switch: after this frame, the connection carries
+    // SshClientFrame / SshServerFrame until close.
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SshDial(
+            proto::SshDialResponse {},
+        )),
+    })
+    .await?;
+
+    run_ssh_relay(conn, dialed.stream, shutdown).await;
+    Ok(true)
+}
+
+/// `SshKnownHosts` (tag 103): the pinned host keys for one seat — the
+/// `KnownHostsCommand` read. `SystemMetadata`-gated like the local audit
+/// read; LOCAL, RAM+file only, never a dial; an unpinned seat is an EMPTY
+/// answer (a state), an unset store is `unavailable`.
+pub(crate) async fn handle_ssh_known_hosts(
+    ctx: &mut DispatchCtx<'_>,
+    req: proto::SshKnownHostsRequest,
+) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    if !require_session_grant(
+        kernel,
+        conn,
+        request_id,
+        ctx.user.id,
+        ctx.session_id,
+        &CapabilityGrant::SystemMetadata,
+        "ssh_known_hosts",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(pins) = kernel.ssh_pins.get() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "the ssh host-key pin store is not available on this daemon",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(target) = parse_mesh_host(&req.host) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "host is not a device uuid (bare or <uuid>.mesh)",
+        )
+        .await?;
+        return Ok(());
+    };
+    let lines = match pins.pinned_keys(&target) {
+        Ok(lines) => lines,
+        Err(e) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::INTERNAL,
+                &pin_fault_message(&e),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SshKnownHosts(
+            proto::SshKnownHostsResponse { lines },
+        )),
+    })
+    .await?;
+    Ok(())
+}
+
+/// `<uuid>.mesh` or a bare uuid → the canonical uuid; anything else `None`.
+/// The suffix compares ASCII-case-insensitively (OpenSSH lowercases host
+/// tokens, an operator may not).
+pub(crate) fn parse_mesh_host(host: &str) -> Option<String> {
+    let host = host.trim();
+    let bare = match host.len().checked_sub(".mesh".len()) {
+        Some(cut) if host.is_char_boundary(cut) && host[cut..].eq_ignore_ascii_case(".mesh") => {
+            &host[..cut]
+        }
+        _ => host,
+    };
+    Uuid::parse_str(bare).ok().map(|u| u.to_string())
+}
+
+/// Pure half of the dial-error mapping: [`SshDialError`] → one of the eight
+/// append-only wire codes (the table `crate::ssh` documents), plus the
+/// message a client renders. `Refused` carries the target's reason — see
+/// [`relayable_deny_reason`].
+pub(crate) fn ssh_dial_error_wire_code(err: &SshDialError, target: &str) -> (&'static str, String) {
+    match err {
+        SshDialError::UnknownPeer(device) => (
+            error_codes::NOT_FOUND,
+            format!("peer device {device} is not in the installed authorized set"),
+        ),
+        SshDialError::Unavailable(message) => (error_codes::UNAVAILABLE, message.clone()),
+        SshDialError::Refused(reason) => (
+            error_codes::PERMISSION_DENIED,
+            format!(
+                "target {target} refused the ssh dial: {}",
+                relayable_deny_reason(reason)
+            ),
+        ),
+        SshDialError::Protocol(message) => (
+            error_codes::INTERNAL,
+            format!("ssh dial protocol fault: {message}"),
+        ),
+    }
+}
+
+/// A target's refusal reason as the door relays it: byte-exact iff it is one
+/// of the registered `grant.denied` reasons (`GRANT_DENIAL_REASONS` — the
+/// twelve `DenyReason::as_str` strings, the vocabulary future/0096 asks to
+/// surface), else the project-authored [`UNREGISTERED_REFUSAL_REASON`].
+pub(crate) fn relayable_deny_reason(reason: &str) -> &str {
+    if proxenos_audit::GRANT_DENIAL_REASONS.contains(&reason) {
+        reason
+    } else {
+        UNREGISTERED_REFUSAL_REASON
+    }
+}
+
+/// The pin-mismatch refusal: names the seat, when the conflicting entry was
+/// pinned, the file, and the remedy. The `host key pin mismatch for` prefix
+/// is stable — a client may match it for a friendlier render.
+pub(crate) fn pin_mismatch_message(target: &str, pinned_at: &str, path: &Path) -> String {
+    format!(
+        "host key pin mismatch for {target}.mesh: the served sshd host keys differ from the set \
+         pinned at {pinned_at}; if this seat's host keys were legitimately rotated, remove its \
+         entry (ssh-keygen -R {target}.mesh -f {path}) and dial again to re-pin",
+        path = path.display()
+    )
+}
+
+fn pin_fault_message(err: &PinError) -> String {
+    format!("ssh host-key pin store fault: {err}")
+}
+
+/// The post-switch relay: mesh-stream bytes → `output_chunk`s, client
+/// `stdin_chunk`s → the mesh stream, until the target closes (`closed{eof}`),
+/// a stream fault (`closed{error}`), the daemon stops (`closed{shutdown}`), or
+/// the client goes away (no frame — nobody to send it to). Runs INLINE on
+/// the connection task, like the attach relay, so the dialed stream's
+/// flow-audit guard drops here, before the daemon's connection drain
+/// reaches the flow-audit pump. Each direction is its own future: target
+/// input backpressure cannot starve target output (or shutdown), and partial
+/// target writes are counted as they succeed.
+pub(crate) async fn run_ssh_relay(
+    conn: &mut Connection,
+    stream: Box<dyn SshStream>,
+    shutdown: &CancellationToken,
+) {
+    let (mut client_tx, mut client_rx) = conn.split();
+    let (mut target_rx, mut target_tx) = tokio::io::split(stream);
+    let mut bytes_up: u64 = 0;
+    let mut bytes_down: u64 = 0;
+    // `None` = the client vanished: nothing to tell, nobody to tell it to.
+    let reason: Option<&'static str> = {
+        let upstream = async {
+            loop {
+                let frame = match client_rx.recv::<proto::SshClientFrame>().await {
+                    Ok(Some(frame)) => frame,
+                    // Client gone (clean EOF or error).
+                    Ok(None) | Err(_) => return None,
+                };
+                let Some(proto::ssh_client_frame::Body::StdinChunk(chunk)) = frame.body else {
+                    continue;
+                };
+                if chunk.len() > SSH_CHUNK_MAX {
+                    return Some(SSH_CLOSE_ERROR);
+                }
+
+                let mut written = 0;
+                while written < chunk.len() {
+                    match target_tx.write(&chunk[written..]).await {
+                        Ok(0) | Err(_) => return Some(SSH_CLOSE_ERROR),
+                        Ok(n) => {
+                            written += n;
+                            bytes_up += n as u64;
+                        }
+                    }
+                }
+            }
+        };
+        let downstream = async {
+            let mut buf = vec![0u8; SSH_CHUNK_MAX];
+            loop {
+                let n = match target_rx.read(&mut buf).await {
+                    Ok(0) => return Some(SSH_CLOSE_EOF),
+                    Ok(n) => n,
+                    Err(_) => return Some(SSH_CLOSE_ERROR),
+                };
+                bytes_down += n as u64;
+                let frame = proto::SshServerFrame {
+                    body: Some(proto::ssh_server_frame::Body::OutputChunk(
+                        buf[..n].to_vec(),
+                    )),
+                };
+                if client_tx.send(&frame).await.is_err() {
+                    return None;
+                }
+            }
+        };
+        tokio::pin!(upstream, downstream);
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => Some(SSH_CLOSE_SHUTDOWN),
+            result = &mut downstream => result,
+            result = &mut upstream => result,
+        }
+    };
+    // Courtesy FIN so the target's splice reads EOF rather than a reset; a
+    // no-op error on a stream that is already dead.
+    let _ = target_tx.shutdown().await;
+    if let Some(reason) = reason {
+        let frame = proto::SshServerFrame {
+            body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
+                reason: reason.to_owned(),
+                bytes_up,
+                bytes_down,
+            })),
+        };
+        let _ = client_tx.send(&frame).await;
+    }
+    // The target halves drop HERE, on the connection task: the daemon's
+    // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    /// The (code, message) table for every `SshDialError` variant — only
+    /// the eight wire codes, the documented map, and the registered-reason
+    /// relay on `Refused`.
+    #[test]
+    fn ssh_dial_error_wire_codes_are_the_pinned_table() {
+        use SshDialError as E;
+        let cases: Vec<(E, &str, String)> = vec![
+            (
+                E::UnknownPeer(TARGET.into()),
+                error_codes::NOT_FOUND,
+                format!("peer device {TARGET} is not in the installed authorized set"),
+            ),
+            (
+                E::Unavailable("supervisor stopped".into()),
+                error_codes::UNAVAILABLE,
+                "supervisor stopped".into(),
+            ),
+            (
+                E::Refused("no_matching_grant".into()),
+                error_codes::PERMISSION_DENIED,
+                format!("target {TARGET} refused the ssh dial: no_matching_grant"),
+            ),
+            (
+                E::Refused("<script>alert(1)</script>".into()),
+                error_codes::PERMISSION_DENIED,
+                format!("target {TARGET} refused the ssh dial: unregistered_refusal_reason"),
+            ),
+            (
+                E::Protocol("empty ssh decision".into()),
+                error_codes::INTERNAL,
+                "ssh dial protocol fault: empty ssh decision".into(),
+            ),
+        ];
+        for (err, code, message) in cases {
+            assert_eq!(ssh_dial_error_wire_code(&err, TARGET), (code, message));
+        }
+    }
+
+    /// Every registered denial reason relays byte-exact; anything else is
+    /// replaced by the project-authored token.
+    #[test]
+    fn refused_reason_relay_is_registry_gated() {
+        for reason in proxenos_audit::GRANT_DENIAL_REASONS {
+            assert_eq!(relayable_deny_reason(reason), *reason);
+        }
+        for foreign in [
+            "",
+            "NO_MATCHING_GRANT",
+            "no_matching_grant ",
+            "\u{1b}[31mred",
+            "denied",
+        ] {
+            assert_eq!(relayable_deny_reason(foreign), UNREGISTERED_REFUSAL_REASON);
+        }
+    }
+
+    #[test]
+    fn parse_mesh_host_table() {
+        let upper = TARGET.to_uppercase();
+        let cases: Vec<(String, Option<&str>)> = vec![
+            (format!("{TARGET}.mesh"), Some(TARGET)),
+            (TARGET.to_owned(), Some(TARGET)),
+            (format!("{upper}.MESH"), Some(TARGET)),
+            (format!("  {TARGET}.mesh\n"), Some(TARGET)),
+            (format!("{{{TARGET}}}"), Some(TARGET)),
+            ("mac-dev.mesh".into(), None),
+            (format!("{TARGET}.mesh.local"), None),
+            (format!("[{TARGET}.mesh]:2222"), None),
+            (".mesh".into(), None),
+            (String::new(), None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_mesh_host(&input).as_deref(),
+                expected,
+                "input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pin_mismatch_message_names_seat_time_file_and_remedy() {
+        let m = pin_mismatch_message(
+            TARGET,
+            "2026-08-24T10:00:00Z",
+            Path::new("/var/lib/proxenos/ssh/host-pins"),
+        );
+        assert!(m.starts_with(&format!("host key pin mismatch for {TARGET}.mesh:")));
+        assert!(m.contains("pinned at 2026-08-24T10:00:00Z"));
+        assert!(m.contains(&format!(
+            "ssh-keygen -R {TARGET}.mesh -f /var/lib/proxenos/ssh/host-pins"
+        )));
+    }
+}

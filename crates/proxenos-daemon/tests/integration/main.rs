@@ -51,6 +51,8 @@ mod recipes_e2e;
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+#[cfg(unix)]
+mod ssh_e2e;
 
 // The Windows daemon-mediated proof (v1.0/phase-12 M12.5a): a real `proxd`
 // child over `\\.\pipe\proxenos` drives create -> exec -> destroy + the

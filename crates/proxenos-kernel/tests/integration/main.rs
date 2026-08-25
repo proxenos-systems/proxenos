@@ -16,3 +16,4 @@ mod recipe_dispatch;
 mod recipe_launch;
 mod routing;
 mod sandbox;
+mod ssh;

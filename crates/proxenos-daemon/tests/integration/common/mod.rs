@@ -128,8 +128,25 @@ impl LiveDaemon {
         Self::spawn_inner(86_400, extra_env).await
     }
 
+    /// Spawn on a state dir the caller has ALREADY populated (gortyn/2.2:
+    /// the two-`proxd` ssh e2e pre-writes `config.toml` and
+    /// `mesh/transport.key` so the snapshot can bind the endpoint id
+    /// before the daemon exists). Probe interval pinned far out, as
+    /// [`spawn`](Self::spawn).
+    pub async fn spawn_prepared(state_dir: TempDir, extra_env: &[(&str, &str)]) -> Result<Self> {
+        Self::spawn_on(state_dir, 86_400, extra_env).await
+    }
+
     async fn spawn_inner(probe_interval_secs: u64, extra_env: &[(&str, &str)]) -> Result<Self> {
         let state_dir = TempDir::new().context("create tempdir")?;
+        Self::spawn_on(state_dir, probe_interval_secs, extra_env).await
+    }
+
+    async fn spawn_on(
+        state_dir: TempDir,
+        probe_interval_secs: u64,
+        extra_env: &[(&str, &str)],
+    ) -> Result<Self> {
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         // macOS AVF `create()` needs the `com.apple.security.virtualization`
         // entitlement; ad-hoc sign the proxd binary before spawn (idempotent).
@@ -288,6 +305,16 @@ impl Drop for LiveDaemon {
 pub fn locate_test_client_bin() -> Option<PathBuf> {
     let proxd = PathBuf::from(env!("CARGO_BIN_EXE_proxd"));
     let bin = proxd.parent()?.join("proxenos-test-client");
+    bin.exists().then_some(bin)
+}
+
+/// The `proxenos-ssh` ProxyCommand client (gortyn/2.2), located exactly as
+/// [`locate_test_client_bin`] — a sibling of `proxd` in `target/<profile>/`,
+/// present under the workspace gate, absent under a narrow `-p` run (the
+/// ssh e2e self-skips then).
+pub fn locate_proxenos_ssh_bin() -> Option<PathBuf> {
+    let proxd = PathBuf::from(env!("CARGO_BIN_EXE_proxd"));
+    let bin = proxd.parent()?.join("proxenos-ssh");
     bin.exists().then_some(bin)
 }
 

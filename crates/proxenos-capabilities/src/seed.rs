@@ -311,6 +311,20 @@ mod tests {
         );
     }
 
+    /// gortyn/2.2: `SshDial` is never template-seeded — `proxenos-ssh`
+    /// mints a single-target instance per dial through the session's
+    /// `CapabilityIssue` (the `SandboxExec` discipline), so no role holds
+    /// standing dial authority and the owner set stays at 8.
+    #[test]
+    fn ssh_dial_is_never_template_seeded() {
+        assert!(
+            !default_templates()
+                .iter()
+                .any(|t| matches!(t.grant, CapabilityGrant::SshDial { .. })),
+            "SshDial must not be seeded as a template"
+        );
+    }
+
     #[test]
     fn pool_manage_seeded_owner_only_at_0_1_0() {
         let templates = default_templates();

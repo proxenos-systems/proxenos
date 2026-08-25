@@ -167,6 +167,23 @@ fn reflexive_byzantion_phase_4_variants() {
     assert!(g.is_at_most_as_permissive_as(&g));
 }
 
+const UUID_A: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+const UUID_B: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+
+#[test]
+fn reflexive_gortyn_phase_2_variants() {
+    for g in [
+        CapabilityGrant::SshDial {
+            target_device_uuids: vec![UUID_A.into()],
+        },
+        CapabilityGrant::SshDial {
+            target_device_uuids: vec![],
+        },
+    ] {
+        assert!(g.is_at_most_as_permissive_as(&g), "{g:?} must be ≤ itself");
+    }
+}
+
 // =============================================================================
 // Narrowing: a structurally smaller child should be ≤ parent;
 // a strict superset sibling should not.
@@ -316,6 +333,41 @@ fn mesh_inference_narrows_on_model_patterns() {
 }
 
 #[test]
+fn ssh_dial_narrows_on_target_set() {
+    let parent = CapabilityGrant::SshDial {
+        target_device_uuids: vec![UUID_A.into(), UUID_B.into()],
+    };
+    let child = CapabilityGrant::SshDial {
+        target_device_uuids: vec![UUID_A.into()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+    assert!(!parent.is_at_most_as_permissive_as(&child));
+
+    // A widened sibling (extra target) is not ≤ a single-target parent.
+    let widened = CapabilityGrant::SshDial {
+        target_device_uuids: vec![UUID_A.into(), UUID_B.into()],
+    };
+    let narrow_parent = CapabilityGrant::SshDial {
+        target_device_uuids: vec![UUID_A.into()],
+    };
+    assert!(!widened.is_at_most_as_permissive_as(&narrow_parent));
+
+    // The empty child authorizes nothing — ≤ any parent.
+    let empty = CapabilityGrant::SshDial {
+        target_device_uuids: vec![],
+    };
+    assert!(empty.is_at_most_as_permissive_as(&narrow_parent));
+
+    // A uuid is an identity, never a pattern: `"*"` is a literal that
+    // admits no real target, so a real target is NOT ≤ it.
+    let star = CapabilityGrant::SshDial {
+        target_device_uuids: vec!["*".into()],
+    };
+    assert!(!narrow_parent.is_at_most_as_permissive_as(&star));
+    assert!(!star.is_at_most_as_permissive_as(&narrow_parent));
+}
+
+#[test]
 fn sandbox_lifecycle_narrows_on_tiers() {
     let all = CapabilityGrant::sandbox_lifecycle_all();
     let container = CapabilityGrant::SandboxLifecycle {
@@ -421,6 +473,22 @@ fn cross_variant_pairs_are_never_comparable() {
             CapabilityGrant::SandboxExec {
                 sandbox_patterns: vec!["**".into()],
             },
+        ),
+        // gortyn/2.2: an SshDial never satisfies another kind's requirement
+        // (nor a wildcard MeshInference the dial door's), and the reverse.
+        (
+            CapabilityGrant::SshDial {
+                target_device_uuids: vec![UUID_A.into()],
+            },
+            CapabilityGrant::MeshInference {
+                model_patterns: vec!["**".into()],
+            },
+        ),
+        (
+            CapabilityGrant::SshDial {
+                target_device_uuids: vec![UUID_A.into()],
+            },
+            CapabilityGrant::SystemMetadata,
         ),
     ];
 
