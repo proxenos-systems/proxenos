@@ -77,9 +77,21 @@ pub fn client_exe() -> Result<PathBuf> {
 }
 
 /// The golden include text for a client at `exe`.
-pub fn render_include(exe: &Path) -> String {
-    let exe = exe.display();
-    format!(
+pub fn render_include(exe: &Path) -> Result<String> {
+    let exe = exe
+        .to_str()
+        .context("the proxenos-ssh executable path is not UTF-8")?;
+    let unsafe_char = exe
+        .chars()
+        .find(|c| matches!(c, '\n' | '\r' | '"' | '$' | '`' | '%') || cfg!(unix) && *c == '\\');
+    if unsafe_char.is_some() {
+        bail!(
+            "refusing to write an OpenSSH command for unsafe executable path {exe:?}; move \
+             proxenos-ssh to a path without quotes, newlines, `$`, backticks, `%`, or Unix \
+             backslashes"
+        );
+    }
+    Ok(format!(
         r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
 # Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
 # ~/.ssh/config, never in this file.
@@ -107,7 +119,7 @@ Match host "*.mesh"
 #    HostName 00000000-0000-4000-8000-000000000000.mesh
 #    User operator
 "#
-    )
+    ))
 }
 
 /// The new `config` text, or `None` when the existing one already
@@ -178,12 +190,15 @@ fn is_covering_include(line: &str) -> bool {
 /// content unless `force`; `config` is never force-overwritten — only the
 /// Include line moves or appears, and its mode is preserved.
 pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
+    // Validate the shell command BEFORE touching ~/.ssh. OpenSSH expands
+    // percent tokens and executes these directives through the user's shell;
+    // a path we cannot represent literally must fail without partial setup.
+    let golden = render_include(exe)?;
     let config_d = ssh_dir.join("config.d");
     create_private_dir(ssh_dir)?;
     create_private_dir(&config_d)?;
 
     let include_path = config_d.join("proxenos");
-    let golden = render_include(exe);
     let include = match read_optional(&include_path)? {
         Some(existing) if existing == golden => Outcome::Unchanged,
         Some(_) if !force => bail!(
@@ -304,7 +319,7 @@ mod tests {
 
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
-        let text = render_include(&exe());
+        let text = render_include(&exe()).unwrap();
         assert!(text.contains("Match host \"*.mesh\"\n"));
         assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial %h\n")));
         assert!(text.contains(&format!("    KnownHostsCommand \"{EXE}\" known-hosts %H\n")));
@@ -328,6 +343,30 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 3, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn enable_refuses_shell_active_executable_paths_before_touching_ssh() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let mut paths = vec![
+            PathBuf::from("/opt/$(touch marker)/proxenos-ssh"),
+            PathBuf::from("/opt/`touch marker`/proxenos-ssh"),
+            PathBuf::from("/opt/%h/proxenos-ssh"),
+            PathBuf::from("/opt/a\"b/proxenos-ssh"),
+            PathBuf::from("/opt/a\nb/proxenos-ssh"),
+        ];
+        #[cfg(unix)]
+        paths.push(PathBuf::from("/opt/a\\b/proxenos-ssh"));
+
+        for path in paths {
+            let err = enable(&ssh, &path, false).unwrap_err().to_string();
+            assert!(err.contains("unsafe executable path"), "{path:?}: {err}");
+            assert!(
+                !ssh.exists(),
+                "an unsafe path must be refused before ~/.ssh is touched: {path:?}"
+            );
+        }
     }
 
     #[test]
@@ -524,7 +563,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe())
+            render_include(&exe()).unwrap()
         );
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
@@ -550,7 +589,7 @@ mod tests {
         assert_eq!(forced[1].outcome, Outcome::Unchanged);
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe())
+            render_include(&exe()).unwrap()
         );
     }
 
