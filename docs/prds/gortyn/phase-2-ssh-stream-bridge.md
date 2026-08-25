@@ -58,8 +58,10 @@
      construction and leaves a `capability.issued` row naming the target.
 3. **One-command client setup.** `proxenos-ssh enable` writes an OpenSSH
    `Include` file (`~/.ssh/config.d/proxenos`) containing a
-   `Match host *.mesh` stanza with `ProxyCommand` and `KnownHostsCommand`.
-   Zero per-host configuration thereafter.
+   `Match final host` stanza for `*.mesh` (excluding shell-active host tokens)
+   with `ProxyCommand` and `KnownHostsCommand`. The final pass makes a short
+   alias acquire the hooks after its `HostName <uuid>.mesh` resolves. Zero
+   per-host configuration thereafter.
    - *Suffix note:* `.mesh` is an OpenSSH `Match host` glob — ProxyCommand
      bypasses DNS entirely, so no resolver is involved. Two honesty caveats,
      recorded: `.mesh` is not an IANA-reserved TLD (a future public `.mesh`
@@ -87,7 +89,7 @@
      only; nothing on the wire carries names, and the fleet-view
      `node_name` is documented decorative and is NOT a resolution source).
      Friendly names are OpenSSH alias stanzas in the operator's own config
-     (`Host mac-dev.mesh` / `HostName <uuid>.mesh`) — an operator-side
+     (`Host mac-dev` / `HostName <uuid>.mesh`) — an operator-side
      affordance, never wire truth (the future/0065 doctrine; that item now
      also names phone-signed name bindings as the graduation path serving
      both surfaces). A misresolved alias is contained by the admission
