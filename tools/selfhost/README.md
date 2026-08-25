@@ -221,8 +221,10 @@ bin/selfhost                       the updater, refreshed from the bundle
 the OpenSSH ProxyCommand/KnownHostsCommand client. selfhost stages only `proxd` +
 `proxenos-test-client` today; a bundle carrying `proxenos-ssh` installs cleanly and
 the extra binary is simply not staged. Staging it beside `bin/` as
-`proxenos-ssh-<sha>` + a `ssh-client` symlink that moves with `current`, so
-`proxenos-ssh enable` can name a stable path, is the recorded follow-up.)
+`proxenos-ssh-<sha>` + a `ssh-client` symlink that moves with `current`, AND
+teaching `proxenos-ssh enable` to retain that invoked symlink instead of resolving
+it on Unix to the versioned binary, so the generated hook names a stable path, is
+the recorded follow-up.)
 ```
 
 The `.origin` sidecar is written on **every** install (so absence means
