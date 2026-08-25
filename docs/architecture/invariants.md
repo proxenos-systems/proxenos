@@ -3184,7 +3184,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parser, no serde in the kernel, and the operator's re-pin remedy is stock
   `ssh-keygen -R <uuid>.mesh -f <path>`). The material is the target's sshd
   PUBLIC host keys as served in `SshAccepted.host_keys` under channel auth —
-  never private, never inspected beyond string equality. The node.rs table:
+  never private, never inspected beyond string equality. Served material is
+  refused PRE-LOCK and pre-write unless every non-empty line is exactly
+  `"<type> <base64>"` (two whitespace-separated tokens), the set holds at
+  most `MAX_SERVED_KEYS = 16` lines (sshd serves one key per `HostKey`
+  type), and each line is at most `MAX_SERVED_KEY_BYTES` — 16 KiB, against
+  a ~2.8 KiB worst-case 16384-bit RSA key. The refusal is `internal`
+  naming only the 1-based position (and, for the size bound, the length):
+  never the peer's bytes. The ceilings are load-bearing because the served
+  set's only OTHER bound is the mesh decision frame's 4 MiB cap — an
+  admitted target could otherwise persist megabytes of well-formed lines
+  under its own uuid into the file that EVERY later dial and tag-103 read
+  re-parses, whole, under the store's process-wide mutex. The node.rs table:
   no entry → the served set is pinned and the dial proceeds; entry EQUALS
   the served set (exact set equality of canonicalized `"<type> <base64>"`
   lines, order- and duplicate-insensitive) → proceed; entry DIFFERS (any
@@ -3204,8 +3215,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   order/duplicate-insensitive verify, rotated/added/removed mismatch naming
   `pinned_at`, removal re-pins and drops the orphan comment, manual removal
   without restart, empty served set refused, malformed line fails closed
-  naming the line, owner-only modes) and the daemon e2e that reads tag 103
-  on a fresh mesh-less daemon (proves the production `set`).
+  naming the line, owner-only modes), by
+  `a_malformed_served_key_is_refused_before_it_can_poison_the_store` (both
+  malformed shapes at the same index, each naming position 2),
+  `the_served_key_count_ceiling_is_exactly_sixteen`,
+  `the_served_key_size_ceiling_is_exactly_sixteen_kib`,
+  `ssh_dial_refuses_malformed_peer_keys_without_poisoning_the_store` (the
+  wire door refuses pre-switch, no bytes cross, RPC mode survives), and
+  the daemon e2e that reads tag 103 on a fresh mesh-less daemon (proves
+  the production `set`).
 - **The fleet-SSH dial door (IPC tag 102) refuses ENTIRELY pre-switch and
   relays the target's refusal only from the registered vocabulary
   (gortyn/2.2 P2-7/P2-9).** The tag-91 contract verbatim: every rung answers

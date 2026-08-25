@@ -100,6 +100,21 @@ const MESH_SUFFIX: &str = ".mesh";
 /// The `pinned_at` a hand-authored entry reports when its timestamp
 /// comment is absent (the daemon always writes one).
 const PINNED_AT_UNKNOWN: &str = "unknown";
+/// The most host keys ONE target may serve. sshd serves one key per
+/// `HostKey` type and a stock build carries three (rsa, ecdsa, ed25519), so
+/// sixteen is generous.
+///
+/// The ceiling exists because the served set's only OTHER bound is the mesh
+/// decision frame's 4 MiB cap (`proxenos_mesh::coord::MAX_FRAME_LEN`): an
+/// admitted target could otherwise persist megabytes of well-formed lines
+/// under its own uuid, and every later dial and tag-103 read re-parses the
+/// whole file — all seats — under this store's process-wide mutex.
+pub const MAX_SERVED_KEYS: usize = 16;
+/// The most bytes ONE served `"<type> <base64>"` line may carry. A
+/// 16384-bit RSA public key — the largest `ssh-keygen` will generate — is
+/// ~2.8 KiB in base64, so 16 KiB leaves room for a key type OpenSSH has not
+/// shipped yet. Same rationale as [`MAX_SERVED_KEYS`].
+pub const MAX_SERVED_KEY_BYTES: usize = 16 * 1024;
 
 /// The verdict of [`SshPinStore::pin_or_verify`] — the node.rs pin-file
 /// table (PRD decision 4): first connect pins; a later mismatch is a hard
@@ -147,6 +162,25 @@ pub enum PinError {
     MalformedServedKey {
         /// 1-based position in the served key list.
         position: usize,
+    },
+    /// The target served more lines than [`MAX_SERVED_KEYS`]. Refused
+    /// before the store lock, so nothing is read or written.
+    #[error("target served {count} ssh host keys; at most {MAX_SERVED_KEYS} are accepted")]
+    TooManyServedKeys {
+        /// How many lines the target served.
+        count: usize,
+    },
+    /// One peer-provided line was longer than [`MAX_SERVED_KEY_BYTES`].
+    /// Only the position and the length are reported — never the bytes.
+    #[error(
+        "target served an oversize ssh host key at position {position}: {bytes} bytes exceeds \
+         the {MAX_SERVED_KEY_BYTES}-byte maximum"
+    )]
+    OversizeServedKey {
+        /// 1-based position in the served key list.
+        position: usize,
+        /// The offending line's length in bytes.
+        bytes: usize,
     },
     /// A non-comment line that is not `<uuid>.mesh <type> <base64>`.
     #[error("malformed ssh host-key pin file {path} at line {line}")]
@@ -225,8 +259,7 @@ impl SshPinStore {
         device_uuid: &str,
         served: &[String],
     ) -> Result<PinVerdict, PinError> {
-        let served = canonical_key_set(served)
-            .map_err(|position| PinError::MalformedServedKey { position })?;
+        let served = canonical_key_set(served)?;
         if served.is_empty() {
             return Err(PinError::EmptyServedSet);
         }
@@ -290,20 +323,35 @@ impl SshPinStore {
 }
 
 /// Canonicalize a served key set: whitespace-normalized `"<type> <base64>"`
-/// lines, sorted and deduplicated. Empty lines vanish; any other field count
-/// is refused by its 1-based position before it can make the store unreadable.
-fn canonical_key_set(served: &[String]) -> Result<Vec<String>, usize> {
+/// lines, sorted and deduplicated. Empty lines vanish. Everything else is
+/// refused BEFORE the store lock and before any read or write — a wrong
+/// field count (naming the offender's 1-based position), a set over
+/// [`MAX_SERVED_KEYS`], or a line over [`MAX_SERVED_KEY_BYTES`] — so peer
+/// material can neither make the file unreadable nor grow it without bound.
+fn canonical_key_set(served: &[String]) -> Result<Vec<String>, PinError> {
+    if served.len() > MAX_SERVED_KEYS {
+        return Err(PinError::TooManyServedKeys {
+            count: served.len(),
+        });
+    }
     let mut keys = Vec::new();
     for (index, line) in served.iter().enumerate() {
+        let position = index + 1;
+        if line.len() > MAX_SERVED_KEY_BYTES {
+            return Err(PinError::OversizeServedKey {
+                position,
+                bytes: line.len(),
+            });
+        }
         let mut fields = line.split_whitespace();
         let Some(key_type) = fields.next() else {
             continue;
         };
         let Some(key_b64) = fields.next() else {
-            return Err(index + 1);
+            return Err(PinError::MalformedServedKey { position });
         };
         if fields.next().is_some() {
-            return Err(index + 1);
+            return Err(PinError::MalformedServedKey { position });
         }
         keys.push(format!("{key_type} {key_b64}"));
     }
@@ -568,20 +616,83 @@ mod pin_tests {
         assert!(!store.path().exists());
     }
 
+    /// Both malformed shapes — a THIRD field and a type with no base64 —
+    /// are refused, each naming its own 1-based position. The offender sits
+    /// at index 1 in both cases so the reported position is exactly 2: a
+    /// position derived from the index by anything but `+ 1` (0, or the
+    /// index itself) fails here, on BOTH refusal arms.
     #[test]
     fn a_malformed_served_key_is_refused_before_it_can_poison_the_store() {
         let (_dir, store) = store();
-        let malformed = format!("{ED} target-authored-comment");
-        assert!(matches!(
-            store
-                .pin_or_verify(SEAT, &served(&[RSA, &malformed]))
-                .unwrap_err(),
-            PinError::MalformedServedKey { position: 2 }
-        ));
-        assert!(
-            !store.path().exists(),
-            "malformed peer material must not create a pin file"
+        let extra_field = format!("{ED} target-authored-comment");
+        for malformed in [extra_field.as_str(), "ssh-ed25519"] {
+            let err = store
+                .pin_or_verify(SEAT, &served(&[RSA, malformed]))
+                .unwrap_err();
+            assert!(
+                matches!(err, PinError::MalformedServedKey { position: 2 }),
+                "served {malformed:?}: expected position 2, got {err:?}"
+            );
+            assert!(
+                !store.path().exists(),
+                "malformed peer material must not create a pin file"
+            );
+        }
+    }
+
+    /// The served-set ceiling is EXACTLY [`MAX_SERVED_KEYS`]: sixteen keys
+    /// pin, seventeen refuse before the lock and write nothing. Without it
+    /// the only bound on what one admitted target persists into the shared
+    /// file is the mesh decision frame's 4 MiB cap.
+    #[test]
+    fn the_served_key_count_ceiling_is_exactly_sixteen() {
+        let (_dir, store) = store();
+        let keys: Vec<String> = (0..=MAX_SERVED_KEYS)
+            .map(|i| format!("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPinKey{i:02}"))
+            .collect();
+        match store.pin_or_verify(SEAT, &keys).unwrap_err() {
+            PinError::TooManyServedKeys { count } => assert_eq!(count, MAX_SERVED_KEYS + 1),
+            other => panic!("expected TooManyServedKeys, got {other:?}"),
+        }
+        assert!(!store.path().exists(), "an over-ceiling set pins nothing");
+        assert_eq!(
+            store.pin_or_verify(SEAT, &keys[..MAX_SERVED_KEYS]).unwrap(),
+            PinVerdict::Pinned
         );
+        assert_eq!(store.pinned_keys(SEAT).unwrap().len(), MAX_SERVED_KEYS);
+    }
+
+    /// The per-key ceiling is EXACTLY [`MAX_SERVED_KEY_BYTES`]: a line of
+    /// that length pins, one byte more refuses naming only its position and
+    /// its length — never the peer's bytes.
+    #[test]
+    fn the_served_key_size_ceiling_is_exactly_sixteen_kib() {
+        let (_dir, store) = store();
+        let padded = |len: usize| format!("ssh-ed25519 {}", "A".repeat(len - "ssh-ed25519 ".len()));
+        let over = padded(MAX_SERVED_KEY_BYTES + 1);
+        let err = store
+            .pin_or_verify(SEAT, &served(&[ED, &over]))
+            .unwrap_err();
+        match &err {
+            PinError::OversizeServedKey { position, bytes } => {
+                assert_eq!((*position, *bytes), (2, MAX_SERVED_KEY_BYTES + 1));
+            }
+            other => panic!("expected OversizeServedKey, got {other:?}"),
+        }
+        let rendered = err.to_string();
+        assert!(
+            !rendered.contains("AAAA"),
+            "the peer's bytes must not be echoed: {rendered}"
+        );
+        assert!(!store.path().exists(), "an oversize key pins nothing");
+
+        let at_bound = padded(MAX_SERVED_KEY_BYTES);
+        assert_eq!(at_bound.len(), MAX_SERVED_KEY_BYTES);
+        assert_eq!(
+            store.pin_or_verify(SEAT, &served(&[&at_bound])).unwrap(),
+            PinVerdict::Pinned
+        );
+        assert_eq!(store.pinned_keys(SEAT).unwrap(), served(&[&at_bound]));
     }
 
     #[test]
