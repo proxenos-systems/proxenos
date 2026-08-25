@@ -125,21 +125,22 @@ Match final host "*.mesh,!*$*,!*`*,!*\"*"
     ))
 }
 
-/// The new `config` text, or `None` when the existing one already
-/// includes `config.d/proxenos` globally. Absent → the one line; present
-/// without a covering `Include` → the line prepended; present with it
-/// AFTER the first `Host`/`Match` → exactly that line moved to the top,
-/// every other byte preserved.
-pub fn repair_include(existing: Option<&str>) -> Option<String> {
+/// The repaired `config` text (or `None` when already covered globally) and
+/// whether an existing exact Proxenos line was moved. Absent → the one line;
+/// no covering `Include` → prepend it; a covering line after the first
+/// `Host`/`Match` moves only when it has one exact pattern. A glob or mixed
+/// line stays scoped and gets a separate exact global Include, so no
+/// operator-owned pattern changes scope.
+fn repair_include(existing: Option<&str>) -> (Option<String>, bool) {
     let Some(text) = existing else {
-        return Some(format!("{INCLUDE_LINE}\n"));
+        return (Some(format!("{INCLUDE_LINE}\n")), false);
     };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let first_block = lines.iter().position(|l| is_block_start(l));
     let include = lines.iter().position(|l| is_covering_include(l));
     match (include, first_block) {
-        (None, _) => Some(format!("{INCLUDE_LINE}\n{text}")),
-        (Some(i), Some(b)) if i > b => {
+        (None, _) => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        (Some(i), Some(b)) if i > b && is_movable_include(lines[i]) => {
             let mut out = String::with_capacity(text.len() + 1);
             out.push_str(lines[i]);
             if !lines[i].ends_with('\n') {
@@ -150,9 +151,10 @@ pub fn repair_include(existing: Option<&str>) -> Option<String> {
                     out.push_str(line);
                 }
             }
-            Some(out)
+            (Some(out), true)
         }
-        (Some(_), _) => None,
+        (Some(i), Some(b)) if i > b => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        (Some(_), _) => (None, false),
     }
 }
 
@@ -182,11 +184,34 @@ fn is_covering_include(line: &str) -> bool {
         return false;
     };
     keyword.eq_ignore_ascii_case("Include")
-        && value.split_whitespace().any(|pattern| {
-            let pattern = pattern.trim_matches('"');
-            let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
-            pattern == "config.d/proxenos" || pattern == "config.d/*"
-        })
+        && value.split_whitespace().any(is_covering_include_pattern)
+}
+
+fn is_covering_include_pattern(pattern: &str) -> bool {
+    let pattern = pattern.trim_matches('"');
+    let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
+    pattern == "config.d/proxenos" || pattern == "config.d/*"
+}
+
+/// Moving is safe only when this line names the exact managed file and
+/// nothing else. A wildcard includes operator-owned files; a second pattern
+/// has its own original scope. Neither may be globalized as collateral.
+fn is_movable_include(line: &str) -> bool {
+    let Some((keyword, value)) = keyword_and_value(line) else {
+        return false;
+    };
+    if !keyword.eq_ignore_ascii_case("Include") {
+        return false;
+    }
+    let mut patterns = value.split_whitespace();
+    let Some(pattern) = patterns.next() else {
+        return false;
+    };
+    patterns.next().is_none() && {
+        let pattern = pattern.trim_matches('"');
+        let pattern = pattern.strip_prefix("~/.ssh/").unwrap_or(pattern);
+        pattern == "config.d/proxenos"
+    }
 }
 
 /// The writer. `config.d/proxenos` is refused when it exists with other
@@ -214,17 +239,11 @@ pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
     // the executable hook has already landed.
     let config_path = ssh_dir.join("config");
     let existing = read_optional(&config_path)?;
-    let repaired = repair_include(existing.as_deref());
-    let config = match &repaired {
-        None => Outcome::Unchanged,
-        Some(_)
-            if existing
-                .as_ref()
-                .is_some_and(|text| text.lines().any(is_covering_include)) =>
-        {
-            Outcome::MovedInclude
-        }
-        Some(_) => Outcome::Wrote,
+    let (repaired, moved) = repair_include(existing.as_deref());
+    let config = match (repaired.is_some(), moved) {
+        (false, _) => Outcome::Unchanged,
+        (true, true) => Outcome::MovedInclude,
+        (true, false) => Outcome::Wrote,
     };
     let config_mode = (repaired.is_some() && existing.is_some())
         .then(|| std::fs::metadata(&config_path).map(|m| m.permissions()))
@@ -672,7 +691,8 @@ mod tests {
     fn repair_include_table() {
         let host_first = "Host *\n    ServerAliveInterval 30\nInclude config.d/proxenos\n";
         let match_first = "Match all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n";
-        let rows: [(Option<&str>, Option<&str>); 10] = [
+        let mixed = "Host work\n  Include work.conf config.d/proxenos\n";
+        let rows: [(Option<&str>, Option<&str>); 11] = [
             (None, Some("Include config.d/proxenos\n")),
             (Some(""), Some("Include config.d/proxenos\n")),
             (
@@ -696,7 +716,15 @@ mod tests {
             (Some("include \"config.d/*\"\n\nHost a\n"), None),
             (
                 Some(match_first),
-                Some("  Include ~/.ssh/config.d/*\nMatch all\nHost x\n  User y\n"),
+                Some(
+                    "Include config.d/proxenos\nMatch all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n",
+                ),
+            ),
+            (
+                Some(mixed),
+                Some(
+                    "Include config.d/proxenos\nHost work\n  Include work.conf config.d/proxenos\n",
+                ),
             ),
             // A non-covering Include is not ours: prepend.
             (
@@ -706,7 +734,7 @@ mod tests {
         ];
         for (existing, want) in rows {
             assert_eq!(
-                repair_include(existing).as_deref(),
+                repair_include(existing).0.as_deref(),
                 want,
                 "existing = {existing:?}"
             );
@@ -719,13 +747,30 @@ mod tests {
         // above it: the move keeps the tail byte-exact and adds only the
         // newline the moved line lacked.
         let existing = "Host a\r\n  User me\r\n\tInclude   config.d/proxenos";
-        let got = repair_include(Some(existing)).unwrap();
+        let got = repair_include(Some(existing)).0.unwrap();
         assert_eq!(
             got,
             "\tInclude   config.d/proxenos\nHost a\r\n  User me\r\n"
         );
         // Idempotent: the repaired text is already global.
-        assert_eq!(repair_include(Some(&got)), None);
+        assert_eq!(repair_include(Some(&got)).0, None);
+    }
+
+    #[test]
+    fn enable_does_not_globalize_a_buried_wildcard_include() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        let original = "Host work\n  Include config.d/*\n";
+        std::fs::write(&config, original).unwrap();
+
+        let written = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(written[1].outcome, Outcome::Wrote);
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            format!("{INCLUDE_LINE}\n{original}")
+        );
     }
 
     #[test]
