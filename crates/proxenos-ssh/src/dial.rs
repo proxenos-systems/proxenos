@@ -27,6 +27,9 @@ const CHUNK_MAX: usize = 64 * 1024;
 /// Backpressure depth from stdin to the daemon: at most 16 × 64 KiB in
 /// flight before the reading thread blocks ssh's writes.
 const STDIN_QUEUE: usize = 16;
+/// Backpressure depth from the daemon to stdout. The writer lives on its own
+/// thread so a full ssh read pipe cannot stop the independent stdin direction.
+const STDOUT_QUEUE: usize = 16;
 /// ONE deadline over the three pre-switch RPCs. A hung daemon must fail
 /// the ProxyCommand rather than hang ssh's connect forever.
 const PRESWITCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -224,65 +227,185 @@ async fn relay(conn: &mut Connection) -> i32 {
         }
     });
 
-    // `stdin_rx` retires to None on local EOF so the select stops polling a
-    // closed receiver; the inbound arm keeps running.
-    let mut stdin_rx = Some(stdin_rx);
-    enum Step {
-        Inbound(Result<Option<proto::SshServerFrame>, proxenos_ipc::IpcError>),
-        Stdin(Option<Vec<u8>>),
-    }
-    loop {
-        let step = tokio::select! {
-            inbound = conn.recv::<proto::SshServerFrame>() => Step::Inbound(inbound),
-            chunk = async {
-                match stdin_rx.as_mut() {
-                    Some(rx) => rx.recv().await,
-                    None => std::future::pending().await,
-                }
-            } => Step::Stdin(chunk),
-        };
-        match step {
-            Step::Inbound(Ok(Some(frame))) => match frame.body {
-                Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
-                    let mut out = std::io::stdout().lock();
-                    if let Err(e) = out.write_all(&chunk).and_then(|()| out.flush()) {
-                        // ssh went away: nothing left to relay to.
-                        eprintln!("proxenos-ssh: stdout: {e}");
-                        return EXIT_FAILURE;
-                    }
-                }
-                Some(proto::ssh_server_frame::Body::Closed(closed)) => {
-                    if closed.reason == CLOSE_EOF {
-                        return EXIT_OK;
-                    }
-                    eprintln!(
-                        "proxenos-ssh: relay closed: {} ({} B up, {} B down)",
-                        closed.reason, closed.bytes_up, closed.bytes_down
-                    );
-                    return EXIT_FAILURE;
-                }
-                // An empty body: a newer daemon's frame this client does
-                // not know; ignore rather than die.
-                None => {}
-            },
-            Step::Inbound(Ok(None)) => {
-                eprintln!("proxenos-ssh: proxd closed the relay without a closed frame");
-                return EXIT_FAILURE;
-            }
-            Step::Inbound(Err(e)) => {
-                eprintln!("proxenos-ssh: relay: {e}");
-                return EXIT_FAILURE;
-            }
-            Step::Stdin(Some(chunk)) => {
-                let frame = proto::SshClientFrame {
-                    body: Some(proto::ssh_client_frame::Body::StdinChunk(chunk)),
-                };
-                if let Err(e) = conn.send(&frame).await {
-                    eprintln!("proxenos-ssh: relay: {e}");
-                    return EXIT_FAILURE;
-                }
-            }
-            Step::Stdin(None) => stdin_rx = None,
+    let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
+    let stdout_thread = std::thread::spawn(move || -> std::io::Result<()> {
+        let mut out = std::io::stdout().lock();
+        while let Some(chunk) = stdout_rx.blocking_recv() {
+            out.write_all(&chunk)?;
+            out.flush()?;
         }
+        Ok(())
+    });
+
+    let end = relay_directions(conn, stdin_rx, stdout_tx).await;
+    // `relay_directions` dropped its sender before returning. Drain every
+    // queued output chunk before interpreting the final `closed` frame, so
+    // the process never exits ahead of bytes that preceded it on the wire.
+    match stdout_thread.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            eprintln!("proxenos-ssh: stdout: {e}");
+            return EXIT_FAILURE;
+        }
+        Err(_) => {
+            eprintln!("proxenos-ssh: stdout worker panicked");
+            return EXIT_FAILURE;
+        }
+    }
+
+    match end {
+        RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => EXIT_OK,
+        RelayEnd::Closed(closed) => {
+            eprintln!(
+                "proxenos-ssh: relay closed: {} ({} B up, {} B down)",
+                closed.reason, closed.bytes_up, closed.bytes_down
+            );
+            EXIT_FAILURE
+        }
+        RelayEnd::Failed(message) => {
+            eprintln!("proxenos-ssh: {message}");
+            EXIT_FAILURE
+        }
+    }
+}
+
+enum RelayEnd {
+    Closed(proto::SshClosed),
+    Failed(String),
+}
+
+/// Pump each relay direction independently. Output backpressure may stop
+/// further daemon reads (preserving frame order and a bounded queue), but it
+/// cannot stop stdin frames from being sent in the other direction.
+async fn relay_directions(
+    conn: &mut Connection,
+    mut stdin_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    stdout_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+) -> RelayEnd {
+    let (mut daemon_tx, mut daemon_rx) = conn.split();
+    let upstream = async {
+        while let Some(chunk) = stdin_rx.recv().await {
+            let frame = proto::SshClientFrame {
+                body: Some(proto::ssh_client_frame::Body::StdinChunk(chunk)),
+            };
+            if let Err(e) = daemon_tx.send(&frame).await {
+                return RelayEnd::Failed(format!("relay: {e}"));
+            }
+        }
+        // Local stdin EOF is deliberately not a relay close (module docs).
+        std::future::pending::<RelayEnd>().await
+    };
+    let downstream = async {
+        loop {
+            match daemon_rx.recv::<proto::SshServerFrame>().await {
+                Ok(Some(frame)) => match frame.body {
+                    Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                        if stdout_tx.send(chunk).await.is_err() {
+                            return RelayEnd::Failed("stdout worker stopped".into());
+                        }
+                    }
+                    Some(proto::ssh_server_frame::Body::Closed(closed)) => {
+                        return RelayEnd::Closed(closed);
+                    }
+                    // An empty body: a newer daemon's frame this client does
+                    // not know; ignore rather than die.
+                    None => {}
+                },
+                Ok(None) => {
+                    return RelayEnd::Failed(
+                        "proxd closed the relay without a closed frame".into(),
+                    );
+                }
+                Err(e) => return RelayEnd::Failed(format!("relay: {e}")),
+            }
+        }
+    };
+    tokio::pin!(upstream, downstream);
+    tokio::select! {
+        biased;
+        end = &mut downstream => end,
+        end = &mut upstream => end,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use proxenos_ipc::Listener;
+    use std::time::Duration;
+
+    const PATIENCE: Duration = Duration::from_secs(2);
+
+    /// Fill the output queue before offering stdin. The second output frame
+    /// then keeps the downstream future pending; stdin must still cross on
+    /// the independently polled upstream future before output is drained.
+    #[tokio::test]
+    async fn relay_keeps_stdin_flowing_while_stdout_is_backpressured() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let (stdin_seen_tx, stdin_seen_rx) = tokio::sync::oneshot::channel();
+        let (close_tx, close_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (_, mut conn) = listener.accept().await.unwrap();
+            for byte in *b"ab" {
+                conn.send(&proto::SshServerFrame {
+                    body: Some(proto::ssh_server_frame::Body::OutputChunk(vec![byte])),
+                })
+                .await
+                .unwrap();
+            }
+            let frame = conn
+                .recv::<proto::SshClientFrame>()
+                .await
+                .unwrap()
+                .expect("stdin frame");
+            assert!(matches!(
+                frame.body,
+                Some(proto::ssh_client_frame::Body::StdinChunk(ref chunk)) if chunk == b"!"
+            ));
+            stdin_seen_tx.send(()).unwrap();
+            close_rx.await.unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
+                    reason: CLOSE_EOF.into(),
+                    bytes_up: 1,
+                    bytes_down: 2,
+                })),
+            })
+            .await
+            .unwrap();
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel(1);
+        let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel(1);
+        let stdout_probe = stdout_tx.clone();
+        let relay =
+            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+
+        tokio::time::timeout(PATIENCE, async {
+            while stdout_probe.capacity() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the first output frame never filled the queue");
+        // Let the already-buffered second frame reach the blocked send before
+        // offering input; this makes the old serial pump fail deterministically.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        stdin_tx.send(b"!".to_vec()).await.unwrap();
+        tokio::time::timeout(PATIENCE, stdin_seen_rx)
+            .await
+            .expect("stdout backpressure stopped stdin from reaching the daemon")
+            .unwrap();
+
+        assert_eq!(stdout_rx.recv().await.unwrap(), b"a");
+        assert_eq!(stdout_rx.recv().await.unwrap(), b"b");
+        close_tx.send(()).unwrap();
+        assert!(matches!(relay.await.unwrap(), RelayEnd::Closed(_)));
+        server.await.unwrap();
     }
 }
