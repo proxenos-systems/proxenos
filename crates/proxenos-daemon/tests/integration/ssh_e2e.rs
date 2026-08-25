@@ -781,12 +781,14 @@ mod two_proxd {
     }
 
     /// The live proof: what C7's echo stand-in cannot show — OpenSSH accepts
-    /// the global-include-before-alias grammar, wildcard `KnownHostsCommand`
-    /// output satisfies `StrictHostKeyChecking yes` for a `HostKeyAlias` and
-    /// a non-default port, and the splice is
-    /// transparent under KEX, a 1 MiB `cat >`, and scp flow control. A
-    /// transcript is written when `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` is set
-    /// (the spike's evidence-dir idiom).
+    /// the include the REAL `proxenos-ssh enable` writes (global Include
+    /// before a later alias, the dialer's `--state-dir` spliced into both
+    /// hook lines), wildcard `KnownHostsCommand` output satisfies
+    /// `StrictHostKeyChecking yes` for a `HostKeyAlias` and a non-default
+    /// port, and the splice is transparent under KEX, a 1 MiB `cat >`, and
+    /// scp flow control. A transcript is written when
+    /// `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` is set (the spike's evidence-dir
+    /// idiom).
     #[tokio::test]
     async fn live_ssh_and_scp_through_the_real_proxy_command() -> Result<()> {
         let _serial = serial_guard().await;
@@ -851,29 +853,70 @@ mod two_proxd {
         // ---- The pair, splicing to that sshd and serving its real .pub ----
         let mut pair = boot_pair(client, sshd_port, &host_key_pub_contents).await?;
 
-        // ---- An isolated client config: the exact include-before-alias shape ----
-        let include = live.path().join("proxenos_include");
-        std::fs::write(
-            &include,
-            format!(
-                "Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n\
-                 \x20   ProxyCommand \"{client}\" --state-dir \"{state}\" dial \"%h\"\n\
-                 \x20   KnownHostsCommand \"{client}\" --state-dir \"{state}\" known-hosts \"%h\"\n\
-                 \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
-                 \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
-                 \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
-                client = pair.client.display(),
-                state = pair.dialer_state.display(),
-                key = client_key.display(),
-            ),
-        )?;
+        // ---- The include the REAL `enable` writes, never a hand copy ----
+        // A hand-copied block drifted three times in one PR. HOME is a
+        // directory under the test's temp dir (never the real one), so
+        // `enable` lands `<home>/.ssh/config.d/proxenos`; the ONE rewrite is
+        // the dialer's `--state-dir`, inserted after the quoted executable on
+        // both hook lines, and that result is what `-F` includes.
+        let home = live.path().join("home");
+        std::fs::create_dir_all(&home)?;
+        let enable = tokio::time::timeout(
+            PATIENCE,
+            tokio::process::Command::new(&pair.client)
+                .arg("enable")
+                .env("HOME", &home)
+                .stdin(Stdio::null())
+                .output(),
+        )
+        .await
+        .map_err(|_| anyhow!("proxenos-ssh enable did not exit within {PATIENCE:?}"))??;
+        ensure!(
+            enable.status.success(),
+            "proxenos-ssh enable: {}",
+            String::from_utf8_lossy(&enable.stderr)
+        );
+        let generated = std::fs::read_to_string(home.join(".ssh/config.d/proxenos"))?;
+        // `enable` names the canonical executable; the rewrite must too.
+        let exe = pair.client.canonicalize()?;
+        let mut rewritten = generated.clone();
+        for hook in ["dial", "known-hosts"] {
+            let from = format!("\"{}\" {hook} ", exe.display());
+            let to = format!(
+                "\"{}\" --state-dir \"{}\" {hook} ",
+                exe.display(),
+                pair.dialer_state.display()
+            );
+            ensure!(
+                generated.matches(&from).count() == 2,
+                "both blocks carry the {hook} hook: {generated}"
+            );
+            rewritten = rewritten.replace(&from, &to);
+        }
+        ensure!(
+            rewritten.lines().any(|l| l.starts_with("Match host \""))
+                && rewritten
+                    .lines()
+                    .any(|l| l.starts_with("Match final host \"")),
+            "the rewritten include keeps both Match blocks: {rewritten}"
+        );
+        let include = live.path().join("proxenos-include");
+        std::fs::write(&include, &rewritten)?;
+        // The test's own lines — identity, the throwaway known_hosts files,
+        // batch mode — live in the alias stanza; the include supplies the
+        // hooks and the host-key policy.
         let config = live.path().join("ssh_config");
         std::fs::write(
             &config,
             format!(
-                "Include \"{}\"\nHost target\n    HostName {host}\n    HostKeyAlias proxenos-e2e-alias\n",
+                "Include \"{}\"\n\
+                 Host target\n    HostName {host}\n    HostKeyAlias proxenos-e2e-alias\n\
+                 \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
+                 \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
+                 \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
                 include.display(),
                 host = pair.host,
+                key = client_key.display(),
             ),
         )?;
 
