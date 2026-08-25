@@ -14,7 +14,9 @@ use crate::common::{
     issue_capability_on, locate_proxenos_ssh_bin, open_attach_session, serial_guard,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use prost::Message as _;
 use proxenos_capabilities::{CapabilityGrant, encode_grant};
+use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use std::path::Path;
 use std::process::Stdio;
@@ -485,6 +487,199 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
                 "p50/p95/max are nearest-rank over the series (at N = 30, p95 is the second-largest sample)",
                 "direct only: loopback iroh; the relay column is 2.4's on the real pair",
                 "no latency is asserted — the asserts are the row counts, dial #1 cold, ≥ 1 warm, every row direct, and the per-row byte signature",
+            ],
+        }),
+    );
+    Ok(())
+}
+
+/// **G4 — the real-pair delivery sample: a FILE-delivered revocation ends
+/// a HELD client session.** The phase C5 cannot see: the target's REAL
+/// grant-set file poller (`snapshot_poll_secs = SNAPSHOT_POLL_SECS`) picks
+/// the seq-2k set up, installs it, fires the wake, the sweep closes the
+/// served connection, the door ends the relay, the client exits. Per
+/// sample (one pair, `PROXENOS_BASELINE_SAMPLES` of them): the grant at
+/// seq 2k−1 (seq 1 is the boot's) confirmed installed over tag 99 → a
+/// held `proxenos-ssh dial` against the never-closing echo stand-in, one
+/// line in and its echo out (the session is live; stdin stays open) → a
+/// stratified sleep over one poll period (the C5 phase-lock lesson) →
+/// `t0` → the EMPTY seq-2k set written to the target's file → the client
+/// exits → `delivery_to_client_exit_ms`. Causal asserts: the client exits
+/// NON-ZERO within `PATIENCE` with ONE stderr line naming the relay close
+/// (the connection was closed under it — a fault, never `closed{eof}`);
+/// no payload after the echo; the target audit carries `grant.set_installed`
+/// at every seq 1..=2N in order, each even install revoking `g-e2e-ssh`;
+/// N dialed rows, each 6/6 and `clean == false`, N served rows; every dial
+/// `cold` (each follows a revocation that closed the connection). No
+/// ordering is assumed between the client's exit and the audit rows —
+/// both are awaited (the exit within `PATIENCE`, the rows after shutdown).
+#[tokio::test]
+async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    let Some(client) = locate_proxenos_ssh_bin() else {
+        eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+        return Ok(());
+    };
+    let samples = knob("PROXENOS_BASELINE_SAMPLES", 3);
+    let poll = Duration::from_secs(SNAPSHOT_POLL_SECS);
+    let sshd_port = spawn_echo_held_sshd().await?;
+    let mut pair = boot_pair(client, sshd_port, &format!("{HOST_KEY_ONE} root@target\n")).await?;
+
+    let mut rows = Vec::new();
+    let mut delivery_ms = Vec::new();
+    for k in 1..=samples {
+        let (grant_seq, revoke_seq) = (2 * k as u64 - 1, 2 * k as u64);
+        if k > 1 {
+            std::fs::write(
+                &pair.grant_set_path,
+                grant_set_bytes(&pair.root, &pair.subject_user, grant_seq, true),
+            )?;
+            wait_grant_seq(&mut pair.target, grant_seq).await?;
+        }
+        let mut held = spawn_client_held(&pair.client, &pair.dialer_state, &pair.host)?;
+        held.stdin.write_all(LINE).await.context("write the line")?;
+        let mut echo = vec![0u8; LINE.len()];
+        tokio::time::timeout(PATIENCE, held.stdout.read_exact(&mut echo))
+            .await
+            .map_err(|_| anyhow!("sample {k}: the echo did not return within {PATIENCE:?}"))?
+            .context("read the echo")?;
+        ensure!(
+            echo == LINE,
+            "sample {k}: echo {:?}",
+            String::from_utf8_lossy(&echo)
+        );
+
+        let phase_offset = poll.mul_f64((k - 1) as f64 / samples as f64);
+        tokio::time::sleep(phase_offset).await;
+        let t_delivery = Instant::now();
+        std::fs::write(
+            &pair.grant_set_path,
+            grant_set_bytes(&pair.root, &pair.subject_user, revoke_seq, false),
+        )?;
+        let status = tokio::time::timeout(PATIENCE, held.child.wait())
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "sample {k}: the client did not exit within {PATIENCE:?} after the seq-{revoke_seq} delivery"
+                )
+            })?
+            .context("await the held client")?;
+        let delivery_to_exit = t_delivery.elapsed();
+        let code = status.code().unwrap_or(-1);
+        let mut rest = Vec::new();
+        held.stdout.read_to_end(&mut rest).await?;
+        let mut err = Vec::new();
+        held.stderr.read_to_end(&mut err).await?;
+        let stderr = String::from_utf8_lossy(&err).into_owned();
+        ensure!(
+            code != 0,
+            "sample {k}: a revocation closes the connection under the session — a fault, never a clean exit: code {code} stderr {stderr:?}"
+        );
+        ensure!(
+            stderr.lines().count() == 1 && stderr.contains("relay closed:"),
+            "sample {k}: ONE stderr line naming the relay close: {stderr:?}"
+        );
+        ensure!(
+            rest.is_empty(),
+            "sample {k}: no payload after the teardown: {:?}",
+            String::from_utf8_lossy(&rest)
+        );
+        delivery_ms.push(ms(delivery_to_exit));
+        rows.push(serde_json::json!({
+            "index": k,
+            "grant_seq": grant_seq,
+            "revoke_seq": revoke_seq,
+            "phase_offset_ms": ms(phase_offset),
+            "delivery_to_client_exit_ms": ms(delivery_to_exit),
+            "client_exit_code": code,
+            "client_stderr": stderr.trim_end(),
+        }));
+    }
+
+    let (dialer_entries, target_entries) = audit_entries(&mut pair).await?;
+    let installed: Vec<audit_proto::GrantSetInstalledPayload> = target_entries
+        .iter()
+        .filter(|e| e.event_kind == "grant.set_installed")
+        .map(|e| audit_proto::GrantSetInstalledPayload::decode(e.payload.as_slice()))
+        .collect::<Result<_, _>>()?;
+    let seqs: Vec<u64> = installed.iter().map(|p| p.seq).collect();
+    ensure!(
+        seqs == (1..=2 * samples as u64).collect::<Vec<_>>(),
+        "the target installed every set in order: {seqs:?}"
+    );
+    for p in &installed {
+        if p.seq % 2 == 0 {
+            ensure!(
+                p.revoked_grant_ids == ["g-e2e-ssh"] && p.records_verified == 0,
+                "seq {}: the empty set revokes the grant by omission: {p:?}",
+                p.seq
+            );
+        } else {
+            ensure!(
+                p.records_verified == 1,
+                "seq {}: the grant set carries the one record: {p:?}",
+                p.seq
+            );
+        }
+    }
+    let decode_closed = |entries: &[proxenos_audit::AuditEntry]| -> Result<Vec<_>> {
+        entries
+            .iter()
+            .filter(|e| e.event_kind == "ssh.stream_closed")
+            .map(|e| {
+                audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice())
+                    .context("decode ssh.stream_closed")
+            })
+            .collect()
+    };
+    let dialed = decode_closed(&dialer_entries)?;
+    let served = decode_closed(&target_entries)?;
+    ensure!(
+        dialed.len() == samples && served.len() == samples,
+        "one dialed and one served row per sample: {dialed:?} {served:?}"
+    );
+    ensure!(
+        dialed.iter().all(|p| p.direction == "dialed"
+            && p.peer_device_uuid == TARGET
+            && p.bytes_up == LINE.len() as u64
+            && p.bytes_down == LINE.len() as u64
+            && !p.clean
+            && p.path_kind == "direct"),
+        "every dialed row: one line each way, NOT clean (the connection was closed under it), direct: {dialed:?}"
+    );
+    ensure!(
+        dialed.iter().all(|p| p.dial_kind == "cold"),
+        "the boot's first dial and every re-dial after a revocation closed the connection dial: {dialed:?}"
+    );
+    ensure!(
+        served.iter().all(|p| p.direction == "served"
+            && p.peer_device_uuid == DIALER
+            && p.bytes_up == LINE.len() as u64
+            && p.bytes_down == LINE.len() as u64),
+        "every served row carries the line each way: {served:?}"
+    );
+
+    emit_evidence(
+        "g4-delivery.json",
+        &serde_json::json!({
+            "leg": "g4-delivery-real-pair",
+            "gate": "G4, delivery→teardown (the poll/push-bound phase C5's in-process runs exclude)",
+            "host": short_hostname(),
+            "os": std::env::consts::OS,
+            "snapshot_poll_secs": SNAPSHOT_POLL_SECS,
+            "n": samples,
+            "samples": rows,
+            "delivery_to_client_exit": stats(&delivery_ms),
+            "installed_seqs": seqs,
+            "dialed_rows": dialed.iter().map(|p| serde_json::json!({
+                "dial_kind": p.dial_kind, "path_kind": p.path_kind, "clean": p.clean,
+                "duration_ms": p.duration_ms,
+            })).collect::<Vec<_>>(),
+            "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
+            "notes": [
+                "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
+                "the revoking writes are placed at stratified offsets (k−1)·poll/N after the echo, so the samples span the poller's phase rather than one point of it",
+                "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature",
             ],
         }),
     );

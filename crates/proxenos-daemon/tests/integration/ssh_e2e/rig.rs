@@ -11,7 +11,7 @@
 use crate::common::{LiveDaemon, open_session, round_trip};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use prost::Message as _;
-use proxenos_audit::{AuditLog, AuditQuery};
+use proxenos_audit::{AuditEntry, AuditLog, AuditQuery};
 use proxenos_grants::binding::SshAdmissionBindingV1;
 use proxenos_grants::{Binding, GrantClass, encode_binding};
 use proxenos_mesh::load_or_create_transport_key;
@@ -36,6 +36,10 @@ pub(super) const HOST_KEY_TWO: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2eH
 pub(super) const PATIENCE: Duration = Duration::from_secs(30);
 /// One client invocation's bound.
 pub(super) const CLIENT_PATIENCE: Duration = Duration::from_secs(15);
+/// Both daemons' `snapshot_poll_secs` — the ONE knob behind the grant-set
+/// file poller AND the sweep tick (daemon `mesh.rs`); the G4 delivery
+/// sample is bounded by it.
+pub(super) const SNAPSHOT_POLL_SECS: u64 = 1;
 
 pub(super) fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -73,10 +77,15 @@ pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u
         .encode_to_vec()
 }
 
-/// The seq-1 grant set: ONE uncounted `SshAdmissionV1 { [DIALER] →
-/// "ssh" }` record for the target, subject = the target plane's latched
-/// user.
-pub(super) fn grant_set_bytes(root: &MeshRoot, subject_user: &str) -> Vec<u8> {
+/// A grant set at `seq`: with the ONE uncounted `SshAdmissionV1 {
+/// [DIALER] → "ssh" }` record for the target (subject = the target plane's
+/// latched user), or EMPTY — the revocation by omission.
+pub(super) fn grant_set_bytes(
+    root: &MeshRoot,
+    subject_user: &str,
+    seq: u64,
+    with_grant: bool,
+) -> Vec<u8> {
     let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
         dialer_device_uuids: vec![DIALER.into()],
         target_services: vec!["ssh".into()],
@@ -101,11 +110,11 @@ pub(super) fn grant_set_bytes(root: &MeshRoot, subject_user: &str) -> Vec<u8> {
         .expect("mint record");
     root.sign_grant_set(
         GRANT_SET_PROFILE_V1,
-        1,
+        seq,
         now_unix(),
         None,
         None,
-        vec![record],
+        if with_grant { vec![record] } else { vec![] },
     )
     .expect("sign set")
     .encode_to_vec()
@@ -162,6 +171,54 @@ async fn spawn_stub_sshd(banner: &'static [u8]) -> Result<u16> {
     Ok(port)
 }
 
+/// The held stand-in (gortyn/2.3 C6): echoes everything, never closes —
+/// a session against it ends only when the TARGET tears it down (or the
+/// client is killed): the "not a netcat" client keeps relaying after
+/// stdin EOF.
+pub(super) async fn spawn_echo_held_sshd() -> Result<u16> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .context("bind the held stand-in sshd")?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut r, mut w) = sock.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    Ok(port)
+}
+
+/// A `proxenos-ssh dial` still running: stdin OPEN (the session is held),
+/// the pipes in the caller's hands. `kill_on_drop`.
+pub(super) struct HeldClient {
+    pub(super) child: tokio::process::Child,
+    pub(super) stdin: tokio::process::ChildStdin,
+    pub(super) stdout: tokio::process::ChildStdout,
+    pub(super) stderr: tokio::process::ChildStderr,
+}
+
+pub(super) fn spawn_client_held(bin: &Path, state_dir: &Path, host: &str) -> Result<HeldClient> {
+    let mut child = tokio::process::Command::new(bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(["dial", host])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("spawn proxenos-ssh (held)")?;
+    Ok(HeldClient {
+        stdin: child.stdin.take().expect("piped stdin"),
+        stdout: child.stdout.take().expect("piped stdout"),
+        stderr: child.stderr.take().expect("piped stderr"),
+        child,
+    })
+}
+
 /// Write a measurement transcript iff `PROXENOS_SPIKE_EVIDENCE_DIR` is
 /// set — the spike's collection seam (`grants/spike.rs` keeps its own
 /// copy; the two test trees stay independent). The default run is silent.
@@ -214,8 +271,8 @@ pub(super) async fn wait_installed(
     }
 }
 
-/// Poll tag 99 until the target's plane holds the seq-1 set.
-pub(super) async fn wait_grant_seq_1(d: &mut LiveDaemon) -> Result<()> {
+/// Poll tag 99 until the target's plane holds the set at `seq`.
+pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<()> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let id = d.req_id();
@@ -229,12 +286,12 @@ pub(super) async fn wait_grant_seq_1(d: &mut LiveDaemon) -> Result<()> {
             proto::server_frame::Body::QueryInstalledGrants(r) => r,
             other => bail!("unexpected tag-99 answer: {other:?}"),
         };
-        if r.installed_set.as_ref().is_some_and(|s| s.seq == 1) {
+        if r.installed_set.as_ref().is_some_and(|s| s.seq == seq) {
             return Ok(());
         }
         ensure!(
             Instant::now() < deadline,
-            "the seq-1 grant set did not install within {PATIENCE:?}: {r:?}"
+            "the seq-{seq} grant set did not install within {PATIENCE:?}: {r:?}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -316,6 +373,14 @@ pub(super) struct Pair {
     pub(super) pin_path: std::path::PathBuf,
     pub(super) host_key_pub: std::path::PathBuf,
     pub(super) host: String,
+    /// The target's grant-set file — the real poller's input (C6 writes
+    /// later seqs to it).
+    pub(super) grant_set_path: std::path::PathBuf,
+    /// The dev_software root that signed the snapshot and the seq-1 set;
+    /// later sets must come from the same signer.
+    pub(super) root: MeshRoot,
+    /// The target plane's latched subject user (the seq-1 set's subject).
+    pub(super) subject_user: String,
     // Held for their lifetimes: the shared root/snapshot dir.
     _shared: TempDir,
 }
@@ -350,7 +415,7 @@ pub(super) async fn boot_pair(
     std::fs::write(&host_key_pub, host_key_pub_contents)?;
 
     let shared_mesh = format!(
-        "root_pub_path = {:?}\nsnapshot_path = {:?}\nsnapshot_poll_secs = 1\n\
+        "root_pub_path = {:?}\nsnapshot_path = {:?}\nsnapshot_poll_secs = {SNAPSHOT_POLL_SECS}\n\
          verifier_policy = \"allow-dev-software\"\nrelay_urls = []\nlan_discovery = false\n",
         root_pub, snapshot
     );
@@ -383,11 +448,12 @@ pub(super) async fn boot_pair(
         target_status.bound_addrs
     );
 
+    let grant_set_path = target.state_dir.path().join("mesh/grant-set.bin");
     std::fs::write(
-        target.state_dir.path().join("mesh/grant-set.bin"),
-        grant_set_bytes(&root, &session.user_id),
+        &grant_set_path,
+        grant_set_bytes(&root, &session.user_id, 1, true),
     )?;
-    wait_grant_seq_1(&mut target).await?;
+    wait_grant_seq(&mut target, 1).await?;
 
     let hints_toml: Vec<String> = hints.iter().map(|h| format!("{h:?}")).collect();
     write_config(
@@ -410,8 +476,21 @@ pub(super) async fn boot_pair(
         dialer_state,
         host_key_pub,
         host: format!("{TARGET}.mesh"),
+        grant_set_path,
+        root,
+        subject_user: session.user_id,
         _shared: shared,
     })
+}
+
+/// Both ends' whole audit trails `(dialer, target)`, sequence-ascending,
+/// after a graceful shutdown of both daemons.
+pub(super) async fn audit_entries(pair: &mut Pair) -> Result<(Vec<AuditEntry>, Vec<AuditEntry>)> {
+    let (_dialer_store, dialer_audit) = pair.dialer.shutdown_and_open_audit().await?;
+    let (_target_store, target_audit) = pair.target.shutdown_and_open_audit().await?;
+    let dialer = dialer_audit.query(AuditQuery::default()).await?;
+    let target = target_audit.query(AuditQuery::default()).await?;
+    Ok((dialer, target))
 }
 
 /// Both ends' `ssh.stream_closed` rows, decoded, after a graceful
@@ -423,9 +502,7 @@ pub(super) async fn closed_rows(
     Vec<audit_proto::CapabilityIssuedPayload>,
     Vec<audit_proto::SshStreamClosedPayload>,
 )> {
-    let (_dialer_store, dialer_audit) = pair.dialer.shutdown_and_open_audit().await?;
-    let (_target_store, target_audit) = pair.target.shutdown_and_open_audit().await?;
-    let dialer_entries = dialer_audit.query(AuditQuery::default()).await?;
+    let (dialer_entries, target_entries) = audit_entries(pair).await?;
     let dialed = dialer_entries
         .iter()
         .filter(|e| e.event_kind == "ssh.stream_closed")
@@ -437,9 +514,7 @@ pub(super) async fn closed_rows(
         .map(|e| audit_proto::CapabilityIssuedPayload::decode(e.payload.as_slice()).unwrap())
         .filter(|p| p.grant_kind == "ssh_dial")
         .collect();
-    let served = target_audit
-        .query(AuditQuery::default())
-        .await?
+    let served = target_entries
         .iter()
         .filter(|e| e.event_kind == "ssh.stream_closed")
         .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
