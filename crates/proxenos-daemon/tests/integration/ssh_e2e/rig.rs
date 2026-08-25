@@ -599,6 +599,148 @@ pub(super) fn free_port() -> Result<u16> {
         .port())
 }
 
+/// A real, unprivileged OpenSSH `sshd` on loopback (the 2.2 C8 live rig,
+/// lifted in 2.3 C8): throwaway host + client keys under `dir`,
+/// `authorized_keys` = the client key, no PAM / passwords, an `sftp`
+/// subsystem when the binary resolves. Killed on drop.
+pub(super) struct LiveSshd {
+    pub(super) port: u16,
+    /// The served `ssh_host_ed25519_key.pub` contents (the pin material).
+    pub(super) host_key_pub_contents: String,
+    pub(super) client_key: std::path::PathBuf,
+    pub(super) sftp_server: Option<std::path::PathBuf>,
+    pub(super) log_path: std::path::PathBuf,
+    _child: tokio::process::Child,
+}
+
+pub(super) async fn spawn_live_sshd(dir: &Path) -> Result<LiveSshd> {
+    let sshd = sshd_path().context("sshd not found (checked by the skip reason)")?;
+    let host_key = dir.join("hostkey");
+    let client_key = dir.join("clientkey");
+    keygen(&host_key)?;
+    keygen(&client_key)?;
+    std::fs::copy(dir.join("clientkey.pub"), dir.join("authorized_keys"))?;
+    let port = free_port()?;
+    let mut sshd_config = format!(
+        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+         PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
+         KbdInteractiveAuthentication no\n",
+        host_key.display(),
+        dir.join("authorized_keys").display()
+    );
+    let sftp_server = sftp_server_path();
+    if let Some(sftp) = &sftp_server {
+        sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
+    }
+    let sshd_config_path = dir.join("sshd_config");
+    std::fs::write(&sshd_config_path, &sshd_config)?;
+    let log_path = dir.join("sshd.log");
+    let sshd_log = std::fs::File::create(&log_path)?;
+    let child = tokio::process::Command::new(&sshd)
+        .args(["-D", "-e", "-f"])
+        .arg(&sshd_config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(sshd_log)
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("spawn {}", sshd.display()))?;
+    let deadline = Instant::now() + PATIENCE;
+    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_err()
+    {
+        ensure!(
+            Instant::now() < deadline,
+            "sshd did not listen on {port} within {PATIENCE:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(LiveSshd {
+        port,
+        host_key_pub_contents: std::fs::read_to_string(dir.join("hostkey.pub"))?,
+        client_key,
+        sftp_server,
+        log_path,
+        _child: child,
+    })
+}
+
+/// The include the REAL `proxenos-ssh enable` writes, never a hand copy
+/// (a hand-copied block drifted three times in one PR): HOME is a
+/// directory under `dir` (never the real one), so `enable` lands
+/// `<home>/.ssh/config.d/proxenos`; the ONE rewrite is the dialer's
+/// `--state-dir`, inserted after the quoted executable on both hook
+/// lines, and that result is what `-F` includes. The caller's own lines —
+/// identity, the throwaway known_hosts files, batch mode — live in the
+/// `target` alias stanza; the include supplies the hooks and the host-key
+/// policy. Returns the `-F` config path.
+pub(super) async fn enable_derived_ssh_config(
+    pair: &Pair,
+    dir: &Path,
+    client_key: &Path,
+    user: &str,
+) -> Result<std::path::PathBuf> {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home)?;
+    let enable = tokio::time::timeout(
+        PATIENCE,
+        tokio::process::Command::new(&pair.client)
+            .arg("enable")
+            .env("HOME", &home)
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow!("proxenos-ssh enable did not exit within {PATIENCE:?}"))??;
+    ensure!(
+        enable.status.success(),
+        "proxenos-ssh enable: {}",
+        String::from_utf8_lossy(&enable.stderr)
+    );
+    let generated = std::fs::read_to_string(home.join(".ssh/config.d/proxenos"))?;
+    // `enable` names the canonical executable; the rewrite must too.
+    let exe = pair.client.canonicalize()?;
+    let mut rewritten = generated.clone();
+    for hook in ["dial", "known-hosts"] {
+        let from = format!("\"{}\" {hook} ", exe.display());
+        let to = format!(
+            "\"{}\" --state-dir \"{}\" {hook} ",
+            exe.display(),
+            pair.dialer_state.display()
+        );
+        ensure!(
+            generated.matches(&from).count() == 2,
+            "both blocks carry the {hook} hook: {generated}"
+        );
+        rewritten = rewritten.replace(&from, &to);
+    }
+    ensure!(
+        rewritten.lines().any(|l| l.starts_with("Match host \""))
+            && rewritten
+                .lines()
+                .any(|l| l.starts_with("Match final host \"")),
+        "the rewritten include keeps both Match blocks: {rewritten}"
+    );
+    let include = dir.join("proxenos-include");
+    std::fs::write(&include, &rewritten)?;
+    let config = dir.join("ssh_config");
+    std::fs::write(
+        &config,
+        format!(
+            "Include \"{}\"\n\
+             Host target\n    HostName {host}\n    HostKeyAlias proxenos-e2e-alias\n\
+             \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
+             \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
+             \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
+            include.display(),
+            host = pair.host,
+            key = client_key.display(),
+        ),
+    )?;
+    Ok(config)
+}
+
 pub(super) struct SshRun {
     pub(super) args: Vec<String>,
     pub(super) code: i32,

@@ -18,9 +18,10 @@ use prost::Message as _;
 use proxenos_capabilities::{CapabilityGrant, encode_grant};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// The one line every session carries; its echo is the session's end.
@@ -680,6 +681,174 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
                 "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
                 "the revoking writes are placed at stratified offsets (k−1)·poll/N after the echo, so the samples span the poller's phase rather than one point of it",
                 "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature",
+            ],
+        }),
+    );
+    Ok(())
+}
+
+/// The probe's keystroke count: 200 at 100 ms = 20 s of steady typing.
+const PROBE_SAMPLES: u32 = 200;
+const PROBE_INTERVAL_MS: u32 = 100;
+
+fn workspace_root() -> Result<PathBuf> {
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    while !root.join("Cargo.lock").exists() {
+        ensure!(
+            root.pop(),
+            "workspace root not found above CARGO_MANIFEST_DIR"
+        );
+    }
+    Ok(root)
+}
+
+/// **G6 — the local twin of the relay-RTT harness (opt-in, DIRECT only).**
+/// The C7 probe pointed at a stock `ssh -F <cfg> target cat` through the
+/// REAL ProxyCommand over the local pair (the 2.2 live rig: a real sshd,
+/// the `enable`-derived include), `PROBE_SAMPLES` keystrokes at
+/// `PROBE_INTERVAL_MS`; the dialed audit row supplies what the probe
+/// cannot see — `path_kind` and the door's own byte tallies — and the
+/// two merge into `g6-local.json` in the M1.4 pair-stats shape
+/// (`direct: {median_ms, p95_ms, n}`, `relay: null`) plus bytes per
+/// keystroke, the relay cost model's input. 2.3 records DIRECT only and
+/// says so; the relay column is 2.4's on the real pair through fsn1.
+/// Behind `PROXENOS_LIVE_SSH_TESTS` (needs OpenSSH + sshd) and a `node`
+/// or `bun` on PATH; `skip:` with the reason otherwise. Causal asserts:
+/// the probe survived with nothing lost (a loopback pair drops nothing);
+/// exactly one dialed and one served row, both carrying bytes both ways;
+/// the row is `direct`. No RTT is asserted.
+#[tokio::test]
+async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = live_ssh_skip_reason() {
+        eprintln!("skip: {reason}");
+        return Ok(());
+    }
+    let Some(client) = locate_proxenos_ssh_bin() else {
+        eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+        return Ok(());
+    };
+    let Some(runtime) = which("node").or_else(|| which("bun")) else {
+        eprintln!(
+            "skip: neither node nor bun on PATH (rtt-probe.mjs is a Node-compatible ES module)"
+        );
+        return Ok(());
+    };
+    let probe = workspace_root()?.join("tools/gortyn-m23/rtt-probe.mjs");
+    ensure!(probe.is_file(), "the probe is at {}", probe.display());
+    let user = std::env::var("USER").context("USER is unset")?;
+
+    let live = TempDir::new()?;
+    let sshd = spawn_live_sshd(live.path()).await?;
+    let mut pair = boot_pair(client, sshd.port, &sshd.host_key_pub_contents).await?;
+    let config = enable_derived_ssh_config(&pair, live.path(), &sshd.client_key, &user).await?;
+
+    let samples_path = live.path().join("g6-samples.jsonl");
+    let phases_path = live.path().join("g6-phases.jsonl");
+    let run = tokio::time::timeout(
+        PATIENCE * 2,
+        tokio::process::Command::new(&runtime)
+            .arg(&probe)
+            .args(["--interval", &PROBE_INTERVAL_MS.to_string()])
+            .args(["--samples", &PROBE_SAMPLES.to_string()])
+            .args(["--relay", "none"])
+            .arg("--out")
+            .arg(&samples_path)
+            .arg("--phases")
+            .arg(&phases_path)
+            .arg("--")
+            .arg("ssh")
+            .arg("-F")
+            .arg(&config)
+            .args(["target", "cat"])
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .map_err(|_| anyhow!("the probe did not finish within {:?}", PATIENCE * 2))??;
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let summary: serde_json::Value =
+        serde_json::from_str(stdout.lines().last().ok_or_else(|| {
+            anyhow!(
+                "the probe printed no summary: {}",
+                String::from_utf8_lossy(&run.stderr)
+            )
+        })?)
+        .context("the probe's summary line is JSON")?;
+    ensure!(
+        run.status.success() && summary["survived"] == true,
+        "the probe's session survived: status {:?} summary {summary} stderr {}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let keystrokes = summary["keystrokes"].as_u64().unwrap_or(0);
+    ensure!(
+        keystrokes == u64::from(PROBE_SAMPLES) && summary["echoes_lost"] == 0,
+        "a loopback pair echoes every keystroke: {summary}"
+    );
+    ensure!(
+        summary["exit"]["code"] == 0,
+        "ssh exits 0 after the probe closes stdin (cat's EOF): {summary}"
+    );
+
+    let (dialed, issued, served) = closed_rows(&mut pair).await?;
+    ensure!(
+        dialed.len() == 1 && served.len() == 1 && issued.len() == 1,
+        "one ssh session through the door: {dialed:?} {served:?} {issued:?}"
+    );
+    let row = &dialed[0];
+    ensure!(
+        row.direction == "dialed"
+            && row.peer_device_uuid == TARGET
+            && row.bytes_up > 0
+            && row.bytes_down > 0,
+        "the dialed row carries the session's bytes both ways: {row:?}"
+    );
+    ensure!(
+        row.path_kind == "direct",
+        "loopback iroh is a direct path: {row:?}"
+    );
+    let per_keystroke = |bytes: u64| bytes as f64 / keystrokes as f64;
+
+    emit_evidence(
+        "g6-local.json",
+        &serde_json::json!({
+            "leg": "g6-local-direct",
+            "gate": "G6, the local twin: DIRECT only — the relay column is 2.4's on the real pair through fsn1",
+            "host": short_hostname(),
+            "os": std::env::consts::OS,
+            "ssh_version": ssh_version(),
+            "runtime": summary["runtime"],
+            "interval_ms": PROBE_INTERVAL_MS,
+            "keystrokes": keystrokes,
+            "echoed": summary["echoed"],
+            "echoes_lost": summary["echoes_lost"],
+            "direct": {
+                "median_ms": summary["rtt_ms"]["p50"],
+                "p95_ms": summary["rtt_ms"]["p95"],
+                "max_ms": summary["rtt_ms"]["max"],
+                "n": summary["rtt_ms"]["n"],
+            },
+            "relay": serde_json::Value::Null,
+            "max_inter_echo_gap_ms": summary["max_inter_echo_gap_ms"],
+            "path_kind": row.path_kind,
+            "dial_kind": row.dial_kind,
+            "clean": row.clean,
+            "stream_duration_ms": row.duration_ms,
+            "bytes_up": row.bytes_up,
+            "bytes_down": row.bytes_down,
+            "bytes_per_keystroke_up": per_keystroke(row.bytes_up),
+            "bytes_per_keystroke_down": per_keystroke(row.bytes_down),
+            "served_bytes_up": served[0].bytes_up,
+            "served_bytes_down": served[0].bytes_down,
+            "cost_model": {
+                "formula": "relay egress per session ≈ keystrokes × (bytes_per_keystroke_up + bytes_per_keystroke_down), the door's tallies at the SSH transport layer (KEX, MAC, padding included); the relay's budget is the provider allowance (ADR 0028, the H3c rule) — 2.4 fills the relay column and the per-seat monthly figure on the real pair",
+                "filled_in": "2.4",
+            },
+            "notes": [
+                "the probe's session is the pair's FIRST dial (no warm-up), so dial_kind is cold and the byte tallies include the SSH handshake",
+                "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count: one keystroke line is 2–4 bytes of payload and ~36+ bytes on the wire each way",
+                "no RTT is asserted — the asserts are survived, nothing lost, one row per end, direct",
             ],
         }),
     );

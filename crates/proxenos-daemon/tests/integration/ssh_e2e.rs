@@ -89,10 +89,8 @@ mod rig;
 mod two_proxd {
     use super::rig::*;
     use crate::common::{locate_proxenos_ssh_bin, serial_guard};
-    use anyhow::{Context as _, Result, anyhow, ensure};
+    use anyhow::{Context as _, Result, ensure};
     use std::path::Path;
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     #[tokio::test]
@@ -283,122 +281,16 @@ mod two_proxd {
         let sshd = sshd_path().expect("checked by the skip reason");
         let user = std::env::var("USER").context("USER is unset")?;
 
-        // ---- A real, unprivileged sshd on loopback ----
+        // ---- A real, unprivileged sshd on loopback; the pair splicing to
+        // it and serving its real .pub; the include the REAL `enable`
+        // writes (rig.rs, lifted in 2.3 C8) ----
         let live = TempDir::new()?;
-        let host_key = live.path().join("hostkey");
-        let client_key = live.path().join("clientkey");
-        keygen(&host_key)?;
-        keygen(&client_key)?;
-        std::fs::copy(
-            live.path().join("clientkey.pub"),
-            live.path().join("authorized_keys"),
-        )?;
-        let sshd_port = free_port()?;
-        let mut sshd_config = format!(
-            "Port {sshd_port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
-             PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
-             KbdInteractiveAuthentication no\n",
-            host_key.display(),
-            live.path().join("authorized_keys").display()
-        );
-        let sftp_server = sftp_server_path();
-        if let Some(sftp) = &sftp_server {
-            sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
-        }
-        let sshd_config_path = live.path().join("sshd_config");
-        std::fs::write(&sshd_config_path, &sshd_config)?;
-        let sshd_log = std::fs::File::create(live.path().join("sshd.log"))?;
-        let _sshd = tokio::process::Command::new(&sshd)
-            .args(["-D", "-e", "-f"])
-            .arg(&sshd_config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(sshd_log)
-            .kill_on_drop(true)
-            .spawn()
-            .with_context(|| format!("spawn {}", sshd.display()))?;
-        let deadline = Instant::now() + PATIENCE;
-        while tokio::net::TcpStream::connect(("127.0.0.1", sshd_port))
-            .await
-            .is_err()
-        {
-            ensure!(
-                Instant::now() < deadline,
-                "sshd did not listen on {sshd_port} within {PATIENCE:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let host_key_pub_contents = std::fs::read_to_string(live.path().join("hostkey.pub"))?;
-
-        // ---- The pair, splicing to that sshd and serving its real .pub ----
+        let live_sshd = spawn_live_sshd(live.path()).await?;
+        let (sshd_port, sftp_server) = (live_sshd.port, live_sshd.sftp_server.clone());
+        let host_key_pub_contents = live_sshd.host_key_pub_contents.clone();
         let mut pair = boot_pair(client, sshd_port, &host_key_pub_contents).await?;
-
-        // ---- The include the REAL `enable` writes, never a hand copy ----
-        // A hand-copied block drifted three times in one PR. HOME is a
-        // directory under the test's temp dir (never the real one), so
-        // `enable` lands `<home>/.ssh/config.d/proxenos`; the ONE rewrite is
-        // the dialer's `--state-dir`, inserted after the quoted executable on
-        // both hook lines, and that result is what `-F` includes.
-        let home = live.path().join("home");
-        std::fs::create_dir_all(&home)?;
-        let enable = tokio::time::timeout(
-            PATIENCE,
-            tokio::process::Command::new(&pair.client)
-                .arg("enable")
-                .env("HOME", &home)
-                .stdin(Stdio::null())
-                .output(),
-        )
-        .await
-        .map_err(|_| anyhow!("proxenos-ssh enable did not exit within {PATIENCE:?}"))??;
-        ensure!(
-            enable.status.success(),
-            "proxenos-ssh enable: {}",
-            String::from_utf8_lossy(&enable.stderr)
-        );
-        let generated = std::fs::read_to_string(home.join(".ssh/config.d/proxenos"))?;
-        // `enable` names the canonical executable; the rewrite must too.
-        let exe = pair.client.canonicalize()?;
-        let mut rewritten = generated.clone();
-        for hook in ["dial", "known-hosts"] {
-            let from = format!("\"{}\" {hook} ", exe.display());
-            let to = format!(
-                "\"{}\" --state-dir \"{}\" {hook} ",
-                exe.display(),
-                pair.dialer_state.display()
-            );
-            ensure!(
-                generated.matches(&from).count() == 2,
-                "both blocks carry the {hook} hook: {generated}"
-            );
-            rewritten = rewritten.replace(&from, &to);
-        }
-        ensure!(
-            rewritten.lines().any(|l| l.starts_with("Match host \""))
-                && rewritten
-                    .lines()
-                    .any(|l| l.starts_with("Match final host \"")),
-            "the rewritten include keeps both Match blocks: {rewritten}"
-        );
-        let include = live.path().join("proxenos-include");
-        std::fs::write(&include, &rewritten)?;
-        // The test's own lines — identity, the throwaway known_hosts files,
-        // batch mode — live in the alias stanza; the include supplies the
-        // hooks and the host-key policy.
-        let config = live.path().join("ssh_config");
-        std::fs::write(
-            &config,
-            format!(
-                "Include \"{}\"\n\
-                 Host target\n    HostName {host}\n    HostKeyAlias proxenos-e2e-alias\n\
-                 \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
-                 \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
-                 \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
-                include.display(),
-                host = pair.host,
-                key = client_key.display(),
-            ),
-        )?;
+        let config =
+            enable_derived_ssh_config(&pair, live.path(), &live_sshd.client_key, &user).await?;
 
         let mut runs: Vec<SshRun> = Vec::new();
         // ssh target true — the first connect pins the real host key.
@@ -536,9 +428,7 @@ mod two_proxd {
             text.push_str("\n## ssh -vvv target true (stderr)\n");
             text.push_str(&transcript);
             text.push_str("\n## sshd -e log\n");
-            text.push_str(
-                &std::fs::read_to_string(live.path().join("sshd.log")).unwrap_or_default(),
-            );
+            text.push_str(&std::fs::read_to_string(&live_sshd.log_path).unwrap_or_default());
             let path = Path::new(&dir).join(format!("M2.2-live-ssh-{hostname}.txt"));
             std::fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
             eprintln!("transcript: {}", path.display());
