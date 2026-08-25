@@ -626,7 +626,16 @@ struct TwoSeatRig {
 }
 
 impl TwoSeatRig {
+    /// Both ticks parked at an hour: teardown attribution is the install
+    /// WAKE's (the P2-2 e2e and the G4 run A).
     async fn start() -> Self {
+        Self::start_with(Duration::from_secs(3600)).await
+    }
+
+    /// `target_tick` is the TARGET supervisor's poll tick — the only tick
+    /// that sweeps served connections; the dialer's stays parked (its tick
+    /// sweeps nothing this rig admits). The G4 run B sets it short.
+    async fn start_with(target_tick: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let seat_key_path = dir.path().join("seat/mesh/transport.key");
         let seat_ep = load_or_create_transport_key(&seat_key_path)
@@ -697,8 +706,7 @@ impl TwoSeatRig {
                 degraded_misses: 2,
                 gone_misses: 4,
             },
-            // Parked: teardown attribution must be the install WAKE's.
-            poll_interval: Duration::from_secs(3600),
+            poll_interval: target_tick,
             static_peers: vec![],
             coordinators: vec![],
             lan_discovery: false,
@@ -850,6 +858,40 @@ impl TwoSeatRig {
         })
         .await
         .unwrap_or_else(|_| panic!("the {direction} flow row arrives"))
+    }
+
+    /// Await at least `count` `ssh.stream_closed` rows of `direction` in
+    /// `sink`, returned in append order — the sampled runs read the k-th.
+    async fn await_flow_rows(
+        sink: &SinkAudit,
+        direction: &str,
+        count: usize,
+    ) -> Vec<proxenos_proto::audit::SshStreamClosedPayload> {
+        use proxenos_audit::AuditPayload as _;
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let rows: Vec<_> = {
+                    let events = sink.0.lock().unwrap();
+                    events
+                        .iter()
+                        .filter(|e| e.kind == proxenos_proto::audit::SshStreamClosedPayload::KIND)
+                        .map(|e| {
+                            proxenos_proto::audit::SshStreamClosedPayload::decode(
+                                e.payload.as_slice(),
+                            )
+                            .expect("decode flow row")
+                        })
+                        .filter(|p| p.direction == direction)
+                        .collect()
+                };
+                if rows.len() >= count {
+                    return rows;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{count} {direction} flow rows arrive"))
     }
 
     async fn stop(self) {
@@ -1011,4 +1053,160 @@ async fn e2e_a_dead_conn_re_dials_and_the_second_session_splices() {
 
     drop(second);
     rig.stop().await;
+}
+
+// =============================================================================
+// G4 sampled runs (gortyn/2.3 P2-13): revocation → teardown, N samples
+// =============================================================================
+
+/// `PROXENOS_BASELINE_SAMPLES`: a positive integer, else 3 (the gate's
+/// small run; the collection runner sets 30).
+fn baseline_samples() -> usize {
+    std::env::var("PROXENOS_BASELINE_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(3)
+}
+
+/// Nearest-rank `(p50, p95, max)` in ms over µs samples (`p95` at N = 30
+/// is the second-largest sample; at N ≤ 20 it is the max).
+fn percentiles_ms(samples_us: &[u64]) -> (f64, f64, f64) {
+    let mut sorted = samples_us.to_vec();
+    sorted.sort_unstable();
+    let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).max(1) - 1] as f64 / 1e3;
+    (rank(0.50), rank(0.95), rank(1.0))
+}
+
+/// **G4, sampled** — the P2-2 e2e's revoke-mid-session, N times on fresh
+/// splices, timed at the dialer: `install(2k−1, grant)` (admission needs
+/// no tick — the plane updates synchronously) → a production dial + one
+/// echo → `t0` → `install(2k, empty, wake?)` → the dialer's next read
+/// observes the teardown → `t0.elapsed()`. Run A hands the install gate
+/// the wake with the target's tick parked (the sample is the wake → sweep
+/// → close chain, end to end); run B hands it `None` with a short target
+/// tick (the sample is the backstop, tick-bounded: the sweep's own cost
+/// plus the phase offset to the next tick). Left alone, run B's loop is
+/// phase-LOCKED to the tick — every iteration starts right after a
+/// tick-driven teardown — so the revoking install is placed at stratified
+/// offsets `(k−1)·tick/N` after the echo, sweeping the offset space
+/// instead of sampling one point of it. Every dial after
+/// the first is the dead-connection re-dial (the previous connection was
+/// closed by the revocation, so the dial plane must dial again) and its
+/// row is `cold` by the observable — recorded per sample as a fact and
+/// asserted. Latency is never asserted; `PATIENCE` is the liveness bound.
+async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &str) {
+    let n = baseline_samples();
+    let rig = TwoSeatRig::start_with(target_tick).await;
+    let mut samples_us = Vec::with_capacity(n);
+    let mut phase_offsets_ms = Vec::with_capacity(n);
+    let mut dial_kinds = Vec::with_capacity(n);
+    let mut teardowns = Vec::with_capacity(n);
+    for k in 1..=n {
+        let seq = 2 * k as u64;
+        rig.install(seq - 1, true, false).await;
+        let mut dialed = rig.open_ssh().await;
+        tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
+            .await
+            .expect("write into the splice");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut dialed.stream, &mut echo),
+        )
+        .await
+        .expect("the echo returns")
+        .expect("read the echo");
+        assert_eq!(&echo, b"ping", "sample {k}: payload crossed both ways");
+
+        // Run B only: de-phase the loop from the tick (see above). Run A's
+        // tick is parked; its sample is the wake chain alone.
+        let phase_offset = if wake {
+            Duration::ZERO
+        } else {
+            target_tick.mul_f64((k - 1) as f64 / n as f64)
+        };
+        tokio::time::sleep(phase_offset).await;
+        phase_offsets_ms.push(phase_offset.as_secs_f64() * 1e3);
+
+        let t_install = Instant::now();
+        rig.install(seq, false, wake).await;
+        let mut buf = [0u8; 1];
+        let outcome = tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read(&mut dialed.stream, &mut buf),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!("sample {k}: the revocation must tear the live splice down within {PATIENCE:?}")
+        });
+        let install_to_teardown = t_install.elapsed();
+        let saw_eof = matches!(outcome, Ok(0));
+        assert!(
+            saw_eof || outcome.is_err(),
+            "sample {k}: no further payload crosses after the teardown"
+        );
+        drop(dialed);
+
+        let rows = TwoSeatRig::await_flow_rows(&rig.dialer_audit, "dialed", k).await;
+        let row = &rows[k - 1];
+        assert_eq!(row.bytes_up, 4, "sample {k}: one ping up");
+        assert_eq!(row.bytes_down, 4, "sample {k}: one echo down");
+        assert_eq!(
+            row.dial_kind, "cold",
+            "sample {k}: the first dial after boot, and every re-dial after a revocation closed the connection, dials (P2-13)"
+        );
+        samples_us.push(u64::try_from(install_to_teardown.as_micros()).unwrap_or(u64::MAX));
+        dial_kinds.push(row.dial_kind.clone());
+        teardowns.push(if saw_eof { "eof" } else { "error" });
+    }
+    let (p50_ms, p95_ms, max_ms) = percentiles_ms(&samples_us);
+    emit_evidence(
+        &format!("{leg}.json"),
+        serde_json::json!({
+            "leg": leg,
+            "gate": "G4 (phase-2 numbering; the g3-run-* files beside it are phase-1's G3 — the same install→teardown property, one sample each)",
+            "tick_ms": target_tick.as_millis() as u64,
+            "wake": wake,
+            "n": n,
+            "samples_us": samples_us,
+            "phase_offsets_ms": phase_offsets_ms,
+            "p50_ms": p50_ms,
+            "p95_ms": p95_ms,
+            "max_ms": max_ms,
+            "dial_kinds": dial_kinds,
+            "teardown_observed": teardowns,
+            "summary": summary,
+        }),
+    );
+    rig.stop().await;
+}
+
+/// **G4, run A (sampled) — the install wake.** Target tick parked at an
+/// hour: every teardown within `PATIENCE` is the wake's (splice the wake
+/// out of `install_grant_set` and sample 1 times out).
+#[tokio::test]
+async fn g4_sampled_install_wake_teardown() {
+    g4_sampled_run(
+        "g4-run-a-install-wake",
+        Duration::from_secs(3600),
+        true,
+        "install wake → supervisor sweep → connection close, observed at the dialer's reader; the sweep's own cost",
+    )
+    .await;
+}
+
+/// **G4, run B (sampled) — the tick backstop.** No wake, target tick
+/// 500 ms: every teardown is the every-tick sweep's (park the tick and
+/// sample 1 times out); the revoking installs are stratified over the
+/// tick's phase, so the series spans `[sweep cost, tick + sweep cost]`.
+#[tokio::test]
+async fn g4_sampled_tick_backstop_teardown() {
+    g4_sampled_run(
+        "g4-run-b-tick-backstop",
+        Duration::from_millis(500),
+        false,
+        "tick-bounded: the sweep's own cost + the phase offset to the next tick; the revoking installs are placed at stratified offsets (k−1)·tick/N (phase_offsets_ms) so the samples span the offset space; no wake",
+    )
+    .await;
 }
