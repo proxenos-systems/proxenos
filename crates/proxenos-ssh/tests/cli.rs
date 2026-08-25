@@ -70,15 +70,23 @@ fn a_non_uuid_token_answers_before_any_connect() {
 #[test]
 fn an_unreachable_daemon_is_loud_on_both_doors() {
     let uuid = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    #[cfg(unix)]
+    let (flag, endpoint, needle) = (
+        "--state-dir",
+        "/nonexistent".to_owned(),
+        "/nonexistent/socket-path".to_owned(),
+    );
+    #[cfg(windows)]
+    let (flag, endpoint, needle) = {
+        let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
+        ("--pipe", pipe.clone(), pipe)
+    };
+    let host = format!("{uuid}.mesh");
     for sub in ["dial", "known-hosts"] {
-        let (code, stdout, stderr) =
-            run(&["--state-dir", "/nonexistent", sub, &format!("{uuid}.mesh")]);
+        let (code, stdout, stderr) = run(&[flag, &endpoint, sub, &host]);
         assert_eq!(code, 255, "{sub}");
         assert!(stdout.is_empty(), "{sub}");
         assert!(stderr.starts_with("proxenos-ssh: "), "{sub}: {stderr}");
-        assert!(
-            stderr.contains("/nonexistent/socket-path"),
-            "{sub}: {stderr}"
-        );
+        assert!(stderr.contains(&needle), "{sub}: {stderr}");
     }
 }
