@@ -204,7 +204,8 @@ oMLX/LM Studio on macOS) and launch a harness. See
 [`app/README.md`](app/README.md).
 
 **From source**, build the workspace (see below) and run `proxd`. For a source build the
-operator surface is the `proxenos-test-client` CLI (`recipe launch …`): the seeded
+operator surface is the `proxenos-test-client` CLI (`recipe launch …`) and, for
+fleet SSH, the `proxenos-ssh` ProxyCommand client (`proxenos-ssh enable`): the seeded
 recipes (Claude Code, Pi, OpenCode) need no routing setup (their alias resolves to your
 best available pool), though launching one end-to-end is a few steps. (Claude Code's
 brokered flagship is recorded on all four sandbox backends; Pi and OpenCode are
