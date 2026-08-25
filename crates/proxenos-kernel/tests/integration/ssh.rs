@@ -38,6 +38,9 @@ const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
 const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
 /// `Protocol` (the empty-host_keys skew refusal).
 const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
+/// A successful dial carrying a peer-authored key outside the documented
+/// `"<type> <base64>"` shape.
+const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
 /// A successful dial whose one-byte stream buffer makes partial-write
 /// backpressure deterministic.
 const BACKPRESSURED: &str = "44444444-4444-4444-8444-444444444444";
@@ -117,9 +120,14 @@ impl SshDialer for FakeSshDialer {
                 };
                 let (near, far) = tokio::io::duplex(capacity);
                 self.far_ends.lock().unwrap().push(far);
+                let host_keys = if peer_device_uuid == MALFORMED_KEYS {
+                    vec![format!("{KEY_A} \u{1b}[31mpeer-comment")]
+                } else {
+                    self.host_keys.lock().unwrap().clone()
+                };
                 Ok(SshDialed {
                     stream: Box::new(near),
-                    host_keys: self.host_keys.lock().unwrap().clone(),
+                    host_keys,
                 })
             }
         }
@@ -578,6 +586,38 @@ async fn ssh_dial_an_oversize_stdin_chunk_ends_the_relay_with_error() {
     assert_eq!(closed.reason, "error");
     assert_eq!(closed.bytes_up, 0);
     expect_connection_end(&mut conn).await;
+    rig.h.shutdown().await;
+}
+
+/// A target that violates the host-key line shape is refused before the mode
+/// switch or any pin write. The error is project-authored and identifies only
+/// the position, never the target-authored bytes; the connection stays RPC.
+#[tokio::test]
+async fn ssh_dial_refuses_malformed_peer_keys_without_poisoning_the_store() {
+    let rig = start_rig(true, true).await;
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[MALFORMED_KEYS])).await;
+    conn.send(&dial_frame(3, MALFORMED_KEYS, "", &cap))
+        .await
+        .unwrap();
+    let message = expect_error(&mut conn, 3, error_codes::INTERNAL).await;
+    assert_eq!(
+        message,
+        "ssh host-key pin store fault: target served malformed ssh host key at position 1; \
+         expected <type> <base64>"
+    );
+    assert!(
+        !message.contains('\u{1b}'),
+        "peer bytes must not be relayed"
+    );
+    assert!(!rig.pins.path().exists(), "no poisoned pin file");
+    ping_answers(&mut conn, 4).await;
+
+    let mut far = rig.dialer.take_far_end();
+    let mut byte = [0];
+    assert_eq!(far.read(&mut byte).await.unwrap(), 0, "no bytes crossed");
+    drop(conn);
     rig.h.shutdown().await;
 }
 

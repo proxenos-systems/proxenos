@@ -120,10 +120,10 @@ pub enum PinVerdict {
     },
 }
 
-/// Why the pin store could not answer. Every variant is a daemon-side
+/// Why the pin store could not answer safely. Every variant is a pre-switch
 /// fault the door maps to `internal` — a pin store that cannot be read is
-/// never "no pin" (fail-closed: an unreadable or hand-mangled file refuses
-/// dials rather than silently re-pinning).
+/// never "no pin", and malformed peer material is never persisted
+/// (fail-closed rather than silently re-pinning or poisoning the file).
 #[derive(Debug, thiserror::Error)]
 pub enum PinError {
     /// Filesystem I/O on the pin file or its directory.
@@ -139,6 +139,15 @@ pub enum PinError {
     /// refuses an empty acceptance as version skew.
     #[error("the target served no host keys; nothing to pin")]
     EmptyServedSet,
+    /// One peer-provided host-key line was not exactly `"<type> <base64>"`.
+    /// The position is safe to report; the untrusted line itself is not.
+    #[error(
+        "target served malformed ssh host key at position {position}; expected <type> <base64>"
+    )]
+    MalformedServedKey {
+        /// 1-based position in the served key list.
+        position: usize,
+    },
     /// A non-comment line that is not `<uuid>.mesh <type> <base64>`.
     #[error("malformed ssh host-key pin file {path} at line {line}")]
     Malformed {
@@ -216,7 +225,8 @@ impl SshPinStore {
         device_uuid: &str,
         served: &[String],
     ) -> Result<PinVerdict, PinError> {
-        let served = canonical_key_set(served);
+        let served = canonical_key_set(served)
+            .map_err(|position| PinError::MalformedServedKey { position })?;
         if served.is_empty() {
             return Err(PinError::EmptyServedSet);
         }
@@ -279,16 +289,26 @@ impl SshPinStore {
 }
 
 /// Canonicalize a served key set: whitespace-normalized `"<type> <base64>"`
-/// lines, sorted and deduplicated. Empty lines vanish.
-fn canonical_key_set(served: &[String]) -> Vec<String> {
-    let mut keys: Vec<String> = served
-        .iter()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|line| !line.is_empty())
-        .collect();
+/// lines, sorted and deduplicated. Empty lines vanish; any other field count
+/// is refused by its 1-based position before it can make the store unreadable.
+fn canonical_key_set(served: &[String]) -> Result<Vec<String>, usize> {
+    let mut keys = Vec::new();
+    for (index, line) in served.iter().enumerate() {
+        let mut fields = line.split_whitespace();
+        let Some(key_type) = fields.next() else {
+            continue;
+        };
+        let Some(key_b64) = fields.next() else {
+            return Err(index + 1);
+        };
+        if fields.next().is_some() {
+            return Err(index + 1);
+        }
+        keys.push(format!("{key_type} {key_b64}"));
+    }
     keys.sort();
     keys.dedup();
-    keys
+    Ok(keys)
 }
 
 /// `<uuid>.mesh` → the canonical uuid string, or `None` for anything else.
@@ -545,6 +565,22 @@ mod pin_tests {
             PinError::EmptyServedSet
         ));
         assert!(!store.path().exists());
+    }
+
+    #[test]
+    fn a_malformed_served_key_is_refused_before_it_can_poison_the_store() {
+        let (_dir, store) = store();
+        let malformed = format!("{ED} target-authored-comment");
+        assert!(matches!(
+            store
+                .pin_or_verify(SEAT, &served(&[RSA, &malformed]))
+                .unwrap_err(),
+            PinError::MalformedServedKey { position: 2 }
+        ));
+        assert!(
+            !store.path().exists(),
+            "malformed peer material must not create a pin file"
+        );
     }
 
     #[test]
