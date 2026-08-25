@@ -278,6 +278,28 @@ pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
         (true, true) => Outcome::MovedInclude,
         (true, false) => Outcome::Wrote,
     };
+    // A symlink is refused only where a WRITE is due — the rename would
+    // replace the link itself — so a dotfiles-managed config that already
+    // carries the Include (and a linked, byte-identical include) is a
+    // no-op, and the refusal names what to do instead.
+    if write_include && let Some(target) = symlink_target(&include_path)? {
+        bail!(
+            "refusing to replace symbolic link {} -> {}: replace the link with a regular file \
+             (or remove it) and re-run `enable --force`",
+            include_path.display(),
+            target.display()
+        );
+    }
+    if repaired.is_some()
+        && let Some(target) = symlink_target(&config_path)?
+    {
+        bail!(
+            "refusing to replace symbolic link {} -> {target}: add `{INCLUDE_LINE}` as the first \
+             line of {target} by hand, or replace the link with a regular file and re-run",
+            config_path.display(),
+            target = target.display()
+        );
+    }
     let config_mode = (repaired.is_some() && existing.is_some())
         .then(|| std::fs::metadata(&config_path).map(|m| m.permissions()))
         .transpose()
@@ -320,14 +342,28 @@ fn create_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Reads THROUGH a symlink: a dotfiles-managed `config` is read like any
+/// other, so an `enable` that needs no write succeeds on it. Only a write
+/// asks [`symlink_target`]. Absent is a state; every other failure (a
+/// directory, a path under a file, an unreadable file) is an error.
 fn read_optional(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// The write precondition: `write_atomic`'s rename replaces a symlink
+/// ITSELF with a regular file, silently severing a dotfiles link. `Some`
+/// (the link's target, for the refusal) when `path` is a symlink, dangling
+/// included; `None` for a regular file or nothing at all.
+fn symlink_target(path: &Path) -> Result<Option<PathBuf>> {
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            bail!("refusing to replace symbolic link {}", path.display())
-        }
-        Ok(_) => std::fs::read_to_string(path)
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::read_link(path)
             .map(Some)
-            .with_context(|| format!("read {}", path.display())),
+            .with_context(|| format!("readlink {}", path.display())),
+        Ok(_) => Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("inspect {}", path.display())),
     }
@@ -758,6 +794,11 @@ mod tests {
         // error (EISDIR), never "absent".
         assert_eq!(read_optional(&dir.path().join("nope")).unwrap(), None);
         assert!(read_optional(dir.path()).is_err());
+        // A path UNDER a file fails at open (ENOTDIR): the one error kind
+        // that is "absent" is NotFound, not "anything the open refused".
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(read_optional(&file.join("child")).is_err());
     }
 
     /// Both files are inspected before either can be changed. A config that
@@ -780,9 +821,10 @@ mod tests {
     }
 
     /// Atomic rename replaces a symlink itself rather than its target. Refuse
-    /// both managed final-file symlinks up front: silently turning a dotfile
-    /// link into an unrelated regular file loses the operator's source of
-    /// truth, and the include must not land before that refusal.
+    /// both managed final-file symlinks where a write is due: silently
+    /// turning a dotfile link into an unrelated regular file loses the
+    /// operator's source of truth, the include must not land before that
+    /// refusal, and the refusal names the remedy and the link's target.
     #[cfg(unix)]
     #[test]
     fn enable_refuses_managed_file_symlinks_without_replacing_them() {
@@ -798,6 +840,14 @@ mod tests {
 
         let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
         assert!(err.contains("symbolic link"), "{err}");
+        assert!(
+            err.contains(&format!(
+                "add `{INCLUDE_LINE}` as the first line of {} by hand, or replace the link with \
+                 a regular file and re-run",
+                config_target.display()
+            )),
+            "the config remedy names the link target: {err}"
+        );
         assert!(config.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(
             std::fs::read_to_string(&config_target).unwrap(),
@@ -820,6 +870,15 @@ mod tests {
 
         let err = enable(&ssh, &exe(), true).unwrap_err().to_string();
         assert!(err.contains("symbolic link"), "{err}");
+        assert!(
+            err.contains(&format!(
+                "{} -> {}: replace the link with a regular file (or remove it) and re-run \
+                 `enable --force`",
+                include.display(),
+                include_target.display()
+            )),
+            "the include remedy names the link target: {err}"
+        );
         assert!(include.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(
             std::fs::read_to_string(&include_target).unwrap(),
@@ -828,6 +887,62 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(ssh.join("config")).unwrap(),
             "# mine\n"
+        );
+    }
+
+    /// The symlink refusal is a WRITE precondition, not a read one: a
+    /// dotfiles-managed config that already carries the global Include, and
+    /// a linked include whose target is byte-identical, need no write, so
+    /// `enable` reads through both links and reports Unchanged/Unchanged
+    /// with the links intact. (Previously any final-component symlink was
+    /// refused at read time, so `enable` could never succeed on such a box.)
+    #[cfg(unix)]
+    #[test]
+    fn enable_reads_through_managed_file_symlinks_when_nothing_needs_writing() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let config_d = ssh.join("config.d");
+        std::fs::create_dir_all(&config_d).unwrap();
+        let config_target = dir.path().join("dotfiles-ssh-config");
+        let config_text = format!("{INCLUDE_LINE}\nHost mine\n  User me\n");
+        std::fs::write(&config_target, &config_text).unwrap();
+        let config = ssh.join("config");
+        symlink(&config_target, &config).unwrap();
+        let include_target = dir.path().join("dotfiles-proxenos");
+        std::fs::write(&include_target, render_include(&exe()).unwrap()).unwrap();
+        let include = config_d.join("proxenos");
+        symlink(&include_target, &include).unwrap();
+
+        let written = enable(&ssh, &exe(), false).unwrap();
+        assert_eq!(
+            written,
+            vec![
+                Written {
+                    path: include.clone(),
+                    outcome: Outcome::Unchanged
+                },
+                Written {
+                    path: config.clone(),
+                    outcome: Outcome::Unchanged
+                },
+            ]
+        );
+        for link in [&config, &include] {
+            assert!(
+                link.symlink_metadata().unwrap().file_type().is_symlink(),
+                "{} is still a link",
+                link.display()
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&config_target).unwrap(),
+            config_text
+        );
+        assert_eq!(
+            std::fs::read_to_string(&include_target).unwrap(),
+            render_include(&exe()).unwrap()
         );
     }
 
