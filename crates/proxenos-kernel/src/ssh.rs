@@ -669,6 +669,12 @@ mod pin_tests {
     fn the_served_key_size_ceiling_is_exactly_sixteen_kib() {
         let (_dir, store) = store();
         let padded = |len: usize| format!("ssh-ed25519 {}", "A".repeat(len - "ssh-ed25519 ".len()));
+        // The ceilings are pinned as LITERALS, not through the constants:
+        // a test that only says "exactly the constant" moves with the
+        // constant and cannot tell 16 KiB from a typo (the re-sweep's
+        // `16 * 1024` -> `16 + 1024` survivor).
+        assert_eq!(MAX_SERVED_KEY_BYTES, 16384);
+        assert_eq!(MAX_SERVED_KEYS, 16);
         let over = padded(MAX_SERVED_KEY_BYTES + 1);
         let err = store
             .pin_or_verify(SEAT, &served(&[ED, &over]))
