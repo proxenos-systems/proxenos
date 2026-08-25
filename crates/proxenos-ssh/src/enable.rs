@@ -198,40 +198,47 @@ pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
     // a path we cannot represent literally must fail without partial setup.
     let golden = render_include(exe)?;
     let config_d = ssh_dir.join("config.d");
-    create_private_dir(ssh_dir)?;
-    create_private_dir(&config_d)?;
-
     let include_path = config_d.join("proxenos");
-    let include = match read_optional(&include_path)? {
-        Some(existing) if existing == golden => Outcome::Unchanged,
+    let include_existing = read_optional(&include_path)?;
+    let (include, write_include) = match include_existing.as_deref() {
+        Some(existing) if existing == golden => (Outcome::Unchanged, false),
         Some(_) if !force => bail!(
             "{} exists with different content; re-run with --force to overwrite it",
             include_path.display()
         ),
-        _ => {
-            write_atomic(&include_path, &golden, None)?;
-            Outcome::Wrote
-        }
+        _ => (Outcome::Wrote, true),
     };
 
+    // Preflight BOTH final files before the first mutation. In particular, a
+    // hostile/non-UTF-8 config or a symlink must not be discovered only after
+    // the executable hook has already landed.
     let config_path = ssh_dir.join("config");
     let existing = read_optional(&config_path)?;
-    let config = match repair_include(existing.as_deref()) {
+    let repaired = repair_include(existing.as_deref());
+    let config = match &repaired {
         None => Outcome::Unchanged,
-        Some(repaired) => {
-            let outcome = match &existing {
-                Some(text) if text.lines().any(is_covering_include) => Outcome::MovedInclude,
-                _ => Outcome::Wrote,
-            };
-            let mode = existing
-                .is_some()
-                .then(|| std::fs::metadata(&config_path).map(|m| m.permissions()))
-                .transpose()
-                .with_context(|| format!("stat {}", config_path.display()))?;
-            write_atomic(&config_path, &repaired, mode)?;
-            outcome
+        Some(_)
+            if existing
+                .as_ref()
+                .is_some_and(|text| text.lines().any(is_covering_include)) =>
+        {
+            Outcome::MovedInclude
         }
+        Some(_) => Outcome::Wrote,
     };
+    let config_mode = (repaired.is_some() && existing.is_some())
+        .then(|| std::fs::metadata(&config_path).map(|m| m.permissions()))
+        .transpose()
+        .with_context(|| format!("stat {}", config_path.display()))?;
+
+    create_private_dir(ssh_dir)?;
+    create_private_dir(&config_d)?;
+    if write_include {
+        write_atomic(&include_path, &golden, None)?;
+    }
+    if let Some(repaired) = repaired {
+        write_atomic(&config_path, &repaired, config_mode)?;
+    }
 
     Ok(vec![
         Written {
@@ -262,10 +269,15 @@ fn create_private_dir(dir: &Path) -> Result<()> {
 }
 
 fn read_optional(path: &Path) -> Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            bail!("refusing to replace symbolic link {}", path.display())
+        }
+        Ok(_) => std::fs::read_to_string(path)
+            .map(Some)
+            .with_context(|| format!("read {}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+        Err(e) => Err(e).with_context(|| format!("inspect {}", path.display())),
     }
 }
 
@@ -583,6 +595,77 @@ mod tests {
         // error (EISDIR), never "absent".
         assert_eq!(read_optional(&dir.path().join("nope")).unwrap(), None);
         assert!(read_optional(dir.path()).is_err());
+    }
+
+    /// Both files are inspected before either can be changed. A config that
+    /// cannot be decoded must therefore leave the executable hook absent;
+    /// previously the include was written first and the later read error left
+    /// an undisclosed partial setup behind.
+    #[test]
+    fn enable_preflights_an_invalid_config_before_writing_the_include() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(ssh.join("config"), [0xff, 0xfe]).unwrap();
+
+        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        assert!(err.contains("read"), "{err}");
+        assert!(
+            !ssh.join("config.d/proxenos").exists(),
+            "a failed config preflight must not leave an executable hook"
+        );
+    }
+
+    /// Atomic rename replaces a symlink itself rather than its target. Refuse
+    /// both managed final-file symlinks up front: silently turning a dotfile
+    /// link into an unrelated regular file loses the operator's source of
+    /// truth, and the include must not land before that refusal.
+    #[cfg(unix)]
+    #[test]
+    fn enable_refuses_managed_file_symlinks_without_replacing_them() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config_target = dir.path().join("dotfiles-ssh-config");
+        std::fs::write(&config_target, "Host mine\n").unwrap();
+        let config = ssh.join("config");
+        symlink(&config_target, &config).unwrap();
+
+        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(config.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&config_target).unwrap(),
+            "Host mine\n"
+        );
+        assert!(
+            !ssh.join("config.d/proxenos").exists(),
+            "the config refusal happens before the hook write"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let config_d = ssh.join("config.d");
+        std::fs::create_dir_all(&config_d).unwrap();
+        std::fs::write(ssh.join("config"), "# mine\n").unwrap();
+        let include_target = dir.path().join("dotfiles-proxenos");
+        std::fs::write(&include_target, "# hand-edited\n").unwrap();
+        let include = config_d.join("proxenos");
+        symlink(&include_target, &include).unwrap();
+
+        let err = enable(&ssh, &exe(), true).unwrap_err().to_string();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(include.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&include_target).unwrap(),
+            "# hand-edited\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ssh.join("config")).unwrap(),
+            "# mine\n"
+        );
     }
 
     #[test]
