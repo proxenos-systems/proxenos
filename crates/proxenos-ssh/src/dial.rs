@@ -30,8 +30,8 @@ const STDIN_QUEUE: usize = 16;
 /// Backpressure depth from the daemon to stdout. The writer lives on its own
 /// thread so a full ssh read pipe cannot stop the independent stdin direction.
 const STDOUT_QUEUE: usize = 16;
-/// ONE deadline over the three pre-switch RPCs. A hung daemon must fail
-/// the ProxyCommand rather than hang ssh's connect forever.
+/// ONE deadline over daemon connection and the three pre-switch RPCs. A
+/// busy pipe or hung daemon must fail rather than hang ssh's connect forever.
 const PRESWITCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// `SshClosed.reason` for a clean target close — the one zero exit.
 const CLOSE_EOF: &str = "eof";
@@ -58,17 +58,35 @@ impl std::fmt::Display for DaemonError {
 
 impl std::error::Error for DaemonError {}
 
+/// Start the one budget shared by daemon connection and all pre-switch RPCs.
+pub(crate) fn preswitch_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + PRESWITCH_TIMEOUT
+}
+
+/// Run one stage without resetting the shared pre-switch budget.
+pub(crate) async fn before_preswitch_deadline<T>(
+    deadline: tokio::time::Instant,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout_at(deadline, work)
+        .await
+        .map_err(|_| anyhow!("no connection or answer from proxd within {PRESWITCH_TIMEOUT:?}"))?
+}
+
 /// The ProxyCommand: session → SshDial capability → tag 102 → relay.
 /// Returns the process exit code; every pre-switch failure is an `Err`
 /// (the caller prints it and exits 255).
-pub async fn dial(conn: &mut Connection, uuid: &str) -> Result<i32> {
-    tokio::time::timeout(PRESWITCH_TIMEOUT, async {
+pub async fn dial(
+    conn: &mut Connection,
+    uuid: &str,
+    deadline: tokio::time::Instant,
+) -> Result<i32> {
+    before_preswitch_deadline(deadline, async {
         open_session(conn).await?;
         let capability_id = issue_dial_capability(conn, uuid).await?;
         switch_to_relay(conn, uuid, &capability_id).await
     })
-    .await
-    .map_err(|_| anyhow!("no answer from proxd within {PRESWITCH_TIMEOUT:?}"))??;
+    .await?;
     Ok(relay(conn).await)
 }
 
@@ -77,8 +95,12 @@ pub async fn dial(conn: &mut Connection, uuid: &str) -> Result<i32> {
 /// already bound to `uuid`; it matches aliases and non-default ports without
 /// putting OpenSSH's unescaped `%H` token into a shell command. Empty output
 /// is "no pin yet" — exit 0.
-pub async fn known_hosts(conn: &mut Connection, uuid: &str) -> Result<i32> {
-    tokio::time::timeout(PRESWITCH_TIMEOUT, async {
+pub async fn known_hosts(
+    conn: &mut Connection,
+    uuid: &str,
+    deadline: tokio::time::Instant,
+) -> Result<i32> {
+    before_preswitch_deadline(deadline, async {
         open_session(conn).await?;
         let lines = query_known_hosts(conn, uuid).await?;
         let mut out = std::io::stdout().lock();
@@ -91,8 +113,7 @@ pub async fn known_hosts(conn: &mut Connection, uuid: &str) -> Result<i32> {
         let _ = close_session(conn).await;
         Ok::<(), anyhow::Error>(())
     })
-    .await
-    .map_err(|_| anyhow!("no answer from proxd within {PRESWITCH_TIMEOUT:?}"))??;
+    .await?;
     Ok(EXIT_OK)
 }
 
@@ -278,6 +299,28 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
     (size > CHUNK_MAX).then(|| {
         format!("relay: proxd sent an output chunk of {size} bytes; maximum is {CHUNK_MAX}")
     })
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn expired_preswitch_deadline_refuses_work_that_would_later_succeed() {
+        let expired = tokio::time::Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap();
+        let error = before_preswitch_deadline(expired, async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .expect_err("an expired shared deadline must not be reset");
+        assert_eq!(
+            error.to_string(),
+            "no connection or answer from proxd within 30s"
+        );
+    }
 }
 
 /// Pump each relay direction independently. Output backpressure may stop

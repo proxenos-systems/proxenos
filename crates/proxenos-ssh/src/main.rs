@@ -65,8 +65,9 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
         cli::Command::Enable { force } => Ok(run_enable(*force)),
         cli::Command::Dial { host } => {
             let uuid = host_token::parse_host_token(host)?;
-            let mut conn = connect(&args).await?;
-            dial::dial(&mut conn, &uuid).await
+            let deadline = dial::preswitch_deadline();
+            let mut conn = dial::before_preswitch_deadline(deadline, connect(&args)).await?;
+            dial::dial(&mut conn, &uuid, deadline).await
         }
         cli::Command::KnownHosts { host } => {
             let uuid = match host_token::parse_host_token(host) {
@@ -86,8 +87,9 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             // An unreachable daemon is deliberately LOUD (255): a silent
             // empty answer would let ssh fall back to its own policy and
             // degrade the pin to trust-on-first-use.
-            let mut conn = connect(&args).await?;
-            dial::known_hosts(&mut conn, &uuid).await
+            let deadline = dial::preswitch_deadline();
+            let mut conn = dial::before_preswitch_deadline(deadline, connect(&args)).await?;
+            dial::known_hosts(&mut conn, &uuid, deadline).await
         }
     }
 }
