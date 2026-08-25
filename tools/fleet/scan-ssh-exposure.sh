@@ -1,0 +1,389 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# gortyn/2.3 P2-14 (G2) — the fleet SSH-exposure scanner.
+#
+# The BEFORE picture for the phase-2 rollout: for each fleet seat, is its
+# sshd reachable from OFF the box, and what is it bound to ON the box? 2.3
+# records the picture; 2.4's P2-16 flips the Linux/macOS seats to
+# loopback-only and re-runs this with `--expect-loopback` as the gate.
+#
+#   tools/fleet/scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
+#                                    [--seat 'name os target']... [--self-test]
+#
+# Two legs per seat:
+#   external — the seat's ssh target resolved through `ssh -G` (it may be a
+#     `user@host`, or a ~/.ssh/config alias DNS knows nothing about), then
+#     python3 `socket.create_connection` to EVERY resolved address, v4 AND
+#     v6 (the byzantion/1 M1.4 IPv6-escape lesson: a v4-only probe misses a
+#     v6 listener entirely). `open` | `closed` | `absent` | `unresolved`
+#     per family; in gate mode an inconclusive leg FAILS, because "could not
+#     tell" must never read as "not exposed". `nmap -Pn` enriches into
+#     staging when present, never required.
+#   on-node — over `ssh <target>`: Linux `ss -ltnH 'sport = :<port>'`,
+#     macOS `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Classified BY ADDRESS
+#     only: 127.0.0.0/8 + `::1` -> loopback; `0.0.0.0` / `*` / `[::]` ->
+#     wildcard; any other literal -> lan. Mixed bindings: the WORST wins
+#     (wildcard > lan > loopback). Windows seats: the external leg only,
+#     plus the carve-out line — `Get-NetTCPConnection -LocalPort <port>
+#     -State Listen` over tools/fleet/win-pwsh is noted, not driven, in 2.3.
+#
+# The raw `ss`/`lsof`/`nmap` lines (which carry addresses) stay in the
+# staging dir and are deleted on exit. Output is NAMES + CLASS only, in both
+# the table and `--json` — no IPs or FQDNs in committed output (the M2.2
+# seat-name precedent).
+#
+# NOT wrapped in tools/fleet/fleet-lock.sh: the on-node leg is one `ss` /
+# `lsof` invocation, and the README's own rule is "never wrap light
+# commands" — making this queue behind a 40-minute gate is worse than the
+# contention it would avoid. A recorded deviation from the phase kickoff's
+# blanket "take the lock for anything that runs ON a shared box" line.
+#
+# Exit: 0 in record mode (2.3). With --expect-loopback (2.4 gate mode): 0
+# iff every non-Windows seat classifies loopback AND no seat's external leg
+# is open; 1 otherwise.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+port=22
+as_json=0
+expect_loopback=0
+self_test=0
+declare -a cli_seats=()
+# Self-test seam: canned on-node output instead of a real `ssh`. It receives
+# the seat's name and os as arguments.
+on_node_cmd=""
+
+usage() {
+  cat >&2 <<'EOF'
+usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
+                            [--seat 'name os target']... [--self-test]
+  --port N              the sshd port to probe (default 22)
+  --json                emit the class-only report as JSON
+  --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only
+  --seat 'n os tgt'     add a seat inline (repeatable); else FLEET_SEATS from fleet.env
+  --on-node-cmd CMD     run CMD (with name + os appended) instead of ssh — the self-test seam
+  --self-test           hermetic checks (canned ss/lsof, real local listeners); touches no fleet box
+EOF
+  exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --port) port="${2:?}"; shift 2 ;;
+    --json) as_json=1; shift ;;
+    --expect-loopback) expect_loopback=1; shift ;;
+    --seat) cli_seats+=("${2:?}"); shift 2 ;;
+    --on-node-cmd) on_node_cmd="${2:?}"; shift 2 ;;
+    --self-test) self_test=1; shift ;;
+    -h|--help) usage ;;
+    *) echo "unknown argument: $1" >&2; usage ;;
+  esac
+done
+
+stage="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ssh-scan.XXXXXX")"
+helper_pid=""
+# shellcheck disable=SC2329  # invoked by the trap below
+cleanup() {
+  [[ -z "$helper_pid" ]] || kill "$helper_pid" 2>/dev/null || true
+  rm -rf "$stage"
+}
+trap cleanup EXIT INT TERM HUP
+
+# ---- the on-node classifier: raw ss/lsof text on stdin -> one class word ----
+# loopback | wildcard | lan | none. The raw text never leaves this function.
+classify_on_node() {
+  local os="$1"
+  awk -v os="$os" '
+    BEGIN { rank["loopback"]=1; rank["lan"]=2; rank["wildcard"]=3; worst="" }
+    function note(cls) { if (rank[cls] > rank[worst]) worst = cls }
+    {
+      # The local address:port token, out of either format:
+      #   ss -ltnH : LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
+      #   lsof     : sshd 1 root 3u IPv4 0x0 0t0 TCP 127.0.0.1:22 (LISTEN)
+      addr = ""
+      if (os == "linux") { addr = $4 }
+      else { for (i = 1; i < NF; i++) if ($i ~ /:/ && $(i+1) ~ /LISTEN/) { addr = $i; break } }
+      if (addr == "") next
+      sub(/:[0-9]+$/, "", addr)     # [::1]:22 -> [::1], 0.0.0.0:22 -> 0.0.0.0, *:22 -> *
+      sub(/^\[/, "", addr); sub(/\]$/, "", addr)
+      if (addr == "::1" || addr ~ /^127\./) note("loopback")
+      else if (addr == "0.0.0.0" || addr == "::" || addr == "*") note("wildcard")
+      else note("lan")
+    }
+    END { print (worst == "" ? "none" : worst) }
+  '
+}
+
+# ---- the ssh target -> the address the external leg probes ----
+# An ssh target is not a hostname: it may carry `user@`, and it is very often
+# a ~/.ssh/config alias that DNS knows nothing about (`mjolnir`). Asking ssh
+# itself (`ssh -G`) is the only correct resolution — a naive getaddrinfo on
+# the raw target answers `unresolved`, which in a BEFORE picture reads as
+# "not exposed". Falls back to the literal target minus any `user@`.
+resolve_target() {
+  local target="$1" resolved=""
+  resolved="$(ssh -G "$target" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }' || true)"
+  if [[ -n "$resolved" ]]; then printf '%s\n' "$resolved"; else printf '%s\n' "${target#*@}"; fi
+}
+
+# ---- the external leg: every resolved address, BOTH families ----
+# Prints "v4=<state> v6=<state>"; state ∈ open | closed | absent | unresolved.
+external_probe() {
+  local target="$1"
+  python3 - "$target" "$port" <<'PY'
+import socket, sys
+host, port = sys.argv[1], int(sys.argv[2])
+try:
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+except OSError:
+    print("v4=unresolved v6=unresolved"); sys.exit(0)
+state = {}
+for fam, label in ((socket.AF_INET, "v4"), (socket.AF_INET6, "v6")):
+    addrs = [ai[4] for ai in infos if ai[0] == fam]
+    if not addrs:
+        state[label] = "absent"; continue
+    state[label] = "closed"
+    for sa in addrs:
+        s = socket.socket(fam, socket.SOCK_STREAM)
+        s.settimeout(2)
+        try:
+            s.connect(sa)
+            state[label] = "open"
+        except OSError:
+            pass
+        finally:
+            s.close()
+        if state[label] == "open":
+            break
+print(f"v4={state['v4']} v6={state['v6']}")
+PY
+}
+
+# ---- one seat -> SEAT_EXTERNAL + SEAT_CLASS ----
+scan_seat() {
+  local name="$1" os="$2" target="$3" raw addr
+  addr="$(resolve_target "$target")"
+  SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
+  if command -v nmap >/dev/null 2>&1; then
+    nmap -Pn -p"$port" "$addr" >"$stage/nmap-$name.txt" 2>&1 || true
+  fi
+  if [[ "$os" == "windows" ]]; then
+    # The 2.3 carve-out: no on-node leg is driven on Windows seats.
+    SEAT_CLASS="n/a-windows"
+    return
+  fi
+  if [[ -n "$on_node_cmd" ]]; then
+    raw="$(eval "$on_node_cmd" "$name" "$os" 2>>"$stage/errors" || true)"
+  elif [[ "$os" == "linux" ]]; then
+    raw="$(ssh -o BatchMode=yes "$target" "ss -ltnH 'sport = :$port'" 2>>"$stage/errors" || true)"
+  else
+    raw="$(ssh -o BatchMode=yes "$target" "lsof -nP -iTCP:$port -sTCP:LISTEN" 2>>"$stage/errors" || true)"
+  fi
+  if [[ -z "$raw" ]]; then
+    # No listener AND an unreachable box look the same from here; the
+    # external leg disambiguates, so this stays honest rather than guessing.
+    SEAT_CLASS="no-listener-or-unreachable"
+  else
+    SEAT_CLASS="$(printf '%s\n' "$raw" | classify_on_node "$os")"
+  fi
+}
+
+# ---- self-test ----
+if [[ "$self_test" == 1 ]]; then
+  fail=0
+  checks=0
+  chk() {
+    checks=$((checks + 1))
+    if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
+    else printf 'FAIL  %s: got %q, want %q\n' "$1" "$2" "$3" >&2; fail=1; fi
+  }
+
+  # (1) the classifier, BOTH OS formats, from one host's canned output.
+  lo_ss='LISTEN 0 128 127.0.0.1:22 0.0.0.0:*'
+  wild_ss='LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
+LISTEN 0 128 [::]:22 [::]:*'
+  lan_ss='LISTEN 0 128 192.168.1.9:22 0.0.0.0:*'
+  lo6_ss='LISTEN 0 128 [::1]:22 [::]:*'
+  lo_lsof='COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
+sshd 1 root 3u IPv4 0x0 0t0 TCP 127.0.0.1:22 (LISTEN)
+sshd 1 root 4u IPv6 0x0 0t0 TCP [::1]:22 (LISTEN)'
+  wild_lsof='sshd 1 root 3u IPv4 0x0 0t0 TCP *:22 (LISTEN)'
+  lan_lsof='sshd 1 root 3u IPv4 0x0 0t0 TCP 192.168.1.25:22 (LISTEN)'
+  chk 'classify linux loopback'   "$(printf '%s\n' "$lo_ss"     | classify_on_node linux)" loopback
+  chk 'classify linux loopback6'  "$(printf '%s\n' "$lo6_ss"    | classify_on_node linux)" loopback
+  chk 'classify linux wildcard'   "$(printf '%s\n' "$wild_ss"   | classify_on_node linux)" wildcard
+  chk 'classify linux lan'        "$(printf '%s\n' "$lan_ss"    | classify_on_node linux)" lan
+  chk 'classify macos loopback'   "$(printf '%s\n' "$lo_lsof"   | classify_on_node macos)" loopback
+  chk 'classify macos wildcard'   "$(printf '%s\n' "$wild_lsof" | classify_on_node macos)" wildcard
+  chk 'classify macos lan'        "$(printf '%s\n' "$lan_lsof"  | classify_on_node macos)" lan
+  # The worst binding wins across lines, and empty input is `none`.
+  chk 'classify worst-wins' "$(printf '%s\n%s\n' "$lo_ss" "$wild_ss" | classify_on_node linux)" wildcard
+  chk 'classify empty'      "$(printf ''                             | classify_on_node linux)" none
+
+  # (2) the external leg, over REAL local listeners.
+  python3 - "$stage/ready" <<'PYL' &
+import socket, sys, time
+keep = []
+w4 = socket.socket(); w4.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+w4.bind(("0.0.0.0", 0)); w4.listen(8); keep.append(w4)
+lo = socket.socket(); lo.bind(("127.0.0.1", 0)); lo.listen(8); keep.append(lo)
+v6 = socket.socket(socket.AF_INET6); v6.bind(("::1", 0)); v6.listen(8); keep.append(v6)
+dead = socket.socket(); dead.bind(("127.0.0.1", 0)); closed_port = dead.getsockname()[1]; dead.close()
+with open(sys.argv[1], "w") as f:
+    f.write("%d %d %d %d\n" % (w4.getsockname()[1], lo.getsockname()[1], v6.getsockname()[1], closed_port))
+time.sleep(30)
+PYL
+  helper_pid=$!
+  for _ in $(seq 1 200); do [[ -s "$stage/ready" ]] && break; sleep 0.05; done
+  [[ -s "$stage/ready" ]] || { echo "FAIL  the listener helper never came up" >&2; exit 1; }
+  read -r wild_port lo_port v6_port closed_port < "$stage/ready"
+  saved_port="$port"
+  port="$wild_port";   chk 'external sees an open v4 listener'  "$(external_probe 127.0.0.1)" 'v4=open v6=absent'
+  port="$closed_port"; chk 'external reports a closed port'     "$(external_probe 127.0.0.1)" 'v4=closed v6=absent'
+  # The IPv6-escape lesson: a v6-only listener MUST show up on the v6 leg.
+  port="$v6_port";     chk 'external sees a v6-only listener'   "$(external_probe ::1)"       'v4=absent v6=open'
+
+  # The real off-host discriminator, when this box has a routable v4 address:
+  # a wildcard-bound port answers on it, a loopback-bound port does not.
+  lan_ip="$(python3 -c "
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    s.connect(('192.0.2.1', 9)); ip = s.getsockname()[0]
+except OSError:
+    ip = ''
+finally:
+    s.close()
+print('' if ip.startswith('127.') else ip)
+" 2>/dev/null || true)"
+  if [[ -n "$lan_ip" ]]; then
+    port="$wild_port"; chk 'external: wildcard bind is reachable off-loopback'   "$(external_probe "$lan_ip")" 'v4=open v6=absent'
+    port="$lo_port";   chk 'external: loopback bind is NOT reachable off-loopback' "$(external_probe "$lan_ip")" 'v4=closed v6=absent'
+  else
+    printf 'SKIP  off-loopback reachability (no routable v4 address on this box)\n'
+  fi
+  port="$saved_port"
+  kill "$helper_pid" 2>/dev/null || true
+  wait "$helper_pid" 2>/dev/null || true
+  helper_pid=""
+
+  # (2b) target resolution: `user@` is stripped, and a target ssh knows how
+  # to resolve comes back as its real hostname (an alias is not a DNS name).
+  chk 'resolve strips user@' "$(resolve_target 'someone@127.0.0.1')" '127.0.0.1'
+  chk 'resolve passes a literal through' "$(resolve_target '127.0.0.1')" '127.0.0.1'
+
+  # (3) the seat driver end to end, with canned on-node output and a
+  # known-CLOSED port, so no real ssh and no real sshd are involved.
+  lo_canned="printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n'"
+  wild_canned="printf 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n'"
+  json="$("$0" --port "$closed_port" --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$lo_canned" --json)"
+  case "$json" in
+    *'"on_node_class":"loopback"'*) chk 'seat driver reports the class' ok ok ;;
+    *) chk 'seat driver reports the class' "$json" '…"on_node_class":"loopback"…' ;;
+  esac
+  # Names and classes only: the seat's ADDRESS never reaches the report (the
+  # scanned port is a parameter of the run, and does appear).
+  case "$json" in
+    *127.0.0.1*) chk 'report carries no seat addresses' "$json" '(names and classes only)' ;;
+    *) chk 'report carries no seat addresses' ok ok ;;
+  esac
+  # The positive control: a loopback seat on a closed port PASSES the gate.
+  if "$0" --port "$closed_port" --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$lo_canned" \
+      --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback passes a loopback seat' ok ok
+  else
+    chk '--expect-loopback passes a loopback seat' failed ok
+  fi
+  # Fail-closed: an unresolvable target makes the gate fail even though the
+  # seat's on-node class is loopback.
+  if "$0" --port "$closed_port" --seat 'seat-c linux no-such-host.invalid' \
+      --on-node-cmd "$lo_canned" --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback fails an inconclusive probe' passed failed
+  else
+    chk '--expect-loopback fails an inconclusive probe' ok ok
+  fi
+
+  # The negative control: a wildcard seat FAILS it.
+  if "$0" --port "$closed_port" --seat 'seat-b linux 127.0.0.1' --on-node-cmd "$wild_canned" \
+      --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback fails a wildcard seat' passed failed
+  else
+    chk '--expect-loopback fails a wildcard seat' ok ok
+  fi
+
+  printf '\nscan-ssh-exposure self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  exit "$fail"
+fi
+
+# ---- the seat list ----
+declare -a seats=()
+if [[ ${#cli_seats[@]} -gt 0 ]]; then
+  seats=("${cli_seats[@]}")
+else
+  env_file="${here}/fleet.env"
+  if [[ ! -f "$env_file" ]]; then
+    echo "error: ${env_file} not found (cp tools/fleet/fleet.env.example tools/fleet/fleet.env)" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC1090
+  source "$env_file"
+  : "${FLEET_SEATS:?set FLEET_SEATS in fleet.env — one 'name os ssh-target' per line}"
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    line="$(echo "$line" | xargs || true)"
+    [[ -n "$line" ]] && seats+=("$line")
+  done <<< "$FLEET_SEATS"
+fi
+
+# ---- run ----
+rows_txt=""
+rows_json=""
+gate_fail=0
+for spec in "${seats[@]}"; do
+  read -r name os target _rest <<< "$spec"
+  if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" ]]; then
+    echo "error: bad seat spec '$spec' (want 'name os ssh-target')" >&2
+    exit 2
+  fi
+  case "$os" in
+    linux|macos|windows) ;;
+    *) echo "error: seat '$name' has os '$os' (want linux|macos|windows)" >&2; exit 2 ;;
+  esac
+  scan_seat "$name" "$os" "$target"
+  rows_txt+="$(printf '%-14s %-8s external[%s]  on-node[%s]' "$name" "$os" "$SEAT_EXTERNAL" "$SEAT_CLASS")"$'\n'
+  # SEAT_EXTERNAL is "v4=<state> v6=<state>" — split into class-only fields.
+  ev4="${SEAT_EXTERNAL%% *}"
+  ev6="${SEAT_EXTERNAL##* }"
+  rows_json+="$(printf '  {"name":"%s","os":"%s","external_v4":"%s","external_v6":"%s","on_node_class":"%s"}' \
+    "$name" "$os" "${ev4#v4=}" "${ev6#v6=}" "$SEAT_CLASS")"$',\n'
+  if [[ "$expect_loopback" == 1 && "$os" != "windows" ]]; then
+    if [[ "$SEAT_CLASS" != "loopback" ]]; then
+      echo "GATE: seat $name classifies '$SEAT_CLASS', expected loopback" >&2
+      gate_fail=1
+    fi
+    if [[ "$SEAT_EXTERNAL" == *"=open"* ]]; then
+      echo "GATE: seat $name answers on port $port from off the box ($SEAT_EXTERNAL)" >&2
+      gate_fail=1
+    elif [[ "$SEAT_EXTERNAL" == *unresolved* || "$SEAT_EXTERNAL" == *error* ]]; then
+      # Fail CLOSED: a probe that could not resolve or errored proves nothing,
+      # and an inconclusive leg must never read as "not exposed".
+      echo "GATE: seat $name external probe was inconclusive ($SEAT_EXTERNAL)" >&2
+      gate_fail=1
+    fi
+  fi
+done
+
+mode="$([[ "$expect_loopback" == 1 ]] && echo gate || echo record)"
+if [[ "$as_json" == 1 ]]; then
+  printf '{"probe":"ssh-exposure","port":%s,"mode":"%s","seats":[\n%s\n]}\n' \
+    "$port" "$mode" "${rows_json%,$'\n'}"
+else
+  printf '# ssh-exposure (port %s, %s)\n%s' "$port" "$mode" "$rows_txt"
+fi
+
+if [[ "$expect_loopback" == 1 && "$gate_fail" == 1 ]]; then
+  exit 1
+fi
+exit 0
