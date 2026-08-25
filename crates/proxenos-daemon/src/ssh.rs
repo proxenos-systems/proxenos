@@ -1309,10 +1309,22 @@ mod tests {
                 format!("{RIG_HOST_KEY} root@rig\n"),
             )
             .expect("write host key");
-            // The decoy: matched files are `ssh_host_*_key.pub` ONLY — a
-            // stray private half or unrelated file is never read.
-            std::fs::write(keys.path().join("ssh_host_ed25519_key"), "PRIVATE")
-                .expect("write decoy");
+            // The decoys: matched files are `ssh_host_*_key.pub` ONLY — a
+            // stray private half (`ssh_host_*_key`, no `.pub`) and an
+            // unrelated `*_key.pub` are never read. Both carry a line the
+            // served-key grammar would ACCEPT, so only the filename filter
+            // (both halves of its conjunction) keeps them out of the
+            // acceptance — a decoy with junk content proves nothing.
+            std::fs::write(
+                keys.path().join("ssh_host_ed25519_key"),
+                "ssh-ed25519 AAAADecoyPrivateHalf decoy\n",
+            )
+            .expect("write decoy");
+            std::fs::write(
+                keys.path().join("spare_key.pub"),
+                "ssh-ed25519 AAAADecoySpare decoy\n",
+            )
+            .expect("write decoy");
             Self {
                 handler: KernelSshHandler::new(
                     plane.clone(),
@@ -1357,8 +1369,13 @@ mod tests {
             self.install(record);
         }
 
-        /// Install one `ssh-signing` grant carrying `binding`.
+        /// Install one uncounted `ssh-signing` grant carrying `binding`.
         fn signing_grant(&self, binding: SshSigningBindingV1) {
+            self.signing_grant_counted(binding, None);
+        }
+
+        /// Install one `ssh-signing` grant carrying `binding` and `use_count`.
+        fn signing_grant_counted(&self, binding: SshSigningBindingV1, use_count: Option<u32>) {
             let record = self
                 .root
                 .mint_grant_record(
@@ -1373,7 +1390,7 @@ mod tests {
                             .expect("fixture binding"),
                         not_before_unix: now_unix() - 60,
                         expires_at_unix: now_unix() + 3600,
-                        use_count: None,
+                        use_count,
                         human_in_loop: false,
                     },
                 )
@@ -1602,6 +1619,40 @@ mod tests {
         assert!(!row.counted);
     }
 
+    /// `counted` on the allowed row names THIS grant's budget, not any
+    /// budget in the set (sweep-driven pin: `==` -> `!=` on the grant-id
+    /// match survived with only uncounted fixtures).
+    #[tokio::test]
+    async fn a_counted_admission_grant_records_counted_true() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.grant(Some(1));
+        accepted(rig.admit().await);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-ssh");
+        assert!(row.counted, "a count-of-1 grant is recorded as counted");
+    }
+
+    /// The stale-denial window suppresses ONLY `grant_set_stale`: every other
+    /// denial is recorded every time (sweep-driven pin — with the suppression
+    /// predicate's `!=` or `||` flipped, the second uncovered admission would
+    /// consume the class window and go unrecorded).
+    #[tokio::test]
+    async fn every_non_stale_admission_denial_is_recorded() {
+        let rig = Rig::new(EnforcePosture::On);
+        for _ in 0..2 {
+            assert!(matches!(rig.admit().await, SshAdmission::Refused { .. }));
+        }
+        assert_eq!(
+            rig.audit
+                .kinds()
+                .iter()
+                .filter(|k| k.as_str() == "grant.denied")
+                .count(),
+            2,
+            "two uncovered admissions, two denial rows"
+        );
+    }
+
     /// **The predicate split.** `admit` asks `verify_against` — it SPENDS.
     /// `retains` asks `covered_against` — it must NOT, or a count-of-1
     /// admission would be swept away by the very next tick, and every tick
@@ -1707,6 +1758,47 @@ mod tests {
         assert_eq!(row.enforcement_point, SIGNING_POINT);
         assert_eq!(row.peer_device_uuid, DIALER);
         assert!(!row.counted);
+    }
+
+    /// The signing twin of the admission pin: `counted` names THIS grant's
+    /// budget (sweep-driven).
+    #[tokio::test]
+    async fn a_counted_signing_grant_records_counted_true() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant_counted(userauth_binding(false, vec![DIALER.into()]), Some(1));
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign
+        );
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(
+            row.counted,
+            "a count-of-1 signing grant is recorded as counted"
+        );
+    }
+
+    /// The signing twin of the stale-window pin: every non-stale signing
+    /// denial is recorded, every time (sweep-driven).
+    #[tokio::test]
+    async fn every_non_stale_signing_denial_is_recorded() {
+        let rig = Rig::new(EnforcePosture::On);
+        for _ in 0..2 {
+            assert_ne!(
+                rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                    .await,
+                SigningVerdict::Sign
+            );
+        }
+        assert_eq!(
+            rig.audit
+                .kinds()
+                .iter()
+                .filter(|k| k.as_str() == "grant.denied")
+                .count(),
+            2,
+            "two uncovered signings, two denial rows"
+        );
     }
 
     /// **The `allow_unbound_destination` subtlety.** `any_destination` covers
@@ -2134,6 +2226,49 @@ mod tests {
         let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
         assert_eq!(row.direction, "dialed");
         assert_eq!(row.dial_kind, "warm");
+    }
+
+    /// The dialed guard's read accounting (sweep-driven pins): only the
+    /// bytes THIS poll filled count (`filled - pre`, never `+ pre` — a caller
+    /// may hand over a partly filled buffer), and a zero-capacity poll that
+    /// copies nothing is not an EOF sighting (`remaining() > 0`, never
+    /// `>= 0`) — otherwise a full buffer would read as a clean close.
+    #[tokio::test]
+    async fn a_dialed_guard_counts_only_this_polls_bytes_and_needs_capacity_to_see_eof() {
+        use tokio::io::{AsyncRead as _, AsyncWriteExt as _};
+        let audit = Arc::new(RecordingAudit::default());
+        let (mut far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        bounded(far.write_all(b"abc")).await.unwrap();
+        // A buffer that already holds two bytes: `pre = 2`.
+        let mut backing = [0u8; 8];
+        let mut buf = tokio::io::ReadBuf::new(&mut backing);
+        buf.put_slice(b"xy");
+        bounded(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut guard).poll_read(cx, &mut buf)
+        }))
+        .await
+        .unwrap();
+        assert_eq!(buf.filled(), b"xyabc");
+        // A zero-capacity poll while data waits: nothing copies, no EOF.
+        bounded(far.write_all(b"d")).await.unwrap();
+        let mut zero: [u8; 0] = [];
+        let mut empty = tokio::io::ReadBuf::new(&mut zero);
+        bounded(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut guard).poll_read(cx, &mut empty)
+        }))
+        .await
+        .unwrap();
+        drop(guard);
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(
+            row.bytes_down, 3,
+            "only the bytes this poll filled are counted"
+        );
+        assert!(!row.clean, "a zero-capacity poll is never an EOF sighting");
     }
 
     /// Dropping the dialed stream BEFORE reading the target's EOF is not a
