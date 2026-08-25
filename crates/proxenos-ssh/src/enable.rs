@@ -840,6 +840,9 @@ mod tests {
         let file = dir.path().join("file");
         std::fs::write(&file, "x").unwrap();
         assert!(read_optional(&file.join("child")).is_err());
+        // The same ENOTDIR through the write-precondition probe: an
+        // uninspectable path is an error, never "not a symlink".
+        assert!(symlink_target(&file.join("child")).is_err());
     }
 
     /// Both files are inspected before either can be changed. A config that
