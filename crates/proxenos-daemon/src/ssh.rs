@@ -64,6 +64,13 @@ const SIGNING_POINT: &str = "ssh_signing";
 const STREAM_DIRECTION_SERVED: &str = "served";
 const STREAM_DIRECTION_DIALED: &str = "dialed";
 
+/// `SshStreamClosedPayload.dial_kind` discriminants (append-only, closed
+/// two-string vocabulary; DIALED rows only, `""` on served rows): the
+/// stream rode a connection to the peer that already existed, or a
+/// connection was dialed for it (gortyn/2.3 P2-13).
+const DIAL_KIND_WARM: &str = "warm";
+const DIAL_KIND_COLD: &str = "cold";
+
 /// The seat's `ssh-admission` enforcement point, and — since gortyn/2.1 —
 /// the target side of the stream bridge: an admission carries the seat's
 /// sshd host public keys (the dialer's pin material) and the seat-local
@@ -426,6 +433,8 @@ impl KernelSshHandler {
             duration_ms: info.duration_ms,
             path_kind: proxenos_mesh::path_kind_str(info.path_kind).to_owned(),
             clean: info.clean,
+            // The serving seat never dials: dialed-rows-only by contract.
+            dial_kind: String::new(),
         };
         self.flow_audit.record(payload, None, None);
     }
@@ -800,6 +809,11 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
         let client = self.client.clone();
         let dial_peer = peer_device_uuid.clone();
         let dial_service = target_service.clone();
+        // The dialer-side dial clock starts BEFORE the enqueue: what the
+        // tracing line reports as `dial_us` is the whole cost this seat
+        // paid to obtain the admitted stream (queueing, the loop's
+        // resolution, a warm open or a cold dial, the handshake).
+        let dial_started = std::time::Instant::now();
         enqueue_then_guard_dial(
             async move {
                 let enqueued = client.enqueue_open(dial_peer, dial_service).await?;
@@ -810,6 +824,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
             target_service,
             actor_user,
             actor_session,
+            dial_started,
         )
         .await
     }
@@ -822,6 +837,7 @@ async fn enqueue_then_guard_dial<E, R>(
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
     actor_session: Option<proxenos_types::SessionId>,
+    dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
     E: std::future::Future<Output = Result<R, proxenos_mesh::A2aCallError>> + Send,
@@ -842,6 +858,7 @@ where
         target_service,
         actor_user,
         actor_session,
+        dial_started,
     )
     .await
 }
@@ -853,6 +870,7 @@ async fn guard_enqueued_dial_result<F>(
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
     actor_session: Option<proxenos_types::SessionId>,
+    dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
     F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
@@ -868,12 +886,22 @@ where
     // eventual raw SshDialed can disappear without this END's flow row.
     match tokio::spawn(async move {
         let dialed = dial.await.map_err(map_ssh_dial_error)?;
+        // Stamped here, not in Drop: `dial_us` is the dial's cost, not the
+        // stream's lifetime (`duration_ms` starts below).
+        let dial_us = u64::try_from(dial_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let dial_kind = if dialed.reused {
+            DIAL_KIND_WARM
+        } else {
+            DIAL_KIND_COLD
+        };
         let guard = DialedStreamGuard {
             inner: dialed.stream,
             flow_audit,
             peer_device_uuid,
             target_service,
             path_open: dialed.path_open,
+            dial_kind,
+            dial_us,
             actor_user,
             actor_session,
             bytes_up: 0,
@@ -946,6 +974,14 @@ struct DialedStreamGuard {
     peer_device_uuid: String,
     target_service: String,
     path_open: proxenos_ipc::PathKind,
+    /// How this seat obtained the stream (`DIAL_KIND_WARM` / `_COLD`, from
+    /// the mesh leg's `reused`): the row's `dial_kind` (gortyn/2.3 P2-13).
+    dial_kind: &'static str,
+    /// The dialer-side dial cost in microseconds (enqueue → admitted
+    /// stream). Tracing-line telemetry ONLY — deliberately not an audit
+    /// field (a performance datum has no place in the hash-chained record;
+    /// the rigs time the same span themselves).
+    dial_us: u64,
     /// The LOCAL session that drove the dial, captured at construction —
     /// `Drop` has no context to read them from.
     actor_user: Option<proxenos_types::UserId>,
@@ -1038,13 +1074,17 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
+        let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
             target: "grants",
             peer_device_uuid = %self.peer_device_uuid,
             target_service = %self.target_service,
             bytes_up = self.bytes_up,
             bytes_down = self.bytes_down,
+            duration_ms,
             path_kind = ?self.path_open,
+            dial_kind = self.dial_kind,
+            dial_us = self.dial_us,
             clean,
             "ssh_stream_closed_dialed"
         );
@@ -1054,9 +1094,10 @@ impl Drop for DialedStreamGuard {
             target_service: std::mem::take(&mut self.target_service),
             bytes_up: self.bytes_up,
             bytes_down: self.bytes_down,
-            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            duration_ms,
             path_kind: proxenos_mesh::path_kind_str(self.path_open).to_owned(),
             clean,
+            dial_kind: self.dial_kind.to_owned(),
         };
         self.flow_audit
             .record(payload, self.actor_user, self.actor_session);
@@ -1507,6 +1548,7 @@ mod tests {
         assert_eq!(row.duration_ms, 1234);
         assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
         assert!(row.clean);
+        assert_eq!(row.dial_kind, "", "a served row never carries a dial kind");
     }
 
     /// The advisory collapse admits only what it can actually serve: a
@@ -1796,6 +1838,8 @@ mod tests {
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
             path_open: proxenos_ipc::PathKind::Direct,
+            dial_kind: DIAL_KIND_COLD,
+            dial_us: 0,
             actor_user: Some(user),
             actor_session: Some(session),
             bytes_up: 0,
@@ -1851,6 +1895,7 @@ mod tests {
             SERVICE.into(),
             Some(user),
             Some(session),
+            std::time::Instant::now(),
         ));
 
         tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
@@ -1905,6 +1950,7 @@ mod tests {
             SERVICE.into(),
             Some(user),
             Some(session),
+            std::time::Instant::now(),
         ));
 
         tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
@@ -1934,6 +1980,10 @@ mod tests {
         await_row(&audit).await;
         let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
         assert_eq!(row.direction, "dialed");
+        assert_eq!(
+            row.dial_kind, "cold",
+            "the mesh leg's `reused: false` lands as the row's dial kind"
+        );
         assert_eq!(row.peer_device_uuid, SEAT);
         assert_eq!(row.target_service, SERVICE);
         assert_eq!(row.bytes_up, 0);
@@ -1964,6 +2014,8 @@ mod tests {
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
             path_open: proxenos_ipc::PathKind::Direct,
+            dial_kind: DIAL_KIND_COLD,
+            dial_us: 0,
             // This lifecycle fixture has no identity/session rows to satisfy
             // the audit table's actor foreign keys. Attribution is pinned by
             // the dialed-row test below; shutdown ordering is independent.
@@ -2061,6 +2113,27 @@ mod tests {
         assert_eq!(row.bytes_down, 2, "read = down");
         assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
         assert!(row.clean, "EOF read, no error: the dialed half of clean");
+        assert_eq!(row.dial_kind, "cold", "the fixture guard's kind, verbatim");
+    }
+
+    /// The dialed row carries the dial kind the guard was built with and
+    /// nothing else fills it: `warm` in, `warm` out (gortyn/2.3 P2-13; the
+    /// served row's `""` is pinned beside the served-side test). `dial_us`
+    /// is set too, so a reader of the tracing line has a literal to find.
+    #[tokio::test]
+    async fn a_dialed_guard_records_its_dial_kind_verbatim() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (_far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        guard.dial_kind = DIAL_KIND_WARM;
+        guard.dial_us = 1234;
+        drop(guard);
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.dial_kind, "warm");
     }
 
     /// Dropping the dialed stream BEFORE reading the target's EOF is not a

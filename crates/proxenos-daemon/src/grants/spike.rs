@@ -932,6 +932,10 @@ async fn e2e_a_supervisor_driven_ssh_dial_splices_and_a_revocation_tears_it_down
     // The guard's `clean` mirrors what the reader observed: a hard error is
     // not clean; a bare EOF is (the one-ended `clean` contract).
     assert_eq!(row.clean, saw_eof, "clean iff the teardown surfaced as EOF");
+    assert_eq!(
+        row.dial_kind, "cold",
+        "the first dial after boot found no connection to reuse (P2-13)"
+    );
 
     let (served, s_user, s_session) = TwoSeatRig::await_flow_row(&rig.target_audit, "served").await;
     assert!(

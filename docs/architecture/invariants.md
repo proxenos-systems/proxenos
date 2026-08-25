@@ -119,7 +119,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   dead sshd or teardown mid-registration, reports a zero-byte `clean = false`
   row by design): peers, direction
   (`dialed`/`served`, closed two-string vocabulary), byte counts, duration,
-  `path_kind` (the `path_report` vocabulary), `clean` — NEVER content, the
+  `path_kind` (the `path_report` vocabulary), `clean`, and — gortyn/2.3
+  P2-13, appended field 9 — `dial_kind` on DIALED rows only (`warm` |
+  `cold`, defined by the observable, never the cache mechanism: the
+  stream rode a connection to the peer that already existed vs a
+  connection was dialed for this stream; a stale-cache fall-through and a
+  coalesced-loser dial both dialed, so `cold`; `""` on served rows; the
+  two-string vocabulary is append-only; the dial's cost in µs is a
+  tracing-line datum on the dialing seat, deliberately NOT an audit
+  field) — NEVER content, the
   phase-2 PRD's decision-1 structural incapacity carried into audit; the
   serving seat writes all-`None` actors with the dialer in-payload (the
   `grant.denied` doctrine), the dialing seat carries its real local session

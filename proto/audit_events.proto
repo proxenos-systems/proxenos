@@ -869,4 +869,11 @@ message SshStreamClosedPayload {
   uint64 duration_ms = 6;       // open/admission to close
   string path_kind = 7;         // direct | relay | mixed | unknown (the path_report vocabulary)
   bool clean = 8;               // both directions reached EOF; teardown, abort, and a failed destination connect are false
+  // gortyn/2.3 P2-13 (appended): how the DIALING seat obtained the stream —
+  // "warm" (opened on a connection to the peer that already existed) or
+  // "cold" (a connection was dialed for this stream; a stale-cache
+  // fall-through and a coalesced-loser dial both dialed, so both are
+  // "cold"). Defined by the observable, never the cache mechanism; closed
+  // two-string vocabulary, append-only. DIALED rows only — "" on served rows.
+  string dial_kind = 9;
 }
