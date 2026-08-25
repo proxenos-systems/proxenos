@@ -704,6 +704,108 @@ async fn ssh_dial_keeps_output_flowing_while_target_input_is_backpressured() {
     rig.h.shutdown().await;
 }
 
+/// Shutdown must win while a target write is STALLED — the half the
+/// backpressure test above does not pin (there the write resumes because
+/// the target keeps reading). The one-byte duplex holds the write pending;
+/// cancelling the daemon's token still ends the relay with
+/// `closed{shutdown}` carrying the bytes the door actually wrote, and the
+/// connection closes behind it. Against the pre-rewrite single-loop relay
+/// this hangs: the pending write is awaited inside the same loop that polls
+/// shutdown.
+#[tokio::test]
+async fn ssh_dial_shutdown_ends_a_stalled_target_write() {
+    let rig = start_rig(true, true).await;
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[BACKPRESSURED])).await;
+    dial_and_switch(&mut conn, 3, BACKPRESSURED, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+
+    conn.send(&stdin_frame(&vec![0x5a; 4096])).await.unwrap();
+    let mut byte = [0u8; 1];
+    tokio::time::timeout(PATIENCE, far.read_exact(&mut byte))
+        .await
+        .expect("the daemon never began the backpressured target write")
+        .unwrap();
+
+    rig.h.shutdown.cancel();
+    let closed = expect_closed(&mut conn).await;
+    assert_eq!(closed.reason, "shutdown");
+    assert_eq!(closed.bytes_down, 0);
+    expect_connection_end(&mut conn).await;
+
+    // The tally is reconciled against the target rather than guessed: the
+    // door counts a target write as it SUCCEEDS, so everything counted is
+    // the byte read above plus whatever the one-byte buffer still holds —
+    // and the rest of the 4096-byte chunk, still pending when the token
+    // fired, is never counted. Reading to EOF (the door FINs the stream on
+    // the way out) makes that exact without depending on whether the woken
+    // write landed one more byte before the cancel.
+    let mut leftover = Vec::new();
+    tokio::time::timeout(PATIENCE, far.read_to_end(&mut leftover))
+        .await
+        .expect("the target never saw the door's FIN")
+        .unwrap();
+    assert!(leftover.len() <= 1, "the write was stalled: {leftover:?}");
+    assert_eq!(
+        closed.bytes_up,
+        1 + leftover.len() as u64,
+        "every counted byte reached the target, and nothing more was counted"
+    );
+    rig.h.shutdown().await;
+}
+
+/// The ordering + tally property the split-sink rewrite rests on: with the
+/// client reading nothing, the door's output frames queue in the split
+/// sink; shutdown ends the relay mid-send, and the `closed` frame is
+/// APPENDED behind whatever is queued — never interleaved into a
+/// half-written frame. A client that only then drains sees every counted
+/// byte first and `closed` LAST.
+///
+/// The tally survives the cancellation because each `send` flushes to
+/// completion before it returns: a chunk is therefore either not taken
+/// from the future yet (and not counted) or already whole in the sink, so
+/// a send dropped mid-flush leaves the counted bytes queued for the final
+/// `closed` send to flush out.
+#[tokio::test]
+async fn ssh_dial_shutdown_appends_closed_behind_the_buffered_output() {
+    let rig = start_rig(true, true).await;
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = mint(&mut conn, 2, &dial_grant(&[SEAT])).await;
+    dial_and_switch(&mut conn, 3, SEAT, &cap).await;
+    let mut far = rig.dialer.take_far_end();
+
+    // Far more than any socket buffer, written while the client reads
+    // nothing: the door's sends stall with frames still queued.
+    let pump = tokio::spawn(async move {
+        let _ = far.write_all(&vec![0xa5; 512 * 1024]).await;
+        far
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.h.shutdown.cancel();
+
+    let mut received = 0u64;
+    let closed = loop {
+        match recv_ssh(&mut conn).await.body {
+            Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                received += chunk.len() as u64;
+            }
+            Some(proto::ssh_server_frame::Body::Closed(c)) => break c,
+            other => panic!("expected OutputChunk or Closed, got {other:?}"),
+        }
+    };
+    assert_eq!(closed.reason, "shutdown");
+    assert!(received > 0, "the target output never reached the client");
+    assert_eq!(
+        closed.bytes_down, received,
+        "every byte the door counted must reach the client before `closed`"
+    );
+    expect_connection_end(&mut conn).await;
+    pump.abort();
+    rig.h.shutdown().await;
+}
+
 /// A pin store that cannot be read (a directory squats on the pin path) is
 /// an `internal` fault on BOTH doors — named as the pin store's, never
 /// "no pin": the dial refuses pre-switch after the stream was handed out

@@ -739,6 +739,13 @@ enum AttachRelayStep {
 /// connection closes after return), the client disconnects (PTY hangup
 /// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
 /// dies (event stream ends), or the daemon shuts down.
+///
+/// The ONE-select shape is deliberate here and is not a candidate for the
+/// ssh door's duplex split (`dispatch/ssh.rs`, gortyn/2.2): a PTY's output
+/// is bounded by the terminal reading it and its stdin by the operator
+/// typing, so there is no independent far-end pump for a stalled write to
+/// starve — the ssh relay's independently pollable halves are the
+/// exception, not the rule.
 pub(crate) async fn run_attach_relay(
     conn: &mut Connection,
     mut session: proxenos_sandbox::AttachSession,
