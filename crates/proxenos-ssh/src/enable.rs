@@ -101,10 +101,12 @@ pub fn render_include(exe: &Path) -> Result<String> {
 # encrypted fleet mesh, to a seat the local grant set admits. proxd
 # resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
 # it (template at the bottom). `*.mesh` is a glob -- any hostname ending
-# in `.mesh`, a real DNS name included, takes this route.
-Match final host "*.mesh"
-    ProxyCommand "{exe}" dial %h
-    KnownHostsCommand "{exe}" known-hosts %H
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH expands
+# hook tokens without shell escaping; the negative patterns exclude the
+# characters that remain active inside the double quotes below.
+Match final host "*.mesh,!*$*,!*`*,!*\"*"
+    ProxyCommand "{exe}" dial "%h"
+    KnownHostsCommand "{exe}" known-hosts "%h"
     # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
     # broker the agent through proxd; until then ssh's own agent applies.
     #
@@ -321,9 +323,11 @@ mod tests {
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
         let text = render_include(&exe()).unwrap();
-        assert!(text.contains("Match final host \"*.mesh\"\n"));
-        assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial %h\n")));
-        assert!(text.contains(&format!("    KnownHostsCommand \"{EXE}\" known-hosts %H\n")));
+        assert!(text.contains("Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n"));
+        assert!(text.contains(&format!("    ProxyCommand \"{EXE}\" dial \"%h\"\n")));
+        assert!(text.contains(&format!(
+            "    KnownHostsCommand \"{EXE}\" known-hosts \"%h\"\n"
+        )));
         // The reserved slot, the mux note, the glob caveat, the alias
         // template — each present, each as a comment.
         for needle in [
@@ -386,15 +390,64 @@ mod tests {
         assert!(
             rendered
                 .lines()
-                .any(|line| line.starts_with("proxycommand ") && line.contains(" dial %h")),
+                .any(|line| line.starts_with("proxycommand ") && line.contains(" dial \"%h\"")),
             "the later alias did not acquire ProxyCommand: {rendered}"
         );
         assert!(
             rendered.lines().any(|line| {
-                line.starts_with("knownhostscommand ") && line.contains(" known-hosts %H")
+                line.starts_with("knownhostscommand ") && line.contains(" known-hosts \"%h\"")
             }),
             "the later alias did not acquire KnownHostsCommand: {rendered}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn openssh_match_rejects_shell_active_hostnames_before_hook_expansion() {
+        let dir = tempfile::tempdir().unwrap();
+        let include = dir.path().join("proxenos");
+        let config = dir.path().join("config");
+        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "Include \"{}\"\n\
+                 Host dollar\n    HostName \"$(printf injected).mesh\"\n\
+                 Host backtick\n    HostName \"`printf injected`.mesh\"\n\
+                 Host quote\n    HostName \"a\\\"b.mesh\"\n",
+                include.display()
+            ),
+        )
+        .unwrap();
+
+        for alias in ["dollar", "backtick", "quote"] {
+            let output = match std::process::Command::new("ssh")
+                .arg("-G")
+                .arg("-F")
+                .arg(&config)
+                .arg(alias)
+                .output()
+            {
+                Ok(output) => output,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("skip: OpenSSH is not installed");
+                    return;
+                }
+                Err(e) => panic!("run ssh -G for {alias}: {e}"),
+            };
+            assert!(
+                output.status.success(),
+                "ssh -G for {alias} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let rendered = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !rendered.lines().any(|line| {
+                    line.starts_with("proxycommand ") || line.starts_with("knownhostscommand ")
+                }),
+                "shell-active alias {alias:?} acquired a hook: {rendered}"
+            );
+        }
     }
 
     #[test]

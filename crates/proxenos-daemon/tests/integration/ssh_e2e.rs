@@ -579,11 +579,12 @@ mod two_proxd {
         ensure!(run.stdout == "hello\n");
         ensure!(pin_key(&std::fs::read_to_string(&pin_path)?).as_deref() == Some(HOST_KEY_TWO));
 
-        // (5) known-hosts: exactly the prefixed line, for both token forms.
+        // (5) known-hosts: the invocation-local wildcard works for both
+        // accepted input forms without putting `%H` into a shell command.
         let run = run_client(&client, &dialer_state, &["known-hosts", &host], b"").await?;
         ensure!(run.code == 0, "{:?}", run.stderr);
         ensure!(
-            run.stdout == format!("{host} {HOST_KEY_TWO}\n"),
+            run.stdout == format!("* {HOST_KEY_TWO}\n"),
             "{:?}",
             run.stdout
         );
@@ -591,7 +592,7 @@ mod two_proxd {
         let run = run_client(&client, &dialer_state, &["known-hosts", &bracketed], b"").await?;
         ensure!(run.code == 0, "{:?}", run.stderr);
         ensure!(
-            run.stdout == format!("{bracketed} {HOST_KEY_TWO}\n"),
+            run.stdout == format!("* {HOST_KEY_TWO}\n"),
             "{:?}",
             run.stdout
         );
@@ -775,8 +776,9 @@ mod two_proxd {
     }
 
     /// The live proof: what C7's echo stand-in cannot show — OpenSSH accepts
-    /// the global-include-before-alias grammar, `KnownHostsCommand` output satisfies
-    /// `StrictHostKeyChecking yes` (both `%H` forms), and the splice is
+    /// the global-include-before-alias grammar, wildcard `KnownHostsCommand`
+    /// output satisfies `StrictHostKeyChecking yes` for a `HostKeyAlias` and
+    /// a non-default port, and the splice is
     /// transparent under KEX, a 1 MiB `cat >`, and scp flow control. A
     /// transcript is written when `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` is set
     /// (the spike's evidence-dir idiom).
@@ -849,9 +851,9 @@ mod two_proxd {
         std::fs::write(
             &include,
             format!(
-                "Match final host \"*.mesh\"\n\
-                 \x20   ProxyCommand \"{client}\" --state-dir \"{state}\" dial %h\n\
-                 \x20   KnownHostsCommand \"{client}\" --state-dir \"{state}\" known-hosts %H\n\
+                "Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n\
+                 \x20   ProxyCommand \"{client}\" --state-dir \"{state}\" dial \"%h\"\n\
+                 \x20   KnownHostsCommand \"{client}\" --state-dir \"{state}\" known-hosts \"%h\"\n\
                  \x20   StrictHostKeyChecking yes\n    UserKnownHostsFile /dev/null\n\
                  \x20   GlobalKnownHostsFile /dev/null\n    IdentitiesOnly yes\n\
                  \x20   IdentityFile {key}\n    User {user}\n    BatchMode yes\n",
@@ -864,7 +866,7 @@ mod two_proxd {
         std::fs::write(
             &config,
             format!(
-                "Include \"{}\"\nHost target\n    HostName {host}\n",
+                "Include \"{}\"\nHost target\n    HostName {host}\n    HostKeyAlias proxenos-e2e-alias\n",
                 include.display(),
                 host = pair.host,
             ),
@@ -919,7 +921,7 @@ mod two_proxd {
         ensure!(std::fs::read(&out2)? == payload, "1 MiB scp round trip");
         runs.push(run);
 
-        // A non-default port: `%H` is `[<uuid>.mesh]:2222` end to end.
+        // The wildcard KnownHostsCommand row also covers a non-default port.
         let run = run_openssh("ssh", &config, &["-p", "2222", "target", "true"], b"").await?;
         ensure!(run.code == 0, "ssh -p 2222: {}", run.stderr);
         runs.push(run);

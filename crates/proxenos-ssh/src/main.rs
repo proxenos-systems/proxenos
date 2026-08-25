@@ -87,7 +87,7 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             // empty answer would let ssh fall back to its own policy and
             // degrade the pin to trust-on-first-use.
             let mut conn = connect(&args).await?;
-            dial::known_hosts(&mut conn, host, &uuid).await
+            dial::known_hosts(&mut conn, &uuid).await
         }
     }
 }

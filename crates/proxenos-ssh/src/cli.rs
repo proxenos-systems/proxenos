@@ -44,12 +44,12 @@ pub enum Command {
         /// The `%h` token: `<device-uuid>.mesh` or a bare device uuid.
         host: String,
     },
-    /// KnownHostsCommand: print the seat's pinned host keys as known_hosts
-    /// lines prefixed with the exact `%H` token ssh asked for.
+    /// KnownHostsCommand: print the seat's pinned host keys as invocation-local
+    /// wildcard known_hosts lines.
     #[command(name = "known-hosts")]
     KnownHosts {
-        /// The `%H` token: `<device-uuid>.mesh`, a bare uuid, or the
-        /// `[host]:port` form for a non-default port.
+        /// The `%h` token: `<device-uuid>.mesh` or a bare uuid. The direct CLI
+        /// also accepts `%H`'s `[host]:port` form.
         host: String,
     },
     /// Write `~/.ssh/config.d/proxenos` and make sure `~/.ssh/config`

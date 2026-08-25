@@ -69,16 +69,18 @@ pub async fn dial(conn: &mut Connection, uuid: &str) -> Result<i32> {
     Ok(relay(conn).await)
 }
 
-/// The KnownHostsCommand: session → tag 103 → one line per pin, prefixed
-/// with the exact `%H` token ssh asked for (so a `[host]:port` lookup
-/// matches too). Empty output is "no pin yet" — exit 0.
-pub async fn known_hosts(conn: &mut Connection, token: &str, uuid: &str) -> Result<i32> {
+/// The KnownHostsCommand: session → tag 103 → one line per pin. The `*`
+/// host pattern is scoped to this command invocation, whose daemon query is
+/// already bound to `uuid`; it matches aliases and non-default ports without
+/// putting OpenSSH's unescaped `%H` token into a shell command. Empty output
+/// is "no pin yet" — exit 0.
+pub async fn known_hosts(conn: &mut Connection, uuid: &str) -> Result<i32> {
     tokio::time::timeout(PRESWITCH_TIMEOUT, async {
         open_session(conn).await?;
         let lines = query_known_hosts(conn, uuid).await?;
         let mut out = std::io::stdout().lock();
         for line in &lines {
-            writeln!(out, "{token} {line}").context("write stdout")?;
+            writeln!(out, "* {line}").context("write stdout")?;
         }
         out.flush().context("flush stdout")?;
         // Best effort: the daemon closes the session with the connection

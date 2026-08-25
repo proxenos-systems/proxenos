@@ -3,12 +3,12 @@
 
 //! The `%h` / `%H` token → canonical device uuid.
 //!
-//! OpenSSH hands the ProxyCommand `%h` (the resolved `HostName`) and the
-//! KnownHostsCommand `%H` (the known_hosts lookup key — `[host]:port` for
-//! a non-default port). The daemon resolves ONLY uuids (a `<name>.mesh`
-//! alias belongs in the operator's ssh config), so this is exactly: strip
-//! one `[...]:<port>` wrapper, strip one case-insensitive `.mesh`, parse a
-//! uuid, render it canonical (lowercase hyphenated).
+//! The generated ProxyCommand and KnownHostsCommand both pass quoted `%h`
+//! (the resolved `HostName`); the direct CLI also accepts `%H`'s
+//! `[host]:port` form. The daemon resolves ONLY uuids (a `<name>.mesh` alias
+//! belongs in the operator's ssh config), so this is exactly: strip one
+//! `[...]:<port>` wrapper, strip one case-insensitive `.mesh`, parse a uuid,
+//! render it canonical (lowercase hyphenated).
 
 use anyhow::{Result, bail};
 use uuid::Uuid;

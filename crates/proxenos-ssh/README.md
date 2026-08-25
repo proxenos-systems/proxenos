@@ -6,12 +6,13 @@ per hook:
 
 | Subcommand | Hook | What it does |
 |---|---|---|
-| `dial <host>` | `ProxyCommand … dial %h` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
-| `known-hosts <host>` | `KnownHostsCommand … known-hosts %H` | Prints the seat's pinned host keys (tag 103) as `known_hosts` lines, prefixed with the exact `%H` token ssh asked for — so a non-default-port `[host]:port` lookup matches too. |
+| `dial <host>` | `ProxyCommand … dial "%h"` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
+| `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID; the wildcard lets the returned pin match an alias, `HostKeyAlias`, or non-default port without interpolating OpenSSH's unescaped `%H` into a shell command. |
 | `enable [--force]` | — | Writes `~/.ssh/config.d/proxenos` (a `Match final host "*.mesh"` block naming this executable) and makes sure `~/.ssh/config` reaches it with a global `Include` — moving a buried one above the first `Host`/`Match` block, every other byte preserved. The final pass lets the block see `HostName` from aliases declared after the Include. Never connects. |
 
-`<host>` is the `%h` / `%H` token: `<device-uuid>.mesh`, a bare uuid, or
-`[<device-uuid>.mesh]:port`. The daemon resolves **only** device uuids —
+`<host>` is normally the quoted `%h` token: `<device-uuid>.mesh` or a bare
+uuid. Direct invocation also accepts `%H`'s `[<device-uuid>.mesh]:port` form.
+The daemon resolves **only** device uuids —
 a human alias lives in the operator's `~/.ssh/config`:
 
 ```
@@ -51,7 +52,7 @@ The test-client's: `--socket` ▸ `--state-dir` ▸
 `proxenos_store::default_state_dir()`, then `<state_dir>/socket-path`
 (Unix); `--pipe` ▸ `proxenos_ipc::default_pipe_name()` (Windows). The
 globals are accepted before or after the subcommand, so an include for a
-second daemon reads `ProxyCommand "…/proxenos-ssh" --state-dir X dial %h`.
+second daemon reads `ProxyCommand "…/proxenos-ssh" --state-dir X dial "%h"`.
 `proxenos-store` is linked for that one derivation; it brings sqlx along.
 
 ## Host-key pins
