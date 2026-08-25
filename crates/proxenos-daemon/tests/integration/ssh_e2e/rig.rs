@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The two-real-`proxd` ssh rig (gortyn/2.2 C7/C8, lifted verbatim in
+//! gortyn/2.3 C3 so the baseline rigs can share it): the loopback-iroh pair,
+//! the real `proxenos-ssh` subprocess driver, the stand-in sshds, the
+//! opt-in live-OpenSSH helpers, and the both-ends audit read. Test bodies
+//! live beside it in `ssh_e2e.rs` (`two_proxd`) and `baselines.rs`; this
+//! module holds no tests.
+
+use crate::common::{LiveDaemon, open_session, round_trip};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use prost::Message as _;
+use proxenos_audit::{AuditLog, AuditQuery};
+use proxenos_grants::binding::SshAdmissionBindingV1;
+use proxenos_grants::{Binding, GrantClass, encode_binding};
+use proxenos_mesh::load_or_create_transport_key;
+use proxenos_mesh_cert::{
+    CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload, MeshRoot,
+};
+use proxenos_proto::audit as audit_proto;
+use proxenos_proto::ipc as proto;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+pub(super) const TARGET: &str = "00000000-0000-4000-8000-000000005ea7";
+pub(super) const DIALER: &str = "00000000-0000-4000-8000-00000000bee2";
+pub(super) const UNKNOWN: &str = "00000000-0000-4000-8000-0000000000ff";
+pub(super) const HOST_KEY_ONE: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2eHostKeyOne";
+pub(super) const HOST_KEY_TWO: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2eHostKeyTwo";
+/// Every await's outer bound (the supervisor matrix's discipline).
+pub(super) const PATIENCE: Duration = Duration::from_secs(30);
+/// One client invocation's bound.
+pub(super) const CLIENT_PATIENCE: Duration = Duration::from_secs(15);
+
+pub(super) fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs()
+}
+
+/// The two-member snapshot over the LIVE endpoint ids (spike.rs's
+/// fixture, wall-clock windows).
+pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u8; 32]) -> Vec<u8> {
+    let certs: Vec<_> = [(target_ep, TARGET), (dialer_ep, DIALER)]
+        .iter()
+        .map(|(ep, dev)| {
+            root.mint(CertPayload {
+                format_version: 0,
+                endpoint_id: ep.to_vec(),
+                device_uuid: (*dev).to_owned(),
+                role: String::new(),
+                allowed_routes: vec![],
+                chain_depth: 1,
+                not_after_unix: now_unix() + 86_400,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: now_unix().saturating_sub(86_400),
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+                user_id: String::new(),
+            })
+            .expect("mint cert")
+        })
+        .collect();
+    root.sign_snapshot(1, &certs, &[])
+        .expect("sign snapshot")
+        .encode_to_vec()
+}
+
+/// The seq-1 grant set: ONE uncounted `SshAdmissionV1 { [DIALER] →
+/// "ssh" }` record for the target, subject = the target plane's latched
+/// user.
+pub(super) fn grant_set_bytes(root: &MeshRoot, subject_user: &str) -> Vec<u8> {
+    let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
+        dialer_device_uuids: vec![DIALER.into()],
+        target_services: vec!["ssh".into()],
+    }))
+    .expect("fixture binding");
+    let record = root
+        .mint_grant_record(
+            GRANT_SSH_ADMISSION_PROFILE_V1,
+            GrantRecordPayload {
+                format_version: GRANT_SSH_ADMISSION_PROFILE_V1.format_version(),
+                grant_id: "g-e2e-ssh".to_owned(),
+                subject_user: subject_user.to_owned(),
+                seat_device_uuid: TARGET.into(),
+                class: GrantClass::SshAdmission.discriminant(),
+                binding,
+                not_before_unix: now_unix() - 60,
+                expires_at_unix: now_unix() + 3600,
+                use_count: None,
+                human_in_loop: false,
+            },
+        )
+        .expect("mint record");
+    root.sign_grant_set(
+        GRANT_SET_PROFILE_V1,
+        1,
+        now_unix(),
+        None,
+        None,
+        vec![record],
+    )
+    .expect("sign set")
+    .encode_to_vec()
+}
+
+/// The stand-in sshd: reads until the first `\n`, echoes what it read,
+/// closes — so a client that writes one line sees its echo and then a
+/// clean `closed{eof}`.
+pub(super) async fn spawn_echo_then_close_sshd() -> Result<u16> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .context("bind the stand-in sshd")?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if buf.contains(&b'\n') {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = sock.write_all(&buf).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    Ok(port)
+}
+
+pub(super) fn write_config(state_dir: &Path, body: &str) -> Result<()> {
+    std::fs::write(state_dir.join("config.toml"), body)
+        .with_context(|| format!("write {}", state_dir.join("config.toml").display()))
+}
+
+pub(super) async fn mesh_status(d: &mut LiveDaemon) -> Result<proto::QueryMeshStatusResponse> {
+    let id = d.req_id();
+    match round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::QueryMeshStatus(proto::QueryMeshStatusRequest {}),
+    )
+    .await?
+    {
+        proto::server_frame::Body::QueryMeshStatus(r) => Ok(r),
+        other => bail!("unexpected tag-98 answer: {other:?}"),
+    }
+}
+
+/// Poll tag 98 until the seat has installed epoch 1 under its own uuid.
+pub(super) async fn wait_installed(
+    d: &mut LiveDaemon,
+    own: &str,
+) -> Result<proto::QueryMeshStatusResponse> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let s = mesh_status(d).await?;
+        if s.enabled && s.installed_epoch == 1 && s.device_uuid == own {
+            return Ok(s);
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "seat {own} did not install epoch 1 within {PATIENCE:?}: {s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Poll tag 99 until the target's plane holds the seq-1 set.
+pub(super) async fn wait_grant_seq_1(d: &mut LiveDaemon) -> Result<()> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::QueryInstalledGrants(proto::QueryInstalledGrantsRequest {}),
+        )
+        .await?;
+        let r = match body {
+            proto::server_frame::Body::QueryInstalledGrants(r) => r,
+            other => bail!("unexpected tag-99 answer: {other:?}"),
+        };
+        if r.installed_set.as_ref().is_some_and(|s| s.seq == 1) {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the seq-1 grant set did not install within {PATIENCE:?}: {r:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// tag-98 `bound_addrs` as dial hints: a wildcard bind is reported as
+/// bound (`0.0.0.0:P` / `[::]:P`); the same-host peer dials loopback.
+pub(super) fn dial_hints(bound: &[String]) -> Vec<String> {
+    bound
+        .iter()
+        .filter_map(|s| s.parse::<SocketAddr>().ok())
+        .map(|mut a| {
+            match a.ip() {
+                IpAddr::V4(ip) if ip.is_unspecified() => a.set_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                IpAddr::V6(ip) if ip.is_unspecified() => a.set_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+                _ => {}
+            }
+            a.to_string()
+        })
+        .collect()
+}
+
+pub(super) struct ClientRun {
+    pub(super) code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+}
+
+/// One `proxenos-ssh --state-dir <dialer> <args>` with `stdin` written
+/// then closed, bounded by `CLIENT_PATIENCE`.
+pub(super) async fn run_client(
+    bin: &Path,
+    state_dir: &Path,
+    args: &[&str],
+    stdin: &[u8],
+) -> Result<ClientRun> {
+    let mut child = tokio::process::Command::new(bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("spawn proxenos-ssh")?;
+    let mut child_stdin = child.stdin.take().expect("piped stdin");
+    let input = stdin.to_vec();
+    let feed = tokio::spawn(async move {
+        let _ = child_stdin.write_all(&input).await;
+        drop(child_stdin);
+    });
+    let out = tokio::time::timeout(CLIENT_PATIENCE, child.wait_with_output())
+        .await
+        .map_err(|_| anyhow!("proxenos-ssh {args:?} did not exit within {CLIENT_PATIENCE:?}"))??;
+    let _ = feed.await;
+    Ok(ClientRun {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    })
+}
+
+pub(super) fn pin_key(pins: &str) -> Option<String> {
+    pins.lines()
+        .find(|l| l.starts_with(&format!("{TARGET}.mesh ")))
+        .and_then(|l| l.split_once(' '))
+        .map(|(_, key)| key.to_string())
+}
+
+/// The booted pair: target (serving, admitting DIALER at seq 1) and
+/// dialer (static-hinted at the target's tag-98 bound socket), plus the
+/// paths the lifecycle steps touch.
+pub(super) struct Pair {
+    pub(super) target: LiveDaemon,
+    pub(super) dialer: LiveDaemon,
+    pub(super) client: std::path::PathBuf,
+    pub(super) dialer_state: std::path::PathBuf,
+    pub(super) pin_path: std::path::PathBuf,
+    pub(super) host_key_pub: std::path::PathBuf,
+    pub(super) host: String,
+    // Held for their lifetimes: the shared root/snapshot dir.
+    _shared: TempDir,
+}
+
+/// Rig order: keys → snapshot → target → open_session + GetIdentity
+/// (the FIRST session latches the plane's subject user) → tag 98 until
+/// installed (+ `bound_addrs`) → sign the seq-1 grant set → tag 99 →
+/// dialer (static hints) → tag 98 until installed. `sshd_port` is the
+/// target's splice destination; `host_key_pub_contents` is the served
+/// `ssh_host_ed25519_key.pub`.
+pub(super) async fn boot_pair(
+    client: std::path::PathBuf,
+    sshd_port: u16,
+    host_key_pub_contents: &str,
+) -> Result<Pair> {
+    let target_dir = TempDir::new()?;
+    let dialer_dir = TempDir::new()?;
+    let shared = TempDir::new()?;
+    let target_ep =
+        load_or_create_transport_key(&target_dir.path().join("mesh/transport.key"))?.endpoint_id();
+    let dialer_ep =
+        load_or_create_transport_key(&dialer_dir.path().join("mesh/transport.key"))?.endpoint_id();
+    let root = MeshRoot::generate();
+    let root_pub = shared.path().join("root-pub.sec1");
+    let snapshot = shared.path().join("snapshot.bin");
+    std::fs::write(&root_pub, root.root_public_sec1())?;
+    std::fs::write(&snapshot, snapshot_bytes(&root, target_ep, dialer_ep))?;
+
+    let host_keys = shared.path().join("hostkeys");
+    std::fs::create_dir_all(&host_keys)?;
+    let host_key_pub = host_keys.join("ssh_host_ed25519_key.pub");
+    std::fs::write(&host_key_pub, host_key_pub_contents)?;
+
+    let shared_mesh = format!(
+        "root_pub_path = {:?}\nsnapshot_path = {:?}\nsnapshot_poll_secs = 1\n\
+         verifier_policy = \"allow-dev-software\"\nrelay_urls = []\nlan_discovery = false\n",
+        root_pub, snapshot
+    );
+    write_config(
+        target_dir.path(),
+        &format!(
+            "[mesh]\n{shared_mesh}serve_ssh = true\nssh_host_keys_dir = {:?}\nssh_target_port = {sshd_port}\n",
+            host_keys
+        ),
+    )?;
+    let mut target = LiveDaemon::spawn_prepared(target_dir, &[]).await?;
+    let session = open_session(&mut target).await?;
+    let id = target.req_id();
+    let identity = match round_trip(
+        &mut target.conn,
+        id,
+        proto::client_frame::Body::GetIdentity(proto::GetIdentityRequest {}),
+    )
+    .await?
+    {
+        proto::server_frame::Body::GetIdentity(g) => g,
+        other => bail!("unexpected GetIdentity answer: {other:?}"),
+    };
+    ensure!(identity.user_id == session.user_id);
+    let target_status = wait_installed(&mut target, TARGET).await?;
+    let hints = dial_hints(&target_status.bound_addrs);
+    ensure!(
+        !hints.is_empty(),
+        "tag 98 carries the target's bound sockets (C5): {:?}",
+        target_status.bound_addrs
+    );
+
+    std::fs::write(
+        target.state_dir.path().join("mesh/grant-set.bin"),
+        grant_set_bytes(&root, &session.user_id),
+    )?;
+    wait_grant_seq_1(&mut target).await?;
+
+    let hints_toml: Vec<String> = hints.iter().map(|h| format!("{h:?}")).collect();
+    write_config(
+        dialer_dir.path(),
+        &format!(
+            "[mesh]\n{shared_mesh}\n[[mesh.peers]]\nendpoint_id = \"{}\"\ndirect_hints = [{}]\n",
+            proxenos_types::hex(&target_ep),
+            hints_toml.join(", ")
+        ),
+    )?;
+    let mut dialer = LiveDaemon::spawn_prepared(dialer_dir, &[]).await?;
+    open_session(&mut dialer).await?;
+    wait_installed(&mut dialer, DIALER).await?;
+    let dialer_state = dialer.state_dir.path().to_path_buf();
+    Ok(Pair {
+        target,
+        dialer,
+        client,
+        pin_path: dialer_state.join("ssh").join("host-pins"),
+        dialer_state,
+        host_key_pub,
+        host: format!("{TARGET}.mesh"),
+        _shared: shared,
+    })
+}
+
+/// Both ends' `ssh.stream_closed` rows, decoded, after a graceful
+/// shutdown of both daemons.
+pub(super) async fn closed_rows(
+    pair: &mut Pair,
+) -> Result<(
+    Vec<audit_proto::SshStreamClosedPayload>,
+    Vec<audit_proto::CapabilityIssuedPayload>,
+    Vec<audit_proto::SshStreamClosedPayload>,
+)> {
+    let (_dialer_store, dialer_audit) = pair.dialer.shutdown_and_open_audit().await?;
+    let (_target_store, target_audit) = pair.target.shutdown_and_open_audit().await?;
+    let dialer_entries = dialer_audit.query(AuditQuery::default()).await?;
+    let dialed = dialer_entries
+        .iter()
+        .filter(|e| e.event_kind == "ssh.stream_closed")
+        .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
+        .collect();
+    let issued = dialer_entries
+        .iter()
+        .filter(|e| e.event_kind == "capability.issued")
+        .map(|e| audit_proto::CapabilityIssuedPayload::decode(e.payload.as_slice()).unwrap())
+        .filter(|p| p.grant_kind == "ssh_dial")
+        .collect();
+    let served = target_audit
+        .query(AuditQuery::default())
+        .await?
+        .iter()
+        .filter(|e| e.event_kind == "ssh.stream_closed")
+        .map(|e| audit_proto::SshStreamClosedPayload::decode(e.payload.as_slice()).unwrap())
+        .collect();
+    Ok((dialed, issued, served))
+}
+
+// =====================================================================
+// C8 — opt-in live: stock `ssh` + `scp` through the real ProxyCommand
+// =====================================================================
+
+pub(super) fn which(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+/// `sshd` lives outside the user PATH on most hosts.
+pub(super) fn sshd_path() -> Option<std::path::PathBuf> {
+    [
+        "/usr/sbin/sshd",
+        "/usr/local/sbin/sshd",
+        "/opt/homebrew/sbin/sshd",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .find(|p| p.is_file())
+    .or_else(|| which("sshd"))
+}
+
+/// OpenSSH ≥ 9 `scp` speaks SFTP by default, so the stand-in sshd needs
+/// a `Subsystem sftp` line; the binary's home varies by distro.
+pub(super) fn sftp_server_path() -> Option<std::path::PathBuf> {
+    [
+        "/usr/libexec/sftp-server",
+        "/usr/lib/openssh/sftp-server",
+        "/usr/libexec/openssh/sftp-server",
+        "/usr/lib/ssh/sftp-server",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .find(|p| p.is_file())
+}
+
+/// `Some(reason)` unless `PROXENOS_LIVE_SSH_TESTS` is set non-empty AND
+/// the OpenSSH tools resolve (the `live_pty_skip_reason` idiom; never
+/// `#[ignore]`).
+pub(super) fn live_ssh_skip_reason() -> Option<String> {
+    match std::env::var_os("PROXENOS_LIVE_SSH_TESTS") {
+        Some(v) if !v.is_empty() => {}
+        _ => return Some("PROXENOS_LIVE_SSH_TESTS not set (opt-in live ssh test)".into()),
+    }
+    for tool in ["ssh", "scp", "ssh-keygen"] {
+        if which(tool).is_none() {
+            return Some(format!("{tool} not on PATH"));
+        }
+    }
+    if sshd_path().is_none() {
+        return Some(
+            "sshd not found (/usr/sbin, /usr/local/sbin, /opt/homebrew/sbin, PATH)".into(),
+        );
+    }
+    None
+}
+
+pub(super) fn keygen(path: &Path) -> Result<()> {
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", ""])
+        .arg("-f")
+        .arg(path)
+        .status()
+        .context("ssh-keygen")?;
+    ensure!(status.success(), "ssh-keygen failed for {}", path.display());
+    Ok(())
+}
+
+pub(super) fn free_port() -> Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port())
+}
+
+pub(super) struct SshRun {
+    pub(super) args: Vec<String>,
+    pub(super) code: i32,
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: String,
+}
+
+/// One stock `ssh`/`scp` invocation with the isolated `-F` config.
+pub(super) async fn run_openssh(
+    tool: &str,
+    config: &Path,
+    args: &[&str],
+    stdin: &[u8],
+) -> Result<SshRun> {
+    let mut child = tokio::process::Command::new(tool)
+        .arg("-F")
+        .arg(config)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("spawn {tool}"))?;
+    let mut child_stdin = child.stdin.take().expect("piped stdin");
+    let input = stdin.to_vec();
+    let feed = tokio::spawn(async move {
+        let _ = child_stdin.write_all(&input).await;
+        drop(child_stdin);
+    });
+    let out = tokio::time::timeout(PATIENCE, child.wait_with_output())
+        .await
+        .map_err(|_| anyhow!("{tool} {args:?} did not exit within {PATIENCE:?}"))??;
+    let _ = feed.await;
+    Ok(SshRun {
+        args: args.iter().map(|s| s.to_string()).collect(),
+        code: out.status.code().unwrap_or(-1),
+        stdout: out.stdout,
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    })
+}
