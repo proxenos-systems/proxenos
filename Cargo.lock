@@ -5920,6 +5920,7 @@ dependencies = [
  "proxenos-ipc",
  "proxenos-proto",
  "proxenos-store",
+ "proxenos-types",
  "tempfile",
  "tokio",
  "uuid",

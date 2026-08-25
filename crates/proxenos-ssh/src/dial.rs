@@ -21,9 +21,10 @@ use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
 
 /// This client's read size and the door's post-switch chunk bound in BOTH
-/// directions (`SSH_CHUNK_MAX` on the daemon side): an oversize chunk ends
-/// the relay, so the reader never produces one.
-const CHUNK_MAX: usize = 64 * 1024;
+/// directions — the workspace's ONE `proxenos_types::SSH_CHUNK_MAX`, shared
+/// with the daemon so the two ends cannot drift: an oversize chunk ends the
+/// relay, so the reader never produces one.
+const CHUNK_MAX: usize = proxenos_types::SSH_CHUNK_MAX;
 /// Backpressure depth from stdin to the daemon: at most 16 × 64 KiB in
 /// flight before the reading thread blocks ssh's writes.
 const STDIN_QUEUE: usize = 16;
@@ -304,9 +305,23 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
     })
 }
 
+/// Platform-neutral tests (the Windows lane runs these too); the
+/// fake-listener rig below is Unix-only.
 #[cfg(test)]
-mod deadline_tests {
+mod tests {
     use super::*;
+
+    /// The post-switch 64 KiB bound applies in both directions. The exact
+    /// ceiling passes and one byte more produces the terminal-facing refusal;
+    /// the `>` edge is load-bearing for legitimate full-sized frames. The
+    /// wire-level twins in `relay_tests` pin the CALL SITE.
+    #[test]
+    fn output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more() {
+        assert_eq!(output_chunk_bound_error(CHUNK_MAX), None);
+        let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
+        assert!(message.contains("65537 bytes"), "{message}");
+        assert!(message.contains("maximum is 65536"), "{message}");
+    }
 
     #[tokio::test]
     async fn expired_preswitch_deadline_refuses_work_that_would_later_succeed() {
@@ -365,6 +380,10 @@ async fn relay_directions(
             match received {
                 Ok(Some(frame)) => match frame.body {
                     Some(proto::ssh_server_frame::Body::OutputChunk(chunk)) => {
+                        // Residual: the frame was already decoded under the
+                        // generic 16 MiB IPC frame cap before this check, so
+                        // the enforced peak is ~17 MiB (one decoded frame +
+                        // sixteen queued 64 KiB chunks), not ~1 MiB.
                         if let Some(message) = output_chunk_bound_error(chunk.len()) {
                             return RelayEnd::Failed(message);
                         }
@@ -397,7 +416,7 @@ async fn relay_directions(
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod relay_tests {
     use super::*;
     use proxenos_ipc::Listener;
     use std::time::Duration;
@@ -526,14 +545,107 @@ mod tests {
         server.await.unwrap();
     }
 
-    /// The post-switch 64 KiB bound applies in both directions. The exact
-    /// ceiling passes and one byte more produces the terminal-facing refusal;
-    /// the `>` edge is load-bearing for legitimate full-sized frames.
-    #[test]
-    fn output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more() {
-        assert_eq!(output_chunk_bound_error(CHUNK_MAX), None);
-        let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
-        assert!(message.contains("65537 bytes"), "{message}");
-        assert!(message.contains("maximum is 65536"), "{message}");
+    /// The F9 bound at the WIRE, not the predicate: an `OutputChunk` one
+    /// byte over `CHUNK_MAX` ends the relay naming the size, and NOTHING
+    /// reaches the stdout queue. The server hangs up after the chunk, so a
+    /// relay that let it through fails with a different message AND a
+    /// queued chunk — either assertion catches a deleted call site.
+    #[tokio::test]
+    async fn an_oversize_output_chunk_ends_the_relay_before_the_stdout_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let (_, mut conn) = listener.accept().await.unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::OutputChunk(vec![
+                    0u8;
+                    CHUNK_MAX
+                        + 1
+                ])),
+            })
+            .await
+            .unwrap();
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
+        let end = tokio::time::timeout(PATIENCE, relay_directions(&mut conn, stdin_rx, stdout_tx))
+            .await
+            .expect("an oversize chunk must end the relay");
+        match end {
+            RelayEnd::Failed(message) => {
+                assert!(message.contains("65537 bytes"), "{message}");
+                assert!(message.contains("maximum is 65536"), "{message}");
+            }
+            RelayEnd::Closed(_) => panic!("the server never sent a closed frame"),
+        }
+        // `Disconnected` is reported only for an EMPTY queue whose senders
+        // are gone: the oversize chunk was never queued.
+        assert!(
+            matches!(
+                stdout_rx.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            ),
+            "the oversize chunk must not reach stdout"
+        );
+        server.await.unwrap();
+    }
+
+    /// The companion edge on the wire: exactly `CHUNK_MAX` is a legitimate
+    /// full-sized frame — it reaches the stdout queue intact and the relay
+    /// goes on to the `closed` frame.
+    #[tokio::test]
+    async fn an_exact_limit_output_chunk_reaches_stdout() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let (_, mut conn) = listener.accept().await.unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::OutputChunk(vec![
+                    7u8;
+                    CHUNK_MAX
+                ])),
+            })
+            .await
+            .unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
+                    reason: CLOSE_EOF.into(),
+                    bytes_up: 0,
+                    bytes_down: CHUNK_MAX as u64,
+                })),
+            })
+            .await
+            .unwrap();
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
+        let relay =
+            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+
+        let chunk = tokio::time::timeout(PATIENCE, stdout_rx.recv())
+            .await
+            .expect("the exact-limit chunk never reached stdout")
+            .expect("the relay ended before queuing the exact-limit chunk");
+        assert_eq!(chunk.len(), CHUNK_MAX);
+        assert!(chunk.iter().all(|b| *b == 7));
+        match tokio::time::timeout(PATIENCE, relay)
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            RelayEnd::Closed(closed) => assert_eq!(closed.reason, CLOSE_EOF),
+            RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
+        }
+        server.await.unwrap();
     }
 }

@@ -15,11 +15,12 @@ use crate::ssh::{PinError, PinVerdict, SshDialError, SshStream};
 use std::path::Path;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-/// Post-switch chunk bound, BOTH directions. The mesh splice reads 32 KiB
-/// chunks and the IPC frame cap is 16 MiB; 64 KiB is the plan's ceiling and
-/// the client's read size. An oversize inbound chunk is a non-conforming
-/// client and ends the relay.
-pub(crate) const SSH_CHUNK_MAX: usize = 64 * 1024;
+/// Post-switch chunk bound, BOTH directions — the workspace's ONE
+/// `proxenos_types::SSH_CHUNK_MAX`, shared with the client so the two ends
+/// cannot drift. The mesh splice reads 32 KiB chunks and the IPC frame cap
+/// is 16 MiB; 64 KiB is the plan's ceiling and the client's read size. An
+/// oversize inbound chunk is a non-conforming client and ends the relay.
+pub(crate) const SSH_CHUNK_MAX: usize = proxenos_types::SSH_CHUNK_MAX;
 /// `SshClosed.reason` — the target closed the stream cleanly.
 pub(crate) const SSH_CLOSE_EOF: &str = "eof";
 /// `SshClosed.reason` — a stream fault (read/write error, or an oversize

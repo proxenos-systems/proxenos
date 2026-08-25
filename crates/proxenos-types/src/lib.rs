@@ -399,6 +399,20 @@ impl FromStr for Guid {
 /// vision payloads sit comfortably inside it.
 pub const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
 
+/// The fleet-SSH relay's post-switch chunk bound, in bytes — ONE constant for
+/// BOTH directions at BOTH ends (gortyn/2.2): the daemon door's read size and
+/// its inbound `StdinChunk` check, and the `proxenos-ssh` client's read size
+/// and its inbound `OutputChunk` check.
+///
+/// An oversize chunk is a non-conforming peer and ends the relay, so the two
+/// ends MUST agree. As two `64 * 1024` literals they could drift — a
+/// daemon-side bump would have made every deployed client kill every sizeable
+/// transfer. It lives here for the reason [`MAX_REQUEST_BODY_BYTES`] does: the
+/// identifier crate is the one place the kernel and the client both already
+/// see. 64 KiB sits above the mesh splice's 32 KiB reads and far below the
+/// 16 MiB IPC frame cap.
+pub const SSH_CHUNK_MAX: usize = 64 * 1024;
+
 /// Lowercase hex encoding of `bytes` — the workspace's ONE implementation of
 /// the `{b:02x}` render (hash digests, nonces, endpoint ids, fingerprints).
 /// Writing to a `String` is infallible, so this never errors.

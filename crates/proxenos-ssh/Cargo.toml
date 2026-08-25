@@ -21,6 +21,10 @@ proxenos-proto.workspace = true
 # `default_state_dir` only — ONE shared derivation of the socket-discovery
 # path, at the cost of linking sqlx into a ProxyCommand (README notes it).
 proxenos-store.workspace = true
+# `SSH_CHUNK_MAX` — the ONE post-switch chunk bound, shared with the daemon
+# door so the two ends cannot drift. Already in this crate's graph through
+# proxenos-capabilities; direct so the alias names its home.
+proxenos-types.workspace = true
 # `macros` for select!, `sync` for the stdin pump's mpsc, `time` for the
 # pre-switch deadline. No `signal`, no raw mode: ssh owns the terminal.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
