@@ -627,6 +627,13 @@ pub struct SshDialed {
     pub host_keys: Vec<String>,
     /// The connection's `path()` read at handshake success.
     pub path_open: proxenos_ipc::PathKind,
+    /// Whether the stream rode a connection to the peer that ALREADY
+    /// existed (`true`: the registry's cached `WeDialed` conn) or a
+    /// connection dialed for this request (`false`). Defined by the
+    /// observable, not the mechanism: a stale-cache fall-through and a
+    /// coalesced-loser dial both dialed, so both are `false` — the dialed
+    /// flow row's `dial_kind` datum (gortyn/2.3 P2-13).
+    pub reused: bool,
 }
 
 /// What the dial leg hands back through the oneshot.
@@ -662,7 +669,7 @@ pub(crate) async fn dial(
     let stale = if let Some(conn) = cached {
         match conn.open_stream().await {
             Ok(stream) => {
-                let _ = reply.send(handshake(&*conn, stream, &target_service).await);
+                let _ = reply.send(handshake(&*conn, stream, &target_service, true).await);
                 return;
             }
             Err(_) => Some(conn),
@@ -694,7 +701,7 @@ pub(crate) async fn dial(
     // stream below.
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
-            let _ = reply.send(handshake(&*registered_conn, stream, &target_service).await);
+            let _ = reply.send(handshake(&*registered_conn, stream, &target_service, false).await);
         }
         Err(e) => {
             let _ = reply.send(Err(e));
@@ -810,6 +817,7 @@ async fn handshake(
     conn: &dyn MeshConn,
     mut stream: Box<dyn MeshStream>,
     target_service: &str,
+    reused: bool,
 ) -> SshDialReply {
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
@@ -836,6 +844,7 @@ async fn handshake(
             path_open: conn.path().path_kind,
             stream,
             host_keys: a.host_keys,
+            reused,
         }),
     }
 }
@@ -2060,6 +2069,10 @@ mod dial_tests {
         .await;
         let mut dialed = reply.expect("the cached-conn handshake succeeds");
         assert_eq!(dialed.host_keys, vec![HOST_KEY.to_string()]);
+        assert!(
+            dialed.reused,
+            "a cache hit reports the stream as riding an existing connection"
+        );
         dialed.stream.write_all(b"ping").await.unwrap();
         let mut echo = [0u8; 4];
         tokio::time::timeout(Duration::from_secs(5), dialed.stream.read_exact(&mut echo))
@@ -2191,6 +2204,10 @@ mod dial_tests {
         );
 
         assert_eq!(dialed.host_keys, vec![HOST_KEY.to_string()]);
+        assert!(
+            !dialed.reused,
+            "a stale-cache fall-through DIALED: the stream is not a reuse"
+        );
         dialed.stream.write_all(b"ping").await.unwrap();
         let mut echo = [0u8; 4];
         tokio::time::timeout(Duration::from_secs(5), dialed.stream.read_exact(&mut echo))

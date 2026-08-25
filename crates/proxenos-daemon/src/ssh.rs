@@ -1925,6 +1925,7 @@ mod tests {
                     stream: Box::new(near),
                     host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
                     path_open: proxenos_ipc::PathKind::Direct,
+                    reused: false,
                 }))
                 .is_ok(),
             "guard construction remains independently owned after caller cancellation"

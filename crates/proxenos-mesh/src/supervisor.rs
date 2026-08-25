@@ -9504,6 +9504,10 @@ mod tests {
             .unwrap()
             .expect("the cached-conn handshake succeeds");
         assert_eq!(dialed.host_keys, vec![HK.to_string()]);
+        assert!(
+            dialed.reused,
+            "the arm's cache hit reports the stream as riding the existing conn"
+        );
         tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
             .await
             .unwrap();
