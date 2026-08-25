@@ -316,57 +316,6 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
 
 /// Platform-neutral tests (the Windows lane runs these too); the
 /// fake-listener rig below is Unix-only.
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The post-switch 64 KiB bound applies in both directions. The exact
-    /// ceiling passes and one byte more produces the terminal-facing refusal;
-    /// the `>` edge is load-bearing for legitimate full-sized frames. The
-    /// wire-level twins in `relay_tests` pin the CALL SITE.
-    #[test]
-    fn output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more() {
-        assert_eq!(output_chunk_bound_error(CHUNK_MAX), None);
-        let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
-        assert!(message.contains("65537 bytes"), "{message}");
-        assert!(message.contains("maximum is 65536"), "{message}");
-    }
-
-    const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
-    const ENDPOINT: &str = "/nowhere/proxd.sock";
-    const BOUNDED_REFUSAL: &str =
-        "no connection or answer from proxd at /nowhere/proxd.sock within 30s";
-
-    /// A connect that never completes (a permanently busy pipe) is bounded
-    /// by the door ITSELF: `start_paused` runs the 30 s budget in zero
-    /// wall-clock time, and the outer bound of twice the budget makes a door
-    /// that connected outside its budget fail here instead of hanging.
-    #[tokio::test(start_paused = true)]
-    async fn dial_bounds_a_connect_that_never_completes() {
-        let outcome = tokio::time::timeout(
-            2 * PRESWITCH_TIMEOUT,
-            dial(ENDPOINT, async || std::future::pending().await, UUID),
-        )
-        .await
-        .expect("the dial door must bound its own connect");
-        let error = outcome.expect_err("a connect that never completes must fail");
-        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
-    }
-
-    /// The known-hosts door is wholly inside the budget: same instrument.
-    #[tokio::test(start_paused = true)]
-    async fn known_hosts_bounds_a_connect_that_never_completes() {
-        let outcome = tokio::time::timeout(
-            2 * PRESWITCH_TIMEOUT,
-            known_hosts(ENDPOINT, async || std::future::pending().await, UUID),
-        )
-        .await
-        .expect("the known-hosts door must bound its own connect");
-        let error = outcome.expect_err("a connect that never completes must fail");
-        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
-    }
-}
-
 /// Pump each relay direction independently. Output backpressure may stop
 /// further daemon reads (preserving frame order and a bounded queue), but it
 /// cannot stop stdin frames from being sent in the other direction.
@@ -673,5 +622,56 @@ mod relay_tests {
             RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
         }
         server.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The post-switch 64 KiB bound applies in both directions. The exact
+    /// ceiling passes and one byte more produces the terminal-facing refusal;
+    /// the `>` edge is load-bearing for legitimate full-sized frames. The
+    /// wire-level twins in `relay_tests` pin the CALL SITE.
+    #[test]
+    fn output_chunk_bound_accepts_exactly_the_limit_and_refuses_one_more() {
+        assert_eq!(output_chunk_bound_error(CHUNK_MAX), None);
+        let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
+        assert!(message.contains("65537 bytes"), "{message}");
+        assert!(message.contains("maximum is 65536"), "{message}");
+    }
+
+    const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const ENDPOINT: &str = "/nowhere/proxd.sock";
+    const BOUNDED_REFUSAL: &str =
+        "no connection or answer from proxd at /nowhere/proxd.sock within 30s";
+
+    /// A connect that never completes (a permanently busy pipe) is bounded
+    /// by the door ITSELF: `start_paused` runs the 30 s budget in zero
+    /// wall-clock time, and the outer bound of twice the budget makes a door
+    /// that connected outside its budget fail here instead of hanging.
+    #[tokio::test(start_paused = true)]
+    async fn dial_bounds_a_connect_that_never_completes() {
+        let outcome = tokio::time::timeout(
+            2 * PRESWITCH_TIMEOUT,
+            dial(ENDPOINT, async || std::future::pending().await, UUID),
+        )
+        .await
+        .expect("the dial door must bound its own connect");
+        let error = outcome.expect_err("a connect that never completes must fail");
+        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
+    }
+
+    /// The known-hosts door is wholly inside the budget: same instrument.
+    #[tokio::test(start_paused = true)]
+    async fn known_hosts_bounds_a_connect_that_never_completes() {
+        let outcome = tokio::time::timeout(
+            2 * PRESWITCH_TIMEOUT,
+            known_hosts(ENDPOINT, async || std::future::pending().await, UUID),
+        )
+        .await
+        .expect("the known-hosts door must bound its own connect");
+        let error = outcome.expect_err("a connect that never completes must fail");
+        assert_eq!(error.to_string(), BOUNDED_REFUSAL);
     }
 }

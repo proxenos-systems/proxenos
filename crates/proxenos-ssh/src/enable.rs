@@ -680,7 +680,7 @@ mod tests {
     fn enable_refuses_shell_active_executable_paths_before_touching_ssh() {
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join(".ssh");
-        let mut paths = vec![
+        let paths = vec![
             PathBuf::from("/opt/$(touch marker)/proxenos-ssh"),
             PathBuf::from("/opt/`touch marker`/proxenos-ssh"),
             PathBuf::from("/opt/%h/proxenos-ssh"),
@@ -688,8 +688,14 @@ mod tests {
             PathBuf::from("/opt/a\nb/proxenos-ssh"),
             PathBuf::from("/opt/a\rb/proxenos-ssh"),
         ];
+        // Shadowed rather than pushed: a `let mut` that only Unix mutates
+        // is an unused-mut error on the Windows clippy lane.
         #[cfg(unix)]
-        paths.push(PathBuf::from("/opt/a\\b/proxenos-ssh"));
+        let paths = {
+            let mut paths = paths;
+            paths.push(PathBuf::from("/opt/a\\b/proxenos-ssh"));
+            paths
+        };
 
         for path in paths {
             let err = enable(&ssh, &path, false).unwrap_err().to_string();
