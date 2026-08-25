@@ -1,0 +1,358 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// gortyn/2.3 P2-13 — the G3/G6 keystroke-RTT probe.
+//
+// Drives a stdin→stdout echo path (a stock `ssh <host> cat` through the
+// Proxenos ProxyCommand, or any command that echoes lines) at a fixed
+// keystroke cadence, measures every echo's round trip on BOTH clocks, and
+// prints ONE summary line of JSON. It is the instrument for two gates:
+//
+//   G6 (relay-path RTT + bytes per keystroke, the relay cost model's input):
+//     run it over a live pair; the pair's audit rows supply the byte tallies.
+//   G3 (a network flip under a live session): `--flip-cmd` EXECUTES the flip
+//     at `--flip-at` seconds and STAMPS the moment (the byzantion/1 M1.4
+//     `stamp()` shape: {mark, unix, iso, note}) — no human keypress sits
+//     inside a ≤ 5 s gate. `--restore-cmd`/`--restore-at` undo it.
+//
+// Zero dependencies; runs under `node` (≥ 18) or `bun` — the fleet's Linux
+// seats have node but not bun.
+//
+//   rtt-probe.mjs --cmd 'ssh -F <cfg> <host> cat' [--interval 100]
+//                 (--samples N | --duration S) [--out samples.jsonl]
+//                 [--phases phases.jsonl --flip-cmd '<cmd>' --flip-at S
+//                  [--restore-cmd '<cmd>' --restore-at S]]
+//                 [--relay managed|none] [--grace-ms 2000] [--max-rows 100000]
+//   rtt-probe.mjs [opts] -- <argv...>       # spawn argv directly, no shell
+//   rtt-probe.mjs --self-test               # local `cat`, an injected stall
+//
+// Every keystroke is one line `<i>\n`; the echo of line i closes sample i.
+// `{pid}` in a flip/restore command is replaced by the child's pid.
+//
+// Summary (stdout, one line):
+//   {probe:"rtt", cmd, interval_ms, keystrokes, echoed, echoes_lost,
+//    rtt_ms:{p50,p95,max,n}, max_inter_echo_gap_ms, max_sample_rtt_ms,
+//    first_echo_after_flip_ms, survived, marks:[…], relay, host, platform,
+//    runtime, started_iso, ended_iso, exit}
+// `relay` is operator-declared ("managed" | "none") and is never a URL.
+// `survived` = the child was alive at the end AND (when a flip ran) at least
+// one echo arrived after it. Exit status: 0 when survived, 1 otherwise.
+//
+// Nothing here asserts a latency: the probe measures and records; the
+// gates' targets are proposed from the recorded numbers (house rule).
+
+import { spawn } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { hostname, platform } from "node:os";
+import { performance } from "node:perf_hooks";
+
+function usage(msg) {
+  if (msg) process.stderr.write(`rtt-probe: ${msg}\n`);
+  process.stderr.write(
+    "usage: rtt-probe.mjs (--cmd '<shell cmd>' | -- <argv...>) [--interval MS] " +
+      "(--samples N | --duration S) [--out FILE] [--phases FILE --flip-cmd CMD " +
+      "--flip-at S [--restore-cmd CMD --restore-at S]] [--relay managed|none] " +
+      "[--grace-ms MS] [--max-rows N] | --self-test\n",
+  );
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  const o = {
+    cmd: null,
+    argv: null,
+    interval: 100,
+    samples: null,
+    duration: null,
+    out: null,
+    phases: null,
+    flipCmd: null,
+    flipAt: null,
+    restoreCmd: null,
+    restoreAt: null,
+    relay: "none",
+    graceMs: 2000,
+    maxRows: 100000,
+    selfTest: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) usage(`${a} needs a value`);
+      return argv[++i];
+    };
+    switch (a) {
+      case "--cmd":
+        o.cmd = next();
+        break;
+      case "--interval":
+        o.interval = Number(next());
+        break;
+      case "--samples":
+        o.samples = Number(next());
+        break;
+      case "--duration":
+        o.duration = Number(next());
+        break;
+      case "--out":
+        o.out = next();
+        break;
+      case "--phases":
+        o.phases = next();
+        break;
+      case "--flip-cmd":
+        o.flipCmd = next();
+        break;
+      case "--flip-at":
+        o.flipAt = Number(next());
+        break;
+      case "--restore-cmd":
+        o.restoreCmd = next();
+        break;
+      case "--restore-at":
+        o.restoreAt = Number(next());
+        break;
+      case "--relay":
+        o.relay = next();
+        break;
+      case "--grace-ms":
+        o.graceMs = Number(next());
+        break;
+      case "--max-rows":
+        o.maxRows = Number(next());
+        break;
+      case "--self-test":
+        o.selfTest = true;
+        break;
+      case "--":
+        o.argv = argv.slice(i + 1);
+        i = argv.length;
+        break;
+      case "-h":
+      case "--help":
+        usage();
+        break;
+      default:
+        usage(`unknown argument ${a}`);
+    }
+  }
+  if (!o.selfTest) {
+    if (!o.cmd && !o.argv) usage("one of --cmd or -- <argv> is required");
+    if (o.cmd && o.argv) usage("--cmd and -- <argv> are exclusive");
+    if (o.samples == null && o.duration == null) usage("one of --samples or --duration is required");
+  }
+  if (!(o.interval > 0)) usage("--interval must be a positive number of ms");
+  if (o.relay !== "managed" && o.relay !== "none") usage("--relay is managed|none");
+  if ((o.flipCmd == null) !== (o.flipAt == null)) usage("--flip-cmd and --flip-at go together");
+  if ((o.restoreCmd == null) !== (o.restoreAt == null)) usage("--restore-cmd and --restore-at go together");
+  if (o.flipCmd != null && o.phases == null) usage("--flip-cmd needs --phases (the marks must land somewhere)");
+  return o;
+}
+
+/** Nearest-rank percentiles (p95 at N = 30 is the second-largest sample). */
+function stats(values) {
+  if (values.length === 0) return { p50: null, p95: null, max: null, n: 0 };
+  const s = [...values].sort((a, b) => a - b);
+  const rank = (p) => s[Math.max(1, Math.ceil(p * s.length)) - 1];
+  return { p50: rank(0.5), p95: rank(0.95), max: s[s.length - 1], n: s.length };
+}
+
+const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
+
+/** The M1.4 stamp: one JSONL line per mark, both clocks. */
+function makeStamper(phasesPath, marks) {
+  return (mark, note) => {
+    const unix = Date.now() / 1000;
+    const rec = { mark, unix, iso: new Date(unix * 1000).toISOString() };
+    if (note != null) rec.note = note;
+    marks.push({ ...rec, mono_ms: r3(performance.now()) });
+    if (phasesPath) appendFileSync(phasesPath, JSON.stringify(rec) + "\n");
+    return rec;
+  };
+}
+
+/**
+ * Run the probe. Resolves to the summary object; never rejects on the
+ * child's behaviour (a dead child is `survived: false`, recorded).
+ */
+async function probe(o) {
+  const marks = [];
+  const stamp = makeStamper(o.phases, marks);
+  const startedIso = new Date().toISOString();
+  const cmdText = o.argv ? o.argv.join(" ") : o.cmd;
+  const child = o.argv
+    ? spawn(o.argv[0], o.argv.slice(1), { stdio: ["pipe", "pipe", "inherit"] })
+    : spawn("/bin/sh", ["-c", o.cmd], { stdio: ["pipe", "pipe", "inherit"] });
+  const t0 = performance.now();
+  stamp("start", cmdText);
+
+  const sentAt = new Map(); // i → mono ms
+  const rows = []; // {i, unix_ms, mono_ms, rtt_ms}
+  const rtts = [];
+  let keystrokes = 0;
+  let echoed = 0;
+  let lastEchoMono = null;
+  let maxGap = 0;
+  let flipMono = null;
+  let firstEchoAfterFlip = null;
+  let childExit = null;
+  let stdinClosed = false;
+
+  const closeStdin = () => {
+    if (!stdinClosed) {
+      stdinClosed = true;
+      child.stdin.end();
+    }
+  };
+  const exited = new Promise((resolve) => {
+    child.on("exit", (code, signal) => {
+      childExit = { code, signal };
+      resolve();
+    });
+    child.on("error", (e) => {
+      childExit = { code: null, signal: null, error: String(e) };
+      resolve();
+    });
+  });
+  child.stdin.on("error", () => {
+    /* EPIPE after the child died: the exit handler records it */
+  });
+
+  let buf = "";
+  child.stdout.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      const i = Number(line);
+      if (!Number.isInteger(i) || !sentAt.has(i)) continue; // not ours (a banner, a prompt)
+      const now = performance.now();
+      const rtt = now - sentAt.get(i);
+      sentAt.delete(i);
+      echoed++;
+      rtts.push(rtt);
+      if (lastEchoMono != null) maxGap = Math.max(maxGap, now - lastEchoMono);
+      lastEchoMono = now;
+      if (flipMono != null && firstEchoAfterFlip == null && now >= flipMono) {
+        firstEchoAfterFlip = now - flipMono;
+      }
+      if (rows.length < o.maxRows) {
+        rows.push({ i, unix_ms: Date.now(), mono_ms: r3(now - t0), rtt_ms: r3(rtt) });
+      }
+    }
+  });
+
+  const runShell = (cmd, mark) => {
+    const text = cmd.replaceAll("{pid}", String(child.pid));
+    if (mark === "flip") flipMono = performance.now();
+    stamp(mark, text);
+    // Fire-and-forget: the sampler keeps sending through the flip.
+    const p = spawn("/bin/sh", ["-c", text], { stdio: ["ignore", "inherit", "inherit"] });
+    p.on("exit", (code) => stamp(`${mark}-done`, `exit ${code}`));
+  };
+  const timers = [];
+  if (o.flipCmd != null) timers.push(setTimeout(() => runShell(o.flipCmd, "flip"), o.flipAt * 1000));
+  if (o.restoreCmd != null) timers.push(setTimeout(() => runShell(o.restoreCmd, "restore"), o.restoreAt * 1000));
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const deadlineMono = o.duration != null ? t0 + o.duration * 1000 : Infinity;
+  let i = 0;
+  while (childExit == null) {
+    if (o.samples != null && i >= o.samples) break;
+    if (performance.now() >= deadlineMono) break;
+    sentAt.set(i, performance.now());
+    keystrokes++;
+    child.stdin.write(`${i}\n`);
+    i++;
+    await sleep(o.interval);
+  }
+  // Grace: let the in-flight echoes land, then close the path.
+  const graceEnd = performance.now() + o.graceMs;
+  while (childExit == null && sentAt.size > 0 && performance.now() < graceEnd) await sleep(10);
+  stamp("end", `keystrokes ${keystrokes} echoed ${echoed}`);
+  closeStdin();
+  await Promise.race([exited, sleep(o.graceMs)]);
+  if (childExit == null) {
+    child.kill("SIGTERM");
+    await Promise.race([exited, sleep(500)]);
+  }
+  for (const t of timers) clearTimeout(t);
+
+  // Lost samples get a row with a null rtt, so the file is complete.
+  for (const [lost] of sentAt) {
+    if (rows.length < o.maxRows) rows.push({ i: lost, unix_ms: null, mono_ms: null, rtt_ms: null });
+  }
+  rows.sort((a, b) => a.i - b.i);
+  if (o.out) writeFileSync(o.out, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+
+  const aliveAtEnd = childExit == null || (stdinClosed && (childExit.code === 0 || childExit.signal === "SIGTERM"));
+  const survived = aliveAtEnd && echoed > 0 && (flipMono == null || firstEchoAfterFlip != null);
+  const s = stats(rtts);
+  return {
+    probe: "rtt",
+    cmd: cmdText,
+    interval_ms: o.interval,
+    keystrokes,
+    echoed,
+    echoes_lost: keystrokes - echoed,
+    rtt_ms: { p50: r3(s.p50), p95: r3(s.p95), max: r3(s.max), n: s.n },
+    max_inter_echo_gap_ms: r3(maxGap),
+    max_sample_rtt_ms: r3(s.max),
+    first_echo_after_flip_ms: r3(firstEchoAfterFlip),
+    survived,
+    marks,
+    relay: o.relay,
+    host: hostname().split(".")[0],
+    platform: platform(),
+    runtime: typeof Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.versions.node}`,
+    started_iso: startedIso,
+    ended_iso: new Date().toISOString(),
+    exit: childExit,
+  };
+}
+
+/**
+ * The self-test: a local `cat`, 60 keystrokes at 20 ms, and a 300 ms stall
+ * injected from OUTSIDE the sampler (`kill -STOP {pid}; sleep 0.3;
+ * kill -CONT {pid}` at 0.4 s). It asserts the two properties the flip rig
+ * relies on — the gap detector sees the stall (`max_inter_echo_gap_ms ≥
+ * 300`) and the session survives it (`survived`, an echo after the flip).
+ */
+async function selfTest() {
+  const phases = `${process.env.TMPDIR || "/tmp"}/rtt-probe-selftest-${process.pid}.jsonl`;
+  writeFileSync(phases, "");
+  const summary = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 20,
+    samples: 60,
+    phases,
+    flipCmd: "kill -STOP {pid}; sleep 0.3; kill -CONT {pid}",
+    flipAt: 0.4,
+    graceMs: 2000,
+  });
+  process.stdout.write(JSON.stringify(summary) + "\n");
+  const failures = [];
+  if (!(summary.max_inter_echo_gap_ms >= 300)) {
+    failures.push(`max_inter_echo_gap_ms ${summary.max_inter_echo_gap_ms} < 300: the injected stall was not seen`);
+  }
+  if (!summary.survived) failures.push("survived is false: no echo after the flip, or the child died");
+  if (summary.echoes_lost !== 0) failures.push(`echoes_lost ${summary.echoes_lost}: a stalled cat drops nothing`);
+  if (!summary.marks.some((m) => m.mark === "flip")) failures.push("no flip mark was stamped");
+  if (failures.length) {
+    process.stderr.write(`rtt-probe self-test FAILED:\n  ${failures.join("\n  ")}\n`);
+    process.exit(1);
+  }
+  process.stderr.write("rtt-probe self-test OK\n");
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (opts.selfTest) {
+  await selfTest();
+} else {
+  const summary = await probe(opts);
+  process.stdout.write(JSON.stringify(summary) + "\n");
+  process.exit(summary.survived ? 0 : 1);
+}
