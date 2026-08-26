@@ -647,11 +647,11 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
     for k in 1..=samples {
         let (grant_seq, revoke_seq) = (2 * k as u64 - 1, 2 * k as u64);
         if k > 1 {
-            std::fs::write(
-                &pair.grant_set_path,
-                grant_set_bytes(&pair.root, &pair.subject_user, grant_seq, true),
-            )?;
-            poll_anchor = wait_grant_seq(&mut pair.target, grant_seq).await?;
+            let grant = grant_set_bytes(&pair.root, &pair.subject_user, grant_seq, true);
+            let grant_delivery_started = Instant::now();
+            std::fs::write(&pair.grant_set_path, grant)?;
+            poll_anchor =
+                wait_grant_seq(&mut pair.target, grant_seq, grant_delivery_started).await?;
         }
         let mut held = spawn_client_held(&pair.client, &pair.dialer_state, &pair.host)?;
         held.stdin.write_all(LINE).await.context("write the line")?;
@@ -818,7 +818,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
             "notes": [
                 "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
-                "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 OBSERVATION of the install, with setup folded modulo the poll cadence — that observation is late by at most the row's anchor_uncertainty_ms (the gap between the last negative tag-99 poll and the positive one; polled every anchor_poll_ms), so the true phase is at most that much LATER than recorded",
+                "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 OBSERVATION of the install, with setup folded modulo the poll cadence — that observation is late by at most the row's anchor_uncertainty_ms (from the start of file delivery, or the start of the last tag-99 query that returned negative, through the positive response; polled every anchor_poll_ms), so the true phase is at most that much LATER than recorded",
                 "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature",
             ],
         }),

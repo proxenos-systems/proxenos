@@ -282,20 +282,29 @@ pub(super) const GRANT_SEQ_POLL: Duration = Duration::from_millis(10);
 pub(super) struct GrantSeqObservation {
     /// When the poll that first saw `seq` returned.
     pub(super) observed: Instant,
-    /// The install happened after the previous poll (which had NOT seen
-    /// the seq) and before this one: the anchor is LATE by at most this.
-    /// For a first poll that already sees the seq, the bound is the time
-    /// since the wait began — the caller's write precedes it by µs.
+    /// The install happened after the start of the previous query that did
+    /// NOT see the seq and before this one returned: the anchor is LATE by
+    /// at most this. For a first query that already sees the seq, the lower
+    /// endpoint is captured immediately before the caller delivers the file.
     pub(super) uncertainty: Duration,
 }
 
 /// Poll tag 99 every `GRANT_SEQ_POLL` until the target's plane holds the set
 /// at `seq`, returning the observation as a phase anchor for the file-poller
-/// baseline together with its own resolution.
-pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<GrantSeqObservation> {
+/// baseline together with its own resolution. `delivery_started` is captured
+/// immediately before the file write, so it also bounds a first-query hit.
+pub(super) async fn wait_grant_seq(
+    d: &mut LiveDaemon,
+    seq: u64,
+    delivery_started: Instant,
+) -> Result<GrantSeqObservation> {
     let deadline = Instant::now() + PATIENCE;
-    let mut last_negative = Instant::now();
+    let mut last_absent_before = delivery_started;
     loop {
+        // The daemon samples installed_set after this request starts. If the
+        // response is negative, using the request start (not response end) as
+        // the next lower endpoint conservatively includes the whole RPC tail.
+        let poll_started = Instant::now();
         let id = d.req_id();
         let body = round_trip(
             &mut d.conn,
@@ -311,12 +320,12 @@ pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<Grant
             let observed = Instant::now();
             return Ok(GrantSeqObservation {
                 observed,
-                uncertainty: observed.duration_since(last_negative),
+                uncertainty: observed.duration_since(last_absent_before),
             });
         }
-        last_negative = Instant::now();
+        last_absent_before = poll_started;
         ensure!(
-            last_negative < deadline,
+            Instant::now() < deadline,
             "the seq-{seq} grant set did not install within {PATIENCE:?}: {r:?}"
         );
         tokio::time::sleep(GRANT_SEQ_POLL).await;
@@ -479,11 +488,10 @@ pub(super) async fn boot_pair(
     );
 
     let grant_set_path = target.state_dir.path().join("mesh/grant-set.bin");
-    std::fs::write(
-        &grant_set_path,
-        grant_set_bytes(&root, &session.user_id, 1, true),
-    )?;
-    let grant_poll_anchor = wait_grant_seq(&mut target, 1).await?;
+    let grant_set = grant_set_bytes(&root, &session.user_id, 1, true);
+    let grant_delivery_started = Instant::now();
+    std::fs::write(&grant_set_path, grant_set)?;
+    let grant_poll_anchor = wait_grant_seq(&mut target, 1, grant_delivery_started).await?;
 
     let hints_toml: Vec<String> = hints.iter().map(|h| format!("{h:?}")).collect();
     write_config(
