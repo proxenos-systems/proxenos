@@ -218,21 +218,33 @@ case "$(uname -s)" in
   Linux) os=linux ;;
   *) os="$(uname -s)" ;;
 esac
+# Toolchain provenance, captured THEN checked: a command substitution inside
+# an argument list never trips `set -e`, so a missing `rustc` would have
+# written `"rustc": ""` into a committed record. One line each — a node
+# warning on stderr must not ride into the version string.
+kernel_v="$(uname -sr)"
+rustc_v="$(rustc -V)"
+nextest_v="$(cargo nextest --version | head -n 1)"
+ssh_v="$(ssh -V 2>&1 | head -n 1)"
+js_v="$("$js_runtime" --version 2>/dev/null | head -n 1) ($(basename "$js_runtime"))"
+: "${kernel_v:?uname -sr printed nothing}" "${rustc_v:?rustc -V printed nothing}" \
+  "${nextest_v:?cargo nextest --version printed nothing}" "${ssh_v:?ssh -V printed nothing}"
 "$js_runtime" "$here/write-run-sidecar.mjs" \
   --out "$prefix-run.json" \
   --tree-identity "$tree_identity" \
   --host "$host" \
   --os "$os" \
-  --kernel "$(uname -sr)" \
-  --rustc "$(rustc -V)" \
-  --cargo-nextest "$(cargo nextest --version)" \
-  --ssh "$(ssh -V 2>&1)" \
-  --js-runtime "$("$js_runtime" --version 2>&1) ($(basename "$js_runtime"))" \
+  --kernel "$kernel_v" \
+  --rustc "$rustc_v" \
+  --cargo-nextest "$nextest_v" \
+  --ssh "$ssh_v" \
+  --js-runtime "$js_v" \
   --started "$started" \
   --ended "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --samples "$samples" \
   --boots "$boots" \
-  --nextest-summary "$summary_line"
+  --nextest-summary "$summary_line" \
+  --evidence-files "${expected[*]}"
 
 echo "== collected =="
 ls -l "$prefix"-*

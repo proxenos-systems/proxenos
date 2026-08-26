@@ -4,19 +4,16 @@
 
 // JSON-safe tree-identity capture and run-sidecar assembly for
 // run-baselines.sh. Kept zero-dependency so the same Node/bun prerequisite
-// as rtt-probe.mjs is sufficient on both collection seats.
+// as rtt-probe.mjs is sufficient on both collection seats: node >= 18
+// (`Object.hasOwn`), the floor rtt-probe.mjs states.
+//
+// The sidecar's `evidence_files` is whatever list the RUNNER required and
+// copied (passed in, never a second list kept here): the record's `pin`
+// and the validator read it, so it must describe the collection exactly.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-
-const LEG_NAMES = [
-  "g5",
-  "g4-delivery",
-  "g4-run-a-install-wake",
-  "g4-run-b-tick-backstop",
-  "g6-local",
-];
 
 function parseOptions(argv) {
   const options = {};
@@ -126,6 +123,30 @@ function validateTreeIdentity(value) {
   return value;
 }
 
+// One non-empty line: a toolchain probe that failed (`rustc -V` absent)
+// or that leaked a warning onto a second line is a provenance record
+// nobody can trust, so it is refused rather than written.
+function oneLine(value, name) {
+  if (typeof value !== "string" || value.trim() === "" || /[\r\n]/.test(value)) {
+    throw new Error(`${name} must be exactly one non-empty line (got ${JSON.stringify(value)})`);
+  }
+  return value;
+}
+
+// The evidence-file names the runner required, space-separated: each a
+// bare file name (no path separators, nothing a shell or JSON would
+// re-interpret), at least one.
+function parseEvidenceFiles(value) {
+  const names = (value ?? "").split(/\s+/).filter((name) => name !== "");
+  if (names.length === 0) throw new Error("evidence-files must name at least one file");
+  for (const name of names) {
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) {
+      throw new Error(`evidence file name ${JSON.stringify(name)} must match [A-Za-z0-9._-]+`);
+    }
+  }
+  return names;
+}
+
 function positiveInteger(value, minimum, name) {
   if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be a decimal integer`);
   const parsed = Number(value);
@@ -144,10 +165,10 @@ function buildRun(options, treeIdentity) {
     head: treeIdentity.head,
     tree_clean: treeIdentity.tree_clean,
     dirty: treeIdentity.dirty,
-    rustc: options.rustc,
-    cargo_nextest: options["cargo-nextest"],
-    ssh: options.ssh,
-    js_runtime: options["js-runtime"],
+    rustc: oneLine(options.rustc, "rustc"),
+    cargo_nextest: oneLine(options["cargo-nextest"], "cargo-nextest"),
+    ssh: oneLine(options.ssh, "ssh"),
+    js_runtime: oneLine(options["js-runtime"], "js-runtime"),
     started: options.started,
     ended: options.ended,
     knobs: {
@@ -157,7 +178,7 @@ function buildRun(options, treeIdentity) {
       nextest: "--no-capture --no-fail-fast (one test at a time)",
     },
     nextest_summary: options["nextest-summary"],
-    legs: LEG_NAMES,
+    evidence_files: parseEvidenceFiles(options["evidence-files"]),
   };
 }
 
@@ -168,6 +189,7 @@ function serializeSidecar(value) {
 function runSelfTest() {
   let checks = 0;
   const odd = 'quote " newline\n slash \\ tab\t';
+  const oddLine = 'quote " slash \\ tab\t';
   const tree = {
     head: odd,
     tree_clean: false,
@@ -177,20 +199,32 @@ function runSelfTest() {
     host: odd,
     os: "test",
     kernel: odd,
-    rustc: odd,
-    "cargo-nextest": odd,
-    ssh: odd,
-    "js-runtime": odd,
+    rustc: oddLine,
+    "cargo-nextest": oddLine,
+    ssh: oddLine,
+    "js-runtime": oddLine,
     started: odd,
     ended: odd,
     samples: "30",
     boots: "5",
     "nextest-summary": odd,
+    "evidence-files": "g5.json  g6-rtt-samples.jsonl\ng6-rtt-phases.jsonl",
   };
   const decoded = JSON.parse(serializeSidecar(buildRun(options, tree)));
   assert.equal(decoded.host, odd);
+  assert.equal(decoded.rustc, oddLine);
   assert.deepEqual(decoded.dirty, tree.dirty);
   assert.equal(decoded.knobs.PROXENOS_BASELINE_SAMPLES, 30);
+  assert.deepEqual(decoded.evidence_files, ["g5.json", "g6-rtt-samples.jsonl", "g6-rtt-phases.jsonl"]);
+  checks++;
+
+  // A toolchain probe that failed or wrapped is refused, never recorded.
+  assert.throws(() => buildRun({ ...options, rustc: "" }, tree), /rustc must be exactly one/);
+  assert.throws(() => buildRun({ ...options, ssh: "a\nb" }, tree), /ssh must be exactly one/);
+  checks++;
+  // The evidence list is bare names, at least one.
+  assert.throws(() => parseEvidenceFiles(""), /at least one/);
+  assert.throws(() => parseEvidenceFiles("g5.json ../x"), /must match/);
   checks++;
 
   assert.throws(() => positiveInteger("0", 1, "test"));
@@ -241,6 +275,7 @@ function main() {
     "samples",
     "boots",
     "nextest-summary",
+    "evidence-files",
   ];
   requireOptions(options, names);
   const tree = validateTreeIdentity(JSON.parse(readFileSync(options["tree-identity"], "utf8")));
