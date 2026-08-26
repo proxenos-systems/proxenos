@@ -16,8 +16,9 @@
 //   node tools/gortyn-m23/validate-m23-evidence.mjs               # the repository's evidence
 //   node tools/gortyn-m23/validate-m23-evidence.mjs --self-test   # hermetic checks of the helpers
 //     [--transcripts DIR] [--record FILE] [--narrative FILE] [--hosts a,b] [--allow-dirty]   (dev seams)
-// `--allow-dirty` requires every evidence path to live outside the repository;
-// it can never weaken checks over the committed evidence.
+// `--allow-dirty` requires every evidence path to live outside EVERY git work
+// tree (tools/gortyn-m23/evidence-boundary.mjs); it can never weaken checks
+// over the committed evidence.
 //
 // Exit 0 on success, 1 on a failed check, 2 on a usage error. Nothing in CI
 // or the gate runs this; it is the re-assembly step's check, and the 2.4
@@ -25,10 +26,13 @@
 // Zero-dependency; node >= 18 (`Array.prototype.at`), the rtt-probe floor.
 
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { deepestExistingDirectory, insideWorkTree, workTreePaths } from "./evidence-boundary.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -79,39 +83,18 @@ function parseArgs(argv) {
   }
   if (o.hosts.length === 0) throw new UsageError("--hosts needs at least one host");
   if (o.allowDirty) {
-    const repositoryInputs = [
+    const inside = workTreePaths([
       ["--transcripts", o.transcripts],
       ["--record", o.record],
       ["--narrative", o.narrative],
-    ].filter(([, actual]) => insideRepository(actual));
-    if (repositoryInputs.length > 0) {
-      throw new UsageError(
-        `--allow-dirty requires non-repository paths for ${repositoryInputs.map(([flag]) => flag).join(", ")}`,
-      );
+    ]);
+    if (inside.length > 0) {
+      throw new UsageError(`--allow-dirty requires paths outside every git work tree for ${inside.join(", ")}`);
     }
   }
   return o;
 }
 class UsageError extends Error {}
-
-function canonicalPath(path) {
-  const absolute = resolve(path);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    try {
-      return join(realpathSync(dirname(absolute)), basename(absolute));
-    } catch {
-      return absolute;
-    }
-  }
-}
-
-function insideRepository(path) {
-  const candidate = canonicalPath(path);
-  const repository = realpathSync(REPO);
-  return candidate === repository || candidate.startsWith(repository + sep);
-}
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -428,9 +411,10 @@ function runRepositoryValidation(o) {
 
 function runSelfTest() {
   let checks = 0;
+  const skipped = [];
   assert.throws(() => parseArgs(["--hosts", ""]), UsageError);
   checks++;
-  assert.throws(() => parseArgs(["--allow-dirty"]), /non-repository paths/);
+  assert.throws(() => parseArgs(["--allow-dirty"]), /outside every git work tree for --transcripts, --record, --narrative/);
   checks++;
   const devRoot = join(tmpdir(), "gortyn-dev-evidence");
   parseArgs([
@@ -440,6 +424,49 @@ function runSelfTest() {
     "--narrative", join(devRoot, "narrative.md"),
   ]);
   checks++;
+  // The boundary is ANY work tree, after symlinks resolve — the two bypasses
+  // of the string-prefix guard (a case-flipped root on a case-insensitive
+  // filesystem; the main checkout beside a linked worktree) are exercised
+  // where the host can, and reported as skipped where it cannot.
+  const repoRoot = deepestExistingDirectory(REPO);
+  assert(insideWorkTree(join(REPO, "docs", "prds")), "the checkout is inside its own work tree");
+  checks++;
+  const scratch = mkdtempSync(join(tmpdir(), "gortyn-boundary-"));
+  try {
+    symlinkSync(repoRoot, join(scratch, "repo-link"));
+    assert(insideWorkTree(join(scratch, "repo-link", "docs", "prds")), "a symlink into the checkout is inside");
+    assert(
+      insideWorkTree(join(scratch, "repo-link", "no", "such", "dir", "record.jsonl")),
+      "a missing path under a symlink into the checkout is inside",
+    );
+    assert(!insideWorkTree(scratch), "a scratch directory is outside");
+    assert(!insideWorkTree(join(scratch, "no", "such", "dir", "record.jsonl")), "a missing path under scratch is outside");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  checks++;
+  const commonDir = spawnSync("git", ["-C", repoRoot, "rev-parse", "--git-common-dir"], { encoding: "utf8" });
+  const mainCheckout = commonDir.status === 0 ? deepestExistingDirectory(dirname(resolve(repoRoot, commonDir.stdout.trim()))) : null;
+  if (mainCheckout != null && mainCheckout !== repoRoot) {
+    assert(insideWorkTree(join(mainCheckout, "docs", "prds")), "the main checkout beside a linked worktree is inside");
+    checks++;
+  } else {
+    skipped.push("the main-checkout case (this checkout is not a linked worktree)");
+  }
+  const segments = repoRoot.split(sep);
+  const first = segments.findIndex((segment) => segment.length > 0);
+  const flippedRoot =
+    first < 0
+      ? null
+      : segments
+          .map((segment, i) => (i === first ? (segment === segment.toUpperCase() ? segment.toLowerCase() : segment.toUpperCase()) : segment))
+          .join(sep);
+  if (flippedRoot != null && flippedRoot !== repoRoot && existsSync(flippedRoot)) {
+    assert(insideWorkTree(join(flippedRoot, "docs", "prds")), "a case-flipped root on a case-insensitive filesystem is inside");
+    checks++;
+  } else {
+    skipped.push("the case-flipped-root case (a case-sensitive filesystem)");
+  }
   assertG5Signature({ boot: 0, index: 1, bytes_up: 6, bytes_down: 20 });
   assertG5Signature({ boot: 0, index: 2, bytes_up: 7, bytes_down: 21 });
   checks++;
@@ -540,7 +567,8 @@ function runSelfTest() {
   checks++;
   assert.throws(() => validateG4Delivery({ ...delivery, samples: [{ ...delivery.samples[0], revoke_seq: 4 }] }, "h", 1), /revoke sequence/);
   checks++;
-  process.stdout.write(`validate-m23-evidence self-test: ${checks} checks, OK\n`);
+  const skips = skipped.length ? ` (${skipped.length} skipped: ${skipped.join("; ")})` : "";
+  process.stdout.write(`validate-m23-evidence self-test: ${checks} checks${skips}, OK\n`);
 }
 
 let options;

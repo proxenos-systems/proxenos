@@ -21,15 +21,19 @@
 //   node tools/gortyn-m23/assemble-m23-record.mjs            # write M2.3.jsonl + print the digest
 //   node tools/gortyn-m23/assemble-m23-record.mjs --digest   # print the digest only
 //     [--transcripts DIR] [--hosts a,b] [--out FILE] [--allow-dirty]   (dev seams)
-// `--allow-dirty` requires its inputs and any output to live outside the
-// repository; it can never weaken checks over the committed evidence.
+// `--allow-dirty` requires its inputs and any output to live outside EVERY
+// git work tree (tools/gortyn-m23/evidence-boundary.mjs); it can never
+// weaken checks over the committed evidence. Exit 0 on success, 1 on a
+// failed check, 2 on a usage error.
 //
 // Zero-dependency; node >= 18 (`Object.hasOwn`), the rtt-probe floor.
 
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { workTreePaths } from "./evidence-boundary.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -56,7 +60,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
-      if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
+      if (i + 1 >= argv.length) throw new UsageError(`${a} needs a value`);
       return argv[++i];
     };
     if (a === "--digest") o.digest = true;
@@ -64,36 +68,20 @@ function parseArgs(argv) {
     else if (a === "--transcripts") o.transcripts = next();
     else if (a === "--hosts") o.hosts = next().split(",").filter(Boolean);
     else if (a === "--out") o.out = next();
-    else throw new Error(`unknown argument: ${a}`);
+    else throw new UsageError(`unknown argument: ${a}`);
   }
-  if (o.hosts.length === 0) throw new Error("--hosts needs at least one host");
-  if (o.allowDirty && insideRepository(o.transcripts)) {
-    throw new Error("--allow-dirty requires a non-repository --transcripts directory");
-  }
-  if (o.allowDirty && !o.digest && insideRepository(o.out)) {
-    throw new Error("--allow-dirty requires a non-repository --out file");
+  if (o.hosts.length === 0) throw new UsageError("--hosts needs at least one host");
+  if (o.allowDirty) {
+    const pairs = [["--transcripts", o.transcripts]];
+    if (!o.digest) pairs.push(["--out", o.out]);
+    const inside = workTreePaths(pairs);
+    if (inside.length > 0) {
+      throw new UsageError(`--allow-dirty requires paths outside every git work tree for ${inside.join(", ")}`);
+    }
   }
   return o;
 }
-
-function canonicalPath(path) {
-  const absolute = resolve(path);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    try {
-      return join(realpathSync(dirname(absolute)), basename(absolute));
-    } catch {
-      return absolute;
-    }
-  }
-}
-
-function insideRepository(path) {
-  const candidate = canonicalPath(path);
-  const repository = realpathSync(REPO);
-  return candidate === repository || candidate.startsWith(repository + sep);
-}
+class UsageError extends Error {}
 
 // ---- formatting: one rule for every number the record cites ----
 // ms: 2 dp below 10, 1 dp below 100, 0 dp from 100; µs and bytes: integers.
@@ -516,5 +504,8 @@ try {
   main();
 } catch (error) {
   process.stderr.write(`assemble-m23-record: ${error.message}\n`);
-  process.exitCode = 1;
+  if (error instanceof UsageError) {
+    process.stderr.write("usage: assemble-m23-record.mjs [--digest] [--transcripts DIR] [--hosts a,b] [--out FILE] [--allow-dirty]\n");
+  }
+  process.exitCode = error instanceof UsageError ? 2 : 1;
 }
