@@ -120,10 +120,16 @@ The probe's guaranteed restoration runs the command during teardown after
 the child exits. This ordering matters because the dialer's audit row records
 the path only when the stream opens; it cannot prove a later migration.
 The same teardown path catches `SIGINT`, `SIGTERM`, and `SIGHUP`, records the
-interrupt, restores, and exits nonzero. No process can compensate for
-`SIGKILL`, host power loss, or its own runtime crashing: if no summary line was
-written, run the restore command manually and verify its effect before another
-attempt.
+interrupt, restores, and exits nonzero. The restore settles on its own
+allowance (`--restore-grace-ms`, default 30 s — a Wi-Fi radio takes seconds
+to come back; the flip's `--grace-ms` never bounds it). **The summary line is
+not the signal that the host was restored**: after ANY run, interrupted or
+not, read the summary's `actions[]` for a `restore` entry with `code: 0` — a
+restore that outran its allowance is recorded with `signal: "SIGTERM"` and
+the summary is still printed. If that entry is missing or nonzero, or no
+summary was written at all (`SIGKILL`, host power loss, the runtime
+crashing), run the restore command by hand and verify its effect before
+another attempt.
 
 Verify the block actually bit by reading the **target's served**
 `ssh.stream_closed` row after the session. Its open+close observation must be

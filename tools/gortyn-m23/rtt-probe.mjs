@@ -23,12 +23,17 @@
 //                 (--samples N | --duration S) [--out samples.jsonl]
 //                 [--phases phases.jsonl --flip-cmd '<cmd>' --flip-at S
 //                  [--restore-cmd '<cmd>' --restore-at S]]
-//                 [--relay managed|none] [--grace-ms 2000] [--max-rows 100000]
+//                 [--relay managed|none] [--grace-ms 2000]
+//                 [--restore-grace-ms 30000] [--max-rows 100000]
 //   rtt-probe.mjs [opts] -- <argv...>       # spawn argv directly, no shell
 //   rtt-probe.mjs --self-test               # local `cat`, an injected stall
 //
 // Every keystroke is one line `<i>\n`; the echo of line i closes sample i.
-// `{pid}` in a flip/restore command is replaced by the child's pid.
+// `{pid}` in a flip/restore command is replaced by the child's pid. The `end`
+// mark is stamped once the child's stdout can deliver no more echoes, so every
+// recorded row precedes it; an echo arriving later is a lost sample. A restore
+// settles on its own `--restore-grace-ms` (a Wi-Fi radio takes seconds to come
+// back), never on the flip's `--grace-ms`.
 //
 // Summary (stdout, one line):
 //   {probe:"rtt", cmd, interval_ms, keystrokes, echoed, echoes_lost,
@@ -50,6 +55,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 
 function usage(msg) {
   if (msg) process.stderr.write(`rtt-probe: ${msg}\n`);
@@ -57,7 +63,7 @@ function usage(msg) {
     "usage: rtt-probe.mjs (--cmd '<shell cmd>' | -- <argv...>) [--interval MS] " +
       "(--samples N | --duration S) [--out FILE] [--phases FILE --flip-cmd CMD " +
       "--flip-at S [--restore-cmd CMD --restore-at S]] [--relay managed|none] " +
-      "[--grace-ms MS] [--max-rows N] | --self-test\n",
+      "[--grace-ms MS] [--restore-grace-ms MS] [--max-rows N] | --self-test\n",
   );
   process.exit(2);
 }
@@ -77,6 +83,7 @@ function parseArgs(argv) {
     restoreAt: null,
     relay: "none",
     graceMs: 2000,
+    restoreGraceMs: 30000,
     maxRows: 100000,
     selfTest: false,
   };
@@ -123,6 +130,9 @@ function parseArgs(argv) {
       case "--grace-ms":
         o.graceMs = Number(next());
         break;
+      case "--restore-grace-ms":
+        o.restoreGraceMs = Number(next());
+        break;
       case "--max-rows":
         o.maxRows = Number(next());
         break;
@@ -162,6 +172,9 @@ function validateOptions(o) {
     return "--duration must be a finite positive number of seconds";
   }
   if (!Number.isInteger(o.graceMs) || o.graceMs <= 0) return "--grace-ms must be a positive integer";
+  if (!Number.isInteger(o.restoreGraceMs) || o.restoreGraceMs <= 0) {
+    return "--restore-grace-ms must be a positive integer";
+  }
   if (!Number.isInteger(o.maxRows) || o.maxRows <= 0) return "--max-rows must be a positive integer";
   if (o.relay !== "managed" && o.relay !== "none") return "--relay is managed|none";
   if ((o.flipCmd == null) !== (o.flipAt == null)) return "--flip-cmd and --flip-at go together";
@@ -191,6 +204,25 @@ function stats(values) {
 }
 
 const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
+
+/**
+ * Await `promise` for at most `ms`, resolving to `TIMED_OUT` instead. The
+ * timer is cleared either way: a bare `Promise.race([p, sleep(ms)])` leaves
+ * its timer pending, and with a 30 s restore allowance that kept the process
+ * alive for 30 s after every run.
+ */
+const TIMED_OUT = Symbol("timed out");
+async function withinMs(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The M1.4 stamp: one JSONL line per mark, both clocks and one origin. */
 function makeStamper(phasesPath, marks, originMono) {
@@ -266,6 +298,10 @@ async function runProbe(o, interruption) {
       resolve();
     });
   });
+  // `close` follows `exit` once every stdio pipe has drained: after it no
+  // echo can be delivered, which is what lets the `end` mark bound the rows.
+  const closed = new Promise((resolve) => child.on("close", resolve));
+  let observationEnded = false;
   child.stdin.on("error", () => {
     /* EPIPE after the child died: the exit handler records it */
   });
@@ -279,6 +315,7 @@ async function runProbe(o, interruption) {
       buf = buf.slice(nl + 1);
       const i = Number(line);
       if (!Number.isInteger(i) || !sentAt.has(i)) continue; // not ours (a banner, a prompt)
+      if (observationEnded) continue; // after the end mark: a lost sample, not an observation
       const now = performance.now();
       const rtt = now - sentAt.get(i);
       sentAt.delete(i);
@@ -331,12 +368,16 @@ async function runProbe(o, interruption) {
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const settleActions = async () => {
-    if (actionRuns.length === 0) return;
-    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(o.graceMs)]);
-    for (const run of actionRuns) {
+    const pending = actionRuns.filter((run) => !run.settled);
+    if (pending.length === 0) return;
+    // A restore gets its own, longer allowance: killed at the flip's grace it
+    // would leave the host in the measurement state under a printed summary.
+    const allowance = (run) => (run.result.mark === "restore" ? o.restoreGraceMs : o.graceMs);
+    await Promise.all(pending.map((run) => withinMs(run.done, allowance(run))));
+    for (const run of pending) {
       if (!run.settled) run.process.kill("SIGTERM");
     }
-    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(500)]);
+    await withinMs(Promise.all(pending.map((run) => run.done)), 500);
   };
   const deadlineMono = o.duration != null ? t0 + o.duration * 1000 : Infinity;
   let i = 0;
@@ -359,13 +400,19 @@ async function runProbe(o, interruption) {
   ) {
     await sleep(10);
   }
-  stamp("end", `keystrokes ${keystrokes} echoed ${echoed}`);
   closeStdin();
-  await Promise.race([exited, sleep(o.graceMs)]);
+  await withinMs(exited, o.graceMs);
   if (childExit == null) {
     child.kill("SIGTERM");
-    await Promise.race([exited, sleep(500)]);
+    await withinMs(exited, 500);
   }
+  // The end mark lands only once the child's stdout can deliver no more
+  // echoes (its pipes closed, or 500 ms after a grandchild kept them open):
+  // every recorded row precedes `end` by construction, and an echo arriving
+  // later is counted lost rather than observed outside the window.
+  await withinMs(closed, 500);
+  observationEnded = true;
+  stamp("end", `keystrokes ${keystrokes} echoed ${echoed}`);
   for (const t of timers) clearTimeout(t);
   await settleActions();
   // Once a flip command has started, always run its paired restoration before
@@ -426,6 +473,48 @@ async function runProbe(o, interruption) {
     ended_iso: new Date().toISOString(),
     exit: childExit,
   };
+}
+
+/**
+ * A child probe (this script, spawned) with a blocking flip, sent a REAL
+ * signal once the flip has started. The in-process `process.emit` check
+ * exercises the teardown plumbing; only a delivered signal proves the
+ * runtime's default termination is suppressed for as long as the paired
+ * restoration needs. The child's stdout is captured — the runner's transcript
+ * keeps ONE summary line, this script's own.
+ */
+async function signalledChildProbe({ flippedPath, restoredPath, phases, signal }) {
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.url),
+      "--interval", "10", "--samples", "1000", "--phases", phases,
+      "--flip-cmd", `printf flipped > '${flippedPath}'; exec sleep 30`, "--flip-at", "0.02",
+      "--restore-cmd", `printf restored > '${restoredPath}'`, "--restore-at", "30",
+      "--grace-ms", "200", "--", "cat",
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let stdout = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk.toString("utf8");
+  });
+  const exited = new Promise((resolve) => child.on("exit", (code, sig) => resolve({ code, signal: sig })));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const deadline = performance.now() + 5000;
+  while (!existsSync(flippedPath) && performance.now() < deadline) await wait(10);
+  child.kill(signal);
+  const raced = await withinMs(exited, 10000);
+  const exit = raced === TIMED_OUT ? null : raced;
+  if (exit == null) child.kill("SIGKILL");
+  const lines = stdout.split("\n").filter((line) => line.startsWith("{"));
+  let summary = null;
+  try {
+    summary = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  } catch {
+    summary = null;
+  }
+  return { exit, summary };
 }
 
 /**
@@ -512,13 +601,52 @@ async function selfTest() {
     interval: 10,
     samples: 100,
     phases,
-    flipCmd: `printf flipped > '${interruptedFlippedPath}'; sleep 30`,
+    flipCmd: `printf flipped > '${interruptedFlippedPath}'; exec sleep 30`,
     flipAt: 0.02,
     restoreCmd: `printf restored > '${interruptedRestoredPath}'`,
     restoreAt: 30,
     graceMs: 200,
   });
   clearTimeout(interruptTimer);
+  const tmp = process.env.TMPDIR || "/tmp";
+  const childFlippedPath = `${tmp}/rtt-probe-child-flipped-${process.pid}`;
+  const childRestoredPath = `${tmp}/rtt-probe-child-restored-${process.pid}`;
+  const childPhases = `${tmp}/rtt-probe-child-phases-${process.pid}.jsonl`;
+  const slowRestoredPath = `${tmp}/rtt-probe-slow-restored-${process.pid}`;
+  const delayedRows = `${tmp}/rtt-probe-delayed-${process.pid}.jsonl`;
+  for (const path of [childFlippedPath, childRestoredPath, childPhases, slowRestoredPath, delayedRows]) {
+    if (existsSync(path)) unlinkSync(path);
+  }
+  const signalled = await signalledChildProbe({
+    flippedPath: childFlippedPath,
+    restoredPath: childRestoredPath,
+    phases: childPhases,
+    signal: "SIGTERM",
+  });
+  // A restore slower than the flip's grace: it must still run to completion.
+  const slowRestore = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 8,
+    phases,
+    flipCmd: "true",
+    flipAt: 0.02,
+    restoreCmd: `sleep 0.5; printf restored > '${slowRestoredPath}'`,
+    restoreAt: 30,
+    graceMs: 200,
+    restoreGraceMs: 2000,
+  });
+  // The LAST echo held back past the grace window: still observed (the child
+  // gets EOF and flushes it before exiting), and the end mark must follow it.
+  const delayed = await probe({
+    ...parseArgs(["--self-test"]),
+    cmd: "n=0; while IFS= read -r line; do n=$((n + 1)); if [ \"$n\" -eq 4 ]; then sleep 0.45; fi; printf '%s\\n' \"$line\"; done",
+    interval: 10,
+    samples: 4,
+    out: delayedRows,
+    graceMs: 300,
+  });
   const phaseReset = `${process.env.TMPDIR || "/tmp"}/rtt-probe-phase-reset-${process.pid}.jsonl`;
   const cappedRows = `${process.env.TMPDIR || "/tmp"}/rtt-probe-capped-${process.pid}.jsonl`;
   writeFileSync(phaseReset, "stale-phase-row\n");
@@ -571,6 +699,31 @@ async function selfTest() {
   if (interrupted.interrupted_signal !== "SIGINT" || interrupted.survived) {
     failures.push("an interrupted probe was not recorded as a failed SIGINT run");
   }
+  if (!existsSync(childFlippedPath)) failures.push("the child probe's blocking flip never started");
+  if (signalled.exit?.code !== 1 || signalled.summary == null) {
+    failures.push(`a child probe sent a real SIGTERM did not exit 1 with a summary (${JSON.stringify(signalled.exit)})`);
+  }
+  if (signalled.summary?.interrupted_signal !== "SIGTERM" || signalled.summary?.survived) {
+    failures.push("the child probe did not record the delivered SIGTERM as a failed run");
+  }
+  if (!existsSync(childRestoredPath) || signalled.summary?.actions?.find((a) => a.mark === "restore")?.code !== 0) {
+    failures.push("a delivered SIGTERM after a blocking flip did not run the paired restoration to completion");
+  }
+  if (!existsSync(slowRestoredPath) || slowRestore.actions.find((a) => a.mark === "restore")?.code !== 0 || !slowRestore.survived) {
+    failures.push("a restore slower than the flip's grace was cut short by it");
+  }
+  const delayedEnd = delayed.marks.find((m) => m.mark === "end");
+  const delayedLast = readFileSync(delayedRows, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .reduce((acc, row) => Math.max(acc, row.mono_ms ?? -Infinity), -Infinity);
+  if (delayed.echoes_lost !== 0 || !delayed.survived || delayed.rows_recorded !== 4) {
+    failures.push("an echo held past the grace window was not observed before the child exited");
+  }
+  if (delayedEnd == null || !(delayedLast <= delayedEnd.mono_ms)) {
+    failures.push(`the end mark (${delayedEnd?.mono_ms}) preceded a recorded echo (${delayedLast}): the phase file cannot bound the rows`);
+  }
   const invalidArgs = [
     ["--cmd", "cat", "--samples", "NaN"],
     ["--cmd", "cat", "--samples", "0"],
@@ -599,6 +752,11 @@ async function selfTest() {
     restoredPath,
     interruptedFlippedPath,
     interruptedRestoredPath,
+    childFlippedPath,
+    childRestoredPath,
+    childPhases,
+    slowRestoredPath,
+    delayedRows,
     phaseReset,
     cappedRows,
   ]) {
