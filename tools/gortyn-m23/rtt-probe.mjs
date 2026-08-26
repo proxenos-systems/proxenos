@@ -33,12 +33,14 @@
 // Summary (stdout, one line):
 //   {probe:"rtt", cmd, interval_ms, keystrokes, echoed, echoes_lost,
 //    rtt_ms:{p50,p95,max,n}, max_inter_echo_gap_ms, max_sample_rtt_ms,
-//    first_echo_after_flip_ms, survived, rows_recorded, rows_truncated,
+//    first_echo_after_flip_ms, survived, interrupted_signal,
+//    rows_recorded, rows_truncated,
 //    marks:[…], actions:[…], relay, host, platform,
 //    runtime, started_iso, ended_iso, exit}
 // `relay` is operator-declared ("managed" | "none") and is never a URL.
-// `survived` = every keystroke echoed, the child was alive at the end, and
-// (when configured) the flip completed successfully with an echo after it.
+// `survived` = the run was not interrupted, every keystroke echoed, the child
+// was alive at the end, and (when configured) the flip completed successfully
+// with an echo after it.
 // Exit status: 0 when survived, 1 otherwise.
 //
 // Nothing here asserts a latency: the probe measures and records; the
@@ -207,6 +209,23 @@ function makeStamper(phasesPath, marks, originMono) {
  * child's behaviour (a dead child is `survived: false`, recorded).
  */
 async function probe(o) {
+  const interruption = { signal: null };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const handlers = signals.map((signal) => {
+    const handler = () => {
+      interruption.signal ??= signal;
+    };
+    process.on(signal, handler);
+    return [signal, handler];
+  });
+  try {
+    return await runProbe(o, interruption);
+  } finally {
+    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+  }
+}
+
+async function runProbe(o, interruption) {
   const marks = [];
   if (o.phases) writeFileSync(o.phases, "");
   const t0 = performance.now();
@@ -321,7 +340,7 @@ async function probe(o) {
   };
   const deadlineMono = o.duration != null ? t0 + o.duration * 1000 : Infinity;
   let i = 0;
-  while (childExit == null) {
+  while (childExit == null && interruption.signal == null) {
     if (o.samples != null && i >= o.samples) break;
     if (performance.now() >= deadlineMono) break;
     sentAt.set(i, performance.now());
@@ -332,7 +351,14 @@ async function probe(o) {
   }
   // Grace: let the in-flight echoes land, then close the path.
   const graceEnd = performance.now() + o.graceMs;
-  while (childExit == null && sentAt.size > 0 && performance.now() < graceEnd) await sleep(10);
+  while (
+    interruption.signal == null &&
+    childExit == null &&
+    sentAt.size > 0 &&
+    performance.now() < graceEnd
+  ) {
+    await sleep(10);
+  }
   stamp("end", `keystrokes ${keystrokes} echoed ${echoed}`);
   closeStdin();
   await Promise.race([exited, sleep(o.graceMs)]);
@@ -367,6 +393,7 @@ async function probe(o) {
   const flipSucceeded = o.flipCmd == null || flipResult?.code === 0;
   const restoreSucceeded = o.restoreCmd == null || flipResult == null || restoreResult?.code === 0;
   const survived =
+    interruption.signal == null &&
     aliveAtEnd &&
     echoed > 0 &&
     echoed === keystrokes &&
@@ -386,6 +413,7 @@ async function probe(o) {
     max_sample_rtt_ms: r3(s.max),
     first_echo_after_flip_ms: r3(firstEchoAfterFlip),
     survived,
+    interrupted_signal: interruption.signal,
     rows_recorded: rows.length,
     rows_truncated: keystrokes - rows.length,
     marks,
@@ -448,7 +476,9 @@ async function selfTest() {
   });
   const flippedPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-flipped-${process.pid}`;
   const restoredPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-restored-${process.pid}`;
-  for (const path of [flippedPath, restoredPath]) {
+  const interruptedFlippedPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-interrupted-flipped-${process.pid}`;
+  const interruptedRestoredPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-interrupted-restored-${process.pid}`;
+  for (const path of [flippedPath, restoredPath, interruptedFlippedPath, interruptedRestoredPath]) {
     if (existsSync(path)) unlinkSync(path);
   }
   const earlyFinish = await probe({
@@ -475,6 +505,20 @@ async function selfTest() {
     restoreAt: 30,
     graceMs: 200,
   });
+  const interruptTimer = setTimeout(() => process.emit("SIGINT"), 60);
+  const interrupted = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 100,
+    phases,
+    flipCmd: `printf flipped > '${interruptedFlippedPath}'; sleep 30`,
+    flipAt: 0.02,
+    restoreCmd: `printf restored > '${interruptedRestoredPath}'`,
+    restoreAt: 30,
+    graceMs: 200,
+  });
+  clearTimeout(interruptTimer);
   const phaseReset = `${process.env.TMPDIR || "/tmp"}/rtt-probe-phase-reset-${process.pid}.jsonl`;
   const cappedRows = `${process.env.TMPDIR || "/tmp"}/rtt-probe-capped-${process.pid}.jsonl`;
   writeFileSync(phaseReset, "stale-phase-row\n");
@@ -517,6 +561,16 @@ async function selfTest() {
   if (failedRestore.actions.find((a) => a.mark === "restore")?.code !== 1 || failedRestore.survived) {
     failures.push("a failed paired restoration was reported as survived");
   }
+  if (
+    !existsSync(interruptedFlippedPath) ||
+    !existsSync(interruptedRestoredPath) ||
+    interrupted.actions.find((a) => a.mark === "restore")?.code !== 0
+  ) {
+    failures.push("SIGINT after a blocking flip did not run the paired restoration");
+  }
+  if (interrupted.interrupted_signal !== "SIGINT" || interrupted.survived) {
+    failures.push("an interrupted probe was not recorded as a failed SIGINT run");
+  }
   const invalidArgs = [
     ["--cmd", "cat", "--samples", "NaN"],
     ["--cmd", "cat", "--samples", "0"],
@@ -540,7 +594,14 @@ async function selfTest() {
   if (capped.rows_recorded !== 2 || capped.rows_truncated !== 3 || cappedLineCount !== 2) {
     failures.push("max-rows truncation was not reported exactly");
   }
-  for (const path of [flippedPath, restoredPath, phaseReset, cappedRows]) {
+  for (const path of [
+    flippedPath,
+    restoredPath,
+    interruptedFlippedPath,
+    interruptedRestoredPath,
+    phaseReset,
+    cappedRows,
+  ]) {
     if (existsSync(path)) unlinkSync(path);
   }
   const stallMarks = stallPhaseRows.map((row) => row.mark);

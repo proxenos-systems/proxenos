@@ -119,6 +119,11 @@ session has closed: use `--restore-at 190` with the 180-second run above.
 The probe's guaranteed restoration runs the command during teardown after
 the child exits. This ordering matters because the dialer's audit row records
 the path only when the stream opens; it cannot prove a later migration.
+The same teardown path catches `SIGINT`, `SIGTERM`, and `SIGHUP`, records the
+interrupt, restores, and exits nonzero. No process can compensate for
+`SIGKILL`, host power loss, or its own runtime crashing: if no summary line was
+written, run the restore command manually and verify its effect before another
+attempt.
 
 Verify the block actually bit by reading the **target's served**
 `ssh.stream_closed` row after the session. Its open+close observation must be
