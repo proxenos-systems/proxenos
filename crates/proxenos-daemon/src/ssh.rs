@@ -2298,16 +2298,22 @@ mod tests {
 
         {
             let traces = traces.lock().unwrap();
-            let [event] = traces.as_slice() else {
-                panic!("expected one synchronous close trace, got {traces:?}");
+            // The layer records EVERY event at any level; select the close
+            // by its operator-searchable message, so an unrelated debug or
+            // warn line on the drop path (the flow-audit pump's, say) can
+            // never turn this pin into an opaque count mismatch.
+            let closes: Vec<_> = traces
+                .iter()
+                .filter(|event| {
+                    trace_text(event.fields.get("message"))
+                        .is_some_and(|value| value.contains("ssh_stream_closed_dialed"))
+                })
+                .collect();
+            let [event] = closes.as_slice() else {
+                panic!("expected exactly one ssh_stream_closed_dialed trace, got {traces:?}");
             };
             assert_eq!(event.target, "grants");
             assert_eq!(event.level, "INFO");
-            assert!(
-                trace_text(event.fields.get("message"))
-                    .is_some_and(|value| value.contains("ssh_stream_closed_dialed")),
-                "the close event keeps its operator-searchable message: {event:?}"
-            );
             assert_eq!(trace_text(event.fields.get("peer_device_uuid")), Some(SEAT));
             assert_eq!(
                 trace_text(event.fields.get("target_service")),

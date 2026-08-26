@@ -336,15 +336,23 @@ fn validate_g5_rows(
         let expected_kind = if index == 0 { "cold" } else { "warm" };
         let bytes_up = line.len() as u64;
         let bytes_down = (STUB_BANNER.len() + line.len()) as u64;
+        // Two ensures, two disjoint messages: a row that does not carry ITS
+        // session's byte signature is a misjoin; a row that carries it but
+        // the wrong dial_kind is a reclassified cohort. The unit test below
+        // tells them apart by these words.
         ensure!(
             dialed_row.direction == "dialed"
                 && dialed_row.peer_device_uuid == TARGET
                 && dialed_row.bytes_up == bytes_up
                 && dialed_row.bytes_down == bytes_down
                 && dialed_row.clean
-                && dialed_row.path_kind == "direct"
-                && dialed_row.dial_kind == expected_kind,
-            "boot {boot} dial #{ordinal}: expected {expected_kind} direct {bytes_up}/{bytes_down} clean signature, got {dialed_row:?}"
+                && dialed_row.path_kind == "direct",
+            "boot {boot} dial #{ordinal}: byte signature {bytes_up}/{bytes_down} on a clean direct dialed row required, got {dialed_row:?}"
+        );
+        ensure!(
+            dialed_row.dial_kind == expected_kind,
+            "boot {boot} dial #{ordinal}: dial_kind expected {expected_kind}, the row says {:?}",
+            dialed_row.dial_kind
         );
         ensure!(
             served_row.direction == "served"
@@ -391,21 +399,22 @@ fn g5_join_rejects_reclassification_and_shifted_rows() {
     validate_g5_rows(0, &dialed, &served, &lines).expect("the intended sequence is valid");
 
     dialed[1].dial_kind = "cold".into();
+    let reclassified = validate_g5_rows(0, &dialed, &served, &lines)
+        .unwrap_err()
+        .to_string();
     assert!(
-        validate_g5_rows(0, &dialed, &served, &lines)
-            .unwrap_err()
-            .to_string()
-            .contains("expected warm"),
-        "a later cold dial invalidates the warm series instead of being reclassified"
+        reclassified.contains("dial_kind expected warm")
+            && !reclassified.contains("byte signature"),
+        "a later cold dial invalidates the warm series as a COHORT fault, not a join fault: {reclassified}"
     );
     dialed[1].dial_kind = "warm".into();
     dialed.swap(1, 2);
+    let shifted = validate_g5_rows(0, &dialed, &served, &lines)
+        .unwrap_err()
+        .to_string();
     assert!(
-        validate_g5_rows(0, &dialed, &served, &lines)
-            .unwrap_err()
-            .to_string()
-            .contains("signature"),
-        "distinct byte signatures detect a shifted order join"
+        shifted.contains("byte signature") && !shifted.contains("dial_kind expected"),
+        "distinct byte signatures detect a shifted order join as a JOIN fault, not a cohort fault: {shifted}"
     );
 }
 
@@ -633,6 +642,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
 
     let mut rows = Vec::new();
     let mut delivery_ms = Vec::new();
+    let mut anchor_uncertainty_ms = Vec::new();
     let mut poll_anchor = pair.grant_poll_anchor;
     for k in 1..=samples {
         let (grant_seq, revoke_seq) = (2 * k as u64 - 1, 2 * k as u64);
@@ -656,16 +666,25 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             String::from_utf8_lossy(&echo)
         );
 
+        // The anchor is a tag-99 OBSERVATION of the install, late by at most
+        // one polling interval; an anchor coarser than the poll period would
+        // make the phase placement meaningless, so the run is void then
+        // (an instrument-validity bound, not a latency gate).
+        ensure!(
+            poll_anchor.uncertainty < poll,
+            "sample {k}: the tag-99 anchor's resolution {:?} is coarser than the {poll:?} poll — the phase placement is void",
+            poll_anchor.uncertainty
+        );
         let revocation = grant_set_bytes(&pair.root, &pair.subject_user, revoke_seq, false);
         let revocation_prepared = Instant::now();
         let phase_target = poll.mul_f64((k - 1) as f64 / samples as f64);
         tokio::time::sleep(wait_to_poll_phase(
-            poll_anchor.elapsed(),
+            poll_anchor.observed.elapsed(),
             poll,
             phase_target,
         ))
         .await;
-        let phase_offset = poll_phase(poll_anchor.elapsed(), poll);
+        let phase_offset = poll_phase(poll_anchor.observed.elapsed(), poll);
         let t_delivery = Instant::now();
         ensure!(
             revocation_prepared <= t_delivery,
@@ -701,12 +720,14 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             String::from_utf8_lossy(&rest)
         );
         delivery_ms.push(ms(delivery_to_exit));
+        anchor_uncertainty_ms.push(ms(poll_anchor.uncertainty));
         rows.push(serde_json::json!({
             "index": k,
             "grant_seq": grant_seq,
             "revoke_seq": revoke_seq,
             "phase_target_ms": ms(phase_target),
             "phase_offset_ms": ms(phase_offset),
+            "anchor_uncertainty_ms": ms(poll_anchor.uncertainty),
             "delivery_to_client_exit_ms": ms(delivery_to_exit),
             "client_exit_code": code,
             "client_stderr": stderr.trim_end(),
@@ -785,6 +806,8 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             "os": std::env::consts::OS,
             "snapshot_poll_secs": SNAPSHOT_POLL_SECS,
             "n": samples,
+            "anchor_poll_ms": GRANT_SEQ_POLL.as_millis() as u64,
+            "anchor_uncertainty_max_ms": anchor_uncertainty_ms.iter().copied().fold(0.0_f64, f64::max),
             "samples": rows,
             "delivery_to_client_exit": stats(&delivery_ms),
             "installed_seqs": seqs,
@@ -795,7 +818,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
             "notes": [
                 "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
-                "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 installation, with setup folded modulo the poll cadence",
+                "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 OBSERVATION of the install, with setup folded modulo the poll cadence — that observation is late by at most the row's anchor_uncertainty_ms (the gap between the last negative tag-99 poll and the positive one; polled every anchor_poll_ms), so the true phase is at most that much LATER than recorded",
                 "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature",
             ],
         }),
@@ -983,6 +1006,11 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
     );
     let control_row = &dialed[0];
     let row = &dialed[1];
+    // `clean` is RECORDED, never required: a real OpenSSH session ends with
+    // the client tearing the connection down under its ProxyCommand, which
+    // the door sees as a non-clean close (every dialed row of the M2.2 live
+    // transcripts and of the first G6 collection says `clean: false`). The
+    // causal facts are the bytes each way, the direct path and the pairing.
     ensure!(
         [control_row, row]
             .iter()
@@ -990,9 +1018,8 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
                 && row.peer_device_uuid == TARGET
                 && row.bytes_up > 0
                 && row.bytes_down > 0
-                && row.clean
                 && row.path_kind == "direct"),
-        "both dialed rows are clean direct sessions with bytes each way: {dialed:?}"
+        "both dialed rows are direct sessions with bytes each way: {dialed:?}"
     );
     ensure!(
         control_row.dial_kind == "cold" && row.dial_kind == "warm",
@@ -1004,7 +1031,6 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
                 && served_row.peer_device_uuid == DIALER
                 && served_row.bytes_up == dialed_row.bytes_up
                 && served_row.bytes_down == dialed_row.bytes_down
-                && served_row.clean
                 && served_row.dial_kind.is_empty()
         }),
         "the served rows pair by order and exact byte signature with no dial_kind: {served:?}"
@@ -1037,6 +1063,8 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
             "path_kind": row.path_kind,
             "dial_kind": row.dial_kind,
             "clean": row.clean,
+            "control_clean": control_row.clean,
+            "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
             "stream_duration_ms": row.duration_ms,
             "sampled_session_bytes_up": row.bytes_up,
             "sampled_session_bytes_down": row.bytes_down,

@@ -271,10 +271,30 @@ pub(super) async fn wait_installed(
     }
 }
 
-/// Poll tag 99 until the target's plane holds the set at `seq`, returning the
-/// observation time as a phase anchor for the file-poller baseline.
-pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<Instant> {
+/// The tag-99 polling cadence behind `wait_grant_seq` — the phase anchor's
+/// resolution. The install is observed at most one of these late; against
+/// the 1 s file poll the delivery baseline aligns to, 10 ms is 1 % of the
+/// phase space (the 100 ms it replaced was 10 %, undisclosed).
+pub(super) const GRANT_SEQ_POLL: Duration = Duration::from_millis(10);
+
+/// A tag-99 observation of an installed seq, and how stale it can be.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GrantSeqObservation {
+    /// When the poll that first saw `seq` returned.
+    pub(super) observed: Instant,
+    /// The install happened after the previous poll (which had NOT seen
+    /// the seq) and before this one: the anchor is LATE by at most this.
+    /// For a first poll that already sees the seq, the bound is the time
+    /// since the wait began — the caller's write precedes it by µs.
+    pub(super) uncertainty: Duration,
+}
+
+/// Poll tag 99 every `GRANT_SEQ_POLL` until the target's plane holds the set
+/// at `seq`, returning the observation as a phase anchor for the file-poller
+/// baseline together with its own resolution.
+pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<GrantSeqObservation> {
     let deadline = Instant::now() + PATIENCE;
+    let mut last_negative = Instant::now();
     loop {
         let id = d.req_id();
         let body = round_trip(
@@ -288,13 +308,18 @@ pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<Insta
             other => bail!("unexpected tag-99 answer: {other:?}"),
         };
         if r.installed_set.as_ref().is_some_and(|s| s.seq == seq) {
-            return Ok(Instant::now());
+            let observed = Instant::now();
+            return Ok(GrantSeqObservation {
+                observed,
+                uncertainty: observed.duration_since(last_negative),
+            });
         }
+        last_negative = Instant::now();
         ensure!(
-            Instant::now() < deadline,
+            last_negative < deadline,
             "the seq-{seq} grant set did not install within {PATIENCE:?}: {r:?}"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(GRANT_SEQ_POLL).await;
     }
 }
 
@@ -377,9 +402,10 @@ pub(super) struct Pair {
     /// The target's grant-set file — the real poller's input (C6 writes
     /// later seqs to it).
     pub(super) grant_set_path: std::path::PathBuf,
-    /// Tag-99 observation immediately after the seq-1 file poll installed;
-    /// delivery sampling folds later setup modulo this cadence anchor.
-    pub(super) grant_poll_anchor: Instant,
+    /// Tag-99 observation immediately after the seq-1 file poll installed
+    /// (with its resolution); delivery sampling folds later setup modulo
+    /// this cadence anchor.
+    pub(super) grant_poll_anchor: GrantSeqObservation,
     /// The dev_software root that signed the snapshot and the seq-1 set;
     /// later sets must come from the same signer.
     pub(super) root: MeshRoot,
