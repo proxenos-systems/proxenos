@@ -33,11 +33,12 @@
 // Summary (stdout, one line):
 //   {probe:"rtt", cmd, interval_ms, keystrokes, echoed, echoes_lost,
 //    rtt_ms:{p50,p95,max,n}, max_inter_echo_gap_ms, max_sample_rtt_ms,
-//    first_echo_after_flip_ms, survived, marks:[…], relay, host, platform,
+//    first_echo_after_flip_ms, survived, marks:[…], actions:[…], relay, host, platform,
 //    runtime, started_iso, ended_iso, exit}
 // `relay` is operator-declared ("managed" | "none") and is never a URL.
-// `survived` = the child was alive at the end AND (when a flip ran) at least
-// one echo arrived after it. Exit status: 0 when survived, 1 otherwise.
+// `survived` = every keystroke echoed, the child was alive at the end, and
+// (when configured) the flip completed successfully with an echo after it.
+// Exit status: 0 when survived, 1 otherwise.
 //
 // Nothing here asserts a latency: the probe measures and records; the
 // gates' targets are proposed from the recorded numbers (house rule).
@@ -198,6 +199,7 @@ async function probe(o) {
   let firstEchoAfterFlip = null;
   let childExit = null;
   let stdinClosed = false;
+  const actionRuns = [];
 
   const closeStdin = () => {
     if (!stdinClosed) {
@@ -250,7 +252,22 @@ async function probe(o) {
     stamp(mark, text);
     // Fire-and-forget: the sampler keeps sending through the flip.
     const p = spawn("/bin/sh", ["-c", text], { stdio: ["ignore", "inherit", "inherit"] });
-    p.on("exit", (code) => stamp(`${mark}-done`, `exit ${code}`));
+    const result = { mark, code: null, signal: null };
+    const run = { process: p, result, settled: false, done: null };
+    run.done = new Promise((resolve) => {
+      const finish = (code, signal, error) => {
+        if (run.settled) return;
+        run.settled = true;
+        result.code = code;
+        result.signal = signal;
+        if (error != null) result.error = String(error);
+        stamp(`${mark}-done`, error == null ? `exit ${code}` : String(error));
+        resolve();
+      };
+      p.on("exit", (code, signal) => finish(code, signal, null));
+      p.on("error", (error) => finish(null, null, error));
+    });
+    actionRuns.push(run);
   };
   const timers = [];
   if (o.flipCmd != null) timers.push(setTimeout(() => runShell(o.flipCmd, "flip"), o.flipAt * 1000));
@@ -279,6 +296,13 @@ async function probe(o) {
     await Promise.race([exited, sleep(500)]);
   }
   for (const t of timers) clearTimeout(t);
+  if (actionRuns.length > 0) {
+    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(o.graceMs)]);
+    for (const run of actionRuns) {
+      if (!run.settled) run.process.kill("SIGTERM");
+    }
+    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(500)]);
+  }
 
   // Lost samples get a row with a null rtt, so the file is complete.
   for (const [lost] of sentAt) {
@@ -288,7 +312,10 @@ async function probe(o) {
   if (o.out) writeFileSync(o.out, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
 
   const aliveAtEnd = childExit == null || (stdinClosed && (childExit.code === 0 || childExit.signal === "SIGTERM"));
-  const survived = aliveAtEnd && echoed > 0 && (flipMono == null || firstEchoAfterFlip != null);
+  const flipResult = actionRuns.find((run) => run.result.mark === "flip")?.result;
+  const flipSucceeded = o.flipCmd == null || flipResult?.code === 0;
+  const survived =
+    aliveAtEnd && echoed > 0 && echoed === keystrokes && flipSucceeded && (flipMono == null || firstEchoAfterFlip != null);
   const s = stats(rtts);
   return {
     probe: "rtt",
@@ -303,6 +330,7 @@ async function probe(o) {
     first_echo_after_flip_ms: r3(firstEchoAfterFlip),
     survived,
     marks,
+    actions: actionRuns.map((run) => run.result),
     relay: o.relay,
     host: hostname().split(".")[0],
     platform: platform(),
@@ -333,6 +361,23 @@ async function selfTest() {
     flipAt: 0.4,
     graceMs: 2000,
   });
+  const failedFlip = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 8,
+    phases,
+    flipCmd: "false",
+    flipAt: 0.02,
+    graceMs: 200,
+  });
+  const droppedEchoes = await probe({
+    ...parseArgs(["--self-test"]),
+    cmd: "n=0; while IFS= read -r line; do n=$((n + 1)); if [ $((n % 2)) -eq 0 ]; then printf '%s\\n' \"$line\"; fi; done",
+    interval: 10,
+    samples: 8,
+    graceMs: 200,
+  });
   process.stdout.write(JSON.stringify(summary) + "\n");
   const failures = [];
   if (!(summary.max_inter_echo_gap_ms >= 300)) {
@@ -341,6 +386,13 @@ async function selfTest() {
   if (!summary.survived) failures.push("survived is false: no echo after the flip, or the child died");
   if (summary.echoes_lost !== 0) failures.push(`echoes_lost ${summary.echoes_lost}: a stalled cat drops nothing`);
   if (!summary.marks.some((m) => m.mark === "flip")) failures.push("no flip mark was stamped");
+  if (failedFlip.survived) failures.push("a failed flip action was reported as survived");
+  if (failedFlip.actions.find((a) => a.mark === "flip")?.code !== 1) {
+    failures.push("the failed flip action's exit status was not recorded");
+  }
+  if (droppedEchoes.echoes_lost === 0 || droppedEchoes.survived) {
+    failures.push("a path that dropped echoes was reported as survived");
+  }
   if (failures.length) {
     process.stderr.write(`rtt-probe self-test FAILED:\n  ${failures.join("\n  ")}\n`);
     process.exit(1);
