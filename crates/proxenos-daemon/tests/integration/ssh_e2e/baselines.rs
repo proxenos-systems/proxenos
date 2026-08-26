@@ -1062,6 +1062,7 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
             "max_inter_echo_gap_ms": summary["max_inter_echo_gap_ms"],
             "path_kind": row.path_kind,
             "dial_kind": row.dial_kind,
+            "control_dial_kind": control_row.dial_kind,
             "clean": row.clean,
             "control_clean": control_row.clean,
             "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
