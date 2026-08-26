@@ -198,12 +198,19 @@ repeated `--seat 'name os target'` flags.
 - **`--self-test`** covers the classifier on canned `ss` AND `netstat` output
   from one host (both OS formats, a non-`LISTEN` row ignored, worst-wins,
   empty), the external leg against real local listeners (open, closed, a
-  v6-only listener, and — where the box has a routable address — that a
-  wildcard bind answers off-loopback while a loopback bind does not), the
-  `local` seat classifying those same real listeners in place (wildcard,
-  loopback, and a closed port as `none`), and the seat driver end to end with
-  a canned on-node command, including a positive AND a negative
-  `--expect-loopback` control. It prints its own check count.
+  v6-only listener, a non-refusal connect error staying `error`, and —
+  where the box has a routable address — that a wildcard bind answers
+  off-loopback while a loopback bind does not), the `local` seat
+  classifying those same real listeners in place (wildcard, loopback, a
+  closed port as `none`, and a FAILING in-place `ss`/`netstat` — shadowed on
+  `PATH` by a stub — as `error`), the seat driver end to end with a canned
+  on-node command (a failing canned command as `error`, a positive AND a
+  negative `--expect-loopback` control, an inconclusive probe failing the
+  gate), the `--fleet-env` seam (a comment-only seat file refused, a one-seat
+  file read), and input validation (`--port` outside 1..65535 or non-numeric
+  refused; a seat name outside `[A-Za-z0-9._-]` refused — the port reaches a
+  remote shell and the name reaches the report). It prints its own check
+  count and how many checks it skipped on this box.
 
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 

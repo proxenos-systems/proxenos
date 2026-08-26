@@ -66,28 +66,38 @@ usage() {
   cat >&2 <<'EOF'
 usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
                             [--seat 'name os target']... [--self-test]
-  --port N              the sshd port to probe (default 22)
+  --port N              the sshd port to probe (default 22; 1..65535)
   --json                emit the class-only report as JSON
   --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only
   --seat 'n os tgt [local]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
+  --fleet-env FILE      read FLEET_SEATS from FILE instead of fleet.env — the self-test seam
   --on-node-cmd CMD     run CMD (with name + os appended) instead of ssh — the self-test seam
-  --self-test           hermetic checks (canned ss/lsof, real local listeners); touches no fleet box
+  --self-test           hermetic checks (canned ss/netstat, real local listeners); touches no fleet box
 EOF
   exit 2
 }
 
+fleet_env=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --port) port="${2:?}"; shift 2 ;;
     --json) as_json=1; shift ;;
     --expect-loopback) expect_loopback=1; shift ;;
     --seat) cli_seats+=("${2:?}"); shift 2 ;;
+    --fleet-env) fleet_env="${2:?}"; shift 2 ;;
     --on-node-cmd) on_node_cmd="${2:?}"; shift 2 ;;
     --self-test) self_test=1; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done
+# `$port` is interpolated into the on-node command a REMOTE login shell
+# re-parses, and into the JSON report: it is a port number or nothing.
+if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
+  echo "error: --port must be an integer in 1..65535, got '$port'" >&2
+  exit 2
+fi
+port=$((10#$port))
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ssh-scan.XXXXXX")"
 helper_pid=""
@@ -252,6 +262,7 @@ scan_seat() {
 if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
+  skipped=0
   chk() {
     checks=$((checks + 1))
     if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
@@ -328,6 +339,7 @@ print('' if ip.startswith('127.') else ip)
     port="$wild_port"; chk 'external: wildcard bind is reachable off-loopback'   "$(external_probe "$lan_ip")" 'v4=open v6=absent'
     port="$lo_port";   chk 'external: loopback bind is NOT reachable off-loopback' "$(external_probe "$lan_ip")" 'v4=closed v6=absent'
   else
+    skipped=$((skipped + 1))
     printf 'SKIP  off-loopback reachability (no routable v4 address on this box)\n'
   fi
   # (2c) the `local` seat runs the on-node leg IN PLACE (no ssh to self):
@@ -360,14 +372,34 @@ print('' if ip.startswith('127.') else ip)
   failed_local_json="$("$0" --port "$closed_port" --seat 'seat-f linux 127.0.0.1 local' \
     --on-node-cmd false --json)"
   case "$failed_local_json" in
-    *'"on_node_class":"error"'*) chk 'failed local command stays inconclusive' ok ok ;;
-    *) chk 'failed local command stays inconclusive' "$failed_local_json" '…"on_node_class":"error"…' ;;
+    *'"on_node_class":"error"'*) chk 'failed canned command stays inconclusive' ok ok ;;
+    *) chk 'failed canned command stays inconclusive' "$failed_local_json" '…"on_node_class":"error"…' ;;
   esac
   if "$0" --port "$closed_port" --seat 'seat-f linux 127.0.0.1 local' \
       --on-node-cmd false --expect-loopback >/dev/null 2>&1; then
-    chk '--expect-loopback fails a local command error' passed failed
+    chk '--expect-loopback fails a canned command error' passed failed
   else
-    chk '--expect-loopback fails a local command error' ok ok
+    chk '--expect-loopback fails a canned command error' ok ok
+  fi
+  # The IN-PLACE path (no canned seam — `--on-node-cmd` would take precedence
+  # over `local`): this box's own `ss`/`netstat` shadowed on PATH by a stub
+  # that fails, so the real local branch is what classifies `error`.
+  mkdir -p "$stage/shim"
+  for tool in ss netstat; do
+    printf '#!/bin/sh\nexit 3\n' >"$stage/shim/$tool"
+    chmod +x "$stage/shim/$tool"
+  done
+  failed_in_place_json="$(PATH="$stage/shim:$PATH" "$0" --port "$closed_port" \
+    --seat "seat-g $self_os 127.0.0.1 local" --json)"
+  case "$failed_in_place_json" in
+    *'"on_node_class":"error"'*) chk 'local seat: a failing in-place command stays inconclusive' ok ok ;;
+    *) chk 'local seat: a failing in-place command stays inconclusive' "$failed_in_place_json" '…"on_node_class":"error"…' ;;
+  esac
+  if PATH="$stage/shim:$PATH" "$0" --port "$closed_port" \
+      --seat "seat-g $self_os 127.0.0.1 local" --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback fails a local in-place error' passed failed
+  else
+    chk '--expect-loopback fails a local in-place error' ok ok
   fi
   # Names and classes only: the seat's ADDRESS never reaches the report (the
   # scanned port is a parameter of the run, and does appear).
@@ -400,13 +432,34 @@ print('' if ip.startswith('127.') else ip)
   fi
 
   printf 'FLEET_SEATS="\n# no seats\n   # still no seats\n"\n' >"$stage/empty-fleet.env"
-  if PROXENOS_SCAN_FLEET_ENV_FILE="$stage/empty-fleet.env" "$0" --json >/dev/null 2>&1; then
+  if "$0" --fleet-env "$stage/empty-fleet.env" --json >/dev/null 2>&1; then
     chk 'comment-only fleet input is rejected' passed failed
   else
     chk 'comment-only fleet input is rejected' ok ok
   fi
+  printf 'FLEET_SEATS="\nseat-l %s 127.0.0.1 local   # the operator box\n"\n' "$self_os" >"$stage/one-seat.env"
+  one_seat_json="$("$0" --port "$closed_port" --fleet-env "$stage/one-seat.env" --json)"
+  case "$one_seat_json" in
+    *'"name":"seat-l"'*'"on_node_class":"none"'*) chk '--fleet-env reads a seat file' ok ok ;;
+    *) chk '--fleet-env reads a seat file' "$one_seat_json" '…"name":"seat-l"…"on_node_class":"none"…' ;;
+  esac
 
-  printf '\nscan-ssh-exposure self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  # (4) input validation: what reaches a remote shell or the JSON report is
+  # a number or a name, never an operator's typo.
+  for bad_port in '22;true' 70000 0 abc; do
+    if "$0" --port "$bad_port" --seat 'seat-a linux 127.0.0.1' --on-node-cmd "$lo_canned" --json >/dev/null 2>&1; then
+      chk "--port '$bad_port' is refused" passed refused
+    else
+      chk "--port '$bad_port' is refused" ok ok
+    fi
+  done
+  if "$0" --port "$closed_port" --seat 'bad"name linux 127.0.0.1' --on-node-cmd "$lo_canned" --json >/dev/null 2>&1; then
+    chk 'a seat name outside [A-Za-z0-9._-] is refused' passed refused
+  else
+    chk 'a seat name outside [A-Za-z0-9._-] is refused' ok ok
+  fi
+
+  printf '\nscan-ssh-exposure self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
   exit "$fail"
 fi
 
@@ -415,9 +468,10 @@ declare -a seats=()
 if [[ ${#cli_seats[@]} -gt 0 ]]; then
   seats=("${cli_seats[@]}")
 else
-  # The override is an internal self-test seam; normal runs always use the
-  # operator-owned, gitignored file beside this script.
-  env_file="${PROXENOS_SCAN_FLEET_ENV_FILE:-${here}/fleet.env}"
+  # `--fleet-env` is the self-test's seam (an explicit flag, never an
+  # environment variable a collection could inherit by accident); normal
+  # runs always read the operator-owned, gitignored file beside this script.
+  env_file="${fleet_env:-${here}/fleet.env}"
   if [[ ! -f "$env_file" ]]; then
     echo "error: ${env_file} not found (cp tools/fleet/fleet.env.example tools/fleet/fleet.env)" >&2
     exit 2
@@ -445,6 +499,12 @@ for spec in "${seats[@]}"; do
   read -r name os target marker rest <<< "$spec"
   if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" || -n "${rest:-}" ]]; then
     echo "error: bad seat spec '$spec' (want 'name os ssh-target [local]')" >&2
+    exit 2
+  fi
+  # The name is the ONE operator-authored string that reaches the committed
+  # report (table and JSON): letters, digits, dot, dash, underscore only.
+  if ! [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "error: seat name '$name' must match [A-Za-z0-9._-]+ (it is quoted into the report)" >&2
     exit 2
   fi
   case "$os" in
