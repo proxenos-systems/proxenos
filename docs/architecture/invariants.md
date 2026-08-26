@@ -392,6 +392,16 @@ See also `docs/architecture/capabilities.md`,
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers
   may pattern-match.
+- **`path_kind_str` and `backend_kind_str` are append-only, and each is the ONE
+  mapping for its enum** — `path_kind_str` spells the `path_report` vocabulary
+  carried by the `ssh.stream_closed` payload and the mesh path-report line;
+  `backend_kind_str` spells `PoolBackendProto.backend_kind` and the inference
+  endpoint's `provider` field. Neither enum may be rendered into a log line,
+  a wire field or a document by `Debug` (`{:?}`) — a second spelling of the
+  same value is the drift these functions exist to prevent, and both were
+  `pub`-ified for exactly that reason. The log-line half is enforced by
+  `discriminant_enums_never_reach_a_log_line_through_debug`, which scans every
+  crate's `src/`; the wire and document halves rest on review.
 - **Capability templates are append-only across daemon versions.** The seeder
   (`CapabilityEngineImpl::seed_default_templates`) inserts only when no row matches
   `(role_id, grant_kind, binding_kind, encoded grant_payload)`; it never updates or

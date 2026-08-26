@@ -972,6 +972,72 @@ mod tests {
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// The `path_kind_str` / `backend_kind_str` invariant, mechanically: each
+    /// is the ONE mapping for its enum, so neither enum may reach a log line
+    /// through `Debug`. `{:?}` renders the variant name (`Direct`, `Mlx`)
+    /// while every wire field and audit payload carries the lowercase
+    /// discriminant, and a seat that prints both spellings of one value is the
+    /// drift those functions exist to prevent (found in gortyn/2.3: the ssh
+    /// close lines said `path_kind=Direct` beside their own audit row's
+    /// `direct`). A source-shape guard, in the spirit of the docs-currency
+    /// tests above — it cannot fail at runtime, only at authoring time.
+    #[test]
+    fn discriminant_enums_never_reach_a_log_line_through_debug() {
+        // The tracing field patterns that render one of these enums with `?`.
+        const FORBIDDEN: &[(&str, &str)] = &[
+            ("path_kind = ?", "proxenos_mesh::path_kind_str(…)"),
+            (
+                "kind = ?backend.kind",
+                "proxenos_pools::types::backend_kind_str(…)",
+            ),
+        ];
+        let crates_dir = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![std::path::PathBuf::from(&crates_dir)];
+        let mut scanned = 0_usize;
+        let mut offenders: Vec<String> = Vec::new();
+        while let Some(dir) = stack.pop() {
+            let entries =
+                std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+            for entry in entries {
+                let path = entry.expect("directory entry").path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    // `target/` holds generated copies of workspace sources.
+                    if name != "target" {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") || path.ends_with("proxenos-audit/src/lib.rs") {
+                    continue; // this file spells the needles out as literals
+                }
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                scanned += 1;
+                for (lineno, line) in text.lines().enumerate() {
+                    for (needle, use_instead) in FORBIDDEN {
+                        if line.contains(needle) {
+                            offenders.push(format!(
+                                "{}:{}: `{needle}` renders the enum with Debug; use {use_instead}",
+                                path.display(),
+                                lineno + 1,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            scanned > 100,
+            "the workspace scan found only {scanned} source files"
+        );
+        assert!(
+            offenders.is_empty(),
+            "`path_kind_str` / `backend_kind_str` are the ONE mapping for their \
+             enum (docs/architecture/invariants.md, Capabilities): {offenders:#?}"
+        );
+    }
+
     #[test]
     fn docs_cite_current_audit_kind_count() {
         let count = REGISTERED_AUDIT_KINDS.len();

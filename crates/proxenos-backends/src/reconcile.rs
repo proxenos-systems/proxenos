@@ -136,7 +136,9 @@ async fn reconcile_one_backend(
         // it, so we must not assert anything about it.
         tracing::debug!(
             backend_id = %backend.id.0,
-            kind = ?backend.kind,
+            // `backend_kind_str`, never `{:?}`: the same value goes lowercase
+            // onto the pool proto and the endpoint's `provider` field.
+            kind = %proxenos_pools::types::backend_kind_str(backend.kind),
             "pool reconcile: no adapter for backend kind; skipping"
         );
         report.backends_skipped += 1;
