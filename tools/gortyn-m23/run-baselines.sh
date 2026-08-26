@@ -11,8 +11,9 @@
 # transcript convention beside the teed nextest output, the two tool
 # self-tests, and a sidecar recording what tree and toolchain produced the
 # numbers. The JSONL record is hand-assembled from these (the M1.1-d
-# precedent; tools/gortyn-m11/run-macos.sh is the shape); nothing here
-# computes a verdict, and nothing here asserts a latency.
+# precedent; tools/gortyn-m11/run-macos.sh is the shape) and checked by
+# validate-m23-evidence.mjs; nothing here computes a verdict, and nothing
+# here asserts a latency.
 #
 #   tools/gortyn-m23/run-baselines.sh [out-dir]   # default: docs/prds/gortyn/results/transcripts
 #   tools/gortyn-m23/run-baselines.sh --self-test # hermetic pipeline accounting
