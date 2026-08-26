@@ -38,7 +38,17 @@
 #      anyway) and any `skip:` line in the teed output is a hard failure.
 #   3. No evidence is published until every leg passes and a second tree
 #      identity capture matches the first. A source edit during the run cannot
-#      inherit the clean start-of-run sidecar.
+#      inherit the clean start-of-run sidecar — on a tree WITH .git. On a tree
+#      without one (odin's rsynced copy) both captures are the operator's
+#      PROXENOS_BASELINE_* constants and the comparison is vacuous: there the
+#      fleet lock is what excludes a mid-run rsync, and the sidecar says only
+#      what the operator told it.
+#   4. Publication is last and the sidecar is installed last: a failure keeps
+#      the staging directory (its path is printed) for diagnosis instead of
+#      deleting the run, and an interrupted publication can leave old+new
+#      transcripts but never a sidecar over them. The out-dir must be
+#      committed or checked out between runs — the default out-dir is tracked,
+#      so a previous run's uncommitted output IS a dirty tree.
 set -euo pipefail
 
 check_pipeline_statuses() {
@@ -88,8 +98,47 @@ check_tree_identity_unchanged() {
   if cmp -s "$before" "$after"; then
     return 0
   fi
-  echo "error: repository identity changed during baseline collection" >&2
+  echo "error: repository identity changed during baseline collection:" >&2
+  diff "$before" "$after" >&2 || true
   return 1
+}
+
+# Publish one complete evidence set from `stage` into `out` as `prefix-*`:
+# copy everything into a staging directory ON the output filesystem, remove
+# the old sidecar, rename each artifact (same-directory `mv` is one rename),
+# and install the new sidecar last — so no interruption can pair a partial
+# new set with a sidecar. The staging directory is gitignored (a killed
+# publication must not dirty the next run's tree). Every step returns its
+# own failure: `set -e` is suspended inside an `if`/`&&` context, which is
+# exactly where the self-test drives the failing rename.
+publish_evidence() {
+  local stage="$1" out="$2" prefix="$3"
+  shift 3
+  local f
+  publish_stage="$(mktemp -d "$out/.$(basename "$prefix").publish.XXXXXX")" || return 1
+  for f in "$@" run.json; do
+    cp "$stage/$f" "$publish_stage/$f" || return 1
+  done
+  rm -f "$prefix-run.json" || return 1
+  for f in "$@"; do
+    mv -f "$publish_stage/$f" "$prefix-$f" || return 1
+  done
+  mv -f "$publish_stage/run.json" "$prefix-run.json" || return 1
+  rmdir "$publish_stage" || return 1
+  publish_stage=""
+}
+
+# The EXIT trap's body: a publication stage never survives; the collection
+# stage survives a FAILED run (an hour of live-SSH evidence and both identity
+# captures are what a diagnosis needs) and is removed after a successful one.
+finish_collection() {
+  local rc="$1" stage="$2" publish_stage="$3"
+  [[ -z "$publish_stage" ]] || rm -rf "$publish_stage"
+  if [[ "$rc" == 0 ]]; then
+    rm -rf "$stage"
+  else
+    echo "error: collection failed (exit $rc); its staging directory is retained for diagnosis: $stage" >&2
+  fi
 }
 
 pipeline_self_test() {
@@ -150,7 +199,10 @@ runtime_probe_self_test() {
   rm -rf "$fake_dir"
   checks=$((checks + 1))
   output="$(js_runtime_version "$runtime")"
-  [[ "$output" == *" (${runtime##*/})" ]]
+  if ! [[ "$output" == *" (${runtime##*/})" ]]; then
+    echo "FAIL  the JavaScript runtime version is not suffixed with the executable: $output" >&2
+    return 1
+  fi
   checks=$((checks + 1))
   echo "run-baselines runtime probe self-test: $checks checks, OK"
 }
@@ -175,9 +227,84 @@ tree_identity_self_test() {
   echo "run-baselines tree identity self-test: $checks checks, OK"
 }
 
+publication_self_test() {
+  local checks=0 work stage out prefix shim f names
+  names=(a.json b.json g6-local.json c.txt)
+  work="$(mktemp -d)"
+  stage="$work/stage"
+  out="$work/out"
+  prefix="$out/M2.3-self"
+  mkdir -p "$stage" "$out"
+  for f in "${names[@]}" run.json; do
+    printf 'new %s\n' "$f" > "$stage/$f"
+  done
+  printf 'old sidecar\n' > "$prefix-run.json"
+  printf 'old leg\n' > "$prefix-a.json"
+  (publish_stage=""; publish_evidence "$stage" "$out" "$prefix" "${names[@]}")
+  for f in "${names[@]}" run.json; do
+    if [[ "$(cat "$prefix-$f")" != "new $f" ]]; then
+      echo "FAIL  publication did not install $f" >&2
+      rm -rf "$work"
+      return 1
+    fi
+  done
+  if [[ -n "$(find "$out" -name '.M2.3-*' -print)" ]]; then
+    echo "FAIL  a publication staging directory survived a successful publication" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  checks=$((checks + 1))
+  # A rename that fails mid-way (a PATH shim `mv` refusing one leg): the old
+  # sidecar is already gone and the new one never lands.
+  shim="$work/shim"
+  mkdir -p "$shim"
+  # The shim's `$last`/`$@` are its own, expanded when IT runs.
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in *-g6-local.json) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$shim/mv"
+  chmod +x "$shim/mv"
+  for f in "${names[@]}" run.json; do
+    printf 'newer %s\n' "$f" > "$stage/$f"
+  done
+  if (publish_stage=""; PATH="$shim:$PATH" publish_evidence "$stage" "$out" "$prefix" "${names[@]}") 2>/dev/null; then
+    echo "FAIL  a failing rename was not reported" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  if [[ -e "$prefix-run.json" ]]; then
+    echo "FAIL  a sidecar was left beside a partial publication" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  if [[ "$(cat "$stage/run.json")" != "newer run.json" ]]; then
+    echo "FAIL  the collection stage was consumed by a failed publication" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  checks=$((checks + 1))
+  # The EXIT trap's body: a failed run keeps its stage, a green run removes it;
+  # a publication stage never survives either.
+  mkdir -p "$work/pub" "$work/stage2"
+  finish_collection 1 "$stage" "$work/pub" 2>/dev/null
+  if [[ ! -d "$stage" || -d "$work/pub" ]]; then
+    echo "FAIL  a failed run did not retain its stage (or kept its publication stage)" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  finish_collection 0 "$work/stage2" ""
+  if [[ -d "$work/stage2" ]]; then
+    echo "FAIL  a green run left its stage behind" >&2
+    rm -rf "$work"
+    return 1
+  fi
+  checks=$((checks + 1))
+  rm -rf "$work"
+  echo "run-baselines publication self-test: $checks checks, OK"
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
   pipeline_self_test
   knob_self_test
+  publication_self_test
   self_test_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
   self_test_runtime="$(command -v node || command -v bun || true)"
   if [[ -z "$self_test_runtime" ]]; then
@@ -204,11 +331,7 @@ samples="$(normalize_knob PROXENOS_BASELINE_SAMPLES "${PROXENOS_BASELINE_SAMPLES
 boots="$(normalize_knob PROXENOS_BASELINE_BOOTS "${PROXENOS_BASELINE_BOOTS:-5}" 1)"
 stage="$(mktemp -d)"
 publish_stage=""
-cleanup() {
-  rm -rf "$stage"
-  [[ -z "$publish_stage" ]] || rm -rf "$publish_stage"
-}
-trap cleanup EXIT
+trap 'finish_collection "$?" "$stage" "$publish_stage"' EXIT
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 nextest_log="$stage/baselines-nextest.txt"
 probe_log="$stage/probe-self-test.txt"
@@ -332,22 +455,10 @@ check_tree_identity_unchanged "$tree_identity" "$tree_identity_after"
   --nextest-summary "$summary_line" \
   --evidence-files "${expected[*]}"
 
-# Publish only complete evidence. First copy the whole set to the output
-# filesystem; then invalidate any old sidecar, atomically rename each artifact,
-# and install the new sidecar last. An interrupted publication cannot leave a
-# partial new set paired with an old sidecar. Until this point the output
-# directory is untouched, so the end-of-run git capture does not see the
-# runner's own transcript writes as a dirty source tree.
-publish_stage="$(mktemp -d "$out/.M2.3-$host.publish.XXXXXX")"
-for f in "${expected[@]}" baselines-nextest.txt probe-self-test.txt scan-self-test.txt; do
-  cp "$stage/$f" "$publish_stage/$f"
-done
-cp "$stage/run.json" "$publish_stage/run.json"
-rm -f "$prefix-run.json"
-for f in "${expected[@]}" baselines-nextest.txt probe-self-test.txt scan-self-test.txt; do
-  mv "$publish_stage/$f" "$prefix-$f"
-done
-mv "$publish_stage/run.json" "$prefix-run.json"
+# Publish only complete evidence (publish_evidence above). Until this point
+# the output directory is untouched, so the end-of-run git capture does not
+# see the runner's own transcript writes as a dirty source tree.
+publish_evidence "$stage" "$out" "$prefix" "${expected[@]}" baselines-nextest.txt probe-self-test.txt scan-self-test.txt
 
 echo "== collected =="
 ls -l "$prefix"-*
