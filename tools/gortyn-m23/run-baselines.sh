@@ -15,6 +15,7 @@
 # computes a verdict, and nothing here asserts a latency.
 #
 #   tools/gortyn-m23/run-baselines.sh [out-dir]   # default: docs/prds/gortyn/results/transcripts
+#   tools/gortyn-m23/run-baselines.sh --self-test # hermetic pipeline accounting
 #
 # Knobs (all recorded in the sidecar):
 #   PROXENOS_BASELINE_SAMPLES   dials per boot / samples per run   (default 30)
@@ -36,6 +37,46 @@
 #      serializes them — one test at a time is what a latency baseline wants
 #      anyway) and any `skip:` line in the teed output is a hard failure.
 set -euo pipefail
+
+check_pipeline_statuses() {
+  local label="$1"
+  shift
+  local index=0 status
+  for status in "$@"; do
+    if [[ "$status" != 0 ]]; then
+      echo "error: $label pipeline stage $index exited $status" >&2
+      return "$status"
+    fi
+    index=$((index + 1))
+  done
+}
+
+pipeline_self_test() {
+  local checks=0 failing statuses rc
+  check_pipeline_statuses self-test 0 0 0
+  checks=$((checks + 1))
+  for failing in 0 1 2; do
+    statuses=(0 0 0)
+    statuses[failing]=17
+    if check_pipeline_statuses self-test "${statuses[@]}" >/dev/null 2>&1; then
+      echo "FAIL  pipeline stage $failing was ignored" >&2
+      return 1
+    else
+      rc=$?
+    fi
+    if [[ "$rc" != 17 ]]; then
+      echo "FAIL  pipeline stage $failing returned $rc, want 17" >&2
+      return 1
+    fi
+    checks=$((checks + 1))
+  done
+  echo "run-baselines pipeline self-test: $checks checks, OK"
+}
+
+if [[ "${1:-}" == "--self-test" ]]; then
+  pipeline_self_test
+  exit 0
+fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "${here}/../.." && pwd -P)"
@@ -92,11 +133,14 @@ PROXENOS_LIVE_SSH_TESTS=1 \
   cargo nextest run -p proxenos-daemon --no-capture --no-fail-fast \
     -E 'test(/grants::spike::g4_sampled|ssh_e2e::baselines::/)' \
     2>&1 | perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' | tee "$prefix-baselines-nextest.txt"
-nextest_status=${PIPESTATUS[0]}
+nextest_statuses=("${PIPESTATUS[@]}")
 set -e
-if [[ "$nextest_status" != 0 ]]; then
-  echo "error: nextest exited $nextest_status — see $prefix-baselines-nextest.txt" >&2
-  exit "$nextest_status"
+if check_pipeline_statuses "baseline nextest → ANSI filter → tee" "${nextest_statuses[@]}"; then
+  :
+else
+  pipeline_rc=$?
+  echo "error: baseline collection failed — see $prefix-baselines-nextest.txt" >&2
+  exit "$pipeline_rc"
 fi
 if grep -n 'skip:' "$prefix-baselines-nextest.txt"; then
   echo "error: a leg self-skipped inside a green run (above) — the collection is incomplete" >&2
@@ -105,12 +149,18 @@ fi
 summary_line="$(grep -E '^\s*Summary' "$prefix-baselines-nextest.txt" | tail -1 | sed 's/^[[:space:]]*//' || true)"
 
 echo "== $host: rtt-probe.mjs --self-test =="
+set +e
 "$js_runtime" tools/gortyn-m23/rtt-probe.mjs --self-test 2>&1 | tee "$prefix-probe-self-test.txt"
-test "${PIPESTATUS[0]}" = 0
+probe_statuses=("${PIPESTATUS[@]}")
+set -e
+check_pipeline_statuses "RTT self-test → tee" "${probe_statuses[@]}"
 
 echo "== $host: scan-ssh-exposure.sh --self-test =="
+set +e
 tools/fleet/scan-ssh-exposure.sh --self-test 2>&1 | tee "$prefix-scan-self-test.txt"
-test "${PIPESTATUS[0]}" = 0
+scanner_statuses=("${PIPESTATUS[@]}")
+set -e
+check_pipeline_statuses "scanner self-test → tee" "${scanner_statuses[@]}"
 
 echo "== $host: collect =="
 # Every leg emits exactly one file; a missing one means a leg ran without
