@@ -3,21 +3,29 @@
   "host": "odin",
   "os": "linux",
   "kernel": "Linux 7.1.7-200.fc44.x86_64",
-  "head": "d9f9df0fab26778d2c862d3cdaccab918a0f4366",
-  "tree_clean": false,
-  "dirty": ["tools/fleet/README.md", "tools/fleet/fleet.env.example", "tools/fleet/scan-ssh-exposure.sh", "docs/prds/gortyn/results/transcripts/M2.3-g2-scan-before.json", "docs/prds/gortyn/results/transcripts/M2.3-g2-scan-before.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-baselines-nextest.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-probe-self-test.txt", "docs/prds/gortyn/results/transcripts/M2.3-thor-scan-self-test.txt", "tools/gortyn-m23/run-baselines.sh"],
+  "head": "4e61901b7ba63e798ad8e594c730305834911f08",
+  "tree_clean": true,
+  "dirty": [],
   "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
   "cargo_nextest": "cargo-nextest 0.9.143",
   "ssh": "OpenSSH_10.2p1, OpenSSL 3.6.3 9 Jun 2026",
   "js_runtime": "v22.23.2 (node)",
-  "started": "2026-08-25T23:13:07Z",
-  "ended": "2026-08-25T23:15:55Z",
+  "started": "2026-08-26T03:32:09Z",
+  "ended": "2026-08-26T03:34:48Z",
   "knobs": {
     "PROXENOS_BASELINE_SAMPLES": 30,
     "PROXENOS_BASELINE_BOOTS": 5,
     "PROXENOS_LIVE_SSH_TESTS": "1",
     "nextest": "--no-capture --no-fail-fast (one test at a time)"
   },
-  "nextest_summary": "Summary [ 123.806s] 5 tests run: 5 passed, 174 skipped",
-  "legs": ["g5", "g4-delivery", "g4-run-a-install-wake", "g4-run-b-tick-backstop", "g6-local"]
+  "nextest_summary": "Summary [ 124.702s] 9 tests run: 9 passed, 175 skipped",
+  "evidence_files": [
+    "g5.json",
+    "g4-delivery.json",
+    "g4-run-a-install-wake.json",
+    "g4-run-b-tick-backstop.json",
+    "g6-local.json",
+    "g6-rtt-samples.jsonl",
+    "g6-rtt-phases.jsonl"
+  ]
 }

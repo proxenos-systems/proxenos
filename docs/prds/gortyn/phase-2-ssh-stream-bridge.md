@@ -5,7 +5,8 @@
 > (planning session: phase-1 as-built corrections, resolved open decisions,
 > threat-model-review debts N5/N10/N12, ADR 0031 forward alignment) and
 > 2026-08-25 (PR #288 review: decision 3's match-pass annotation, the
-> OpenSSH version floor) and 2026-08-25 (gortyn/2.3: the first baselines —
+> OpenSSH version floor) and 2026-08-26 (gortyn/2.3: the first baselines,
+> re-collected after the review round —
 > the G4 bracket split + the G3/G5/G6 annotations under §Increments and
 > gates).
 > Owner: DD. Peer deliverable to
@@ -175,38 +176,47 @@ users who most need this feature are exactly the ones whose keystrokes
 transit paid relay egress. Latency targets finalize after first baselines
 (house rule).
 
-- *Baseline annotations (2026-08-25, gortyn/2.3 C11; evidence
-  `results/M2.3.jsonl` + `results/M2.3-baselines.md`; thor (macOS) and odin
-  (Linux), loopback pair or in-process, N = 30, p95 nearest-rank; every
-  bracket below is a PROPOSAL, ratified or moved at the 2.4 close):*
+- *Baseline annotations (2026-08-26, gortyn/2.3 C11 — re-collected on
+  `4e61901` after the review round; evidence `results/M2.3.jsonl` +
+  `results/M2.3-baselines.md`; thor and odin (loopback pair or in-process), N
+  = 30, p95 nearest-rank; every bracket below is a PROPOSAL, ratified or moved
+  at the 2.4 close):*
   - **G2** — the BEFORE picture is recorded
-    (`results/transcripts/M2.3-g2-scan-before.*`): odin, frigg and fulla bind
+    (`results/transcripts/M2.3-g2-scan-before.*`): odin, frigg, fulla bind
     wildcard and answer from off the box; thor has no sshd; the Windows seats
     answer externally (the carve-out). The gate is the same scanner
-    (`tools/fleet/scan-ssh-exposure.sh --expect-loopback`) after P2-16.
+    (`tools/fleet/scan-ssh-exposure.sh --expect-loopback`, failing closed on
+    any inconclusive leg) after P2-16.
   - **G3** — bracket unchanged, stall ≤ [target 5] s; rig:
     `tools/gortyn-m23/rtt-probe.mjs` + `g3-flip.md` (the stall detector proved
-    on both hosts); the run is 2.4's tethered pair.
+    on both hosts; the flip mark is the flip command's EXIT, so the 2.4 flip
+    commands block until their effect is observable); the run is 2.4's
+    tethered pair.
   - **G4 — SPLIT.** The single `≤ [target 2] s` conflated two phases. (a)
-    *install → teardown*, the install-triggered sweep's own cost: measured p95
-    0.87 ms thor / 1.62 ms odin via the wake, and p95 491 / 463 ms on a 500 ms
-    tick for the no-wake backstop — **[proposed ≤ 250 ms p95 via the wake;
-    backstop ≤ one tick + 250 ms]**. (b) *delivery → teardown*, the revoking set
-    reaching the target (today the file poller, `snapshot_poll_secs` default 5
-    s): measured p95 0.97 / 0.92 s at a 1 s poll — **poll/push-bound: ≤
-    `snapshot_poll_secs` + 1 s, RECORDED not gated**; at the fleet default this
-    phase alone exceeds 2 s, and only coordinator carriage (push) changes it.
+    *install → teardown*, the install-triggered sweep's own cost (fixture
+    signing outside the clock): measured p95 0.88 / 1.22 ms (thor / odin) via
+    the wake, and p95 479 / 481 ms on a 500 ms tick for the no-wake backstop,
+    sampled at stratified phases of the observed cadence — **[proposed ≤ 250
+    ms p95 via the wake; backstop ≤ one tick + 250 ms]**. (b) *delivery →
+    teardown*, the revoking set reaching the target (today the file poller,
+    `snapshot_poll_secs` default 5 s): measured p95 0.96 / 0.97 s at a 1 s
+    poll (the phase anchor a tag-99 observation late by ≤ 14.8 / 12.3 ms,
+    disclosed per row) — **poll/push-bound: ≤ `snapshot_poll_secs` + 1 s,
+    RECORDED not gated**; at the fleet default this phase alone exceeds 2 s,
+    and only coordinator carriage (push) changes it.
   - **G5** — warm stream-open overhead (the door: tag 102 → `SshDialResponse`)
-    p95 1.18 / 1.10 ms — **[proposed ≤ 10 ms p95 warm: the bracket confirmed]**;
-    client-observed warm TTFB p95 12.5 / 8.6 ms. Cold dial DIRECT at loopback
-    p95 15.0 / 10.7 ms is the FLOOR of the chain, not a fleet estimate — **[≤
-    300 ms p95 direct stays bracketed until the 2.4 real-pair number; relay:
-    measure]**.
-  - **G6** — the direct local twin is recorded: RTT median 1.89 / 2.08 ms, p95
-    2.31 / 2.37 ms. Review correction: the recorded 62.5 B up + 62.9 B down
-    quotients include fixed SSH setup and are not marginal per-keystroke
-    coefficients. The corrected fixed-plus-marginal cost model awaits
-    recollection; the relay column is 2.4's on the real pair.
+    p95 2.66 / 1.21 ms — **[proposed ≤ 10 ms p95 warm: the bracket
+    confirmed]**; client-observed warm TTFB p95 13.0 / 9.29 ms (every session
+    carrying its own byte signature, the cohort shape required). Cold dial
+    DIRECT at loopback p95 14.6 / 9.67 ms is the FLOOR of the chain, not a
+    fleet estimate — **[≤ 300 ms p95 direct stays bracketed until the 2.4
+    real-pair number; relay: measure]**.
+  - **G6** — the direct local twin is recorded: RTT median 2.20 / 2.13 ms, p95
+    2.94 / 2.37 ms (raw samples retained); the SSH byte model is fixed +
+    marginal — a zero-input control session of ≈ 7,636 / 7,540 B plus ≈ 43.8
+    up + 43.6 down / 43.6 up + 43.6 down B per keystroke at the transport
+    layer (the cost-model input; the earlier whole-session quotient is
+    withdrawn); the relay column is 2.4's on the real pair.
 
 **Increment 2 — joint demo with the agent phase.** From a remote seat:
 `ssh <target>.mesh`, the signature approved per phase-3 policy, session
@@ -424,7 +434,7 @@ document, don't build).
 Client binary name — RESOLVED (2026-08-23): `proxenos-ssh` (decision 2).
 Dial-door grant shape — RESOLVED (2026-08-23): `CapabilityGrant::SshDial`, tag
 27, mint-per-dial (decision 2). Final latency targets — after first baselines:
-the first baselines are RECORDED (2026-08-25, gortyn/2.3,
+the first baselines are RECORDED (2026-08-26, gortyn/2.3,
 `results/M2.3.jsonl`) and the proposals sit in the §Increments and gates
 annotation, ratified or moved at the 2.4 close. ControlMaster guidance —
 resolved: recommend in docs (it amortizes dial + stream-open overhead); write

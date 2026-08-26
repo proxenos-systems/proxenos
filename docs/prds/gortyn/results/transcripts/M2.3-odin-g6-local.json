@@ -1,19 +1,16 @@
 {
-  "bytes_down": 12442,
-  "bytes_per_keystroke_down": 62.21,
-  "bytes_per_keystroke_up": 62.69,
-  "bytes_up": 12538,
   "clean": false,
+  "control_clean": false,
   "cost_model": {
     "filled_in": "2.4",
-    "formula": "relay egress per session ≈ keystrokes × (bytes_per_keystroke_up + bytes_per_keystroke_down), the door's tallies at the SSH transport layer (KEX, MAC, padding included); the relay's budget is the provider allowance (ADR 0028, the H3c rule) — 2.4 fills the relay column and the per-seat monthly figure on the real pair"
+    "formula": "relay-carried SSH bytes per session ≈ zero-input control bytes up+down + keystrokes × (marginal_bytes_per_keystroke_up + marginal_bytes_per_keystroke_down); the door's transport-layer tallies include KEX, MAC and padding, and the relay budget is the provider allowance (ADR 0028, H3c) — 2.4 fills the relay column and per-seat monthly figure"
   },
-  "dial_kind": "cold",
+  "dial_kind": "warm",
   "direct": {
-    "max_ms": 124.838,
-    "median_ms": 2.078,
+    "max_ms": 117.158,
+    "median_ms": 2.134,
     "n": 200,
-    "p95_ms": 2.367
+    "p95_ms": 2.373
   },
   "echoed": 200,
   "echoes_lost": 0,
@@ -22,18 +19,31 @@
   "interval_ms": 100,
   "keystrokes": 200,
   "leg": "g6-local-direct",
-  "max_inter_echo_gap_ms": 101.853,
+  "marginal_bytes_per_keystroke_down": 43.6,
+  "marginal_bytes_per_keystroke_up": 43.6,
+  "max_inter_echo_gap_ms": 102.032,
   "notes": [
-    "the probe's session is the pair's FIRST dial (no warm-up), so dial_kind is cold and the byte tallies include the SSH handshake",
-    "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count: one keystroke line is 2–4 bytes of payload and ~36+ bytes on the wire each way",
-    "no RTT is asserted — the asserts are survived, nothing lost, one row per end, direct"
+    "a zero-input SSH session with the same remote command measures fixed KEX/session bytes; the probe is the second stream, so control dial_kind is cold and sampled dial_kind is warm",
+    "collection mode retains the probe's line-level RTT samples and phase marks beside this aggregate; the default gate keeps them in its temporary directory",
+    "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count; marginal coefficients subtract the fixed control before division",
+    "no RTT is asserted — the asserts are survived, nothing lost, two paired rows, cold→warm, direct, and sampled bytes not below control"
   ],
   "os": "linux",
   "path_kind": "direct",
+  "raw_phases_file": "g6-rtt-phases.jsonl",
+  "raw_samples_file": "g6-rtt-samples.jsonl",
   "relay": null,
   "runtime": "node 22.23.2",
-  "served_bytes_down": 12442,
-  "served_bytes_up": 12538,
+  "sampled_session_bytes_down": 12442,
+  "sampled_session_bytes_up": 12538,
+  "served_clean": [
+    true,
+    true
+  ],
+  "served_sampled_bytes_down": 12442,
+  "served_sampled_bytes_up": 12538,
   "ssh_version": "OpenSSH_10.2p1, OpenSSL 3.6.3 9 Jun 2026",
-  "stream_duration_ms": 20084
+  "stream_duration_ms": 20121,
+  "zero_input_control_bytes_down": 3722,
+  "zero_input_control_bytes_up": 3818
 }
