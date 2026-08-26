@@ -43,6 +43,7 @@ const LEG_FILES = [
   "g6-rtt-phases.jsonl",
 ];
 const TEXT_FILES = ["baselines-nextest.txt", "probe-self-test.txt", "scan-self-test.txt"];
+const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
 
 function parseArgs(argv) {
   const o = { digest: false, transcripts: join(RESULTS, "transcripts"), hosts: ["thor", "odin"], out: join(RESULTS, "M2.3.jsonl"), allowDirty: false };
@@ -82,6 +83,13 @@ function nearestRank(values) {
   const rank = (p) => sorted[Math.max(1, Math.ceil(p * sorted.length)) - 1];
   return { p50: rank(0.5), p95: rank(0.95), max: sorted[sorted.length - 1], n: sorted.length };
 }
+function recomputeStats(actual, values, label) {
+  const expected = nearestRank(values);
+  for (const field of ["p50", "p95", "max", "n"]) {
+    assert(Math.abs(actual[field] - expected[field]) < 1e-9, `${label}.${field} recomputes`);
+  }
+  return expected;
+}
 function same(values, label) {
   const set = new Set(values);
   assert.equal(set.size, 1, `${label}: expected one value, got ${JSON.stringify([...set])}`);
@@ -110,24 +118,42 @@ function readHost(dir, host, allowDirty) {
 
   // G5
   const g5 = j("g5.json");
+  assert.equal(g5.host, host);
+  assert.equal(g5.leg, "g5-warm-cold-direct");
   assert.equal(g5.boots, boots);
   assert.equal(g5.samples_per_boot, samples);
   assert.equal(g5.samples.length, boots * (samples + 1), `${host}: G5 rows = boots × (samples + 1)`);
-  for (const row of g5.samples) {
-    assert(Object.hasOwn(row, "spawn_to_previous_spawn_ms"), `${host}: G5 rows carry the corrected start-to-start gap`);
-    assert.equal(row.path_kind, "direct");
-    assert.equal(row.dial_kind, row.index === 1 ? "cold" : "warm", `${host}: G5 cohort by position`);
+  for (let boot = 0; boot < boots; boot++) {
+    const bootRows = g5.samples.filter((row) => row.boot === boot);
+    assert.equal(bootRows.length, samples + 1, `${host} boot ${boot}: row count`);
+    for (let offset = 0; offset < bootRows.length; offset++) {
+      const row = bootRows[offset];
+      assert(Object.hasOwn(row, "spawn_to_previous_spawn_ms"), `${host}: G5 rows carry the corrected start-to-start gap`);
+      assert.equal(row.index, offset + 1, `${host} boot ${boot}: order`);
+      assert.equal(row.source, offset < samples ? "client" : "ipc");
+      assert.equal(row.path_kind, "direct");
+      assert.equal(row.dial_kind, offset === 0 ? "cold" : "warm", `${host}: G5 cohort by position`);
+      assert.equal(row.bytes_up, row.index + 5, `${host} boot ${boot} row ${row.index}: bytes_up signature`);
+      assert.equal(row.bytes_down, row.index + 19, `${host} boot ${boot} row ${row.index}: bytes_down signature`);
+    }
   }
   const client = g5.samples.filter((r) => r.source === "client");
   const ipc = g5.samples.filter((r) => r.source === "ipc");
   assert.equal(client.length, boots * samples);
   assert.equal(ipc.length, boots);
   assert.deepEqual(g5.ipc_dial_kinds, { warm: boots });
-  const coldFirst = nearestRank(client.filter((r) => r.index === 1).map((r) => r.client_spawn_to_first_byte_ms));
-  const warmFirst = nearestRank(client.filter((r) => r.index > 1).map((r) => r.client_spawn_to_first_byte_ms));
-  for (const [label, mine, theirs] of [["client_cold", coldFirst, g5.client_cold], ["client_warm", warmFirst, g5.client_warm]]) {
-    for (const f of ["p50", "p95", "max", "n"]) assert(Math.abs(mine[f] - theirs[f]) < 1e-9, `${host}: G5 ${label}.${f} recomputes`);
-  }
+  const cold = client.filter((r) => r.index === 1);
+  const warm = client.filter((r) => r.index > 1);
+  const coldFirst = recomputeStats(g5.client_cold, cold.map((r) => r.client_spawn_to_first_byte_ms), `${host}: G5 client_cold`);
+  const coldExit = recomputeStats(g5.client_cold_exit, cold.map((r) => r.client_spawn_to_exit_ms), `${host}: G5 client_cold_exit`);
+  const warmFirst = recomputeStats(g5.client_warm, warm.map((r) => r.client_spawn_to_first_byte_ms), `${host}: G5 client_warm`);
+  const warmExit = recomputeStats(g5.client_warm_exit, warm.map((r) => r.client_spawn_to_exit_ms), `${host}: G5 client_warm_exit`);
+  const ipcStats = Object.fromEntries(
+    G5_IPC_SERIES.map((field) => [
+      field,
+      recomputeStats(g5.ipc[field], ipc.map((r) => r[`ipc_${field}`]), `${host}: G5 ipc.${field}`),
+    ]),
+  );
   const gaps = client.filter((r) => r.index > 1).map((r) => r.spawn_to_previous_spawn_ms);
   const gapMax = Math.max(...gaps);
 
@@ -197,7 +223,7 @@ function readHost(dir, host, allowDirty) {
 
   return {
     host, run, samples, boots,
-    g5: { cold: g5.client_cold, coldExit: g5.client_cold_exit, warm: g5.client_warm, warmExit: g5.client_warm_exit, ipc: g5.ipc, gapMax, coldN: coldFirst.n, warmN: warmFirst.n, sshVersion: g5.ssh_version },
+    g5: { cold: coldFirst, coldExit, warm: warmFirst, warmExit, ipc: ipcStats, gapMax, coldN: coldFirst.n, warmN: warmFirst.n, sshVersion: g5.ssh_version },
     g4a, g4b, gd: { ...gd, stderrLine, anchorMax },
     g6: { ...g6, rttN: rtts.length },
     probe: { gap: probe.max_inter_echo_gap_ms, keystrokes: probe.keystrokes, echoed: probe.echoed, runtime: probe.runtime },

@@ -5,8 +5,8 @@
 // Mechanical checks over the committed M2.3 evidence: the record's shape
 // and verdict, both hosts' collection sidecars (clean trees, one HEAD, the
 // runner's evidence list present and non-empty), and every leg transcript's
-// own summaries RECOMPUTED from its raw rows (G5 client series, G4 runs A/B
-// and the delivery leg, G6 RTT from the retained raw samples and the
+// own summaries RECOMPUTED from its raw rows (G5 client and IPC series, G4
+// runs A/B and the delivery leg, G6 RTT from the retained raw samples and the
 // fixed + marginal byte model). Structural, on the transcripts — it never
 // parses a prose number and never blesses a latency target. The record is
 // assembled by tools/gortyn-m23/assemble-m23-record.mjs (which re-derives
@@ -44,6 +44,7 @@ const EVIDENCE_FILES = [
 ];
 const CRITERIA = 11;
 const DEFERRED = 3;
+const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
 
 function parseArgs(argv) {
   const o = {
@@ -145,6 +146,10 @@ function validateG5Transcript(document, host, samples, boots) {
   assertStats(document.client_cold_exit, cold.map((r) => r.client_spawn_to_exit_ms), `${host}.client_cold_exit`);
   assertStats(document.client_warm, warm.map((r) => r.client_spawn_to_first_byte_ms), `${host}.client_warm`);
   assertStats(document.client_warm_exit, warm.map((r) => r.client_spawn_to_exit_ms), `${host}.client_warm_exit`);
+  const ipc = document.samples.filter((row) => row.source === "ipc");
+  for (const field of G5_IPC_SERIES) {
+    assertStats(document.ipc[field], ipc.map((row) => row[`ipc_${field}`]), `${host}.ipc.${field}`);
+  }
   assert.deepEqual(document.ipc_dial_kinds, { warm: boots });
 }
 
@@ -302,6 +307,26 @@ function runSelfTest() {
   assertG5Signature({ boot: 0, index: 2, bytes_up: 7, bytes_down: 21 });
   checks++;
   assert.throws(() => assertG5Signature({ boot: 0, index: 1, bytes_up: 6, bytes_down: 6 }));
+  checks++;
+  const g5 = {
+    host: "h", leg: "g5-warm-cold-direct", boots: 1, samples_per_boot: 2,
+    samples: [
+      { boot: 0, index: 1, source: "client", dial_kind: "cold", path_kind: "direct", bytes_up: 6, bytes_down: 20, spawn_to_previous_spawn_ms: null, client_spawn_to_first_byte_ms: 10, client_spawn_to_exit_ms: 11 },
+      { boot: 0, index: 2, source: "client", dial_kind: "warm", path_kind: "direct", bytes_up: 7, bytes_down: 21, spawn_to_previous_spawn_ms: 11, client_spawn_to_first_byte_ms: 5, client_spawn_to_exit_ms: 6 },
+      { boot: 0, index: 3, source: "ipc", dial_kind: "warm", path_kind: "direct", bytes_up: 8, bytes_down: 22, spawn_to_previous_spawn_ms: 7, ipc_dial_us: 100, ipc_mint_us: 200, ipc_first_output_us: 300, ipc_echo_us: 400, ipc_session_us: 500, ipc_total_us: 600 },
+    ],
+    client_cold: { p50: 10, p95: 10, max: 10, n: 1 },
+    client_cold_exit: { p50: 11, p95: 11, max: 11, n: 1 },
+    client_warm: { p50: 5, p95: 5, max: 5, n: 1 },
+    client_warm_exit: { p50: 6, p95: 6, max: 6, n: 1 },
+    ipc: Object.fromEntries(G5_IPC_SERIES.map((field, index) => [field, { p50: (index + 1) * 100, p95: (index + 1) * 100, max: (index + 1) * 100, n: 1 }])),
+    ipc_dial_kinds: { warm: 1 },
+  };
+  validateG5Transcript(g5, "h", 2, 1);
+  checks++;
+  const badIpc = structuredClone(g5);
+  badIpc.ipc.dial_us.p95 = 101;
+  assert.throws(() => validateG5Transcript(badIpc, "h", 2, 1), /ipc\.dial_us\.p95/);
   checks++;
   validateTreeIdentity({ head: "a".repeat(40), tree_clean: true, dirty: [] }, "clean", false);
   checks++;
