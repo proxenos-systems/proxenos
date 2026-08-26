@@ -1134,6 +1134,76 @@ mod tests {
     #[derive(Default)]
     struct RecordingAudit(Mutex<Vec<AuditEvent>>);
 
+    #[derive(Debug, PartialEq)]
+    enum TraceValue {
+        U64(u64),
+        Bool(bool),
+        Str(String),
+        Debug(String),
+    }
+
+    #[derive(Debug)]
+    struct CapturedTraceEvent {
+        target: String,
+        level: String,
+        fields: std::collections::BTreeMap<String, TraceValue>,
+    }
+
+    #[derive(Clone)]
+    struct CaptureTraceLayer(Arc<Mutex<Vec<CapturedTraceEvent>>>);
+
+    struct TraceVisitor(std::collections::BTreeMap<String, TraceValue>);
+
+    impl tracing::field::Visit for TraceVisitor {
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::U64(value));
+        }
+
+        fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::Bool(value));
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::Str(value.to_owned()));
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(
+                field.name().to_owned(),
+                TraceValue::Debug(format!("{value:?}")),
+            );
+        }
+    }
+
+    impl<S> tracing_subscriber::Layer<S> for CaptureTraceLayer
+    where
+        S: tracing::Subscriber,
+    {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut visitor = TraceVisitor(Default::default());
+            event.record(&mut visitor);
+            self.0.lock().unwrap().push(CapturedTraceEvent {
+                target: event.metadata().target().to_owned(),
+                level: event.metadata().level().to_string(),
+                fields: visitor.0,
+            });
+        }
+    }
+
+    fn trace_text(value: Option<&TraceValue>) -> Option<&str> {
+        match value {
+            Some(TraceValue::Str(value) | TraceValue::Debug(value)) => Some(value),
+            _ => None,
+        }
+    }
+
     impl RecordingAudit {
         fn kinds(&self) -> Vec<String> {
             self.0
@@ -2210,16 +2280,53 @@ mod tests {
 
     /// The dialed row carries the dial kind the guard was built with and
     /// nothing else fills it: `warm` in, `warm` out (gortyn/2.3 P2-13; the
-    /// served row's `""` is pinned beside the served-side test). `dial_us`
-    /// is set too, so a reader of the tracing line has a literal to find.
+    /// served row's `""` is pinned beside the served-side test). The
+    /// structured tracing capture pins every operator-facing close field too;
+    /// merely assigning `dial_us` on a fixture would not prove it is emitted.
     #[tokio::test]
     async fn a_dialed_guard_records_its_dial_kind_verbatim() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
         let mut guard = dialed_guard(audit.clone(), Box::new(near));
         guard.dial_kind = DIAL_KIND_WARM;
         guard.dial_us = 1234;
-        drop(guard);
+        let traces = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(CaptureTraceLayer(traces.clone()));
+        tracing::subscriber::with_default(subscriber, || drop(guard));
+
+        {
+            let traces = traces.lock().unwrap();
+            let [event] = traces.as_slice() else {
+                panic!("expected one synchronous close trace, got {traces:?}");
+            };
+            assert_eq!(event.target, "grants");
+            assert_eq!(event.level, "INFO");
+            assert!(
+                trace_text(event.fields.get("message"))
+                    .is_some_and(|value| value.contains("ssh_stream_closed_dialed")),
+                "the close event keeps its operator-searchable message: {event:?}"
+            );
+            assert_eq!(trace_text(event.fields.get("peer_device_uuid")), Some(SEAT));
+            assert_eq!(
+                trace_text(event.fields.get("target_service")),
+                Some(SERVICE)
+            );
+            assert_eq!(event.fields.get("bytes_up"), Some(&TraceValue::U64(0)));
+            assert_eq!(event.fields.get("bytes_down"), Some(&TraceValue::U64(0)));
+            assert!(
+                matches!(event.fields.get("duration_ms"), Some(TraceValue::U64(_))),
+                "duration_ms remains typed numeric telemetry: {event:?}"
+            );
+            assert_eq!(trace_text(event.fields.get("path_kind")), Some("Direct"));
+            assert_eq!(
+                event.fields.get("dial_kind"),
+                Some(&TraceValue::Str(DIAL_KIND_WARM.to_owned()))
+            );
+            assert_eq!(event.fields.get("dial_us"), Some(&TraceValue::U64(1234)));
+            assert_eq!(event.fields.get("clean"), Some(&TraceValue::Bool(false)));
+        }
 
         await_row(&audit).await;
         let (user, session) = dial_actors();
