@@ -65,6 +65,9 @@ clocks. A `<action>-start` mark precedes each command; the canonical `flip` or
 measurement origin never predates the observable effect. The summary's
 `max_inter_echo_gap_ms` is the stall;
 `first_echo_after_flip_ms` the recovery; `survived` the gate's yes/no.
+Each invocation replaces its sample and phase files. If `--max-rows` caps a
+long run, the summary records `rows_recorded` and `rows_truncated` explicitly;
+it never presents a silently partial JSONL file as complete.
 
 ### Mechanism A — the interface flip (Wi-Fi → tether)
 

@@ -33,7 +33,8 @@
 // Summary (stdout, one line):
 //   {probe:"rtt", cmd, interval_ms, keystrokes, echoed, echoes_lost,
 //    rtt_ms:{p50,p95,max,n}, max_inter_echo_gap_ms, max_sample_rtt_ms,
-//    first_echo_after_flip_ms, survived, marks:[…], actions:[…], relay, host, platform,
+//    first_echo_after_flip_ms, survived, rows_recorded, rows_truncated,
+//    marks:[…], actions:[…], relay, host, platform,
 //    runtime, started_iso, ended_iso, exit}
 // `relay` is operator-declared ("managed" | "none") and is never a URL.
 // `survived` = every keystroke echoed, the child was alive at the end, and
@@ -80,7 +81,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
-      if (i + 1 >= argv.length) usage(`${a} needs a value`);
+      if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
       return argv[++i];
     };
     switch (a) {
@@ -135,20 +136,48 @@ function parseArgs(argv) {
         usage();
         break;
       default:
-        usage(`unknown argument ${a}`);
+        throw new Error(`unknown argument ${a}`);
     }
   }
-  if (!o.selfTest) {
-    if (!o.cmd && !o.argv) usage("one of --cmd or -- <argv> is required");
-    if (o.cmd && o.argv) usage("--cmd and -- <argv> are exclusive");
-    if (o.samples == null && o.duration == null) usage("one of --samples or --duration is required");
-  }
-  if (!(o.interval > 0)) usage("--interval must be a positive number of ms");
-  if (o.relay !== "managed" && o.relay !== "none") usage("--relay is managed|none");
-  if ((o.flipCmd == null) !== (o.flipAt == null)) usage("--flip-cmd and --flip-at go together");
-  if ((o.restoreCmd == null) !== (o.restoreAt == null)) usage("--restore-cmd and --restore-at go together");
-  if (o.flipCmd != null && o.phases == null) usage("--flip-cmd needs --phases (the marks must land somewhere)");
+  const error = validateOptions(o);
+  if (error != null) throw new Error(error);
   return o;
+}
+
+function validateOptions(o) {
+  if (!o.selfTest) {
+    if (o.cmd == null && o.argv == null) return "one of --cmd or -- <argv> is required";
+    if (o.cmd != null && o.argv != null) return "--cmd and -- <argv> are exclusive";
+    if (o.cmd != null && o.cmd.length === 0) return "--cmd must not be empty";
+    if (o.argv != null && o.argv.length === 0) return "-- needs at least one argv value";
+    if ((o.samples == null) === (o.duration == null)) return "exactly one of --samples or --duration is required";
+  }
+  if (!Number.isFinite(o.interval) || o.interval <= 0) return "--interval must be a finite positive number of ms";
+  if (o.samples != null && (!Number.isInteger(o.samples) || o.samples <= 0)) {
+    return "--samples must be a positive integer";
+  }
+  if (o.duration != null && (!Number.isFinite(o.duration) || o.duration <= 0)) {
+    return "--duration must be a finite positive number of seconds";
+  }
+  if (!Number.isInteger(o.graceMs) || o.graceMs <= 0) return "--grace-ms must be a positive integer";
+  if (!Number.isInteger(o.maxRows) || o.maxRows <= 0) return "--max-rows must be a positive integer";
+  if (o.relay !== "managed" && o.relay !== "none") return "--relay is managed|none";
+  if ((o.flipCmd == null) !== (o.flipAt == null)) return "--flip-cmd and --flip-at go together";
+  if ((o.restoreCmd == null) !== (o.restoreAt == null)) return "--restore-cmd and --restore-at go together";
+  if (o.restoreCmd != null && o.flipCmd == null) return "--restore-cmd requires a paired --flip-cmd";
+  if (o.flipAt != null && (!Number.isFinite(o.flipAt) || o.flipAt < 0)) {
+    return "--flip-at must be a finite nonnegative number of seconds";
+  }
+  if (o.restoreAt != null && (!Number.isFinite(o.restoreAt) || o.restoreAt <= o.flipAt)) {
+    return "--restore-at must be finite and later than --flip-at";
+  }
+  const sampleWindow = o.duration ?? (o.samples == null ? null : (o.samples * o.interval) / 1000);
+  if (o.flipAt != null && sampleWindow != null && o.flipAt >= sampleWindow) {
+    return "--flip-at must fall inside the sampling window";
+  }
+  if (o.flipCmd != null && o.phases == null) return "--flip-cmd needs --phases (the marks must land somewhere)";
+  if (o.out != null && o.out === o.phases) return "--out and --phases must name different files";
+  return null;
 }
 
 /** Nearest-rank percentiles (p95 at N = 30 is the second-largest sample). */
@@ -179,6 +208,7 @@ function makeStamper(phasesPath, marks, originMono) {
  */
 async function probe(o) {
   const marks = [];
+  if (o.phases) writeFileSync(o.phases, "");
   const t0 = performance.now();
   const stamp = makeStamper(o.phases, marks, t0);
   const startedIso = new Date().toISOString();
@@ -356,6 +386,8 @@ async function probe(o) {
     max_sample_rtt_ms: r3(s.max),
     first_echo_after_flip_ms: r3(firstEchoAfterFlip),
     survived,
+    rows_recorded: rows.length,
+    rows_truncated: keystrokes - rows.length,
     marks,
     actions: actionRuns.map((run) => run.result),
     relay: o.relay,
@@ -434,6 +466,19 @@ async function selfTest() {
     restoreAt: 30,
     graceMs: 200,
   });
+  const phaseReset = `${process.env.TMPDIR || "/tmp"}/rtt-probe-phase-reset-${process.pid}.jsonl`;
+  const cappedRows = `${process.env.TMPDIR || "/tmp"}/rtt-probe-capped-${process.pid}.jsonl`;
+  writeFileSync(phaseReset, "stale-phase-row\n");
+  const capped = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 5,
+    phases: phaseReset,
+    out: cappedRows,
+    maxRows: 2,
+    graceMs: 200,
+  });
   process.stdout.write(JSON.stringify(summary) + "\n");
   const failures = [];
   if (!(summary.max_inter_echo_gap_ms >= 300)) {
@@ -463,7 +508,30 @@ async function selfTest() {
   if (failedRestore.actions.find((a) => a.mark === "restore")?.code !== 1 || failedRestore.survived) {
     failures.push("a failed paired restoration was reported as survived");
   }
-  for (const path of [flippedPath, restoredPath]) {
+  const invalidArgs = [
+    ["--cmd", "cat", "--samples", "NaN"],
+    ["--cmd", "cat", "--samples", "0"],
+    ["--cmd", "cat", "--duration", "Infinity"],
+    ["--cmd", "cat", "--samples", "1", "--duration", "1"],
+    ["--cmd", "cat", "--samples", "1", "--max-rows", "0"],
+    ["--samples", "1", "--"],
+  ];
+  for (const args of invalidArgs) {
+    try {
+      parseArgs(args);
+      failures.push(`invalid arguments were accepted: ${args.join(" ")}`);
+    } catch {
+      // Expected: CLI validation must reject the case before spawning.
+    }
+  }
+  if (readFileSync(phaseReset, "utf8").includes("stale-phase-row")) {
+    failures.push("the phases output appended to a prior run");
+  }
+  const cappedLineCount = readFileSync(cappedRows, "utf8").trim().split("\n").length;
+  if (capped.rows_recorded !== 2 || capped.rows_truncated !== 3 || cappedLineCount !== 2) {
+    failures.push("max-rows truncation was not reported exactly");
+  }
+  for (const path of [flippedPath, restoredPath, phaseReset, cappedRows]) {
     if (existsSync(path)) unlinkSync(path);
   }
   const phaseRows = readFileSync(phases, "utf8")
@@ -473,6 +541,7 @@ async function selfTest() {
   if (phaseRows.some((row) => !Number.isFinite(row.mono_ms) || row.mono_ms < 0)) {
     failures.push("a phase row omitted the probe-relative monotonic clock");
   }
+  if (existsSync(phases)) unlinkSync(phases);
   if (failures.length) {
     process.stderr.write(`rtt-probe self-test FAILED:\n  ${failures.join("\n  ")}\n`);
     process.exit(1);
@@ -480,7 +549,12 @@ async function selfTest() {
   process.stderr.write("rtt-probe self-test OK\n");
 }
 
-const opts = parseArgs(process.argv.slice(2));
+let opts;
+try {
+  opts = parseArgs(process.argv.slice(2));
+} catch (error) {
+  usage(error.message);
+}
 if (opts.selfTest) {
   await selfTest();
 } else {
