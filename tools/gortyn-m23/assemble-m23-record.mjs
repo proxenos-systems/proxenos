@@ -52,6 +52,17 @@ const LEG_FILES = [
 ];
 const TEXT_FILES = ["baselines-nextest.txt", "probe-self-test.txt", "scan-self-test.txt"];
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
+// G5's per-session byte signature: line k of a boot is 5 + k bytes up
+// (crates/proxenos-daemon/tests/integration/ssh_e2e/baselines.rs `g5_line`)
+// and the stand-in sshd's banner rides down ahead of every echo (rig.rs
+// `STUB_BANNER`, 14 bytes). Both scripts hard-code the pair; a rig change
+// moves them together.
+const G5_LINE_BASE_BYTES = 5;
+const G5_STUB_BANNER_BYTES = 14;
+// The rigs place phases with `Duration::mul_f64` (nanosecond quantization,
+// ≤ 0.5 ns per target); the committed evidence deviates ≤ 3.3e-7 ms. 1e-4 ms
+// keeps a wide margin over that and still refuses a target off by a sample.
+const PHASE_TARGET_TOLERANCE_MS = 1e-4;
 const EXTERNAL_SCAN_STATES = new Set(["open", "closed", "absent", "unresolved", "error"]);
 const ON_NODE_SCAN_CLASSES = new Set(["loopback", "wildcard", "lan", "none", "no-listener-or-unreachable", "error"]);
 
@@ -179,8 +190,12 @@ function readHost(dir, host, allowDirty) {
       assert.equal(row.source, offset < samples ? "client" : "ipc");
       assert.equal(row.path_kind, "direct");
       assert.equal(row.dial_kind, offset === 0 ? "cold" : "warm", `${host}: G5 cohort by position`);
-      assert.equal(row.bytes_up, row.index + 5, `${host} boot ${boot} row ${row.index}: bytes_up signature`);
-      assert.equal(row.bytes_down, row.index + 19, `${host} boot ${boot} row ${row.index}: bytes_down signature`);
+      assert.equal(row.bytes_up, row.index + G5_LINE_BASE_BYTES, `${host} boot ${boot} row ${row.index}: bytes_up signature`);
+      assert.equal(
+        row.bytes_down,
+        row.index + G5_LINE_BASE_BYTES + G5_STUB_BANNER_BYTES,
+        `${host} boot ${boot} row ${row.index}: bytes_down signature`,
+      );
     }
   }
   const client = g5.samples.filter((r) => r.source === "client");
@@ -226,7 +241,7 @@ function readHost(dir, host, allowDirty) {
       const target = finiteNumber(g.phase_targets_ms[k], `${host}: G4 ${label} phase target ${k + 1}`);
       const offset = finiteNumber(g.phase_offsets_ms[k], `${host}: G4 ${label} phase offset ${k + 1}`);
       const expectedTarget = wake ? 0 : (tickMs * k) / samples;
-      assert(Math.abs(target - expectedTarget) < 1e-6, `${host}: G4 ${label} phase target ${k + 1} is stratified`);
+      assert(Math.abs(target - expectedTarget) < PHASE_TARGET_TOLERANCE_MS, `${host}: G4 ${label} phase target ${k + 1} is stratified`);
       assert(offset >= 0 && offset < tickMs, `${host}: G4 ${label} phase offset ${k + 1} is within the tick`);
       if (wake) assert.equal(offset, 0, `${host}: G4 ${label} has no phase placement`);
     }
@@ -256,7 +271,7 @@ function readHost(dir, host, allowDirty) {
     assert.equal(row.revoke_seq, 2 * k, `${host}: G4 delivery revoke sequence`);
     const target = finiteNumber(row.phase_target_ms, `${host}: G4 delivery phase target ${k}`);
     const phase = finiteNumber(row.phase_offset_ms, `${host}: G4 delivery phase offset ${k}`);
-    assert(Math.abs(target - (pollMs * offset) / samples) < 1e-6, `${host}: G4 delivery phase target ${k} is stratified`);
+    assert(Math.abs(target - (pollMs * offset) / samples) < PHASE_TARGET_TOLERANCE_MS, `${host}: G4 delivery phase target ${k} is stratified`);
     assert(phase >= 0 && phase < pollMs, `${host}: G4 delivery phase offset ${k} is within the poll`);
     assert(finiteNumber(row.delivery_to_client_exit_ms, `${host}: G4 delivery latency ${k}`) >= 0);
     assert(finiteNumber(row.anchor_uncertainty_ms, `${host}: G4 delivery anchor uncertainty ${k}`) >= 0);
@@ -359,6 +374,8 @@ function assemble(hosts, scan) {
   const N = same(hosts.map((h) => h.samples), "SAMPLES across hosts");
   const B = same(hosts.map((h) => h.boots), "BOOTS across hosts");
   const head = same(hosts.map((h) => h.run.head), "HEAD across hosts");
+  // The record prints ONE stderr line for every host: it must be one line.
+  const stderrLine = same(hosts.map((h) => h.gd.stderrLine), "the client stderr line across hosts");
   const names = hosts.map((h) => h.host).join(",");
   const scanRows = scan.seats.map((s) => `${s.name} external v4=${s.external_v4} v6=${s.external_v6} / on-node ${s.on_node_class}`).join("; ");
   const wildcard = scan.seats.filter((s) => s.on_node_class === "wildcard").map((s) => s.name);
@@ -399,7 +416,7 @@ function assemble(hosts, scan) {
     {
       id: "G4.delivery_to_teardown_real_pair",
       expected: `the phase the in-process runs exclude: a revoking grant set WRITTEN to the target's grant-set file → the real poller installs it → wake → sweep → the HELD proxenos-ssh client exits; N = ${N} on ONE two-proxd pair, the write placed at stratified phases of the file-poll cadence observed over tag 99`,
-      actual: `ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session (two real proxd over loopback iroh, snapshot_poll_secs = ${hosts[0].gd.snapshot_poll_secs}, grants at seq 2k−1 / revocations at 2k up to seq ${2 * N}): ${H((h) => tri(h.gd.delivery_to_client_exit))} (transcripts/M2.3-{${names}}-g4-delivery.json). Every client exit 255 with exactly one stderr line \`${hosts[0].gd.stderrLine}\`; every dialed row cold + clean=false; served rows happened to record clean=false ${H((h) => `${h.gd.servedFalseN}/${h.gd.served_clean.length}`)} (observed, not required). The phase anchor is a tag-99 OBSERVATION of the install, polled every ${hosts[0].gd.anchor_poll_ms} ms: the true phase is at most anchor_uncertainty_ms LATER than recorded — ${H((h) => `max ${ms(h.gd.anchorMax)} ms`)} of a ${hosts[0].gd.snapshot_poll_secs * 1000} ms phase space. Poll-bound by construction: ≈ uniform over [0, poll] + install→teardown + process exit. At the fleet default poll (5 s) THIS PHASE ALONE exceeds the old [target 2] s — the bracket splits (notes)`,
+      actual: `ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session (two real proxd over loopback iroh, snapshot_poll_secs = ${hosts[0].gd.snapshot_poll_secs}, grants at seq 2k−1 / revocations at 2k up to seq ${2 * N}): ${H((h) => tri(h.gd.delivery_to_client_exit))} (transcripts/M2.3-{${names}}-g4-delivery.json). Every client exit 255 with exactly one stderr line \`${stderrLine}\`; every dialed row cold + clean=false; served rows happened to record clean=false ${H((h) => `${h.gd.servedFalseN}/${h.gd.served_clean.length}`)} (observed, not required). The phase anchor is a tag-99 OBSERVATION of the install, polled every ${hosts[0].gd.anchor_poll_ms} ms: the true phase is at most anchor_uncertainty_ms LATER than recorded — ${H((h) => `max ${ms(h.gd.anchorMax)} ms`)} of a ${hosts[0].gd.snapshot_poll_secs * 1000} ms phase space. Poll-bound by construction: ≈ uniform over [0, poll] + install→teardown + process exit. At the fleet default poll (5 s) THIS PHASE ALONE exceeds the old [target 2] s — the bracket splits (notes)`,
       pass: true, status: "evaluated",
     },
     {
