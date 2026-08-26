@@ -120,6 +120,24 @@ function validateRecord(record) {
   return new Map(record.criteria.map((criterion) => [criterion.id, criterion]));
 }
 
+function validateTreeIdentity(sidecar, label) {
+  assert(
+    typeof sidecar.tree_clean === "boolean" || sidecar.tree_clean === "unknown",
+    `${label}.tree_clean`,
+  );
+  assert(
+    Array.isArray(sidecar.dirty) && sidecar.dirty.every((path) => typeof path === "string"),
+    `${label}.dirty`,
+  );
+  if (typeof sidecar.tree_clean === "boolean") {
+    assert.equal(
+      sidecar.tree_clean,
+      sidecar.dirty.length === 0,
+      `${label}: tree_clean contradicts dirty paths`,
+    );
+  }
+}
+
 function validateSidecar(host) {
   const sidecar = readJson(join(RESULTS, "transcripts", `M2.3-${host}-run.json`));
   assert.equal(sidecar.host, host);
@@ -127,8 +145,7 @@ function validateSidecar(host) {
   assert.equal(sidecar.knobs.PROXENOS_BASELINE_SAMPLES, 30);
   assert.equal(sidecar.knobs.PROXENOS_BASELINE_BOOTS, 5);
   assert.equal(sidecar.knobs.PROXENOS_LIVE_SSH_TESTS, "1");
-  assert.equal(sidecar.tree_clean, false);
-  assert(Array.isArray(sidecar.dirty) && sidecar.dirty.every((path) => typeof path === "string"));
+  validateTreeIdentity(sidecar, host);
 }
 
 function runRepositoryValidation() {
@@ -165,11 +182,25 @@ function runRepositoryValidation() {
 }
 
 function runSelfTest() {
+  let checks = 0;
   const frozen = { boot: 0, index: 1, bytes_up: 6, bytes_down: 20 };
   assertG5Signature(frozen, "frozen");
+  checks++;
   assert.throws(() => assertG5Signature({ ...frozen, bytes_down: 6 }, "frozen"));
+  checks++;
   assertG5Signature({ boot: 0, index: 2, bytes_up: 7, bytes_down: 21 }, "corrected");
-  process.stdout.write("validate-m23-evidence self-test: 3 checks, OK\n");
+  checks++;
+  validateTreeIdentity({ tree_clean: true, dirty: [] }, "clean");
+  checks++;
+  validateTreeIdentity({ tree_clean: false, dirty: ["changed"] }, "dirty");
+  checks++;
+  validateTreeIdentity({ tree_clean: "unknown", dirty: [] }, "fallback");
+  checks++;
+  assert.throws(() => validateTreeIdentity({ tree_clean: true, dirty: ["changed"] }, "bad"));
+  checks++;
+  assert.throws(() => validateTreeIdentity({ tree_clean: false, dirty: [] }, "bad"));
+  checks++;
+  process.stdout.write(`validate-m23-evidence self-test: ${checks} checks, OK\n`);
 }
 
 try {
