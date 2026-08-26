@@ -136,12 +136,14 @@ resolve_target() {
 }
 
 # ---- the external leg: every resolved address, BOTH families ----
-# Prints "v4=<state> v6=<state>"; state ∈ open | closed | absent | unresolved.
+# Prints "v4=<state> v6=<state>"; state ∈ open | closed | absent | unresolved
+# | error. Only a refused connection proves `closed`; every other connect error
+# is inconclusive so gate mode fails closed instead of claiming no exposure.
 external_probe() {
-  local target="$1"
-  python3 - "$target" "$port" <<'PY'
-import socket, sys
-host, port = sys.argv[1], int(sys.argv[2])
+  local target="$1" injected_errno="${2:-}"
+  python3 - "$target" "$port" "$injected_errno" <<'PY'
+import errno, socket, sys
+host, port, injected_errno = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 try:
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
 except OSError:
@@ -151,19 +153,27 @@ for fam, label in ((socket.AF_INET, "v4"), (socket.AF_INET6, "v6")):
     addrs = [ai[4] for ai in infos if ai[0] == fam]
     if not addrs:
         state[label] = "absent"; continue
-    state[label] = "closed"
+    attempts = []
     for sa in addrs:
         s = socket.socket(fam, socket.SOCK_STREAM)
         s.settimeout(2)
         try:
+            if injected_errno:
+                raise OSError(int(injected_errno), "injected connect failure")
             s.connect(sa)
-            state[label] = "open"
-        except OSError:
-            pass
+            attempts.append("open")
+        except OSError as exc:
+            attempts.append("closed" if exc.errno == errno.ECONNREFUSED else "error")
         finally:
             s.close()
-        if state[label] == "open":
+        if attempts[-1] == "open":
             break
+    if "open" in attempts:
+        state[label] = "open"
+    elif attempts and all(attempt == "closed" for attempt in attempts):
+        state[label] = "closed"
+    else:
+        state[label] = "error"
 print(f"v4={state['v4']} v6={state['v6']}")
 PY
 }
@@ -271,6 +281,8 @@ PYL
   saved_port="$port"
   port="$wild_port";   chk 'external sees an open v4 listener'  "$(external_probe 127.0.0.1)" 'v4=open v6=absent'
   port="$closed_port"; chk 'external reports a closed port'     "$(external_probe 127.0.0.1)" 'v4=closed v6=absent'
+  chk 'external keeps unexpected connect errors inconclusive' \
+    "$(external_probe 127.0.0.1 13)" 'v4=error v6=absent'
   # The IPv6-escape lesson: a v6-only listener MUST show up on the v6 leg.
   port="$v6_port";     chk 'external sees a v6-only listener'   "$(external_probe ::1)"       'v4=absent v6=open'
 

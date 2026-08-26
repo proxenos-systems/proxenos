@@ -162,7 +162,9 @@ repeated `--seat 'name os target'` flags.
   every resolved address, **v4 AND v6** (the M1.4 IPv6-escape lesson: a
   v4-only probe misses a v6 listener entirely). In `--expect-loopback` mode an
   **inconclusive** leg (`unresolved`/`error`) fails the gate: "could not tell"
-  must never read as "not exposed". `nmap -Pn` enriches into the staging dir
+  must never read as "not exposed". Only a refused connection classifies
+  `closed`; timeouts, routing failures, and permission errors classify `error`.
+  `nmap -Pn` enriches into the staging dir
   when installed, and is never required (odin has no nmap). *On-node:*
   over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS `netstat -an -p tcp`
   filtered to the port's `LISTEN` rows, classified **by address only** —
