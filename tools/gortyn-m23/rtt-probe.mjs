@@ -420,6 +420,15 @@ async function selfTest() {
     flipAt: 0.4,
     graceMs: 2000,
   });
+  // The stall run's phase file, read NOW — every later probe truncates it.
+  // The richest sequence the probe can write (start, flip-start, flip,
+  // flip-done, end) is what the on-disk record must carry, in order, on
+  // the run-relative monotonic clock, with the flip's effect stamped no
+  // earlier than the 300 ms stall it injected.
+  const stallPhaseRows = readFileSync(phases, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
   const failedFlip = await probe({
     ...parseArgs(["--self-test"]),
     argv: ["cat"],
@@ -534,12 +543,22 @@ async function selfTest() {
   for (const path of [flippedPath, restoredPath, phaseReset, cappedRows]) {
     if (existsSync(path)) unlinkSync(path);
   }
-  const phaseRows = readFileSync(phases, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  if (phaseRows.some((row) => !Number.isFinite(row.mono_ms) || row.mono_ms < 0)) {
-    failures.push("a phase row omitted the probe-relative monotonic clock");
+  const stallMarks = stallPhaseRows.map((row) => row.mark);
+  const expectedMarks = ["start", "flip-start", "flip", "flip-done", "end"];
+  if (JSON.stringify(stallMarks) !== JSON.stringify(expectedMarks)) {
+    failures.push(`the stall run's phase file carries ${JSON.stringify(stallMarks)}, not ${JSON.stringify(expectedMarks)}`);
+  }
+  const stallMono = stallPhaseRows.map((row) => row.mono_ms);
+  if (stallMono.some((ms) => !Number.isFinite(ms) || ms < 0)) {
+    failures.push("a stall-run phase row omitted the probe-relative monotonic clock");
+  }
+  if (stallMono.some((ms, i) => i > 0 && ms < stallMono[i - 1])) {
+    failures.push("the stall run's phase rows are not in monotonic order");
+  }
+  const onDiskFlipStart = stallPhaseRows.find((row) => row.mark === "flip-start");
+  const onDiskFlip = stallPhaseRows.find((row) => row.mark === "flip");
+  if (onDiskFlipStart == null || onDiskFlip == null || onDiskFlip.mono_ms - onDiskFlipStart.mono_ms < 250) {
+    failures.push("the on-disk flip effect mark did not follow the injected 300 ms stall");
   }
   if (existsSync(phases)) unlinkSync(phases);
   if (failures.length) {

@@ -61,10 +61,17 @@ node tools/gortyn-m23/rtt-probe.mjs \
 through the flipped network, the restore at 120 s, 60 s back. The probe
 EXECUTES the flip and the restore and stamps both on the wall and monotonic
 clocks. A `<action>-start` mark precedes each command; the canonical `flip` or
-`restore` mark is written only after the command exits successfully, so the
-measurement origin never predates the observable effect. The summary's
+`restore` mark is written when the command EXITS successfully. The summary's
 `max_inter_echo_gap_ms` is the stall;
 `first_echo_after_flip_ms` the recovery; `survived` the gate's yes/no.
+
+**The flip command must block until the effect is observable.** The `flip`
+mark is the command's exit, not the network's: `networksetup`, `nmcli` and
+`ip link` return before the interface is actually down, and a mark stamped
+early makes `first_echo_after_flip_ms` read LOW — a wrong number in the
+gate's favour. Every flip command below therefore polls for its own effect
+before exiting, and the M2.4 row records the verification text used. A
+flip whose verification cannot be written is not a measurement.
 Each invocation replaces its sample and phase files. If `--max-rows` caps a
 long run, the summary records `rows_recorded` and `rows_truncated` explicitly;
 it never presents a silently partial JSONL file as complete.
@@ -76,12 +83,14 @@ traffic moves to the tether (iroh migrates the path; the session must
 survive it), then bring it back:
 
 ```
---flip-cmd    'networksetup -setairportpower en0 off'
---restore-cmd 'networksetup -setairportpower en0 on'
+--flip-cmd    'networksetup -setairportpower en0 off && until ! ifconfig en0 | grep -q "status: active"; do sleep 0.1; done'
+--restore-cmd 'networksetup -setairportpower en0 on && until ifconfig en0 | grep -q "status: active"; do sleep 0.1; done'
 ```
 
 (`en0` is the Wi-Fi interface on the Mac — confirm with
-`networksetup -listallhardwareports` first.)
+`networksetup -listallhardwareports` first. The `until` loops are the
+effect check: `flip` is stamped only once the interface reports inactive,
+`restore` only once it is active again.)
 
 ### Mechanism B — the forced direct→relay migration (UDP block)
 
@@ -98,9 +107,12 @@ block drop out quick inet6 proto udp from any to <odin v6>
 ```
 
 ```
---flip-cmd    'pfctl -a g3 -f /tmp/g3-block.pf && pfctl -e'
---restore-cmd 'pfctl -a g3 -F all'
+--flip-cmd    'pfctl -a g3 -f /tmp/g3-block.pf && pfctl -e; pfctl -a g3 -sr | grep -q "proto udp"'
+--restore-cmd 'pfctl -a g3 -F all; ! pfctl -a g3 -sr | grep -q "proto udp"'
 ```
+
+(`pfctl -sr` is the effect check: the anchor's rules are listed — or, on
+restore, no longer listed — before the mark is stamped.)
 
 For this mechanism, keep the UDP block installed until the measured SSH
 session has closed: use `--restore-at 190` with the 180-second run above.
