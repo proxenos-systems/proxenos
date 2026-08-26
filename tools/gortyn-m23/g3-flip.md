@@ -59,9 +59,11 @@ node tools/gortyn-m23/rtt-probe.mjs \
 
 10 keystrokes/s for 180 s: 60 s of baseline, the flip at 60 s, 60 s
 through the flipped network, the restore at 120 s, 60 s back. The probe
-EXECUTES the flip and the restore and stamps both (`{mark, unix, iso,
-note}` — the note is the command text), so no human keypress sits inside
-the measured window. The summary's `max_inter_echo_gap_ms` is the stall;
+EXECUTES the flip and the restore and stamps both on the wall and monotonic
+clocks. A `<action>-start` mark precedes each command; the canonical `flip` or
+`restore` mark is written only after the command exits successfully, so the
+measurement origin never predates the observable effect. The summary's
+`max_inter_echo_gap_ms` is the stall;
 `first_echo_after_flip_ms` the recovery; `survived` the gate's yes/no.
 
 ### Mechanism A — the interface flip (Wi-Fi → tether)

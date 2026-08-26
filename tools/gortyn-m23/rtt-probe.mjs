@@ -13,7 +13,7 @@
 //     run it over a live pair; the pair's audit rows supply the byte tallies.
 //   G3 (a network flip under a live session): `--flip-cmd` EXECUTES the flip
 //     at `--flip-at` seconds and STAMPS the moment (the byzantion/1 M1.4
-//     `stamp()` shape: {mark, unix, iso, note}) — no human keypress sits
+//     `stamp()` shape plus the run-relative monotonic clock) — no human keypress sits
 //     inside a ≤ 5 s gate. `--restore-cmd`/`--restore-at` undo it.
 //
 // Zero dependencies; runs under `node` (≥ 18) or `bun` — the fleet's Linux
@@ -44,7 +44,7 @@
 // gates' targets are proposed from the recorded numbers (house rule).
 
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { performance } from "node:perf_hooks";
 
@@ -161,13 +161,13 @@ function stats(values) {
 
 const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
 
-/** The M1.4 stamp: one JSONL line per mark, both clocks. */
-function makeStamper(phasesPath, marks) {
-  return (mark, note) => {
+/** The M1.4 stamp: one JSONL line per mark, both clocks and one origin. */
+function makeStamper(phasesPath, marks, originMono) {
+  return (mark, note, atMono = performance.now()) => {
     const unix = Date.now() / 1000;
-    const rec = { mark, unix, iso: new Date(unix * 1000).toISOString() };
+    const rec = { mark, unix, iso: new Date(unix * 1000).toISOString(), mono_ms: r3(atMono - originMono) };
     if (note != null) rec.note = note;
-    marks.push({ ...rec, mono_ms: r3(performance.now()) });
+    marks.push(rec);
     if (phasesPath) appendFileSync(phasesPath, JSON.stringify(rec) + "\n");
     return rec;
   };
@@ -179,13 +179,13 @@ function makeStamper(phasesPath, marks) {
  */
 async function probe(o) {
   const marks = [];
-  const stamp = makeStamper(o.phases, marks);
+  const t0 = performance.now();
+  const stamp = makeStamper(o.phases, marks, t0);
   const startedIso = new Date().toISOString();
   const cmdText = o.argv ? o.argv.join(" ") : o.cmd;
   const child = o.argv
     ? spawn(o.argv[0], o.argv.slice(1), { stdio: ["pipe", "pipe", "inherit"] })
     : spawn("/bin/sh", ["-c", o.cmd], { stdio: ["pipe", "pipe", "inherit"] });
-  const t0 = performance.now();
   stamp("start", cmdText);
 
   const sentAt = new Map(); // i → mono ms
@@ -248,11 +248,11 @@ async function probe(o) {
 
   const runShell = (cmd, mark) => {
     const text = cmd.replaceAll("{pid}", String(child.pid));
-    if (mark === "flip") flipMono = performance.now();
-    stamp(mark, text);
+    const startedMono = performance.now();
+    stamp(`${mark}-start`, text, startedMono);
     // Fire-and-forget: the sampler keeps sending through the flip.
     const p = spawn("/bin/sh", ["-c", text], { stdio: ["ignore", "inherit", "inherit"] });
-    const result = { mark, code: null, signal: null };
+    const result = { mark, code: null, signal: null, started_mono_ms: r3(startedMono - t0) };
     const run = { process: p, result, settled: false, done: null };
     run.done = new Promise((resolve) => {
       const finish = (code, signal, error) => {
@@ -261,7 +261,13 @@ async function probe(o) {
         result.code = code;
         result.signal = signal;
         if (error != null) result.error = String(error);
-        stamp(`${mark}-done`, error == null ? `exit ${code}` : String(error));
+        const finishedMono = performance.now();
+        if (code === 0 && error == null) {
+          result.effect_mono_ms = r3(finishedMono - t0);
+          if (mark === "flip") flipMono = finishedMono;
+          stamp(mark, text, finishedMono);
+        }
+        stamp(`${mark}-done`, error == null ? `exit ${code}` : String(error), finishedMono);
         resolve();
       };
       p.on("exit", (code, signal) => finish(code, signal, null));
@@ -436,6 +442,11 @@ async function selfTest() {
   if (!summary.survived) failures.push("survived is false: no echo after the flip, or the child died");
   if (summary.echoes_lost !== 0) failures.push(`echoes_lost ${summary.echoes_lost}: a stalled cat drops nothing`);
   if (!summary.marks.some((m) => m.mark === "flip")) failures.push("no flip mark was stamped");
+  const flipStart = summary.marks.find((m) => m.mark === "flip-start");
+  const flipEffect = summary.marks.find((m) => m.mark === "flip");
+  if (flipStart == null || flipEffect == null || flipEffect.mono_ms - flipStart.mono_ms < 250) {
+    failures.push("the flip effect mark did not follow the injected action's 300 ms stall");
+  }
   if (failedFlip.survived) failures.push("a failed flip action was reported as survived");
   if (failedFlip.actions.find((a) => a.mark === "flip")?.code !== 1) {
     failures.push("the failed flip action's exit status was not recorded");
@@ -454,6 +465,13 @@ async function selfTest() {
   }
   for (const path of [flippedPath, restoredPath]) {
     if (existsSync(path)) unlinkSync(path);
+  }
+  const phaseRows = readFileSync(phases, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  if (phaseRows.some((row) => !Number.isFinite(row.mono_ms) || row.mono_ms < 0)) {
+    failures.push("a phase row omitted the probe-relative monotonic clock");
   }
   if (failures.length) {
     process.stderr.write(`rtt-probe self-test FAILED:\n  ${failures.join("\n  ")}\n`);
