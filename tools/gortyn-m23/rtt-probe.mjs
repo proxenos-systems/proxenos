@@ -44,7 +44,7 @@
 // gates' targets are proposed from the recorded numbers (house rule).
 
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { performance } from "node:perf_hooks";
 
@@ -268,12 +268,21 @@ async function probe(o) {
       p.on("error", (error) => finish(null, null, error));
     });
     actionRuns.push(run);
+    return run;
   };
   const timers = [];
   if (o.flipCmd != null) timers.push(setTimeout(() => runShell(o.flipCmd, "flip"), o.flipAt * 1000));
   if (o.restoreCmd != null) timers.push(setTimeout(() => runShell(o.restoreCmd, "restore"), o.restoreAt * 1000));
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const settleActions = async () => {
+    if (actionRuns.length === 0) return;
+    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(o.graceMs)]);
+    for (const run of actionRuns) {
+      if (!run.settled) run.process.kill("SIGTERM");
+    }
+    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(500)]);
+  };
   const deadlineMono = o.duration != null ? t0 + o.duration * 1000 : Infinity;
   let i = 0;
   while (childExit == null) {
@@ -296,12 +305,17 @@ async function probe(o) {
     await Promise.race([exited, sleep(500)]);
   }
   for (const t of timers) clearTimeout(t);
-  if (actionRuns.length > 0) {
-    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(o.graceMs)]);
-    for (const run of actionRuns) {
-      if (!run.settled) run.process.kill("SIGTERM");
-    }
-    await Promise.race([Promise.all(actionRuns.map((run) => run.done)), sleep(500)]);
+  await settleActions();
+  // Once a flip command has started, always run its paired restoration before
+  // returning. A short or interrupted sample window must not strand the host
+  // in the measurement state merely because restore-at had not fired yet.
+  if (
+    o.restoreCmd != null &&
+    actionRuns.some((run) => run.result.mark === "flip") &&
+    !actionRuns.some((run) => run.result.mark === "restore")
+  ) {
+    runShell(o.restoreCmd, "restore");
+    await settleActions();
   }
 
   // Lost samples get a row with a null rtt, so the file is complete.
@@ -313,9 +327,16 @@ async function probe(o) {
 
   const aliveAtEnd = childExit == null || (stdinClosed && (childExit.code === 0 || childExit.signal === "SIGTERM"));
   const flipResult = actionRuns.find((run) => run.result.mark === "flip")?.result;
+  const restoreResult = actionRuns.find((run) => run.result.mark === "restore")?.result;
   const flipSucceeded = o.flipCmd == null || flipResult?.code === 0;
+  const restoreSucceeded = o.restoreCmd == null || flipResult == null || restoreResult?.code === 0;
   const survived =
-    aliveAtEnd && echoed > 0 && echoed === keystrokes && flipSucceeded && (flipMono == null || firstEchoAfterFlip != null);
+    aliveAtEnd &&
+    echoed > 0 &&
+    echoed === keystrokes &&
+    flipSucceeded &&
+    restoreSucceeded &&
+    (flipMono == null || firstEchoAfterFlip != null);
   const s = stats(rtts);
   return {
     probe: "rtt",
@@ -378,6 +399,35 @@ async function selfTest() {
     samples: 8,
     graceMs: 200,
   });
+  const flippedPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-flipped-${process.pid}`;
+  const restoredPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-restored-${process.pid}`;
+  for (const path of [flippedPath, restoredPath]) {
+    if (existsSync(path)) unlinkSync(path);
+  }
+  const earlyFinish = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 8,
+    phases,
+    flipCmd: `printf flipped > '${flippedPath}'`,
+    flipAt: 0.02,
+    restoreCmd: `printf restored > '${restoredPath}'`,
+    restoreAt: 30,
+    graceMs: 200,
+  });
+  const failedRestore = await probe({
+    ...parseArgs(["--self-test"]),
+    argv: ["cat"],
+    interval: 10,
+    samples: 8,
+    phases,
+    flipCmd: "true",
+    flipAt: 0.02,
+    restoreCmd: "false",
+    restoreAt: 30,
+    graceMs: 200,
+  });
   process.stdout.write(JSON.stringify(summary) + "\n");
   const failures = [];
   if (!(summary.max_inter_echo_gap_ms >= 300)) {
@@ -392,6 +442,18 @@ async function selfTest() {
   }
   if (droppedEchoes.echoes_lost === 0 || droppedEchoes.survived) {
     failures.push("a path that dropped echoes was reported as survived");
+  }
+  if (!existsSync(flippedPath) || !existsSync(restoredPath)) {
+    failures.push("a probe that ended before restore-at did not run the paired restoration");
+  }
+  if (earlyFinish.actions.find((a) => a.mark === "restore")?.code !== 0 || !earlyFinish.survived) {
+    failures.push("the early paired restoration was not recorded as successful");
+  }
+  if (failedRestore.actions.find((a) => a.mark === "restore")?.code !== 1 || failedRestore.survived) {
+    failures.push("a failed paired restoration was reported as survived");
+  }
+  for (const path of [flippedPath, restoredPath]) {
+    if (existsSync(path)) unlinkSync(path);
   }
   if (failures.length) {
     process.stderr.write(`rtt-probe self-test FAILED:\n  ${failures.join("\n  ")}\n`);
