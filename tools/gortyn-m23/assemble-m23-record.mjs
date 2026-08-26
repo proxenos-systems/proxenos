@@ -48,6 +48,8 @@ const LEG_FILES = [
 ];
 const TEXT_FILES = ["baselines-nextest.txt", "probe-self-test.txt", "scan-self-test.txt"];
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
+const EXTERNAL_SCAN_STATES = new Set(["open", "closed", "absent", "unresolved", "error"]);
+const ON_NODE_SCAN_CLASSES = new Set(["loopback", "wildcard", "lan", "none", "no-listener-or-unreachable", "error"]);
 
 function parseArgs(argv) {
   const o = { digest: false, transcripts: COMMITTED_TRANSCRIPTS, hosts: ["thor", "odin"], out: COMMITTED_RECORD, allowDirty: false };
@@ -108,6 +110,7 @@ function triUs(s) {
 }
 function nearestRank(values) {
   assert(values.length > 0, "a series has no samples");
+  assert(values.every((value) => typeof value === "number" && Number.isFinite(value)), "a series contains a non-finite number");
   const sorted = [...values].sort((a, b) => a - b);
   const rank = (p) => sorted[Math.max(1, Math.ceil(p * sorted.length)) - 1];
   return { p50: rank(0.5), p95: rank(0.95), max: sorted[sorted.length - 1], n: sorted.length };
@@ -115,6 +118,7 @@ function nearestRank(values) {
 function recomputeStats(actual, values, label) {
   const expected = nearestRank(values);
   for (const field of ["p50", "p95", "max", "n"]) {
+    assert(typeof actual[field] === "number" && Number.isFinite(actual[field]), `${label}.${field} is a finite number`);
     assert(Math.abs(actual[field] - expected[field]) < 1e-9, `${label}.${field} recomputes`);
   }
   return expected;
@@ -123,6 +127,31 @@ function same(values, label) {
   const set = new Set(values);
   assert.equal(set.size, 1, `${label}: expected one value, got ${JSON.stringify([...set])}`);
   return values[0];
+}
+function finiteNumber(value, label) {
+  assert(typeof value === "number" && Number.isFinite(value), `${label}: expected a finite number`);
+  return value;
+}
+function expectedScanText(scan) {
+  const rows = scan.seats.map(
+    (s) => `${s.name.padEnd(14)} ${s.os.padEnd(8)} external[v4=${s.external_v4} v6=${s.external_v6}]  on-node[${s.on_node_class}]`,
+  );
+  return `# ssh-exposure (port ${scan.port}, ${scan.mode})\n${rows.join("\n")}\n`;
+}
+function validateScan(scan) {
+  assert.equal(scan.probe, "ssh-exposure");
+  assert.equal(scan.mode, "record");
+  assert(Number.isInteger(scan.port) && scan.port >= 1 && scan.port <= 65535, "scan port is in 1..65535");
+  assert(Array.isArray(scan.seats) && scan.seats.length >= 1, "scan has at least one seat");
+  assert.equal(new Set(scan.seats.map((s) => s.name)).size, scan.seats.length, "scan seat names are unique");
+  for (const s of scan.seats) {
+    assert(/^[A-Za-z0-9._-]+$/.test(s.name), "seat names only");
+    assert(["linux", "macos", "windows"].includes(s.os), `${s.name}: known OS class`);
+    assert(EXTERNAL_SCAN_STATES.has(s.external_v4), `${s.name}: known external v4 state`);
+    assert(EXTERNAL_SCAN_STATES.has(s.external_v6), `${s.name}: known external v6 state`);
+    if (s.os === "windows") assert.equal(s.on_node_class, "n/a-windows", `${s.name}: Windows carve-out`);
+    else assert(ON_NODE_SCAN_CLASSES.has(s.on_node_class), `${s.name}: known on-node class`);
+  }
 }
 
 // ---- one host's collection ----
@@ -189,31 +218,76 @@ function readHost(dir, host, allowDirty) {
   // G4 A / B
   const g4a = j("g4-run-a-install-wake.json");
   const g4b = j("g4-run-b-tick-backstop.json");
-  for (const [label, g] of [["run A", g4a], ["run B", g4b]]) {
+  for (const [label, g, wake, tickMs] of [
+    ["run A", g4a, true, 3_600_000],
+    ["run B", g4b, false, 500],
+  ]) {
+    assert.equal(g.leg, wake ? "g4-run-a-install-wake" : "g4-run-b-tick-backstop");
     assert.equal(g.n, samples, `${host}: G4 ${label} n`);
+    assert.equal(g.wake, wake);
+    assert.equal(g.tick_ms, tickMs);
     assert.equal(g.samples_us.length, samples);
+    assert.equal(g.dial_kinds.length, samples);
+    assert.equal(g.teardown_observed.length, samples);
+    assert.equal(g.phase_targets_ms.length, samples);
+    assert.equal(g.phase_offsets_ms.length, samples);
     assert(g.dial_kinds.every((k) => k === "cold"), `${host}: G4 ${label} every re-dial cold`);
     assert(g.teardown_observed.every((t) => t === "error"), `${host}: G4 ${label} teardown observed as a reader error`);
+    for (let k = 0; k < samples; k++) {
+      assert(finiteNumber(g.samples_us[k], `${host}: G4 ${label} sample ${k + 1}`) >= 0);
+      const target = finiteNumber(g.phase_targets_ms[k], `${host}: G4 ${label} phase target ${k + 1}`);
+      const offset = finiteNumber(g.phase_offsets_ms[k], `${host}: G4 ${label} phase offset ${k + 1}`);
+      const expectedTarget = wake ? 0 : (tickMs * k) / samples;
+      assert(Math.abs(target - expectedTarget) < 1e-6, `${host}: G4 ${label} phase target ${k + 1} is stratified`);
+      assert(offset >= 0 && offset < tickMs, `${host}: G4 ${label} phase offset ${k + 1} is within the tick`);
+      if (wake) assert.equal(offset, 0, `${host}: G4 ${label} has no phase placement`);
+    }
     const rec = nearestRank(g.samples_us.map((us) => us / 1000));
-    for (const f of ["p50", "p95", "max"]) assert(Math.abs(rec[f] - g[`${f}_ms`]) < 1e-6, `${host}: G4 ${label} ${f} recomputes`);
+    for (const f of ["p50", "p95", "max"]) {
+      const actual = finiteNumber(g[`${f}_ms`], `${host}: G4 ${label} ${f}`);
+      assert(Math.abs(rec[f] - actual) < 1e-6, `${host}: G4 ${label} ${f} recomputes`);
+    }
   }
-  assert.equal(g4a.wake, true);
-  assert.equal(g4b.wake, false);
-  assert.equal(g4b.tick_ms, 500);
 
   // G4 delivery
   const gd = j("g4-delivery.json");
+  assert.equal(gd.host, host);
+  assert.equal(gd.leg, "g4-delivery-real-pair");
   assert.equal(gd.n, samples);
   assert.equal(gd.samples.length, samples);
+  assert.equal(gd.dialed_rows.length, samples);
+  assert.equal(gd.served_clean.length, samples);
+  const pollMs = finiteNumber(gd.snapshot_poll_secs, `${host}: G4 delivery snapshot poll`) * 1000;
+  assert(pollMs > 0);
+  assert(finiteNumber(gd.anchor_poll_ms, `${host}: G4 delivery anchor poll`) > 0);
+  for (let offset = 0; offset < samples; offset++) {
+    const row = gd.samples[offset];
+    const k = offset + 1;
+    assert.equal(row.index, k, `${host}: G4 delivery row order`);
+    assert.equal(row.grant_seq, 2 * k - 1, `${host}: G4 delivery grant sequence`);
+    assert.equal(row.revoke_seq, 2 * k, `${host}: G4 delivery revoke sequence`);
+    const target = finiteNumber(row.phase_target_ms, `${host}: G4 delivery phase target ${k}`);
+    const phase = finiteNumber(row.phase_offset_ms, `${host}: G4 delivery phase offset ${k}`);
+    assert(Math.abs(target - (pollMs * offset) / samples) < 1e-6, `${host}: G4 delivery phase target ${k} is stratified`);
+    assert(phase >= 0 && phase < pollMs, `${host}: G4 delivery phase offset ${k} is within the poll`);
+    assert(finiteNumber(row.delivery_to_client_exit_ms, `${host}: G4 delivery latency ${k}`) >= 0);
+    assert(finiteNumber(row.anchor_uncertainty_ms, `${host}: G4 delivery anchor uncertainty ${k}`) >= 0);
+    assert(typeof row.client_stderr === "string" && !/[\r\n]/.test(row.client_stderr), `${host}: G4 delivery row ${k} has exactly one stderr line`);
+  }
   assert(gd.samples.every((s) => s.client_exit_code === 255), `${host}: every held client exited 255`);
   const stderrLine = same(gd.samples.map((s) => s.client_stderr), `${host}: the one stderr line`);
   assert(/relay closed:/.test(stderrLine));
   assert(gd.dialed_rows.every((r) => r.dial_kind === "cold" && r.clean === false && r.path_kind === "direct"));
-  assert(gd.served_clean.every((c) => c === false));
+  assert(gd.served_clean.every((c) => typeof c === "boolean"), `${host}: served clean flags are booleans`);
+  const servedFalseN = gd.served_clean.filter((c) => c === false).length;
   const anchorMax = Math.max(...gd.samples.map((s) => s.anchor_uncertainty_ms));
-  assert(Math.abs(anchorMax - gd.anchor_uncertainty_max_ms) < 1e-9, `${host}: anchor_uncertainty_max_ms recomputes`);
+  assert(Math.abs(anchorMax - finiteNumber(gd.anchor_uncertainty_max_ms, `${host}: anchor uncertainty maximum`)) < 1e-9, `${host}: anchor_uncertainty_max_ms recomputes`);
+  assert(anchorMax < pollMs, `${host}: the anchor is finer than the snapshot poll`);
   const deliveryRec = nearestRank(gd.samples.map((s) => s.delivery_to_client_exit_ms));
-  for (const f of ["p50", "p95", "max"]) assert(Math.abs(deliveryRec[f] - gd.delivery_to_client_exit[f]) < 1e-9, `${host}: delivery ${f} recomputes`);
+  for (const f of ["p50", "p95", "max"]) {
+    const actual = finiteNumber(gd.delivery_to_client_exit[f], `${host}: delivery ${f}`);
+    assert(Math.abs(deliveryRec[f] - actual) < 1e-9, `${host}: delivery ${f} recomputes`);
+  }
   assert.deepEqual(gd.installed_seqs, Array.from({ length: 2 * samples }, (_, i) => i + 1));
 
   // G6
@@ -225,17 +299,37 @@ function readHost(dir, host, allowDirty) {
   assert.equal(g6.raw_samples_file, "g6-rtt-samples.jsonl");
   assert.equal(g6.raw_phases_file, "g6-rtt-phases.jsonl");
   const rawRows = readFileSync(p("g6-rtt-samples.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert(Number.isInteger(g6.keystrokes) && g6.keystrokes > 0, `${host}: positive G6 keystroke count`);
+  assert(finiteNumber(g6.interval_ms, `${host}: G6 interval`) > 0);
   assert.equal(rawRows.length, g6.keystrokes, `${host}: one raw RTT row per keystroke`);
-  const rtts = rawRows.map((r) => r.rtt_ms).filter((v) => typeof v === "number");
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    assert.equal(row.i, i, `${host}: G6 raw row order`);
+    assert(finiteNumber(row.unix_ms, `${host}: G6 raw row ${i} unix_ms`) > 0);
+    assert(finiteNumber(row.mono_ms, `${host}: G6 raw row ${i} mono_ms`) >= 0);
+    assert(finiteNumber(row.rtt_ms, `${host}: G6 raw row ${i} rtt_ms`) >= 0);
+    if (i > 0) assert(row.mono_ms >= rawRows[i - 1].mono_ms, `${host}: G6 raw rows are monotonic`);
+  }
+  const rtts = rawRows.map((r) => r.rtt_ms);
   assert.equal(rtts.length, g6.echoed);
   const rttRec = nearestRank(rtts);
-  assert(Math.abs(rttRec.p50 - g6.direct.median_ms) < 1e-9 && Math.abs(rttRec.p95 - g6.direct.p95_ms) < 1e-9 && Math.abs(rttRec.max - g6.direct.max_ms) < 1e-9, `${host}: G6 RTT stats recompute from the raw rows`);
-  const phaseMarks = readFileSync(p("g6-rtt-phases.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).mark);
-  assert.deepEqual(phaseMarks, ["start", "end"], `${host}: the local twin has no flip`);
+  assert(
+    Math.abs(rttRec.p50 - finiteNumber(g6.direct.median_ms, `${host}: G6 median`)) < 1e-9 &&
+      Math.abs(rttRec.p95 - finiteNumber(g6.direct.p95_ms, `${host}: G6 p95`)) < 1e-9 &&
+      Math.abs(rttRec.max - finiteNumber(g6.direct.max_ms, `${host}: G6 max`)) < 1e-9,
+    `${host}: G6 RTT stats recompute from the raw rows`,
+  );
+  const phaseRows = readFileSync(p("g6-rtt-phases.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(phaseRows.map((r) => r.mark), ["start", "end"], `${host}: the local twin has no flip`);
+  for (const [index, row] of phaseRows.entries()) {
+    assert(finiteNumber(row.unix, `${host}: G6 phase ${index} unix`) > 0);
+    assert(finiteNumber(row.mono_ms, `${host}: G6 phase ${index} mono_ms`) >= 0);
+  }
+  assert(phaseRows[0].mono_ms <= rawRows[0].mono_ms && rawRows.at(-1).mono_ms <= phaseRows[1].mono_ms, `${host}: G6 raw rows fall inside the phase marks`);
   for (const dir of ["up", "down"]) {
     const control = g6[`zero_input_control_bytes_${dir}`];
     const sampled = g6[`sampled_session_bytes_${dir}`];
-    assert(control < sampled, `${host}: G6 control ${dir} < sampled`);
+    assert(Number.isInteger(control) && Number.isInteger(sampled) && control < sampled, `${host}: G6 control ${dir} < sampled`);
     const marginal = (sampled - control) / g6.keystrokes;
     assert(Math.abs(marginal - g6[`marginal_bytes_per_keystroke_${dir}`]) < 1e-6, `${host}: G6 marginal ${dir} recomputes`);
     assert.equal(g6[`served_sampled_bytes_${dir}`], sampled, `${host}: served pairs the sampled session ${dir}`);
@@ -253,7 +347,7 @@ function readHost(dir, host, allowDirty) {
   return {
     host, run, samples, boots,
     g5: { cold: coldFirst, coldExit, warm: warmFirst, warmExit, ipc: ipcStats, gapMax, coldN: coldFirst.n, warmN: warmFirst.n, sshVersion: g5.ssh_version },
-    g4a, g4b, gd: { ...gd, stderrLine, anchorMax },
+    g4a, g4b, gd: { ...gd, stderrLine, anchorMax, servedFalseN },
     g6: { ...g6, rttN: rtts.length },
     probe: { gap: probe.max_inter_echo_gap_ms, keystrokes: probe.keystrokes, echoed: probe.echoed, runtime: probe.runtime },
     scan: { checks: Number(scan[1]), skipped: Number(scan[2]) },
@@ -262,10 +356,12 @@ function readHost(dir, host, allowDirty) {
 
 function readScan(dir) {
   const scan = JSON.parse(readFileSync(join(dir, "M2.3-g2-scan-before.json"), "utf8"));
-  assert.equal(scan.probe, "ssh-exposure");
-  assert.equal(scan.mode, "record");
-  assert(scan.seats.length >= 1);
-  for (const s of scan.seats) assert(/^[A-Za-z0-9._-]+$/.test(s.name), "seat names only");
+  validateScan(scan);
+  assert.equal(
+    readFileSync(join(dir, "M2.3-g2-scan-before.txt"), "utf8"),
+    expectedScanText(scan),
+    "the class-only scan text matches its JSON",
+  );
   return scan;
 }
 
@@ -315,7 +411,7 @@ function assemble(hosts, scan) {
     {
       id: "G4.delivery_to_teardown_real_pair",
       expected: `the phase the in-process runs exclude: a revoking grant set WRITTEN to the target's grant-set file → the real poller installs it → wake → sweep → the HELD proxenos-ssh client exits; N = ${N} on ONE two-proxd pair, the write placed at stratified phases of the file-poll cadence observed over tag 99`,
-      actual: `ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session (two real proxd over loopback iroh, snapshot_poll_secs = ${hosts[0].gd.snapshot_poll_secs}, grants at seq 2k−1 / revocations at 2k up to seq ${2 * N}): ${H((h) => tri(h.gd.delivery_to_client_exit))} (transcripts/M2.3-{${names}}-g4-delivery.json). Every client exit 255 with exactly one stderr line \`${hosts[0].gd.stderrLine}\`; every dialed row cold + clean=false, every served row clean=false. The phase anchor is a tag-99 OBSERVATION of the install, polled every ${hosts[0].gd.anchor_poll_ms} ms: the true phase is at most anchor_uncertainty_ms LATER than recorded — ${H((h) => `max ${ms(h.gd.anchorMax)} ms`)} of a ${hosts[0].gd.snapshot_poll_secs * 1000} ms phase space. Poll-bound by construction: ≈ uniform over [0, poll] + install→teardown + process exit. At the fleet default poll (5 s) THIS PHASE ALONE exceeds the old [target 2] s — the bracket splits (notes)`,
+      actual: `ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session (two real proxd over loopback iroh, snapshot_poll_secs = ${hosts[0].gd.snapshot_poll_secs}, grants at seq 2k−1 / revocations at 2k up to seq ${2 * N}): ${H((h) => tri(h.gd.delivery_to_client_exit))} (transcripts/M2.3-{${names}}-g4-delivery.json). Every client exit 255 with exactly one stderr line \`${hosts[0].gd.stderrLine}\`; every dialed row cold + clean=false; served rows happened to record clean=false ${H((h) => `${h.gd.servedFalseN}/${h.gd.served_clean.length}`)} (observed, not required). The phase anchor is a tag-99 OBSERVATION of the install, polled every ${hosts[0].gd.anchor_poll_ms} ms: the true phase is at most anchor_uncertainty_ms LATER than recorded — ${H((h) => `max ${ms(h.gd.anchorMax)} ms`)} of a ${hosts[0].gd.snapshot_poll_secs * 1000} ms phase space. Poll-bound by construction: ≈ uniform over [0, poll] + install→teardown + process exit. At the fleet default poll (5 s) THIS PHASE ALONE exceeds the old [target 2] s — the bracket splits (notes)`,
       pass: true, status: "evaluated",
     },
     {

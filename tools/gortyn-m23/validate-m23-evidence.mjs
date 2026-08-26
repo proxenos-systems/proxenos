@@ -51,6 +51,8 @@ const EVIDENCE_FILES = [
 const CRITERIA = 11;
 const DEFERRED = 3;
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
+const EXTERNAL_SCAN_STATES = new Set(["open", "closed", "absent", "unresolved", "error"]);
+const ON_NODE_SCAN_CLASSES = new Set(["loopback", "wildcard", "lan", "none", "no-listener-or-unreachable", "error"]);
 
 function parseArgs(argv) {
   const o = {
@@ -130,15 +132,52 @@ function readOneJsonLine(path) {
 
 function nearestRank(values) {
   assert(values.length > 0);
+  assert(values.every((value) => typeof value === "number" && Number.isFinite(value)), "a series contains a non-finite number");
   const sorted = [...values].sort((a, b) => a - b);
   const rank = (p) => sorted[Math.max(1, Math.ceil(p * sorted.length)) - 1];
   return { p50: rank(0.5), p95: rank(0.95), max: sorted.at(-1), n: sorted.length };
 }
 
+function finiteNumber(value, label) {
+  assert(typeof value === "number" && Number.isFinite(value), `${label}: expected a finite number`);
+  return value;
+}
+
+function expectedScanText(scan) {
+  const rows = scan.seats.map(
+    (s) => `${s.name.padEnd(14)} ${s.os.padEnd(8)} external[v4=${s.external_v4} v6=${s.external_v6}]  on-node[${s.on_node_class}]`,
+  );
+  return `# ssh-exposure (port ${scan.port}, ${scan.mode})\n${rows.join("\n")}\n`;
+}
+
+function validateScan(scan, text) {
+  assert.equal(scan.probe, "ssh-exposure");
+  assert.equal(scan.mode, "record");
+  assert(Number.isInteger(scan.port) && scan.port >= 1 && scan.port <= 65535, "scan port is in 1..65535");
+  assert(Array.isArray(scan.seats) && scan.seats.length >= 1, "scan has at least one seat");
+  assert.equal(new Set(scan.seats.map((seat) => seat.name)).size, scan.seats.length, "scan seat names are unique");
+  for (const seat of scan.seats) {
+    assert(/^[A-Za-z0-9._-]+$/.test(seat.name), "seat names only");
+    assert(["linux", "macos", "windows"].includes(seat.os), `${seat.name}: known OS class`);
+    assert(EXTERNAL_SCAN_STATES.has(seat.external_v4), `${seat.name}: known external v4 state`);
+    assert(EXTERNAL_SCAN_STATES.has(seat.external_v6), `${seat.name}: known external v6 state`);
+    if (seat.os === "windows") assert.equal(seat.on_node_class, "n/a-windows", `${seat.name}: Windows carve-out`);
+    else assert(ON_NODE_SCAN_CLASSES.has(seat.on_node_class), `${seat.name}: known on-node class`);
+  }
+  assert.equal(text, expectedScanText(scan), "the class-only scan text matches its JSON");
+}
+
 function assertStats(actual, values, label, keys = { p50: "p50", p95: "p95", max: "max", n: "n" }) {
   const expected = nearestRank(values);
-  if (keys.n) assert.equal(actual[keys.n], expected.n, `${label}.n`);
+  if (keys.n) {
+    assert(Number.isInteger(actual[keys.n]), `${label}.${keys.n} is an integer`);
+    assert.equal(actual[keys.n], expected.n, `${label}.n`);
+  }
   for (const field of ["p50", "p95", "max"]) {
+    assert(
+      typeof actual[keys[field]] === "number" && Number.isFinite(actual[keys[field]]),
+      `${label}.${keys[field]} is a finite number`,
+    );
     assert(
       Math.abs(actual[keys[field]] - expected[field]) < 1e-9,
       `${label}.${keys[field]}: ${actual[keys[field]]} != recomputed ${expected[field]}`,
@@ -194,10 +233,13 @@ function validateG5Transcript(document, host, samples, boots) {
 // G4 runs A and B: the ms summaries are nearest-rank over samples_us; every
 // re-dial cold; every teardown a reader error; run B's phases stratified.
 function validateG4Run(document, host, samples, { wake, tickMs }) {
+  assert.equal(document.leg, wake ? "g4-run-a-install-wake" : "g4-run-b-tick-backstop");
   assert.equal(document.n, samples, `${host} ${document.leg}: n`);
   assert.equal(document.wake, wake);
   assert.equal(document.tick_ms, tickMs);
   assert.equal(document.samples_us.length, samples);
+  assert.equal(document.dial_kinds.length, samples);
+  assert.equal(document.teardown_observed.length, samples);
   assert(document.dial_kinds.every((k) => k === "cold"), `${host} ${document.leg}: every re-dial cold`);
   assert(document.teardown_observed.every((t) => t === "error"), `${host} ${document.leg}: teardown as a reader error`);
   assertStats(document, document.samples_us.map((us) => us / 1000), `${host} ${document.leg}`, {
@@ -205,10 +247,14 @@ function validateG4Run(document, host, samples, { wake, tickMs }) {
   });
   assert.equal(document.phase_targets_ms.length, samples);
   assert.equal(document.phase_offsets_ms.length, samples);
-  if (!wake) {
-    for (let k = 0; k < samples; k++) {
-      assert(Math.abs(document.phase_targets_ms[k] - (tickMs * k) / samples) < 1e-6, `${host} run B: phase target ${k}`);
-    }
+  for (let k = 0; k < samples; k++) {
+    assert(finiteNumber(document.samples_us[k], `${host} ${document.leg}: sample ${k + 1}`) >= 0);
+    const target = finiteNumber(document.phase_targets_ms[k], `${host} ${document.leg}: phase target ${k + 1}`);
+    const offset = finiteNumber(document.phase_offsets_ms[k], `${host} ${document.leg}: phase offset ${k + 1}`);
+    const expectedTarget = wake ? 0 : (tickMs * k) / samples;
+    assert(Math.abs(target - expectedTarget) < 1e-6, `${host} ${document.leg}: phase target ${k + 1} is stratified`);
+    assert(offset >= 0 && offset < tickMs, `${host} ${document.leg}: phase offset ${k + 1} is within the tick`);
+    if (wake) assert.equal(offset, 0, `${host} ${document.leg}: no phase placement`);
   }
 }
 
@@ -219,15 +265,35 @@ function validateG4Delivery(document, host, samples) {
   assert.equal(document.leg, "g4-delivery-real-pair");
   assert.equal(document.n, samples);
   assert.equal(document.samples.length, samples);
+  assert.equal(document.dialed_rows.length, samples);
+  assert.equal(document.served_clean.length, samples);
+  const pollMs = finiteNumber(document.snapshot_poll_secs, `${host}: snapshot poll`) * 1000;
+  assert(pollMs > 0);
+  assert(finiteNumber(document.anchor_poll_ms, `${host}: anchor poll`) > 0);
+  for (let offset = 0; offset < samples; offset++) {
+    const row = document.samples[offset];
+    const k = offset + 1;
+    assert.equal(row.index, k, `${host}: delivery row order`);
+    assert.equal(row.grant_seq, 2 * k - 1, `${host}: delivery grant sequence`);
+    assert.equal(row.revoke_seq, 2 * k, `${host}: delivery revoke sequence`);
+    const target = finiteNumber(row.phase_target_ms, `${host}: delivery phase target ${k}`);
+    const phase = finiteNumber(row.phase_offset_ms, `${host}: delivery phase offset ${k}`);
+    assert(Math.abs(target - (pollMs * offset) / samples) < 1e-6, `${host}: delivery phase target ${k} is stratified`);
+    assert(phase >= 0 && phase < pollMs, `${host}: delivery phase offset ${k} is within the poll`);
+    assert(finiteNumber(row.delivery_to_client_exit_ms, `${host}: delivery latency ${k}`) >= 0);
+    assert(finiteNumber(row.anchor_uncertainty_ms, `${host}: delivery anchor uncertainty ${k}`) >= 0);
+    assert(typeof row.client_stderr === "string" && !/[\r\n]/.test(row.client_stderr), `${host}: delivery row ${k} has exactly one stderr line`);
+  }
   assertStats(document.delivery_to_client_exit, document.samples.map((s) => s.delivery_to_client_exit_ms), `${host}.delivery`);
   assert(document.samples.every((s) => s.client_exit_code === 255), `${host}: every held client exited 255`);
-  assert(document.samples.every((s) => /relay closed:/.test(s.client_stderr)), `${host}: the one stderr line`);
+  assert(document.samples.every((s) => /relay closed:/.test(s.client_stderr)), `${host}: stderr names the relay close`);
+  assert.equal(new Set(document.samples.map((s) => s.client_stderr)).size, 1, `${host}: the stderr line is stable across samples`);
   assert(document.samples.every((s) => typeof s.anchor_uncertainty_ms === "number" && s.anchor_uncertainty_ms >= 0), `${host}: every delivery row discloses its anchor uncertainty`);
-  assert.equal(typeof document.anchor_poll_ms, "number");
   const anchorMax = Math.max(...document.samples.map((s) => s.anchor_uncertainty_ms));
   assert(Math.abs(anchorMax - document.anchor_uncertainty_max_ms) < 1e-9, `${host}: anchor_uncertainty_max_ms recomputes`);
-  assert(anchorMax < document.snapshot_poll_secs * 1000, `${host}: the anchor is finer than the poll`);
+  assert(anchorMax < pollMs, `${host}: the anchor is finer than the poll`);
   assert(document.dialed_rows.every((r) => r.dial_kind === "cold" && r.clean === false && r.path_kind === "direct"));
+  assert(document.served_clean.every((clean) => typeof clean === "boolean"), `${host}: served clean flags are observations`);
   assert.deepEqual(document.installed_seqs, Array.from({ length: 2 * samples }, (_, i) => i + 1));
 }
 
@@ -236,15 +302,32 @@ function validateG4Delivery(document, host, samples) {
 function validateG6(document, rawRows, phaseRows, host) {
   assert.equal(document.host, host);
   assert.equal(document.leg, "g6-local-direct");
+  assert.equal(document.raw_samples_file, "g6-rtt-samples.jsonl");
+  assert.equal(document.raw_phases_file, "g6-rtt-phases.jsonl");
+  assert(Number.isInteger(document.keystrokes) && document.keystrokes > 0, `${host}: positive keystroke count`);
+  assert(finiteNumber(document.interval_ms, `${host}: interval`) > 0);
   assert.equal(document.echoes_lost, 0);
   assert.equal(document.echoed, document.keystrokes);
   assert.equal(document.path_kind, "direct");
   assert.equal(document.dial_kind, "warm", `${host}: the sampled session rides the control's connection`);
   assert.equal(rawRows.length, document.keystrokes, `${host}: one raw row per keystroke`);
-  const rtts = rawRows.map((r) => r.rtt_ms).filter((v) => typeof v === "number");
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    assert.equal(row.i, i, `${host}: raw RTT row order`);
+    assert(finiteNumber(row.unix_ms, `${host}: raw RTT row ${i} unix_ms`) > 0);
+    assert(finiteNumber(row.mono_ms, `${host}: raw RTT row ${i} mono_ms`) >= 0);
+    assert(finiteNumber(row.rtt_ms, `${host}: raw RTT row ${i} rtt_ms`) >= 0);
+    if (i > 0) assert(row.mono_ms >= rawRows[i - 1].mono_ms, `${host}: raw RTT rows are monotonic`);
+  }
+  const rtts = rawRows.map((r) => r.rtt_ms);
   assert.equal(rtts.length, document.echoed);
   assertStats(document.direct, rtts, `${host}.g6.direct`, { p50: "median_ms", p95: "p95_ms", max: "max_ms", n: "n" });
   assert.deepEqual(phaseRows.map((r) => r.mark), ["start", "end"], `${host}: the local twin has no flip`);
+  for (const [index, row] of phaseRows.entries()) {
+    assert(finiteNumber(row.unix, `${host}: phase ${index} unix`) > 0);
+    assert(finiteNumber(row.mono_ms, `${host}: phase ${index} mono_ms`) >= 0);
+  }
+  assert(phaseRows[0].mono_ms <= rawRows[0].mono_ms && rawRows.at(-1).mono_ms <= phaseRows[1].mono_ms, `${host}: raw RTT rows fall inside the phase marks`);
   for (const dir of ["up", "down"]) {
     const control = document[`zero_input_control_bytes_${dir}`];
     const sampled = document[`sampled_session_bytes_${dir}`];
@@ -311,6 +394,10 @@ function validateSidecar(sidecar, host, dir, allowDirty) {
 
 function runRepositoryValidation(o) {
   const record = validateRecord(readOneJsonLine(o.record));
+  const scanJsonPath = join(o.transcripts, "M2.3-g2-scan-before.json");
+  const scanTextPath = join(o.transcripts, "M2.3-g2-scan-before.txt");
+  assert(statSync(scanJsonPath).size > 0 && statSync(scanTextPath).size > 0, "fleet scan artifacts are present and non-empty");
+  validateScan(readJson(scanJsonPath), readFileSync(scanTextPath, "utf8"));
   const heads = [];
   for (const host of o.hosts) {
     const dir = o.transcripts;
@@ -391,29 +478,67 @@ function runSelfTest() {
   const stats = nearestRank([5, 1, 3, 2, 4]);
   assert.deepEqual(stats, { p50: 3, p95: 5, max: 5, n: 5 });
   checks++;
+  const scan = {
+    probe: "ssh-exposure", port: 22, mode: "record",
+    seats: [
+      { name: "seat-l", os: "linux", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
+      { name: "seat-w", os: "windows", external_v4: "open", external_v6: "absent", on_node_class: "n/a-windows" },
+    ],
+  };
+  validateScan(scan, expectedScanText(scan));
+  checks++;
+  const badScan = structuredClone(scan);
+  badScan.seats[0].external_v4 = "192.0.2.1";
+  assert.throws(() => validateScan(badScan, expectedScanText(badScan)), /known external v4 state/);
+  checks++;
+  const g4 = {
+    leg: "g4-run-b-tick-backstop", n: 2, wake: false, tick_ms: 500,
+    samples_us: [500_000, 250_000], p50_ms: 250, p95_ms: 500, max_ms: 500,
+    dial_kinds: ["cold", "cold"], teardown_observed: ["error", "error"],
+    phase_targets_ms: [0, 250], phase_offsets_ms: [1, 251],
+  };
+  validateG4Run(g4, "h", 2, { wake: false, tickMs: 500 });
+  checks++;
+  assert.throws(() => validateG4Run({ ...g4, dial_kinds: [] }, "h", 2, { wake: false, tickMs: 500 }), /Expected values to be strictly equal/);
+  checks++;
+  assert.throws(() => validateG4Run({ ...g4, phase_targets_ms: [0, 251] }, "h", 2, { wake: false, tickMs: 500 }), /is stratified/);
+  checks++;
   const g6 = {
     host: "h", leg: "g6-local-direct", echoes_lost: 0, echoed: 2, keystrokes: 2, path_kind: "direct", dial_kind: "warm",
+    interval_ms: 100, raw_samples_file: "g6-rtt-samples.jsonl", raw_phases_file: "g6-rtt-phases.jsonl",
     direct: { median_ms: 1, p95_ms: 2, max_ms: 2, n: 2 },
     zero_input_control_bytes_up: 100, sampled_session_bytes_up: 200, marginal_bytes_per_keystroke_up: 50, served_sampled_bytes_up: 200,
     zero_input_control_bytes_down: 100, sampled_session_bytes_down: 300, marginal_bytes_per_keystroke_down: 100, served_sampled_bytes_down: 300,
   };
-  const raw = [{ rtt_ms: 1 }, { rtt_ms: 2 }];
-  const phases = [{ mark: "start" }, { mark: "end" }];
+  const raw = [
+    { i: 0, unix_ms: 1_000, mono_ms: 10, rtt_ms: 1 },
+    { i: 1, unix_ms: 1_100, mono_ms: 20, rtt_ms: 2 },
+  ];
+  const phases = [
+    { mark: "start", unix: 1, mono_ms: 0 },
+    { mark: "end", unix: 2, mono_ms: 30 },
+  ];
   validateG6(g6, raw, phases, "h");
   checks++;
   assert.throws(() => validateG6({ ...g6, marginal_bytes_per_keystroke_up: 62.5 }, raw, phases, "h"), /marginal up recomputes/);
   checks++;
-  assert.throws(() => validateG6(g6, [{ rtt_ms: 1 }], phases, "h"), /one raw row per keystroke/);
+  assert.throws(() => validateG6(g6, [raw[0]], phases, "h"), /one raw row per keystroke/);
+  checks++;
+  assert.throws(() => validateG6(g6, [raw[0], { ...raw[1], i: 0 }], phases, "h"), /raw RTT row order/);
   checks++;
   const delivery = {
     host: "h", leg: "g4-delivery-real-pair", n: 1, snapshot_poll_secs: 1, anchor_poll_ms: 10, anchor_uncertainty_max_ms: 12,
-    samples: [{ delivery_to_client_exit_ms: 400, client_exit_code: 255, client_stderr: "proxenos-ssh: relay closed: error", anchor_uncertainty_ms: 12 }],
+    samples: [{ index: 1, grant_seq: 1, revoke_seq: 2, phase_target_ms: 0, phase_offset_ms: 1, delivery_to_client_exit_ms: 400, client_exit_code: 255, client_stderr: "proxenos-ssh: relay closed: error", anchor_uncertainty_ms: 12 }],
     delivery_to_client_exit: { p50: 400, p95: 400, max: 400, n: 1 },
-    dialed_rows: [{ dial_kind: "cold", clean: false, path_kind: "direct" }], installed_seqs: [1, 2],
+    dialed_rows: [{ dial_kind: "cold", clean: false, path_kind: "direct" }], served_clean: [false], installed_seqs: [1, 2],
   };
   validateG4Delivery(delivery, "h", 1);
   checks++;
   assert.throws(() => validateG4Delivery({ ...delivery, samples: [{ ...delivery.samples[0], anchor_uncertainty_ms: undefined }] }, "h", 1), /anchor uncertainty/);
+  checks++;
+  assert.throws(() => validateG4Delivery({ ...delivery, samples: [{ ...delivery.samples[0], client_stderr: "proxenos-ssh: relay closed: error\nextra" }] }, "h", 1), /exactly one stderr line/);
+  checks++;
+  assert.throws(() => validateG4Delivery({ ...delivery, samples: [{ ...delivery.samples[0], revoke_seq: 4 }] }, "h", 1), /revoke sequence/);
   checks++;
   process.stdout.write(`validate-m23-evidence self-test: ${checks} checks, OK\n`);
 }
