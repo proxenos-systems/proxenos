@@ -193,7 +193,7 @@ on_node_filter() {
   else awk -v p="$port" '$NF == "LISTEN" && $4 ~ ("[.]" p "$")'; fi
 }
 scan_seat() {
-  local name="$1" os="$2" target="$3" marker="${4:-}" raw addr
+  local name="$1" os="$2" target="$3" marker="${4:-}" raw addr on_node_status=0
   addr="$(resolve_target "$target")"
   SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
   if command -v nmap >/dev/null 2>&1; then
@@ -204,14 +204,39 @@ scan_seat() {
     SEAT_CLASS="n/a-windows"
     return
   fi
+  : >"$stage/on-node.raw"
   if [[ -n "$on_node_cmd" ]]; then
-    raw="$(eval "$on_node_cmd" "$name" "$os" 2>>"$stage/errors" || true)"
+    if bash -c "$on_node_cmd" -- "$name" "$os" >"$stage/on-node.raw" 2>>"$stage/errors"; then
+      :
+    else
+      on_node_status=$?
+    fi
   elif [[ "$marker" == "local" ]]; then
-    raw="$(bash -c "$(on_node_cmd_for "$os")" 2>>"$stage/errors" | on_node_filter "$os" || true)"
+    if bash -c "$(on_node_cmd_for "$os")" >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
+      if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
+        :
+      else
+        on_node_status=$?
+      fi
+    else
+      on_node_status=$?
+    fi
   else
-    raw="$(ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" 2>>"$stage/errors" | on_node_filter "$os" || true)"
+    if ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" \
+      >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
+      if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
+        :
+      else
+        on_node_status=$?
+      fi
+    else
+      on_node_status=$?
+    fi
   fi
-  if [[ -z "$raw" && "$marker" == "local" ]]; then
+  raw="$(<"$stage/on-node.raw")"
+  if [[ "$on_node_status" -ne 0 ]]; then
+    SEAT_CLASS="error"
+  elif [[ -z "$raw" && "$marker" == "local" ]]; then
     # Run in place, an empty table is a definite answer: nothing listens.
     SEAT_CLASS="none"
   elif [[ -z "$raw" ]]; then
@@ -332,6 +357,18 @@ print('' if ip.startswith('127.') else ip)
     *'"on_node_class":"loopback"'*) chk 'seat driver reports the class' ok ok ;;
     *) chk 'seat driver reports the class' "$json" '…"on_node_class":"loopback"…' ;;
   esac
+  failed_local_json="$("$0" --port "$closed_port" --seat 'seat-f linux 127.0.0.1 local' \
+    --on-node-cmd false --json)"
+  case "$failed_local_json" in
+    *'"on_node_class":"error"'*) chk 'failed local command stays inconclusive' ok ok ;;
+    *) chk 'failed local command stays inconclusive' "$failed_local_json" '…"on_node_class":"error"…' ;;
+  esac
+  if "$0" --port "$closed_port" --seat 'seat-f linux 127.0.0.1 local' \
+      --on-node-cmd false --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback fails a local command error' passed failed
+  else
+    chk '--expect-loopback fails a local command error' ok ok
+  fi
   # Names and classes only: the seat's ADDRESS never reaches the report (the
   # scanned port is a parameter of the run, and does appear).
   case "$json" in
@@ -362,6 +399,13 @@ print('' if ip.startswith('127.') else ip)
     chk '--expect-loopback fails a wildcard seat' ok ok
   fi
 
+  printf 'FLEET_SEATS="\n# no seats\n   # still no seats\n"\n' >"$stage/empty-fleet.env"
+  if PROXENOS_SCAN_FLEET_ENV_FILE="$stage/empty-fleet.env" "$0" --json >/dev/null 2>&1; then
+    chk 'comment-only fleet input is rejected' passed failed
+  else
+    chk 'comment-only fleet input is rejected' ok ok
+  fi
+
   printf '\nscan-ssh-exposure self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
   exit "$fail"
 fi
@@ -371,7 +415,9 @@ declare -a seats=()
 if [[ ${#cli_seats[@]} -gt 0 ]]; then
   seats=("${cli_seats[@]}")
 else
-  env_file="${here}/fleet.env"
+  # The override is an internal self-test seam; normal runs always use the
+  # operator-owned, gitignored file beside this script.
+  env_file="${PROXENOS_SCAN_FLEET_ENV_FILE:-${here}/fleet.env}"
   if [[ ! -f "$env_file" ]]; then
     echo "error: ${env_file} not found (cp tools/fleet/fleet.env.example tools/fleet/fleet.env)" >&2
     exit 2
@@ -381,9 +427,14 @@ else
   : "${FLEET_SEATS:?set FLEET_SEATS in fleet.env — one 'name os ssh-target' per line}"
   while IFS= read -r line; do
     line="${line%%#*}"
-    line="$(echo "$line" | xargs || true)"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
     [[ -n "$line" ]] && seats+=("$line")
   done <<< "$FLEET_SEATS"
+fi
+if [[ ${#seats[@]} -eq 0 ]]; then
+  echo "error: fleet seat list contains no seats" >&2
+  exit 2
 fi
 
 # ---- run ----
@@ -391,8 +442,8 @@ rows_txt=""
 rows_json=""
 gate_fail=0
 for spec in "${seats[@]}"; do
-  read -r name os target marker _rest <<< "$spec"
-  if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" ]]; then
+  read -r name os target marker rest <<< "$spec"
+  if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" || -n "${rest:-}" ]]; then
     echo "error: bad seat spec '$spec' (want 'name os ssh-target [local]')" >&2
     exit 2
   fi

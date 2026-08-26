@@ -189,7 +189,8 @@ repeated `--seat 'name os target'` flags.
   is the on-node equivalent when someone wants it; 2.3 does not drive it.
 - **An empty on-node result over ssh is reported as
   `no-listener-or-unreachable`**, not guessed at — the external leg is what
-  disambiguates the two.
+  disambiguates the two. A failed local, remote, or canned on-node command is
+  `error`, never `none`; it therefore fails `--expect-loopback`.
 - **No `fleet-lock.sh` wrap**, deliberately: the on-node leg is a single `ss` /
   `netstat`, and this README's own rule is *never wrap light commands*. Queueing
   a two-second scan behind a 40-minute gate would be worse than the contention
