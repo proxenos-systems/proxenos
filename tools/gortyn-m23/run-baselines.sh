@@ -51,6 +51,20 @@ check_pipeline_statuses() {
   done
 }
 
+normalize_knob() {
+  local name="$1" value="$2" minimum="$3"
+  if [[ -z "$value" || "$value" == *[!0-9]* || ${#value} -gt 9 ]]; then
+    echo "error: $name must be a decimal integer ≥ $minimum (got $value)" >&2
+    return 2
+  fi
+  value=$((10#$value))
+  if ((value < minimum)); then
+    echo "error: $name must be ≥ $minimum (got $value)" >&2
+    return 2
+  fi
+  printf '%d\n' "$value"
+}
+
 pipeline_self_test() {
   local checks=0 failing statuses rc
   check_pipeline_statuses self-test 0 0 0
@@ -73,8 +87,34 @@ pipeline_self_test() {
   echo "run-baselines pipeline self-test: $checks checks, OK"
 }
 
+knob_self_test() {
+  local checks=0 normalized
+  normalized="$(normalize_knob PROXENOS_BASELINE_SAMPLES 0002 2)"
+  [[ "$normalized" == 2 ]]
+  checks=$((checks + 1))
+  if normalize_knob PROXENOS_BASELINE_SAMPLES 1 2 >/dev/null 2>&1; then
+    echo "FAIL  undersized sample knob was accepted" >&2
+    return 1
+  fi
+  checks=$((checks + 1))
+  if normalize_knob PROXENOS_BASELINE_BOOTS '3"' 1 >/dev/null 2>&1; then
+    echo "FAIL  non-numeric boot knob was accepted" >&2
+    return 1
+  fi
+  checks=$((checks + 1))
+  echo "run-baselines knob self-test: $checks checks, OK"
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
   pipeline_self_test
+  knob_self_test
+  self_test_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  self_test_runtime="$(command -v node || command -v bun || true)"
+  if [[ -z "$self_test_runtime" ]]; then
+    echo "error: neither node nor bun on PATH (the sidecar self-test needs one)" >&2
+    exit 2
+  fi
+  "$self_test_runtime" "$self_test_here/write-run-sidecar.mjs" --self-test
   exit 0
 fi
 
@@ -88,33 +128,23 @@ out="$(cd "$out" && pwd -P)"
 host="$(hostname -s)"
 prefix="$out/M2.3-$host"
 
-samples="${PROXENOS_BASELINE_SAMPLES:-30}"
-boots="${PROXENOS_BASELINE_BOOTS:-5}"
+samples="$(normalize_knob PROXENOS_BASELINE_SAMPLES "${PROXENOS_BASELINE_SAMPLES:-30}" 2)"
+boots="$(normalize_knob PROXENOS_BASELINE_BOOTS "${PROXENOS_BASELINE_BOOTS:-5}" 1)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-# The tree identity. A worktree's .git is a file and odin's rsynced tree has
-# none at all, so `git` may be absent here; the caller then passes the
-# commit and the porcelain flag it measured on the source host.
-dirty_json="[]"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  head_sha="$(git rev-parse HEAD)"
-  dirty="$(git status --porcelain | awk '{ print $2 }')"
-  if [[ -z "$dirty" ]]; then tree_clean=true; else tree_clean=false; fi
-  # Paths only (never content): what the measured tree had on top of HEAD.
-  dirty_json="[$(printf '%s\n' "$dirty" | awk 'NF { printf "%s\"%s\"", (n++ ? ", " : ""), $0 }')]"
-else
-  head_sha="${PROXENOS_BASELINE_HEAD:-unknown}"
-  tree_clean="${PROXENOS_BASELINE_TREE_CLEAN:-\"unknown\"}"
-  dirty_json="${PROXENOS_BASELINE_DIRTY:-[]}"
-fi
 
 js_runtime="$(command -v node || command -v bun || true)"
 if [[ -z "$js_runtime" ]]; then
   echo "error: neither node nor bun on PATH (the G6 twin and the probe self-test need one)" >&2
   exit 2
 fi
+tree_identity="$stage/tree-identity.json"
+"$js_runtime" "$here/write-run-sidecar.mjs" \
+  --capture-tree "$tree_identity" \
+  --fallback-head "${PROXENOS_BASELINE_HEAD:-unknown}" \
+  --fallback-tree-clean "${PROXENOS_BASELINE_TREE_CLEAN:-unknown}" \
+  --fallback-dirty "${PROXENOS_BASELINE_DIRTY:-[]}"
 
 echo "== $host: build proxenos-ssh (the client the e2e legs drive; nextest builds proxd only) =="
 cargo build -p proxenos-ssh
@@ -187,31 +217,21 @@ case "$(uname -s)" in
   Linux) os=linux ;;
   *) os="$(uname -s)" ;;
 esac
-cat >"$prefix-run.json" <<JSON
-{
-  "leg": "run",
-  "host": "$host",
-  "os": "$os",
-  "kernel": "$(uname -sr)",
-  "head": "$head_sha",
-  "tree_clean": $tree_clean,
-  "dirty": $dirty_json,
-  "rustc": "$(rustc -V)",
-  "cargo_nextest": "$(cargo nextest --version | head -1)",
-  "ssh": "$(ssh -V 2>&1)",
-  "js_runtime": "$("$js_runtime" --version 2>&1 | head -1) ($(basename "$js_runtime"))",
-  "started": "$started",
-  "ended": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "knobs": {
-    "PROXENOS_BASELINE_SAMPLES": $samples,
-    "PROXENOS_BASELINE_BOOTS": $boots,
-    "PROXENOS_LIVE_SSH_TESTS": "1",
-    "nextest": "--no-capture --no-fail-fast (one test at a time)"
-  },
-  "nextest_summary": "$summary_line",
-  "legs": ["g5", "g4-delivery", "g4-run-a-install-wake", "g4-run-b-tick-backstop", "g6-local"]
-}
-JSON
+"$js_runtime" "$here/write-run-sidecar.mjs" \
+  --out "$prefix-run.json" \
+  --tree-identity "$tree_identity" \
+  --host "$host" \
+  --os "$os" \
+  --kernel "$(uname -sr)" \
+  --rustc "$(rustc -V)" \
+  --cargo-nextest "$(cargo nextest --version)" \
+  --ssh "$(ssh -V 2>&1)" \
+  --js-runtime "$("$js_runtime" --version 2>&1) ($(basename "$js_runtime"))" \
+  --started "$started" \
+  --ended "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --samples "$samples" \
+  --boots "$boots" \
+  --nextest-summary "$summary_line"
 
 echo "== collected =="
 ls -l "$prefix"-*
