@@ -203,8 +203,10 @@ transit paid relay egress. Latency targets finalize after first baselines
     300 ms p95 direct stays bracketed until the 2.4 real-pair number; relay:
     measure]**.
   - **G6** — the direct local twin is recorded: RTT median 1.89 / 2.08 ms, p95
-    2.31 / 2.37 ms; ≈ 62.5 B up + 62.9 B down per keystroke at the transport
-    layer (the cost-model input); the relay column is 2.4's on the real pair.
+    2.31 / 2.37 ms. Review correction: the recorded 62.5 B up + 62.9 B down
+    quotients include fixed SSH setup and are not marginal per-keystroke
+    coefficients. The corrected fixed-plus-marginal cost model awaits
+    recollection; the relay column is 2.4's on the real pair.
 
 **Increment 2 — joint demo with the agent phase.** From a remote seat:
 `ssh <target>.mesh`, the signature approved per phase-3 policy, session

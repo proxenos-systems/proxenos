@@ -837,6 +837,27 @@ fn g6_raw_probe_outputs_follow_the_evidence_custody_path() {
     );
 }
 
+fn marginal_bytes_per_keystroke(control: u64, sampled: u64, keystrokes: u64) -> Result<f64> {
+    ensure!(
+        keystrokes > 0,
+        "the byte model needs at least one keystroke"
+    );
+    let marginal = sampled.checked_sub(control).ok_or_else(|| {
+        anyhow!("sampled session bytes {sampled} are below the zero-input control {control}")
+    })?;
+    Ok(marginal as f64 / keystrokes as f64)
+}
+
+#[test]
+fn g6_byte_model_subtracts_fixed_session_overhead() {
+    assert_eq!(
+        marginal_bytes_per_keystroke(1_000, 1_500, 10).unwrap(),
+        50.0,
+        "the marginal coefficient excludes the zero-input session's fixed bytes"
+    );
+    assert!(marginal_bytes_per_keystroke(1_501, 1_500, 10).is_err());
+}
+
 /// **G6 — the local twin of the relay-RTT harness (opt-in, DIRECT only).**
 /// The C7 probe pointed at a stock `ssh -F <cfg> target cat` through the
 /// REAL ProxyCommand over the local pair (the 2.2 live rig: a real sshd,
@@ -844,14 +865,15 @@ fn g6_raw_probe_outputs_follow_the_evidence_custody_path() {
 /// `PROBE_INTERVAL_MS`; the dialed audit row supplies what the probe
 /// cannot see — `path_kind` and the door's own byte tallies — and the
 /// two merge into `g6-local.json` in the M1.4 pair-stats shape
-/// (`direct: {median_ms, p95_ms, n}`, `relay: null`) plus bytes per
-/// keystroke, the relay cost model's input. 2.3 records DIRECT only and
-/// says so; the relay column is 2.4's on the real pair through fsn1.
+/// (`direct: {median_ms, p95_ms, n}`, `relay: null`). A preceding
+/// zero-input `ssh target cat` control separates fixed SSH session bytes
+/// from the sampled session's marginal bytes per keystroke. 2.3 records
+/// DIRECT only; the relay column is 2.4's on the real pair through fsn1.
 /// Behind `PROXENOS_LIVE_SSH_TESTS` (needs OpenSSH + sshd) and a `node`
 /// or `bun` on PATH; `skip:` with the reason otherwise. Causal asserts:
 /// the probe survived with nothing lost (a loopback pair drops nothing);
-/// exactly one dialed and one served row, both carrying bytes both ways;
-/// the row is `direct`. No RTT is asserted.
+/// exactly two paired rows carrying bytes both ways; control cold, sampled
+/// warm, both direct; sampled bytes exceed control. No RTT is asserted.
 #[tokio::test]
 async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
     let _serial = serial_guard().await;
@@ -877,6 +899,15 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
     let sshd = spawn_live_sshd(live.path()).await?;
     let mut pair = boot_pair(client, sshd.port, &sshd.host_key_pub_contents).await?;
     let config = enable_derived_ssh_config(&pair, live.path(), &sshd.client_key, &user).await?;
+
+    let control = run_openssh("ssh", &config, &["target", "cat"], b"").await?;
+    ensure!(
+        control.code == 0 && control.stdout.is_empty(),
+        "the zero-input SSH control exits cleanly without output: code {} stdout {:?} stderr {:?}",
+        control.code,
+        String::from_utf8_lossy(&control.stdout),
+        control.stderr
+    );
 
     let evidence_dir = std::env::var_os("PROXENOS_SPIKE_EVIDENCE_DIR").map(PathBuf::from);
     if let Some(dir) = &evidence_dir {
@@ -947,22 +978,40 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
 
     let (dialed, issued, served) = closed_rows(&mut pair).await?;
     ensure!(
-        dialed.len() == 1 && served.len() == 1 && issued.len() == 1,
-        "one ssh session through the door: {dialed:?} {served:?} {issued:?}"
+        dialed.len() == 2 && served.len() == 2 && issued.len() == 2,
+        "one zero-input control and one sampled SSH session through the door: {dialed:?} {served:?} {issued:?}"
     );
-    let row = &dialed[0];
+    let control_row = &dialed[0];
+    let row = &dialed[1];
     ensure!(
-        row.direction == "dialed"
-            && row.peer_device_uuid == TARGET
-            && row.bytes_up > 0
-            && row.bytes_down > 0,
-        "the dialed row carries the session's bytes both ways: {row:?}"
+        [control_row, row]
+            .iter()
+            .all(|row| row.direction == "dialed"
+                && row.peer_device_uuid == TARGET
+                && row.bytes_up > 0
+                && row.bytes_down > 0
+                && row.clean
+                && row.path_kind == "direct"),
+        "both dialed rows are clean direct sessions with bytes each way: {dialed:?}"
     );
     ensure!(
-        row.path_kind == "direct",
-        "loopback iroh is a direct path: {row:?}"
+        control_row.dial_kind == "cold" && row.dial_kind == "warm",
+        "the control establishes the connection and the sampled session reuses it: {dialed:?}"
     );
-    let per_keystroke = |bytes: u64| bytes as f64 / keystrokes as f64;
+    ensure!(
+        served.iter().zip(&dialed).all(|(served_row, dialed_row)| {
+            served_row.direction == "served"
+                && served_row.peer_device_uuid == DIALER
+                && served_row.bytes_up == dialed_row.bytes_up
+                && served_row.bytes_down == dialed_row.bytes_down
+                && served_row.clean
+                && served_row.dial_kind.is_empty()
+        }),
+        "the served rows pair by order and exact byte signature with no dial_kind: {served:?}"
+    );
+    let marginal_up = marginal_bytes_per_keystroke(control_row.bytes_up, row.bytes_up, keystrokes)?;
+    let marginal_down =
+        marginal_bytes_per_keystroke(control_row.bytes_down, row.bytes_down, keystrokes)?;
 
     emit_evidence(
         "g6-local.json",
@@ -989,23 +1038,25 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
             "dial_kind": row.dial_kind,
             "clean": row.clean,
             "stream_duration_ms": row.duration_ms,
-            "bytes_up": row.bytes_up,
-            "bytes_down": row.bytes_down,
-            "bytes_per_keystroke_up": per_keystroke(row.bytes_up),
-            "bytes_per_keystroke_down": per_keystroke(row.bytes_down),
-            "served_bytes_up": served[0].bytes_up,
-            "served_bytes_down": served[0].bytes_down,
+            "sampled_session_bytes_up": row.bytes_up,
+            "sampled_session_bytes_down": row.bytes_down,
+            "zero_input_control_bytes_up": control_row.bytes_up,
+            "zero_input_control_bytes_down": control_row.bytes_down,
+            "marginal_bytes_per_keystroke_up": marginal_up,
+            "marginal_bytes_per_keystroke_down": marginal_down,
+            "served_sampled_bytes_up": served[1].bytes_up,
+            "served_sampled_bytes_down": served[1].bytes_down,
             "raw_samples_file": "g6-rtt-samples.jsonl",
             "raw_phases_file": "g6-rtt-phases.jsonl",
             "cost_model": {
-                "formula": "relay egress per session ≈ keystrokes × (bytes_per_keystroke_up + bytes_per_keystroke_down), the door's tallies at the SSH transport layer (KEX, MAC, padding included); the relay's budget is the provider allowance (ADR 0028, the H3c rule) — 2.4 fills the relay column and the per-seat monthly figure on the real pair",
+                "formula": "relay-carried SSH bytes per session ≈ zero-input control bytes up+down + keystrokes × (marginal_bytes_per_keystroke_up + marginal_bytes_per_keystroke_down); the door's transport-layer tallies include KEX, MAC and padding, and the relay budget is the provider allowance (ADR 0028, H3c) — 2.4 fills the relay column and per-seat monthly figure",
                 "filled_in": "2.4",
             },
             "notes": [
-                "the probe's session is the pair's FIRST dial (no warm-up), so dial_kind is cold and the byte tallies include the SSH handshake",
+                "a zero-input SSH session with the same remote command measures fixed KEX/session bytes; the probe is the second stream, so control dial_kind is cold and sampled dial_kind is warm",
                 "collection mode retains the probe's line-level RTT samples and phase marks beside this aggregate; the default gate keeps them in its temporary directory",
-                "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count: one keystroke line is 2–4 bytes of payload and ~36+ bytes on the wire each way",
-                "no RTT is asserted — the asserts are survived, nothing lost, one row per end, direct",
+                "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count; marginal coefficients subtract the fixed control before division",
+                "no RTT is asserted — the asserts are survived, nothing lost, two paired rows, cold→warm, direct, and sampled bytes not below control",
             ],
         }),
     );
