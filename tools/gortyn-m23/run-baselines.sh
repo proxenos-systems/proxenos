@@ -66,6 +66,21 @@ normalize_knob() {
   printf '%d\n' "$value"
 }
 
+js_runtime_version() {
+  local runtime="$1" version
+  if ! version="$("$runtime" --version 2>/dev/null)"; then
+    echo "error: $runtime --version failed" >&2
+    return 2
+  fi
+  version="${version%%$'\n'*}"
+  version="${version%$'\r'}"
+  if [[ -z "$version" ]]; then
+    echo "error: $runtime --version printed nothing" >&2
+    return 2
+  fi
+  printf '%s (%s)\n' "$version" "${runtime##*/}"
+}
+
 pipeline_self_test() {
   local checks=0 failing statuses rc
   check_pipeline_statuses self-test 0 0 0
@@ -106,6 +121,29 @@ knob_self_test() {
   echo "run-baselines knob self-test: $checks checks, OK"
 }
 
+runtime_probe_self_test() {
+  local runtime="$1" checks=0 fake_dir output
+  if js_runtime_version /usr/bin/false >/dev/null 2>&1; then
+    echo "FAIL  a failed JavaScript runtime version probe was accepted" >&2
+    return 1
+  fi
+  checks=$((checks + 1))
+  fake_dir="$(mktemp -d)"
+  printf '#!/bin/sh\nexit 0\n' > "$fake_dir/empty-version"
+  chmod +x "$fake_dir/empty-version"
+  if js_runtime_version "$fake_dir/empty-version" >/dev/null 2>&1; then
+    echo "FAIL  an empty JavaScript runtime version was accepted" >&2
+    rm -rf "$fake_dir"
+    return 1
+  fi
+  rm -rf "$fake_dir"
+  checks=$((checks + 1))
+  output="$(js_runtime_version "$runtime")"
+  [[ "$output" == *" (${runtime##*/})" ]]
+  checks=$((checks + 1))
+  echo "run-baselines runtime probe self-test: $checks checks, OK"
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
   pipeline_self_test
   knob_self_test
@@ -115,6 +153,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
     echo "error: neither node nor bun on PATH (the sidecar self-test needs one)" >&2
     exit 2
   fi
+  runtime_probe_self_test "$self_test_runtime"
   "$self_test_runtime" "$self_test_here/write-run-sidecar.mjs" --self-test
   exit 0
 fi
@@ -226,9 +265,10 @@ kernel_v="$(uname -sr)"
 rustc_v="$(rustc -V)"
 nextest_v="$(cargo nextest --version | head -n 1)"
 ssh_v="$(ssh -V 2>&1 | head -n 1)"
-js_v="$("$js_runtime" --version 2>/dev/null | head -n 1) ($(basename "$js_runtime"))"
+js_v="$(js_runtime_version "$js_runtime")"
 : "${kernel_v:?uname -sr printed nothing}" "${rustc_v:?rustc -V printed nothing}" \
-  "${nextest_v:?cargo nextest --version printed nothing}" "${ssh_v:?ssh -V printed nothing}"
+  "${nextest_v:?cargo nextest --version printed nothing}" "${ssh_v:?ssh -V printed nothing}" \
+  "${js_v:?JavaScript runtime --version printed nothing}"
 "$js_runtime" "$here/write-run-sidecar.mjs" \
   --out "$prefix-run.json" \
   --tree-identity "$tree_identity" \
