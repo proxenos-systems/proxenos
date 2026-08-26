@@ -16,6 +16,8 @@
 //   node tools/gortyn-m23/validate-m23-evidence.mjs               # the repository's evidence
 //   node tools/gortyn-m23/validate-m23-evidence.mjs --self-test   # hermetic checks of the helpers
 //     [--transcripts DIR] [--record FILE] [--narrative FILE] [--hosts a,b] [--allow-dirty]   (dev seams)
+// `--allow-dirty` requires every evidence path to live outside the repository;
+// it can never weaken checks over the committed evidence.
 //
 // Exit 0 on success, 1 on a failed check, 2 on a usage error. Nothing in CI
 // or the gate runs this; it is the re-assembly step's check, and the 2.4
@@ -23,13 +25,17 @@
 // Zero-dependency; node >= 18 (`Array.prototype.at`), the rtt-probe floor.
 
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
 const RESULTS = join(REPO, "docs", "prds", "gortyn", "results");
+const COMMITTED_TRANSCRIPTS = join(RESULTS, "transcripts");
+const COMMITTED_RECORD = join(RESULTS, "M2.3.jsonl");
+const COMMITTED_NARRATIVE = join(RESULTS, "M2.3-baselines.md");
 
 // The runner's evidence list (tools/gortyn-m23/run-baselines.sh `expected`),
 // as the sidecar records it.
@@ -49,9 +55,9 @@ const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "sess
 function parseArgs(argv) {
   const o = {
     selfTest: false,
-    transcripts: join(RESULTS, "transcripts"),
-    record: join(RESULTS, "M2.3.jsonl"),
-    narrative: join(RESULTS, "M2.3-baselines.md"),
+    transcripts: COMMITTED_TRANSCRIPTS,
+    record: COMMITTED_RECORD,
+    narrative: COMMITTED_NARRATIVE,
     hosts: ["thor", "odin"],
     allowDirty: false,
   };
@@ -69,9 +75,41 @@ function parseArgs(argv) {
     else if (a === "--hosts") o.hosts = next().split(",").filter(Boolean);
     else throw new UsageError(`unknown argument: ${a}`);
   }
+  if (o.hosts.length === 0) throw new UsageError("--hosts needs at least one host");
+  if (o.allowDirty) {
+    const repositoryInputs = [
+      ["--transcripts", o.transcripts],
+      ["--record", o.record],
+      ["--narrative", o.narrative],
+    ].filter(([, actual]) => insideRepository(actual));
+    if (repositoryInputs.length > 0) {
+      throw new UsageError(
+        `--allow-dirty requires non-repository paths for ${repositoryInputs.map(([flag]) => flag).join(", ")}`,
+      );
+    }
+  }
   return o;
 }
 class UsageError extends Error {}
+
+function canonicalPath(path) {
+  const absolute = resolve(path);
+  try {
+    return realpathSync(absolute);
+  } catch {
+    try {
+      return join(realpathSync(dirname(absolute)), basename(absolute));
+    } catch {
+      return absolute;
+    }
+  }
+}
+
+function insideRepository(path) {
+  const candidate = canonicalPath(path);
+  const repository = realpathSync(REPO);
+  return candidate === repository || candidate.startsWith(repository + sep);
+}
 
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -303,6 +341,18 @@ function runRepositoryValidation(o) {
 
 function runSelfTest() {
   let checks = 0;
+  assert.throws(() => parseArgs(["--hosts", ""]), UsageError);
+  checks++;
+  assert.throws(() => parseArgs(["--allow-dirty"]), /non-repository paths/);
+  checks++;
+  const devRoot = join(tmpdir(), "gortyn-dev-evidence");
+  parseArgs([
+    "--allow-dirty",
+    "--transcripts", join(devRoot, "transcripts"),
+    "--record", join(devRoot, "record.jsonl"),
+    "--narrative", join(devRoot, "narrative.md"),
+  ]);
+  checks++;
   assertG5Signature({ boot: 0, index: 1, bytes_up: 6, bytes_down: 20 });
   assertG5Signature({ boot: 0, index: 2, bytes_up: 7, bytes_down: 21 });
   checks++;

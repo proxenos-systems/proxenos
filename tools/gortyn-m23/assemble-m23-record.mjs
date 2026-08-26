@@ -21,17 +21,21 @@
 //   node tools/gortyn-m23/assemble-m23-record.mjs            # write M2.3.jsonl + print the digest
 //   node tools/gortyn-m23/assemble-m23-record.mjs --digest   # print the digest only
 //     [--transcripts DIR] [--hosts a,b] [--out FILE] [--allow-dirty]   (dev seams)
+// `--allow-dirty` requires its inputs and any output to live outside the
+// repository; it can never weaken checks over the committed evidence.
 //
 // Zero-dependency; node >= 18 (`Object.hasOwn`), the rtt-probe floor.
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
 const RESULTS = join(REPO, "docs", "prds", "gortyn", "results");
+const COMMITTED_TRANSCRIPTS = join(RESULTS, "transcripts");
+const COMMITTED_RECORD = join(RESULTS, "M2.3.jsonl");
 
 const LEG_FILES = [
   "g5.json",
@@ -46,7 +50,7 @@ const TEXT_FILES = ["baselines-nextest.txt", "probe-self-test.txt", "scan-self-t
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
 
 function parseArgs(argv) {
-  const o = { digest: false, transcripts: join(RESULTS, "transcripts"), hosts: ["thor", "odin"], out: join(RESULTS, "M2.3.jsonl"), allowDirty: false };
+  const o = { digest: false, transcripts: COMMITTED_TRANSCRIPTS, hosts: ["thor", "odin"], out: COMMITTED_RECORD, allowDirty: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -61,7 +65,32 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument: ${a}`);
   }
   if (o.hosts.length === 0) throw new Error("--hosts needs at least one host");
+  if (o.allowDirty && insideRepository(o.transcripts)) {
+    throw new Error("--allow-dirty requires a non-repository --transcripts directory");
+  }
+  if (o.allowDirty && !o.digest && insideRepository(o.out)) {
+    throw new Error("--allow-dirty requires a non-repository --out file");
+  }
   return o;
+}
+
+function canonicalPath(path) {
+  const absolute = resolve(path);
+  try {
+    return realpathSync(absolute);
+  } catch {
+    try {
+      return join(realpathSync(dirname(absolute)), basename(absolute));
+    } catch {
+      return absolute;
+    }
+  }
+}
+
+function insideRepository(path) {
+  const candidate = canonicalPath(path);
+  const repository = realpathSync(REPO);
+  return candidate === repository || candidate.startsWith(repository + sep);
 }
 
 // ---- formatting: one rule for every number the record cites ----
