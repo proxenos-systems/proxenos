@@ -626,7 +626,16 @@ struct TwoSeatRig {
 }
 
 impl TwoSeatRig {
+    /// Both ticks parked at an hour: teardown attribution is the install
+    /// WAKE's (the P2-2 e2e and the G4 run A).
     async fn start() -> Self {
+        Self::start_with(Duration::from_secs(3600)).await
+    }
+
+    /// `target_tick` is the TARGET supervisor's poll tick — the only tick
+    /// that sweeps served connections; the dialer's stays parked (its tick
+    /// sweeps nothing this rig admits). The G4 run B sets it short.
+    async fn start_with(target_tick: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let seat_key_path = dir.path().join("seat/mesh/transport.key");
         let seat_ep = load_or_create_transport_key(&seat_key_path)
@@ -697,8 +706,7 @@ impl TwoSeatRig {
                 degraded_misses: 2,
                 gone_misses: 4,
             },
-            // Parked: teardown attribution must be the install WAKE's.
-            poll_interval: Duration::from_secs(3600),
+            poll_interval: target_tick,
             static_peers: vec![],
             coordinators: vec![],
             lan_discovery: false,
@@ -790,11 +798,18 @@ impl TwoSeatRig {
     /// The target seat's install gate — [`LiveLeg::install`], restated.
     async fn install(&self, seq: u64, with_grant: bool, wake: bool) {
         let bytes = grant_set_bytes(&self.root, seq, with_grant);
+        self.install_prepared(seq, &bytes, wake).await;
+    }
+
+    /// Install bytes prepared outside the measured span. G4 measures the
+    /// production install gate and teardown, not fixture signing on the
+    /// caller side.
+    async fn install_prepared(&self, seq: u64, bytes: &[u8], wake: bool) {
         let outcome = install_grant_set(
             &self.plane,
             self.target_audit.as_ref(),
             &self.root_pub,
-            &bytes,
+            bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
         )
@@ -850,6 +865,40 @@ impl TwoSeatRig {
         })
         .await
         .unwrap_or_else(|_| panic!("the {direction} flow row arrives"))
+    }
+
+    /// Await at least `count` `ssh.stream_closed` rows of `direction` in
+    /// `sink`, returned in append order — the sampled runs read the k-th.
+    async fn await_flow_rows(
+        sink: &SinkAudit,
+        direction: &str,
+        count: usize,
+    ) -> Vec<proxenos_proto::audit::SshStreamClosedPayload> {
+        use proxenos_audit::AuditPayload as _;
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let rows: Vec<_> = {
+                    let events = sink.0.lock().unwrap();
+                    events
+                        .iter()
+                        .filter(|e| e.kind == proxenos_proto::audit::SshStreamClosedPayload::KIND)
+                        .map(|e| {
+                            proxenos_proto::audit::SshStreamClosedPayload::decode(
+                                e.payload.as_slice(),
+                            )
+                            .expect("decode flow row")
+                        })
+                        .filter(|p| p.direction == direction)
+                        .collect()
+                };
+                if rows.len() >= count {
+                    return rows;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{count} {direction} flow rows arrive"))
     }
 
     async fn stop(self) {
@@ -932,6 +981,10 @@ async fn e2e_a_supervisor_driven_ssh_dial_splices_and_a_revocation_tears_it_down
     // The guard's `clean` mirrors what the reader observed: a hard error is
     // not clean; a bare EOF is (the one-ended `clean` contract).
     assert_eq!(row.clean, saw_eof, "clean iff the teardown surfaced as EOF");
+    assert_eq!(
+        row.dial_kind, "cold",
+        "the first dial after boot found no connection to reuse (P2-13)"
+    );
 
     let (served, s_user, s_session) = TwoSeatRig::await_flow_row(&rig.target_audit, "served").await;
     assert!(
@@ -1007,4 +1060,253 @@ async fn e2e_a_dead_conn_re_dials_and_the_second_session_splices() {
 
     drop(second);
     rig.stop().await;
+}
+
+// =============================================================================
+// G4 sampled runs (gortyn/2.3 P2-13): revocation → teardown, N samples
+// =============================================================================
+
+/// `PROXENOS_BASELINE_SAMPLES`: a positive integer, else 3 (the gate's
+/// small run; the collection runner sets 30).
+fn baseline_samples() -> usize {
+    std::env::var("PROXENOS_BASELINE_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(3)
+}
+
+/// Nearest-rank `(p50, p95, max)` in ms over µs samples (`p95` at N = 30
+/// is the second-largest sample; at N ≤ 20 it is the max).
+fn percentiles_ms(samples_us: &[u64]) -> (f64, f64, f64) {
+    let mut sorted = samples_us.to_vec();
+    sorted.sort_unstable();
+    let rank = |p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).max(1) - 1] as f64 / 1e3;
+    (rank(0.50), rank(0.95), rank(1.0))
+}
+
+/// Wait from an observed tick until the next occurrence of `target_phase`.
+/// Setup may cross one or more ticks; sleeping the phase itself would shift
+/// from "phase within the cadence" to "time since setup completed".
+fn wait_to_tick_phase(elapsed: Duration, period: Duration, target_phase: Duration) -> Duration {
+    assert!(!period.is_zero() && target_phase < period);
+    let period_ns = period.as_nanos();
+    let current_ns = elapsed.as_nanos() % period_ns;
+    let target_ns = target_phase.as_nanos();
+    let wait_ns = if current_ns <= target_ns {
+        target_ns - current_ns
+    } else {
+        period_ns - current_ns + target_ns
+    };
+    Duration::from_nanos(u64::try_from(wait_ns).expect("one tick fits in u64 nanoseconds"))
+}
+
+fn tick_phase(elapsed: Duration, period: Duration) -> Duration {
+    Duration::from_nanos(
+        u64::try_from(elapsed.as_nanos() % period.as_nanos())
+            .expect("one tick fits in u64 nanoseconds"),
+    )
+}
+
+#[test]
+fn g4_phase_scheduler_wraps_to_the_same_phase_of_the_next_tick() {
+    let tick = Duration::from_millis(500);
+    assert_eq!(
+        wait_to_tick_phase(Duration::from_millis(490), tick, Duration::from_millis(483)),
+        Duration::from_millis(493),
+        "a missed late phase wraps to that phase next tick, not one whole phase after now"
+    );
+}
+
+/// **G4, sampled** — the P2-2 e2e's revoke-mid-session, N times on fresh
+/// splices, timed at the dialer: `install(2k−1, grant)` (admission needs
+/// no tick — the plane updates synchronously) → a production dial + one
+/// echo → `t0` → `install(2k, empty, wake?)` → the dialer's next read
+/// observes the teardown → `t0.elapsed()`. Run A hands the install gate
+/// the wake with the target's tick parked (the sample is the wake → sweep
+/// → close chain, end to end); run B hands it `None` with a short target
+/// tick (the sample is the backstop, tick-bounded: the sweep's own cost
+/// plus the wait to the next tick). Run B first observes one real tick-driven
+/// teardown, then places each revoking install at phase `(k−1)·tick/N`
+/// relative to the previously observed tick. Setup time is folded modulo the
+/// cadence, so a late target wraps to the same phase of the next tick instead
+/// of adding a fixed sleep after the echo. Every dial after
+/// the first is the dead-connection re-dial (the previous connection was
+/// closed by the revocation, so the dial plane must dial again) and its
+/// row is `cold` by the observable — recorded per sample as a fact and
+/// asserted. Latency is never asserted; `PATIENCE` is the liveness bound.
+async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &str) {
+    let n = baseline_samples();
+    let rig = TwoSeatRig::start_with(target_tick).await;
+    let mut samples_us = Vec::with_capacity(n);
+    let mut phase_targets_ms = Vec::with_capacity(n);
+    let mut phase_offsets_ms = Vec::with_capacity(n);
+    let mut dial_kinds = Vec::with_capacity(n);
+    let mut teardowns = Vec::with_capacity(n);
+    let mut tick_anchor = None;
+    let seq_offset = if wake {
+        0
+    } else {
+        // A production no-wake teardown is the clock edge. The read observes
+        // it a small constant propagation later and gives subsequent samples
+        // a real cadence anchor instead of an arbitrary rig-start timestamp.
+        rig.install(1, true, false).await;
+        let mut calibration = rig.open_ssh().await;
+        tokio::io::AsyncWriteExt::write_all(&mut calibration.stream, b"ping")
+            .await
+            .expect("write calibration ping");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut calibration.stream, &mut echo),
+        )
+        .await
+        .expect("the calibration echo returns")
+        .expect("read the calibration echo");
+        rig.install(2, false, false).await;
+        let outcome = tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read(&mut calibration.stream, &mut [0u8; 1]),
+        )
+        .await
+        .expect("the calibration tick tears the splice down");
+        assert!(
+            matches!(outcome, Ok(0)) || outcome.is_err(),
+            "the calibration tick allows no further payload"
+        );
+        tick_anchor = Some(Instant::now());
+        drop(calibration);
+        TwoSeatRig::await_flow_rows(&rig.dialer_audit, "dialed", 1).await;
+        TwoSeatRig::await_flow_rows(&rig.target_audit, "served", 1).await;
+        rig.dialer_audit.0.lock().unwrap().clear();
+        rig.target_audit.0.lock().unwrap().clear();
+        2
+    };
+    for k in 1..=n {
+        let seq = 2 * k as u64 + seq_offset;
+        rig.install(seq - 1, true, false).await;
+        let mut dialed = rig.open_ssh().await;
+        tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
+            .await
+            .expect("write into the splice");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut dialed.stream, &mut echo),
+        )
+        .await
+        .expect("the echo returns")
+        .expect("read the echo");
+        assert_eq!(&echo, b"ping", "sample {k}: payload crossed both ways");
+
+        let revocation = grant_set_bytes(&rig.root, seq, false);
+        let revocation_prepared = Instant::now();
+        // Run B only: align to a phase of the observed cadence, not a fixed
+        // delay from this echo. Run A's tick is parked and uses no phase.
+        let phase_target = if wake {
+            Duration::ZERO
+        } else {
+            target_tick.mul_f64((k - 1) as f64 / n as f64)
+        };
+        if let Some(anchor) = tick_anchor {
+            tokio::time::sleep(wait_to_tick_phase(
+                anchor.elapsed(),
+                target_tick,
+                phase_target,
+            ))
+            .await;
+            phase_offsets_ms.push(tick_phase(anchor.elapsed(), target_tick).as_secs_f64() * 1e3);
+        } else {
+            phase_offsets_ms.push(0.0);
+        }
+        phase_targets_ms.push(phase_target.as_secs_f64() * 1e3);
+
+        let t_install = Instant::now();
+        assert!(
+            revocation_prepared <= t_install,
+            "sample {k}: fixture signing completes before the install→teardown clock starts"
+        );
+        rig.install_prepared(seq, &revocation, wake).await;
+        let mut buf = [0u8; 1];
+        let outcome = tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read(&mut dialed.stream, &mut buf),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!("sample {k}: the revocation must tear the live splice down within {PATIENCE:?}")
+        });
+        let install_to_teardown = t_install.elapsed();
+        if !wake {
+            tick_anchor = Some(Instant::now());
+        }
+        let saw_eof = matches!(outcome, Ok(0));
+        assert!(
+            saw_eof || outcome.is_err(),
+            "sample {k}: no further payload crosses after the teardown"
+        );
+        drop(dialed);
+
+        let rows = TwoSeatRig::await_flow_rows(&rig.dialer_audit, "dialed", k).await;
+        let row = &rows[k - 1];
+        assert_eq!(row.bytes_up, 4, "sample {k}: one ping up");
+        assert_eq!(row.bytes_down, 4, "sample {k}: one echo down");
+        assert_eq!(
+            row.dial_kind, "cold",
+            "sample {k}: the first dial after boot, and every re-dial after a revocation closed the connection, dials (P2-13)"
+        );
+        samples_us.push(u64::try_from(install_to_teardown.as_micros()).unwrap_or(u64::MAX));
+        dial_kinds.push(row.dial_kind.clone());
+        teardowns.push(if saw_eof { "eof" } else { "error" });
+    }
+    let (p50_ms, p95_ms, max_ms) = percentiles_ms(&samples_us);
+    emit_evidence(
+        &format!("{leg}.json"),
+        serde_json::json!({
+            "leg": leg,
+            "gate": "G4 (phase-2 numbering; the g3-run-* files beside it are phase-1's G3 — the same install→teardown property, one sample each)",
+            "tick_ms": target_tick.as_millis() as u64,
+            "wake": wake,
+            "n": n,
+            "samples_us": samples_us,
+            "phase_targets_ms": phase_targets_ms,
+            "phase_offsets_ms": phase_offsets_ms,
+            "p50_ms": p50_ms,
+            "p95_ms": p95_ms,
+            "max_ms": max_ms,
+            "dial_kinds": dial_kinds,
+            "teardown_observed": teardowns,
+            "summary": summary,
+        }),
+    );
+    rig.stop().await;
+}
+
+/// **G4, run A (sampled) — the install wake.** Target tick parked at an
+/// hour: every teardown within `PATIENCE` is the wake's (splice the wake
+/// out of `install_grant_set` and sample 1 times out).
+#[tokio::test]
+async fn g4_sampled_install_wake_teardown() {
+    g4_sampled_run(
+        "g4-run-a-install-wake",
+        Duration::from_secs(3600),
+        true,
+        "install wake → supervisor sweep → connection close, observed at the dialer's reader; the sweep's own cost",
+    )
+    .await;
+}
+
+/// **G4, run B (sampled) — the tick backstop.** No wake, target tick
+/// 500 ms: every teardown is the every-tick sweep's (park the tick and
+/// sample 1 times out); the revoking installs are stratified over the
+/// tick's phase, so the series spans `[sweep cost, tick + sweep cost]`.
+#[tokio::test]
+async fn g4_sampled_tick_backstop_teardown() {
+    g4_sampled_run(
+        "g4-run-b-tick-backstop",
+        Duration::from_millis(500),
+        false,
+        "tick-bounded: the sweep's own cost + the wait to the next tick; phase_targets_ms are stratified (k−1)·tick/N and phase_offsets_ms are the observed install phases relative to the preceding tick-driven teardown; no wake",
+    )
+    .await;
 }

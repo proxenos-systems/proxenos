@@ -137,6 +137,81 @@ podman image build, a mutation sweep, an FC live arm.
 The lock is keyed to the **box**, not to `FLEET_LINUX_DIR`: two different synced
 trees on one machine contend with each other, which is the point.
 
+## scan-ssh-exposure.sh — the fleet's ssh-exposure picture (G2)
+
+gortyn/2.3 P2-14. For every seat: is its sshd reachable from OFF the box, and
+what is it bound to ON the box? 2.3 records the BEFORE picture; 2.4 flips the
+Linux/macOS seats to loopback-only (P2-16) and re-runs this with
+`--expect-loopback`, which turns the same scan into the gate.
+
+```sh
+tools/fleet/scan-ssh-exposure.sh                    # the table, from FLEET_SEATS
+tools/fleet/scan-ssh-exposure.sh --json             # the same, machine-readable
+tools/fleet/scan-ssh-exposure.sh --port 2222        # a non-default sshd port
+tools/fleet/scan-ssh-exposure.sh --expect-loopback  # 2.4 gate mode (exit 1 on any exposure)
+tools/fleet/scan-ssh-exposure.sh --self-test        # hermetic; touches no fleet box
+```
+
+Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
+`name os ssh-target` triple per line; see `fleet.env.example`) or from
+repeated `--seat 'name os target'` flags.
+
+- **Two legs.** *External:* the seat's ssh target is resolved through
+  `ssh -G` first — it may carry `user@`, and it is usually a `~/.ssh/config`
+  alias that DNS cannot resolve at all — then python3 `create_connection` to
+  every resolved address, **v4 AND v6** (the M1.4 IPv6-escape lesson: a
+  v4-only probe misses a v6 listener entirely). In `--expect-loopback` mode an
+  **inconclusive** leg (`unresolved`/`error`) fails the gate: "could not tell"
+  must never read as "not exposed". Only a refused connection classifies
+  `closed`; timeouts, routing failures, and permission errors classify `error`.
+  `nmap -Pn` enriches into the staging dir
+  when installed, and is never required (odin has no nmap). *On-node:*
+  over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS `netstat -an -p tcp`
+  filtered to the port's `LISTEN` rows, classified **by address only** —
+  `127.0.0.0/8` + `::1` → `loopback`, `0.0.0.0` / `*` / `[::]` → `wildcard`,
+  anything else → `lan`. Mixed bindings: **the worst wins**. Not `lsof` on
+  macOS: unprivileged `lsof -iTCP:22 -sTCP:LISTEN` cannot see the listener
+  launchd holds for sshd — the first real scan had fulla answering `open`
+  from off the box while its on-node leg saw nothing; `netstat` shows the
+  `*.22` binding to any user.
+- **A seat marked `local`** (a fourth field; the operator's own box) runs the
+  on-node leg **in place** — no ssh to self, so a Mac with Remote Login off
+  still classifies, and an empty table there is a definite `none`. The
+  external leg still probes the seat's address like any other.
+- **Names and classes only leave the tool.** The raw `ss`/`netstat`/`nmap` lines
+  carry addresses, so they stay in a `mktemp` staging dir that the exit trap
+  deletes; the table and `--json` carry the seat NAME, its os, the per-family
+  external state, and the on-node class. That is what gets committed (the M2.2
+  seat-name precedent).
+- **Windows seats get the external leg only** — the carve-out is explicit in
+  the output (`n/a-windows`). `Get-NetTCPConnection -LocalPort 22 -State
+  Listen` over [`win-pwsh`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir)
+  is the on-node equivalent when someone wants it; 2.3 does not drive it.
+- **An empty on-node result over ssh is reported as
+  `no-listener-or-unreachable`**, not guessed at — the external leg is what
+  disambiguates the two. A failed local, remote, or canned on-node command is
+  `error`, never `none`; it therefore fails `--expect-loopback`.
+- **No `fleet-lock.sh` wrap**, deliberately: the on-node leg is a single `ss` /
+  `netstat`, and this README's own rule is *never wrap light commands*. Queueing
+  a two-second scan behind a 40-minute gate would be worse than the contention
+  it avoids.
+- **`--self-test`** covers the classifier on canned `ss` AND `netstat` output
+  from one host (both OS formats, a non-`LISTEN` row ignored, worst-wins,
+  empty), the external leg against real local listeners (open, closed, a
+  v6-only listener, a non-refusal connect error staying `error`, and —
+  where the box has a routable address — that a wildcard bind answers
+  off-loopback while a loopback bind does not), the `local` seat
+  classifying those same real listeners in place (wildcard, loopback, a
+  closed port as `none`, and a FAILING in-place `ss`/`netstat` — shadowed on
+  `PATH` by a stub — as `error`), the seat driver end to end with a canned
+  on-node command (a failing canned command as `error`, a positive AND a
+  negative `--expect-loopback` control, an inconclusive probe failing the
+  gate), the `--fleet-env` seam (a comment-only seat file refused, a one-seat
+  file read), and input validation (`--port` outside 1..65535 or non-numeric
+  refused; a seat name outside `[A-Za-z0-9._-]` refused — the port reaches a
+  remote shell and the name reaches the report). It prints its own check
+  count and how many checks it skipped on this box.
+
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 
 The Windows fleet box (Mjolnir — the native-Windows Claude Code host + Windows-Proxenos

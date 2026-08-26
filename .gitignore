@@ -76,3 +76,8 @@ target
 # `xcodebuild --derivedDataPath build` at byzantion/5.5).
 xcuserdata/
 ios/ProxenosRoot/build/
+
+# tools/gortyn-m23/run-baselines.sh publishes through a staging directory on
+# the output filesystem; one a killed publication leaves must not dirty the
+# next run's tree identity.
+docs/prds/gortyn/results/transcripts/.M2.3-*.publish.*/

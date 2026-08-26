@@ -1,0 +1,50 @@
+{
+  "clean": false,
+  "control_clean": false,
+  "control_dial_kind": "cold",
+  "cost_model": {
+    "filled_in": "2.4",
+    "formula": "relay-carried SSH bytes per session ≈ zero-input control bytes up+down + keystrokes × (marginal_bytes_per_keystroke_up + marginal_bytes_per_keystroke_down); the door's transport-layer tallies include KEX, MAC and padding, and the relay budget is the provider allowance (ADR 0028, H3c) — 2.4 fills the relay column and per-seat monthly figure"
+  },
+  "dial_kind": "warm",
+  "direct": {
+    "max_ms": 66.401,
+    "median_ms": 1.654,
+    "n": 200,
+    "p95_ms": 2.25
+  },
+  "echoed": 200,
+  "echoes_lost": 0,
+  "gate": "G6, the local twin: DIRECT only — the relay column is 2.4's on the real pair through fsn1",
+  "host": "thor",
+  "interval_ms": 100,
+  "keystrokes": 200,
+  "leg": "g6-local-direct",
+  "marginal_bytes_per_keystroke_down": 43.6,
+  "marginal_bytes_per_keystroke_up": 43.78,
+  "max_inter_echo_gap_ms": 118.131,
+  "notes": [
+    "a zero-input SSH session with the same remote command measures fixed KEX/session bytes; the probe is the second stream, so control dial_kind is cold and sampled dial_kind is warm",
+    "collection mode retains the probe's line-level RTT samples and phase marks beside this aggregate; the default gate keeps them in its temporary directory",
+    "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count; marginal coefficients subtract the fixed control before division",
+    "no RTT is asserted — the asserts are survived, nothing lost, two paired rows, cold→warm, direct, and sampled bytes not below control"
+  ],
+  "os": "macos",
+  "path_kind": "direct",
+  "raw_phases_file": "g6-rtt-phases.jsonl",
+  "raw_samples_file": "g6-rtt-samples.jsonl",
+  "relay": null,
+  "runtime": "node 26.7.0",
+  "sampled_session_bytes_down": 12586,
+  "sampled_session_bytes_up": 12526,
+  "served_clean": [
+    true,
+    true
+  ],
+  "served_sampled_bytes_down": 12586,
+  "served_sampled_bytes_up": 12526,
+  "ssh_version": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "stream_duration_ms": 20175,
+  "zero_input_control_bytes_down": 3866,
+  "zero_input_control_bytes_up": 3770
+}

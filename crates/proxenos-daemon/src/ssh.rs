@@ -64,6 +64,13 @@ const SIGNING_POINT: &str = "ssh_signing";
 const STREAM_DIRECTION_SERVED: &str = "served";
 const STREAM_DIRECTION_DIALED: &str = "dialed";
 
+/// `SshStreamClosedPayload.dial_kind` discriminants (append-only, closed
+/// two-string vocabulary; DIALED rows only, `""` on served rows): the
+/// stream rode a connection to the peer that already existed, or a
+/// connection was dialed for it (gortyn/2.3 P2-13).
+const DIAL_KIND_WARM: &str = "warm";
+const DIAL_KIND_COLD: &str = "cold";
+
 /// The seat's `ssh-admission` enforcement point, and — since gortyn/2.1 —
 /// the target side of the stream bridge: an admission carries the seat's
 /// sshd host public keys (the dialer's pin material) and the seat-local
@@ -426,6 +433,8 @@ impl KernelSshHandler {
             duration_ms: info.duration_ms,
             path_kind: proxenos_mesh::path_kind_str(info.path_kind).to_owned(),
             clean: info.clean,
+            // The serving seat never dials: dialed-rows-only by contract.
+            dial_kind: String::new(),
         };
         self.flow_audit.record(payload, None, None);
     }
@@ -800,6 +809,11 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
         let client = self.client.clone();
         let dial_peer = peer_device_uuid.clone();
         let dial_service = target_service.clone();
+        // The dialer-side dial clock starts BEFORE the enqueue: what the
+        // tracing line reports as `dial_us` is the whole cost this seat
+        // paid to obtain the admitted stream (queueing, the loop's
+        // resolution, a warm open or a cold dial, the handshake).
+        let dial_started = std::time::Instant::now();
         enqueue_then_guard_dial(
             async move {
                 let enqueued = client.enqueue_open(dial_peer, dial_service).await?;
@@ -810,6 +824,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
             target_service,
             actor_user,
             actor_session,
+            dial_started,
         )
         .await
     }
@@ -822,6 +837,7 @@ async fn enqueue_then_guard_dial<E, R>(
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
     actor_session: Option<proxenos_types::SessionId>,
+    dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
     E: std::future::Future<Output = Result<R, proxenos_mesh::A2aCallError>> + Send,
@@ -842,6 +858,7 @@ where
         target_service,
         actor_user,
         actor_session,
+        dial_started,
     )
     .await
 }
@@ -853,6 +870,7 @@ async fn guard_enqueued_dial_result<F>(
     target_service: String,
     actor_user: Option<proxenos_types::UserId>,
     actor_session: Option<proxenos_types::SessionId>,
+    dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
     F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
@@ -868,12 +886,22 @@ where
     // eventual raw SshDialed can disappear without this END's flow row.
     match tokio::spawn(async move {
         let dialed = dial.await.map_err(map_ssh_dial_error)?;
+        // Stamped here, not in Drop: `dial_us` is the dial's cost, not the
+        // stream's lifetime (`duration_ms` starts below).
+        let dial_us = u64::try_from(dial_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let dial_kind = if dialed.reused {
+            DIAL_KIND_WARM
+        } else {
+            DIAL_KIND_COLD
+        };
         let guard = DialedStreamGuard {
             inner: dialed.stream,
             flow_audit,
             peer_device_uuid,
             target_service,
             path_open: dialed.path_open,
+            dial_kind,
+            dial_us,
             actor_user,
             actor_session,
             bytes_up: 0,
@@ -946,6 +974,14 @@ struct DialedStreamGuard {
     peer_device_uuid: String,
     target_service: String,
     path_open: proxenos_ipc::PathKind,
+    /// How this seat obtained the stream (`DIAL_KIND_WARM` / `_COLD`, from
+    /// the mesh leg's `reused`): the row's `dial_kind` (gortyn/2.3 P2-13).
+    dial_kind: &'static str,
+    /// The dialer-side dial cost in microseconds (enqueue → admitted
+    /// stream). Tracing-line telemetry ONLY — deliberately not an audit
+    /// field (a performance datum has no place in the hash-chained record;
+    /// the rigs time the same span themselves).
+    dial_us: u64,
     /// The LOCAL session that drove the dial, captured at construction —
     /// `Drop` has no context to read them from.
     actor_user: Option<proxenos_types::UserId>,
@@ -1038,13 +1074,17 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
+        let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
             target: "grants",
             peer_device_uuid = %self.peer_device_uuid,
             target_service = %self.target_service,
             bytes_up = self.bytes_up,
             bytes_down = self.bytes_down,
+            duration_ms,
             path_kind = ?self.path_open,
+            dial_kind = self.dial_kind,
+            dial_us = self.dial_us,
             clean,
             "ssh_stream_closed_dialed"
         );
@@ -1054,9 +1094,10 @@ impl Drop for DialedStreamGuard {
             target_service: std::mem::take(&mut self.target_service),
             bytes_up: self.bytes_up,
             bytes_down: self.bytes_down,
-            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            duration_ms,
             path_kind: proxenos_mesh::path_kind_str(self.path_open).to_owned(),
             clean,
+            dial_kind: self.dial_kind.to_owned(),
         };
         self.flow_audit
             .record(payload, self.actor_user, self.actor_session);
@@ -1092,6 +1133,76 @@ mod tests {
     /// duplicate-over-cross-module-test-deps convention).
     #[derive(Default)]
     struct RecordingAudit(Mutex<Vec<AuditEvent>>);
+
+    #[derive(Debug, PartialEq)]
+    enum TraceValue {
+        U64(u64),
+        Bool(bool),
+        Str(String),
+        Debug(String),
+    }
+
+    #[derive(Debug)]
+    struct CapturedTraceEvent {
+        target: String,
+        level: String,
+        fields: std::collections::BTreeMap<String, TraceValue>,
+    }
+
+    #[derive(Clone)]
+    struct CaptureTraceLayer(Arc<Mutex<Vec<CapturedTraceEvent>>>);
+
+    struct TraceVisitor(std::collections::BTreeMap<String, TraceValue>);
+
+    impl tracing::field::Visit for TraceVisitor {
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::U64(value));
+        }
+
+        fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::Bool(value));
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0
+                .insert(field.name().to_owned(), TraceValue::Str(value.to_owned()));
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(
+                field.name().to_owned(),
+                TraceValue::Debug(format!("{value:?}")),
+            );
+        }
+    }
+
+    impl<S> tracing_subscriber::Layer<S> for CaptureTraceLayer
+    where
+        S: tracing::Subscriber,
+    {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut visitor = TraceVisitor(Default::default());
+            event.record(&mut visitor);
+            self.0.lock().unwrap().push(CapturedTraceEvent {
+                target: event.metadata().target().to_owned(),
+                level: event.metadata().level().to_string(),
+                fields: visitor.0,
+            });
+        }
+    }
+
+    fn trace_text(value: Option<&TraceValue>) -> Option<&str> {
+        match value {
+            Some(TraceValue::Str(value) | TraceValue::Debug(value)) => Some(value),
+            _ => None,
+        }
+    }
 
     impl RecordingAudit {
         fn kinds(&self) -> Vec<String> {
@@ -1268,10 +1379,22 @@ mod tests {
                 format!("{RIG_HOST_KEY} root@rig\n"),
             )
             .expect("write host key");
-            // The decoy: matched files are `ssh_host_*_key.pub` ONLY — a
-            // stray private half or unrelated file is never read.
-            std::fs::write(keys.path().join("ssh_host_ed25519_key"), "PRIVATE")
-                .expect("write decoy");
+            // The decoys: matched files are `ssh_host_*_key.pub` ONLY — a
+            // stray private half (`ssh_host_*_key`, no `.pub`) and an
+            // unrelated `*_key.pub` are never read. Both carry a line the
+            // served-key grammar would ACCEPT, so only the filename filter
+            // (both halves of its conjunction) keeps them out of the
+            // acceptance — a decoy with junk content proves nothing.
+            std::fs::write(
+                keys.path().join("ssh_host_ed25519_key"),
+                "ssh-ed25519 AAAADecoyPrivateHalf decoy\n",
+            )
+            .expect("write decoy");
+            std::fs::write(
+                keys.path().join("spare_key.pub"),
+                "ssh-ed25519 AAAADecoySpare decoy\n",
+            )
+            .expect("write decoy");
             Self {
                 handler: KernelSshHandler::new(
                     plane.clone(),
@@ -1316,8 +1439,13 @@ mod tests {
             self.install(record);
         }
 
-        /// Install one `ssh-signing` grant carrying `binding`.
+        /// Install one uncounted `ssh-signing` grant carrying `binding`.
         fn signing_grant(&self, binding: SshSigningBindingV1) {
+            self.signing_grant_counted(binding, None);
+        }
+
+        /// Install one `ssh-signing` grant carrying `binding` and `use_count`.
+        fn signing_grant_counted(&self, binding: SshSigningBindingV1, use_count: Option<u32>) {
             let record = self
                 .root
                 .mint_grant_record(
@@ -1332,7 +1460,7 @@ mod tests {
                             .expect("fixture binding"),
                         not_before_unix: now_unix() - 60,
                         expires_at_unix: now_unix() + 3600,
-                        use_count: None,
+                        use_count,
                         human_in_loop: false,
                     },
                 )
@@ -1507,6 +1635,7 @@ mod tests {
         assert_eq!(row.duration_ms, 1234);
         assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
         assert!(row.clean);
+        assert_eq!(row.dial_kind, "", "a served row never carries a dial kind");
     }
 
     /// The advisory collapse admits only what it can actually serve: a
@@ -1558,6 +1687,40 @@ mod tests {
         assert_eq!(row.enforcement_point, ADMISSION_POINT);
         assert_eq!(row.peer_device_uuid, DIALER);
         assert!(!row.counted);
+    }
+
+    /// `counted` on the allowed row names THIS grant's budget, not any
+    /// budget in the set (sweep-driven pin: `==` -> `!=` on the grant-id
+    /// match survived with only uncounted fixtures).
+    #[tokio::test]
+    async fn a_counted_admission_grant_records_counted_true() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.grant(Some(1));
+        accepted(rig.admit().await);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-ssh");
+        assert!(row.counted, "a count-of-1 grant is recorded as counted");
+    }
+
+    /// The stale-denial window suppresses ONLY `grant_set_stale`: every other
+    /// denial is recorded every time (sweep-driven pin — with the suppression
+    /// predicate's `!=` or `||` flipped, the second uncovered admission would
+    /// consume the class window and go unrecorded).
+    #[tokio::test]
+    async fn every_non_stale_admission_denial_is_recorded() {
+        let rig = Rig::new(EnforcePosture::On);
+        for _ in 0..2 {
+            assert!(matches!(rig.admit().await, SshAdmission::Refused { .. }));
+        }
+        assert_eq!(
+            rig.audit
+                .kinds()
+                .iter()
+                .filter(|k| k.as_str() == "grant.denied")
+                .count(),
+            2,
+            "two uncovered admissions, two denial rows"
+        );
     }
 
     /// **The predicate split.** `admit` asks `verify_against` — it SPENDS.
@@ -1665,6 +1828,47 @@ mod tests {
         assert_eq!(row.enforcement_point, SIGNING_POINT);
         assert_eq!(row.peer_device_uuid, DIALER);
         assert!(!row.counted);
+    }
+
+    /// The signing twin of the admission pin: `counted` names THIS grant's
+    /// budget (sweep-driven).
+    #[tokio::test]
+    async fn a_counted_signing_grant_records_counted_true() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant_counted(userauth_binding(false, vec![DIALER.into()]), Some(1));
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign
+        );
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(
+            row.counted,
+            "a count-of-1 signing grant is recorded as counted"
+        );
+    }
+
+    /// The signing twin of the stale-window pin: every non-stale signing
+    /// denial is recorded, every time (sweep-driven).
+    #[tokio::test]
+    async fn every_non_stale_signing_denial_is_recorded() {
+        let rig = Rig::new(EnforcePosture::On);
+        for _ in 0..2 {
+            assert_ne!(
+                rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                    .await,
+                SigningVerdict::Sign
+            );
+        }
+        assert_eq!(
+            rig.audit
+                .kinds()
+                .iter()
+                .filter(|k| k.as_str() == "grant.denied")
+                .count(),
+            2,
+            "two uncovered signings, two denial rows"
+        );
     }
 
     /// **The `allow_unbound_destination` subtlety.** `any_destination` covers
@@ -1796,6 +2000,8 @@ mod tests {
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
             path_open: proxenos_ipc::PathKind::Direct,
+            dial_kind: DIAL_KIND_COLD,
+            dial_us: 0,
             actor_user: Some(user),
             actor_session: Some(session),
             bytes_up: 0,
@@ -1851,6 +2057,7 @@ mod tests {
             SERVICE.into(),
             Some(user),
             Some(session),
+            std::time::Instant::now(),
         ));
 
         tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
@@ -1905,6 +2112,7 @@ mod tests {
             SERVICE.into(),
             Some(user),
             Some(session),
+            std::time::Instant::now(),
         ));
 
         tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
@@ -1925,6 +2133,7 @@ mod tests {
                     stream: Box::new(near),
                     host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
                     path_open: proxenos_ipc::PathKind::Direct,
+                    reused: false,
                 }))
                 .is_ok(),
             "guard construction remains independently owned after caller cancellation"
@@ -1933,6 +2142,10 @@ mod tests {
         await_row(&audit).await;
         let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
         assert_eq!(row.direction, "dialed");
+        assert_eq!(
+            row.dial_kind, "cold",
+            "the mesh leg's `reused: false` lands as the row's dial kind"
+        );
         assert_eq!(row.peer_device_uuid, SEAT);
         assert_eq!(row.target_service, SERVICE);
         assert_eq!(row.bytes_up, 0);
@@ -1963,6 +2176,8 @@ mod tests {
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
             path_open: proxenos_ipc::PathKind::Direct,
+            dial_kind: DIAL_KIND_COLD,
+            dial_us: 0,
             // This lifecycle fixture has no identity/session rows to satisfy
             // the audit table's actor foreign keys. Attribution is pinned by
             // the dialed-row test below; shutdown ordering is independent.
@@ -2060,6 +2275,113 @@ mod tests {
         assert_eq!(row.bytes_down, 2, "read = down");
         assert_eq!(row.path_kind, "direct", "the path_report string vocabulary");
         assert!(row.clean, "EOF read, no error: the dialed half of clean");
+        assert_eq!(row.dial_kind, "cold", "the fixture guard's kind, verbatim");
+    }
+
+    /// The dialed row carries the dial kind the guard was built with and
+    /// nothing else fills it: `warm` in, `warm` out (gortyn/2.3 P2-13; the
+    /// served row's `""` is pinned beside the served-side test). The
+    /// structured tracing capture pins every operator-facing close field too;
+    /// merely assigning `dial_us` on a fixture would not prove it is emitted.
+    #[tokio::test]
+    async fn a_dialed_guard_records_its_dial_kind_verbatim() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let audit = Arc::new(RecordingAudit::default());
+        let (_far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        guard.dial_kind = DIAL_KIND_WARM;
+        guard.dial_us = 1234;
+        let traces = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(CaptureTraceLayer(traces.clone()));
+        tracing::subscriber::with_default(subscriber, || drop(guard));
+
+        {
+            let traces = traces.lock().unwrap();
+            // The layer records EVERY event at any level; select the close
+            // by its operator-searchable message, so an unrelated debug or
+            // warn line on the drop path (the flow-audit pump's, say) can
+            // never turn this pin into an opaque count mismatch.
+            let closes: Vec<_> = traces
+                .iter()
+                .filter(|event| {
+                    trace_text(event.fields.get("message"))
+                        .is_some_and(|value| value.contains("ssh_stream_closed_dialed"))
+                })
+                .collect();
+            let [event] = closes.as_slice() else {
+                panic!("expected exactly one ssh_stream_closed_dialed trace, got {traces:?}");
+            };
+            assert_eq!(event.target, "grants");
+            assert_eq!(event.level, "INFO");
+            assert_eq!(trace_text(event.fields.get("peer_device_uuid")), Some(SEAT));
+            assert_eq!(
+                trace_text(event.fields.get("target_service")),
+                Some(SERVICE)
+            );
+            assert_eq!(event.fields.get("bytes_up"), Some(&TraceValue::U64(0)));
+            assert_eq!(event.fields.get("bytes_down"), Some(&TraceValue::U64(0)));
+            assert!(
+                matches!(event.fields.get("duration_ms"), Some(TraceValue::U64(_))),
+                "duration_ms remains typed numeric telemetry: {event:?}"
+            );
+            assert_eq!(trace_text(event.fields.get("path_kind")), Some("Direct"));
+            assert_eq!(
+                event.fields.get("dial_kind"),
+                Some(&TraceValue::Str(DIAL_KIND_WARM.to_owned()))
+            );
+            assert_eq!(event.fields.get("dial_us"), Some(&TraceValue::U64(1234)));
+            assert_eq!(event.fields.get("clean"), Some(&TraceValue::Bool(false)));
+        }
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.dial_kind, "warm");
+    }
+
+    /// The dialed guard's read accounting (sweep-driven pins): only the
+    /// bytes THIS poll filled count (`filled - pre`, never `+ pre` — a caller
+    /// may hand over a partly filled buffer), and a zero-capacity poll that
+    /// copies nothing is not an EOF sighting (`remaining() > 0`, never
+    /// `>= 0`) — otherwise a full buffer would read as a clean close.
+    #[tokio::test]
+    async fn a_dialed_guard_counts_only_this_polls_bytes_and_needs_capacity_to_see_eof() {
+        use tokio::io::{AsyncRead as _, AsyncWriteExt as _};
+        let audit = Arc::new(RecordingAudit::default());
+        let (mut far, near) = tokio::io::duplex(4096);
+        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        bounded(far.write_all(b"abc")).await.unwrap();
+        // A buffer that already holds two bytes: `pre = 2`.
+        let mut backing = [0u8; 8];
+        let mut buf = tokio::io::ReadBuf::new(&mut backing);
+        buf.put_slice(b"xy");
+        bounded(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut guard).poll_read(cx, &mut buf)
+        }))
+        .await
+        .unwrap();
+        assert_eq!(buf.filled(), b"xyabc");
+        // A zero-capacity poll while data waits: nothing copies, no EOF.
+        bounded(far.write_all(b"d")).await.unwrap();
+        let mut zero: [u8; 0] = [];
+        let mut empty = tokio::io::ReadBuf::new(&mut zero);
+        bounded(std::future::poll_fn(|cx| {
+            std::pin::Pin::new(&mut guard).poll_read(cx, &mut empty)
+        }))
+        .await
+        .unwrap();
+        drop(guard);
+
+        await_row(&audit).await;
+        let (user, session) = dial_actors();
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(user, session);
+        assert_eq!(
+            row.bytes_down, 3,
+            "only the bytes this poll filled are counted"
+        );
+        assert!(!row.clean, "a zero-capacity poll is never an EOF sighting");
     }
 
     /// Dropping the dialed stream BEFORE reading the target's EOF is not a

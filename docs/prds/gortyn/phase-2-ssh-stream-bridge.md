@@ -5,7 +5,10 @@
 > (planning session: phase-1 as-built corrections, resolved open decisions,
 > threat-model-review debts N5/N10/N12, ADR 0031 forward alignment) and
 > 2026-08-25 (PR #288 review: decision 3's match-pass annotation, the
-> OpenSSH version floor).
+> OpenSSH version floor) and 2026-08-26 (gortyn/2.3: the first baselines,
+> re-collected after two review rounds —
+> the G4 bracket split + the G3/G5/G6 annotations under §Increments and
+> gates).
 > Owner: DD. Peer deliverable to
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
 > consumes the `ssh-admission` grant class from
@@ -172,6 +175,50 @@ measurements publish into the relay cost model directly), because the CGNAT
 users who most need this feature are exactly the ones whose keystrokes
 transit paid relay egress. Latency targets finalize after first baselines
 (house rule).
+
+- *Baseline annotations (2026-08-26, gortyn/2.3 C11 — re-collected on
+  `2cd3dcc` after the second review round; evidence `results/M2.3.jsonl` +
+  `results/M2.3-baselines.md`; thor and odin (loopback pair or in-process), N
+  = 30, p95 nearest-rank; every bracket below is a PROPOSAL, ratified or moved
+  at the 2.4 close):*
+  - **G2** — the BEFORE picture is recorded
+    (`results/transcripts/M2.3-g2-scan-before.*`): odin, frigg, fulla bind
+    wildcard and answer from off the box; thor has no sshd; the Windows seats
+    answer externally (the carve-out). The gate is the same scanner
+    (`tools/fleet/scan-ssh-exposure.sh --expect-loopback`, failing closed on
+    any inconclusive leg) after P2-16.
+  - **G3** — bracket unchanged, stall ≤ [target 5] s; rig:
+    `tools/gortyn-m23/rtt-probe.mjs` + `g3-flip.md` (the stall detector proved
+    on both hosts; the flip mark is the flip command's EXIT, so the 2.4 flip
+    commands block until their effect is observable); the run is 2.4's
+    tethered pair.
+  - **G4 — SPLIT.** The single `≤ [target 2] s` conflated two phases. (a)
+    *install → teardown*, the install-triggered sweep's own cost (fixture
+    signing outside the clock): measured p95 0.82 / 1.15 ms (thor / odin) via
+    the wake, and p95 482 / 482 ms on a 500 ms tick for the no-wake backstop,
+    sampled at stratified phases of the observed cadence — **[proposed ≤ 250
+    ms p95 via the wake; backstop ≤ one tick + 250 ms]**. (b) *delivery →
+    teardown*, the revoking set reaching the target (today the file poller,
+    `snapshot_poll_secs` default 5 s): measured p95 0.96 / 0.96 s at a 1 s
+    poll (the phase anchor a tag-99 observation late by ≤ 17.1 / 13.5 ms — a
+    strict bound from the last negative query's START — disclosed per row) —
+    **poll/push-bound: ≤ `snapshot_poll_secs` + 1 s, RECORDED not gated**; at
+    the fleet default this phase alone exceeds 2 s, and only coordinator
+    carriage (push) changes it.
+  - **G5** — warm stream-open overhead (the door: tag 102 → `SshDialResponse`)
+    p95 1.32 / 1.06 ms — **[proposed ≤ 10 ms p95 warm: the bracket
+    confirmed]**; client-observed warm TTFB p95 12.0 / 9.17 ms (every session
+    carrying its own byte signature, the cohort shape required). Cold dial
+    DIRECT at loopback p95 14.8 / 9.33 ms is the FLOOR of the chain, not a
+    fleet estimate — **[≤ 300 ms p95 direct stays bracketed until the 2.4
+    real-pair number; relay: measure]**.
+  - **G6** — the direct local twin is recorded (control `cold` / sampled
+    `warm` by the audit rows, both structured): RTT median 1.65 / 2.05 ms, p95
+    2.25 / 2.34 ms (raw samples retained); the SSH byte model is fixed +
+    marginal — a zero-input control session of ≈ 7,636 / 7,444 B plus ≈ 43.8
+    up + 43.6 down / 44.1 up + 43.6 down B per keystroke at the transport
+    layer (the cost-model input; the earlier whole-session quotient is
+    withdrawn); the relay column is 2.4's on the real pair.
 
 **Increment 2 — joint demo with the agent phase.** From a remote seat:
 `ssh <target>.mesh`, the signature approved per phase-3 policy, session
@@ -387,25 +434,30 @@ document, don't build).
 ## Open decisions (owned)
 
 Client binary name — RESOLVED (2026-08-23): `proxenos-ssh` (decision 2).
-Dial-door grant shape — RESOLVED (2026-08-23): `CapabilityGrant::SshDial`,
-tag 27, mint-per-dial (decision 2). Final latency targets — after first
-baselines. ControlMaster guidance — resolved: recommend in docs (it
-amortizes dial + stream-open overhead); write with the enable-flow docs.
-Service/port dimension — CORRECTED (2026-08-23): the phase-1 as-built
-already carries `target_services` (required, closed vocabulary `["ssh"]`);
-a second service is an `admission-v2` profile + domain label, never an
-in-place field (the canonical-bytes re-encode refuses non-default appends
-and an all-default append is invisible) — decided when one exists.
+Dial-door grant shape — RESOLVED (2026-08-23): `CapabilityGrant::SshDial`, tag
+27, mint-per-dial (decision 2). Final latency targets — after first baselines:
+the first baselines are RECORDED (2026-08-26, gortyn/2.3,
+`results/M2.3.jsonl`) and the proposals sit in the §Increments and gates
+annotation, ratified or moved at the 2.4 close. ControlMaster guidance —
+resolved: recommend in docs (it amortizes dial + stream-open overhead); write
+with the enable-flow docs. Service/port dimension — CORRECTED (2026-08-23):
+the phase-1 as-built already carries `target_services` (required, closed
+vocabulary `["ssh"]`); a second service is an `admission-v2` profile + domain
+label, never an in-place field (the canonical-bytes re-encode refuses
+non-default appends and an all-default append is invisible) — decided when one
+exists.
 
 ## Terminal artifacts
 
-The `proxenos-ssh` client (dial + enable + KnownHostsCommand serving); the
-ssh config include template; the `device_uuid`-keyed pin store; the
+The `proxenos-ssh` client (dial + enable + KnownHostsCommand serving); the ssh
+config include template; the `device_uuid`-keyed pin store; the
 `ssh-admission` enforcement at ALPN accept + sweep registration; audit kinds
-(metadata-only); latency/relay measurement JSONL and report feeding the
-relay cost model; joint demo script (shared with phase-3); the competitive
-section above extracted as a standalone one-pager for design-partner
-conversations.
+(metadata-only; since gortyn/2.3 the dialed `ssh.stream_closed` row also says
+whether the session reused a connection — `dial_kind`); latency/relay
+measurement JSONL and report feeding the relay cost model (2.3's local
+baselines: `results/M2.3.jsonl` + `results/M2.3-baselines.md`); joint demo
+script (shared with phase-3); the competitive section above extracted as a
+standalone one-pager for design-partner conversations.
 
 ## References
 

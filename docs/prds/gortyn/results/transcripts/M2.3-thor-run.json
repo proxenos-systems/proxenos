@@ -1,0 +1,31 @@
+{
+  "leg": "run",
+  "host": "thor",
+  "os": "macos",
+  "kernel": "Darwin 25.6.0",
+  "head": "2cd3dccbfa785b7b9031329fa4baba793c2bd1dd",
+  "tree_clean": true,
+  "dirty": [],
+  "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+  "cargo_nextest": "cargo-nextest 0.9.137 (75ddba7e9 2026-05-26)",
+  "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "js_runtime": "v26.7.0 (node)",
+  "started": "2026-08-26T06:04:33Z",
+  "ended": "2026-08-26T06:07:26Z",
+  "knobs": {
+    "PROXENOS_BASELINE_SAMPLES": 30,
+    "PROXENOS_BASELINE_BOOTS": 5,
+    "PROXENOS_LIVE_SSH_TESTS": "1",
+    "nextest": "--no-capture --no-fail-fast (one test at a time)"
+  },
+  "nextest_summary": "Summary [ 167.219s] 9 tests run: 9 passed, 165 skipped",
+  "evidence_files": [
+    "g5.json",
+    "g4-delivery.json",
+    "g4-run-a-install-wake.json",
+    "g4-run-b-tick-backstop.json",
+    "g6-local.json",
+    "g6-rtt-samples.jsonl",
+    "g6-rtt-phases.jsonl"
+  ]
+}
