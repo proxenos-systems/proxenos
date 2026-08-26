@@ -114,6 +114,9 @@ fn ssh_version() -> String {
 
 struct TimedClientRun {
     run: ClientRun,
+    /// The origin shared by both client durations; retained so the caller can
+    /// report the interval between starts instead of loop overhead after exit.
+    started_at: Instant,
     /// Spawn → the first stdout byte (the stand-in's banner: the dial and
     /// the splice, not the client's own write). `None` if no byte came.
     spawn_to_first_byte: Option<Duration>,
@@ -179,12 +182,14 @@ async fn run_client_timed(
             stdout: String::from_utf8_lossy(&out).into_owned(),
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
         },
+        started_at: spawned,
         spawn_to_first_byte: first,
         spawn_to_exit,
     })
 }
 
 struct IpcDial {
+    started_at: Instant,
     /// Connect + `OpenSession`.
     session: Duration,
     /// `IssueCapability(SshDial)` — a store write per dial.
@@ -281,6 +286,7 @@ async fn ipc_dial_timed(dialer_state: &Path, stdin: &[u8]) -> Result<IpcDial> {
             first_output.ok_or_else(|| anyhow!("the relay closed before any output"))?;
         let echo = sent.expect("stamped with the first output").elapsed();
         Ok(IpcDial {
+            started_at: started,
             session,
             mint,
             dial,
@@ -295,6 +301,114 @@ async fn ipc_dial_timed(dialer_state: &Path, stdin: &[u8]) -> Result<IpcDial> {
     .map_err(|_| anyhow!("the IPC-driven dial did not finish within {PATIENCE:?}"))?
 }
 
+/// Give every sequential G5 session a distinct audit byte signature while
+/// keeping the first sample's historical six-byte line. The audit row does
+/// not retain payload content, so distinct lengths are the only way for the
+/// order join to detect a shifted or duplicated row.
+fn g5_line(ordinal: usize) -> Vec<u8> {
+    let mut line = vec![b'x'; 5 + ordinal];
+    line.push(b'\n');
+    line
+}
+
+fn validate_g5_rows(
+    boot: usize,
+    dialed: &[audit_proto::SshStreamClosedPayload],
+    served: &[audit_proto::SshStreamClosedPayload],
+    lines: &[Vec<u8>],
+) -> Result<()> {
+    ensure!(
+        dialed.len() == lines.len() && served.len() == lines.len(),
+        "boot {boot}: expected {} paired rows, got {} dialed and {} served",
+        lines.len(),
+        dialed.len(),
+        served.len()
+    );
+    ensure!(
+        lines.windows(2).all(|pair| pair[0].len() < pair[1].len()),
+        "boot {boot}: G5 line signatures must be unique and ordered"
+    );
+
+    for (index, ((dialed_row, served_row), line)) in
+        dialed.iter().zip(served).zip(lines).enumerate()
+    {
+        let ordinal = index + 1;
+        let expected_kind = if index == 0 { "cold" } else { "warm" };
+        let bytes_up = line.len() as u64;
+        let bytes_down = (STUB_BANNER.len() + line.len()) as u64;
+        ensure!(
+            dialed_row.direction == "dialed"
+                && dialed_row.peer_device_uuid == TARGET
+                && dialed_row.bytes_up == bytes_up
+                && dialed_row.bytes_down == bytes_down
+                && dialed_row.clean
+                && dialed_row.path_kind == "direct"
+                && dialed_row.dial_kind == expected_kind,
+            "boot {boot} dial #{ordinal}: expected {expected_kind} direct {bytes_up}/{bytes_down} clean signature, got {dialed_row:?}"
+        );
+        ensure!(
+            served_row.direction == "served"
+                && served_row.peer_device_uuid == DIALER
+                && served_row.bytes_up == bytes_up
+                && served_row.bytes_down == bytes_down
+                && served_row.clean
+                && served_row.dial_kind.is_empty(),
+            "boot {boot} served #{ordinal}: expected paired {bytes_up}/{bytes_down} clean signature and no dial_kind, got {served_row:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn g5_join_rejects_reclassification_and_shifted_rows() {
+    let lines = (0..3).map(g5_line).collect::<Vec<_>>();
+    let mut dialed = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| audit_proto::SshStreamClosedPayload {
+            direction: "dialed".into(),
+            peer_device_uuid: TARGET.into(),
+            bytes_up: line.len() as u64,
+            bytes_down: (STUB_BANNER.len() + line.len()) as u64,
+            clean: true,
+            path_kind: "direct".into(),
+            dial_kind: if index == 0 { "cold" } else { "warm" }.into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let served = lines
+        .iter()
+        .map(|line| audit_proto::SshStreamClosedPayload {
+            direction: "served".into(),
+            peer_device_uuid: DIALER.into(),
+            bytes_up: line.len() as u64,
+            bytes_down: (STUB_BANNER.len() + line.len()) as u64,
+            clean: true,
+            path_kind: "direct".into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    validate_g5_rows(0, &dialed, &served, &lines).expect("the intended sequence is valid");
+
+    dialed[1].dial_kind = "cold".into();
+    assert!(
+        validate_g5_rows(0, &dialed, &served, &lines)
+            .unwrap_err()
+            .to_string()
+            .contains("expected warm"),
+        "a later cold dial invalidates the warm series instead of being reclassified"
+    );
+    dialed[1].dial_kind = "warm".into();
+    dialed.swap(1, 2);
+    assert!(
+        validate_g5_rows(0, &dialed, &served, &lines)
+            .unwrap_err()
+            .to_string()
+            .contains("signature"),
+        "distinct byte signatures detect a shifted order join"
+    );
+}
+
 /// **G5 — warm stream-open and cold dial, direct, through the REAL door
 /// and the REAL client.** Per boot (a fresh pair — no connection to the
 /// target can pre-exist): `PROXENOS_BASELINE_SAMPLES` client dials, #1
@@ -304,14 +418,11 @@ async fn ipc_dial_timed(dialer_state: &Path, stdin: &[u8]) -> Result<IpcDial> {
 /// the wire (connect/session, mint, tag 102 → `SshDialResponse`, banner,
 /// echo). The rows are joined by order (rows append at each guard's
 /// drop, sessions are sequential, the audit query is sequence-ascending)
-/// and every row must carry the one-line signature — `LINE` up, the
-/// banner + its echo down, clean — so a misjoin cannot pass as a sample;
-/// `dial_kind` and `path_kind` come from the row, never inferred. Series
-/// are labelled BY the row's `dial_kind`: a #2..N dial that came back
-/// cold (a swept or idle-closed connection) lands in the cold series with
-/// its `gap_since_prev_dial_ms`, never relabelled. Causal asserts only:
-/// N+1 dialed rows, served rows and mints per boot; dial #1 `cold`;
-/// at least one `warm`; every row `direct`. Everything else is recorded.
+/// and every row must carry its session's unique one-line byte signature —
+/// the line up, the banner + its echo down, clean — so a shifted order join
+/// fails. `dial_kind` and `path_kind` come from the row, never inferred.
+/// Causal asserts only: N+1 paired rows and mints per boot; dial #1 `cold`;
+/// every later client and IPC dial `warm`; every row `direct`.
 #[tokio::test]
 async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()> {
     let _serial = serial_guard().await;
@@ -326,10 +437,6 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
         "PROXENOS_BASELINE_SAMPLES must be ≥ 2: dial #1 is the cold sample, the rest the warm series"
     );
     let sshd_port = spawn_banner_echo_close_sshd().await?;
-    let expected_output = [STUB_BANNER, LINE].concat();
-    let expected_stdout = String::from_utf8(expected_output.clone())?;
-    let (bytes_up, bytes_down) = (LINE.len() as u64, expected_output.len() as u64);
-
     let mut rows = Vec::new();
     let (mut cold_first, mut cold_exit, mut warm_first, mut warm_exit) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -343,13 +450,15 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
             &format!("{HOST_KEY_ONE} root@target\n"),
         )
         .await?;
+        let lines = (0..=samples).map(g5_line).collect::<Vec<_>>();
         let mut client_runs: Vec<(Option<Duration>, TimedClientRun)> = Vec::with_capacity(samples);
-        let mut prev_end: Option<Instant> = None;
+        let mut previous_start: Option<Instant> = None;
         for i in 1..=samples {
-            let gap = prev_end.map(|t| t.elapsed());
+            let line = &lines[i - 1];
             let timed =
-                run_client_timed(&pair.client, &pair.dialer_state, &pair.host, LINE).await?;
-            prev_end = Some(Instant::now());
+                run_client_timed(&pair.client, &pair.dialer_state, &pair.host, line).await?;
+            let spawn_gap = previous_start.map(|start| timed.started_at.duration_since(start));
+            previous_start = Some(timed.started_at);
             ensure!(
                 timed.run.code == 0,
                 "boot {boot} dial #{i}: code {} stderr {:?}",
@@ -357,21 +466,23 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
                 timed.run.stderr
             );
             ensure!(
-                timed.run.stdout == expected_stdout,
+                timed.run.stdout.as_bytes() == [STUB_BANNER, line].concat(),
                 "boot {boot} dial #{i}: stdout {:?}",
                 timed.run.stdout
             );
-            client_runs.push((gap, timed));
+            client_runs.push((spawn_gap, timed));
         }
-        let ipc_gap = prev_end.map(|t| t.elapsed());
-        let ipc_run = ipc_dial_timed(&pair.dialer_state, LINE).await?;
+        let ipc_line = &lines[samples];
+        let ipc_run = ipc_dial_timed(&pair.dialer_state, ipc_line).await?;
+        let ipc_spawn_gap = previous_start.map(|start| ipc_run.started_at.duration_since(start));
+        let expected_ipc_output = [STUB_BANNER, ipc_line].concat();
         ensure!(
             ipc_run.closed.reason == "eof",
             "the IPC-driven session ends on the target's close: {:?}",
             ipc_run.closed
         );
         ensure!(
-            ipc_run.output == expected_output,
+            ipc_run.output == expected_ipc_output,
             "the IPC-driven session saw the banner and its echo: {:?}",
             String::from_utf8_lossy(&ipc_run.output)
         );
@@ -396,59 +507,19 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
                 && issued.iter().filter(|p| p.label == IPC_DIAL_LABEL).count() == 1,
             "boot {boot}: one SshDial mint per dial ({samples} by the client, 1 by the test): {issued:?}"
         );
-        // The signature on every row: one line up, the banner + its echo
-        // down, both directions at EOF — each row is one complete session.
-        ensure!(
-            dialed.iter().all(|p| p.direction == "dialed"
-                && p.peer_device_uuid == TARGET
-                && p.bytes_up == bytes_up
-                && p.bytes_down == bytes_down
-                && p.clean),
-            "boot {boot}: every dialed row carries the one-line signature ({bytes_up} up / {bytes_down} down, clean): {dialed:?}"
-        );
-        ensure!(
-            served.iter().all(|p| p.direction == "served"
-                && p.peer_device_uuid == DIALER
-                && p.bytes_up == bytes_up
-                && p.bytes_down == bytes_down
-                && p.dial_kind.is_empty()),
-            "boot {boot}: every served row carries the signature and no dial_kind: {served:?}"
-        );
-        // The causal facts.
-        ensure!(
-            dialed[0].dial_kind == "cold",
-            "boot {boot}: dial #1 after a fresh boot dials (no connection to the target can pre-exist): {:?}",
-            dialed[0]
-        );
-        ensure!(
-            dialed.iter().any(|p| p.dial_kind == "warm"),
-            "boot {boot}: no dial reused the cached connection — the rig measured no warm open: {dialed:?}"
-        );
-        ensure!(
-            dialed.iter().all(|p| p.path_kind == "direct"),
-            "boot {boot}: loopback iroh is a direct path: {dialed:?}"
-        );
-        ensure!(
-            dialed
-                .iter()
-                .all(|p| p.dial_kind == "warm" || p.dial_kind == "cold"),
-            "boot {boot}: the closed vocabulary: {dialed:?}"
-        );
+        validate_g5_rows(boot, &dialed, &served, &lines)?;
 
-        for (i, ((gap, timed), row)) in client_runs.iter().zip(&dialed).enumerate() {
+        for (i, ((spawn_gap, timed), row)) in client_runs.iter().zip(&dialed).enumerate() {
             let first = timed
                 .spawn_to_first_byte
                 .ok_or_else(|| anyhow!("boot {boot} dial #{}: no first byte", i + 1))?;
             let (first_ms, exit_ms) = (ms(first), ms(timed.spawn_to_exit));
-            match row.dial_kind.as_str() {
-                "warm" => {
-                    warm_first.push(first_ms);
-                    warm_exit.push(exit_ms);
-                }
-                _ => {
-                    cold_first.push(first_ms);
-                    cold_exit.push(exit_ms);
-                }
+            if i == 0 {
+                cold_first.push(first_ms);
+                cold_exit.push(exit_ms);
+            } else {
+                warm_first.push(first_ms);
+                warm_exit.push(exit_ms);
             }
             rows.push(serde_json::json!({
                 "boot": boot,
@@ -458,7 +529,7 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
                 "path_kind": row.path_kind,
                 "client_spawn_to_first_byte_ms": first_ms,
                 "client_spawn_to_exit_ms": exit_ms,
-                "gap_since_prev_dial_ms": gap.map(ms),
+                "spawn_to_previous_spawn_ms": spawn_gap.map(ms),
                 "stream_duration_ms": row.duration_ms,
                 "bytes_up": row.bytes_up,
                 "bytes_down": row.bytes_down,
@@ -488,7 +559,7 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
             "ipc_first_output_us": us(ipc_run.first_output),
             "ipc_echo_us": us(ipc_run.echo),
             "ipc_total_us": us(ipc_run.total),
-            "gap_since_prev_dial_ms": ipc_gap.map(ms),
+            "spawn_to_previous_spawn_ms": ipc_spawn_gap.map(ms),
             "stream_duration_ms": ipc_row.duration_ms,
             "bytes_up": ipc_row.bytes_up,
             "bytes_down": ipc_row.bytes_down,
@@ -517,10 +588,11 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
             "ipc_dial_kinds": ipc_kinds,
             "notes": [
                 "client_* series are ms (spawn → the stand-in's banner = dial-complete + one target→dialer leg; spawn → exit = the whole ProxyCommand life, one line echoed); ipc_* are µs, phased at the wire from a second connection of the test process",
-                "series are labelled by the audit row's dial_kind: cold = the first dial after a fresh boot (and any later dial that had to dial again), warm = a stream opened on the cached connection",
+                "the rig requires the intended series exactly: the first client dial after each fresh boot is cold; all subsequent client dials and the IPC dial are warm; an idle/swept reconnect invalidates the sample instead of being reclassified",
+                "spawn_to_previous_spawn_ms is the interval between consecutive operation starts, not loop overhead after the preceding process exited",
                 "p50/p95/max are nearest-rank over the series (at N = 30, p95 is the second-largest sample)",
                 "direct only: loopback iroh; the relay column is 2.4's on the real pair",
-                "no latency is asserted — the asserts are the row counts, dial #1 cold, ≥ 1 warm, every row direct, and the per-row byte signature",
+                "no latency is asserted — the asserts are the paired row counts, exact cold→warm dial-kind sequence, every row direct, and the unique per-session byte signatures",
             ],
         }),
     );
