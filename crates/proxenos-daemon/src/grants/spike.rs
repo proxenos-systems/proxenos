@@ -1085,6 +1085,39 @@ fn percentiles_ms(samples_us: &[u64]) -> (f64, f64, f64) {
     (rank(0.50), rank(0.95), rank(1.0))
 }
 
+/// Wait from an observed tick until the next occurrence of `target_phase`.
+/// Setup may cross one or more ticks; sleeping the phase itself would shift
+/// from "phase within the cadence" to "time since setup completed".
+fn wait_to_tick_phase(elapsed: Duration, period: Duration, target_phase: Duration) -> Duration {
+    assert!(!period.is_zero() && target_phase < period);
+    let period_ns = period.as_nanos();
+    let current_ns = elapsed.as_nanos() % period_ns;
+    let target_ns = target_phase.as_nanos();
+    let wait_ns = if current_ns <= target_ns {
+        target_ns - current_ns
+    } else {
+        period_ns - current_ns + target_ns
+    };
+    Duration::from_nanos(u64::try_from(wait_ns).expect("one tick fits in u64 nanoseconds"))
+}
+
+fn tick_phase(elapsed: Duration, period: Duration) -> Duration {
+    Duration::from_nanos(
+        u64::try_from(elapsed.as_nanos() % period.as_nanos())
+            .expect("one tick fits in u64 nanoseconds"),
+    )
+}
+
+#[test]
+fn g4_phase_scheduler_wraps_to_the_same_phase_of_the_next_tick() {
+    let tick = Duration::from_millis(500);
+    assert_eq!(
+        wait_to_tick_phase(Duration::from_millis(490), tick, Duration::from_millis(483)),
+        Duration::from_millis(493),
+        "a missed late phase wraps to that phase next tick, not one whole phase after now"
+    );
+}
+
 /// **G4, sampled** — the P2-2 e2e's revoke-mid-session, N times on fresh
 /// splices, timed at the dialer: `install(2k−1, grant)` (admission needs
 /// no tick — the plane updates synchronously) → a production dial + one
@@ -1093,11 +1126,11 @@ fn percentiles_ms(samples_us: &[u64]) -> (f64, f64, f64) {
 /// the wake with the target's tick parked (the sample is the wake → sweep
 /// → close chain, end to end); run B hands it `None` with a short target
 /// tick (the sample is the backstop, tick-bounded: the sweep's own cost
-/// plus the phase offset to the next tick). Left alone, run B's loop is
-/// phase-LOCKED to the tick — every iteration starts right after a
-/// tick-driven teardown — so the revoking install is placed at stratified
-/// offsets `(k−1)·tick/N` after the echo, sweeping the offset space
-/// instead of sampling one point of it. Every dial after
+/// plus the wait to the next tick). Run B first observes one real tick-driven
+/// teardown, then places each revoking install at phase `(k−1)·tick/N`
+/// relative to the previously observed tick. Setup time is folded modulo the
+/// cadence, so a late target wraps to the same phase of the next tick instead
+/// of adding a fixed sleep after the echo. Every dial after
 /// the first is the dead-connection re-dial (the previous connection was
 /// closed by the revocation, so the dial plane must dial again) and its
 /// row is `cold` by the observable — recorded per sample as a fact and
@@ -1106,11 +1139,51 @@ async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &
     let n = baseline_samples();
     let rig = TwoSeatRig::start_with(target_tick).await;
     let mut samples_us = Vec::with_capacity(n);
+    let mut phase_targets_ms = Vec::with_capacity(n);
     let mut phase_offsets_ms = Vec::with_capacity(n);
     let mut dial_kinds = Vec::with_capacity(n);
     let mut teardowns = Vec::with_capacity(n);
+    let mut tick_anchor = None;
+    let seq_offset = if wake {
+        0
+    } else {
+        // A production no-wake teardown is the clock edge. The read observes
+        // it a small constant propagation later and gives subsequent samples
+        // a real cadence anchor instead of an arbitrary rig-start timestamp.
+        rig.install(1, true, false).await;
+        let mut calibration = rig.open_ssh().await;
+        tokio::io::AsyncWriteExt::write_all(&mut calibration.stream, b"ping")
+            .await
+            .expect("write calibration ping");
+        let mut echo = [0u8; 4];
+        tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read_exact(&mut calibration.stream, &mut echo),
+        )
+        .await
+        .expect("the calibration echo returns")
+        .expect("read the calibration echo");
+        rig.install(2, false, false).await;
+        let outcome = tokio::time::timeout(
+            PATIENCE,
+            tokio::io::AsyncReadExt::read(&mut calibration.stream, &mut [0u8; 1]),
+        )
+        .await
+        .expect("the calibration tick tears the splice down");
+        assert!(
+            matches!(outcome, Ok(0)) || outcome.is_err(),
+            "the calibration tick allows no further payload"
+        );
+        tick_anchor = Some(Instant::now());
+        drop(calibration);
+        TwoSeatRig::await_flow_rows(&rig.dialer_audit, "dialed", 1).await;
+        TwoSeatRig::await_flow_rows(&rig.target_audit, "served", 1).await;
+        rig.dialer_audit.0.lock().unwrap().clear();
+        rig.target_audit.0.lock().unwrap().clear();
+        2
+    };
     for k in 1..=n {
-        let seq = 2 * k as u64;
+        let seq = 2 * k as u64 + seq_offset;
         rig.install(seq - 1, true, false).await;
         let mut dialed = rig.open_ssh().await;
         tokio::io::AsyncWriteExt::write_all(&mut dialed.stream, b"ping")
@@ -1126,18 +1199,28 @@ async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &
         .expect("read the echo");
         assert_eq!(&echo, b"ping", "sample {k}: payload crossed both ways");
 
-        // Run B only: de-phase the loop from the tick (see above). Run A's
-        // tick is parked; its sample is the wake chain alone.
-        let phase_offset = if wake {
+        let revocation = grant_set_bytes(&rig.root, seq, false);
+        let revocation_prepared = Instant::now();
+        // Run B only: align to a phase of the observed cadence, not a fixed
+        // delay from this echo. Run A's tick is parked and uses no phase.
+        let phase_target = if wake {
             Duration::ZERO
         } else {
             target_tick.mul_f64((k - 1) as f64 / n as f64)
         };
-        tokio::time::sleep(phase_offset).await;
-        phase_offsets_ms.push(phase_offset.as_secs_f64() * 1e3);
+        if let Some(anchor) = tick_anchor {
+            tokio::time::sleep(wait_to_tick_phase(
+                anchor.elapsed(),
+                target_tick,
+                phase_target,
+            ))
+            .await;
+            phase_offsets_ms.push(tick_phase(anchor.elapsed(), target_tick).as_secs_f64() * 1e3);
+        } else {
+            phase_offsets_ms.push(0.0);
+        }
+        phase_targets_ms.push(phase_target.as_secs_f64() * 1e3);
 
-        let revocation = grant_set_bytes(&rig.root, seq, false);
-        let revocation_prepared = Instant::now();
         let t_install = Instant::now();
         assert!(
             revocation_prepared <= t_install,
@@ -1154,6 +1237,9 @@ async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &
             panic!("sample {k}: the revocation must tear the live splice down within {PATIENCE:?}")
         });
         let install_to_teardown = t_install.elapsed();
+        if !wake {
+            tick_anchor = Some(Instant::now());
+        }
         let saw_eof = matches!(outcome, Ok(0));
         assert!(
             saw_eof || outcome.is_err(),
@@ -1183,6 +1269,7 @@ async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &
             "wake": wake,
             "n": n,
             "samples_us": samples_us,
+            "phase_targets_ms": phase_targets_ms,
             "phase_offsets_ms": phase_offsets_ms,
             "p50_ms": p50_ms,
             "p95_ms": p95_ms,
@@ -1219,7 +1306,7 @@ async fn g4_sampled_tick_backstop_teardown() {
         "g4-run-b-tick-backstop",
         Duration::from_millis(500),
         false,
-        "tick-bounded: the sweep's own cost + the phase offset to the next tick; the revoking installs are placed at stratified offsets (k−1)·tick/N (phase_offsets_ms) so the samples span the offset space; no wake",
+        "tick-bounded: the sweep's own cost + the wait to the next tick; phase_targets_ms are stratified (k−1)·tick/N and phase_offsets_ms are the observed install phases relative to the preceding tick-driven teardown; no wake",
     )
     .await;
 }

@@ -271,8 +271,9 @@ pub(super) async fn wait_installed(
     }
 }
 
-/// Poll tag 99 until the target's plane holds the set at `seq`.
-pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<()> {
+/// Poll tag 99 until the target's plane holds the set at `seq`, returning the
+/// observation time as a phase anchor for the file-poller baseline.
+pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<Instant> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let id = d.req_id();
@@ -287,7 +288,7 @@ pub(super) async fn wait_grant_seq(d: &mut LiveDaemon, seq: u64) -> Result<()> {
             other => bail!("unexpected tag-99 answer: {other:?}"),
         };
         if r.installed_set.as_ref().is_some_and(|s| s.seq == seq) {
-            return Ok(());
+            return Ok(Instant::now());
         }
         ensure!(
             Instant::now() < deadline,
@@ -376,6 +377,9 @@ pub(super) struct Pair {
     /// The target's grant-set file — the real poller's input (C6 writes
     /// later seqs to it).
     pub(super) grant_set_path: std::path::PathBuf,
+    /// Tag-99 observation immediately after the seq-1 file poll installed;
+    /// delivery sampling folds later setup modulo this cadence anchor.
+    pub(super) grant_poll_anchor: Instant,
     /// The dev_software root that signed the snapshot and the seq-1 set;
     /// later sets must come from the same signer.
     pub(super) root: MeshRoot,
@@ -453,7 +457,7 @@ pub(super) async fn boot_pair(
         &grant_set_path,
         grant_set_bytes(&root, &session.user_id, 1, true),
     )?;
-    wait_grant_seq(&mut target, 1).await?;
+    let grant_poll_anchor = wait_grant_seq(&mut target, 1).await?;
 
     let hints_toml: Vec<String> = hints.iter().map(|h| format!("{h:?}")).collect();
     write_config(
@@ -477,6 +481,7 @@ pub(super) async fn boot_pair(
         host_key_pub,
         host: format!("{TARGET}.mesh"),
         grant_set_path,
+        grant_poll_anchor,
         root,
         subject_user: session.user_id,
         _shared: shared,

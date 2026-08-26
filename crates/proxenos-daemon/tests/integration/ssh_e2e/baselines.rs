@@ -65,6 +65,39 @@ fn stats(values: &[f64]) -> serde_json::Value {
     })
 }
 
+/// Delay until `target_phase` recurs relative to an observed poll. Setup can
+/// cross a cadence boundary, so the fixed phase delay used by the first rig
+/// would wrap late samples into a different phase.
+fn wait_to_poll_phase(elapsed: Duration, period: Duration, target_phase: Duration) -> Duration {
+    assert!(!period.is_zero() && target_phase < period);
+    let period_ns = period.as_nanos();
+    let current_ns = elapsed.as_nanos() % period_ns;
+    let target_ns = target_phase.as_nanos();
+    let wait_ns = if current_ns <= target_ns {
+        target_ns - current_ns
+    } else {
+        period_ns - current_ns + target_ns
+    };
+    Duration::from_nanos(u64::try_from(wait_ns).expect("one poll fits in u64 nanoseconds"))
+}
+
+fn poll_phase(elapsed: Duration, period: Duration) -> Duration {
+    Duration::from_nanos(
+        u64::try_from(elapsed.as_nanos() % period.as_nanos())
+            .expect("one poll fits in u64 nanoseconds"),
+    )
+}
+
+#[test]
+fn g4_delivery_phase_scheduler_wraps_to_the_same_phase_of_the_next_poll() {
+    let poll = Duration::from_secs(1);
+    assert_eq!(
+        wait_to_poll_phase(Duration::from_millis(990), poll, Duration::from_millis(966)),
+        Duration::from_millis(976),
+        "a missed late phase wraps to that phase next poll, not one whole phase after now"
+    );
+}
+
 fn short_hostname() -> String {
     let raw = gethostname::gethostname().to_string_lossy().into_owned();
     raw.split('.').next().unwrap_or(&raw).to_owned()
@@ -502,9 +535,9 @@ async fn g5_warm_and_cold_dials_through_the_real_door_and_client() -> Result<()>
 /// sample (one pair, `PROXENOS_BASELINE_SAMPLES` of them): the grant at
 /// seq 2k−1 (seq 1 is the boot's) confirmed installed over tag 99 → a
 /// held `proxenos-ssh dial` against the never-closing echo stand-in, one
-/// line in and its echo out (the session is live; stdin stays open) → a
-/// stratified sleep over one poll period (the C5 phase-lock lesson) →
-/// `t0` → the EMPTY seq-2k set written to the target's file → the client
+/// line in and its echo out (the session is live; stdin stays open) → the
+/// EMPTY seq-2k set prepared outside the clock → align its write to phase
+/// `(k−1)·poll/N` of the observed file-poll cadence → `t0` → write → client
 /// exits → `delivery_to_client_exit_ms`. Causal asserts: the client exits
 /// NON-ZERO within `PATIENCE` with ONE stderr line naming the relay close
 /// (the connection was closed under it — a fault, never `closed{eof}`);
@@ -528,6 +561,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
 
     let mut rows = Vec::new();
     let mut delivery_ms = Vec::new();
+    let mut poll_anchor = pair.grant_poll_anchor;
     for k in 1..=samples {
         let (grant_seq, revoke_seq) = (2 * k as u64 - 1, 2 * k as u64);
         if k > 1 {
@@ -535,7 +569,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
                 &pair.grant_set_path,
                 grant_set_bytes(&pair.root, &pair.subject_user, grant_seq, true),
             )?;
-            wait_grant_seq(&mut pair.target, grant_seq).await?;
+            poll_anchor = wait_grant_seq(&mut pair.target, grant_seq).await?;
         }
         let mut held = spawn_client_held(&pair.client, &pair.dialer_state, &pair.host)?;
         held.stdin.write_all(LINE).await.context("write the line")?;
@@ -550,13 +584,22 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             String::from_utf8_lossy(&echo)
         );
 
-        let phase_offset = poll.mul_f64((k - 1) as f64 / samples as f64);
-        tokio::time::sleep(phase_offset).await;
+        let revocation = grant_set_bytes(&pair.root, &pair.subject_user, revoke_seq, false);
+        let revocation_prepared = Instant::now();
+        let phase_target = poll.mul_f64((k - 1) as f64 / samples as f64);
+        tokio::time::sleep(wait_to_poll_phase(
+            poll_anchor.elapsed(),
+            poll,
+            phase_target,
+        ))
+        .await;
+        let phase_offset = poll_phase(poll_anchor.elapsed(), poll);
         let t_delivery = Instant::now();
-        std::fs::write(
-            &pair.grant_set_path,
-            grant_set_bytes(&pair.root, &pair.subject_user, revoke_seq, false),
-        )?;
+        ensure!(
+            revocation_prepared <= t_delivery,
+            "sample {k}: fixture signing completes before the delivery→exit clock starts"
+        );
+        std::fs::write(&pair.grant_set_path, &revocation)?;
         let status = tokio::time::timeout(PATIENCE, held.child.wait())
             .await
             .map_err(|_| {
@@ -590,6 +633,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             "index": k,
             "grant_seq": grant_seq,
             "revoke_seq": revoke_seq,
+            "phase_target_ms": ms(phase_target),
             "phase_offset_ms": ms(phase_offset),
             "delivery_to_client_exit_ms": ms(delivery_to_exit),
             "client_exit_code": code,
@@ -679,7 +723,7 @@ async fn g4_a_file_delivered_revocation_ends_a_held_client_session() -> Result<(
             "served_clean": served.iter().map(|p| p.clean).collect::<Vec<_>>(),
             "notes": [
                 "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
-                "the revoking writes are placed at stratified offsets (k−1)·poll/N after the echo, so the samples span the poller's phase rather than one point of it",
+                "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 installation, with setup folded modulo the poll cadence",
                 "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature",
             ],
         }),
