@@ -10,10 +10,9 @@
 # PROXENOS_SPIKE_EVIDENCE_DIR is set, renamed into the `M2.3-<host>-*`
 # transcript convention beside the teed nextest output, the two tool
 # self-tests, and a sidecar recording what tree and toolchain produced the
-# numbers. The JSONL record is hand-assembled from these (the M1.1-d
-# precedent; tools/gortyn-m11/run-macos.sh is the shape) and checked by
-# validate-m23-evidence.mjs; nothing here computes a verdict, and nothing
-# here asserts a latency.
+# numbers. assemble-m23-record.mjs turns these inputs into the JSONL record,
+# and validate-m23-evidence.mjs checks it; nothing here computes a verdict,
+# and nothing here asserts a latency.
 #
 #   tools/gortyn-m23/run-baselines.sh [out-dir]   # default: docs/prds/gortyn/results/transcripts
 #   tools/gortyn-m23/run-baselines.sh --self-test # hermetic pipeline accounting
@@ -37,6 +36,9 @@
 #      passing test's stderr, so the legs run `--no-capture` (which also
 #      serializes them — one test at a time is what a latency baseline wants
 #      anyway) and any `skip:` line in the teed output is a hard failure.
+#   3. No evidence is published until every leg passes and a second tree
+#      identity capture matches the first. A source edit during the run cannot
+#      inherit the clean start-of-run sidecar.
 set -euo pipefail
 
 check_pipeline_statuses() {
@@ -79,6 +81,15 @@ js_runtime_version() {
     return 2
   fi
   printf '%s (%s)\n' "$version" "${runtime##*/}"
+}
+
+check_tree_identity_unchanged() {
+  local before="$1" after="$2"
+  if cmp -s "$before" "$after"; then
+    return 0
+  fi
+  echo "error: repository identity changed during baseline collection" >&2
+  return 1
 }
 
 pipeline_self_test() {
@@ -144,6 +155,26 @@ runtime_probe_self_test() {
   echo "run-baselines runtime probe self-test: $checks checks, OK"
 }
 
+tree_identity_self_test() {
+  local checks=0 fake_dir before after
+  fake_dir="$(mktemp -d)"
+  before="$fake_dir/before.json"
+  after="$fake_dir/after.json"
+  printf '%s\n' '{"head":"same","tree_clean":true,"dirty":[]}' > "$before"
+  cp "$before" "$after"
+  check_tree_identity_unchanged "$before" "$after"
+  checks=$((checks + 1))
+  printf '%s\n' '{"head":"different","tree_clean":true,"dirty":[]}' > "$after"
+  if check_tree_identity_unchanged "$before" "$after" >/dev/null 2>&1; then
+    echo "FAIL  a changed collection tree identity was accepted" >&2
+    rm -rf "$fake_dir"
+    return 1
+  fi
+  rm -rf "$fake_dir"
+  checks=$((checks + 1))
+  echo "run-baselines tree identity self-test: $checks checks, OK"
+}
+
 if [[ "${1:-}" == "--self-test" ]]; then
   pipeline_self_test
   knob_self_test
@@ -154,6 +185,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
     exit 2
   fi
   runtime_probe_self_test "$self_test_runtime"
+  tree_identity_self_test
   "$self_test_runtime" "$self_test_here/write-run-sidecar.mjs" --self-test
   exit 0
 fi
@@ -171,8 +203,16 @@ prefix="$out/M2.3-$host"
 samples="$(normalize_knob PROXENOS_BASELINE_SAMPLES "${PROXENOS_BASELINE_SAMPLES:-30}" 2)"
 boots="$(normalize_knob PROXENOS_BASELINE_BOOTS "${PROXENOS_BASELINE_BOOTS:-5}" 1)"
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+publish_stage=""
+cleanup() {
+  rm -rf "$stage"
+  [[ -z "$publish_stage" ]] || rm -rf "$publish_stage"
+}
+trap cleanup EXIT
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+nextest_log="$stage/baselines-nextest.txt"
+probe_log="$stage/probe-self-test.txt"
+scanner_log="$stage/scan-self-test.txt"
 
 js_runtime="$(command -v node || command -v bun || true)"
 if [[ -z "$js_runtime" ]]; then
@@ -202,32 +242,32 @@ PROXENOS_SPIKE_EVIDENCE_DIR="$stage" \
 PROXENOS_LIVE_SSH_TESTS=1 \
   cargo nextest run -p proxenos-daemon --no-capture --no-fail-fast \
     -E 'test(/grants::spike::g4_sampled|ssh_e2e::baselines::/)' \
-    2>&1 | perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' | tee "$prefix-baselines-nextest.txt"
+    2>&1 | perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' | tee "$nextest_log"
 nextest_statuses=("${PIPESTATUS[@]}")
 set -e
 if check_pipeline_statuses "baseline nextest → ANSI filter → tee" "${nextest_statuses[@]}"; then
   :
 else
   pipeline_rc=$?
-  echo "error: baseline collection failed — see $prefix-baselines-nextest.txt" >&2
+  echo "error: baseline collection failed — see the transcript above" >&2
   exit "$pipeline_rc"
 fi
-if grep -n 'skip:' "$prefix-baselines-nextest.txt"; then
+if grep -n 'skip:' "$nextest_log"; then
   echo "error: a leg self-skipped inside a green run (above) — the collection is incomplete" >&2
   exit 1
 fi
-summary_line="$(grep -E '^\s*Summary' "$prefix-baselines-nextest.txt" | tail -1 | sed 's/^[[:space:]]*//' || true)"
+summary_line="$(grep -E '^\s*Summary' "$nextest_log" | tail -1 | sed 's/^[[:space:]]*//' || true)"
 
 echo "== $host: rtt-probe.mjs --self-test =="
 set +e
-"$js_runtime" tools/gortyn-m23/rtt-probe.mjs --self-test 2>&1 | tee "$prefix-probe-self-test.txt"
+"$js_runtime" tools/gortyn-m23/rtt-probe.mjs --self-test 2>&1 | tee "$probe_log"
 probe_statuses=("${PIPESTATUS[@]}")
 set -e
 check_pipeline_statuses "RTT self-test → tee" "${probe_statuses[@]}"
 
 echo "== $host: scan-ssh-exposure.sh --self-test =="
 set +e
-tools/fleet/scan-ssh-exposure.sh --self-test 2>&1 | tee "$prefix-scan-self-test.txt"
+tools/fleet/scan-ssh-exposure.sh --self-test 2>&1 | tee "$scanner_log"
 scanner_statuses=("${PIPESTATUS[@]}")
 set -e
 check_pipeline_statuses "scanner self-test → tee" "${scanner_statuses[@]}"
@@ -249,7 +289,6 @@ for f in "${expected[@]}"; do
     echo "error: leg evidence missing: $stage/$f" >&2
     exit 1
   fi
-  cp "$stage/$f" "$prefix-$f"
 done
 
 case "$(uname -s)" in
@@ -269,8 +308,15 @@ js_v="$(js_runtime_version "$js_runtime")"
 : "${kernel_v:?uname -sr printed nothing}" "${rustc_v:?rustc -V printed nothing}" \
   "${nextest_v:?cargo nextest --version printed nothing}" "${ssh_v:?ssh -V printed nothing}" \
   "${js_v:?JavaScript runtime --version printed nothing}"
+tree_identity_after="$stage/tree-identity-after.json"
 "$js_runtime" "$here/write-run-sidecar.mjs" \
-  --out "$prefix-run.json" \
+  --capture-tree "$tree_identity_after" \
+  --fallback-head "${PROXENOS_BASELINE_HEAD:-unknown}" \
+  --fallback-tree-clean "${PROXENOS_BASELINE_TREE_CLEAN:-unknown}" \
+  --fallback-dirty "${PROXENOS_BASELINE_DIRTY:-[]}"
+check_tree_identity_unchanged "$tree_identity" "$tree_identity_after"
+"$js_runtime" "$here/write-run-sidecar.mjs" \
+  --out "$stage/run.json" \
   --tree-identity "$tree_identity" \
   --host "$host" \
   --os "$os" \
@@ -285,6 +331,23 @@ js_v="$(js_runtime_version "$js_runtime")"
   --boots "$boots" \
   --nextest-summary "$summary_line" \
   --evidence-files "${expected[*]}"
+
+# Publish only complete evidence. First copy the whole set to the output
+# filesystem; then invalidate any old sidecar, atomically rename each artifact,
+# and install the new sidecar last. An interrupted publication cannot leave a
+# partial new set paired with an old sidecar. Until this point the output
+# directory is untouched, so the end-of-run git capture does not see the
+# runner's own transcript writes as a dirty source tree.
+publish_stage="$(mktemp -d "$out/.M2.3-$host.publish.XXXXXX")"
+for f in "${expected[@]}" baselines-nextest.txt probe-self-test.txt scan-self-test.txt; do
+  cp "$stage/$f" "$publish_stage/$f"
+done
+cp "$stage/run.json" "$publish_stage/run.json"
+rm -f "$prefix-run.json"
+for f in "${expected[@]}" baselines-nextest.txt probe-self-test.txt scan-self-test.txt; do
+  mv "$publish_stage/$f" "$prefix-$f"
+done
+mv "$publish_stage/run.json" "$prefix-run.json"
 
 echo "== collected =="
 ls -l "$prefix"-*
