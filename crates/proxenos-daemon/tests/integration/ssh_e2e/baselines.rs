@@ -818,6 +818,25 @@ fn workspace_root() -> Result<PathBuf> {
     Ok(root)
 }
 
+fn probe_output_path(temporary_dir: &Path, evidence_dir: Option<&Path>, name: &str) -> PathBuf {
+    evidence_dir.unwrap_or(temporary_dir).join(name)
+}
+
+#[test]
+fn g6_raw_probe_outputs_follow_the_evidence_custody_path() {
+    let temporary = Path::new("temporary");
+    let evidence = Path::new("evidence");
+    assert_eq!(
+        probe_output_path(temporary, None, "samples.jsonl"),
+        temporary.join("samples.jsonl")
+    );
+    assert_eq!(
+        probe_output_path(temporary, Some(evidence), "samples.jsonl"),
+        evidence.join("samples.jsonl"),
+        "a collection run must place raw samples outside the self-deleting TempDir"
+    );
+}
+
 /// **G6 — the local twin of the relay-RTT harness (opt-in, DIRECT only).**
 /// The C7 probe pointed at a stock `ssh -F <cfg> target cat` through the
 /// REAL ProxyCommand over the local pair (the 2.2 live rig: a real sshd,
@@ -859,8 +878,18 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
     let mut pair = boot_pair(client, sshd.port, &sshd.host_key_pub_contents).await?;
     let config = enable_derived_ssh_config(&pair, live.path(), &sshd.client_key, &user).await?;
 
-    let samples_path = live.path().join("g6-samples.jsonl");
-    let phases_path = live.path().join("g6-phases.jsonl");
+    let evidence_dir = std::env::var_os("PROXENOS_SPIKE_EVIDENCE_DIR").map(PathBuf::from);
+    if let Some(dir) = &evidence_dir {
+        ensure!(
+            dir.is_dir(),
+            "PROXENOS_SPIKE_EVIDENCE_DIR is not a directory: {}",
+            dir.display()
+        );
+    }
+    let samples_path =
+        probe_output_path(live.path(), evidence_dir.as_deref(), "g6-rtt-samples.jsonl");
+    let phases_path =
+        probe_output_path(live.path(), evidence_dir.as_deref(), "g6-rtt-phases.jsonl");
     let run = tokio::time::timeout(
         PATIENCE * 2,
         tokio::process::Command::new(&runtime)
@@ -906,6 +935,15 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
         summary["exit"]["code"] == 0,
         "ssh exits 0 after the probe closes stdin (cat's EOF): {summary}"
     );
+    for (label, path) in [("samples", &samples_path), ("phases", &phases_path)] {
+        let metadata = std::fs::metadata(path)
+            .with_context(|| format!("the probe retained its raw {label} at {}", path.display()))?;
+        ensure!(
+            metadata.len() > 0,
+            "the probe's raw {label} file is non-empty: {}",
+            path.display()
+        );
+    }
 
     let (dialed, issued, served) = closed_rows(&mut pair).await?;
     ensure!(
@@ -957,12 +995,15 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
             "bytes_per_keystroke_down": per_keystroke(row.bytes_down),
             "served_bytes_up": served[0].bytes_up,
             "served_bytes_down": served[0].bytes_down,
+            "raw_samples_file": "g6-rtt-samples.jsonl",
+            "raw_phases_file": "g6-rtt-phases.jsonl",
             "cost_model": {
                 "formula": "relay egress per session ≈ keystrokes × (bytes_per_keystroke_up + bytes_per_keystroke_down), the door's tallies at the SSH transport layer (KEX, MAC, padding included); the relay's budget is the provider allowance (ADR 0028, the H3c rule) — 2.4 fills the relay column and the per-seat monthly figure on the real pair",
                 "filled_in": "2.4",
             },
             "notes": [
                 "the probe's session is the pair's FIRST dial (no warm-up), so dial_kind is cold and the byte tallies include the SSH handshake",
+                "collection mode retains the probe's line-level RTT samples and phase marks beside this aggregate; the default gate keeps them in its temporary directory",
                 "bytes are the door's own dialed-row tallies (client→target up, target→client down), not the probe's payload count: one keystroke line is 2–4 bytes of payload and ~36+ bytes on the wire each way",
                 "no RTT is asserted — the asserts are survived, nothing lost, one row per end, direct",
             ],

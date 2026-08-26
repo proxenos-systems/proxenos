@@ -115,7 +115,15 @@ test "${PIPESTATUS[0]}" = 0
 echo "== $host: collect =="
 # Every leg emits exactly one file; a missing one means a leg ran without
 # recording, which is the same failure as a skip.
-expected=(g5.json g4-delivery.json g4-run-a-install-wake.json g4-run-b-tick-backstop.json g6-local.json)
+expected=(
+  g5.json
+  g4-delivery.json
+  g4-run-a-install-wake.json
+  g4-run-b-tick-backstop.json
+  g6-local.json
+  g6-rtt-samples.jsonl
+  g6-rtt-phases.jsonl
+)
 for f in "${expected[@]}"; do
   if [[ ! -s "$stage/$f" ]]; then
     echo "error: leg evidence missing: $stage/$f" >&2
