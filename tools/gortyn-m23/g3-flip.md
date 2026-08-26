@@ -97,16 +97,26 @@ block drop out quick inet6 proto udp from any to <odin v6>
 --restore-cmd 'pfctl -a g3 -F all'
 ```
 
-Verify the block actually bites before trusting the run: during the
-flipped window `proxenos-ssh`'s dialed row must come back `path_kind:
-relay` or `mixed` (the audit read after the session), never `direct`.
+For this mechanism, keep the UDP block installed until the measured SSH
+session has closed: use `--restore-at 190` with the 180-second run above.
+The probe's guaranteed restoration runs the command during teardown after
+the child exits. This ordering matters because the dialer's audit row records
+the path only when the stream opens; it cannot prove a later migration.
+
+Verify the block actually bit by reading the **target's served**
+`ssh.stream_closed` row after the session. Its open+close observation must be
+`path_kind: mixed` (a direct open that closed on relay) or `relay`, never
+`direct`. A dialed row that says `direct` is expected for a stream that opened
+direct and migrated later; do not use it as the migration proof.
 
 ## What to record (per run)
 
 - The three files above (summary JSON, samples JSONL, phases JSONL).
-- The dialed `ssh.stream_closed` row (both ends): `path_kind`,
-  `bytes_up/down`, `duration_ms`, `clean`, `dial_kind` — read after the
-  session over `QueryAudit`.
+- The paired `ssh.stream_closed` rows read after the session over
+  `QueryAudit`: the dialer's `direction: dialed` row and the target's
+  `direction: served` row, including `path_kind`, `bytes_up/down`,
+  `duration_ms`, `clean`, and `dial_kind`. For mechanism B, the served row is
+  the path-migration proof described above.
 - In the M2.4 JSONL row: `mechanism` (A | B), `direct_block_mechanism`
   (B: the rule text), `tunnel_down_verified: true`, the iPhone carrier
   (name only), and the summary's `max_inter_echo_gap_ms`,
