@@ -1,53 +1,17 @@
 {
   "anchor_poll_ms": 10,
-  "anchor_uncertainty_max_ms": 12.312691000000001,
+  "anchor_uncertainty_max_ms": 13.498467,
   "delivery_to_client_exit": {
-    "max": 997.797097,
+    "max": 991.190256,
     "n": 30,
-    "p50": 496.666127,
-    "p95": 965.358082
+    "p50": 492.070014,
+    "p95": 962.1621230000001
   },
   "dialed_rows": [
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 1646,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 985,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 986,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 982,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 979,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 984,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 981,
+      "duration_ms": 1651,
       "path_kind": "direct"
     },
     {
@@ -59,85 +23,7 @@
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 987,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 985,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
       "duration_ms": 981,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 980,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 985,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 984,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 980,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 984,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 983,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 976,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 980,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 986,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 987,
-      "path_kind": "direct"
-    },
-    {
-      "clean": false,
-      "dial_kind": "cold",
-      "duration_ms": 985,
       "path_kind": "direct"
     },
     {
@@ -149,25 +35,25 @@
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 982,
+      "duration_ms": 978,
       "path_kind": "direct"
     },
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 989,
+      "duration_ms": 986,
       "path_kind": "direct"
     },
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 987,
+      "duration_ms": 978,
       "path_kind": "direct"
     },
     {
       "clean": false,
       "dial_kind": "cold",
-      "duration_ms": 981,
+      "duration_ms": 978,
       "path_kind": "direct"
     },
     {
@@ -179,7 +65,121 @@
     {
       "clean": false,
       "dial_kind": "cold",
+      "duration_ms": 984,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 984,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 984,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 979,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 977,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 980,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 979,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 980,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 988,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
       "duration_ms": 981,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 978,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 981,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 979,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 977,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 980,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 980,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 988,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 978,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 980,
+      "path_kind": "direct"
+    },
+    {
+      "clean": false,
+      "dial_kind": "cold",
+      "duration_ms": 978,
       "path_kind": "direct"
     },
     {
@@ -257,338 +257,338 @@
   "n": 30,
   "notes": [
     "delivery_to_client_exit_ms = the seq-2k EMPTY set written to the target's grant-set file → the held proxenos-ssh process exits: file poll (≤ snapshot_poll_secs) + install + wake + sweep + the door's close frame + process exit",
-    "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 OBSERVATION of the install, with setup folded modulo the poll cadence — that observation is late by at most the row's anchor_uncertainty_ms (the gap between the last negative tag-99 poll and the positive one; polled every anchor_poll_ms), so the true phase is at most that much LATER than recorded",
+    "phase_target_ms is the stratified (k−1)·poll/N target; phase_offset_ms is the observed write phase relative to the preceding tag-99 OBSERVATION of the install, with setup folded modulo the poll cadence — that observation is late by at most the row's anchor_uncertainty_ms (from the start of file delivery, or the start of the last tag-99 query that returned negative, through the positive response; polled every anchor_poll_ms), so the true phase is at most that much LATER than recorded",
     "no latency is asserted — the asserts are the non-zero exit within PATIENCE, the one stderr line, the installed seqs and revocations, the row counts and the per-row signature"
   ],
   "os": "linux",
   "samples": [
     {
-      "anchor_uncertainty_ms": 11.860797,
+      "anchor_uncertainty_ms": 12.715294,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 997.797097,
+      "delivery_to_client_exit_ms": 991.190256,
       "grant_seq": 1,
       "index": 1,
-      "phase_offset_ms": 1.9664069999999998,
+      "phase_offset_ms": 1.626449,
       "phase_target_ms": 0.0,
       "revoke_seq": 2
     },
     {
-      "anchor_uncertainty_ms": 12.133266,
+      "anchor_uncertainty_ms": 12.469396000000001,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 965.358082,
+      "delivery_to_client_exit_ms": 962.1621230000001,
       "grant_seq": 3,
       "index": 2,
-      "phase_offset_ms": 35.422975,
+      "phase_offset_ms": 34.419447,
       "phase_target_ms": 33.333333,
       "revoke_seq": 4
     },
     {
-      "anchor_uncertainty_ms": 11.540208999999999,
+      "anchor_uncertainty_ms": 12.404955000000001,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 931.533359,
+      "delivery_to_client_exit_ms": 926.276969,
       "grant_seq": 5,
       "index": 3,
-      "phase_offset_ms": 68.152033,
+      "phase_offset_ms": 67.998087,
       "phase_target_ms": 66.666667,
       "revoke_seq": 6
     },
     {
-      "anchor_uncertainty_ms": 11.844377,
+      "anchor_uncertainty_ms": 12.567709,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 894.043545,
+      "delivery_to_client_exit_ms": 889.299174,
       "grant_seq": 7,
       "index": 4,
-      "phase_offset_ms": 101.095721,
+      "phase_offset_ms": 100.530241,
       "phase_target_ms": 100.0,
       "revoke_seq": 8
     },
     {
-      "anchor_uncertainty_ms": 11.688516,
+      "anchor_uncertainty_ms": 12.563652,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 858.1415559999999,
+      "delivery_to_client_exit_ms": 856.361443,
       "grant_seq": 9,
       "index": 5,
-      "phase_offset_ms": 134.429467,
+      "phase_offset_ms": 135.51200799999998,
       "phase_target_ms": 133.333333,
       "revoke_seq": 10
     },
     {
-      "anchor_uncertainty_ms": 11.731917999999999,
+      "anchor_uncertainty_ms": 12.410326,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 828.256537,
+      "delivery_to_client_exit_ms": 831.079972,
       "grant_seq": 11,
       "index": 6,
-      "phase_offset_ms": 168.26753399999998,
+      "phase_offset_ms": 168.29718499999998,
       "phase_target_ms": 166.666667,
       "revoke_seq": 12
     },
     {
-      "anchor_uncertainty_ms": 12.04993,
+      "anchor_uncertainty_ms": 12.517616,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 792.157019,
+      "delivery_to_client_exit_ms": 788.713129,
       "grant_seq": 13,
       "index": 7,
-      "phase_offset_ms": 201.54776099999998,
+      "phase_offset_ms": 202.203044,
       "phase_target_ms": 200.0,
       "revoke_seq": 14
     },
     {
-      "anchor_uncertainty_ms": 11.849176,
+      "anchor_uncertainty_ms": 12.353399,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 761.153932,
+      "delivery_to_client_exit_ms": 757.004412,
       "grant_seq": 15,
       "index": 8,
-      "phase_offset_ms": 235.057675,
+      "phase_offset_ms": 235.026183,
       "phase_target_ms": 233.333333,
       "revoke_seq": 16
     },
     {
-      "anchor_uncertainty_ms": 11.584172,
+      "anchor_uncertainty_ms": 13.498467,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 733.2722729999999,
+      "delivery_to_client_exit_ms": 726.259443,
       "grant_seq": 17,
       "index": 9,
-      "phase_offset_ms": 267.167056,
+      "phase_offset_ms": 267.226988,
       "phase_target_ms": 266.666667,
       "revoke_seq": 18
     },
     {
-      "anchor_uncertainty_ms": 10.659245,
+      "anchor_uncertainty_ms": 12.503038,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 698.747514,
+      "delivery_to_client_exit_ms": 694.6674830000001,
       "grant_seq": 19,
       "index": 10,
-      "phase_offset_ms": 301.057331,
+      "phase_offset_ms": 301.759267,
       "phase_target_ms": 300.0,
       "revoke_seq": 20
     },
     {
-      "anchor_uncertainty_ms": 11.83032,
+      "anchor_uncertainty_ms": 12.436694,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 658.115015,
+      "delivery_to_client_exit_ms": 661.0332719999999,
       "grant_seq": 21,
       "index": 11,
-      "phase_offset_ms": 334.464455,
+      "phase_offset_ms": 335.527008,
       "phase_target_ms": 333.333333,
       "revoke_seq": 22
     },
     {
-      "anchor_uncertainty_ms": 11.71176,
+      "anchor_uncertainty_ms": 12.463444,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 625.6339800000001,
+      "delivery_to_client_exit_ms": 629.99831,
       "grant_seq": 23,
       "index": 12,
-      "phase_offset_ms": 368.112337,
+      "phase_offset_ms": 367.68180900000004,
       "phase_target_ms": 366.666667,
       "revoke_seq": 24
     },
     {
-      "anchor_uncertainty_ms": 11.554606,
+      "anchor_uncertainty_ms": 12.28961,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 596.5788309999999,
+      "delivery_to_client_exit_ms": 591.885629,
       "grant_seq": 25,
       "index": 13,
-      "phase_offset_ms": 402.179012,
+      "phase_offset_ms": 401.392342,
       "phase_target_ms": 400.0,
       "revoke_seq": 26
     },
     {
-      "anchor_uncertainty_ms": 10.832008,
+      "anchor_uncertainty_ms": 13.162288,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 562.218177,
+      "delivery_to_client_exit_ms": 554.351037,
       "grant_seq": 27,
       "index": 14,
-      "phase_offset_ms": 434.628407,
+      "phase_offset_ms": 435.006969,
       "phase_target_ms": 433.333333,
       "revoke_seq": 28
     },
     {
-      "anchor_uncertainty_ms": 11.811956,
+      "anchor_uncertainty_ms": 12.406398000000001,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 526.458293,
+      "delivery_to_client_exit_ms": 525.326008,
       "grant_seq": 29,
       "index": 15,
-      "phase_offset_ms": 467.772448,
+      "phase_offset_ms": 467.674437,
       "phase_target_ms": 466.66666699999996,
       "revoke_seq": 30
     },
     {
-      "anchor_uncertainty_ms": 11.699677000000001,
+      "anchor_uncertainty_ms": 12.415113999999999,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 496.666127,
+      "delivery_to_client_exit_ms": 492.070014,
       "grant_seq": 31,
       "index": 16,
-      "phase_offset_ms": 501.154124,
+      "phase_offset_ms": 501.40170100000006,
       "phase_target_ms": 500.0,
       "revoke_seq": 32
     },
     {
-      "anchor_uncertainty_ms": 11.841993,
+      "anchor_uncertainty_ms": 12.27351,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 462.355188,
+      "delivery_to_client_exit_ms": 460.600984,
       "grant_seq": 33,
       "index": 17,
-      "phase_offset_ms": 534.823346,
+      "phase_offset_ms": 534.628383,
       "phase_target_ms": 533.3333329999999,
       "revoke_seq": 34
     },
     {
-      "anchor_uncertainty_ms": 11.771661,
+      "anchor_uncertainty_ms": 12.041427,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 422.60829,
+      "delivery_to_client_exit_ms": 431.73938899999996,
       "grant_seq": 35,
       "index": 18,
-      "phase_offset_ms": 567.9327830000001,
+      "phase_offset_ms": 568.440387,
       "phase_target_ms": 566.666667,
       "revoke_seq": 36
     },
     {
-      "anchor_uncertainty_ms": 11.785327,
+      "anchor_uncertainty_ms": 12.831311,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 392.782904,
+      "delivery_to_client_exit_ms": 392.35726900000003,
       "grant_seq": 37,
       "index": 19,
-      "phase_offset_ms": 601.2192309999999,
+      "phase_offset_ms": 602.201227,
       "phase_target_ms": 600.0,
       "revoke_seq": 38
     },
     {
-      "anchor_uncertainty_ms": 12.312691000000001,
+      "anchor_uncertainty_ms": 12.344012,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 365.940894,
+      "delivery_to_client_exit_ms": 354.95904900000005,
       "grant_seq": 39,
       "index": 20,
-      "phase_offset_ms": 634.595778,
+      "phase_offset_ms": 635.1303419999999,
       "phase_target_ms": 633.333333,
       "revoke_seq": 40
     },
     {
-      "anchor_uncertainty_ms": 12.298755,
+      "anchor_uncertainty_ms": 12.543985000000001,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 332.65826300000003,
+      "delivery_to_client_exit_ms": 326.927285,
       "grant_seq": 41,
       "index": 21,
-      "phase_offset_ms": 667.967965,
+      "phase_offset_ms": 668.260352,
       "phase_target_ms": 666.666667,
       "revoke_seq": 42
     },
     {
-      "anchor_uncertainty_ms": 10.546906,
+      "anchor_uncertainty_ms": 12.509070000000001,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 298.286351,
+      "delivery_to_client_exit_ms": 291.91397800000004,
       "grant_seq": 43,
       "index": 22,
-      "phase_offset_ms": 701.3256759999999,
+      "phase_offset_ms": 701.181202,
       "phase_target_ms": 700.0,
       "revoke_seq": 44
     },
     {
-      "anchor_uncertainty_ms": 11.874001999999999,
+      "anchor_uncertainty_ms": 12.381981999999999,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 255.408468,
+      "delivery_to_client_exit_ms": 256.440364,
       "grant_seq": 45,
       "index": 23,
-      "phase_offset_ms": 734.2517819999999,
+      "phase_offset_ms": 734.719606,
       "phase_target_ms": 733.333333,
       "revoke_seq": 46
     },
     {
-      "anchor_uncertainty_ms": 11.692734,
+      "anchor_uncertainty_ms": 12.192729,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 227.016768,
+      "delivery_to_client_exit_ms": 226.15295,
       "grant_seq": 47,
       "index": 24,
-      "phase_offset_ms": 767.85486,
+      "phase_offset_ms": 767.459628,
       "phase_target_ms": 766.666667,
       "revoke_seq": 48
     },
     {
-      "anchor_uncertainty_ms": 11.751644,
+      "anchor_uncertainty_ms": 12.193231,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 199.38999299999998,
+      "delivery_to_client_exit_ms": 191.398788,
       "grant_seq": 49,
       "index": 25,
-      "phase_offset_ms": 802.2636829999999,
+      "phase_offset_ms": 801.753642,
       "phase_target_ms": 800.0,
       "revoke_seq": 50
     },
     {
-      "anchor_uncertainty_ms": 12.008222,
+      "anchor_uncertainty_ms": 12.508719,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 165.588605,
+      "delivery_to_client_exit_ms": 164.621825,
       "grant_seq": 51,
       "index": 26,
-      "phase_offset_ms": 834.732514,
+      "phase_offset_ms": 835.339062,
       "phase_target_ms": 833.333333,
       "revoke_seq": 52
     },
     {
-      "anchor_uncertainty_ms": 11.646358000000001,
+      "anchor_uncertainty_ms": 12.264312,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 128.091106,
+      "delivery_to_client_exit_ms": 124.030336,
       "grant_seq": 53,
       "index": 27,
-      "phase_offset_ms": 867.680611,
+      "phase_offset_ms": 868.087162,
       "phase_target_ms": 866.666667,
       "revoke_seq": 54
     },
     {
-      "anchor_uncertainty_ms": 11.67964,
+      "anchor_uncertainty_ms": 12.200403999999999,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 91.31057700000001,
+      "delivery_to_client_exit_ms": 93.384753,
       "grant_seq": 55,
       "index": 28,
-      "phase_offset_ms": 901.620177,
+      "phase_offset_ms": 901.5537009999999,
       "phase_target_ms": 900.0,
       "revoke_seq": 56
     },
     {
-      "anchor_uncertainty_ms": 11.719053,
+      "anchor_uncertainty_ms": 12.098554,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 60.21554,
+      "delivery_to_client_exit_ms": 56.695467,
       "grant_seq": 57,
       "index": 29,
-      "phase_offset_ms": 934.419196,
+      "phase_offset_ms": 935.103744,
       "phase_target_ms": 933.333333,
       "revoke_seq": 58
     },
     {
-      "anchor_uncertainty_ms": 11.778585,
+      "anchor_uncertainty_ms": 12.304476999999999,
       "client_exit_code": 255,
       "client_stderr": "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
-      "delivery_to_client_exit_ms": 24.416161,
+      "delivery_to_client_exit_ms": 23.069561999999998,
       "grant_seq": 59,
       "index": 30,
-      "phase_offset_ms": 967.793617,
+      "phase_offset_ms": 967.834793,
       "phase_target_ms": 966.6666670000001,
       "revoke_seq": 60
     }

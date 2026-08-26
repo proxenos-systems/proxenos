@@ -6,7 +6,7 @@
 > threat-model-review debts N5/N10/N12, ADR 0031 forward alignment) and
 > 2026-08-25 (PR #288 review: decision 3's match-pass annotation, the
 > OpenSSH version floor) and 2026-08-26 (gortyn/2.3: the first baselines,
-> re-collected after the review round —
+> re-collected after two review rounds —
 > the G4 bracket split + the G3/G5/G6 annotations under §Increments and
 > gates).
 > Owner: DD. Peer deliverable to
@@ -177,7 +177,7 @@ transit paid relay egress. Latency targets finalize after first baselines
 (house rule).
 
 - *Baseline annotations (2026-08-26, gortyn/2.3 C11 — re-collected on
-  `4e61901` after the review round; evidence `results/M2.3.jsonl` +
+  `2cd3dcc` after the second review round; evidence `results/M2.3.jsonl` +
   `results/M2.3-baselines.md`; thor and odin (loopback pair or in-process), N
   = 30, p95 nearest-rank; every bracket below is a PROPOSAL, ratified or moved
   at the 2.4 close):*
@@ -194,27 +194,29 @@ transit paid relay egress. Latency targets finalize after first baselines
     tethered pair.
   - **G4 — SPLIT.** The single `≤ [target 2] s` conflated two phases. (a)
     *install → teardown*, the install-triggered sweep's own cost (fixture
-    signing outside the clock): measured p95 0.88 / 1.22 ms (thor / odin) via
-    the wake, and p95 479 / 481 ms on a 500 ms tick for the no-wake backstop,
+    signing outside the clock): measured p95 0.82 / 1.15 ms (thor / odin) via
+    the wake, and p95 482 / 482 ms on a 500 ms tick for the no-wake backstop,
     sampled at stratified phases of the observed cadence — **[proposed ≤ 250
     ms p95 via the wake; backstop ≤ one tick + 250 ms]**. (b) *delivery →
     teardown*, the revoking set reaching the target (today the file poller,
-    `snapshot_poll_secs` default 5 s): measured p95 0.96 / 0.97 s at a 1 s
-    poll (the phase anchor a tag-99 observation late by ≤ 14.8 / 12.3 ms,
-    disclosed per row) — **poll/push-bound: ≤ `snapshot_poll_secs` + 1 s,
-    RECORDED not gated**; at the fleet default this phase alone exceeds 2 s,
-    and only coordinator carriage (push) changes it.
+    `snapshot_poll_secs` default 5 s): measured p95 0.96 / 0.96 s at a 1 s
+    poll (the phase anchor a tag-99 observation late by ≤ 17.1 / 13.5 ms — a
+    strict bound from the last negative query's START — disclosed per row) —
+    **poll/push-bound: ≤ `snapshot_poll_secs` + 1 s, RECORDED not gated**; at
+    the fleet default this phase alone exceeds 2 s, and only coordinator
+    carriage (push) changes it.
   - **G5** — warm stream-open overhead (the door: tag 102 → `SshDialResponse`)
-    p95 2.66 / 1.21 ms — **[proposed ≤ 10 ms p95 warm: the bracket
-    confirmed]**; client-observed warm TTFB p95 13.0 / 9.29 ms (every session
+    p95 1.32 / 1.06 ms — **[proposed ≤ 10 ms p95 warm: the bracket
+    confirmed]**; client-observed warm TTFB p95 12.0 / 9.17 ms (every session
     carrying its own byte signature, the cohort shape required). Cold dial
-    DIRECT at loopback p95 14.6 / 9.67 ms is the FLOOR of the chain, not a
+    DIRECT at loopback p95 14.8 / 9.33 ms is the FLOOR of the chain, not a
     fleet estimate — **[≤ 300 ms p95 direct stays bracketed until the 2.4
     real-pair number; relay: measure]**.
-  - **G6** — the direct local twin is recorded: RTT median 2.20 / 2.13 ms, p95
-    2.94 / 2.37 ms (raw samples retained); the SSH byte model is fixed +
-    marginal — a zero-input control session of ≈ 7,636 / 7,540 B plus ≈ 43.8
-    up + 43.6 down / 43.6 up + 43.6 down B per keystroke at the transport
+  - **G6** — the direct local twin is recorded (control `cold` / sampled
+    `warm` by the audit rows, both structured): RTT median 1.65 / 2.05 ms, p95
+    2.25 / 2.34 ms (raw samples retained); the SSH byte model is fixed +
+    marginal — a zero-input control session of ≈ 7,636 / 7,444 B plus ≈ 43.8
+    up + 43.6 down / 44.1 up + 43.6 down B per keystroke at the transport
     layer (the cost-model input; the earlier whole-session quotient is
     withdrawn); the relay column is 2.4's on the real pair.
 

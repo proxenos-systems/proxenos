@@ -309,6 +309,7 @@ function validateG6(document, rawRows, phaseRows, host) {
   assert.equal(document.echoed, document.keystrokes);
   assert.equal(document.path_kind, "direct");
   assert.equal(document.dial_kind, "warm", `${host}: the sampled session rides the control's connection`);
+  assert.equal(document.control_dial_kind, "cold", `${host}: the control session establishes the connection`);
   assert.equal(rawRows.length, document.keystrokes, `${host}: one raw row per keystroke`);
   for (let i = 0; i < rawRows.length; i++) {
     const row = rawRows[i];
@@ -566,7 +567,7 @@ function runSelfTest() {
   assert.throws(() => validateG4Run({ ...g4a, phase_offsets_ms: [0, 5] }, "h", 2, { wake: true, tickMs: 3_600_000 }), /no phase placement/);
   checks++;
   const g6 = {
-    host: "h", leg: "g6-local-direct", echoes_lost: 0, echoed: 2, keystrokes: 2, path_kind: "direct", dial_kind: "warm",
+    host: "h", leg: "g6-local-direct", echoes_lost: 0, echoed: 2, keystrokes: 2, path_kind: "direct", dial_kind: "warm", control_dial_kind: "cold",
     interval_ms: 100, raw_samples_file: "g6-rtt-samples.jsonl", raw_phases_file: "g6-rtt-phases.jsonl",
     direct: { median_ms: 1, p95_ms: 2, max_ms: 2, n: 2 },
     zero_input_control_bytes_up: 100, sampled_session_bytes_up: 200, marginal_bytes_per_keystroke_up: 50, served_sampled_bytes_up: 200,
@@ -583,6 +584,8 @@ function runSelfTest() {
   validateG6(g6, raw, phases, "h");
   checks++;
   assert.throws(() => validateG6({ ...g6, marginal_bytes_per_keystroke_up: 62.5 }, raw, phases, "h"), /marginal up recomputes/);
+  checks++;
+  assert.throws(() => validateG6({ ...g6, control_dial_kind: "warm" }, raw, phases, "h"), /control session establishes/);
   checks++;
   assert.throws(() => validateG6(g6, [raw[0]], phases, "h"), /one raw row per keystroke/);
   checks++;
