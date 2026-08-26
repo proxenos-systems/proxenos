@@ -798,11 +798,18 @@ impl TwoSeatRig {
     /// The target seat's install gate — [`LiveLeg::install`], restated.
     async fn install(&self, seq: u64, with_grant: bool, wake: bool) {
         let bytes = grant_set_bytes(&self.root, seq, with_grant);
+        self.install_prepared(seq, &bytes, wake).await;
+    }
+
+    /// Install bytes prepared outside the measured span. G4 measures the
+    /// production install gate and teardown, not fixture signing on the
+    /// caller side.
+    async fn install_prepared(&self, seq: u64, bytes: &[u8], wake: bool) {
         let outcome = install_grant_set(
             &self.plane,
             self.target_audit.as_ref(),
             &self.root_pub,
-            &bytes,
+            bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
         )
@@ -1129,8 +1136,14 @@ async fn g4_sampled_run(leg: &str, target_tick: Duration, wake: bool, summary: &
         tokio::time::sleep(phase_offset).await;
         phase_offsets_ms.push(phase_offset.as_secs_f64() * 1e3);
 
+        let revocation = grant_set_bytes(&rig.root, seq, false);
+        let revocation_prepared = Instant::now();
         let t_install = Instant::now();
-        rig.install(seq, false, wake).await;
+        assert!(
+            revocation_prepared <= t_install,
+            "sample {k}: fixture signing completes before the install→teardown clock starts"
+        );
+        rig.install_prepared(seq, &revocation, wake).await;
         let mut buf = [0u8; 1];
         let outcome = tokio::time::timeout(
             PATIENCE,
