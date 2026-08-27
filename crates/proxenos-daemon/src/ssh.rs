@@ -420,7 +420,10 @@ impl KernelSshHandler {
             bytes_up = info.bytes_up,
             bytes_down = info.bytes_down,
             duration_ms = info.duration_ms,
-            path_kind = ?info.path_kind,
+            // `path_kind_str`, never `{:?}`: the seat's own `path_report` line
+            // and the audit row two lines below both spell this value
+            // lowercase, and one mapping is the point of that function.
+            path_kind = %proxenos_mesh::path_kind_str(info.path_kind),
             clean = info.clean,
             "ssh_stream_closed"
         );
@@ -1082,7 +1085,7 @@ impl Drop for DialedStreamGuard {
             bytes_up = self.bytes_up,
             bytes_down = self.bytes_down,
             duration_ms,
-            path_kind = ?self.path_open,
+            path_kind = %proxenos_mesh::path_kind_str(self.path_open),
             dial_kind = self.dial_kind,
             dial_us = self.dial_us,
             clean,
@@ -2325,7 +2328,8 @@ mod tests {
                 matches!(event.fields.get("duration_ms"), Some(TraceValue::U64(_))),
                 "duration_ms remains typed numeric telemetry: {event:?}"
             );
-            assert_eq!(trace_text(event.fields.get("path_kind")), Some("Direct"));
+            // The trace and the audit row carry ONE spelling (`path_kind_str`).
+            assert_eq!(trace_text(event.fields.get("path_kind")), Some("direct"));
             assert_eq!(
                 event.fields.get("dial_kind"),
                 Some(&TraceValue::Str(DIAL_KIND_WARM.to_owned()))

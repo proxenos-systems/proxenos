@@ -260,6 +260,8 @@ back into this file.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
   set and `allow_writable_binds` (absent on the wire ⇒ `true`).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only.
+- `path_kind_str` / `backend_kind_str` are append-only AND the one mapping for
+  their enum — never `{:?}` into a log line or a wire field.
 - Capability templates are append-only; owner set = **8** (a fresh owner
   session's `capabilities_issued` = **7**); `SandboxExec` is NOT seeded —
   minted per-sandbox like `CredentialUse`.
