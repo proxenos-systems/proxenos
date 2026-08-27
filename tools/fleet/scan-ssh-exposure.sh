@@ -10,7 +10,17 @@
 # loopback-only and re-runs this with `--expect-loopback` as the gate.
 #
 #   tools/fleet/scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
-#                                    [--seat 'name os target']... [--self-test]
+#                                    [--seat 'name os target [local] [via=<ssh-target>]']...
+#                                    [--self-test]
+#
+# A seat spec is `name os ssh-target` plus optional markers: `local` (the
+# operator's own box — the on-node leg runs in place) or `via=<ssh-target>`
+# (gortyn/2.4 P2-16: after a seat's sshd is loopback-only, its LAN target
+# still answers the EXTERNAL leg — that is the address whose :22 must be
+# closed — but the on-node leg can no longer ssh there; `via` names the
+# mesh alias the on-node leg rides instead). One `target` cannot serve both
+# legs post-flip: a `<uuid>.mesh` target has no DNS and reads `unresolved`
+# (fail-closed), a LAN target reads `error`. `via` never reaches the report.
 #
 # Two legs per seat:
 #   external — the seat's ssh target resolved through `ssh -G` (it may be a
@@ -69,7 +79,8 @@ usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
   --port N              the sshd port to probe (default 22; 1..65535)
   --json                emit the class-only report as JSON
   --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only
-  --seat 'n os tgt [local]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
+  --seat 'n os tgt [local] [via=T]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
+                        `via=T`: ssh target for the ON-NODE leg (a mesh alias after the flip)
   --fleet-env FILE      read FLEET_SEATS from FILE instead of fleet.env — the self-test seam
   --on-node-cmd CMD     run CMD (with name + os appended) instead of ssh — the self-test seam
   --self-test           hermetic checks (canned ss/netstat, real local listeners); touches no fleet box
@@ -203,7 +214,7 @@ on_node_filter() {
   else awk -v p="$port" '$NF == "LISTEN" && $4 ~ ("[.]" p "$")'; fi
 }
 scan_seat() {
-  local name="$1" os="$2" target="$3" marker="${4:-}" raw addr on_node_status=0
+  local name="$1" os="$2" target="$3" marker="${4:-}" via="${5:-}" raw addr on_node_status=0
   addr="$(resolve_target "$target")"
   SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
   if command -v nmap >/dev/null 2>&1; then
@@ -232,7 +243,9 @@ scan_seat() {
       on_node_status=$?
     fi
   else
-    if ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" \
+    # The on-node leg rides `via` when the seat declares one (its LAN sshd
+    # is loopback-only by then), else the same target the external leg probed.
+    if ssh -o BatchMode=yes "${via:-$target}" "$(on_node_cmd_for "$os")" \
       >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
       if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
         :
@@ -430,6 +443,59 @@ print('' if ip.startswith('127.') else ip)
   else
     chk '--expect-loopback fails a wildcard seat' ok ok
   fi
+  # The post-flip mistake: a `<uuid>.mesh` TARGET has no DNS, so the external
+  # leg is `unresolved` and the gate fails closed even with a loopback class —
+  # the split is `target` (LAN) + `via=` (mesh), never a mesh target alone.
+  if "$0" --port "$closed_port" --seat 'seat-m linux 00000000-0000-4000-8000-000000005ea7.mesh' \
+      --on-node-cmd "$lo_canned" --expect-loopback >/dev/null 2>&1; then
+    chk '--expect-loopback fails a mesh target without via=' passed failed
+  else
+    chk '--expect-loopback fails a mesh target without via=' ok ok
+  fi
+
+  # (3b) `via=`: the on-node leg ssh's to the via target while the external
+  # leg probes `target`. A fake `ssh` on PATH (the test-remote-gate.sh
+  # precedent) answers `-G` for the external resolution, records the target
+  # it was asked to reach for the on-node leg, and prints a loopback table.
+  mkdir -p "$stage/fake-ssh"
+  cat >"$stage/fake-ssh/ssh" <<EOS
+#!/usr/bin/env bash
+if [[ "\$1" == "-G" ]]; then printf 'hostname %s\n' "\$2"; exit 0; fi
+tgt=""
+for a in "\$@"; do case "\$a" in -o|BatchMode=yes) ;; -*) ;; *) [[ -n "\$tgt" ]] || tgt="\$a" ;; esac; done
+printf '%s\n' "\$tgt" >>"$stage/ssh-targets"
+printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n'
+EOS
+  chmod +x "$stage/fake-ssh/ssh"
+  : >"$stage/ssh-targets"
+  if via_json="$(PATH="$stage/fake-ssh:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-v linux 127.0.0.1 via=seat-v-mesh' --expect-loopback --json 2>/dev/null)"; then
+    chk 'via=: a loopback seat reached over its via target passes the gate' ok ok
+  else
+    chk 'via=: a loopback seat reached over its via target passes the gate' failed passed
+  fi
+  chk 'via=: the on-node leg ssh-ed to the via target, not the LAN target' \
+    "$(tr '\n' ' ' <"$stage/ssh-targets" | sed 's/ $//')" 'seat-v-mesh'
+  case "$via_json" in
+    *seat-v-mesh*) chk 'via=: the via target never reaches the report' "$via_json" '(no via target)' ;;
+    *) chk 'via=: the via target never reaches the report' ok ok ;;
+  esac
+  # A via target the REAL ssh cannot reach makes the on-node leg `error`
+  # (never `loopback` by default), so the gate fails closed.
+  if "$0" --port "$closed_port" --seat 'seat-w linux 127.0.0.1 via=no-such-host.invalid' \
+      --expect-loopback >/dev/null 2>&1; then
+    chk 'via=: an unreachable via target fails the gate' passed failed
+  else
+    chk 'via=: an unreachable via target fails the gate' ok ok
+  fi
+  for bad_spec in 'seat-x linux 127.0.0.1 local via=seat-x-mesh' 'seat-y linux 127.0.0.1 via=bad;name' \
+      'seat-z linux 127.0.0.1 via=' 'seat-q linux 127.0.0.1 nonsense'; do
+    if "$0" --port "$closed_port" --seat "$bad_spec" --on-node-cmd "$lo_canned" --json >/dev/null 2>&1; then
+      chk "seat spec '$bad_spec' is refused" passed refused
+    else
+      chk "seat spec '$bad_spec' is refused" ok ok
+    fi
+  done
 
   printf 'FLEET_SEATS="\n# no seats\n   # still no seats\n"\n' >"$stage/empty-fleet.env"
   if "$0" --fleet-env "$stage/empty-fleet.env" --json >/dev/null 2>&1; then
@@ -496,9 +562,9 @@ rows_txt=""
 rows_json=""
 gate_fail=0
 for spec in "${seats[@]}"; do
-  read -r name os target marker rest <<< "$spec"
+  read -r name os target m1 m2 rest <<< "$spec"
   if [[ -z "${name:-}" || -z "${os:-}" || -z "${target:-}" || -n "${rest:-}" ]]; then
-    echo "error: bad seat spec '$spec' (want 'name os ssh-target [local]')" >&2
+    echo "error: bad seat spec '$spec' (want 'name os ssh-target [local] [via=<ssh-target>]')" >&2
     exit 2
   fi
   # The name is the ONE operator-authored string that reaches the committed
@@ -511,11 +577,32 @@ for spec in "${seats[@]}"; do
     linux|macos|windows) ;;
     *) echo "error: seat '$name' has os '$os' (want linux|macos|windows)" >&2; exit 2 ;;
   esac
-  case "${marker:-}" in
-    ""|local) ;;
-    *) echo "error: seat '$name' has marker '$marker' (only 'local' is defined)" >&2; exit 2 ;;
-  esac
-  scan_seat "$name" "$os" "$target" "${marker:-}"
+  # Markers, in any order, each at most once: `local` and `via=<ssh-target>`
+  # are exclusive (a local seat runs in place — nothing to ssh to). The via
+  # value is an ssh target (an alias, `user@host`); it reaches `ssh` as one
+  # argv word and never the report, so the charset is hygiene, not security.
+  marker=""; via=""
+  for m in "${m1:-}" "${m2:-}"; do
+    case "$m" in
+      "") ;;
+      local)
+        [[ -z "$marker" ]] || { echo "error: seat '$name' repeats 'local'" >&2; exit 2; }
+        marker=local ;;
+      via=*)
+        [[ -z "$via" ]] || { echo "error: seat '$name' repeats 'via='" >&2; exit 2; }
+        via="${m#via=}"
+        if ! [[ "$via" =~ ^[A-Za-z0-9._@:-]+$ ]]; then
+          echo "error: seat '$name' has via='$via' (want an ssh target: [A-Za-z0-9._@:-]+)" >&2
+          exit 2
+        fi ;;
+      *) echo "error: seat '$name' has marker '$m' (only 'local' and 'via=<ssh-target>' are defined)" >&2; exit 2 ;;
+    esac
+  done
+  if [[ -n "$marker" && -n "$via" ]]; then
+    echo "error: seat '$name' is both 'local' and 'via=': a local seat runs in place" >&2
+    exit 2
+  fi
+  scan_seat "$name" "$os" "$target" "$marker" "$via"
   rows_txt+="$(printf '%-14s %-8s external[%s]  on-node[%s]' "$name" "$os" "$SEAT_EXTERNAL" "$SEAT_CLASS")"$'\n'
   # SEAT_EXTERNAL is "v4=<state> v6=<state>" — split into class-only fields.
   ev4="${SEAT_EXTERNAL%% *}"
