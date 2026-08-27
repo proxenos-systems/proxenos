@@ -62,7 +62,7 @@ fn render_chain(e: &anyhow::Error) -> String {
 
 async fn run(args: cli::Args) -> anyhow::Result<i32> {
     match &args.command {
-        cli::Command::Enable { force } => Ok(run_enable(*force)),
+        cli::Command::Enable { force } => Ok(run_enable(&args, *force)),
         cli::Command::Dial { host } => {
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;
@@ -92,11 +92,18 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
     }
 }
 
-/// `enable` never connects: it is pure filesystem work on `~/.ssh`.
-fn run_enable(force: bool) -> i32 {
+/// `enable` never connects: it is pure filesystem work on `~/.ssh`. The
+/// daemon globals it was invoked with are written into the hooks, so the
+/// hooks discover the daemon `enable` was pointed at (a selfhost seat).
+fn run_enable(args: &cli::Args, force: bool) -> i32 {
+    let flags = enable::DaemonFlags {
+        state_dir: args.state_dir.clone(),
+        socket: args.socket.clone(),
+        pipe: args.pipe.clone(),
+    };
     let written = enable::ssh_dir()
         .and_then(|dir| enable::client_exe().map(|exe| (dir, exe)))
-        .and_then(|(dir, exe)| enable::enable(&dir, &exe, force));
+        .and_then(|(dir, exe)| enable::enable(&dir, &exe, &flags, force));
     match written {
         Ok(written) => {
             for w in written {
