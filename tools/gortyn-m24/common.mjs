@@ -102,9 +102,9 @@ export const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
  * failure (binary missing) throws. Callers decide what a nonzero status
  * means — for a probe it is a refusal, for `ssh … true` it is the sample.
  */
-export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input } = {}) {
+export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input, encoding = "utf8" } = {}) {
   const r = spawnSync(argv[0], argv.slice(1), {
-    encoding: "utf8",
+    encoding,
     timeout: timeoutMs,
     env: env ?? process.env,
     cwd,
@@ -112,7 +112,8 @@ export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input } = {}) {
     maxBuffer: 64 * 1024 * 1024,
   });
   if (r.error != null) throw new Error(`${argv[0]}: ${r.error.message}`);
-  return { status: r.status, signal: r.signal, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  const empty = encoding === "buffer" ? Buffer.alloc(0) : "";
+  return { status: r.status, signal: r.signal, stdout: r.stdout ?? empty, stderr: r.stderr ?? empty };
 }
 
 /** A `/bin/sh -c` run — the rtt-probe idiom for operator-supplied commands. */

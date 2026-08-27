@@ -1,0 +1,386 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// gortyn/2.4 P2-17 (G1) — the stock-client matrix through the bridge.
+//
+// G1's claim is that unmodified ssh, scp, sftp and rsync reach a seat
+// through `ProxyCommand proxenos-ssh dial` (the operator's real include —
+// no `-F` unless asked). Each leg moves real bytes and checks them by
+// sha256 on both ends: `ssh <alias> true`, `ssh <alias> cat` round-trip,
+// `scp` up + down, `sftp -b -` put + get, `rsync -a --checksum` up + down.
+// A client that is not installed makes its leg `skipped` — named, never
+// `pass` — and a leg whose bytes do not match, or whose client exits
+// nonzero, FAILS (exit 1). VS Code Remote-SSH is the fifth client; it is a
+// manual step whose Remote-SSH output-channel excerpt lands beside this
+// file (tools/gortyn-m24/README.md), not a leg here.
+//
+//   g1-client-matrix.mjs --alias SSH_ALIAS --out-dir DIR --tag NAME
+//                        [--ssh-config FILE] [--size-bytes N=1048576]
+//                        [--remote-dir DIR=/tmp]
+//                        [--test-client PATH --state-dir DIR --peer-uuid UUID]
+//   g1-client-matrix.mjs --self-test
+//
+// With the three optional test-client flags the dialed `ssh.stream_closed`
+// rows the run produced are harvested and summarised (count, path kinds,
+// byte totals) — the audit chain's own account of the same sessions.
+
+import assert from "node:assert/strict";
+import { randomBytes, createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+
+import { nowIso, parseOptions, positiveInteger, r3, requireOptions, runArgv, runMain, shellWord, writeJson } from "./common.mjs";
+import { fetchRows, selectRows } from "./harvest-audit-rows.mjs";
+
+const NAME = "g1-client-matrix";
+const KIND = "ssh.stream_closed";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function parseConfig(options) {
+  requireOptions(
+    options,
+    ["alias", "out-dir", "tag"],
+    ["ssh-config", "size-bytes", "remote-dir", "test-client", "state-dir", "peer-uuid"],
+  );
+  if (!/^[A-Za-z0-9._-]+$/.test(options.tag)) throw new Error("--tag must match [A-Za-z0-9._-]+");
+  const audit = ["test-client", "state-dir", "peer-uuid"].filter((k) => Object.hasOwn(options, k));
+  if (audit.length !== 0 && audit.length !== 3) {
+    throw new Error("--test-client, --state-dir and --peer-uuid go together (the audit read-back)");
+  }
+  if (audit.length === 3 && !UUID_RE.test(options["peer-uuid"])) throw new Error("--peer-uuid must be a canonical lowercase uuid");
+  return {
+    alias: shellWord(options.alias, "--alias"),
+    outDir: options["out-dir"],
+    tag: options.tag,
+    sshConfig: options["ssh-config"] ?? null,
+    sizeBytes: positiveInteger(options["size-bytes"] ?? "1048576", 1, "--size-bytes"),
+    remoteDir: shellWord(options["remote-dir"] ?? "/tmp", "--remote-dir"),
+    audit:
+      audit.length === 3
+        ? {
+            testClient: shellWord(options["test-client"], "--test-client"),
+            stateDir: shellWord(options["state-dir"], "--state-dir"),
+            peer: options["peer-uuid"],
+          }
+        : null,
+  };
+}
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+function version(argv) {
+  try {
+    const r = runArgv(argv, { timeoutMs: 10_000 });
+    const text = `${r.stdout}${r.stderr}`.trim().split("\n")[0] ?? "";
+    return text === "" ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+function have(tool) {
+  try {
+    return runArgv(["/bin/sh", "-c", `command -v ${tool}`], { timeoutMs: 5000 }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The common ssh-family flags: the operator's config unless `-F` was asked for. */
+function flags(cfg) {
+  return [...(cfg.sshConfig ? ["-F", cfg.sshConfig] : []), "-o", "BatchMode=yes"];
+}
+
+function timed(fn) {
+  const t0 = performance.now();
+  const result = fn();
+  return { ms: r3(performance.now() - t0), ...result };
+}
+
+function leg(name, outcome) {
+  return { leg: name, ...outcome };
+}
+
+export function runLegs(cfg, work) {
+  const legs = [];
+  const remoteBase = `${cfg.remoteDir}/g1-${cfg.tag}-${randomBytes(4).toString("hex")}`;
+  const payload = randomBytes(cfg.sizeBytes);
+  const digest = sha256(payload);
+  const local = join(work, "payload.bin");
+  writeFileSync(local, payload);
+
+  // 1. ssh true
+  legs.push(
+    leg(
+      "ssh-true",
+      timed(() => {
+        const r = runArgv(["ssh", ...flags(cfg), cfg.alias, "true"]);
+        return { status: r.status === 0 ? "pass" : "fail", exit_code: r.status, detail: r.stderr.trim().split("\n")[0] ?? "" };
+      }),
+    ),
+  );
+
+  // 2. ssh cat round trip: the bytes go up on stdin and come back on stdout.
+  legs.push(
+    leg(
+      "ssh-cat-roundtrip",
+      timed(() => {
+        // Raw bytes both ways: the round trip is compared as buffers, never
+        // through a text decoding.
+        const r = runArgv(["ssh", ...flags(cfg), cfg.alias, "cat"], { input: payload, encoding: "buffer" });
+        const back = r.stdout;
+        const same = r.status === 0 && back.length === payload.length && sha256(back) === digest;
+        return {
+          status: same ? "pass" : "fail",
+          exit_code: r.status,
+          bytes: payload.length,
+          detail: same ? "" : `got ${back.length} bytes back (sha ${sha256(back) === digest ? "equal" : "differs"}): ${r.stderr.toString().trim().split("\n")[0] ?? ""}`,
+        };
+      }),
+    ),
+  );
+
+  // 3. scp up then down.
+  const down = join(work, "scp-down.bin");
+  legs.push(
+    leg(
+      "scp-up-down",
+      timed(() => {
+        const up = runArgv(["scp", ...flags(cfg), local, `${cfg.alias}:${remoteBase}.scp`]);
+        if (up.status !== 0) return { status: "fail", exit_code: up.status, detail: `scp up: ${up.stderr.trim().split("\n")[0] ?? ""}` };
+        const dn = runArgv(["scp", ...flags(cfg), `${cfg.alias}:${remoteBase}.scp`, down]);
+        if (dn.status !== 0) return { status: "fail", exit_code: dn.status, detail: `scp down: ${dn.stderr.trim().split("\n")[0] ?? ""}` };
+        const ok = sha256(readFileSync(down)) === digest;
+        return { status: ok ? "pass" : "fail", exit_code: 0, bytes: payload.length, detail: ok ? "" : "sha mismatch after the round trip" };
+      }),
+    ),
+  );
+
+  // 4. sftp put then get, batch mode on stdin.
+  const got = join(work, "sftp-get.bin");
+  legs.push(
+    leg(
+      "sftp-put-get",
+      timed(() => {
+        const batch = `put ${local} ${remoteBase}.sftp\nget ${remoteBase}.sftp ${got}\n`;
+        const r = runArgv(["sftp", ...flags(cfg), "-b", "-", cfg.alias], { input: batch });
+        if (r.status !== 0) return { status: "fail", exit_code: r.status, detail: r.stderr.trim().split("\n")[0] ?? "" };
+        let ok = false;
+        try {
+          ok = sha256(readFileSync(got)) === digest;
+        } catch {
+          ok = false;
+        }
+        return { status: ok ? "pass" : "fail", exit_code: 0, bytes: payload.length, detail: ok ? "" : "sha mismatch after the round trip" };
+      }),
+    ),
+  );
+
+  // 5. rsync up then down (skipped, named, when rsync is absent).
+  if (!have("rsync")) {
+    legs.push(leg("rsync-up-down", { status: "skipped", exit_code: null, detail: "rsync not installed on this client" }));
+  } else {
+    const src = join(work, "rsync-src");
+    const dst = join(work, "rsync-dst");
+    mkdirSync(src);
+    mkdirSync(dst);
+    writeFileSync(join(src, "payload.bin"), payload);
+    legs.push(
+      leg(
+        "rsync-up-down",
+        timed(() => {
+          const rsh = ["-e", `ssh ${flags(cfg).join(" ")}`];
+          const up = runArgv(["rsync", "-a", "--checksum", ...rsh, `${src}/`, `${cfg.alias}:${remoteBase}.rsync/`]);
+          if (up.status !== 0) return { status: "fail", exit_code: up.status, detail: `rsync up: ${up.stderr.trim().split("\n")[0] ?? ""}` };
+          const dn = runArgv(["rsync", "-a", "--checksum", ...rsh, `${cfg.alias}:${remoteBase}.rsync/`, `${dst}/`]);
+          if (dn.status !== 0) return { status: "fail", exit_code: dn.status, detail: `rsync down: ${dn.stderr.trim().split("\n")[0] ?? ""}` };
+          let ok = false;
+          try {
+            ok = sha256(readFileSync(join(dst, "payload.bin"))) === digest;
+          } catch {
+            ok = false;
+          }
+          return { status: ok ? "pass" : "fail", exit_code: 0, bytes: payload.length, detail: ok ? "" : "sha mismatch after the round trip" };
+        }),
+      ),
+    );
+  }
+
+  // Cleanup on the target, best effort, its outcome recorded.
+  const rm = runArgv(["ssh", ...flags(cfg), cfg.alias, `rm -rf ${remoteBase}.scp ${remoteBase}.sftp ${remoteBase}.rsync`]);
+  legs.push(leg("cleanup", { status: rm.status === 0 ? "pass" : "fail", exit_code: rm.status, detail: rm.stderr.trim().split("\n")[0] ?? "" }));
+  return { legs, digest };
+}
+
+function auditSummary(audit, sinceSeq) {
+  const entries = fetchRows({ testClient: audit.testClient, stateDir: audit.stateDir, kind: KIND, limit: 10000, sinceSeq });
+  const rows = selectRows(entries, { kind: KIND, minRows: 0, testClient: audit.testClient }).filter(
+    (r) => r.payload.direction === "dialed" && r.payload.peer_device_uuid === audit.peer,
+  );
+  const kinds = {};
+  for (const r of rows) kinds[r.payload.path_kind] = (kinds[r.payload.path_kind] ?? 0) + 1;
+  return {
+    dialed_rows: rows.length,
+    path_kinds: kinds,
+    dial_kinds: rows.map((r) => r.payload.dial_kind),
+    bytes_up_total: rows.reduce((a, r) => a + r.payload.bytes_up, 0),
+    bytes_down_total: rows.reduce((a, r) => a + r.payload.bytes_down, 0),
+    rows,
+  };
+}
+
+export function collect(cfg) {
+  mkdirSync(cfg.outDir, { recursive: true });
+  const work = mkdtempSync(join(tmpdir(), `g1-${cfg.tag}.`));
+  try {
+    const started = nowIso();
+    let sinceSeq = null;
+    if (cfg.audit != null) {
+      const before = fetchRows({ testClient: cfg.audit.testClient, stateDir: cfg.audit.stateDir, kind: KIND, limit: 10000, sinceSeq: null });
+      sinceSeq = before.length ? before[before.length - 1].sequence : 0;
+    }
+    const { legs, digest } = runLegs(cfg, work);
+    const ended = nowIso();
+    const summary = {
+      leg: "g1-client-matrix",
+      tag: cfg.tag,
+      alias: cfg.alias,
+      ssh_config: cfg.sshConfig == null ? "the operator's own ~/.ssh/config" : "explicit -F",
+      size_bytes: cfg.sizeBytes,
+      payload_sha256: digest,
+      clients: { ssh: version(["ssh", "-V"]), rsync: have("rsync") ? version(["rsync", "--version"]) : null },
+      started,
+      ended,
+      legs,
+      all_passed: legs.every((l) => l.status !== "fail"),
+      skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
+      audit: cfg.audit == null ? null : auditSummary(cfg.audit, sinceSeq),
+      notes: [
+        "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
+        "a skipped leg is a client absent on this box, named — never a pass",
+      ],
+    };
+    writeJson(join(cfg.outDir, `${cfg.tag}-g1.json`), summary);
+    return summary;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// ---- self-test: the ssh family shimmed onto a local "remote" ----
+function writeShims(dir) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  // The shims see the real coreutils whatever PATH the caller set: the
+  // missing-client check runs with the shim dir as the ONLY PATH.
+  const shim = (name, body) => {
+    writeFileSync(join(bin, name), `#!/bin/bash\nset -eu\nexport PATH="/usr/bin:/bin:$PATH"\n${body}`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  // ssh: strip the flags and the alias, run the command locally (the
+  // "remote" filesystem IS the local one); `cat` may be told to corrupt.
+  shim(
+    "ssh",
+    `while [ $# -gt 0 ]; do case "$1" in -F|-o) shift 2 ;; -*) shift ;; *) break ;; esac; done
+alias="$1"; shift
+[ "$alias" = "sim-target" ] || { echo "unknown alias $alias" >&2; exit 255; }
+# Corruption keeps the LENGTH: one byte flipped in place, so only the sha can tell.
+if [ "$*" = cat ] && [ "\${SIM_CORRUPT:-}" = 1 ]; then python3 -c 'import sys; b = bytearray(sys.stdin.buffer.read()); b[10] ^= 0xff; sys.stdout.buffer.write(bytes(b))'; exit 0; fi
+exec /bin/sh -c "$*"
+`,
+  );
+  const strip = `strip() { printf '%s' "\${1#sim-target:}"; }`;
+  shim("scp", `${strip}\nwhile [ $# -gt 2 ]; do shift; done\ncp "$(strip "$1")" "$(strip "$2")"\n`);
+  shim(
+    "sftp",
+    `while [ $# -gt 0 ]; do case "$1" in -b) shift 2 ;; -F|-o) shift 2 ;; *) shift ;; esac; done
+while read -r verb a b; do case "$verb" in put|get) cp "$a" "$b" ;; *) echo "bad batch line: $verb" >&2; exit 1 ;; esac; done
+`,
+  );
+  shim("rsync", `${strip}\nwhile [ $# -gt 2 ]; do shift; done\nmkdir -p "$(strip "$2")"\ncp -R "$(strip "$1")"/. "$(strip "$2")"/\n`);
+  return bin;
+}
+
+function runSelfTest() {
+  const dir = mkdtempSync(join(tmpdir(), "g1-self-test."));
+  let checks = 0;
+  const previousPath = process.env.PATH;
+  try {
+    const bin = writeShims(dir);
+    process.env.PATH = `${bin}:${previousPath}`;
+    const base = { alias: "sim-target", "out-dir": join(dir, "out"), tag: "sim", "size-bytes": "4096", "remote-dir": join(dir, "remote") };
+    mkdirSync(join(dir, "remote"));
+    const s = collect(parseConfig(base));
+    assert.equal(s.all_passed, true, JSON.stringify(s.legs));
+    assert.deepEqual(s.legs.map((l) => [l.leg, l.status]), [
+      ["ssh-true", "pass"],
+      ["ssh-cat-roundtrip", "pass"],
+      ["scp-up-down", "pass"],
+      ["sftp-put-get", "pass"],
+      ["rsync-up-down", "pass"],
+      ["cleanup", "pass"],
+    ]);
+    assert.ok(s.legs.slice(1, 5).every((l) => l.bytes === 4096));
+    assert.equal(s.skipped.length, 0);
+    checks++;
+
+    // Corrupted bytes fail the round trip — the sha compare is the check.
+    process.env.SIM_CORRUPT = "1";
+    const bad = collect(parseConfig({ ...base, tag: "sim-corrupt" }));
+    delete process.env.SIM_CORRUPT;
+    assert.equal(bad.all_passed, false);
+    assert.equal(bad.legs.find((l) => l.leg === "ssh-cat-roundtrip").status, "fail");
+    checks++;
+
+    // A missing client is `skipped`, named, and never a pass: the shim dir
+    // alone on PATH, its rsync shim removed, hides the real rsync too.
+    rmSync(join(bin, "rsync"));
+    process.env.PATH = bin;
+    const norsync = collect(parseConfig({ ...base, tag: "sim-norsync" }));
+    process.env.PATH = `${bin}:${previousPath}`;
+    assert.equal(norsync.legs.find((l) => l.leg === "rsync-up-down").status, "skipped");
+    assert.deepEqual(norsync.skipped, ["rsync-up-down"]);
+    assert.equal(norsync.all_passed, true);
+    assert.equal(norsync.clients.rsync, null);
+    checks++;
+
+    // A client exiting nonzero fails its leg with the exit code.
+    const fail = collect(parseConfig({ ...base, alias: "no-such-alias", tag: "sim-fail" }));
+    assert.equal(fail.legs[0].status, "fail");
+    assert.equal(fail.legs[0].exit_code, 255);
+    assert.equal(fail.all_passed, false);
+    checks++;
+
+    assert.throws(() => parseConfig({ ...base, "test-client": "/x" }), /go together/);
+    assert.throws(() => parseConfig({ ...base, alias: "a b" }), /--alias must match/);
+    checks++;
+
+    process.stdout.write(`${NAME} self-test: ${checks} checks, OK\n`);
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function main() {
+  const options = parseOptions(process.argv.slice(2));
+  if (options["self-test"]) {
+    requireOptions(options, ["self-test"]);
+    runSelfTest();
+    return;
+  }
+  const summary = collect(parseConfig(options));
+  for (const l of summary.legs) {
+    process.stdout.write(`${NAME}: ${l.leg.padEnd(18)} ${l.status}${l.ms != null ? ` ${l.ms} ms` : ""}${l.detail ? ` — ${l.detail}` : ""}\n`);
+  }
+  process.stdout.write(`${NAME}: ${summary.all_passed ? "all legs passed" : "A LEG FAILED"} (${summary.skipped.length} skipped) -> ${join(options["out-dir"], summary.tag)}-g1.json\n`);
+  return summary.all_passed ? 0 : 1;
+}
+
+if (process.argv[1] != null && fileURLToPath(import.meta.url) === process.argv[1]) {
+  runMain(NAME, main);
+}
