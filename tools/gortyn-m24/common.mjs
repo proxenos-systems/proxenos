@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// Shared helpers for the gortyn/2.4 real-fleet collectors
+// (harvest-audit-rows, fleet-sidecar, g5-real-pair, g1-client-matrix,
+// g6-real-pair, the M2.4 assembler + validator). Zero-dependency, node >= 18
+// — the same floor as tools/gortyn-m23. Four users is what justifies a shared
+// module; nothing here is exported before a second caller exists.
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+
+/**
+ * `--name value` options; `--self-test` and every name in `flags` are
+ * boolean; every name in `repeatable` collects an array. A duplicate of a
+ * non-repeatable option, a valueless option, or a bare word is refused —
+ * an operator's typo must never silently become a default.
+ */
+export function parseOptions(argv, { repeatable = [], flags = [] } = {}) {
+  const options = {};
+  const repeat = new Set(repeatable);
+  const bool = new Set(["self-test", ...flags]);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) throw new Error(`unexpected argument: ${arg}`);
+    const name = arg.slice(2);
+    if (bool.has(name)) {
+      options[name] = true;
+      continue;
+    }
+    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
+    const value = argv[++i];
+    if (repeat.has(name)) {
+      (options[name] ??= []).push(value);
+      continue;
+    }
+    if (Object.hasOwn(options, name)) throw new Error(`duplicate option: ${arg}`);
+    options[name] = value;
+  }
+  return options;
+}
+
+/** Every `required` present, nothing outside `required ∪ optional`. */
+export function requireOptions(options, required, optional = []) {
+  const allowed = new Set([...required, ...optional]);
+  for (const name of required) {
+    if (!Object.hasOwn(options, name)) throw new Error(`--${name} is required`);
+  }
+  for (const name of Object.keys(options)) {
+    if (!allowed.has(name)) throw new Error(`unknown option: --${name}`);
+  }
+}
+
+/**
+ * Exactly one non-empty line — a probe that failed or wrapped is refused.
+ * A captured stdout carries its final newline; only that one is stripped.
+ */
+export function oneLine(value, name) {
+  const stripped = typeof value === "string" ? value.replace(/\r?\n$/, "") : value;
+  if (typeof stripped !== "string" || stripped.trim() === "" || /[\r\n]/.test(stripped)) {
+    throw new Error(`${name} must be exactly one non-empty line (got ${JSON.stringify(value)})`);
+  }
+  return stripped.trim();
+}
+
+export function positiveInteger(value, minimum, name) {
+  if (typeof value !== "string" || !/^[0-9]+$/.test(value)) {
+    throw new Error(`${name} must be a decimal integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < minimum) {
+    throw new Error(`${name} must be a safe integer >= ${minimum}`);
+  }
+  return parsed;
+}
+
+/** RFC 3339 with the `Z` suffix — the audit chain's own timestamp shape. */
+export function assertIso(value, name) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) {
+    throw new Error(`${name} must be an RFC 3339 UTC timestamp ending in Z (got ${JSON.stringify(value)})`);
+  }
+  if (Number.isNaN(Date.parse(value))) throw new Error(`${name} is not a real timestamp: ${value}`);
+  return value;
+}
+
+export function nowIso() {
+  return new Date().toISOString();
+}
+
+/** Nearest-rank percentiles (p95 at N = 30 is the second-largest sample). */
+export function stats(values) {
+  if (values.length === 0) return { p50: null, p95: null, max: null, n: 0 };
+  const s = [...values].sort((a, b) => a - b);
+  const rank = (p) => s[Math.max(1, Math.ceil(p * s.length)) - 1];
+  return { p50: rank(0.5), p95: rank(0.95), max: s[s.length - 1], n: s.length };
+}
+
+export const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
+
+/**
+ * A finished `argv[0] argv[1..]` run: `{status, stdout, stderr}`; a spawn
+ * failure (binary missing) throws. Callers decide what a nonzero status
+ * means — for a probe it is a refusal, for `ssh … true` it is the sample.
+ */
+export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input } = {}) {
+  const r = spawnSync(argv[0], argv.slice(1), {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    env: env ?? process.env,
+    cwd,
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.error != null) throw new Error(`${argv[0]}: ${r.error.message}`);
+  return { status: r.status, signal: r.signal, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+/** A `/bin/sh -c` run — the rtt-probe idiom for operator-supplied commands. */
+export function runShell(cmd, options = {}) {
+  return runArgv(["/bin/sh", "-c", cmd], options);
+}
+
+/**
+ * One word that a REMOTE login shell must re-parse as itself: a path, an
+ * alias, a uuid, a kind. Anything a shell or JSON could re-interpret is
+ * refused rather than quoted around — the scanner's `--port` rule.
+ */
+export function shellWord(value, name) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._~/@:=+-]+$/.test(value)) {
+    throw new Error(`${name} must match [A-Za-z0-9._~/@:=+-]+ (it reaches a remote shell), got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The `key=value` fields of a tracing line. `%`-formatted fields print
+ * bare (`path_kind=direct`), str fields print Debug-quoted
+ * (`dial_kind="cold"`); both forms are accepted and the quotes stripped.
+ */
+export function parseTracingFields(line) {
+  const fields = {};
+  const re = /([A-Za-z_][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|\S+)/g;
+  let m;
+  while ((m = re.exec(line)) !== null) {
+    let value = m[2];
+    if (value.startsWith('"')) value = JSON.parse(value);
+    fields[m[1]] = value;
+  }
+  return fields;
+}
+
+export function serialize(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+export function writeJson(path, value) {
+  writeFileSync(path, serialize(value));
+}
+
+export function readJson(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+export function readJsonl(path) {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line, i) => {
+      try {
+        return JSON.parse(line);
+      } catch (error) {
+        throw new Error(`${path}:${i + 1}: not JSON: ${error.message}`);
+      }
+    });
+}
+
+export function writeJsonl(path, rows) {
+  writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n") + (rows.length ? "\n" : ""));
+}
+
+/** `main` wrapper: the tool's name on stderr, exit 2 on any refusal. */
+export function runMain(name, main) {
+  try {
+    const code = main();
+    if (typeof code === "number") process.exitCode = code;
+  } catch (error) {
+    process.stderr.write(`${name}: ${error.message}\n`);
+    process.exitCode = 2;
+  }
+}
+
+export async function runMainAsync(name, main) {
+  try {
+    const code = await main();
+    if (typeof code === "number") process.exitCode = code;
+  } catch (error) {
+    process.stderr.write(`${name}: ${error.message}\n`);
+    process.exitCode = 2;
+  }
+}
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Await `promise` for at most `ms`, resolving to `TIMED_OUT` instead. The
+ * timer is cleared either way — a bare `Promise.race([p, sleep(ms)])`
+ * leaves its timer pending and keeps the process alive for the whole
+ * allowance after every run (the rtt-probe lesson).
+ */
+export const TIMED_OUT = Symbol("timed out");
+export async function withinMs(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
