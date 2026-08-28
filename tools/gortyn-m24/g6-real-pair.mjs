@@ -43,8 +43,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
-import { nowIso, parseOptions, positiveInteger, r3, requireOptions, runArgv, runMain, runShell, shellWord, sleep, writeJson } from "./common.mjs";
-import { fetchRows, selectRows } from "./harvest-audit-rows.mjs";
+import { nowIso, parseOptions, positiveInteger, r3, requireOptions, runArgv, runMainAsync, runShell, settleOnTag98, shellWord, sleep, writeJson } from "./common.mjs";
+import { fetchRows, latestSequence, selectRows } from "./harvest-audit-rows.mjs";
 
 const NAME = "g6-real-pair";
 const KIND = "ssh.stream_closed";
@@ -88,10 +88,8 @@ function sshArgv(cfg, remote) {
   return ["ssh", ...(cfg.sshConfig ? ["-F", cfg.sshConfig] : []), "-o", "BatchMode=yes", cfg.alias, remote];
 }
 
-function lastSequence(spec) {
-  const entries = fetchRows({ ...spec, kind: KIND, limit: 10000, sinceSeq: null }, { ssh: spec.ssh ?? null });
-  return entries.length ? entries[entries.length - 1].sequence : 0;
-}
+const lastSequence = (spec) =>
+  latestSequence({ ...spec, kind: KIND, limit: 10000 }, { ssh: spec.ssh ?? null });
 
 function rowsSince(spec, sinceSeq, direction, peer) {
   const entries = fetchRows({ ...spec, kind: KIND, limit: 10000, sinceSeq }, { ssh: spec.ssh ?? null });
@@ -100,30 +98,12 @@ function rowsSince(spec, sinceSeq, direction, peer) {
   );
 }
 
-function fleetStatus(cfg) {
-  const r = runArgv([cfg.testClient, "--state-dir", cfg.stateDir, "fleet", "status"], { timeoutMs: 15_000 });
-  if (r.status !== 0) return null;
-  try {
-    return JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-}
-
 async function restartAndSettle(cfg) {
   const restart = runShell(cfg.restartCmd, { timeoutMs: 60_000 });
   if (restart.status !== 0) throw new Error(`--restart-cmd failed (status ${restart.status}): ${restart.stderr.trim()}`);
-  const t0 = performance.now();
-  for (;;) {
-    const s = fleetStatus(cfg);
-    if (s != null && s.enabled === true && (s.peers ?? []).some((p) => p.device_uuid === cfg.peer && p.presence === "connected")) {
-      return r3(performance.now() - t0);
-    }
-    if (performance.now() - t0 > cfg.settleTimeoutS * 1000) {
-      throw new Error(`the dialer did not settle within ${cfg.settleTimeoutS} s of the restart (peer ${cfg.peer} not connected on tag 98)`);
-    }
-    await sleep(500);
-  }
+  // The SAME readiness predicate g5 uses: two collectors writing into one
+  // record must not disagree about what a ready fleet is.
+  return settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
 }
 
 /** The zero-input control: `ssh <alias> cat` with stdin at EOF exits 0 and prints nothing. */
@@ -410,12 +390,5 @@ async function main() {
 }
 
 if (process.argv[1] != null && fileURLToPath(import.meta.url) === process.argv[1]) {
-  (async () => {
-    try {
-      await main();
-    } catch (error) {
-      process.stderr.write(`${NAME}: ${error.message}\n`);
-      process.exitCode = 2;
-    }
-  })();
+  runMainAsync(NAME, main);
 }

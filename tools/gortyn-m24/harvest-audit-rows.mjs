@@ -76,6 +76,32 @@ export function fetchRows(spec, { ssh = null, env } = {}) {
   return entries;
 }
 
+/**
+ * The NEWEST sequence of `kind` on the seat — the bookmark a collector takes
+ * before its run so the post-run harvest sees only its own rows.
+ *
+ * `query-audit` orders `sequence ASC` and the daemon caps a page at its own
+ * limit (10 000), so the last row of ONE query is the 10 000th-OLDEST once
+ * the kind has more rows than that. A bookmark from the distant past makes
+ * the post-run harvest return thousands of historical rows, and the strict
+ * count joins then refuse every run with a message that indicts the dial
+ * rather than the bookmark. Page forward until a short page proves the end.
+ */
+export function latestSequence(spec, { ssh = null, env } = {}) {
+  let since = spec.sinceSeq ?? null;
+  let last = since ?? 0;
+  for (;;) {
+    const page = fetchRows({ ...spec, sinceSeq: since }, { ssh, env });
+    if (page.length === 0) return last;
+    const newest = page[page.length - 1].sequence;
+    // A server that ignored `--since` would page forever; stop instead.
+    if (since != null && newest <= since) return last;
+    last = newest;
+    if (page.length < spec.limit) return last;
+    since = last;
+  }
+}
+
 /** The rows in sequence order, decoded, refused when the client cannot decode the kind. */
 export function selectRows(entries, { kind, sinceIso = null, minRows = 1, testClient }) {
   const rows = [];
@@ -195,6 +221,40 @@ printf '%s\\n' '[{"id":"c","sequence":12,"timestamp":"2026-08-27T10:00:09.000Z",
     );
     chmodSync(stub, 0o755);
     assert.throws(() => harvest({ ...base, "test-client": stub }), /does not decode ssh\.stream_closed .*C1 build/);
+    checks++;
+
+    // `latestSequence` pages. The client below holds MORE rows than the
+    // limit and, like the daemon, answers `sequence ASC` truncated to it —
+    // so a single query's last row is an OLD sequence, not the newest. The
+    // limits below straddle the row count: reading one page answers 2 (or
+    // 4), paging answers 6.
+    const many = Array.from({ length: 6 }, (_, i) => ({
+      ...canned[0], id: `p${i}`, sequence: i + 1, timestamp: `2026-08-27T10:0${i}:00.000Z`,
+    }));
+    const paging = join(bin, "paging-test-client");
+    writeFileSync(
+      paging,
+      `#!/usr/bin/env bash
+since=""; limit=""
+while [[ $# -gt 0 ]]; do case "$1" in --since) since="$2"; shift 2 ;; --limit) limit="$2"; shift 2 ;; *) shift ;; esac; done
+node -e '
+const rows = ${JSON.stringify(many)};
+const since = process.argv[1] === "" ? -1 : Number(process.argv[1]);
+const limit = Number(process.argv[2]);
+process.stdout.write(JSON.stringify(rows.filter(r => r.sequence > since).slice(0, limit)));
+' "$since" "$limit"
+`,
+    );
+    chmodSync(paging, 0o755);
+    const spec = { testClient: paging, stateDir: "/tmp/state", kind: "ssh.stream_closed" };
+    assert.equal(latestSequence({ ...spec, limit: 2 }), 6, "a limit below the row count must page to the newest");
+    assert.equal(latestSequence({ ...spec, limit: 4 }), 6, "a limit that straddles the row count must page");
+    assert.equal(latestSequence({ ...spec, limit: 10 }), 6, "a single short page ends it");
+    // A client that ignores --since answers a full page forever; stop.
+    const stuck = join(bin, "stuck-test-client");
+    writeFileSync(stuck, `#!/usr/bin/env bash\nprintf '%s\\n' '${JSON.stringify(canned)}'\n`);
+    chmodSync(stuck, 0o755);
+    assert.equal(latestSequence({ testClient: stuck, stateDir: "/tmp/state", kind: "ssh.stream_closed", limit: 2 }), 11);
     checks++;
 
     // The remote path: a fake `ssh` on PATH records the target + the one-word command.

@@ -40,7 +40,12 @@ the bracket is finalized at the 2.4 close, never asserted by a test.
 2. The seq-2 grant set admitting `mac-dev` to `odin-dev:ssh` is installed
    on odin-dev (P2-15); `proxenos-ssh --state-dir ~/.proxenos/selfhost/state
    enable` has been run on the Mac and the include resolves (`ssh -G
-   <uuid>.mesh | grep -i proxycommand`). **The `--state-dir` is not optional
+   <uuid>.mesh | grep -i proxycommand`). A seat that ran `enable` before
+   gortyn/2.4 carries an include WITHOUT the flags, so its content differs
+   from the current golden and `enable` bails "exists with different
+   content"; add `--force` there. A forced regenerate now NAMES a daemon-flag
+   change on stderr — read that line: a bare `enable --force` would rewrite
+   the hooks to the DEFAULT state dir. **The `--state-dir` is not optional
    on a selfhost seat**: without it `enable` writes hook lines that resolve
    the daemon at `proxenos_store::default_state_dir()`, and every dial
    refuses `unavailable` (gortyn/2.4 C2 made `enable` carry the flags it was

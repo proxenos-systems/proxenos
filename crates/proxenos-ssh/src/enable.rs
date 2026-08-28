@@ -109,18 +109,50 @@ impl DaemonFlags {
         let state_dir = self
             .state_dir
             .as_deref()
-            .map(|p| p.to_str().context("--state-dir is not UTF-8"))
+            .map(|p| absolute_flag_path("--state-dir", p))
             .transpose()?;
         let socket = self
             .socket
             .as_deref()
-            .map(|p| p.to_str().context("--socket is not UTF-8"))
+            .map(|p| absolute_flag_path("--socket", p))
             .transpose()?;
-        push("--state-dir", state_dir)?;
-        push("--socket", socket)?;
+        push("--state-dir", state_dir.as_deref())?;
+        push("--socket", socket.as_deref())?;
         push("--pipe", self.pipe.as_deref())?;
         Ok(out)
     }
+}
+
+/// A path-valued daemon flag, rendered as the hooks will read it. ssh spawns
+/// ProxyCommand with the user's CURRENT DIRECTORY as cwd and does not expand
+/// `~` inside the quotes, so a relative path — or a tilde the shell never got
+/// to expand, as in `--state-dir '~/.proxenos/selfhost/state'` — produces an
+/// include that works from one directory and refuses `unavailable` from every
+/// other. `client_exe` canonicalizes for exactly this reason; the flags must
+/// too. Canonicalization needs the path to exist (a state dir does; a socket
+/// may not yet), so an absolute path that cannot be resolved is kept as given.
+fn absolute_flag_path(flag: &str, path: &Path) -> Result<String> {
+    let text = path
+        .to_str()
+        .with_context(|| format!("{flag} is not UTF-8"))?;
+    if text.starts_with('~') {
+        bail!(
+            "refusing to write an OpenSSH command with an unexpanded tilde in {flag} {text:?}; \
+             ssh does not expand `~` inside the hook's quotes — pass the expanded absolute path"
+        );
+    }
+    if !path.is_absolute() {
+        bail!(
+            "refusing to write an OpenSSH command with a relative {flag} {text:?}; ssh runs the \
+             hook with the user's current directory as cwd, so the include would resolve \
+             differently per directory — pass an absolute path"
+        );
+    }
+    let resolved = path
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned));
+    Ok(resolved.unwrap_or_else(|| text.to_owned()))
 }
 
 /// A value that can sit inside the double quotes of BOTH hook lines
@@ -142,6 +174,19 @@ fn quoted_arg<'a>(what: &str, value: &'a str) -> Result<&'a str> {
         );
     }
     Ok(value)
+}
+
+/// The daemon flags an existing include's ProxyCommand line carries, exactly
+/// as `DaemonFlags::render` wrote them (empty string when it carries none).
+/// `None` when the line is not one this tool wrote.
+fn embedded_flags(include: &str) -> Option<String> {
+    let line = include
+        .lines()
+        .find(|line| line.trim_start().starts_with("ProxyCommand \""))?;
+    let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
+    let close = open + line[open..].find('"')?;
+    let rest = line[close + 1..].strip_suffix(" dial \"%h\"")?;
+    Some(rest.trim().to_owned())
 }
 
 /// The golden include text for a client at `exe` reaching the daemon
@@ -340,7 +385,28 @@ pub fn enable(
             "{} exists with different content; re-run with --force to overwrite it",
             include_path.display()
         ),
-        _ => (Outcome::Wrote, true),
+        // A forced regenerate must SAY when it changes the daemon flags. The
+        // documented upgrade step is a bare `enable --force`, and silently
+        // dropping a `--state-dir` reintroduces exactly the failure C2 closed:
+        // every later dial looks for proxd at the default state dir and
+        // refuses `unavailable`. The header's "regenerate with the SAME flags"
+        // is prose the operator has to have read; this is the mechanism.
+        Some(existing) => {
+            let before = embedded_flags(existing).unwrap_or_default();
+            let after = flags.render()?.trim().to_owned();
+            if before != after {
+                eprintln!(
+                    "warning: {} regenerated with DIFFERENT daemon flags: {:?} -> {:?}. The hooks \
+                     reach the daemon these flags name; re-run with the flags this seat needs if \
+                     that was not intended.",
+                    include_path.display(),
+                    before,
+                    after
+                );
+            }
+            (Outcome::Wrote, true)
+        }
+        None => (Outcome::Wrote, true),
     };
 
     // Preflight BOTH final files before the first mutation. In particular, a
@@ -585,6 +651,100 @@ mod tests {
         };
         let err = render_include(&exe(), &bad).unwrap_err().to_string();
         assert!(err.contains("unsafe --state-dir"), "{err}");
+    }
+
+    /// The hooks run with the user's CURRENT DIRECTORY as cwd and ssh does
+    /// not expand `~` inside their quotes, so a relative path or an
+    /// unexpanded tilde would make the include resolve differently per
+    /// directory — dials succeeding from one cwd and refusing `unavailable`
+    /// from every other. Both are refused before anything is written; an
+    /// absolute path that exists is canonicalized, like `client_exe`.
+    #[test]
+    fn a_path_flag_that_would_make_the_include_cwd_dependent_is_refused() {
+        for (value, needle) in [
+            ("state", "relative --state-dir"),
+            (
+                "~/.proxenos/selfhost/state",
+                "unexpanded tilde in --state-dir",
+            ),
+            ("./state", "relative --state-dir"),
+        ] {
+            let flags = DaemonFlags {
+                state_dir: Some(PathBuf::from(value)),
+                ..DaemonFlags::default()
+            };
+            let err = render_include(&exe(), &flags).unwrap_err().to_string();
+            assert!(err.contains(needle), "{value}: {err}");
+        }
+        // A relative --socket is refused by the same rule.
+        let flags = DaemonFlags {
+            socket: Some(PathBuf::from("proxd.sock")),
+            ..DaemonFlags::default()
+        };
+        let err = render_include(&exe(), &flags).unwrap_err().to_string();
+        assert!(err.contains("relative --socket"), "{err}");
+
+        // An absolute path that EXISTS is canonicalized (on macOS a temp dir
+        // is reached through the /var -> /private/var symlink), so the hooks
+        // carry the resolved path rather than the one the operator typed.
+        let dir = tempfile::tempdir().unwrap();
+        let indirect = dir.path().join("state");
+        std::fs::create_dir(&indirect).unwrap();
+        let flags = DaemonFlags {
+            state_dir: Some(indirect.clone()),
+            ..DaemonFlags::default()
+        };
+        let text = render_include(&exe(), &flags).unwrap();
+        let resolved = indirect.canonicalize().unwrap();
+        assert!(
+            text.contains(&format!("--state-dir \"{}\"", resolved.display())),
+            "{text}"
+        );
+        // An absolute path that does not exist yet (a socket the daemon has
+        // not bound) is kept as given rather than refused.
+        let flags = DaemonFlags {
+            socket: Some(dir.path().join("not-yet.sock")),
+            ..DaemonFlags::default()
+        };
+        let text = render_include(&exe(), &flags).unwrap();
+        assert!(text.contains("not-yet.sock"), "{text}");
+    }
+
+    /// The documented upgrade step is a bare `enable --force`. Running it on
+    /// a seat whose include carries `--state-dir` silently rewrote the hooks
+    /// to the DEFAULT state dir — the exact failure C2 closes, reintroduced
+    /// with no signal but header prose. The regenerate still succeeds (force
+    /// means overwrite), and now it SAYS what it changed.
+    #[test]
+    fn a_forced_regenerate_names_a_daemon_flag_change() {
+        let state = std::env::temp_dir().canonicalize().unwrap();
+        let flags = DaemonFlags {
+            state_dir: Some(state.clone()),
+            ..DaemonFlags::default()
+        };
+        let with = render_include(&exe(), &flags).unwrap();
+        let without = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        let rendered = flags.render().unwrap();
+        assert_eq!(embedded_flags(&with).as_deref(), Some(rendered.trim()));
+        assert_eq!(embedded_flags(&without).as_deref(), Some(""));
+        assert_eq!(embedded_flags("nothing like a hook line"), None);
+
+        // The downgrade this guards: an include that carried the flag,
+        // regenerated with none, is a CHANGE the operator must be told about.
+        assert_ne!(embedded_flags(&with), embedded_flags(&without));
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        enable(&ssh, &exe(), &flags, false).unwrap();
+        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
+        assert!(
+            forced.iter().any(|w| w.outcome == Outcome::Wrote),
+            "{forced:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ssh.join("config.d").join("proxenos")).unwrap(),
+            without
+        );
     }
 
     /// `ssh -V`'s `OpenSSH_X.Y…` as `(X, Y)`; `None` for any other banner.

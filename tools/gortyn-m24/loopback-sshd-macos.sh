@@ -94,8 +94,12 @@ if [[ "$self_test" == 0 && "$dry_run" == 0 && -z "${PROXENOS_LOOPBACK_SELF_COPY:
   chmod 0700 "$copy"
   PROXENOS_LOOPBACK_SELF_COPY="$copy" exec "$copy" "${orig_args[@]}"
 fi
-# The detached dead-man re-executes this copy, so it is removed by `cancel`
-# and by a successful `verify`, never by this process's exit.
+# shellcheck disable=SC2064  # the path is fixed at trap time, deliberately
+[[ -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]] || trap "rm -f '${PROXENOS_LOOPBACK_SELF_COPY}'" EXIT
+# The trap is safe ONLY because the dead-man does not reference this copy:
+# `deadman` installs its own DURABLE copy and registers both paths against
+# that. $TMPDIR is periodically swept and does not survive a reboot, so a
+# dead-man pointing there is a dead-man that silently does nothing.
 
 p() { printf '%s%s\n' "$prefix" "$1"; }
 LABEL="systems.proxenos.sshd-loopback"
@@ -106,18 +110,39 @@ STATE_DIR="$(p /var/db/proxenos-loopback-sshd)"
 STATE="$STATE_DIR/state.env"
 MARKER="$STATE_DIR/.loopback-verified"
 DEADMAN_PID="$STATE_DIR/deadman.pid"
+# Where the dead-man's two paths find this script: a real filesystem, not
+# the swept temp dir the self-copy lives on. `cancel` removes it.
+DURABLE="$(p /usr/local/sbin/proxenos-loopback-sshd)"
 
 run() {
   if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
   "$@"
 }
+# Best-effort teardown: a launchd job that was never bootstrapped, or a
+# dead-man process that already exited, fails — and under `set -euo pipefail`
+# that aborted `revert` after the plist was removed and `verify` after the
+# marker was written. Cancelling something that is not there is success.
+run_ok() {
+  if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
+  "$@" || true
+}
+# A bare `--dry-run` is a TRUE preview: it writes nothing. Under `--prefix`
+# (a rerouted throwaway root, which is what the self-test uses) the writes do
+# happen, so the fixture can be asserted. Without this split, `--dry-run arm`
+# planted a live RunAtLoad LaunchDaemon that launchd would bootstrap at the
+# next boot, while printing "WOULD RUN" and telling the operator nothing had
+# changed — and `--dry-run verify` wrote the marker for real, permanently
+# disarming an armed dead-man's gate.
+previewing() { [[ "$dry_run" == 1 && -z "$prefix" ]]; }
 write_file() {
   local path="$1" content="$2"
+  if previewing; then printf 'WOULD WRITE: %s\n' "$path"; return 0; fi
   mkdir -p "$(dirname "$path")"
   printf '%s' "$content" >"$path"
   printf 'WROTE %s\n' "$path"
 }
 remove_file() {
+  if previewing; then printf 'WOULD REMOVE: %s\n' "$1"; return 0; fi
   [[ -e "$1" ]] || return 0
   rm -f "$1"
   printf 'REMOVED %s\n' "$1"
@@ -143,7 +168,7 @@ classify() {
     $NF == "LISTEN" && $4 ~ ("[.]" p "$") {
       addr = $4; sub(/\.[0-9]+$/, "", addr)
       sub(/^\[/, "", addr); sub(/\]$/, "", addr)
-      if (addr == "::1" || addr ~ /^127\./) note("loopback")
+      if (addr == "::1" || addr ~ /^127\./ || addr ~ /^::ffff:127\./) note("loopback")
       else if (addr == "0.0.0.0" || addr == "::" || addr == "*") note("wildcard")
       else note("lan") }
     END { print (worst == "" ? "none" : worst) }
@@ -203,7 +228,6 @@ do_arm() {
     echo "error: could not read Remote Login state ('$state') — revert could not put the box back" >&2
     return 1
   fi
-  mkdir -p "$STATE_DIR"
   write_file "$STATE" "remote_login_was=$was
 port=$port
 armed=$(date -u +%FT%TZ)
@@ -225,7 +249,7 @@ armed=$(date -u +%FT%TZ)
 do_revert() {
   local was="off"
   [[ ! -e "$STATE" ]] || was="$(awk -F= '$1 == "remote_login_was" { print $2 }' "$STATE")"
-  run launchctl bootout "system/$LABEL"
+  run_ok launchctl bootout "system/$LABEL"
   remove_file "$PLIST"
   if [[ "$was" == "on" ]]; then
     run launchctl enable system/com.openssh.sshd
@@ -245,7 +269,6 @@ do_verify() {
     printf 'NOT loopback-only — leaving the dead-man armed. Fix or revert.\n' >&2
     return 1
   fi
-  mkdir -p "$STATE_DIR"
   write_file "$MARKER" "verified $(date -u +%FT%TZ) port=$port
 "
   do_cancel
@@ -254,8 +277,17 @@ do_verify() {
 }
 
 do_deadman() {
-  local self="${PROXENOS_LOOPBACK_SELF_COPY:-$0}"
-  mkdir -p "$STATE_DIR"
+  # Install the durable copy FIRST: both paths below execute it, and the
+  # temp copy this process runs from is deleted when it exits.
+  local self="$DURABLE"
+  if previewing; then
+    printf 'WOULD WRITE: %s\n' "$DURABLE"
+  else
+    mkdir -p "$(dirname "$DURABLE")" "$STATE_DIR"
+    cat "${PROXENOS_LOOPBACK_SELF_COPY:-$0}" >"$DURABLE"
+    chmod 0700 "$DURABLE"
+    printf 'WROTE %s\n' "$DURABLE"
+  fi
   # Path one: a detached timer, for a lost session. Path two: a boot-time
   # LaunchDaemon, for a reboot while flipped (which cancels path one). Both
   # gated on the verified marker.
@@ -271,18 +303,19 @@ do_deadman() {
   write_file "$DEADMAN_PLIST" "$(deadman_plist "$self")"
   run launchctl bootstrap system "$DEADMAN_PLIST"
   printf 'DEAD-MAN armed: revert in %s min unless verified, and again at boot.\n' "$deadman_minutes"
-  printf 'NOTE: both paths run this script from %s — keep that copy until verified.\n' "$self"
+  printf 'Both paths execute %s (installed above); `cancel` removes it.\n' "$self"
 }
 
 do_cancel() {
   if [[ -e "$DEADMAN_PID" ]]; then
-    run kill "$(cat "$DEADMAN_PID")"
+    run_ok kill "$(cat "$DEADMAN_PID")"
     remove_file "$DEADMAN_PID"
   fi
   if [[ -e "$DEADMAN_PLIST" ]]; then
-    run launchctl bootout "system/$DEADMAN_LABEL"
+    run_ok launchctl bootout "system/$DEADMAN_LABEL"
     remove_file "$DEADMAN_PLIST"
   fi
+  remove_file "$DURABLE"
   printf 'dead-man cancelled\n'
 }
 
@@ -298,6 +331,7 @@ do_status() {
 if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
+  skipped=0
   chk() {
     checks=$((checks + 1))
     if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
@@ -395,6 +429,51 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
         "$stage/deadman.out" "$stage/Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist" \
         | awk -F: '{s+=$2} END {print (s >= 2 ? "yes" : "no")}')" yes
 
+  # (5b) the dead-man's two paths must execute the DURABLE copy: the temp
+  # copy this process runs from is deleted when it exits, and $TMPDIR does
+  # not survive a reboot — pointing the paths there made the dead-man a
+  # silent no-op, the exact failure it exists to prevent.
+  durable="$stage/usr/local/sbin/proxenos-loopback-sshd"
+  chk 'deadman installs a durable copy' "$([[ -f "$durable" ]] && echo yes || echo no)" yes
+  chk 'the detached timer executes the durable copy' "$(grep -c "$durable' revert" "$stage/deadman.out")" 1
+  chk 'the boot plist executes the durable copy' \
+    "$(grep -c "$durable' revert" "$stage/Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist")" 1
+  chk 'no dead-man path references the temp self-copy' \
+    "$(grep -c 'proxenos-loopback-sshd\.[A-Za-z0-9]\{6\}' "$stage/deadman.out" \
+        "$stage/Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist" \
+       | awk -F: '{s+=$2} END {print s}')" 0
+
+  # Cancelling what is not armed is success, not an abort: a launchd job that
+  # was never bootstrapped fails, and under `set -euo pipefail` that aborted
+  # `revert` after the plist was removed and `verify` after the marker was
+  # written.
+  "${base[@]}" cancel >/dev/null 2>&1
+  if "${base[@]}" cancel >"$stage/cancel-cold.out" 2>&1; then
+    chk 'cancel on a never-armed box succeeds' ok ok
+  else
+    chk 'cancel on a never-armed box succeeds' aborted ok
+  fi
+
+  # A BARE --dry-run is a true preview: it must write NOTHING. Run without
+  # --prefix, unprivileged, so a broken guard cannot plant a live RunAtLoad
+  # plist — it can only fail loudly on /Library/LaunchDaemons (EACCES).
+  real_plist=/Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+  if [[ -e "$real_plist" ]]; then
+    skipped=$((skipped + 1))
+    printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_plist"
+  else
+    if "$0" --dry-run --remote-login-cmd "$off" arm >"$stage/preview.out" 2>&1; then
+      chk 'a bare --dry-run arm succeeds without writing' \
+        "$([[ -e "$real_plist" ]] && echo wrote || echo clean)" clean
+      chk 'a bare --dry-run arm says what it WOULD write' \
+        "$(grep -c "WOULD WRITE: $real_plist" "$stage/preview.out")" 1
+      chk 'a bare --dry-run arm runs no privileged command' \
+        "$(grep -c '^WROTE ' "$stage/preview.out" || true)" 0
+    else
+      chk 'a bare --dry-run arm succeeds without writing' "aborted: $(tail -1 "$stage/preview.out")" clean
+    fi
+  fi
+
   # (6) input validation.
   for bad in '22;true' 70000 0 abc; do
     if "${base[@]}" --port "$bad" status >/dev/null 2>&1; then
@@ -409,7 +488,7 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
     chk 'two verbs are refused' ok ok
   fi
 
-  printf '\nloopback-sshd-macos self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  printf '\nloopback-sshd-macos self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
   exit "$fail"
 fi
 

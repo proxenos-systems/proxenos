@@ -163,5 +163,9 @@ suites = ["warm-macos", "workspace-tests", "mutants-crate"]
 description = "workspace tests followed by a package mutation sweep"
 
 [gate.evidence]
-suites = ["m23-evidence", "m24-evidence"]
+# m24-evidence joins this gate in PR-4b, WITH the record it checks. Bundling
+# it now would make the aggregate red by construction for the whole
+# PR-4a -> PR-4b window (the absent record exits 1, like a real mismatch),
+# and a genuine m23 regression would hide behind the known red.
+suites = ["m23-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"

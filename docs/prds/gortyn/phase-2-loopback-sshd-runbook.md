@@ -95,8 +95,13 @@ every on-box check reads "loopback".
 
 ```sh
 systemctl is-active sshd.service sshd.socket ssh.socket   # who is active?
-sudo /run/loopback-sshd-linux.sh status                   # the script's own answer
+sudo tools/gortyn-m24/loopback-sshd-linux.sh status       # the script's own answer
 ```
+
+(Run the script from the checkout. It copies ITSELF into `/run` and
+re-executes from there — bash reads its input by byte offset, so an
+in-flight edit would corrupt the run — but that copy is transient and is
+never the path you invoke.)
 
 The script detects this and records what it decided in
 `/etc/ssh/sshd_config.d/.loopback-state`; `--owner service|socket` overrides.
@@ -232,6 +237,17 @@ Two preconditions the scanner cannot fix for you:
   A seat whose `target` is a `<uuid>.mesh` alias with no `via=` reads
   `unresolved` and fails the gate closed — by design.
 
+  **The seat NAME must be the box's short hostname.** `via=` is an
+  operator-supplied alias with nothing else tying it to the seat the row is
+  about, so the on-node session identifies itself (`hostname`) and a mismatch
+  classifies `error`. Without that, a `fleet.env` slip (`frigg … via=fulla-mesh`)
+  or an alias whose uuid went stale after a re-enrollment would commit
+  another box's listening table under this seat's name — and if that box is
+  loopback-only, the gate would stay green. The external leg cannot catch it:
+  it probes the real target, so it sees an open-to-LAN port but not a
+  wildcard bind behind a closed firewall, which is exactly what the on-node
+  leg exists for.
+
 ## §7 Rollback
 
 ```sh
@@ -267,6 +283,15 @@ the state dir is not the default, so:
 ```sh
 proxenos-ssh --state-dir ~/.proxenos/selfhost/state enable
 ```
+
+A seat whose include predates gortyn/2.4 carries no flags, so its content
+differs from the current golden and `enable` bails; add `--force` there. A
+forced regenerate prints a warning naming any daemon-flag CHANGE — a bare
+`enable --force` on a selfhost seat would otherwise rewrite the hooks to the
+default state dir and every later dial would refuse `unavailable`. The flags
+are also required to be absolute and tilde-free: ssh runs the hooks with the
+user's current directory as cwd and does not expand `~` inside their quotes,
+so a relative value would make the include work from one directory only.
 
 Both hook lines (`ProxyCommand … dial "%h"` and `KnownHostsCommand … known-hosts`)
 then carry `--state-dir`. Without it they resolve `proxenos_store::default_state_dir()`

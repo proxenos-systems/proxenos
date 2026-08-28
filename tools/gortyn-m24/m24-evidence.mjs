@@ -118,7 +118,17 @@ const int = (x) => {
   return sign + out;
 };
 
-/** The scan table rendered from its JSON — the M2.3 text/JSON join. */
+/**
+ * The scan table rendered from its JSON — the M2.3 text/JSON join.
+ *
+ * Deliberately a private copy, not an import: this string is the exact output
+ * format of tools/fleet/scan-ssh-exposure.sh AT THIS MILESTONE, and the two
+ * m23 copies (assemble-m23-record.mjs, validate-m23-evidence.mjs) are the
+ * format at THEIRS. Sharing one renderer would make a future scanner tweak
+ * retroactively reject M2.3's committed transcript. A scanner format change
+ * must therefore add a copy here, and the milestone whose collection it
+ * breaks is the one that notices — at collection time, not silently.
+ */
 export function expectedScanText(scan) {
   const rows = scan.seats.map(
     (s) => `${s.name.padEnd(14)} ${s.os.padEnd(8)} external[v4=${s.external_v4} v6=${s.external_v6}]  on-node[${s.on_node_class}]`,
@@ -226,7 +236,7 @@ function deriveCeremony(ctx, o, { epoch, seq, seats, prefix, tag98After, revoked
         `${prefix} ${seat}: revoked ids ${JSON.stringify(grant.payload.revoked_grant_ids)} omit ${revokedIncludes}`,
       );
     }
-    perSeat[seat] = { grant, snapshot: null };
+    perSeat[seat] = { grant };
   }
   return { t0, after, perSeat };
 }
@@ -248,7 +258,6 @@ function deriveE20(ctx, o) {
     assert.equal(snap.event_kind, "mesh.snapshot_installed", `E20 ${seat}: harvested kind`);
     assert.equal(snap.payload.epoch, 20, `E20 ${seat}: installed snapshot epoch`);
     assert.equal(snap.payload.members, o.membersAfter, `E20 ${seat}: snapshot membership`);
-    c.perSeat[seat].snapshot = snap;
   }
   const installedAt = unixMs(c.perSeat["mac-dev"].grant.timestamp, "E20 mac-dev set_installed timestamp");
   const t0Ms = unixMs(c.t0, "E20 t0");

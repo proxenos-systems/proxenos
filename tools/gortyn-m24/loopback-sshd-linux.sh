@@ -100,27 +100,50 @@ if [[ "$self_test" == 0 && "$dry_run" == 0 && -z "${PROXENOS_LOOPBACK_SELF_COPY:
 fi
 # shellcheck disable=SC2064  # the path is fixed at trap time, deliberately
 [[ -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]] || trap "rm -f '${PROXENOS_LOOPBACK_SELF_COPY}'" EXIT
+# The trap is safe ONLY because the dead-man does not reference this copy:
+# `deadman` installs its own DURABLE copy (below) and registers the units
+# against that. Pointing the units at the /run copy made the whole dead-man a
+# no-op — the trap deleted it the moment `deadman` returned — and /run is a
+# tmpfs, so a reboot would have emptied it anyway.
 
 # ---- paths (every one reroutable under --prefix for the self-test) ----
 p() { printf '%s%s\n' "$prefix" "$1"; }
 DROPIN="$(p /etc/ssh/sshd_config.d/10-proxenos-loopback.conf)"
-SOCKET_DROPIN_DIR_NAME=""   # filled from the detected socket unit
 MARKER="$(p /etc/ssh/sshd_config.d/.loopback-verified)"
 STATE="$(p /etc/ssh/sshd_config.d/.loopback-state)"
 BOOT_UNIT="$(p /etc/systemd/system/proxenos-loopback-deadman-boot.service)"
+# Where the dead-man's two paths find this script: a real filesystem, not
+# the tmpfs the self-copy lives on. `cancel` removes it.
+DURABLE="$(p /usr/local/sbin/proxenos-loopback-sshd)"
 DEADMAN_UNIT="proxenos-loopback-deadman"
 
 run() {
   if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
   "$@"
 }
+# Best-effort teardown: a unit that was never loaded, or a timer that already
+# fired and removed itself, exits nonzero — and under `set -euo pipefail` that
+# aborted `revert` after it had restarted sshd, and `verify` after it had
+# written the marker. Cancelling something that is not there is success.
+run_ok() {
+  if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
+  "$@" || true
+}
+# A bare `--dry-run` is a TRUE preview: it writes nothing. Under `--prefix`
+# (a rerouted throwaway root, which is what the self-test uses) the writes do
+# happen, so the fixture can be asserted. Without this split, `--dry-run arm`
+# planted a live drop-in — or a live RunAtLoad plist on the macOS twin — while
+# printing "WOULD RUN" and telling the operator nothing had changed.
+previewing() { [[ "$dry_run" == 1 && -z "$prefix" ]]; }
 write_file() {
   local path="$1" content="$2"
+  if previewing; then printf 'WOULD WRITE: %s\n' "$path"; return 0; fi
   mkdir -p "$(dirname "$path")"
   printf '%s' "$content" >"$path"
   printf 'WROTE %s\n' "$path"
 }
 remove_file() {
+  if previewing; then printf 'WOULD REMOVE: %s\n' "$1"; return 0; fi
   [[ -e "$1" ]] || return 0
   rm -f "$1"
   printf 'REMOVED %s\n' "$1"
@@ -171,7 +194,7 @@ classify() {
     function note(cls) { if (rank[cls] > rank[worst]) worst = cls }
     { addr = $4; sub(/:[0-9]+$/, "", addr); if (addr == "") next
       sub(/^\[/, "", addr); sub(/\]$/, "", addr)
-      if (addr == "::1" || addr ~ /^127\./) note("loopback")
+      if (addr == "::1" || addr ~ /^127\./ || addr ~ /^::ffff:127\./) note("loopback")
       else if (addr == "0.0.0.0" || addr == "::" || addr == "*") note("wildcard")
       else note("lan") }
     END { print (worst == "" ? "none" : worst) }
@@ -261,7 +284,17 @@ do_deadman() {
   # Two independent paths, both undone by `verify`: a timer for a lost
   # session, a boot unit for a reboot while flipped. Both are gated on the
   # marker, so a verified seat survives either firing.
-  local self="${PROXENOS_LOOPBACK_SELF_COPY:-$0}"
+  # Install the durable copy FIRST: both paths below execute it, and the
+  # /run copy this process runs from is deleted when it exits.
+  local self="$DURABLE"
+  if previewing; then
+    printf 'WOULD WRITE: %s\n' "$DURABLE"
+  else
+    mkdir -p "$(dirname "$DURABLE")"
+    cat "${PROXENOS_LOOPBACK_SELF_COPY:-$0}" >"$DURABLE"
+    chmod 0700 "$DURABLE"
+    printf 'WROTE %s\n' "$DURABLE"
+  fi
   run systemd-run --unit "$DEADMAN_UNIT" --on-active "${deadman_minutes}min" \
     /bin/sh -c "[ -e '$MARKER' ] || '$self' revert"
   write_file "$BOOT_UNIT" "[Unit]
@@ -278,17 +311,18 @@ WantedBy=multi-user.target
   run systemctl daemon-reload
   run systemctl enable proxenos-loopback-deadman-boot.service
   printf 'DEAD-MAN armed: revert in %s min unless verified, and again at boot.\n' "$deadman_minutes"
-  printf 'NOTE: the boot unit runs this script from %s — copy it somewhere durable first.\n' "$self"
+  printf 'Both paths execute %s (installed above); `cancel` removes it.\n' "$self"
 }
 
 do_cancel() {
-  run systemctl stop "${DEADMAN_UNIT}.timer"
-  run systemctl reset-failed "$DEADMAN_UNIT"
+  run_ok systemctl stop "${DEADMAN_UNIT}.timer"
+  run_ok systemctl reset-failed "$DEADMAN_UNIT"
   if [[ -e "$BOOT_UNIT" ]]; then
-    run systemctl disable proxenos-loopback-deadman-boot.service
+    run_ok systemctl disable proxenos-loopback-deadman-boot.service
     remove_file "$BOOT_UNIT"
-    run systemctl daemon-reload
+    run_ok systemctl daemon-reload
   fi
+  remove_file "$DURABLE"
   printf 'dead-man cancelled\n'
 }
 
@@ -377,11 +411,54 @@ if [[ "$self_test" == 1 ]]; then
   chk 'both dead-man paths are gated on the marker' \
     "$(grep -c "$stage/etc/ssh/sshd_config.d/.loopback-verified" "$stage/deadman.out" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service" | awk -F: '{s+=$2} END {print (s >= 2 ? "yes" : "no")}')" yes
 
+  # (5b) the dead-man's two paths must execute the DURABLE copy: the /run
+  # copy this process runs from is deleted when it exits, and /run is a
+  # tmpfs a reboot empties — pointing the units there made the dead-man a
+  # silent no-op, the exact failure it exists to prevent.
+  durable="$stage/usr/local/sbin/proxenos-loopback-sshd"
+  chk 'deadman installs a durable copy' "$([[ -f "$durable" ]] && echo yes || echo no)" yes
+  chk 'the timer executes the durable copy' "$(grep -c "$durable' revert" "$stage/deadman.out")" 1
+  chk 'the boot unit executes the durable copy' \
+    "$(grep -c "$durable' revert" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service")" 1
+  chk 'no dead-man path references the /run self-copy' \
+    "$(grep -c 'proxenos-loopback-sshd\.[A-Za-z0-9]\{6\}' "$stage/deadman.out" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service" \
+       | awk -F: '{s+=$2} END {print s}')" 0
+
   # (6) revert removes every artifact of the flip.
   "${base[@]}" revert >"$stage/revert.out" 2>&1
   left="$(find "$stage/etc" -name '*proxenos-loopback*' -o -name '.loopback-*' 2>/dev/null | wc -l | tr -d ' ')"
   chk 'revert leaves nothing behind' "$left" 0
   chk 'revert restarts sshd' "$(grep -c 'WOULD RUN: systemctl restart' "$stage/revert.out")" 1
+
+  # Cancelling what is not armed — which is where `revert` has just left the
+  # stage — is success, not an abort: a unit that is not loaded exits
+  # nonzero, and under `set -euo pipefail` that aborted `revert` after sshd
+  # had been restarted and `verify` after the marker had been written.
+  if "${base[@]}" cancel >"$stage/cancel-cold.out" 2>&1; then
+    chk 'cancel on a never-armed box succeeds' ok ok
+  else
+    chk 'cancel on a never-armed box succeeds' aborted ok
+  fi
+
+  # (6b) a BARE --dry-run is a true preview: it must write NOTHING. Run
+  # without --prefix, unprivileged, so a broken guard cannot plant a file —
+  # it can only fail loudly on /etc (EACCES), which is what this asserts.
+  real_dropin=/etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+  if [[ -e "$real_dropin" ]]; then
+    skipped=$((skipped + 1))
+    printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_dropin"
+  else
+    if "$0" --dry-run --unit-state-cmd 'echo inactive' arm >"$stage/preview.out" 2>&1; then
+      chk 'a bare --dry-run arm succeeds without writing' \
+        "$([[ -e "$real_dropin" ]] && echo wrote || echo clean)" clean
+      chk 'a bare --dry-run arm says what it WOULD write' \
+        "$(grep -c "WOULD WRITE: $real_dropin" "$stage/preview.out")" 1
+      chk 'a bare --dry-run arm runs no privileged command' \
+        "$(grep -c '^WROTE ' "$stage/preview.out" || true)" 0
+    else
+      chk 'a bare --dry-run arm succeeds without writing' "aborted: $(tail -1 "$stage/preview.out")" clean
+    fi
+  fi
 
   # (7) input validation: what reaches a config file and a unit is a number.
   for bad in '22;true' 70000 0 abc; do

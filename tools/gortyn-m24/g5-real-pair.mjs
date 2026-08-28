@@ -71,13 +71,14 @@ import {
   runArgv,
   runMainAsync,
   runShell,
+  settleOnTag98,
   shellWord,
   sleep,
   stats,
   withinMs,
 
 } from "./common.mjs";
-import { fetchRows, selectRows } from "./harvest-audit-rows.mjs";
+import { fetchRows, latestSequence, selectRows } from "./harvest-audit-rows.mjs";
 
 const NAME = "g5-real-pair";
 const KIND = "ssh.stream_closed";
@@ -153,7 +154,10 @@ async function dialOnce(cfg) {
   } catch {
     // already closed
   }
-  await sleep(300);
+  // Race the grace against the child's own exit rather than always paying it:
+  // an unconditional sleep here cost ~48 s of dead wall clock per run at the
+  // defaults, all of it outside the measured span.
+  await withinMs(exited, 300);
   if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");
   const exit = await withinMs(exited, 5000);
   if (exit === TIMED_OUT) {
@@ -184,39 +188,12 @@ function sshTrue(cfg) {
   };
 }
 
-function fleetStatus(cfg) {
-  const r = runArgv([cfg.testClient, "--state-dir", cfg.stateDir, "fleet", "status"], { timeoutMs: 15_000 });
-  if (r.status !== 0) return null;
-  try {
-    return JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-}
-
 /** After a restart: tag 98 enabled with an epoch AND the peer `connected`. */
-async function settle(cfg) {
-  const t0 = performance.now();
-  for (;;) {
-    const s = fleetStatus(cfg);
-    const connected =
-      s != null &&
-      s.enabled === true &&
-      Number.isInteger(s.installed_epoch) &&
-      s.installed_epoch > 0 &&
-      (s.peers ?? []).some((p) => p.device_uuid === cfg.peer && p.presence === "connected");
-    if (connected) return r3(performance.now() - t0);
-    if (performance.now() - t0 > cfg.settleTimeoutS * 1000) {
-      throw new Error(`the dialer did not settle within ${cfg.settleTimeoutS} s of the restart (peer ${cfg.peer} not connected on tag 98)`);
-    }
-    await sleep(500);
-  }
-}
+const settle = (cfg) =>
+  settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
 
-function lastSequence(cfg) {
-  const entries = fetchRows({ testClient: cfg.testClient, stateDir: cfg.stateDir, kind: KIND, limit: 10000, sinceSeq: null });
-  return entries.length ? entries[entries.length - 1].sequence : 0;
-}
+const lastSequence = (cfg) =>
+  latestSequence({ testClient: cfg.testClient, stateDir: cfg.stateDir, kind: KIND, limit: 10000 });
 
 function harvestDialed(cfg, sinceSeq) {
   const entries = fetchRows({ testClient: cfg.testClient, stateDir: cfg.stateDir, kind: KIND, limit: 10000, sinceSeq });

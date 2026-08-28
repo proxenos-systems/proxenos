@@ -136,7 +136,7 @@ classify_on_node() {
       else if ($NF == "LISTEN") { addr = $4; sub(/\.[0-9]+$/, "", addr) }
       if (addr == "") next
       sub(/^\[/, "", addr); sub(/\]$/, "", addr)
-      if (addr == "::1" || addr ~ /^127\./) note("loopback")
+      if (addr == "::1" || addr ~ /^127\./ || addr ~ /^::ffff:127\./) note("loopback")
       else if (addr == "0.0.0.0" || addr == "::" || addr == "*") note("wildcard")
       else note("lan")
     }
@@ -242,10 +242,37 @@ scan_seat() {
     else
       on_node_status=$?
     fi
+  elif [[ -n "$via" ]]; then
+    # The on-node leg rides `via` when the seat declares one (its LAN sshd is
+    # loopback-only by then). `via` is an operator-supplied alias with nothing
+    # tying it to the seat this row is ABOUT, so the session identifies itself
+    # first: a fleet.env slip (`frigg … via=fulla-mesh`) or an alias whose
+    # uuid went stale after a re-enrollment would otherwise commit a DIFFERENT
+    # box's listening table under this seat's name — and if that box is
+    # loopback-only, the gate stays green. The external leg cannot catch it:
+    # it probes the real target, so it only sees the open-to-LAN case, not a
+    # wildcard bind behind a closed firewall, which is what this leg exists
+    # for. The seat NAME is the box's short hostname on this fleet.
+    if ssh -o BatchMode=yes "$via" "hostname; $(on_node_cmd_for "$os")" \
+      >"$stage/on-node.viaraw" 2>>"$stage/errors"; then
+      via_host="$(head -1 "$stage/on-node.viaraw")"
+      via_host="${via_host%%.*}"
+      if [[ "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
+        echo "error: seat '$name' via '$via' answered as '$via_host' — the on-node leg reached a different box" >>"$stage/errors"
+        on_node_status=1
+      else
+        tail -n +2 "$stage/on-node.viaraw" >"$stage/on-node.unfiltered"
+        if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
+          :
+        else
+          on_node_status=$?
+        fi
+      fi
+    else
+      on_node_status=$?
+    fi
   else
-    # The on-node leg rides `via` when the seat declares one (its LAN sshd
-    # is loopback-only by then), else the same target the external leg probed.
-    if ssh -o BatchMode=yes "${via:-$target}" "$(on_node_cmd_for "$os")" \
+    if ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" \
       >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
       if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
         :
@@ -302,6 +329,8 @@ tcp6       0      0  *.22                   *.*                    LISTEN'
   chk 'classify linux loopback6'  "$(printf '%s\n' "$lo6_ss"      | classify_on_node linux)" loopback
   chk 'classify linux wildcard'   "$(printf '%s\n' "$wild_ss"     | classify_on_node linux)" wildcard
   chk 'classify linux lan'        "$(printf '%s\n' "$lan_ss"      | classify_on_node linux)" lan
+  mapped_ss='LISTEN 0 128 [::ffff:127.0.0.1]:22 [::]:*'
+  chk 'classify linux v4-mapped loopback' "$(printf '%s\n' "$mapped_ss" | classify_on_node linux)" loopback
   chk 'classify macos loopback'   "$(printf '%s\n' "$lo_netstat"  | classify_on_node macos)" loopback
   chk 'classify macos wildcard'   "$(printf '%s\n' "$wild_netstat" | classify_on_node macos)" wildcard
   chk 'classify macos lan'        "$(printf '%s\n' "$lan_netstat" | classify_on_node macos)" lan
@@ -464,6 +493,7 @@ if [[ "\$1" == "-G" ]]; then printf 'hostname %s\n' "\$2"; exit 0; fi
 tgt=""
 for a in "\$@"; do case "\$a" in -o|BatchMode=yes) ;; -*) ;; *) [[ -n "\$tgt" ]] || tgt="\$a" ;; esac; done
 printf '%s\n' "\$tgt" >>"$stage/ssh-targets"
+printf '%s\n' "\${FAKE_SSH_HOSTNAME:-seat-v}"
 printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n'
 EOS
   chmod +x "$stage/fake-ssh/ssh"
@@ -480,6 +510,30 @@ EOS
     *seat-v-mesh*) chk 'via=: the via target never reaches the report' "$via_json" '(no via target)' ;;
     *) chk 'via=: the via target never reaches the report' ok ok ;;
   esac
+  # The via session must identify itself as the seat this row is ABOUT: a
+  # fleet.env slip or a stale alias otherwise commits another box's table
+  # under this seat's name, and if that box is loopback-only the gate stays
+  # green. The external leg cannot catch it (it probes the real target).
+  if FAKE_SSH_HOSTNAME=some-other-box PATH="$stage/fake-ssh:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-v linux 127.0.0.1 via=seat-v-mesh' --expect-loopback >/dev/null 2>&1; then
+    chk 'via=: a session answering as another box fails the gate' passed failed
+  else
+    chk 'via=: a session answering as another box fails the gate' ok ok
+  fi
+  wrong_json="$(FAKE_SSH_HOSTNAME=some-other-box PATH="$stage/fake-ssh:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-v linux 127.0.0.1 via=seat-v-mesh' --json)"
+  case "$wrong_json" in
+    *'"on_node_class":"error"'*) chk 'via=: a wrong-box answer classifies error, never loopback' ok ok ;;
+    *) chk 'via=: a wrong-box answer classifies error, never loopback' "$wrong_json" '…"on_node_class":"error"…' ;;
+  esac
+  # A fully-qualified answer still matches on the short name.
+  if FAKE_SSH_HOSTNAME=seat-v.example.invalid PATH="$stage/fake-ssh:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-v linux 127.0.0.1 via=seat-v-mesh' --expect-loopback >/dev/null 2>&1; then
+    chk 'via=: an FQDN answer matches on the short name' ok ok
+  else
+    chk 'via=: an FQDN answer matches on the short name' failed passed
+  fi
+
   # A via target the REAL ssh cannot reach makes the on-node leg `error`
   # (never `loopback` by default), so the gate fails closed.
   if "$0" --port "$closed_port" --seat 'seat-w linux 127.0.0.1 via=no-such-host.invalid' \

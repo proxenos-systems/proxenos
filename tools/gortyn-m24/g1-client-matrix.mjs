@@ -72,6 +72,9 @@ export function parseConfig(options) {
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
+/** One word for a shell that re-splits it (the g6 probe idiom). */
+const shellQuote = (w) => (/^[A-Za-z0-9._@:=/-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`);
+
 function version(argv) {
   try {
     const r = runArgv(argv, { timeoutMs: 10_000 });
@@ -193,7 +196,11 @@ export function runLegs(cfg, work) {
       leg(
         "rsync-up-down",
         timed(() => {
-          const rsh = ["-e", `ssh ${flags(cfg).join(" ")}`];
+          // `-e` is one string that rsync word-splits, unlike every other
+          // leg where `-F <path>` is its own argv element: an --ssh-config
+          // with a space (the macOS app-bundle path enable.rs supports)
+          // would exec `ssh -F /Users/Jane` and fail the whole matrix.
+          const rsh = ["-e", `ssh ${flags(cfg).map(shellQuote).join(" ")}`];
           const up = runArgv(["rsync", "-a", "--checksum", ...rsh, `${src}/`, `${cfg.alias}:${remoteBase}.rsync/`]);
           if (up.status !== 0) return { status: "fail", exit_code: up.status, detail: `rsync up: ${up.stderr.trim().split("\n")[0] ?? ""}` };
           const dn = runArgv(["rsync", "-a", "--checksum", ...rsh, `${cfg.alias}:${remoteBase}.rsync/`, `${dst}/`]);
@@ -216,9 +223,13 @@ export function runLegs(cfg, work) {
   return { legs, digest };
 }
 
-function auditSummary(audit, sinceSeq) {
-  const entries = fetchRows({ testClient: audit.testClient, stateDir: audit.stateDir, kind: KIND, limit: 10000, sinceSeq });
-  const rows = selectRows(entries, { kind: KIND, minRows: 0, testClient: audit.testClient }).filter(
+// Bounded by the run's own start time rather than a pre-run sequence
+// bookmark: `query-audit` orders ASC and the daemon caps a page, so a
+// full-history pre-fetch both cost a second round trip of the whole decoded
+// chain and read the 10,000th-OLDEST row as if it were the newest.
+function auditSummary(audit, sinceIso) {
+  const entries = fetchRows({ testClient: audit.testClient, stateDir: audit.stateDir, kind: KIND, limit: 10000, sinceSeq: null });
+  const rows = selectRows(entries, { kind: KIND, minRows: 0, sinceIso, testClient: audit.testClient }).filter(
     (r) => r.payload.direction === "dialed" && r.payload.peer_device_uuid === audit.peer,
   );
   const kinds = {};
@@ -238,11 +249,6 @@ export function collect(cfg) {
   const work = mkdtempSync(join(tmpdir(), `g1-${cfg.tag}.`));
   try {
     const started = nowIso();
-    let sinceSeq = null;
-    if (cfg.audit != null) {
-      const before = fetchRows({ testClient: cfg.audit.testClient, stateDir: cfg.audit.stateDir, kind: KIND, limit: 10000, sinceSeq: null });
-      sinceSeq = before.length ? before[before.length - 1].sequence : 0;
-    }
     const { legs, digest } = runLegs(cfg, work);
     const ended = nowIso();
     const summary = {
@@ -258,7 +264,7 @@ export function collect(cfg) {
       legs,
       all_passed: legs.every((l) => l.status !== "fail"),
       skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-      audit: cfg.audit == null ? null : auditSummary(cfg.audit, sinceSeq),
+      audit: cfg.audit == null ? null : auditSummary(cfg.audit, started),
       notes: [
         "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
         "a skipped leg is a client absent on this box, named — never a pass",
@@ -353,6 +359,15 @@ function runSelfTest() {
     assert.equal(fail.legs[0].status, "fail");
     assert.equal(fail.legs[0].exit_code, 255);
     assert.equal(fail.all_passed, false);
+    checks++;
+
+    // An --ssh-config path with a SPACE (the macOS app-bundle shape) must
+    // not break the one leg whose ssh flags go through a re-split string.
+    const spaced = join(dir, "ssh config with spaces");
+    writeFileSync(spaced, "# fixture\n");
+    const withSpace = collect(parseConfig({ ...base, tag: "sim-space", "ssh-config": spaced }));
+    assert.equal(withSpace.legs.find((l) => l.leg === "rsync-up-down").status, "pass", JSON.stringify(withSpace.legs));
+    assert.equal(withSpace.all_passed, true);
     checks++;
 
     assert.throws(() => parseConfig({ ...base, "test-client": "/x" }), /go together/);

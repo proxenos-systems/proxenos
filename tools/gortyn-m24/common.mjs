@@ -8,6 +8,7 @@
 // module; nothing here is exported before a second caller exists.
 
 import { spawnSync } from "node:child_process";
+import { performance } from "node:perf_hooks";
 import { readFileSync, writeFileSync } from "node:fs";
 
 /**
@@ -201,6 +202,41 @@ export async function runMainAsync(name, main) {
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Wait until this seat's tag-98 read says the mesh is up, a snapshot is
+ * installed, and `peer` is `connected`; returns the settle time in ms.
+ *
+ * Both real-pair collectors restart the dialer's proxd and must agree on what
+ * "ready" means — g5 required an installed epoch and g6 did not, so the same
+ * fleet could settle under one and not the other and the committed evidence
+ * would carry two definitions of a ready fleet.
+ */
+export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
+  const t0 = performance.now();
+  for (;;) {
+    let status = null;
+    const r = runArgv([testClient, "--state-dir", stateDir, "fleet", "status"], { timeoutMs: 15_000 });
+    if (r.status === 0) {
+      try {
+        status = JSON.parse(r.stdout);
+      } catch {
+        status = null;
+      }
+    }
+    const ready =
+      status != null &&
+      status.enabled === true &&
+      Number.isInteger(status.installed_epoch) &&
+      status.installed_epoch > 0 &&
+      (status.peers ?? []).some((p) => p.device_uuid === peer && p.presence === "connected");
+    if (ready) return r3(performance.now() - t0);
+    if (performance.now() - t0 > timeoutS * 1000) {
+      throw new Error(`the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} not connected on tag 98)`);
+    }
+    await sleep(500);
+  }
+}
 
 /**
  * Await `promise` for at most `ms`, resolving to `TIMED_OUT` instead. The
