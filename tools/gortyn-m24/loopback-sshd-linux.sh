@@ -125,10 +125,7 @@ run() {
 # fired and removed itself, exits nonzero — and under `set -euo pipefail` that
 # aborted `revert` after it had restarted sshd, and `verify` after it had
 # written the marker. Cancelling something that is not there is success.
-run_ok() {
-  if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
-  "$@" || true
-}
+run_ok() { run "$@" || true; }
 # A bare `--dry-run` is a TRUE preview: it writes nothing. Under `--prefix`
 # (a rerouted throwaway root, which is what the self-test uses) the writes do
 # happen, so the fixture can be asserted. Without this split, `--dry-run arm`
@@ -355,6 +352,7 @@ if [[ "$self_test" == 1 ]]; then
   chk 'classify loopback6' "$(printf 'LISTEN 0 128 [::1]:22 [::]:*\n' | classify)" loopback
   chk 'classify wildcard' "$(printf 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n' | classify)" wildcard
   chk 'classify lan' "$(printf 'LISTEN 0 128 192.168.1.21:22 0.0.0.0:*\n' | classify)" lan
+  chk 'classify v4-mapped loopback' "$(printf 'LISTEN 0 128 [::ffff:127.0.0.1]:22 [::]:*\n' | classify)" loopback
   chk 'classify worst-wins' "$(printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n' | classify)" wildcard
   chk 'classify empty' "$(printf '' | classify)" none
 

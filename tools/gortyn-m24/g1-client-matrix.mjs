@@ -27,14 +27,14 @@
 
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 import { nowIso, parseOptions, positiveInteger, r3, requireOptions, runArgv, runMain, shellWord, writeJson } from "./common.mjs";
-import { fetchRows, selectRows } from "./harvest-audit-rows.mjs";
+import { fetchRows, latestSequence, selectRows } from "./harvest-audit-rows.mjs";
 
 const NAME = "g1-client-matrix";
 const KIND = "ssh.stream_closed";
@@ -72,8 +72,25 @@ export function parseConfig(options) {
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
-/** One word for a shell that re-splits it (the g6 probe idiom). */
-const shellQuote = (w) => (/^[A-Za-z0-9._@:=/-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`);
+/**
+ * One word for rsync's `-e`, which rsync ITSELF re-splits — deliberately NOT
+ * g6-real-pair's shell-quoting idiom, and not common.mjs's `shellWord`
+ * (which refuses rather than escapes). Different consumer, different rule:
+ * g6's string reaches `/bin/sh -c`, where `'\''` is correct; this one never
+ * sees a shell. Hoisting them into one helper would guarantee that a fix for
+ * one breaks the other. Its tokenizer
+ * toggles on either quote character and does no backslash processing, so the
+ * shell's `'\''` idiom would corrupt a path containing an apostrophe — and
+ * apostrophes are admitted input (enable.rs's quoted_arg takes them for the
+ * macOS app-bundle path). Double quotes survive both; a value carrying one
+ * is refused rather than mangled, and no shell sees this string, so `$` and
+ * backticks are literal.
+ */
+function rsyncWord(w) {
+  if (/^[A-Za-z0-9._@:=/-]+$/.test(w)) return w;
+  if (w.includes('"')) throw new Error(`--ssh-config ${JSON.stringify(w)} contains a double quote, which rsync's -e tokenizer cannot carry`);
+  return `"${w}"`;
+}
 
 function version(argv) {
   try {
@@ -200,7 +217,7 @@ export function runLegs(cfg, work) {
           // leg where `-F <path>` is its own argv element: an --ssh-config
           // with a space (the macOS app-bundle path enable.rs supports)
           // would exec `ssh -F /Users/Jane` and fail the whole matrix.
-          const rsh = ["-e", `ssh ${flags(cfg).map(shellQuote).join(" ")}`];
+          const rsh = ["-e", `ssh ${flags(cfg).map(rsyncWord).join(" ")}`];
           const up = runArgv(["rsync", "-a", "--checksum", ...rsh, `${src}/`, `${cfg.alias}:${remoteBase}.rsync/`]);
           if (up.status !== 0) return { status: "fail", exit_code: up.status, detail: `rsync up: ${up.stderr.trim().split("\n")[0] ?? ""}` };
           const dn = runArgv(["rsync", "-a", "--checksum", ...rsh, `${cfg.alias}:${remoteBase}.rsync/`, `${dst}/`]);
@@ -223,12 +240,15 @@ export function runLegs(cfg, work) {
   return { legs, digest };
 }
 
-// Bounded by the run's own start time rather than a pre-run sequence
-// bookmark: `query-audit` orders ASC and the daemon caps a page, so a
-// full-history pre-fetch both cost a second round trip of the whole decoded
-// chain and read the 10,000th-OLDEST row as if it were the newest.
-function auditSummary(audit, sinceIso) {
-  const entries = fetchRows({ testClient: audit.testClient, stateDir: audit.stateDir, kind: KIND, limit: 10000, sinceSeq: null });
+// Bookmarked by `latestSequence` (which PAGES) and harvested with that
+// bookmark: `query-audit` orders `sequence ASC` and the daemon caps a page,
+// so a single unbounded fetch on a seat past the cap returns the 10,000
+// OLDEST rows — every one of them older than this run, leaving the summary
+// silently empty for a run that demonstrably dialed. The run's start ISO is
+// kept as a second bound, so a row from another process between the
+// bookmark and the first leg does not enter the summary either.
+export function auditSummary(audit, sinceSeq, sinceIso) {
+  const entries = fetchRows({ testClient: audit.testClient, stateDir: audit.stateDir, kind: KIND, limit: 10000, sinceSeq });
   const rows = selectRows(entries, { kind: KIND, minRows: 0, sinceIso, testClient: audit.testClient }).filter(
     (r) => r.payload.direction === "dialed" && r.payload.peer_device_uuid === audit.peer,
   );
@@ -248,6 +268,9 @@ export function collect(cfg) {
   mkdirSync(cfg.outDir, { recursive: true });
   const work = mkdtempSync(join(tmpdir(), `g1-${cfg.tag}.`));
   try {
+    const sinceSeq = cfg.audit == null ? null : latestSequence({
+      testClient: cfg.audit.testClient, stateDir: cfg.audit.stateDir, kind: KIND, limit: 10000,
+    });
     const started = nowIso();
     const { legs, digest } = runLegs(cfg, work);
     const ended = nowIso();
@@ -264,7 +287,7 @@ export function collect(cfg) {
       legs,
       all_passed: legs.every((l) => l.status !== "fail"),
       skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-      audit: cfg.audit == null ? null : auditSummary(cfg.audit, started),
+      audit: cfg.audit == null ? null : auditSummary(cfg.audit, sinceSeq, started),
       notes: [
         "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
         "a skipped leg is a client absent on this box, named — never a pass",
@@ -368,6 +391,70 @@ function runSelfTest() {
     const withSpace = collect(parseConfig({ ...base, tag: "sim-space", "ssh-config": spaced }));
     assert.equal(withSpace.legs.find((l) => l.leg === "rsync-up-down").status, "pass", JSON.stringify(withSpace.legs));
     assert.equal(withSpace.all_passed, true);
+    checks++;
+
+    // An apostrophe in the config path: rsync's own tokenizer honours quotes
+    // but does NO backslash processing, so the shell's `'\''` idiom would
+    // corrupt it — and apostrophes are admitted input (enable.rs takes them
+    // for the macOS app-bundle path).
+    const quoted = join(dir, "Jane's ssh config");
+    writeFileSync(quoted, "# fixture\n");
+    const withQuote = collect(parseConfig({ ...base, tag: "sim-quote", "ssh-config": quoted }));
+    assert.equal(withQuote.legs.find((l) => l.leg === "rsync-up-down").status, "pass", JSON.stringify(withQuote.legs));
+    assert.equal(rsyncWord("/plain/path"), "/plain/path");
+    assert.equal(rsyncWord("/a b/c"), '"/a b/c"');
+    assert.equal(rsyncWord("/Jane's/c"), '"/Jane\'s/c"');
+    assert.throws(() => rsyncWord('/a"b'), /cannot carry/);
+    checks++;
+
+    // The audit read-back bookmarks with `latestSequence`, which PAGES, and
+    // harvests FROM that bookmark. The seat below holds 12 rows of history
+    // and 3 from the run — more history than one page (capped at 5 here, at
+    // 10 000 on a real seat), which is where an unbounded fetch returns only
+    // the OLDEST rows and the summary comes back silently empty for a run
+    // that demonstrably dialed. Driven at `auditSummary` directly so the two
+    // bookmark shapes are the only difference.
+    const peer = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+    const rowsFile = join(dir, "audit-rows.jsonl");
+    const auditRow = (seq, ts, bytes) => ({
+      id: `a${seq}`, sequence: seq, timestamp: ts, event_kind: "ssh.stream_closed", actor_user: null,
+      payload: { peer_device_uuid: peer, direction: "dialed", target_service: "ssh", bytes_up: bytes, bytes_down: bytes, duration_ms: 1, path_kind: "direct", clean: false, dial_kind: "warm" },
+    });
+    const started = "2026-08-27T12:00:00.000Z";
+    const seeded = [
+      ...Array.from({ length: 12 }, (_, i) => auditRow(i + 1, "2026-01-01T00:00:00.000Z", 1)),
+      ...Array.from({ length: 3 }, (_, i) => auditRow(13 + i, "2026-08-27T12:00:0${i}.000Z".replace("${i}", String(i + 1)), 9)),
+    ];
+    writeFileSync(rowsFile, seeded.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const auditClient = join(bin, "audit-test-client");
+    writeFileSync(
+      auditClient,
+      `#!/bin/bash
+set -eu
+export PATH="/usr/bin:/bin:$PATH"
+since=""
+while [[ $# -gt 0 ]]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
+node -e '
+const fs = require("node:fs");
+const rows = fs.readFileSync("${rowsFile}", "utf8").split("\\n").filter(Boolean).map(JSON.parse);
+const since = process.argv[1] === "" ? -1 : Number(process.argv[1]);
+process.stdout.write(JSON.stringify(rows.filter(r => r.sequence > since).slice(0, 5)));
+' "$since"
+`,
+    );
+    chmodSync(auditClient, 0o755);
+    const auditCfg = { testClient: auditClient, stateDir: "/tmp/state", peer };
+    const bookmark = latestSequence({ testClient: auditClient, stateDir: "/tmp/state", kind: KIND, limit: 5 });
+    assert.equal(bookmark, 12 + 3, "the bookmark pages past the cap to the newest row");
+    // The run's own rows, harvested from a bookmark taken before them.
+    const fromBookmark = auditSummary(auditCfg, 12, started);
+    assert.equal(fromBookmark.dialed_rows, 3, JSON.stringify(fromBookmark));
+    assert.equal(fromBookmark.bytes_up_total, 27, JSON.stringify(fromBookmark));
+    // The shape this replaced: one capped fetch from the beginning of the
+    // chain answers 5 rows of ANCIENT history, every one filtered out by the
+    // start-ISO bound — an empty summary for a run that dialed three times.
+    const unbounded = auditSummary(auditCfg, null, started);
+    assert.equal(unbounded.dialed_rows, 0, JSON.stringify(unbounded));
     checks++;
 
     assert.throws(() => parseConfig({ ...base, "test-client": "/x" }), /go together/);

@@ -156,8 +156,13 @@ async function dialOnce(cfg) {
   }
   // Race the grace against the child's own exit rather than always paying it:
   // an unconditional sleep here cost ~48 s of dead wall clock per run at the
-  // defaults, all of it outside the measured span.
+  // defaults, all of it outside the measured span. The macrotask yield after
+  // it is load-bearing: node can deliver a stdout `data` event AFTER `exit`,
+  // and every await on an already-settled promise resolves in a microtask,
+  // so without it a banner that arrives with the exit would go unrecorded on
+  // exactly the near-simultaneous dials this leg characterizes.
   await withinMs(exited, 300);
+  await new Promise((resolve) => setImmediate(resolve));
   if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");
   const exit = await withinMs(exited, 5000);
   if (exit === TIMED_OUT) {

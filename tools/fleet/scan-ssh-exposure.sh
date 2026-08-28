@@ -214,7 +214,7 @@ on_node_filter() {
   else awk -v p="$port" '$NF == "LISTEN" && $4 ~ ("[.]" p "$")'; fi
 }
 scan_seat() {
-  local name="$1" os="$2" target="$3" marker="${4:-}" via="${5:-}" raw addr on_node_status=0
+  local name="$1" os="$2" target="$3" marker="${4:-}" via="${5:-}" raw addr via_host on_node_status=0 definite=0
   addr="$(resolve_target "$target")"
   SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
   if command -v nmap >/dev/null 2>&1; then
@@ -242,26 +242,31 @@ scan_seat() {
     else
       on_node_status=$?
     fi
-  elif [[ -n "$via" ]]; then
-    # The on-node leg rides `via` when the seat declares one (its LAN sshd is
-    # loopback-only by then). `via` is an operator-supplied alias with nothing
-    # tying it to the seat this row is ABOUT, so the session identifies itself
-    # first: a fleet.env slip (`frigg … via=fulla-mesh`) or an alias whose
-    # uuid went stale after a re-enrollment would otherwise commit a DIFFERENT
-    # box's listening table under this seat's name — and if that box is
-    # loopback-only, the gate stays green. The external leg cannot catch it:
-    # it probes the real target, so it only sees the open-to-LAN case, not a
-    # wildcard bind behind a closed firewall, which is what this leg exists
-    # for. The seat NAME is the box's short hostname on this fleet.
-    if ssh -o BatchMode=yes "$via" "hostname; $(on_node_cmd_for "$os")" \
-      >"$stage/on-node.viaraw" 2>>"$stage/errors"; then
-      via_host="$(head -1 "$stage/on-node.viaraw")"
+  else
+    # ONE remote ladder for both the plain target and a `via` alias. The
+    # command always names the box it ran on, and `via` is what gates the
+    # COMPARISON: `via` is an operator-supplied alias with nothing else tying
+    # it to the seat this row is ABOUT, so a fleet.env slip (`frigg …
+    # via=fulla-mesh`) or an alias whose uuid went stale after a
+    # re-enrollment would otherwise commit a DIFFERENT box's listening table
+    # under this seat's name — and if that box is loopback-only, the gate
+    # stays green. The external leg cannot catch it: it probes the real
+    # target, so it sees an open-to-LAN port but not a wildcard bind behind a
+    # closed firewall, which is exactly what this leg is for. The seat NAME
+    # is the box's short hostname on this fleet.
+    if ssh -o BatchMode=yes "${via:-$target}" "hostname; $(on_node_cmd_for "$os")" \
+      >"$stage/on-node.remote" 2>>"$stage/errors"; then
+      via_host="$(head -1 "$stage/on-node.remote")"
       via_host="${via_host%%.*}"
-      if [[ "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
+      if [[ -n "$via" ]] &&
+         [[ "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
         echo "error: seat '$name' via '$via' answered as '$via_host' — the on-node leg reached a different box" >>"$stage/errors"
         on_node_status=1
       else
-        tail -n +2 "$stage/on-node.viaraw" >"$stage/on-node.unfiltered"
+        # The command ran on the box, so an empty table below means nothing
+        # is listening — not "unreachable" (a failed ssh is the branch above).
+        definite=1
+        tail -n +2 "$stage/on-node.remote" >"$stage/on-node.unfiltered"
         if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
           :
         else
@@ -271,23 +276,13 @@ scan_seat() {
     else
       on_node_status=$?
     fi
-  else
-    if ssh -o BatchMode=yes "$target" "$(on_node_cmd_for "$os")" \
-      >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
-      if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
-        :
-      else
-        on_node_status=$?
-      fi
-    else
-      on_node_status=$?
-    fi
   fi
   raw="$(<"$stage/on-node.raw")"
   if [[ "$on_node_status" -ne 0 ]]; then
     SEAT_CLASS="error"
-  elif [[ -z "$raw" && "$marker" == "local" ]]; then
-    # Run in place, an empty table is a definite answer: nothing listens.
+  elif [[ -z "$raw" && ( "$marker" == "local" || "$definite" == 1 ) ]]; then
+    # The command provably ran ON the box (in place, or over a session that
+    # named it): an empty table is a definite answer — nothing listens.
     SEAT_CLASS="none"
   elif [[ -z "$raw" ]]; then
     # No listener AND an unreachable box look the same from here; the
@@ -533,6 +528,23 @@ EOS
   else
     chk 'via=: an FQDN answer matches on the short name' failed passed
   fi
+
+  # A via session that NAMED this seat and found nothing listening is a
+  # definite `none` — the ambiguity `no-listener-or-unreachable` hedges
+  # against is gone once the hostname matched (the `local` arm's reasoning).
+  mkdir -p "$stage/fake-ssh-empty"
+  cat >"$stage/fake-ssh-empty/ssh" <<'EOSE'
+#!/usr/bin/env bash
+if [[ "$1" == "-G" ]]; then printf 'hostname %s\n' "$2"; exit 0; fi
+printf '%s\n' "seat-v"
+EOSE
+  chmod +x "$stage/fake-ssh-empty/ssh"
+  empty_json="$(PATH="$stage/fake-ssh-empty:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-v linux 127.0.0.1 via=seat-v-mesh' --json)"
+  case "$empty_json" in
+    *'"on_node_class":"none"'*) chk 'via=: a matched session with no listener is a definite none' ok ok ;;
+    *) chk 'via=: a matched session with no listener is a definite none' "$empty_json" '…"on_node_class":"none"…' ;;
+  esac
 
   # A via target the REAL ssh cannot reach makes the on-node leg `error`
   # (never `loopback` by default), so the gate fails closed.

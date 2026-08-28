@@ -148,11 +148,16 @@ fn absolute_flag_path(flag: &str, path: &Path) -> Result<String> {
              differently per directory — pass an absolute path"
         );
     }
-    let resolved = path
-        .canonicalize()
-        .ok()
-        .and_then(|p| p.to_str().map(str::to_owned));
-    Ok(resolved.unwrap_or_else(|| text.to_owned()))
+    // Deliberately NOT canonicalized. `client_exe` canonicalizes because it
+    // must turn an argv[0] into a real path; here the value is already
+    // absolute, which is the whole cwd-independence requirement. Resolving
+    // further would be existence-dependent — the same flag renders one way
+    // before the path exists and another after (/var vs /private/var on
+    // macOS) — so an idempotent re-run would find "different content", a
+    // forced regenerate would warn about two spellings of one path (training
+    // operators past the one warning the C2 downgrade needs), and a Windows
+    // seat would get a `\\?\` verbatim path ssh cannot use.
+    Ok(text.to_owned())
 }
 
 /// A value that can sit inside the double quotes of BOTH hook lines
@@ -392,17 +397,28 @@ pub fn enable(
         // refuses `unavailable`. The header's "regenerate with the SAME flags"
         // is prose the operator has to have read; this is the mechanism.
         Some(existing) => {
-            let before = embedded_flags(existing).unwrap_or_default();
             let after = flags.render()?.trim().to_owned();
-            if before != after {
-                eprintln!(
+            match embedded_flags(existing) {
+                Some(before) if before == after => {}
+                Some(before) => eprintln!(
                     "warning: {} regenerated with DIFFERENT daemon flags: {:?} -> {:?}. The hooks \
                      reach the daemon these flags name; re-run with the flags this seat needs if \
                      that was not intended.",
                     include_path.display(),
                     before,
                     after
-                );
+                ),
+                // Unreadable is not "none": a hand-edited line, a foreign
+                // file at that path, or an include from a format this build
+                // does not know. Treating it as "no flags" would stay SILENT
+                // while dropping a --state-dir it could not read — the C2
+                // failure, at exactly the boundary the warning exists for.
+                None => eprintln!(
+                    "warning: {} could not be read for the daemon flags it carried; it is being \
+                     replaced with {:?}. Verify the seat's --state-dir.",
+                    include_path.display(),
+                    after
+                ),
             }
             (Outcome::Wrote, true)
         }
@@ -684,30 +700,35 @@ mod tests {
         let err = render_include(&exe(), &flags).unwrap_err().to_string();
         assert!(err.contains("relative --socket"), "{err}");
 
-        // An absolute path that EXISTS is canonicalized (on macOS a temp dir
-        // is reached through the /var -> /private/var symlink), so the hooks
-        // carry the resolved path rather than the one the operator typed.
+        // An absolute path is rendered EXACTLY as given, whether or not it
+        // exists yet: resolving it would make the golden depend on the
+        // filesystem's state, so the same flags would render two ways (on
+        // macOS a temp dir reached through the /var -> /private/var symlink)
+        // and an idempotent re-run would report "different content".
         let dir = tempfile::tempdir().unwrap();
         let indirect = dir.path().join("state");
         std::fs::create_dir(&indirect).unwrap();
+        for path in [indirect.clone(), dir.path().join("not-yet.sock")] {
+            let flags = DaemonFlags {
+                state_dir: Some(path.clone()),
+                ..DaemonFlags::default()
+            };
+            let text = render_include(&exe(), &flags).unwrap();
+            assert!(
+                text.contains(&format!("--state-dir \"{}\"", path.display())),
+                "{path:?} in {text}"
+            );
+        }
+        // The same flags render the same bytes before and after the path
+        // exists — the property an idempotent `enable` re-run depends on.
+        let fresh = dir.path().join("appears-later");
         let flags = DaemonFlags {
-            state_dir: Some(indirect.clone()),
+            state_dir: Some(fresh.clone()),
             ..DaemonFlags::default()
         };
-        let text = render_include(&exe(), &flags).unwrap();
-        let resolved = indirect.canonicalize().unwrap();
-        assert!(
-            text.contains(&format!("--state-dir \"{}\"", resolved.display())),
-            "{text}"
-        );
-        // An absolute path that does not exist yet (a socket the daemon has
-        // not bound) is kept as given rather than refused.
-        let flags = DaemonFlags {
-            socket: Some(dir.path().join("not-yet.sock")),
-            ..DaemonFlags::default()
-        };
-        let text = render_include(&exe(), &flags).unwrap();
-        assert!(text.contains("not-yet.sock"), "{text}");
+        let before = render_include(&exe(), &flags).unwrap();
+        std::fs::create_dir(&fresh).unwrap();
+        assert_eq!(before, render_include(&exe(), &flags).unwrap());
     }
 
     /// The documented upgrade step is a bare `enable --force`. Running it on
@@ -727,7 +748,13 @@ mod tests {
         let rendered = flags.render().unwrap();
         assert_eq!(embedded_flags(&with).as_deref(), Some(rendered.trim()));
         assert_eq!(embedded_flags(&without).as_deref(), Some(""));
+        // Unreadable is None, NOT Some("") — conflating them would silence
+        // the warning at a format boundary, which is where it matters most.
         assert_eq!(embedded_flags("nothing like a hook line"), None);
+        assert_eq!(
+            embedded_flags("    ProxyCommand \"/bin/echo\" dial %h\n"),
+            None
+        );
 
         // The downgrade this guards: an include that carried the flag,
         // regenerated with none, is a CHANGE the operator must be told about.

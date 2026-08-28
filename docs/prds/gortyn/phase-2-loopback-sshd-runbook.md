@@ -195,11 +195,14 @@ whose listening set is actually loopback-only writes it, and writing it
 cancels both paths. A `verify` that finds a wildcard listener exits nonzero
 and leaves the dead-man armed — deliberately.
 
-Both paths re-execute the script from the copy it made of itself
-(`/run/proxenos-loopback-sshd.*` or `$TMPDIR/…`), which the scripts print.
-**Keep that copy until the seat is verified**; on a box where `/run` is a
-tmpfs, a reboot removes it and the boot path degrades to a no-op — copy the
-script to `/usr/local/sbin` first if the window will span a reboot.
+Both paths execute a DURABLE copy the `deadman` verb installs at
+`/usr/local/sbin/proxenos-loopback-sshd`, which the scripts print and
+`cancel` removes. That is deliberate and load-bearing: the copy each script
+makes of itself to run from (`/run/proxenos-loopback-sshd.*` or `$TMPDIR/…`
+— bash reads its input by byte offset, so it must not run from a file that
+could be edited under it) is deleted when that invocation exits, and `/run`
+is a tmpfs the reboot the boot path exists for would empty anyway. A
+dead-man pointing there does nothing at all.
 
 Escalation when a dead-man does not fire: odin's KVM, fulla's Screen
 Sharing, frigg's keyboard. Every one of them was TESTED in §1.

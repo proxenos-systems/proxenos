@@ -122,10 +122,7 @@ run() {
 # dead-man process that already exited, fails — and under `set -euo pipefail`
 # that aborted `revert` after the plist was removed and `verify` after the
 # marker was written. Cancelling something that is not there is success.
-run_ok() {
-  if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
-  "$@" || true
-}
+run_ok() { run "$@" || true; }
 # A bare `--dry-run` is a TRUE preview: it writes nothing. Under `--prefix`
 # (a rerouted throwaway root, which is what the self-test uses) the writes do
 # happen, so the fixture can be asserted. Without this split, `--dry-run arm`
@@ -252,8 +249,12 @@ do_revert() {
   run_ok launchctl bootout "system/$LABEL"
   remove_file "$PLIST"
   if [[ "$was" == "on" ]]; then
-    run launchctl enable system/com.openssh.sshd
-    run launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist
+    # Best effort: `bootstrap` of an sshd that is already loaded — Remote
+    # Login re-enabled out of band while the box was flipped — fails
+    # EALREADY, and aborting there left the dead-man armed and its durable
+    # copy in place, to re-run and re-fail at every boot.
+    run_ok launchctl enable system/com.openssh.sshd
+    run_ok launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist
   fi
   remove_file "$MARKER"
   remove_file "$STATE"
@@ -356,6 +357,8 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   chk 'classify loopback (v4+v6)' "$(printf '%s\n' "$netstat_lo" | classify)" loopback
   chk 'classify wildcard' "$(printf '%s\n' "$netstat_wild" | classify)" wildcard
   chk 'classify lan' "$(printf '%s\n' "$netstat_lan" | classify)" lan
+  netstat_mapped='tcp6       0      0  ::ffff:127.0.0.1.22    *.*                    LISTEN'
+  chk 'classify v4-mapped loopback' "$(printf '%s\n' "$netstat_mapped" | classify)" loopback
   chk 'classify ignores non-LISTEN rows' "$(printf '%s\n' "$netstat_est" | classify)" none
   chk 'classify ignores another port' "$(printf '%s\n' "$netstat_other" | classify)" none
   chk 'classify worst-wins' "$(printf '%s\n%s\n' "$netstat_lo" "$netstat_wild" | classify)" wildcard

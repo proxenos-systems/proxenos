@@ -35,12 +35,12 @@
 // Zero-dependency; node >= 18. Exit 0 on success, 2 on any refusal.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseOptions, positiveInteger, requireOptions, runMain } from "./common.mjs";
+import { parseOptions, positiveInteger, requireOptions, runArgv, runMain } from "./common.mjs";
 import { CRITERIA_IDS, deriveRecord, writeSyntheticFixture } from "./m24-evidence.mjs";
 import { workTreePaths } from "../gortyn-m23/evidence-boundary.mjs";
 
@@ -49,6 +49,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS = join(HERE, "..", "..", "docs", "prds", "gortyn", "results");
 export const COMMITTED_TRANSCRIPTS = join(RESULTS, "transcripts");
 export const COMMITTED_RECORD = join(RESULTS, "M2.4.jsonl");
+const PANOPTEST = join(HERE, "..", "..", "panoptest.toml");
 
 /** `sessions=N,keystrokes=N` — the declared profile the monthly figure needs. */
 export function parseUsageProfile(value) {
@@ -134,6 +135,31 @@ export function parseConfig(options) {
   return cfg;
 }
 
+/**
+ * `m24-evidence` was left out of panoptest's `[gate.evidence]` while its
+ * record did not exist (an absent record exits 1, which is indistinguishable
+ * from a real mismatch, and a known-red gate hides a genuine m23
+ * regression). Writing the record is exactly the moment that stops being
+ * true — so this refuses rather than leaving the re-arm to a comment and a
+ * reviewer's memory. Skipped when writing somewhere other than the committed
+ * path (a scratch collection is not the milestone's record).
+ */
+export function assertGateChecksTheRecord(out, registry = PANOPTEST) {
+  if (resolve(out) !== resolve(COMMITTED_RECORD)) return;
+  const toml = readFileSync(registry, "utf8");
+  // Up to the next line that STARTS a table — `[^[]` would stop at the
+  // opening bracket of the `suites = [...]` array on the very next line.
+  const gate = /\[gate\.evidence\][\s\S]*?(?=\n\[[a-z]|$)/.exec(toml);
+  if (gate == null) throw new Error(`${registry} has no [gate.evidence]`);
+  if (!/suites\s*=\s*\[[^\]]*"m24-evidence"/.test(gate[0])) {
+    throw new Error(
+      `refusing to write ${out}: panoptest's [gate.evidence] does not list "m24-evidence". It was ` +
+        "held out only while the record did not exist; writing the record is the moment to add it " +
+        "back, or the gate silently checks M2.3 alone from here on.",
+    );
+  }
+}
+
 function runSelfTest() {
   const dir = mkdtempSync(join(tmpdir(), "assemble-m24-self-test."));
   let checks = 0;
@@ -188,6 +214,31 @@ function runSelfTest() {
     assert.throws(() => parseConfig({ "allow-dirty": true, transcripts: COMMITTED_TRANSCRIPTS }), /outside every git work tree/);
     checks++;
 
+    // The gate re-arm is a mechanism, not a comment: writing the COMMITTED
+    // record while panoptest's evidence gate does not list the suite that
+    // checks it is refused. A scratch path is untouched.
+    const registry = join(dir, "panoptest.toml");
+    writeFileSync(registry, '[gate.evidence]\nsuites = ["m23-evidence"]\n');
+    assert.throws(() => assertGateChecksTheRecord(COMMITTED_RECORD, registry), /does not list "m24-evidence"/);
+    writeFileSync(registry, '[gate.evidence]\nsuites = ["m23-evidence", "m24-evidence"]\ndescription = "x"\n\n[gate.other]\n');
+    assertGateChecksTheRecord(COMMITTED_RECORD, registry);
+    assertGateChecksTheRecord(out, registry);
+    writeFileSync(registry, "schema = 1\n");
+    assert.throws(() => assertGateChecksTheRecord(COMMITTED_RECORD, registry), /no \[gate\.evidence\]/);
+    checks++;
+
+    // …and `main` WIRES it: the CLI aimed at the committed record refuses on
+    // the gate BEFORE it reads a transcript. Run with a --transcripts path
+    // that does not exist, so the two failures are distinguishable and
+    // nothing can be written either way.
+    const cli = runArgv([process.execPath, fileURLToPath(import.meta.url),
+      "--transcripts", join(dir, "no-such-dir"), "--out", COMMITTED_RECORD,
+      "--usage-profile", "sessions=1,keystrokes=1"]);
+    assert.equal(cli.status, 2);
+    assert.match(cli.stderr, /does not list "m24-evidence"/, `main must check the gate first: ${cli.stderr}`);
+    assert.equal(existsSync(COMMITTED_RECORD), false, "nothing was written");
+    checks++;
+
     // Without a declared usage profile the monthly figure refuses to exist.
     const bare = join(dir, "bare");
     mkdirSync(bare);
@@ -209,6 +260,10 @@ function main() {
     return;
   }
   const cfg = parseConfig(options);
+  // BEFORE the derivation: a collection that would land the record while the
+  // evidence gate does not check it should refuse at once, not after minutes
+  // of reading transcripts.
+  if (!cfg.digestOnly) assertGateChecksTheRecord(cfg.out);
   const { record, digest } = deriveRecord(cfg.transcripts, cfg.derive);
   process.stdout.write(digest);
   if (cfg.digestOnly) return;
