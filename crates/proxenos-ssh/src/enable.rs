@@ -632,9 +632,23 @@ mod tests {
     /// the real fleet runs; `--socket` / `--pipe` render the same way; a
     /// value that cannot sit inside the double quotes refuses like an
     /// unsafe executable path, before anything is written.
+    /// An absolute path ON THE HOST UNDER TEST. A leading `/` is absolute on
+    /// Unix but NOT on Windows, which wants a drive or a UNC prefix — and
+    /// since `render` refuses a non-absolute flag (it would make the include
+    /// resolve against the invoking directory), a Unix literal here is a
+    /// Windows-only failure with nothing to do with what the test is about.
+    #[cfg(unix)]
+    const ABS_STATE: &str = "/Users/op/.proxenos/selfhost/state";
+    #[cfg(not(unix))]
+    const ABS_STATE: &str = r"C:\Users\op\proxenos\selfhost\state";
+    #[cfg(unix)]
+    const ABS_SOCKET: &str = "/run/proxenos/proxd.sock";
+    #[cfg(not(unix))]
+    const ABS_SOCKET: &str = r"C:\ProgramData\proxenos\proxd.sock";
+
     #[test]
     fn the_include_carries_the_daemon_flags_enable_was_invoked_with() {
-        let state = "/Users/op/.proxenos/selfhost/state";
+        let state = ABS_STATE;
         let flags = DaemonFlags {
             state_dir: Some(PathBuf::from(state)),
             ..DaemonFlags::default()
@@ -646,13 +660,12 @@ mod tests {
         }
         let flags = DaemonFlags {
             state_dir: None,
-            socket: Some(PathBuf::from("/run/proxenos/proxd.sock")),
+            socket: Some(PathBuf::from(ABS_SOCKET)),
             pipe: Some("proxenos-dev".to_owned()),
         };
         let text = render_include(&exe(), &flags).unwrap();
-        let line = format!(
-            "\"{EXE}\" --socket \"/run/proxenos/proxd.sock\" --pipe \"proxenos-dev\" dial \"%h\"\n"
-        );
+        let line =
+            format!("\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial \"%h\"\n");
         assert_eq!(text.matches(&line).count(), 2, "{text}");
         // No flags: the hook lines are exactly the pre-2.4 shape.
         let bare = render_include(&exe(), &DaemonFlags::default()).unwrap();
@@ -662,7 +675,7 @@ mod tests {
             "{bare}"
         );
         let bad = DaemonFlags {
-            state_dir: Some(PathBuf::from("/tmp/quo\"te")),
+            state_dir: Some(PathBuf::from(format!("{ABS_STATE}quo\"te"))),
             ..DaemonFlags::default()
         };
         let err = render_include(&exe(), &bad).unwrap_err().to_string();
@@ -738,7 +751,7 @@ mod tests {
     /// means overwrite), and now it SAYS what it changed.
     #[test]
     fn a_forced_regenerate_names_a_daemon_flag_change() {
-        let state = std::env::temp_dir().canonicalize().unwrap();
+        let state = std::env::temp_dir();
         let flags = DaemonFlags {
             state_dir: Some(state.clone()),
             ..DaemonFlags::default()
