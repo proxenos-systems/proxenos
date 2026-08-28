@@ -1,0 +1,421 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// gortyn/2.4 C7 — the standing check over the committed M2.4 evidence.
+//
+// Re-derives the whole record from the committed transcripts through the ONE
+// derivation (tools/gortyn-m24/m24-evidence.mjs) and compares it to the
+// committed docs/prds/gortyn/results/M2.4.jsonl field by field: criterion
+// ids, `pass`, `status`, `gate` and the `actual`/`expected` prose are
+// byte-equal, because the template is deterministic. A hand-edited number, a
+// flipped verdict, a criterion quietly dropped, or a transcript changed
+// underneath the record all show up as a mismatch — and every leg's summary
+// is recomputed from its own raw rows on the way (that half lives in the
+// derivation, so it cannot drift from the assembler's).
+//
+// It also checks the provenance the record claims: one tools HEAD across the
+// fleet sessions, clean trees (unless `--allow-dirty`), the `pin` naming that
+// HEAD, every transcript the derivation read listed in EXACTLY one sidecar's
+// `evidence_files`, and the narrative naming the assembler.
+//
+// What it does NOT do: bless a bracket. The derivation parameters (the
+// ratified targets, the declared usage profile, any deferrals) are read from
+// the record's own `derivation` block, so this proves the record is what the
+// transcripts derive UNDER ITS DECLARED PARAMETERS. Moving a bracket is a
+// visible change to that block and to the criterion's `expected` prose in the
+// committed diff — a human ratification at the close, never a rerun.
+//
+//   node tools/gortyn-m24/validate-m24-evidence.mjs                # the repo's evidence
+//   node tools/gortyn-m24/validate-m24-evidence.mjs --self-test    # hermetic
+//     [--transcripts DIR] [--record FILE] [--narrative FILE] [--allow-dirty]
+//
+// Exit 0 on success, 1 on a failed check, 2 on a usage error. Nothing in the
+// gate or CI runs this (node is not a gate prerequisite); it is registered as
+// a panoptest `generic` suite so "did it run" is recorded.
+//
+// Zero-dependency; node >= 18.
+
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { parseOptions, readJson, requireOptions } from "./common.mjs";
+import { CRITERIA_IDS, SIDECARS, deriveRecord, writeSyntheticFixture } from "./m24-evidence.mjs";
+import { workTreePaths } from "../gortyn-m23/evidence-boundary.mjs";
+
+const NAME = "validate-m24-evidence";
+const HERE = dirname(fileURLToPath(import.meta.url));
+const RESULTS = join(HERE, "..", "..", "docs", "prds", "gortyn", "results");
+const COMMITTED_TRANSCRIPTS = join(RESULTS, "transcripts");
+const COMMITTED_RECORD = join(RESULTS, "M2.4.jsonl");
+const COMMITTED_NARRATIVE = join(RESULTS, "M2.4-real-fleet.md");
+
+class UsageError extends Error {}
+
+export function parseConfig(options) {
+  requireOptions(options, [], ["transcripts", "record", "narrative", "allow-dirty", "self-test"]);
+  const cfg = {
+    transcripts: options.transcripts ?? COMMITTED_TRANSCRIPTS,
+    record: options.record ?? COMMITTED_RECORD,
+    narrative: options.narrative ?? COMMITTED_NARRATIVE,
+    allowDirty: options["allow-dirty"] === true,
+  };
+  if (cfg.allowDirty) {
+    const inside = workTreePaths([
+      ["--transcripts", cfg.transcripts],
+      ["--record", cfg.record],
+      ["--narrative", cfg.narrative],
+    ]);
+    if (inside.length > 0) {
+      throw new UsageError(`--allow-dirty requires paths outside every git work tree for ${inside.join(", ")}`);
+    }
+  }
+  return cfg;
+}
+
+function readOneJsonLine(path) {
+  const lines = readFileSync(path, "utf8").split(/\r?\n/).filter((l) => l.trim() !== "");
+  assert.equal(lines.length, 1, `${path} must contain exactly one JSONL record`);
+  return JSON.parse(lines[0]);
+}
+
+/** The derivation parameters the record was written with, read off the record. */
+export function optionsFromRecord(committed, allowDirty) {
+  const d = committed.derivation;
+  assert(
+    d != null && typeof d === "object",
+    "the record has no `derivation` block: it was not written by assemble-m24-record.mjs, so its parameters are unknown",
+  );
+  for (const field of [
+    "g3_target_s", "g4_target_ms", "g5_cold_target_ms", "g5_warm_target_us", "allowance_tb",
+    "cert_not_after", "e20_seats", "e21_seats", "g5_hosts", "defer_gate",
+  ]) {
+    assert(
+      d[field] != null,
+      `the record's derivation block has no ${field}: the re-derivation would silently fall back to a default`,
+    );
+  }
+  return {
+    allowDirty,
+    g3TargetS: d.g3_target_s,
+    g4TargetMs: d.g4_target_ms,
+    g5ColdTargetMs: d.g5_cold_target_ms,
+    g5WarmTargetUs: d.g5_warm_target_us,
+    allowanceTb: d.allowance_tb,
+    usageProfile: d.usage_profile,
+    certNotAfter: d.cert_not_after,
+    e20Seats: d.e20_seats,
+    e21Seats: d.e21_seats,
+    g5Hosts: d.g5_hosts,
+    defer: d.deferred ?? {},
+    deferGate: d.defer_gate,
+  };
+}
+
+/** Field-by-field, so a mismatch names the row and the field, never "objects differ". */
+export function compareRecords(derived, committed) {
+  // Criteria first: a changed transcript shows up as the ROW that moved, not
+  // as a bare verdict mismatch further up the record.
+  assert.deepEqual(
+    committed.criteria.map((c) => c.id),
+    derived.criteria.map((c) => c.id),
+    "the criterion ids (or their order) do not match",
+  );
+  for (const [i, want] of derived.criteria.entries()) {
+    const got = committed.criteria[i];
+    for (const field of ["expected", "actual", "pass", "status"]) {
+      assert.deepEqual(got[field], want[field], `criterion ${want.id}: ${field} does not match the re-derivation`);
+    }
+    assert.equal(
+      Object.hasOwn(got, "gate"),
+      Object.hasOwn(want, "gate"),
+      `criterion ${want.id}: a \`gate\` key belongs on deferred rows only`,
+    );
+    if (Object.hasOwn(want, "gate")) assert.equal(got.gate, want.gate, `criterion ${want.id}: gate`);
+  }
+  for (const field of ["hypothesis", "run_id", "host", "pin", "verdict"]) {
+    assert.equal(committed[field], derived[field], `record.${field} does not match the re-derivation`);
+  }
+  assert.deepEqual(committed.derivation, derived.derivation, "record.derivation does not round-trip");
+  assert.deepEqual(committed.notes, derived.notes, "record.notes do not match the re-derivation");
+}
+
+/** The M1.1-d partition, checked here so a hand edit cannot fall out of both halves. */
+export function checkPartition(record) {
+  const evaluated = record.criteria.filter((c) => c.status === "evaluated");
+  const deferred = record.criteria.filter((c) => c.pass == null);
+  assert.equal(
+    evaluated.length + deferred.length,
+    record.criteria.length,
+    "a criterion is in neither partition: `status` must be exactly \"evaluated\" or \"deferred (<reason>)\"",
+  );
+  assert(evaluated.every((c) => typeof c.pass === "boolean"), "an evaluated row has no boolean pass");
+  assert(deferred.every((c) => c.status.startsWith("deferred")), "a pass-null row is not marked deferred");
+  assert(deferred.every((c) => Object.hasOwn(c, "gate")), "a deferred row names no follow-up gate");
+  assert(evaluated.every((c) => !Object.hasOwn(c, "gate")), "an evaluated row still carries its `gate` key");
+  assert.equal(new Set(record.criteria.map((c) => c.id)).size, record.criteria.length, "duplicate criterion ids");
+  assert.deepEqual(record.criteria.map((c) => c.id), CRITERIA_IDS, "the record's criteria are not the M2.4 set");
+  const failed = evaluated.filter((c) => c.pass === false).map((c) => c.id);
+  assert.equal(
+    record.verdict,
+    failed.length === 0 ? "PASS" : "FAIL",
+    `the verdict contradicts the rows (${failed.length ? `failed: ${failed.join(", ")}` : "none failed"})`,
+  );
+  return { evaluated: evaluated.length, deferred: deferred.length, failed };
+}
+
+/**
+ * Every transcript the derivation read is claimed by exactly ONE sidecar, and
+ * every file a sidecar claims is on disk. A session legitimately produces
+ * evidence the derivation does not parse — the phone screenshots, the offline
+ * verify JSON — so a claimed-but-unread file is not an error; a claimed-but-
+ * ABSENT one is a provenance claim with nothing behind it.
+ */
+export function checkEvidencePartition(files, sidecars, dir) {
+  const owners = new Map();
+  for (const [name, sidecar] of Object.entries(sidecars)) {
+    for (const file of sidecar.evidence_files) {
+      const seen = owners.get(file);
+      assert(seen == null, `${file} is listed by both ${seen} and ${name}: a transcript belongs to ONE fleet session`);
+      owners.set(file, name);
+      assert(existsSync(join(dir, file)), `${name} lists ${file} in evidence_files, but no such file is committed`);
+    }
+  }
+  const unlisted = files.filter((f) => !owners.has(f));
+  assert.equal(unlisted.length, 0, `read but listed in no sidecar's evidence_files: ${unlisted.join(", ")}`);
+}
+
+export function runValidation(cfg) {
+  const committed = readOneJsonLine(cfg.record);
+  const options = optionsFromRecord(committed, cfg.allowDirty);
+  const { record, files, sidecars } = deriveRecord(cfg.transcripts, options);
+  compareRecords(record, committed);
+  const partition = checkPartition(committed);
+  checkEvidencePartition(files, sidecars, cfg.transcripts);
+  const head = Object.values(sidecars)[0].tools.head;
+  assert(committed.pin.includes(head), "the record's pin does not name the collection HEAD");
+  const narrative = readFileSync(cfg.narrative, "utf8");
+  assert(narrative.includes("assemble-m24-record.mjs"), "the narrative names the assembler (assembly provenance)");
+  assert(narrative.includes("M2.4.jsonl"), "the narrative points at the record");
+  return (
+    `M2.4 evidence validation: ${committed.criteria.length} criteria ` +
+    `(${partition.evaluated} evaluated, ${partition.deferred} deferred, ${partition.failed.length} failed), ` +
+    `${files.length} transcript(s) across ${Object.keys(sidecars).length} sidecars on ${head.slice(0, 7)}, ` +
+    `re-derived and byte-equal to the committed record\n`
+  );
+}
+
+// ---- the self-test: derive over a synthetic fixture, then mutate it ----
+function runSelfTest() {
+  const root = mkdtempSync(join(tmpdir(), "validate-m24-self-test."));
+  let checks = 0;
+  try {
+    const build = () => {
+      const dir = mkdtempSync(join(root, "case."));
+      const transcripts = join(dir, "transcripts");
+      mkdirSync(transcripts);
+      const { usageProfile } = writeSyntheticFixture(transcripts, writeFileSync);
+      const { record } = deriveRecord(transcripts, { usageProfile });
+      const recordPath = join(dir, "M2.4.jsonl");
+      const narrativePath = join(dir, "M2.4-real-fleet.md");
+      writeFileSync(recordPath, `${JSON.stringify(record)}\n`);
+      writeFileSync(
+        narrativePath,
+        "# M2.4 — the real fleet\n\nAssembled by tools/gortyn-m24/assemble-m24-record.mjs into M2.4.jsonl.\n",
+      );
+      return { dir, cfg: { transcripts, record: recordPath, narrative: narrativePath, allowDirty: false } };
+    };
+    const edit = (cfg, name, fn) => {
+      const path = join(cfg.transcripts, name);
+      const value = readJson(path);
+      fn(value);
+      writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+    };
+
+    // The positive control: an untouched fixture validates.
+    const clean = build();
+    const line = runValidation(clean.cfg);
+    assert.match(line, /16 criteria \(16 evaluated, 0 deferred, 0 failed\)/);
+    assert.match(line, /byte-equal to the committed record/);
+    checks++;
+
+    // (1) a raw file deleted — the derivation refuses by name.
+    const gone = build();
+    rmSync(join(gone.cfg.transcripts, "M2.4-g6-direct-g6-rtt-samples.jsonl"));
+    assert.throws(() => runValidation(gone.cfg), /missing transcript: M2\.4-g6-direct-g6-rtt-samples\.jsonl/);
+    checks++;
+
+    // (2) a stored p95 moved — the recomputation from the raw rows refuses.
+    const p95 = build();
+    edit(p95.cfg, "M2.4-g5-direct-thor-g5.json", (g5) => {
+      g5.cold.spawn_to_first_byte_ms.p95 = 1;
+    });
+    assert.throws(() => runValidation(p95.cfg), /cold\.spawn_to_first_byte_ms\.p95: 1 != recomputed/);
+    checks++;
+
+    // (3) a served path_kind flipped — the migration proof no longer holds,
+    // and the re-derivation no longer matches the committed record.
+    const path = build();
+    edit(path.cfg, "M2.4-g6-relay-g6.json", (g6) => {
+      g6.served_path_kinds = ["relay", "direct"];
+    });
+    assert.throws(() => runValidation(path.cfg), /criterion G6\.relay_rtt_real_pair: actual does not match/);
+    // …and the flip is a semantic red, not merely different prose: re-derived
+    // on its own, the row's pass is false because the served rows no longer
+    // prove the migration.
+    const flipped = deriveRecord(path.cfg.transcripts, optionsFromRecord(readOneJsonLine(path.cfg.record), false));
+    assert.equal(flipped.record.criteria.find((c) => c.id === "G6.relay_rtt_real_pair").pass, false);
+    assert.equal(flipped.record.verdict, "FAIL");
+    checks++;
+
+    // (4) a scan seat relabelled in the table alone — the text/JSON join refuses.
+    const relabelled = build();
+    writeFileSync(
+      join(relabelled.cfg.transcripts, "M2.4-g2-scan-gate.txt"),
+      readFileSync(join(relabelled.cfg.transcripts, "M2.4-g2-scan-gate.txt"), "utf8").replace("loopback", "wildcard"),
+    );
+    assert.throws(() => runValidation(relabelled.cfg), /the class-only scan text matches its JSON/);
+    checks++;
+
+    // (5) an unknown tree identity without --allow-dirty — refused.
+    const dirty = build();
+    const sidecar = join(dirty.cfg.transcripts, SIDECARS[0]);
+    const s = readJson(sidecar);
+    s.tools.tree_clean = "unknown";
+    writeFileSync(sidecar, `${JSON.stringify(s, null, 2)}\n`);
+    assert.throws(() => runValidation(dirty.cfg), /the collection tree must be clean/);
+    checks++;
+
+    // The evidence partition: a transcript no sidecar claims is a refusal,
+    // and so is one two sidecars claim.
+    const unlisted = build();
+    const drop = readJson(join(unlisted.cfg.transcripts, SIDECARS[1]));
+    const dropped = drop.evidence_files.pop();
+    writeFileSync(join(unlisted.cfg.transcripts, SIDECARS[1]), `${JSON.stringify(drop, null, 2)}\n`);
+    assert.throws(() => runValidation(unlisted.cfg), new RegExp(`listed in no sidecar's evidence_files: ${dropped.replace(/\./g, "\\.")}`));
+    const twice = build();
+    const a = readJson(join(twice.cfg.transcripts, SIDECARS[0]));
+    const b = readJson(join(twice.cfg.transcripts, SIDECARS[1]));
+    b.evidence_files.push(a.evidence_files[0]);
+    writeFileSync(join(twice.cfg.transcripts, SIDECARS[1]), `${JSON.stringify(b, null, 2)}\n`);
+    assert.throws(() => runValidation(twice.cfg), /belongs to ONE fleet session/);
+    checks++;
+
+    // A sidecar claiming a file nobody committed: a provenance claim with
+    // nothing behind it. (Claimed-but-UNREAD is fine — the phone screenshots
+    // and the offline verify JSON are evidence the derivation never parses.)
+    const phantom = build();
+    const claim = readJson(join(phantom.cfg.transcripts, SIDECARS[2]));
+    claim.evidence_files.push("M2.4-e20-phone-approval.png");
+    writeFileSync(join(phantom.cfg.transcripts, SIDECARS[2]), `${JSON.stringify(claim, null, 2)}\n`);
+    assert.throws(() => runValidation(phantom.cfg), /lists M2\.4-e20-phone-approval\.png in evidence_files, but no such file is committed/);
+    writeFileSync(join(phantom.cfg.transcripts, "M2.4-e20-phone-approval.png"), "not really a png\n");
+    assert.match(runValidation(phantom.cfg), /byte-equal to the committed record/, "a committed but unparsed artifact is legitimate evidence");
+    checks++;
+
+    // A derivation parameter missing: the re-derivation would silently fall
+    // back to a default, so it is refused instead.
+    const noParam = build();
+    const rec0 = readOneJsonLine(noParam.cfg.record);
+    delete rec0.derivation.g5_hosts;
+    writeFileSync(noParam.cfg.record, `${JSON.stringify(rec0)}\n`);
+    assert.throws(() => runValidation(noParam.cfg), /derivation block has no g5_hosts/);
+    checks++;
+
+    // A hand edit to the committed record: the exact 2.4-flip mistakes the
+    // M2.3 partition could not see.
+    const handEdited = build();
+    const rec = readOneJsonLine(handEdited.cfg.record);
+    rec.criteria[0].actual = "it went fine";
+    writeFileSync(handEdited.cfg.record, `${JSON.stringify(rec)}\n`);
+    assert.throws(() => runValidation(handEdited.cfg), /E20\.validity_refresh_fulla_join_seq2: actual does not match/);
+    const statusEdited = build();
+    const rec2 = readOneJsonLine(statusEdited.cfg.record);
+    rec2.criteria[1].status = "evaluated (2.4)";
+    writeFileSync(statusEdited.cfg.record, `${JSON.stringify(rec2)}\n`);
+    assert.throws(() => runValidation(statusEdited.cfg), /status does not match/);
+    checks++;
+
+    // A record with no derivation block cannot be checked at all, and says so.
+    const bare = build();
+    const rec3 = readOneJsonLine(bare.cfg.record);
+    delete rec3.derivation;
+    writeFileSync(bare.cfg.record, `${JSON.stringify(rec3)}\n`);
+    assert.throws(() => runValidation(bare.cfg), /no `derivation` block/);
+    checks++;
+
+    // The partition and verdict guards, over hand-built rows.
+    assert.throws(
+      () => checkPartition({ criteria: [{ id: "x", status: "evaluated (2.4)", pass: true }], verdict: "PASS" }),
+      /neither partition/,
+    );
+    assert.throws(
+      () => checkPartition({
+        criteria: CRITERIA_IDS.map((id) => ({ id, status: "evaluated", pass: id !== CRITERIA_IDS[0] })),
+        verdict: "PASS",
+      }),
+      /verdict contradicts the rows/,
+    );
+    assert.throws(
+      () => checkPartition({
+        criteria: CRITERIA_IDS.map((id) => ({ id, status: "evaluated", pass: true, ...(id === CRITERIA_IDS[0] ? { gate: "2.5" } : {}) })),
+        verdict: "PASS",
+      }),
+      /still carries its `gate` key/,
+    );
+    checks++;
+
+    // The narrative's provenance line.
+    const noProvenance = build();
+    writeFileSync(noProvenance.cfg.narrative, "# M2.4\n\nnumbers, no provenance\n");
+    assert.throws(() => runValidation(noProvenance.cfg), /narrative names the assembler/);
+    checks++;
+
+    // --allow-dirty may never point at committed evidence.
+    assert.throws(() => parseConfig({ "allow-dirty": true }), /outside every git work tree/);
+    checks++;
+
+    process.stdout.write(`${NAME} self-test: ${checks} checks, OK\n`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// Importable: the CLI runs only when this file IS the entry point (the
+// other m24 tools' guard) — importing it must not validate anything.
+if (process.argv[1] != null && fileURLToPath(import.meta.url) === process.argv[1]) {
+  let cfg;
+  try {
+    const options = parseOptions(process.argv.slice(2), { flags: ["allow-dirty"] });
+    if (options["self-test"]) {
+      requireOptions(options, ["self-test"]);
+      runSelfTest();
+      cfg = null;
+    } else {
+      cfg = parseConfig(options);
+    }
+  } catch (error) {
+    process.stderr.write(`${NAME}: ${error.message}\n`);
+    if (error instanceof UsageError || /unknown option|is required|needs a value|unexpected argument/.test(error.message)) {
+      process.stderr.write(
+        "usage: validate-m24-evidence.mjs [--self-test] [--transcripts DIR] [--record FILE] [--narrative FILE] [--allow-dirty]\n",
+      );
+      process.exit(2);
+    }
+    process.exit(1);
+  }
+  if (cfg != null) {
+    try {
+      if (!existsSync(cfg.record)) {
+        throw new Error(`${cfg.record} does not exist yet — the M2.4 record is written at the 2.4 collection (PR-4b)`);
+      }
+      process.stdout.write(runValidation(cfg));
+    } catch (error) {
+      process.stderr.write(`${NAME}: ${error.message}\n`);
+      process.exitCode = 1;
+    }
+  }
+}
