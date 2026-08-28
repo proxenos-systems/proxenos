@@ -82,40 +82,146 @@ pub fn client_exe() -> Result<PathBuf> {
     Ok(exe)
 }
 
-/// The golden include text for a client at `exe`.
-pub fn render_include(exe: &Path) -> Result<String> {
-    let exe = exe
+/// The daemon-discovery globals `enable` was invoked with, written into
+/// BOTH hook lines so the hooks reach the same daemon `enable` was pointed
+/// at. Without this a selfhost seat (state under `~/.proxenos/selfhost`)
+/// gets hooks that discover the DEFAULT state dir and answer "no proxd"
+/// (gortyn/2.4 C2 — the 2.2 rig papered over it with a string rewrite).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DaemonFlags {
+    pub state_dir: Option<PathBuf>,
+    pub socket: Option<PathBuf>,
+    pub pipe: Option<String>,
+}
+
+impl DaemonFlags {
+    /// `` --state-dir "<dir>"`` and friends, each with its leading space, in
+    /// the order the CLI documents them; empty when none was given.
+    fn render(&self) -> Result<String> {
+        let mut out = String::new();
+        let mut push = |flag: &str, value: Option<&str>| -> Result<()> {
+            if let Some(value) = value {
+                let value = quoted_arg(flag, value)?;
+                out.push_str(&format!(" {flag} \"{value}\""));
+            }
+            Ok(())
+        };
+        let state_dir = self
+            .state_dir
+            .as_deref()
+            .map(|p| absolute_flag_path("--state-dir", p))
+            .transpose()?;
+        let socket = self
+            .socket
+            .as_deref()
+            .map(|p| absolute_flag_path("--socket", p))
+            .transpose()?;
+        push("--state-dir", state_dir.as_deref())?;
+        push("--socket", socket.as_deref())?;
+        push("--pipe", self.pipe.as_deref())?;
+        Ok(out)
+    }
+}
+
+/// A path-valued daemon flag, rendered as the hooks will read it. ssh spawns
+/// ProxyCommand with the user's CURRENT DIRECTORY as cwd and does not expand
+/// `~` inside the quotes, so a relative path — or a tilde the shell never got
+/// to expand, as in `--state-dir '~/.proxenos/selfhost/state'` — produces an
+/// include that works from one directory and refuses `unavailable` from every
+/// other. `client_exe` canonicalizes for exactly this reason; the flags must
+/// too. Canonicalization needs the path to exist (a state dir does; a socket
+/// may not yet), so an absolute path that cannot be resolved is kept as given.
+fn absolute_flag_path(flag: &str, path: &Path) -> Result<String> {
+    let text = path
         .to_str()
-        .context("the proxenos-ssh executable path is not UTF-8")?;
-    // Measured against OpenSSH: ProxyCommand runs through `$SHELL -c`, where
-    // `$`, backticks and `\` stay active inside double quotes;
-    // KnownHostsCommand is exec'd directly (`argv_split` -> `subprocess`,
-    // no shell), where `\` and `"` are argv_split's own escapes. `%` is the
-    // token prefix in both hooks, and a newline or CR ends the config line.
-    // Spaces and apostrophes are literal inside double quotes in both, so
-    // the macOS app-bundle path passes.
-    let unsafe_char = exe
+        .with_context(|| format!("{flag} is not UTF-8"))?;
+    if text.starts_with('~') {
+        bail!(
+            "refusing to write an OpenSSH command with an unexpanded tilde in {flag} {text:?}; \
+             ssh does not expand `~` inside the hook's quotes — pass the expanded absolute path"
+        );
+    }
+    if !path.is_absolute() {
+        bail!(
+            "refusing to write an OpenSSH command with a relative {flag} {text:?}; ssh runs the \
+             hook with the user's current directory as cwd, so the include would resolve \
+             differently per directory — pass an absolute path"
+        );
+    }
+    // Deliberately NOT canonicalized. `client_exe` canonicalizes because it
+    // must turn an argv[0] into a real path; here the value is already
+    // absolute, which is the whole cwd-independence requirement. Resolving
+    // further would be existence-dependent — the same flag renders one way
+    // before the path exists and another after (/var vs /private/var on
+    // macOS) — so an idempotent re-run would find "different content", a
+    // forced regenerate would warn about two spellings of one path (training
+    // operators past the one warning the C2 downgrade needs), and a Windows
+    // seat would get a `\\?\` verbatim path ssh cannot use.
+    Ok(text.to_owned())
+}
+
+/// A value that can sit inside the double quotes of BOTH hook lines
+/// literally. Measured against OpenSSH: ProxyCommand runs through
+/// `$SHELL -c`, where `$`, backticks and `\` stay active inside double
+/// quotes; KnownHostsCommand is exec'd directly (`argv_split` ->
+/// `subprocess`, no shell), where `\` and `"` are argv_split's own escapes.
+/// `%` is the token prefix in both hooks, and a newline or CR ends the
+/// config line. Spaces and apostrophes are literal inside double quotes in
+/// both, so the macOS app-bundle path passes.
+fn quoted_arg<'a>(what: &str, value: &'a str) -> Result<&'a str> {
+    let unsafe_char = value
         .chars()
         .find(|c| matches!(c, '\n' | '\r' | '"' | '$' | '`' | '%') || cfg!(unix) && *c == '\\');
     if unsafe_char.is_some() {
         bail!(
+            "refusing to write an OpenSSH command for unsafe {what} {value:?}; use a value \
+             without quotes, newlines, `$`, backticks, `%`, or Unix backslashes"
+        );
+    }
+    Ok(value)
+}
+
+/// The daemon flags an existing include's ProxyCommand line carries, exactly
+/// as `DaemonFlags::render` wrote them (empty string when it carries none).
+/// `None` when the line is not one this tool wrote.
+fn embedded_flags(include: &str) -> Option<String> {
+    let line = include
+        .lines()
+        .find(|line| line.trim_start().starts_with("ProxyCommand \""))?;
+    let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
+    let close = open + line[open..].find('"')?;
+    let rest = line[close + 1..].strip_suffix(" dial \"%h\"")?;
+    Some(rest.trim().to_owned())
+}
+
+/// The golden include text for a client at `exe` reaching the daemon
+/// `flags` name.
+pub fn render_include(exe: &Path, flags: &DaemonFlags) -> Result<String> {
+    let exe = exe
+        .to_str()
+        .context("the proxenos-ssh executable path is not UTF-8")?;
+    let exe = quoted_arg("executable path", exe).map_err(|_| {
+        anyhow::anyhow!(
             "refusing to write an OpenSSH command for unsafe executable path {exe:?}; move \
              proxenos-ssh to a path without quotes, newlines, `$`, backticks, `%`, or Unix \
              backslashes"
-        );
-    }
+        )
+    })?;
+    let flags = flags.render()?;
     // One body, rendered twice: the two blocks below must never drift
     // apart, or a direct target and an alias would get different policy.
     let body = format!(
-        "    ProxyCommand \"{exe}\" dial \"%h\"\n\
-         \x20   KnownHostsCommand \"{exe}\" known-hosts \"%h\"\n\
+        "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
+         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
          \x20   StrictHostKeyChecking yes\n\
          \x20   UpdateHostKeys no\n"
     );
     Ok(format!(
         r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
 # Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
-# ~/.ssh/config, never in this file.
+# ~/.ssh/config, never in this file. The daemon flags `enable` was run
+# with (--state-dir / --socket / --pipe) are written into both hooks, so
+# regenerate with the SAME flags.
 #
 # Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
 # `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
@@ -264,12 +370,17 @@ fn is_movable_include(line: &str) -> bool {
 /// The writer. `config.d/proxenos` is refused when it exists with other
 /// content unless `force`; `config` is never force-overwritten — only the
 /// Include line moves or appears, and its mode is preserved.
-pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
+pub fn enable(
+    ssh_dir: &Path,
+    exe: &Path,
+    flags: &DaemonFlags,
+    force: bool,
+) -> Result<Vec<Written>> {
     // Validate the hook commands BEFORE touching ~/.ssh. OpenSSH runs
     // ProxyCommand through the user's shell and exec's KnownHostsCommand
-    // directly after `argv_split`; a path we cannot represent literally in
-    // BOTH must fail without partial setup.
-    let golden = render_include(exe)?;
+    // directly after `argv_split`; a path or flag value we cannot represent
+    // literally in BOTH must fail without partial setup.
+    let golden = render_include(exe, flags)?;
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
     let include_existing = read_optional(&include_path)?;
@@ -279,7 +390,39 @@ pub fn enable(ssh_dir: &Path, exe: &Path, force: bool) -> Result<Vec<Written>> {
             "{} exists with different content; re-run with --force to overwrite it",
             include_path.display()
         ),
-        _ => (Outcome::Wrote, true),
+        // A forced regenerate must SAY when it changes the daemon flags. The
+        // documented upgrade step is a bare `enable --force`, and silently
+        // dropping a `--state-dir` reintroduces exactly the failure C2 closed:
+        // every later dial looks for proxd at the default state dir and
+        // refuses `unavailable`. The header's "regenerate with the SAME flags"
+        // is prose the operator has to have read; this is the mechanism.
+        Some(existing) => {
+            let after = flags.render()?.trim().to_owned();
+            match embedded_flags(existing) {
+                Some(before) if before == after => {}
+                Some(before) => eprintln!(
+                    "warning: {} regenerated with DIFFERENT daemon flags: {:?} -> {:?}. The hooks \
+                     reach the daemon these flags name; re-run with the flags this seat needs if \
+                     that was not intended.",
+                    include_path.display(),
+                    before,
+                    after
+                ),
+                // Unreadable is not "none": a hand-edited line, a foreign
+                // file at that path, or an include from a format this build
+                // does not know. Treating it as "no flags" would stay SILENT
+                // while dropping a --state-dir it could not read — the C2
+                // failure, at exactly the boundary the warning exists for.
+                None => eprintln!(
+                    "warning: {} could not be read for the daemon flags it carried; it is being \
+                     replaced with {:?}. Verify the seat's --state-dir.",
+                    include_path.display(),
+                    after
+                ),
+            }
+            (Outcome::Wrote, true)
+        }
+        None => (Outcome::Wrote, true),
     };
 
     // Preflight BOTH final files before the first mutation. In particular, a
@@ -437,7 +580,7 @@ mod tests {
 
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
-        let text = render_include(&exe()).unwrap();
+        let text = render_include(&exe(), &DaemonFlags::default()).unwrap();
         // The first-pass block precedes the final-pass block, and both
         // carry the SAME four directives: an operator's later `Host *`
         // must not win the transport for a direct target, and an alias
@@ -482,6 +625,166 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 10, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    /// The flags `enable` was invoked with land in BOTH hook lines — the
+    /// selfhost case (`--state-dir ~/.proxenos/selfhost/state`) is the one
+    /// the real fleet runs; `--socket` / `--pipe` render the same way; a
+    /// value that cannot sit inside the double quotes refuses like an
+    /// unsafe executable path, before anything is written.
+    /// An absolute path ON THE HOST UNDER TEST. A leading `/` is absolute on
+    /// Unix but NOT on Windows, which wants a drive or a UNC prefix — and
+    /// since `render` refuses a non-absolute flag (it would make the include
+    /// resolve against the invoking directory), a Unix literal here is a
+    /// Windows-only failure with nothing to do with what the test is about.
+    #[cfg(unix)]
+    const ABS_STATE: &str = "/Users/op/.proxenos/selfhost/state";
+    #[cfg(not(unix))]
+    const ABS_STATE: &str = r"C:\Users\op\proxenos\selfhost\state";
+    #[cfg(unix)]
+    const ABS_SOCKET: &str = "/run/proxenos/proxd.sock";
+    #[cfg(not(unix))]
+    const ABS_SOCKET: &str = r"C:\ProgramData\proxenos\proxd.sock";
+
+    #[test]
+    fn the_include_carries_the_daemon_flags_enable_was_invoked_with() {
+        let state = ABS_STATE;
+        let flags = DaemonFlags {
+            state_dir: Some(PathBuf::from(state)),
+            ..DaemonFlags::default()
+        };
+        let text = render_include(&exe(), &flags).unwrap();
+        for hook in ["dial", "known-hosts"] {
+            let line = format!("\"{EXE}\" --state-dir \"{state}\" {hook} \"%h\"\n");
+            assert_eq!(text.matches(&line).count(), 2, "{line:?} in {text}");
+        }
+        let flags = DaemonFlags {
+            state_dir: None,
+            socket: Some(PathBuf::from(ABS_SOCKET)),
+            pipe: Some("proxenos-dev".to_owned()),
+        };
+        let text = render_include(&exe(), &flags).unwrap();
+        let line =
+            format!("\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial \"%h\"\n");
+        assert_eq!(text.matches(&line).count(), 2, "{text}");
+        // No flags: the hook lines are exactly the pre-2.4 shape.
+        let bare = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        assert_eq!(
+            bare.matches(&format!("\"{EXE}\" dial \"%h\"\n")).count(),
+            2,
+            "{bare}"
+        );
+        let bad = DaemonFlags {
+            state_dir: Some(PathBuf::from(format!("{ABS_STATE}quo\"te"))),
+            ..DaemonFlags::default()
+        };
+        let err = render_include(&exe(), &bad).unwrap_err().to_string();
+        assert!(err.contains("unsafe --state-dir"), "{err}");
+    }
+
+    /// The hooks run with the user's CURRENT DIRECTORY as cwd and ssh does
+    /// not expand `~` inside their quotes, so a relative path or an
+    /// unexpanded tilde would make the include resolve differently per
+    /// directory — dials succeeding from one cwd and refusing `unavailable`
+    /// from every other. Both are refused before anything is written; an
+    /// absolute path that exists is canonicalized, like `client_exe`.
+    #[test]
+    fn a_path_flag_that_would_make_the_include_cwd_dependent_is_refused() {
+        for (value, needle) in [
+            ("state", "relative --state-dir"),
+            (
+                "~/.proxenos/selfhost/state",
+                "unexpanded tilde in --state-dir",
+            ),
+            ("./state", "relative --state-dir"),
+        ] {
+            let flags = DaemonFlags {
+                state_dir: Some(PathBuf::from(value)),
+                ..DaemonFlags::default()
+            };
+            let err = render_include(&exe(), &flags).unwrap_err().to_string();
+            assert!(err.contains(needle), "{value}: {err}");
+        }
+        // A relative --socket is refused by the same rule.
+        let flags = DaemonFlags {
+            socket: Some(PathBuf::from("proxd.sock")),
+            ..DaemonFlags::default()
+        };
+        let err = render_include(&exe(), &flags).unwrap_err().to_string();
+        assert!(err.contains("relative --socket"), "{err}");
+
+        // An absolute path is rendered EXACTLY as given, whether or not it
+        // exists yet: resolving it would make the golden depend on the
+        // filesystem's state, so the same flags would render two ways (on
+        // macOS a temp dir reached through the /var -> /private/var symlink)
+        // and an idempotent re-run would report "different content".
+        let dir = tempfile::tempdir().unwrap();
+        let indirect = dir.path().join("state");
+        std::fs::create_dir(&indirect).unwrap();
+        for path in [indirect.clone(), dir.path().join("not-yet.sock")] {
+            let flags = DaemonFlags {
+                state_dir: Some(path.clone()),
+                ..DaemonFlags::default()
+            };
+            let text = render_include(&exe(), &flags).unwrap();
+            assert!(
+                text.contains(&format!("--state-dir \"{}\"", path.display())),
+                "{path:?} in {text}"
+            );
+        }
+        // The same flags render the same bytes before and after the path
+        // exists — the property an idempotent `enable` re-run depends on.
+        let fresh = dir.path().join("appears-later");
+        let flags = DaemonFlags {
+            state_dir: Some(fresh.clone()),
+            ..DaemonFlags::default()
+        };
+        let before = render_include(&exe(), &flags).unwrap();
+        std::fs::create_dir(&fresh).unwrap();
+        assert_eq!(before, render_include(&exe(), &flags).unwrap());
+    }
+
+    /// The documented upgrade step is a bare `enable --force`. Running it on
+    /// a seat whose include carries `--state-dir` silently rewrote the hooks
+    /// to the DEFAULT state dir — the exact failure C2 closes, reintroduced
+    /// with no signal but header prose. The regenerate still succeeds (force
+    /// means overwrite), and now it SAYS what it changed.
+    #[test]
+    fn a_forced_regenerate_names_a_daemon_flag_change() {
+        let state = std::env::temp_dir();
+        let flags = DaemonFlags {
+            state_dir: Some(state.clone()),
+            ..DaemonFlags::default()
+        };
+        let with = render_include(&exe(), &flags).unwrap();
+        let without = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        let rendered = flags.render().unwrap();
+        assert_eq!(embedded_flags(&with).as_deref(), Some(rendered.trim()));
+        assert_eq!(embedded_flags(&without).as_deref(), Some(""));
+        // Unreadable is None, NOT Some("") — conflating them would silence
+        // the warning at a format boundary, which is where it matters most.
+        assert_eq!(embedded_flags("nothing like a hook line"), None);
+        assert_eq!(
+            embedded_flags("    ProxyCommand \"/bin/echo\" dial %h\n"),
+            None
+        );
+
+        // The downgrade this guards: an include that carried the flag,
+        // regenerated with none, is a CHANGE the operator must be told about.
+        assert_ne!(embedded_flags(&with), embedded_flags(&without));
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        enable(&ssh, &exe(), &flags, false).unwrap();
+        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
+        assert!(
+            forced.iter().any(|w| w.outcome == Outcome::Wrote),
+            "{forced:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ssh.join("config.d").join("proxenos")).unwrap(),
+            without
+        );
     }
 
     /// `ssh -V`'s `OpenSSH_X.Y…` as `(X, Y)`; `None` for any other banner.
@@ -577,7 +880,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let include = dir.path().join("proxenos");
         let config = dir.path().join("config");
-        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &include,
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             &config,
             format!(
@@ -617,7 +924,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let include = dir.path().join("proxenos");
         let config = dir.path().join("config");
-        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &include,
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             &config,
             format!(
@@ -652,7 +963,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let include = dir.path().join("proxenos");
         let config = dir.path().join("config");
-        std::fs::write(&include, render_include(Path::new("/bin/echo")).unwrap()).unwrap();
+        std::fs::write(
+            &include,
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+        )
+        .unwrap();
         std::fs::write(
             &config,
             format!(
@@ -698,7 +1013,9 @@ mod tests {
         };
 
         for path in paths {
-            let err = enable(&ssh, &path, false).unwrap_err().to_string();
+            let err = enable(&ssh, &path, &DaemonFlags::default(), false)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("unsafe executable path"), "{path:?}: {err}");
             assert!(
                 !ssh.exists(),
@@ -714,7 +1031,8 @@ mod tests {
             "/Users/Jane Doe/Library/Application Support/Proxenos/proxenos-ssh",
             "/Users/O'Brien/bin/proxenos-ssh",
         ] {
-            let text = render_include(Path::new(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let text = render_include(Path::new(path), &DaemonFlags::default())
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
             assert_eq!(
                 text.matches(&format!("    ProxyCommand \"{path}\" dial \"%h\"\n"))
                     .count(),
@@ -828,7 +1146,10 @@ mod tests {
         // A DIRECTORY where the tmp file goes: remove_file fails with
         // something other than NotFound, and that is the step named.
         std::fs::create_dir(config_d.join(".proxenos.proxenos-tmp")).unwrap();
-        let err = format!("{:#}", enable(&ssh, &exe(), false).unwrap_err());
+        let err = format!(
+            "{:#}",
+            enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap_err()
+        );
         assert!(err.contains("remove stale"), "{err}");
         assert!(!config_d.join("proxenos").exists(), "nothing was written");
     }
@@ -862,7 +1183,9 @@ mod tests {
         std::fs::create_dir_all(&ssh).unwrap();
         std::fs::write(ssh.join("config"), [0xff, 0xfe]).unwrap();
 
-        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("read"), "{err}");
         assert!(
             !ssh.join("config.d/proxenos").exists(),
@@ -888,7 +1211,9 @@ mod tests {
         let config = ssh.join("config");
         symlink(&config_target, &config).unwrap();
 
-        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("symbolic link"), "{err}");
         assert!(
             err.contains(&format!(
@@ -918,7 +1243,9 @@ mod tests {
         let include = config_d.join("proxenos");
         symlink(&include_target, &include).unwrap();
 
-        let err = enable(&ssh, &exe(), true).unwrap_err().to_string();
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), true)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("symbolic link"), "{err}");
         assert!(
             err.contains(&format!(
@@ -961,11 +1288,15 @@ mod tests {
         let config = ssh.join("config");
         symlink(&config_target, &config).unwrap();
         let include_target = dir.path().join("dotfiles-proxenos");
-        std::fs::write(&include_target, render_include(&exe()).unwrap()).unwrap();
+        std::fs::write(
+            &include_target,
+            render_include(&exe(), &DaemonFlags::default()).unwrap(),
+        )
+        .unwrap();
         let include = config_d.join("proxenos");
         symlink(&include_target, &include).unwrap();
 
-        let written = enable(&ssh, &exe(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(
             written,
             vec![
@@ -992,7 +1323,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&include_target).unwrap(),
-            render_include(&exe()).unwrap()
+            render_include(&exe(), &DaemonFlags::default()).unwrap()
         );
     }
 
@@ -1074,7 +1405,7 @@ mod tests {
         let original = "Host work\n  Include config.d/*\n";
         std::fs::write(&config, original).unwrap();
 
-        let written = enable(&ssh, &exe(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(written[1].outcome, Outcome::Wrote);
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
@@ -1089,7 +1420,7 @@ mod tests {
         let include = ssh.join("config.d").join("proxenos");
         let config = ssh.join("config");
 
-        let first = enable(&ssh, &exe(), false).unwrap();
+        let first = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(
             first,
             vec![
@@ -1105,33 +1436,35 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe()).unwrap()
+            render_include(&exe(), &DaemonFlags::default()).unwrap()
         );
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
             "Include config.d/proxenos\n"
         );
 
-        let second = enable(&ssh, &exe(), false).unwrap();
+        let second = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert!(
             second.iter().all(|w| w.outcome == Outcome::Unchanged),
             "{second:?}"
         );
 
         std::fs::write(&include, "# hand-edited\n").unwrap();
-        let err = enable(&ssh, &exe(), false).unwrap_err().to_string();
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--force"), "{err}");
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
             "# hand-edited\n"
         );
 
-        let forced = enable(&ssh, &exe(), true).unwrap();
+        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
         assert_eq!(forced[0].outcome, Outcome::Wrote);
         assert_eq!(forced[1].outcome, Outcome::Unchanged);
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe()).unwrap()
+            render_include(&exe(), &DaemonFlags::default()).unwrap()
         );
     }
 
@@ -1143,7 +1476,7 @@ mod tests {
         let config = ssh.join("config");
         std::fs::write(&config, "Host *\n  User me\n  Include config.d/proxenos\n").unwrap();
 
-        let written = enable(&ssh, &exe(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(written[1].outcome, Outcome::MovedInclude);
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
@@ -1151,7 +1484,7 @@ mod tests {
         );
         // `--force` never applies to config: a second run with it is a
         // no-op on the now-global Include.
-        let again = enable(&ssh, &exe(), true).unwrap();
+        let again = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
         assert_eq!(again[1].outcome, Outcome::Unchanged);
     }
 
@@ -1163,7 +1496,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join(".ssh");
-        let written = enable(&ssh, &exe(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(mode(&ssh), 0o700);
         assert_eq!(mode(&ssh.join("config.d")), 0o700);
         assert_eq!(mode(&written[0].path), 0o600);
@@ -1176,7 +1509,7 @@ mod tests {
         let config = ssh.join("config");
         std::fs::write(&config, "Host a\n").unwrap();
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let written = enable(&ssh, &exe(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
         assert_eq!(written[1].outcome, Outcome::Wrote);
         assert_eq!(mode(&config), 0o644);
         assert_eq!(

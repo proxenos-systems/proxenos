@@ -31,11 +31,25 @@ the bracket is finalized at the 2.4 close, never asserted by a test.
 
 ## Prerequisites (2.4, all)
 
-1. The September validity-refresh ceremony (cert `not_after` 2026-09-09)
-   has run — a 2.4 prerequisite, not part of this procedure.
+1. The **epoch-20 ceremony** (P2-15) has run: every cert re-minted past
+   the epoch-19 expiry **`2026-09-17T23:49:32Z`**, and fulla enrolled. A 2.4
+   prerequisite, not part of this procedure. (An earlier draft of this file
+   said 2026-09-09 — that was epoch 18's `not_after`, stale since the
+   epoch-19 re-mint. Read the current value off tag 98 rather than any doc:
+   `proxenos-test-client --state-dir <dir> fleet status` → `members[].not_after`.)
 2. The seq-2 grant set admitting `mac-dev` to `odin-dev:ssh` is installed
-   on odin-dev (P2-15); `proxenos-ssh enable` has been run on the Mac and
-   the include resolves (`ssh -G <uuid>.mesh | grep -i proxycommand`).
+   on odin-dev (P2-15); `proxenos-ssh --state-dir ~/.proxenos/selfhost/state
+   enable` has been run on the Mac and the include resolves (`ssh -G
+   <uuid>.mesh | grep -i proxycommand`). A seat that ran `enable` before
+   gortyn/2.4 carries an include WITHOUT the flags, so its content differs
+   from the current golden and `enable` bails "exists with different
+   content"; add `--force` there. A forced regenerate now NAMES a daemon-flag
+   change on stderr — read that line: a bare `enable --force` would rewrite
+   the hooks to the DEFAULT state dir. **The `--state-dir` is not optional
+   on a selfhost seat**: without it `enable` writes hook lines that resolve
+   the daemon at `proxenos_store::default_state_dir()`, and every dial
+   refuses `unavailable` (gortyn/2.4 C2 made `enable` carry the flags it was
+   invoked with into both hook lines).
 3. `node tools/gortyn-m23/rtt-probe.mjs --self-test` prints
    `rtt-probe self-test OK` on the Mac (the instrument's own stall
    detector, proved before it is pointed at the fleet).
@@ -107,12 +121,36 @@ block drop out quick inet6 proto udp from any to <odin v6>
 ```
 
 ```
---flip-cmd    'pfctl -a g3 -f /tmp/g3-block.pf && pfctl -e; pfctl -a g3 -sr | grep -q "proto udp"'
---restore-cmd 'pfctl -a g3 -F all; ! pfctl -a g3 -sr | grep -q "proto udp"'
+--flip-cmd    'pfctl -a com.apple/g3 -f /tmp/g3-block.pf && pfctl -e; pfctl -a com.apple/g3 -sr | grep -q "proto udp"'
+--restore-cmd 'pfctl -a com.apple/g3 -F all; ! pfctl -a com.apple/g3 -sr | grep -q "proto udp"'
 ```
 
 (`pfctl -sr` is the effect check: the anchor's rules are listed — or, on
 restore, no longer listed — before the mark is stamped.)
+
+**The anchor name is load-bearing: `com.apple/g3`, not `g3`.** macOS
+evaluates an anchor only where `/etc/pf.conf` *references* it, and the
+shipped `pf.conf` references `anchor "com.apple/*"` and nothing else. A
+top-level `-a g3` anchor loads fine, LISTS fine under `pfctl -a g3 -sr`, and
+blocks NOTHING — the effect check above passes while the packets flow, and
+the run silently measures the direct path under a "relay" label.
+
+**D2 — the negative control, once per tethered window, BEFORE any measured
+run.** Prove the anchor bites at all, with a rule whose effect is visible
+without the fleet:
+
+```sh
+printf 'block drop out quick proto udp from any to 1.1.1.1 port 53
+' >/tmp/g3-d2.pf
+sudo pfctl -a com.apple/g3 -f /tmp/g3-d2.pf && sudo pfctl -e
+dig @1.1.1.1 +time=1 +tries=1 example.com    # MUST time out
+sudo pfctl -a com.apple/g3 -F all
+dig @1.1.1.1 +time=1 +tries=1 example.com    # MUST answer again
+```
+
+A `dig` that answers under the block means the anchor is inert: fix that
+before collecting anything. Record the control's outcome in the run's
+`-context.json` alongside `direct_block_mechanism`.
 
 For this mechanism, keep the UDP block installed until the measured SSH
 session has closed: use `--restore-at 190` with the 180-second run above.

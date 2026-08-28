@@ -1,0 +1,127 @@
+# `tools/gortyn-m24` — the real-fleet collectors (gortyn/2.4, P2-17)
+
+2.3 measured the ssh bridge at loopback and in-process and left every
+real-fleet number bracketed. These scripts collect those numbers on the live
+fleet, and the last two turn the transcripts into
+[`docs/prds/gortyn/results/M2.4.jsonl`](../../docs/prds/gortyn/results/M2.4.jsonl)
+and check that it still says what the files say.
+
+Zero-dependency `.mjs`, node ≥ 18 (the `tools/gortyn-m23` floor — the Linux
+seats have node, not bun). Every script takes `--self-test` and runs it
+hermetically: shimmed clients, canned audit rows, a fake log. **Run the
+self-test on the seat before pointing a collector at the fleet.**
+
+| script | what it does |
+|---|---|
+| `common.mjs` | option parsing, one-line probes, nearest-rank stats, `runArgv` — shared by the five below |
+| `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub (a pre-C1 test-client cannot read this evidence) |
+| `fleet-sidecar.mjs` | one fleet session's provenance: each seat's kernel / OpenSSH / `proxd` build / node, PROBED not typed, plus the tools' tree identity |
+| `g5-real-pair.mjs` | G5 — cold and warm dials on the real pair, per proxd boot; joins each sample to its audit row AND its `dial_us` tracing line |
+| `g1-client-matrix.mjs` | G1 — `ssh` / `scp` / `sftp` / `rsync` through the bridge, sha256 both ends |
+| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof |
+| `m24-evidence.mjs` | the ONE derivation: reads the transcripts, recomputes every number, builds the record |
+| `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
+| `validate-m24-evidence.mjs` | standing — re-derives and compares to the committed record, field by field |
+| `loopback-sshd-{linux,macos}.sh` | P2-16 — arm / verify / revert the loopback-only sshd flip, with a two-path dead-man ([runbook](../../docs/prds/gortyn/phase-2-loopback-sshd-runbook.md)) |
+
+## Collection order
+
+The legs are ordered by what each needs from the two phone ceremonies. A leg
+run out of order measures a fleet that is not the one the record describes.
+
+1. **Ceremony 1 — epoch 20 / grant seq 2** (validity refresh, fulla joins,
+   the three ssh-admission records). Everything below needs its grants.
+   Harvest per seat: `grant.set_installed` and `mesh.snapshot_installed`
+   into `M2.4-e20-{set,snapshot}-installed-<seat>.jsonl`, plus the tag-98
+   reads before and after.
+2. **Session S3 — the LAN legs** (`M2.4-s3-run.json`): `serve_ssh` on, the
+   per-seat bridge proofs, thor's and odin's loopback flips, then
+   `g1-client-matrix.mjs` (LAN) and `g5-real-pair.mjs` /
+   `g6-real-pair.mjs --expect-path direct`.
+3. **Session S4 — the tethered window** (`M2.4-s4-run.json`): the CGNAT G1
+   leg, G3 mechanisms A and B (`../gortyn-m23/g3-flip.md` is normative), the
+   relay G5 cohort and `g6-real-pair.mjs --expect-path relay`. One
+   uninterrupted operator window; nothing else runs.
+4. **Ceremony 2 — epoch 21 / grant seq 3** (the steady-state set; the
+   omission of `ssh-mac-dev-from-odin-dev` IS G4). Then fulla's and frigg's
+   flips and the fleet-wide G2 gate scan (`M2.4-s5-run.json`).
+5. **Assemble and validate** (PR-4b), on a committed tree.
+
+## Rules that decide whether a run is evidence
+
+- **One sidecar per fleet SESSION**, not per leg: `fleet-sidecar.mjs
+  --leg s3-lan --evidence-files '<every file that session produced>'`.
+  The validator requires every transcript it reads to appear in **exactly
+  one** sidecar's `evidence_files` — a file in none is unaccounted-for
+  evidence, a file in two is an ambiguous provenance claim.
+- **The tools tree must be clean and one HEAD** across all three sessions
+  (`write-run-sidecar.mjs --capture-tree` answers that; `--allow-dirty`
+  exists only for scratch collections outside every git work tree).
+  `docs/prds/gortyn/results/transcripts/` is tracked, so a previous run's
+  uncommitted output IS a dirty tree — commit or check out between
+  collections.
+- **The tunnel-down rule** (byzantion/1 M1.4): before every measured window
+  on the Mac, `wg show` must be empty and the tunnel app off. A homelab
+  WireGuard route masks the CGNAT leg entirely. Each G3 context file records
+  `tunnel_down_verified`, and the derivation refuses a run without it.
+- **No other session to the peer during a G5 or G6 run.** Both collectors
+  join samples to audit rows by ORDER; an open shell or a ControlMaster adds
+  a row and the join refuses the run rather than shifting it. Check
+  `ssh -O check <alias>` and close anything held.
+- **The dialing seat's log must carry the tracing line.** `dial_us` rides
+  `ssh_stream_closed_dialed` on stdout, never the audit row:
+  - macOS (`tracing_subscriber::fmt()` writes stdout, the LaunchAgent
+    captures it): `--log ~/.proxenos/selfhost/logs/proxd.out.log`
+  - Linux: `--log-cmd 'journalctl --user -u proxenos-dogfood -o cat --since "1 hour ago"'`
+  Zero matching lines is a refusal — the path or the log level is wrong.
+  Verify one line exists BEFORE the first cohort; a whole cohort collected
+  against the wrong log is an hour lost.
+- **A restart is the only way to get a cold dial.** iroh heartbeats every
+  cached QUIC connection and the supervisor never idle-closes the ssh
+  connection, so no idle gap yields `cold`; `--restart-cmd` is the seat's own
+  verb (`launchctl kickstart -k gui/$(id -u)/systems.proxenos.dogfood` /
+  `systemctl --user restart proxenos-dogfood`). The gap series is recorded to
+  document exactly that.
+- **VS Code Remote-SSH is a manual step**, not a leg: open a folder on the
+  target, run a terminal, then copy the Remote-SSH output channel's
+  **ProxyCommand lines only** into `<tag>-vscode.txt` — no addresses, no
+  hostnames (the M2.2 seat-name precedent). Its absence reads as "VS Code:
+  not run" in the record; it never reads as a pass.
+
+## Assembling and checking the record
+
+```sh
+out=docs/prds/gortyn/results/transcripts
+node tools/gortyn-m24/assemble-m24-record.mjs --usage-profile sessions=40,keystrokes=20000
+node tools/gortyn-m24/validate-m24-evidence.mjs
+```
+
+The assembler prints a digest (one line per number) — the narrative
+`M2.4-real-fleet.md` and the PRD's dated close annotations are written by
+hand from it. The record carries a `derivation` block naming the ratified
+brackets, the declared usage profile and any deferrals, so the validator
+re-derives under exactly the parameters the record was written with. Moving a
+bracket is a visible edit to that block **and** to the criterion's `expected`
+prose — a human ratification at the close, never a silent rerun.
+
+`--defer 'ID=reason'` is the honest escape for a criterion the milestone did
+not evaluate: its files are never read, the row keeps its real `expected`
+text, and `pass` is `null` with `status: "deferred (reason)"`. The close
+expects **zero** deferred rows.
+
+An **assert** and a **failed criterion** are different things:
+
+- a shape that does not recompute from its own raw rows, a run whose tunnel
+  was up, a held client that exited cleanly — the derivation REFUSES. There
+  is no evidence to record.
+- a gate's own predicate over the measured number is `pass`. A red is a
+  FINDING carried in the row, never a re-collection trigger — `g3-flip.md`'s
+  rule that a red number is still the number.
+
+`survived` and `echoes_lost` therefore ride the pass predicate rather than
+the asserts: a flip command that failed leaves a *small* inter-echo gap, and
+a gap-only predicate would read that as a pass.
+
+Both scripts are registered as panoptest `generic` suites (`m24-evidence`,
+beside 2.3's `m23-evidence`) so "did it run" is recorded; neither is in
+`scripts/gate.sh` or CI, because node is not a gate prerequisite.

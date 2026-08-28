@@ -525,7 +525,12 @@ fn opt_string(s: &str) -> Value {
 fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
     // Falls back to a length-only stub on decode failure or unknown kind
     // so the test client keeps working when the daemon ships a new
-    // payload type ahead of this binary.
+    // payload type ahead of this binary. The four gortyn kinds below are
+    // decoded because the real-fleet evidence is read THROUGH this binary
+    // (gortyn/2.4): a ceremony's read-back (`mesh.snapshot_installed`,
+    // `grant.set_installed`, `grant.set_rejected`) and the ssh flow rows,
+    // whose `dial_kind` / `path_kind` are the observable proofs — a
+    // length-only stub is exactly what the 2.3 collection could not read.
     match kind {
         "session.opened" => match audit_proto::SessionOpenedPayload::decode(bytes) {
             Ok(p) => json!({
@@ -551,6 +556,56 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
             Err(_) => unknown_payload(bytes),
         },
         "genesis" => json!({}),
+        "mesh.snapshot_installed" => {
+            match audit_proto::MeshSnapshotInstalledPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "epoch": p.epoch,
+                    "members": p.members,
+                    "authority_key_hex": p.authority_key_hex,
+                    "source": p.source,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "grant.set_installed" => match audit_proto::GrantSetInstalledPayload::decode(bytes) {
+            Ok(p) => json!({
+                "seq": p.seq,
+                "issued_at_unix": p.issued_at_unix,
+                "records_verified": p.records_verified,
+                "dropped_unverifiable": p.dropped_unverifiable,
+                "dropped_duplicate_ids": p.dropped_duplicate_ids,
+                "refresh_interval_secs": p.refresh_interval_secs,
+                "scope_device_uuid": p.scope_device_uuid,
+                "seat_device_uuid": p.seat_device_uuid,
+                "authority_key_hex": p.authority_key_hex,
+                "revoked_grant_ids": p.revoked_grant_ids,
+                "source": p.source,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.set_rejected" => match audit_proto::GrantSetRejectedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "reason": p.reason,
+                "source": p.source,
+                "current_seq": p.current_seq,
+                "candidate_seq": p.candidate_seq,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "ssh.stream_closed" => match audit_proto::SshStreamClosedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "peer_device_uuid": p.peer_device_uuid,
+                "direction": p.direction,
+                "target_service": p.target_service,
+                "bytes_up": p.bytes_up,
+                "bytes_down": p.bytes_down,
+                "duration_ms": p.duration_ms,
+                "path_kind": p.path_kind,
+                "clean": p.clean,
+                "dial_kind": p.dial_kind,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
         _ => unknown_payload(bytes),
     }
 }
@@ -3539,5 +3594,110 @@ mod pool_discriminant_tests {
         let v = mesh_status_json(&settled);
         assert_eq!(v["key_binding"]["rotation_pending"], false);
         assert_eq!(v["key_binding"]["live_words"], installed);
+    }
+}
+
+#[cfg(test)]
+mod audit_payload_tests {
+    //! `query-audit` renders the four kinds gortyn/2.4's real-fleet evidence
+    //! is read through: a ceremony's read-back (`mesh.snapshot_installed`,
+    //! `grant.set_installed`, `grant.set_rejected`) and the ssh flow rows.
+    //! Splicing any arm back to the stub turns its assertions red — the rows
+    //! would be unreadable on the fleet again, the 2.3 gap this closes.
+
+    use super::*;
+
+    #[test]
+    fn decode_payload_renders_the_fleet_evidence_kinds_field_by_field() {
+        let closed = audit_proto::SshStreamClosedPayload {
+            peer_device_uuid: "c41d6486-5f89-4b3e-9e51-357baef8e1da".into(),
+            direction: "dialed".into(),
+            target_service: "ssh".into(),
+            bytes_up: 12_526,
+            bytes_down: 12_586,
+            duration_ms: 20_437,
+            path_kind: "relay".into(),
+            clean: false,
+            dial_kind: "cold".into(),
+        };
+        let v = decode_payload("ssh.stream_closed", &closed.encode_to_vec());
+        assert_eq!(
+            v["peer_device_uuid"],
+            "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+        );
+        assert_eq!(v["direction"], "dialed");
+        assert_eq!(v["target_service"], "ssh");
+        assert_eq!(v["bytes_up"], 12_526);
+        assert_eq!(v["bytes_down"], 12_586);
+        assert_eq!(v["duration_ms"], 20_437);
+        assert_eq!(v["path_kind"], "relay");
+        assert_eq!(v["clean"], false);
+        assert_eq!(v["dial_kind"], "cold");
+        assert!(v.get("raw_payload_bytes").is_none(), "{v}");
+
+        let installed = audit_proto::GrantSetInstalledPayload {
+            seq: 2,
+            issued_at_unix: 1_789_000_000,
+            records_verified: 4,
+            dropped_unverifiable: 0,
+            dropped_duplicate_ids: vec![],
+            refresh_interval_secs: 0,
+            scope_device_uuid: String::new(),
+            seat_device_uuid: "47a22b92-ecae-4dfc-8e0b-028ea98c47c9".into(),
+            authority_key_hex: "04ab".into(),
+            revoked_grant_ids: vec!["offload-hosted-fallback-mac-dev".into()],
+            source: "file".into(),
+        };
+        let v = decode_payload("grant.set_installed", &installed.encode_to_vec());
+        assert_eq!(v["seq"], 2);
+        assert_eq!(v["records_verified"], 4);
+        assert_eq!(v["dropped_unverifiable"], 0);
+        assert_eq!(
+            v["seat_device_uuid"],
+            "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        );
+        assert_eq!(
+            v["revoked_grant_ids"],
+            json!(["offload-hosted-fallback-mac-dev"])
+        );
+        assert_eq!(v["source"], "file");
+        assert!(v.get("raw_payload_bytes").is_none(), "{v}");
+
+        let rejected = audit_proto::GrantSetRejectedPayload {
+            reason: "rollback_refused".into(),
+            source: "file".into(),
+            current_seq: 2,
+            candidate_seq: 1,
+        };
+        let v = decode_payload("grant.set_rejected", &rejected.encode_to_vec());
+        assert_eq!(v["reason"], "rollback_refused");
+        assert_eq!(v["current_seq"], 2);
+        assert_eq!(v["candidate_seq"], 1);
+
+        let snapshot = audit_proto::MeshSnapshotInstalledPayload {
+            epoch: 20,
+            members: 9,
+            authority_key_hex: "04ab".into(),
+            source: "coordinator".into(),
+        };
+        let v = decode_payload("mesh.snapshot_installed", &snapshot.encode_to_vec());
+        assert_eq!(v["epoch"], 20);
+        assert_eq!(v["members"], 9);
+        assert_eq!(v["source"], "coordinator");
+    }
+
+    /// The stub is still the answer for a kind this binary does not know
+    /// and for bytes prost refuses (field 1 with wire type 7 is invalid):
+    /// the daemon may ship a kind ahead of this binary.
+    #[test]
+    fn decode_payload_keeps_the_length_only_stub_for_unknown_kinds_and_bad_bytes() {
+        assert_eq!(
+            decode_payload("some.future_kind", b"abc"),
+            json!({ "raw_payload_bytes": 3 })
+        );
+        assert_eq!(
+            decode_payload("ssh.stream_closed", &[0x0f]),
+            json!({ "raw_payload_bytes": 1 })
+        );
     }
 }

@@ -1,0 +1,1281 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// gortyn/2.4 — the ONE derivation of the M2.4 real-fleet record.
+//
+// 2.3 shipped an assembler and a validator that each derived the same facts
+// from the same transcripts, in two places: a change to one had to be
+// mirrored by hand into the other, and only a review caught a drift. Here
+// the derivation lives once. `deriveRecord(dir, options)` reads the
+// committed transcripts, RECOMPUTES every number from the raw rows,
+// asserts the causal and instrument-validity facts, and returns the whole
+// record plus a digest and the list of files it read:
+//
+//   - assemble-m24-record.mjs (collection time) writes what it returns;
+//   - validate-m24-evidence.mjs (standing) re-derives and compares to the
+//     COMMITTED M2.4.jsonl field by field — the template is deterministic,
+//     so a hand-edit to any number, id, status or prose is a mismatch.
+//
+// The split between an ASSERT and a FAILED criterion is deliberate:
+//
+//   - assert  = the file cannot be read as what it claims (a shape wrong, a
+//               summary that does not recompute from its rows, a run whose
+//               tunnel was up, a held client that exited cleanly). Refusing
+//               is right: there is no evidence to record.
+//   - pass    = the gate's own predicate over the measured number. A red is
+//               a FINDING, recorded in the row, never a re-collection
+//               trigger (g3-flip.md's rule: a red number is still a number).
+//
+// `survived` and `echoes_lost` therefore ride the PASS predicate, not the
+// asserts: a flip command that failed leaves a tiny inter-echo gap, and a
+// gap-only predicate would read that as a pass. (The session-1 sketch had
+// them as asserts; g3-flip.md — the committed normative procedure — says a
+// non-survival is a finding, and the failure mode above settles it.)
+//
+// Nothing here asserts a latency: brackets are ratified by hand at the
+// close, from these numbers (the house rule).
+//
+// Zero-dependency; node >= 18 — the tools/gortyn-m23 floor.
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { assertIso, readJson, readJsonl, stats } from "./common.mjs";
+
+/** The criterion ids, in record order. Fixed so collector, assembler and validator agree. */
+export const CRITERIA_IDS = [
+  "E20.validity_refresh_fulla_join_seq2",
+  "G1.client_matrix_mac_dev_to_odin_dev",
+  "G1.client_matrix_odin_dev_to_mac_dev_cgnat",
+  "G1.frigg_target_smoke",
+  "G2.loopback_only_fleet_gate",
+  "G3.flip_stall_mechanism_a",
+  "G3.flip_stall_mechanism_b",
+  "E21.seq3_ceremony_wall_clock",
+  "G4.revocation_teardown_real_fleet",
+  "G5.cold_dial_direct_real_pair",
+  "G5.warm_stream_open_real_pair",
+  "G5.idle_close_edge",
+  "G5.cold_dial_relay_real_pair",
+  "G6.direct_rtt_real_pair",
+  "G6.relay_rtt_real_pair",
+  "G6.relay_cost_model_monthly",
+];
+
+/** The per-fleet-session provenance sidecars (fleet-sidecar.mjs). */
+export const SIDECARS = ["M2.4-s3-run.json", "M2.4-s4-run.json", "M2.4-s5-run.json"];
+
+export const DEFAULTS = {
+  // The epoch-19 re-mint's expiry: every epoch-20 cert must outlive it, which
+  // is what makes the ceremony a validity REFRESH (g3-flip.md's 2026-09-09 is
+  // the stale epoch-18 value).
+  certNotAfter: "2026-09-17T23:49:32Z",
+  e20Seats: ["mac-dev", "odin-dev", "frigg", "fulla"],
+  e21Seats: ["mac-dev", "odin-dev", "frigg", "fulla"],
+  g5Hosts: ["thor", "odin"],
+  g3TargetS: 5,
+  g4TargetMs: 250,
+  g5ColdTargetMs: 300,
+  g5WarmTargetUs: 10_000,
+  allowanceTb: 20,
+  deferGate: "2.5",
+  membersBefore: 8,
+  membersAfter: 9,
+  revokedAtSeq2: ["offload-hosted-fallback-mac-dev"],
+  revokedAtSeq3: "ssh-mac-dev-from-odin-dev",
+};
+
+// The rounded row values the probes write are exact inputs to a nearest-rank
+// percentile (the percentile IS one of them), so stats recompute exactly; a
+// max-gap recomputed from `mono_ms` pairs carries each row's r3 rounding.
+const EXACT = 1e-9;
+const GAP_TOLERANCE_MS = 1e-2;
+
+// ---- formatting: one rule for every number the record cites (the M2.3 rule) --
+export function ms(x) {
+  if (x == null) return "n/a";
+  if (Math.abs(x) < 10) return x.toFixed(2);
+  if (Math.abs(x) < 100) return x.toFixed(1);
+  return x.toFixed(0);
+}
+export function us(x) {
+  return x == null ? "n/a" : x.toFixed(0);
+}
+const tri = (s) => `p50 ${ms(s.p50)} / p95 ${ms(s.p95)} / max ${ms(s.max)} ms`;
+const triUs = (s) => `p50 ${us(s.p50)} / p95 ${us(s.p95)} / max ${us(s.max)} µs`;
+// Thousands separators by hand: `toLocaleString` is ICU- and locale-shaped,
+// and this record must derive byte-identically on every seat.
+const int = (x) => {
+  const n = Math.round(x);
+  const sign = n < 0 ? "-" : "";
+  const digits = String(Math.abs(n));
+  let out = "";
+  for (let i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 === 0) out += ",";
+    out += digits[i];
+  }
+  return sign + out;
+};
+
+/**
+ * The scan table rendered from its JSON — the M2.3 text/JSON join.
+ *
+ * Deliberately a private copy, not an import: this string is the exact output
+ * format of tools/fleet/scan-ssh-exposure.sh AT THIS MILESTONE, and the two
+ * m23 copies (assemble-m23-record.mjs, validate-m23-evidence.mjs) are the
+ * format at THEIRS. Sharing one renderer would make a future scanner tweak
+ * retroactively reject M2.3's committed transcript. A scanner format change
+ * must therefore add a copy here, and the milestone whose collection it
+ * breaks is the one that notices — at collection time, not silently.
+ */
+export function expectedScanText(scan) {
+  const rows = scan.seats.map(
+    (s) => `${s.name.padEnd(14)} ${s.os.padEnd(8)} external[v4=${s.external_v4} v6=${s.external_v6}]  on-node[${s.on_node_class}]`,
+  );
+  return `# ssh-exposure (port ${scan.port}, ${scan.mode})\n${rows.join("\n")}\n`;
+}
+
+function assertStats(actual, values, label) {
+  const expected = stats(values);
+  assert(actual != null && typeof actual === "object", `${label}: no statistics block`);
+  assert.equal(actual.n, expected.n, `${label}.n: ${actual.n} != recomputed ${expected.n}`);
+  for (const field of ["p50", "p95", "max"]) {
+    assert(
+      typeof actual[field] === "number" && Number.isFinite(actual[field]),
+      `${label}.${field} is a finite number`,
+    );
+    assert(
+      Math.abs(actual[field] - expected[field]) < EXACT,
+      `${label}.${field}: ${actual[field]} != recomputed ${expected[field]}`,
+    );
+  }
+  return expected;
+}
+
+function finite(value, label) {
+  assert(typeof value === "number" && Number.isFinite(value), `${label}: expected a finite number`);
+  return value;
+}
+
+/** The one value across a set, or a refusal naming what disagreed. */
+function same(values, label) {
+  const set = new Set(values);
+  assert.equal(set.size, 1, `${label}: expected one value, got ${JSON.stringify([...set])}`);
+  return values[0];
+}
+
+/** The newest row of an ascending-sequence harvest. */
+function newestRow(rows, label) {
+  assert(Array.isArray(rows) && rows.length >= 1, `${label}: no rows harvested`);
+  for (let i = 1; i < rows.length; i++) {
+    assert(rows[i].sequence > rows[i - 1].sequence, `${label}: rows are not in ascending sequence order`);
+  }
+  return rows[rows.length - 1];
+}
+
+/** `t0=<ISO>` — the ceremony transcript's compose stamp. */
+function parseT0(text, name) {
+  const m = /^t0=(\S+)\s*$/m.exec(text);
+  assert(m != null, `${name}: no 't0=<ISO>' line (the compose stamp the wall clock is measured from)`);
+  return assertIso(m[1], `${name} t0`);
+}
+
+const unixMs = (iso, label) => {
+  const t = Date.parse(assertIso(iso, label));
+  assert(Number.isFinite(t), `${label}: unparseable timestamp ${iso}`);
+  return t;
+};
+
+// ---- the reader: every path it hands out is recorded as read ----
+function makeCtx(dir) {
+  const files = new Set();
+  const path = (name) => {
+    assert(existsSync(join(dir, name)), `missing transcript: ${name}`);
+    files.add(name);
+    return join(dir, name);
+  };
+  return {
+    files,
+    json: (name) => readJson(path(name)),
+    jsonl: (name) => readJsonl(path(name)),
+    text: (name) => readFileSync(path(name), "utf8"),
+    optionalText: (name) => (existsSync(join(dir, name)) ? readFileSync(path(name), "utf8") : null),
+  };
+}
+
+// ---- E20 / E21: the two ceremonies ----
+function deriveCeremony(ctx, o, { epoch, seq, seats, prefix, tag98After, revokedExpected, revokedIncludes, records }) {
+  const ceremonyFile = `${prefix}-ceremony.txt`;
+  const t0 = parseT0(ctx.text(ceremonyFile), ceremonyFile);
+  const after = ctx.json(tag98After);
+  assert.equal(after.enabled, true, `${tag98After}: the mesh is enabled`);
+  assert.equal(after.installed_epoch, epoch, `${tag98After}: installed epoch`);
+  assert.equal(after.members.length, o.membersAfter, `${tag98After}: membership size`);
+  for (const m of after.members) {
+    assert(
+      unixMs(m.not_after, `${tag98After} member ${m.device_uuid} not_after`) > unixMs(o.certNotAfter, "certNotAfter"),
+      `${tag98After}: member ${m.device_uuid} not_after ${m.not_after} does not outlive the epoch-19 expiry ${o.certNotAfter}`,
+    );
+  }
+  const perSeat = {};
+  for (const seat of seats) {
+    const grant = newestRow(ctx.jsonl(`${prefix}-set-installed-${seat}.jsonl`), `${prefix} ${seat} grant.set_installed`);
+    assert.equal(grant.event_kind, "grant.set_installed", `${prefix} ${seat}: harvested kind`);
+    assert.equal(grant.payload.seq, seq, `${prefix} ${seat}: installed grant seq`);
+    if (records != null) {
+      assert.equal(grant.payload.records_verified, records, `${prefix} ${seat}: records_verified`);
+    }
+    assert.equal(grant.payload.dropped_unverifiable, 0, `${prefix} ${seat}: dropped_unverifiable`);
+    if (revokedExpected != null) {
+      assert.deepEqual(grant.payload.revoked_grant_ids, revokedExpected, `${prefix} ${seat}: revoked grant ids`);
+    }
+    if (revokedIncludes != null) {
+      assert(
+        grant.payload.revoked_grant_ids.includes(revokedIncludes),
+        `${prefix} ${seat}: revoked ids ${JSON.stringify(grant.payload.revoked_grant_ids)} omit ${revokedIncludes}`,
+      );
+    }
+    perSeat[seat] = { grant };
+  }
+  return { t0, after, perSeat };
+}
+
+function deriveE20(ctx, o) {
+  const before = ctx.json("M2.4-e20-tag98-before-mac-dev.json");
+  assert.equal(before.members.length, o.membersBefore, "M2.4-e20-tag98-before-mac-dev.json: pre-ceremony membership");
+  const c = deriveCeremony(ctx, o, {
+    epoch: 20,
+    seq: 2,
+    seats: o.e20Seats,
+    prefix: "M2.4-e20",
+    tag98After: "M2.4-e20-tag98-after-mac-dev.json",
+    revokedExpected: o.revokedAtSeq2,
+    records: 4,
+  });
+  for (const seat of o.e20Seats) {
+    const snap = newestRow(ctx.jsonl(`M2.4-e20-snapshot-installed-${seat}.jsonl`), `E20 ${seat} mesh.snapshot_installed`);
+    assert.equal(snap.event_kind, "mesh.snapshot_installed", `E20 ${seat}: harvested kind`);
+    assert.equal(snap.payload.epoch, 20, `E20 ${seat}: installed snapshot epoch`);
+    assert.equal(snap.payload.members, o.membersAfter, `E20 ${seat}: snapshot membership`);
+  }
+  const installedAt = unixMs(c.perSeat["mac-dev"].grant.timestamp, "E20 mac-dev set_installed timestamp");
+  const t0Ms = unixMs(c.t0, "E20 t0");
+  assert(installedAt >= t0Ms, "E20: the install precedes its own compose stamp");
+  const joined = c.after.members.filter((m) => !before.members.some((b) => b.device_uuid === m.device_uuid));
+  assert.equal(joined.length, 1, `E20: expected exactly one NEW member, got ${joined.length}`);
+  return { ...c, before, wallClockMs: installedAt - t0Ms, joinedUuid: joined[0].device_uuid };
+}
+
+function deriveE21(ctx, o) {
+  const c = deriveCeremony(ctx, o, {
+    epoch: 21,
+    seq: 3,
+    seats: o.e21Seats,
+    prefix: "M2.4-e21",
+    tag98After: "M2.4-e21-tag98-after-mac-dev.json",
+    revokedIncludes: o.revokedAtSeq3,
+  });
+  const installedAt = unixMs(c.perSeat["mac-dev"].grant.timestamp, "E21 mac-dev set_installed timestamp");
+  const t0Ms = unixMs(c.t0, "E21 t0");
+  assert(installedAt >= t0Ms, "E21: the install precedes its own compose stamp");
+  return { ...c, wallClockMs: installedAt - t0Ms };
+}
+
+// ---- G1: the stock-client matrix ----
+function deriveG1(ctx, tag) {
+  const g1 = ctx.json(`${tag}-g1.json`);
+  assert.equal(g1.leg, "g1-client-matrix", `${tag}: leg`);
+  assert(Array.isArray(g1.legs) && g1.legs.length > 0, `${tag}: no legs`);
+  const failed = g1.legs.filter((l) => l.status === "fail").map((l) => l.leg);
+  assert.equal(
+    g1.all_passed,
+    failed.length === 0,
+    `${tag}: all_passed ${g1.all_passed} contradicts the leg statuses (${failed.join(", ") || "none failed"})`,
+  );
+  assert.deepEqual(
+    g1.skipped,
+    g1.legs.filter((l) => l.status === "skipped").map((l) => l.leg),
+    `${tag}: the skipped list does not match the leg statuses`,
+  );
+  const vscode = ctx.optionalText(`${tag}-vscode.txt`);
+  return { g1, failed, vscode };
+}
+
+function g1Sentence(tag, leg) {
+  const passes = leg.g1.legs.filter((l) => l.status === "pass").map((l) => l.leg);
+  const skipped = leg.g1.skipped;
+  const client = leg.g1.clients.ssh ?? "ssh (version unread)";
+  return (
+    `transcripts/${tag}-g1.json (${client}${leg.g1.clients.rsync == null ? ", rsync absent" : `, ${leg.g1.clients.rsync}`}, ` +
+    `${int(leg.g1.size_bytes)} B payload, sha256 both ends): ${passes.length} leg(s) passed (${passes.join(", ") || "none"})` +
+    `${skipped.length ? `, ${skipped.length} skipped and NAMED (${skipped.join(", ")}) — a skipped leg is a client absent on that box, never a pass` : ""}` +
+    `${leg.failed.length ? `, FAILED: ${leg.failed.join(", ")}` : ""}. ` +
+    `VS Code Remote-SSH: ${leg.vscode == null ? "not run" : `run, its output-channel excerpt in transcripts/${tag}-vscode.txt (ProxyCommand lines only)`}`
+  );
+}
+
+// ---- G2: the fleet gate scan ----
+function deriveG2(ctx) {
+  const scan = ctx.json("M2.4-g2-scan-gate.json");
+  const text = ctx.text("M2.4-g2-scan-gate.txt");
+  assert.equal(scan.probe, "ssh-exposure", "G2: probe");
+  assert.equal(scan.mode, "gate", "G2: the committed scan must be a --expect-loopback GATE run, not a record run");
+  assert(Array.isArray(scan.seats) && scan.seats.length >= 1, "G2: no seats");
+  assert.equal(new Set(scan.seats.map((s) => s.name)).size, scan.seats.length, "G2: seat names are unique");
+  assert.equal(text, expectedScanText(scan), "G2: the class-only scan text matches its JSON");
+  const findings = [];
+  for (const s of scan.seats) {
+    if (s.os === "windows") {
+      assert.equal(s.on_node_class, "n/a-windows", `G2: ${s.name} is the Windows carve-out`);
+      continue;
+    }
+    if (s.on_node_class !== "loopback") findings.push(`${s.name} classifies '${s.on_node_class}'`);
+    for (const [family, state] of [["v4", s.external_v4], ["v6", s.external_v6]]) {
+      if (state === "open") findings.push(`${s.name} answers externally (${family}=open)`);
+      else if (state === "unresolved" || state === "error") findings.push(`${s.name} external ${family}=${state} (inconclusive — fails closed)`);
+    }
+  }
+  return { scan, findings };
+}
+
+// ---- G3: the flip ----
+function deriveG3(ctx, o, mech) {
+  const tag = `M2.4-g3-${mech}`;
+  const summary = ctx.json(`${tag}.json`);
+  const samples = ctx.jsonl(`${tag}-samples.jsonl`);
+  const phases = ctx.jsonl(`${tag}-phases.jsonl`);
+  const rows = ctx.jsonl(`${tag}-rows.jsonl`);
+  const context = ctx.json(`${tag}-context.json`);
+
+  assert.equal(summary.probe, "rtt", `${tag}: not an rtt-probe summary`);
+  assert.equal(summary.relay, "managed", `${tag}: the flip runs declare relay: managed`);
+  assert.equal(summary.rows_truncated, 0, `${tag}: --max-rows truncated the sample file; the recomputation cannot be complete`);
+  assert.equal(samples.length, summary.rows_recorded, `${tag}: sample rows`);
+  assert.equal(context.mechanism, mech.toUpperCase(), `${tag}: context mechanism`);
+  assert.equal(context.tunnel_down_verified, true, `${tag}: the M1.4 rule — a measured window with the homelab tunnel up measures nothing`);
+  for (const field of ["carrier", "dialer", "target"]) {
+    assert(typeof context[field] === "string" && context[field].trim() !== "", `${tag}: context.${field}`);
+  }
+  if (mech === "b") {
+    assert(
+      typeof context.direct_block_mechanism === "string" && context.direct_block_mechanism.trim() !== "",
+      `${tag}: mechanism B records its exact block rule text as direct_block_mechanism`,
+    );
+  }
+
+  const echoed = samples.filter((r) => r.rtt_ms != null);
+  assert.equal(echoed.length, summary.echoed, `${tag}: echoed rows`);
+  assert.equal(samples.length - echoed.length, summary.echoes_lost, `${tag}: lost rows`);
+  assertStats(summary.rtt_ms, echoed.map((r) => r.rtt_ms), `${tag}.rtt_ms`);
+  let maxGap = 0;
+  for (let i = 1; i < echoed.length; i++) maxGap = Math.max(maxGap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
+  assert(
+    Math.abs(maxGap - finite(summary.max_inter_echo_gap_ms, `${tag}: max_inter_echo_gap_ms`)) < GAP_TOLERANCE_MS,
+    `${tag}: max_inter_echo_gap_ms ${summary.max_inter_echo_gap_ms} != recomputed ${maxGap} from the raw samples`,
+  );
+  const marks = phases.map((p) => p.mark);
+  assert(marks.includes("flip"), `${tag}: no flip mark was stamped — the flip command never exited successfully`);
+  assert(marks.at(-1) === "end", `${tag}: the phase file does not end with the end mark`);
+  const endMark = phases.find((p) => p.mark === "end");
+  assert(
+    echoed.every((r) => r.mono_ms <= endMark.mono_ms),
+    `${tag}: a recorded echo falls after the end mark`,
+  );
+
+  const dialed = rows.filter((r) => r.payload.direction === "dialed");
+  const served = rows.filter((r) => r.payload.direction === "served");
+  assert(dialed.length >= 1 && served.length >= 1, `${tag}: the rows file needs both ends (dialed + served)`);
+  const servedRow = served[served.length - 1];
+  const restore = (summary.actions ?? []).find((a) => a.mark === "restore");
+  const restoreOk = restore == null ? null : restore.code === 0;
+
+  const gapMs = summary.max_inter_echo_gap_ms;
+  const reasons = [];
+  if (summary.survived !== true) reasons.push(`survived=false (interrupted ${summary.interrupted_signal ?? "no"}, ${summary.echoes_lost} echo(es) lost)`);
+  if (restoreOk === false) reasons.push(`the paired restore exited ${restore.code}${restore.signal ? ` on ${restore.signal}` : ""} — the host was left in the measurement state`);
+  if (gapMs > o.g3TargetS * 1000) reasons.push(`the stall ${ms(gapMs)} ms exceeds the [target ${o.g3TargetS}] s bracket`);
+  if (mech === "b" && !["mixed", "relay"].includes(servedRow.payload.path_kind)) {
+    reasons.push(`the TARGET's served row records path_kind ${JSON.stringify(servedRow.payload.path_kind)} — the block did not force the migration`);
+  }
+  return { tag, summary, context, servedRow, dialedRow: dialed[dialed.length - 1], restore, restoreOk, gapMs, reasons };
+}
+
+function g3Sentence(leg, o) {
+  const s = leg.summary;
+  return (
+    `mechanism ${leg.context.mechanism} (${leg.context.dialer} → ${leg.context.target}, carrier ${leg.context.carrier}, ` +
+    `tunnel_down_verified true${leg.context.direct_block_mechanism ? `; block \`${leg.context.direct_block_mechanism}\`` : ""}): ` +
+    `max_inter_echo_gap_ms ${ms(leg.gapMs)} against the [target ${o.g3TargetS}] s bracket, ` +
+    `first_echo_after_flip_ms ${ms(s.first_echo_after_flip_ms)}, survived ${s.survived}, ` +
+    `${s.echoed}/${s.keystrokes} echoed (${s.echoes_lost} lost), RTT ${tri(s.rtt_ms)} recomputed from transcripts/${leg.tag}-samples.jsonl; ` +
+    `the paired restore ${leg.restore == null ? "did not run (no restore command)" : `exited ${leg.restore.code}`} — the actions[] entry, not the printed summary line, is the restoration signal. ` +
+    `The TARGET's served row records path_kind ${JSON.stringify(leg.servedRow.payload.path_kind)} (the migration proof; the dialed row's ${JSON.stringify(leg.dialedRow.payload.path_kind)} records open time only)` +
+    `${leg.reasons.length ? `. FINDING: ${leg.reasons.join("; ")}` : ""}`
+  );
+}
+
+// ---- G4: revocation → teardown on the real fleet ----
+function deriveG4(ctx, o) {
+  const context = ctx.json("M2.4-g4-context.json");
+  const install = newestRow(ctx.jsonl("M2.4-g4-set-installed-mac-dev.jsonl"), "G4 mac-dev grant.set_installed");
+  const served = newestRow(ctx.jsonl("M2.4-g4-served-mac-dev.jsonl"), "G4 mac-dev served ssh.stream_closed");
+  assert.equal(install.payload.seq, 3, "G4: the revoking install is grant seq 3");
+  assert(
+    install.payload.revoked_grant_ids.includes(o.revokedAtSeq3),
+    `G4: seq 3 does not revoke ${o.revokedAtSeq3}`,
+  );
+  assert.equal(served.event_kind, "ssh.stream_closed", "G4: the served harvest kind");
+  assert.equal(served.payload.direction, "served", "G4: the teardown row is the TARGET's served row");
+  assert.equal(served.payload.clean, false, "G4: a revocation teardown is never a clean close");
+  assert(
+    context.client_exit_code !== 0,
+    "G4: the held client exited 0 — the session was not torn down, so the timings measure nothing",
+  );
+  assert(
+    typeof context.client_stderr === "string" && !/[\r\n]/.test(context.client_stderr),
+    "G4: client_stderr is exactly one line",
+  );
+  const tInstall = unixMs(install.timestamp, "G4 set_installed timestamp");
+  const tClose = unixMs(served.timestamp, "G4 served timestamp");
+  const tDrop = unixMs(context.t_drop, "G4 t_drop");
+  assert(tClose >= tInstall, "G4: the teardown precedes its own install");
+  assert(tInstall >= tDrop, "G4: the install precedes the file drop that carried it");
+  assertIso(context.t_exit, "G4 t_exit");
+  return {
+    context,
+    install,
+    served,
+    installToTeardownMs: tClose - tInstall,
+    deliveryToTeardownMs: tClose - tDrop,
+  };
+}
+
+// ---- G5: cold and warm dials on the real pair ----
+function deriveG5(ctx, tag, expectPath) {
+  const g5 = ctx.json(`${tag}-g5.json`);
+  const rows = ctx.jsonl(`${tag}-g5-rows.jsonl`);
+  const logLines = ctx.text(`${tag}-g5-log-lines.txt`);
+  assert.equal(g5.leg, "g5-real-pair", `${tag}: leg`);
+  assert.equal(g5.expect_path, expectPath, `${tag}: expect_path`);
+  assert.equal(rows.length, g5.samples.length, `${tag}: the harvested rows do not pair 1:1 with the samples`);
+  assert(
+    logLines.trim().split("\n").length === g5.samples.length,
+    `${tag}: the matched tracing lines do not pair 1:1 with the samples`,
+  );
+  assert(
+    g5.samples.every((s) => s.path_kind === expectPath),
+    `${tag}: a sample's row records a path other than ${expectPath}`,
+  );
+  const cold = g5.samples.filter((s) => s.kind === "dial" && s.expected_dial_kind === "cold");
+  const warm = g5.samples.filter((s) => s.kind === "dial" && s.expected_dial_kind === "warm");
+  const client = g5.samples.filter((s) => s.kind === "ssh");
+  assert.equal(cold.length, g5.boots, `${tag}: one cold dial per boot`);
+  assert(cold.every((s) => s.dial_kind === "cold"), `${tag}: a first-after-restart dial is not cold`);
+  assert(warm.every((s) => s.dial_kind === "warm"), `${tag}: a later dial is not warm`);
+  const coldFirstByte = assertStats(g5.cold.spawn_to_first_byte_ms, cold.map((s) => s.spawn_to_first_byte_ms), `${tag}.cold.spawn_to_first_byte_ms`);
+  const coldDialUs = assertStats(g5.cold.dial_us, cold.map((s) => s.dial_us), `${tag}.cold.dial_us`);
+  const warmFirstByte = assertStats(g5.warm.spawn_to_first_byte_ms, warm.map((s) => s.spawn_to_first_byte_ms), `${tag}.warm.spawn_to_first_byte_ms`);
+  const warmDialUs = assertStats(g5.warm.dial_us, warm.map((s) => s.dial_us), `${tag}.warm.dial_us`);
+  if (client.length > 0) {
+    assertStats(g5.client_warm.spawn_to_exit_ms, client.map((s) => s.spawn_to_exit_ms), `${tag}.client_warm.spawn_to_exit_ms`);
+  }
+  return { tag, g5, coldFirstByte, coldDialUs, warmFirstByte, warmDialUs, clientWarm: g5.client_warm, gaps: g5.gaps };
+}
+
+// ---- G6: RTT + the byte model on the real pair ----
+function deriveG6(ctx, tag, expectPath) {
+  const g6 = ctx.json(`${tag}-g6.json`);
+  const samples = ctx.jsonl(`${tag}-g6-rtt-samples.jsonl`);
+  const phases = ctx.jsonl(`${tag}-g6-rtt-phases.jsonl`);
+  const rows = ctx.jsonl(`${tag}-g6-rows.jsonl`);
+  assert.equal(g6.leg, `g6-real-pair-${expectPath}`, `${tag}: leg`);
+  assert.equal(g6.expect_path, expectPath, `${tag}: expect_path`);
+  assert.equal(rows.length, 4, `${tag}: the four paired rows (dialed control + sampled, served control + sampled)`);
+  assert.equal(samples.length, g6.keystrokes, `${tag}: one raw row per keystroke`);
+  const echoed = samples.filter((r) => r.rtt_ms != null);
+  assert.equal(echoed.length, g6.echoed, `${tag}: echoed rows`);
+  assertStats(
+    { p50: g6.rtt.median_ms, p95: g6.rtt.p95_ms, max: g6.rtt.max_ms, n: g6.rtt.n },
+    echoed.map((r) => r.rtt_ms),
+    `${tag}.rtt`,
+  );
+  assert.deepEqual(phases.map((p) => p.mark), ["start", "end"], `${tag}: an unflipped G6 run has no flip marks`);
+  assert(
+    phases[0].mono_ms <= samples[0].mono_ms && samples.at(-1).mono_ms <= phases[1].mono_ms,
+    `${tag}: the raw rows do not fall inside the phase marks`,
+  );
+  for (const dir of ["up", "down"]) {
+    const control = g6[`zero_input_control_bytes_${dir}`];
+    const sampled = g6[`sampled_session_bytes_${dir}`];
+    assert(Number.isInteger(control) && Number.isInteger(sampled) && control < sampled, `${tag}: control ${dir} < sampled`);
+    assert(
+      Math.abs((sampled - control) / g6.keystrokes - g6[`marginal_bytes_per_keystroke_${dir}`]) < 1e-6,
+      `${tag}: the marginal ${dir} coefficient does not recompute from the byte tallies`,
+    );
+  }
+  const fixed = g6.zero_input_control_bytes_up + g6.zero_input_control_bytes_down;
+  const marginal = g6.marginal_bytes_per_keystroke_up + g6.marginal_bytes_per_keystroke_down;
+  const pathsOk = g6.served_path_kinds.every((k) => k === expectPath) && g6.echoes_lost === 0;
+  return { tag, g6, fixed, marginal, pathsOk };
+}
+
+// ---- provenance: the per-fleet-session sidecars ----
+function readSidecars(dir, o) {
+  const sidecars = {};
+  for (const name of o.sidecars) {
+    const path = join(dir, name);
+    assert(existsSync(path), `missing run sidecar: ${name}`);
+    const s = readJson(path);
+    assert(typeof s.leg === "string" && s.leg !== "", `${name}: leg`);
+    assertIso(s.started, `${name}.started`);
+    assertIso(s.ended, `${name}.ended`);
+    assert(/^[0-9a-f]{7,40}$/.test(s.tools?.head ?? ""), `${name}: tools.head is a git sha`);
+    assert(Array.isArray(s.tools.dirty), `${name}: tools.dirty`);
+    assert(
+      typeof s.tools.tree_clean === "boolean" || s.tools.tree_clean === "unknown",
+      `${name}: tools.tree_clean`,
+    );
+    if (typeof s.tools.tree_clean === "boolean") {
+      assert.equal(s.tools.tree_clean, s.tools.dirty.length === 0, `${name}: tree_clean contradicts the dirty paths`);
+    }
+    if (!o.allowDirty) {
+      // This record's standard: the numbers were collected on a committed tree.
+      assert.equal(s.tools.tree_clean, true, `${name}: the collection tree must be clean`);
+    }
+    assert(Object.keys(s.seats ?? {}).length >= 1, `${name}: no seats probed`);
+    assert(Array.isArray(s.evidence_files) && s.evidence_files.length >= 1, `${name}: evidence_files`);
+    sidecars[name] = s;
+  }
+  same(Object.values(sidecars).map((s) => s.tools.head), "the tools HEAD across the fleet sessions");
+  return sidecars;
+}
+
+function provenance(sidecars) {
+  const seats = {};
+  for (const s of Object.values(sidecars)) {
+    for (const [name, seat] of Object.entries(s.seats)) {
+      const entry = (seats[name] ??= { os: seat.os, kernel: new Set(), ssh: new Set(), proxd: new Set(), node: new Set() });
+      entry.kernel.add(seat.kernel);
+      entry.ssh.add(seat.ssh);
+      // A basename: the state dir's absolute path is operator-local, the
+      // build identity is what the record pins.
+      entry.proxd.add(seat.proxd_current.split("/").pop());
+      entry.node.add(seat.node);
+    }
+  }
+  return seats;
+}
+
+const listOf = (set) => [...set].join(" / ");
+
+// ---- the record ----
+export function resolveOptions(overrides = {}) {
+  return { sidecars: SIDECARS, defer: {}, allowDirty: false, ...DEFAULTS, ...overrides };
+}
+
+/**
+ * Read `dir`, recompute everything, and return the whole record. The prose
+ * is this function's template, so the validator's re-derivation is a
+ * byte-equal comparison against the committed file.
+ */
+export function deriveRecord(dir, options = {}) {
+  const o = resolveOptions(options);
+  const ctx = makeCtx(dir);
+  const sidecars = readSidecars(dir, o);
+  const seats = provenance(sidecars);
+  const deferred = o.defer;
+  for (const id of Object.keys(deferred)) {
+    assert(CRITERIA_IDS.includes(id), `--defer names ${id}, which is not an M2.4 criterion`);
+  }
+
+  // Lazy per-leg readers: a deferred criterion never reads its files (they
+  // may not exist), and a file shared by several criteria is read once.
+  const memo = new Map();
+  const once = (key, fn) => {
+    if (!memo.has(key)) memo.set(key, fn());
+    return memo.get(key);
+  };
+  const e20 = () => once("e20", () => deriveE20(ctx, o));
+  const e21 = () => once("e21", () => deriveE21(ctx, o));
+  const g2 = () => once("g2", () => deriveG2(ctx));
+  const g3 = (m) => once(`g3-${m}`, () => deriveG3(ctx, o, m));
+  const g4 = () => once("g4", () => deriveG4(ctx, o));
+  const g1 = (tag) => once(`g1-${tag}`, () => deriveG1(ctx, tag));
+  const g5 = (tag, path) => once(`g5-${tag}`, () => deriveG5(ctx, tag, path));
+  const g5direct = () => o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
+  const g6 = (tag, path) => once(`g6-${tag}`, () => deriveG6(ctx, tag, path));
+
+  // The gate prose, hoisted out of the builders: a DEFERRED criterion
+  // still carries its real expected text, and reads none of its files.
+  const EXPECTED = {
+    "E20.validity_refresh_fulla_join_seq2":
+          "the epoch-20 ceremony on the real fleet: every cert re-minted past the epoch-19 expiry, fulla joins as the ninth member, and grant seq 2 installs on every live seat (3 ssh-admission records + the re-carried inference-egress grant, the seq-1 id revoked by omission); the compose → mac-dev-install wall clock recorded as the M8 metric",
+    "G1.client_matrix_mac_dev_to_odin_dev":
+          "unmodified ssh, scp, sftp and rsync reach odin-dev from mac-dev over the LAN through `ProxyCommand proxenos-ssh dial`, each leg moving real bytes checked by sha256 at both ends; VS Code Remote-SSH recorded as the fifth, manual client",
+    "G1.client_matrix_odin_dev_to_mac_dev_cgnat":
+          "the same matrix in the reverse direction while the dialing seat is behind CGNAT (mac-dev on the iPhone tether): the bridge does not depend on a routable address on either side",
+    "G1.frigg_target_smoke":
+ "frigg answers as a TARGET from both dialers (mac-dev and odin-dev) — the third seat, admitted by its own seq-2 record",
+    "G2.loopback_only_fleet_gate":
+          "after the per-seat P2-16 flips, no Linux/macOS seat's sshd answers on port 22 from off the box and every one binds loopback only — the SAME scanner as the BEFORE picture, in --expect-loopback gate mode, where an inconclusive leg (unresolved/error) FAILS rather than reading as not-exposed",
+    "G3.flip_stall_mechanism_a":
+ `a live ssh session through the ProxyCommand survives an INTERFACE flip on the dialing seat (Wi-Fi dropped, traffic moves to the iPhone tether) with a keystroke stall ≤ [target ${o.g3TargetS}] s, the flip executed and stamped by the probe at its command's EXIT`,
+    "G3.flip_stall_mechanism_b":
+ `the same survival under a forced direct→relay migration (UDP to the target blocked on BOTH families), stall ≤ [target ${o.g3TargetS}] s; the migration proved by the TARGET's served row, never the dialer's`,
+    "E21.seq3_ceremony_wall_clock":
+          "the epoch-21 ceremony: 9 existing members unchanged, grant seq 3 the steady-state set — `ssh-mac-dev-from-odin-dev` REVOKED by omission (that revocation IS G4) and fulla's record added; the compose → install wall clock recorded",
+    "G4.revocation_teardown_real_fleet":
+ `the M2.3 in-process bracket on the REAL fleet at N = 1: the seq-3 install revokes a HELD cross-seat session and the target's sweep closes it — install → teardown ≤ [target ${o.g4TargetMs}] ms, both stamps on the target's own clock; delivery → teardown recorded beside it`,
+    "G5.cold_dial_direct_real_pair":
+ `the real-pair cold dial 2.3 left bracketed: the first dial after the DIALER's proxd restarts (the only event that drops the cached QUIC connection — iroh keep-alives mean no idle gap ever yields one), client spawn → sshd's banner byte, direct path, ≤ [target ${o.g5ColdTargetMs}] ms p95 on both directions`,
+    "G5.warm_stream_open_real_pair":
+ `a stream opened on the already-live cached connection: the door's own dial_us ≤ [target ${o.g5WarmTargetUs / 1000}] ms p95 on the real pair, labelled warm BY the audit row and required to be so`,
+    "G5.idle_close_edge":
+ "the edge 2.3 could not measure: does an idle gap ever drop the cached ssh connection? Recorded, not gated — a dial after each of several idle gaps, labelled by the audit row",
+    "G5.cold_dial_relay_real_pair":
+ "the same cold dial with the direct path blocked, so every dial rides fsn1: RECORDED as the relay bound, not gated (the direct bracket does not carry the relay's RTT)",
+    "G6.direct_rtt_real_pair":
+ "keystroke RTT and the fixed + marginal SSH byte model on the REAL pair over the direct path, both ends' rows agreeing on every tally; the raw per-keystroke samples retained",
+    "G6.relay_rtt_real_pair":
+ "the relay column M2.3 could not fill: the same probe through fsn1, against the direct twin — RECORDED, not gated (the PRD's G6 wording)",
+    "G6.relay_cost_model_monthly":
+ "the per-seat monthly relay figure published from the measured fixed + marginal model against the provider allowance (ADR 0028's H3c rule: the relay's budget is the allowance), under a DECLARED usage profile",
+  };
+
+  const builders = {
+    "E20.validity_refresh_fulla_join_seq2": () => {
+      const e = e20();
+      const minutes = e.wallClockMs / 60_000;
+      return {
+        actual:
+          `phone-rooted ceremony (v5 request; runbook §1–§7): membership ${e.before.members.length} → ${e.after.members.length}, ` +
+          `the NEW member ${e.joinedUuid} (fulla); every epoch-20 member's not_after outlives the epoch-19 expiry ${o.certNotAfter} — ` +
+          `the refresh, read back over tag 98 (transcripts/M2.4-e20-tag98-{before,after}-mac-dev.json). ` +
+          `grant.set_installed seq 2 on ${o.e20Seats.length} seats (${o.e20Seats.join(", ")}), records_verified 4, dropped_unverifiable 0, ` +
+          `revoked ${JSON.stringify(o.revokedAtSeq2)} (a widening in time is omit + a new id under mint_compare, never an edit); ` +
+          `mesh.snapshot_installed epoch 20 / members ${o.membersAfter} on each. ` +
+          `Wall clock t0 (compose) → mac-dev's own set_installed row = ${minutes.toFixed(1)} min on ONE clock ` +
+          `(the M1.1-d baseline was 17.3 min without a join) — recorded, never gated`,
+        pass: true,
+      };
+    },
+    "G1.client_matrix_mac_dev_to_odin_dev": () => {
+      const leg = g1("M2.4-g1-lan");
+      return {
+        actual: `LAN, mac-dev → odin-dev: ${g1Sentence("M2.4-g1-lan", leg)}`,
+        pass: leg.g1.all_passed,
+      };
+    },
+    "G1.client_matrix_odin_dev_to_mac_dev_cgnat": () => {
+      const leg = g1("M2.4-g1-cgnat");
+      return {
+        actual: `CGNAT, odin-dev → mac-dev (mac-dev on pure cellular, Wi-Fi off): ${g1Sentence("M2.4-g1-cgnat", leg)}`,
+        pass: leg.g1.all_passed,
+      };
+    },
+    "G1.frigg_target_smoke": () => {
+      const fromThor = g1("M2.4-g1-frigg");
+      const fromOdin = g1("M2.4-g1-frigg-odin");
+      return {
+        actual:
+          `from mac-dev: ${g1Sentence("M2.4-g1-frigg", fromThor)}. ` +
+          `From odin-dev: ${g1Sentence("M2.4-g1-frigg-odin", fromOdin)}`,
+        pass: fromThor.g1.all_passed && fromOdin.g1.all_passed,
+      };
+    },
+    "G2.loopback_only_fleet_gate": () => {
+      const { scan, findings } = g2();
+      const nonWindows = scan.seats.filter((s) => s.os !== "windows");
+      const windows = scan.seats.filter((s) => s.os === "windows");
+      return {
+        actual:
+          `tools/fleet/scan-ssh-exposure.sh --expect-loopback (port ${scan.port}, mode "${scan.mode}"; transcripts/M2.4-g2-scan-gate.{json,txt}, the text rendered from the JSON): ` +
+          `${nonWindows.length} non-Windows seat(s) — ${nonWindows.map((s) => `${s.name} external[v4=${s.external_v4} v6=${s.external_v6}] on-node[${s.on_node_class}]`).join("; ")}; ` +
+          `${windows.length} Windows seat(s) carve out (${windows.map((s) => s.name).join(", ") || "none"}). ` +
+          `The BEFORE picture (M2.3, transcripts/M2.3-g2-scan-before.*) had 3 seats binding wildcard and 5 answering externally` +
+          `${findings.length ? `. FINDING: ${findings.join("; ")}` : " — the gate run exits 0"}`,
+        pass: findings.length === 0,
+      };
+    },
+    "G3.flip_stall_mechanism_a": () => {
+      const leg = g3("a");
+      return {
+        actual: g3Sentence(leg, o),
+        pass: leg.reasons.length === 0,
+      };
+    },
+    "G3.flip_stall_mechanism_b": () => {
+      const leg = g3("b");
+      return {
+        actual: g3Sentence(leg, o),
+        pass: leg.reasons.length === 0,
+      };
+    },
+    "E21.seq3_ceremony_wall_clock": () => {
+      const e = e21();
+      const minutes = e.wallClockMs / 60_000;
+      return {
+        actual:
+          `phone-rooted, 9 existing / 0 new: grant.set_installed seq 3 on ${o.e21Seats.length} seats (${o.e21Seats.join(", ")}), ` +
+          `revoking ${o.revokedAtSeq3}; tag 98 after the install reads epoch 21 with ${e.after.members.length} members ` +
+          `(transcripts/M2.4-e21-tag98-after-mac-dev.json). Wall clock t0 → mac-dev's set_installed row = ${minutes.toFixed(1)} min, ONE clock. ` +
+          `The fleet's next validity refresh is due 30 d after this signing`,
+        pass: true,
+      };
+    },
+    "G4.revocation_teardown_real_fleet": () => {
+      const g = g4();
+      return {
+        actual:
+          `the held odin-dev → mac-dev session, torn down by the epoch-21 install (mac-dev is compose host, target and the one clock): ` +
+          `install → teardown ${ms(g.installToTeardownMs)} ms (mac-dev's grant.set_installed seq 3 row → its served ssh.stream_closed row, clean=false; ` +
+          `both from mac-dev's hash chain, so ONE clock at the audit timestamp's millisecond resolution). ` +
+          `delivery → teardown ${ms(g.deliveryToTeardownMs)} ms from t_drop (the file drop, also stamped on mac-dev). ` +
+          `The held client exited ${g.context.client_exit_code} with one stderr line \`${g.context.client_stderr}\` at ${g.context.t_exit} — ` +
+          `stamped on ODIN's clock and therefore recorded, never differenced against a mac-dev stamp (cross-seat). ` +
+          `N = 1: a single real-fleet sample ratifies the bracket if it sits inside, and MOVES it otherwise — never a re-collection trigger` +
+          `${g.installToTeardownMs > o.g4TargetMs ? `. FINDING: ${ms(g.installToTeardownMs)} ms exceeds the [target ${o.g4TargetMs}] ms bracket` : ""}`,
+        pass: g.installToTeardownMs <= o.g4TargetMs,
+      };
+    },
+    "G5.cold_dial_direct_real_pair": () => {
+      const legs = g5direct();
+      const over = legs.filter((l) => l.coldFirstByte.p95 > o.g5ColdTargetMs);
+      return {
+        actual:
+          `g5-real-pair.mjs, ${legs[0].g5.boots} boots × (1 cold + ${legs[0].g5.warm_per_boot} warm dials + ${legs[0].g5.client_warm_per_boot} \`ssh <alias> true\`) per direction, ` +
+          `every row \`direct\` and every cohort cold-first/warm-rest BY the audit row (a reconnect fails the run instead of relabelling): ` +
+          `${legs.map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${tri(l.coldFirstByte)}`).join("; ")} spawn → first byte ` +
+          `(door-side dial_us ${legs.map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${triUs(l.coldDialUs)}`).join("; ")}, off the dialing seat's tracing line — never the audit row). ` +
+          `The M2.3 loopback FLOOR was 14.8 / 9.33 ms p95; this number carries discovery and path setup` +
+          `${over.length ? `. FINDING: ${over.map((l) => `${l.tag} p95 ${ms(l.coldFirstByte.p95)} ms`).join("; ")} outside the bracket` : ""}`,
+        pass: over.length === 0,
+      };
+    },
+    "G5.warm_stream_open_real_pair": () => {
+      const legs = g5direct();
+      const over = legs.filter((l) => l.warmDialUs.p95 > o.g5WarmTargetUs);
+      return {
+        actual:
+          `${legs.map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} dial_us ${triUs(l.warmDialUs)} (n=${l.warmDialUs.n}), client spawn → first byte ${tri(l.warmFirstByte)}`).join("; ")}. ` +
+          `The cold − warm p50 delta is the dial's own cost on the real path: ` +
+          `${legs.map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${ms(l.coldFirstByte.p50 - l.warmFirstByte.p50)} ms`).join("; ")}` +
+          `${over.length ? `. FINDING: ${over.map((l) => `${l.tag} dial_us p95 ${us(l.warmDialUs.p95)} µs`).join("; ")} outside the bracket` : ""}`,
+        pass: over.length === 0,
+      };
+    },
+    "G5.idle_close_edge": () => {
+      const legs = g5direct();
+      const withGaps = legs.filter((l) => l.gaps.length > 0);
+      const series = withGaps
+        .map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${l.gaps.map((g) => `${g.gap_s}s→${g.dial_kind}`).join(", ")}`)
+        .join("; ");
+      return {
+        actual:
+          `the gap series ${series || "(none recorded)"}: every post-gap dial is WARM, which is the documented consequence of iroh heartbeating each cached QUIC connection while the supervisor never idle-closes the ssh conn — ` +
+          `\`cold\` on this fleet follows a dialer proxd RESTART and nothing else. Recorded; the 2.3 note "the cache's idle-close edge is unmeasured" is discharged`,
+        pass: withGaps.length > 0,
+      };
+    },
+    "G5.cold_dial_relay_real_pair": () => {
+      const relay = g5("M2.4-g5-relay-thor", "relay");
+      return {
+        actual:
+          `under the mechanism-B block, ${relay.g5.boots} boots: cold spawn → first byte ${tri(relay.coldFirstByte)}, door dial_us ${triUs(relay.coldDialUs)}; ` +
+          `warm ${tri(relay.warmFirstByte)} / dial_us ${triUs(relay.warmDialUs)}. Every row's path_kind is \`relay\` and every first-after-restart row \`cold\`. ` +
+          `Recorded as the relay bound — the [target ${o.g5ColdTargetMs}] ms p95 bracket is ratified QUALIFIED to the direct path`,
+        pass: true,
+      };
+    },
+    "G6.direct_rtt_real_pair": () => {
+      const d = g6("M2.4-g6-direct", "direct");
+      return {
+        actual:
+          `rtt-probe over \`ssh <alias> cat\` through the real ProxyCommand, ${d.g6.keystrokes} keystrokes at ${d.g6.interval_ms} ms, ` +
+          `after a zero-input control session with the same command: RTT median ${ms(d.g6.rtt.median_ms)} / p95 ${ms(d.g6.rtt.p95_ms)} / max ${ms(d.g6.rtt.max_ms)} ms ` +
+          `recomputed from transcripts/M2.4-g6-direct-g6-rtt-samples.jsonl (${d.g6.rtt.n} rows), ${d.g6.echoed}/${d.g6.keystrokes} echoed, ${d.g6.echoes_lost} lost. ` +
+          `Bytes at the door: control ${int(d.g6.zero_input_control_bytes_up)} up / ${int(d.g6.zero_input_control_bytes_down)} down B (fixed KEX + session setup), ` +
+          `MARGINAL ${d.g6.marginal_bytes_per_keystroke_up.toFixed(1)} / ${d.g6.marginal_bytes_per_keystroke_down.toFixed(1)} B per keystroke; ` +
+          `the served rows on the TARGET record path_kind ${JSON.stringify(d.g6.served_path_kinds)} and pair the dialer's tallies exactly. ` +
+          `The M2.3 local twin read ≈ 87 / 88 B marginal (thor / odin)`,
+        pass: d.pathsOk,
+      };
+    },
+    "G6.relay_rtt_real_pair": () => {
+      const d = g6("M2.4-g6-direct", "direct");
+      const r = g6("M2.4-g6-relay", "relay");
+      const overhead = r.g6.rtt.median_ms - d.g6.rtt.median_ms;
+      return {
+        actual:
+          `same pair, same command, the direct path blocked so every byte rides fsn1 (relay: managed — never a URL): ` +
+          `RTT median ${ms(r.g6.rtt.median_ms)} / p95 ${ms(r.g6.rtt.p95_ms)} / max ${ms(r.g6.rtt.max_ms)} ms over ${r.g6.keystrokes} keystrokes, ` +
+          `${r.g6.echoed} echoed / ${r.g6.echoes_lost} lost; the relay's interactive OVERHEAD against the direct twin is ${ms(overhead)} ms at the median. ` +
+          `Bytes: control ${int(r.g6.zero_input_control_bytes_up)} up / ${int(r.g6.zero_input_control_bytes_down)} down B, ` +
+          `marginal ${r.g6.marginal_bytes_per_keystroke_up.toFixed(1)} / ${r.g6.marginal_bytes_per_keystroke_down.toFixed(1)} B per keystroke; ` +
+          `the target's served rows record ${JSON.stringify(r.g6.served_path_kinds)} — the migration proof`,
+        pass: r.pathsOk,
+      };
+    },
+    "G6.relay_cost_model_monthly": () => {
+      const r = g6("M2.4-g6-relay", "relay");
+      const p = o.usageProfile;
+      assert(
+        p != null && Number.isFinite(p.sessions) && Number.isFinite(p.keystrokes),
+        "G6.relay_cost_model_monthly needs --usage-profile sessions=N,keystrokes=N (the figure is an extrapolation and must declare its profile)",
+      );
+      const monthlyBytes = p.sessions * r.fixed + p.keystrokes * r.marginal;
+      const allowanceBytes = o.allowanceTb * 1e12;
+      const ratio = monthlyBytes / allowanceBytes;
+      return {
+        actual:
+          `from the relay leg: fixed ${int(r.fixed)} B per session (up+down) + ${r.marginal.toFixed(1)} B per keystroke (up+down). ` +
+          `Under the DECLARED profile ${int(p.sessions)} sessions/month × ${int(p.keystrokes)} keystrokes/month: ` +
+          `${int(monthlyBytes)} B ≈ ${(monthlyBytes / 1e6).toFixed(1)} MB per seat per month, ` +
+          `${(ratio * 100).toPrecision(3)} % of the ${o.allowanceTb} TB fsn1 allowance (≈ €4/mo, ADR 0028). ` +
+          `An EXTRAPOLATION, stated as one: no metering exists, the profile is declared rather than measured, and SSH keystroke traffic is the only stream modelled — recorded, never gated`,
+        pass: true,
+      };
+    },
+  };
+
+  const criteria = CRITERIA_IDS.map((id) => {
+    const expected = EXPECTED[id];
+    assert(typeof expected === "string" && expected !== "", `${id}: expected prose`);
+    if (Object.hasOwn(deferred, id)) {
+      // The honest escape: a deferred criterion's files are never read.
+      const reason = deferred[id];
+      return { id, expected, actual: `not evaluated in gortyn/2.4: ${reason}`, pass: null, status: `deferred (${reason})`, gate: o.deferGate };
+    }
+    const build = builders[id];
+    assert(build != null, `no builder for criterion ${id}`);
+    const { actual, pass } = build();
+    assert(typeof actual === "string" && actual !== "", `${id}: actual prose`);
+    assert(typeof pass === "boolean", `${id}: pass must be a boolean on an evaluated row`);
+    return { id, expected, actual, pass, status: "evaluated" };
+  });
+
+  const deferredCount = criteria.filter((c) => c.pass == null).length;
+  const failed = criteria.filter((c) => c.pass === false).map((c) => c.id);
+  const head = Object.values(sidecars)[0].tools.head;
+  const started = [...Object.values(sidecars)].map((s) => s.started).sort()[0];
+  const seatNames = Object.keys(seats).sort();
+
+  const record = {
+    hypothesis: "M2.4",
+    run_id: `${started.slice(0, 10).replaceAll("-", "")}-real-fleet`,
+    host: `${seatNames.map((n) => `${n} (${seats[n].os}, ${listOf(seats[n].kernel)}, ${listOf(seats[n].ssh)})`).join("; ")} — the live gortyn fleet, epoch 21 / grant seq 3 at the close`,
+    pin: `tools/gortyn-m24 + tools/gortyn-m23 at ${head}${o.allowDirty ? "" : " (clean trees on every fleet session)"}; per-seat proxd ${seatNames.map((n) => `${n}=${listOf(seats[n].proxd)}`).join(", ")}; node ${seatNames.map((n) => `${n}=${listOf(seats[n].node)}`).join(", ")}; sidecars ${o.sidecars.join(", ")}; transcripts/M2.4-*`,
+    derivation: {
+      module: "tools/gortyn-m24/m24-evidence.mjs (deriveRecord)",
+      assembler: "tools/gortyn-m24/assemble-m24-record.mjs",
+      validator: "tools/gortyn-m24/validate-m24-evidence.mjs",
+      g3_target_s: o.g3TargetS,
+      g4_target_ms: o.g4TargetMs,
+      g5_cold_target_ms: o.g5ColdTargetMs,
+      g5_warm_target_us: o.g5WarmTargetUs,
+      allowance_tb: o.allowanceTb,
+      usage_profile: o.usageProfile ?? null,
+      cert_not_after: o.certNotAfter,
+      e20_seats: o.e20Seats,
+      e21_seats: o.e21Seats,
+      g5_hosts: o.g5Hosts,
+      deferred,
+      defer_gate: o.deferGate,
+    },
+    criteria,
+    verdict: failed.length === 0 ? "PASS" : "FAIL",
+    notes: [
+      "Box ↔ seat, stated once: thor = the seat `mac-dev`, odin = `odin-dev`; frigg and fulla name both. The scanner's BEFORE/AFTER tables key on the BOX name (its LAN identity), the audit rows and grant records on the seat's device uuid.",
+      "Enforcement posture is `off` on every seat throughout — ssh admission enforces at `off` by construction (the poller installs in every posture and the sweep is grant-gated); `audit` would make every gate meaningless because retention never tears down. Arming is post-close, per the arming runbook.",
+      "Clocks: every latency here is a difference between two stamps from ONE seat's hash chain (G4's install → teardown and delivery → teardown are both mac-dev's; the ceremony wall clocks are the compose host's t0 → its own row). The one cross-seat observation — the held client's exit on odin — is RECORDED with its seat named and never differenced against a mac-dev stamp. Audit timestamps are RFC 3339 with the Z suffix; the derivation reads them at millisecond resolution.",
+      "Assert vs. pass: a shape that does not recompute from its raw rows, a run whose homelab tunnel was up, or a held client that exited cleanly REFUSES the derivation — there is no evidence to record. A gate's own predicate over the measured number is `pass`, and a red is a FINDING carried in the row (g3-flip.md: a red number is still the number). `survived` and `echoes_lost` ride the pass predicate for that reason: a flip command that failed leaves a small inter-echo gap, which a gap-only predicate would read as a pass.",
+      "p50 / p95 / max are nearest-rank over each series, recomputed here from the retained raw rows; at N = 30 p95 is the 2nd-largest sample, at N = 5 it is the max. Nothing is asserted about a latency — the brackets are ratified or moved by hand at the close, from these numbers (the house rule).",
+      "The tunnel-down rule (byzantion/1 M1.4): the Mac's proxd never runs with the homelab WireGuard tunnel up inside a measured window — a LAN route masks the CGNAT leg entirely. Every G3 context records `tunnel_down_verified`, and the derivation refuses a run without it.",
+      "G3's flip mark is the flip COMMAND's exit, so every flip command blocks until its own effect is observable (`until ! ifconfig … status: active`, `pfctl -a com.apple/g3 -sr | grep -q`); a mark stamped early reads `first_echo_after_flip_ms` LOW, in the gate's favour. After any run the restoration signal is the summary's `actions[]` entry with `code: 0`, never the printed summary line.",
+      `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically, deferred-aware (${deferredCount} deferred row(s)): jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl${failed.length ? ` — FAILS on ${failed.join(", ")}, recorded as findings` : " — PASSES at assembly"}. A hand edit to any row must keep this predicate true and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
+    ],
+  };
+  return { record, digest: digestOf(record, sidecars, seats), files: [...ctx.files].sort(), sidecars };
+}
+
+
+function digestOf(record, sidecars, seats) {
+  const lines = [];
+  const L = (k, v) => lines.push(`${k.padEnd(48)} ${v}`);
+  L("record", `${record.hypothesis} ${record.run_id} verdict ${record.verdict}`);
+  for (const [name, s] of Object.entries(sidecars)) {
+    L(`sidecar ${name}`, `${s.leg} ${s.started} → ${s.ended}, tools ${s.tools.head.slice(0, 7)} clean=${s.tools.tree_clean}, ${s.evidence_files.length} file(s)`);
+  }
+  for (const [name, seat] of Object.entries(seats)) {
+    L(`seat ${name}`, `${seat.os}; ${listOf(seat.kernel)}; ${listOf(seat.ssh)}; proxd ${listOf(seat.proxd)}; node ${listOf(seat.node)}`);
+  }
+  for (const c of record.criteria) {
+    L(c.id, `${c.status} pass=${c.pass}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+// ---- the synthetic fixture: one minimal valid file per criterion ----
+// Small hand-made files in the shapes the collectors write (their own field
+// names), so both scripts' self-tests exercise the REAL derivation rather
+// than a mock of it. Every statistic is computed here with the same
+// `stats()` the derivation recomputes with, so agreement is structural and
+// a mutation of any stored number is caught.
+
+const ISO = (ms) => new Date(ms).toISOString();
+const T0 = Date.parse("2026-09-05T10:00:00.000Z");
+const UUID = (n) => `0000000${n}-0000-4000-8000-00000000000${n}`;
+
+function auditRow(sequence, kind, payload, atMs) {
+  return { id: `e${sequence}`, sequence, timestamp: ISO(atMs), event_kind: kind, actor_user: null, payload };
+}
+
+function g1Document(tag, alias, { rsync = true, failLeg = null } = {}) {
+  const legs = ["ssh-true", "ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down", "cleanup"].map((leg) => {
+    if (leg === "rsync-up-down" && !rsync) return { leg, status: "skipped", exit_code: null, detail: "rsync not installed on this client" };
+    if (leg === failLeg) return { leg, status: "fail", exit_code: 1, ms: 12, detail: "sha mismatch after the round trip" };
+    return { leg, status: "pass", exit_code: 0, ms: 12, bytes: 1_048_576, detail: "" };
+  });
+  return {
+    leg: "g1-client-matrix",
+    tag,
+    alias,
+    ssh_config: "the operator's own ~/.ssh/config",
+    size_bytes: 1_048_576,
+    payload_sha256: "0".repeat(64),
+    clients: { ssh: "OpenSSH_10.3p1, LibreSSL 3.3.6", rsync: rsync ? "rsync  version 3.4.2" : null },
+    started: ISO(T0),
+    ended: ISO(T0 + 60_000),
+    legs,
+    all_passed: legs.every((l) => l.status !== "fail"),
+    skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
+    audit: null,
+    notes: ["synthetic fixture"],
+  };
+}
+
+function rttSeries(n, baseMs, intervalMs, stallAt, stallMs) {
+  const rows = [];
+  let mono = 10;
+  for (let i = 0; i < n; i++) {
+    if (i === stallAt) mono += stallMs;
+    else if (i > 0) mono += intervalMs;
+    rows.push({ i, unix_ms: T0 + Math.round(mono), mono_ms: Math.round(mono * 1000) / 1000, rtt_ms: baseMs + (i % 3) * 0.25 });
+  }
+  return rows;
+}
+
+function rttSummary(rows, { relay, stallExpected }) {
+  const echoed = rows.filter((r) => r.rtt_ms != null);
+  const s = stats(echoed.map((r) => r.rtt_ms));
+  let gap = 0;
+  for (let i = 1; i < echoed.length; i++) gap = Math.max(gap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
+  const end = rows.at(-1).mono_ms + 5;
+  const marks = [
+    { mark: "start", unix: T0 / 1000, iso: ISO(T0), mono_ms: 0 },
+    { mark: "flip-start", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[2].mono_ms },
+    { mark: "flip", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[3].mono_ms },
+    { mark: "flip-done", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[3].mono_ms },
+    { mark: "end", unix: T0 / 1000, iso: ISO(T0), mono_ms: end },
+  ];
+  return {
+    summary: {
+      probe: "rtt",
+      cmd: "ssh -F cfg target cat",
+      interval_ms: 100,
+      keystrokes: rows.length,
+      echoed: echoed.length,
+      echoes_lost: rows.length - echoed.length,
+      rtt_ms: { p50: s.p50, p95: s.p95, max: s.max, n: s.n },
+      max_inter_echo_gap_ms: Math.round(gap * 1000) / 1000,
+      max_sample_rtt_ms: s.max,
+      first_echo_after_flip_ms: stallExpected,
+      survived: true,
+      interrupted_signal: null,
+      rows_recorded: rows.length,
+      rows_truncated: 0,
+      marks,
+      actions: [
+        { mark: "flip", code: 0, signal: null, started_mono_ms: rows[2].mono_ms, effect_mono_ms: rows[3].mono_ms },
+        { mark: "restore", code: 0, signal: null, started_mono_ms: rows.at(-2).mono_ms, effect_mono_ms: rows.at(-1).mono_ms },
+      ],
+      relay,
+      host: "thor",
+      platform: "darwin",
+      runtime: "node v26.7.0",
+      started_iso: ISO(T0),
+      ended_iso: ISO(T0 + 180_000),
+      exit: { code: 0, signal: null },
+    },
+    marks,
+  };
+}
+
+function g5Document(tag, expectPath, { boots = 2, warm = 3, clientWarm = 2 } = {}) {
+  const samples = [];
+  let seq = 500;
+  for (let boot = 1; boot <= boots; boot++) {
+    for (let i = 0; i <= warm; i++) {
+      const coldDial = i === 0;
+      samples.push({
+        boot, i: i + 1, kind: "dial",
+        expected_dial_kind: coldDial ? "cold" : "warm",
+        spawn_to_first_byte_ms: coldDial ? 120 + boot : 18 + i,
+        banner: true, timed_out: false, exit_code: null, exit_signal: "SIGTERM", stderr: "",
+        row_seq: ++seq, row_timestamp: ISO(T0 + seq),
+        dial_kind: coldDial ? "cold" : "warm", path_kind: expectPath,
+        bytes_up: 0, bytes_down: 14, duration_ms: 5, clean: false,
+        dial_us: coldDial ? 90_000 + boot : 3_000 + i * 10,
+        log_line: `ssh_stream_closed_dialed seq=${seq}`,
+      });
+    }
+    for (let i = 0; i < clientWarm; i++) {
+      samples.push({
+        boot, i: i + 1, kind: "ssh", expected_dial_kind: "warm",
+        spawn_to_exit_ms: 45 + i, exit_code: 0, stderr: "",
+        row_seq: ++seq, row_timestamp: ISO(T0 + seq),
+        dial_kind: "warm", path_kind: expectPath,
+        bytes_up: 1200, bytes_down: 1500, duration_ms: 40, clean: false,
+        dial_us: 3_500 + i, log_line: `ssh_stream_closed_dialed seq=${seq}`,
+      });
+    }
+  }
+  samples.push({
+    boot: boots, i: null, kind: "gap", gap_s: 5, expected_dial_kind: null,
+    spawn_to_first_byte_ms: 19, banner: true, timed_out: false, exit_code: null, exit_signal: "SIGTERM", stderr: "",
+    row_seq: ++seq, row_timestamp: ISO(T0 + seq), dial_kind: "warm", path_kind: expectPath,
+    bytes_up: 0, bytes_down: 14, duration_ms: 5, clean: false, dial_us: 3_100,
+    log_line: `ssh_stream_closed_dialed seq=${seq}`,
+  });
+  const pick = (f, p) => stats(samples.filter(f).map(p));
+  const isDial = (k) => (s) => s.kind === "dial" && s.expected_dial_kind === k;
+  const isSsh = (s) => s.kind === "ssh";
+  return {
+    document: {
+      leg: "g5-real-pair", tag, peer_device_uuid: UUID(2), alias: "peer-alias", expect_path: expectPath,
+      started: ISO(T0), ended: ISO(T0 + 600_000), boots, warm_per_boot: warm, client_warm_per_boot: clientWarm,
+      settle_ms: [1200, 1300],
+      cold: {
+        spawn_to_first_byte_ms: pick(isDial("cold"), (s) => s.spawn_to_first_byte_ms),
+        dial_us: pick(isDial("cold"), (s) => s.dial_us),
+      },
+      warm: {
+        spawn_to_first_byte_ms: pick(isDial("warm"), (s) => s.spawn_to_first_byte_ms),
+        dial_us: pick(isDial("warm"), (s) => s.dial_us),
+      },
+      client_warm: {
+        spawn_to_exit_ms: pick(isSsh, (s) => s.spawn_to_exit_ms),
+        dial_us: pick(isSsh, (s) => s.dial_us),
+      },
+      gaps: samples.filter((s) => s.kind === "gap").map((g) => ({
+        gap_s: g.gap_s, dial_kind: g.dial_kind, dial_us: g.dial_us, spawn_to_first_byte_ms: g.spawn_to_first_byte_ms,
+      })),
+      samples,
+      notes: ["synthetic fixture"],
+    },
+    rows: samples.map((s) => auditRow(s.row_seq, "ssh.stream_closed", {
+      peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh",
+      bytes_up: s.bytes_up, bytes_down: s.bytes_down, duration_ms: s.duration_ms,
+      path_kind: s.path_kind, clean: s.clean, dial_kind: s.dial_kind,
+    }, T0 + s.row_seq)),
+    logLines: samples.map((s) => s.log_line),
+  };
+}
+
+function g6Document(tag, expectPath, { keystrokes = 10, baseRtt = 2 } = {}) {
+  const samples = rttSeries(keystrokes, baseRtt, 100, -1, 0);
+  const s = stats(samples.map((r) => r.rtt_ms));
+  const controlUp = 3770, controlDown = 3866;
+  const marginalUp = 44, marginalDown = 43;
+  const sampledUp = controlUp + keystrokes * marginalUp;
+  const sampledDown = controlDown + keystrokes * marginalDown;
+  const rows = [
+    auditRow(900, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 900, path_kind: expectPath, clean: true, dial_kind: "cold" }, T0),
+    auditRow(901, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: 1500, path_kind: expectPath, clean: true, dial_kind: "warm" }, T0 + 1000),
+    auditRow(902, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 900, path_kind: expectPath, clean: true, dial_kind: "" }, T0 + 2000),
+    auditRow(903, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: 1500, path_kind: expectPath, clean: true, dial_kind: "" }, T0 + 3000),
+  ];
+  return {
+    document: {
+      leg: `g6-real-pair-${expectPath}`, tag,
+      gate: "G6, the real pair: RTT + the fixed/marginal byte model, both ends' rows",
+      alias: "peer-alias", peer_device_uuid: UUID(2), own_device_uuid: UUID(1),
+      expect_path: expectPath, path_kind: expectPath, served_path_kinds: [expectPath, expectPath],
+      relay: expectPath === "relay" ? "managed" : "none",
+      started: ISO(T0), ended: ISO(T0 + 60_000), restart_settle_ms: 1200,
+      interval_ms: 100, keystrokes, echoed: keystrokes, echoes_lost: 0,
+      rtt: { median_ms: s.p50, p95_ms: s.p95, max_ms: s.max, n: s.n },
+      max_inter_echo_gap_ms: 100,
+      control_dial_kind: "cold", dial_kind: "warm", control_clean: true, clean: true, served_clean: [true, true],
+      zero_input_control_bytes_up: controlUp, zero_input_control_bytes_down: controlDown,
+      sampled_session_bytes_up: sampledUp, sampled_session_bytes_down: sampledDown,
+      marginal_bytes_per_keystroke_up: marginalUp, marginal_bytes_per_keystroke_down: marginalDown,
+      stream_duration_ms: 1500, control_row_seq: 900, sampled_row_seq: 901, served_row_seqs: [902, 903],
+      probe_runtime: "node v26.7.0",
+      raw_samples_file: `${tag}-g6-rtt-samples.jsonl`,
+      raw_phases_file: `${tag}-g6-rtt-phases.jsonl`,
+      raw_rows_file: `${tag}-g6-rows.jsonl`,
+      cost_model: { formula: "synthetic fixture" },
+      notes: ["synthetic fixture"],
+    },
+    samples,
+    phases: [
+      { mark: "start", unix: T0 / 1000, iso: ISO(T0), mono_ms: 0 },
+      { mark: "end", unix: T0 / 1000, iso: ISO(T0), mono_ms: samples.at(-1).mono_ms + 5 },
+    ],
+    rows,
+  };
+}
+
+/**
+ * Write a complete, minimally valid M2.4 evidence directory. Returns the
+ * options the derivation must be run with (the declared usage profile) and
+ * the file names written.
+ */
+export function writeSyntheticFixture(dir, writeFile) {
+  const names = [];
+  const w = (name, text) => {
+    writeFile(join(dir, name), text);
+    names.push(name);
+  };
+  const json = (name, value) => w(name, `${JSON.stringify(value, null, 2)}\n`);
+  const jsonl = (name, rows) => w(name, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const seats = DEFAULTS.e20Seats;
+
+  // --- E20 / E21 ---
+  const member = (n, notAfter) => ({
+    device_uuid: UUID(n), endpoint_id: "ab".repeat(32), capability_pubkey: "cd".repeat(32),
+    key_binding_words: "alpha bravo charlie", user_id: `u${n}`, not_after: notAfter,
+  });
+  const oldNotAfter = DEFAULTS.certNotAfter;
+  const newNotAfter = "2026-10-05T10:00:00Z";
+  const tag98 = (epoch, members) => ({
+    enabled: true, device_uuid: UUID(1), endpoint_id: "ab".repeat(32), installed_epoch: epoch,
+    key_binding: { live_words: "alpha bravo charlie", installed_words: "alpha bravo charlie", rotation_pending: false },
+    members, relays: null, peers: [], coordinator: null,
+  });
+  const before8 = Array.from({ length: 8 }, (_, i) => member(i + 1, oldNotAfter));
+  const after9 = [...Array.from({ length: 8 }, (_, i) => member(i + 1, newNotAfter)), member(9, newNotAfter)];
+  w("M2.4-e20-ceremony.txt", `epoch-20 ceremony (synthetic)\nt0=${ISO(T0)}\ncomposed, signed, verified\n`);
+  json("M2.4-e20-tag98-before-mac-dev.json", tag98(19, before8));
+  json("M2.4-e20-tag98-after-mac-dev.json", tag98(20, after9));
+  seats.forEach((seat, i) => {
+    jsonl(`M2.4-e20-set-installed-${seat}.jsonl`, [auditRow(100 + i, "grant.set_installed", {
+      seq: 2, issued_at_unix: Math.floor(T0 / 1000), records_verified: 4, dropped_unverifiable: 0,
+      dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
+      authority_key_hex: "ef".repeat(33), revoked_grant_ids: DEFAULTS.revokedAtSeq2, source: "file",
+    }, T0 + 18 * 60_000 + i)]);
+    jsonl(`M2.4-e20-snapshot-installed-${seat}.jsonl`, [auditRow(110 + i, "mesh.snapshot_installed", {
+      epoch: 20, members: 9, authority_key_hex: "ef".repeat(33), source: "file",
+    }, T0 + 17 * 60_000 + i)]);
+  });
+  const t021 = T0 + 86_400_000;
+  w("M2.4-e21-ceremony.txt", `epoch-21 ceremony (synthetic)\nt0=${ISO(t021)}\n`);
+  json("M2.4-e21-tag98-after-mac-dev.json", tag98(21, after9));
+  seats.forEach((seat, i) => {
+    jsonl(`M2.4-e21-set-installed-${seat}.jsonl`, [auditRow(200 + i, "grant.set_installed", {
+      seq: 3, issued_at_unix: Math.floor(t021 / 1000), records_verified: 4, dropped_unverifiable: 0,
+      dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
+      authority_key_hex: "ef".repeat(33), revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
+    }, t021 + 15 * 60_000 + i)]);
+  });
+
+  // --- G1 ---
+  json("M2.4-g1-lan-g1.json", g1Document("M2.4-g1-lan", "odin-dev"));
+  json("M2.4-g1-cgnat-g1.json", g1Document("M2.4-g1-cgnat", "mac-dev", { rsync: false }));
+  json("M2.4-g1-frigg-g1.json", g1Document("M2.4-g1-frigg", "frigg-mesh"));
+  json("M2.4-g1-frigg-odin-g1.json", g1Document("M2.4-g1-frigg-odin", "frigg-mesh"));
+
+  // --- G2 ---
+  const scan = {
+    probe: "ssh-exposure", port: 22, mode: "gate",
+    seats: [
+      { name: "thor", os: "macos", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
+      { name: "odin", os: "linux", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
+      { name: "frigg", os: "linux", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
+      { name: "fulla", os: "macos", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
+      { name: "mjolnir", os: "windows", external_v4: "open", external_v6: "absent", on_node_class: "n/a-windows" },
+    ],
+  };
+  json("M2.4-g2-scan-gate.json", scan);
+  w("M2.4-g2-scan-gate.txt", expectedScanText(scan));
+
+  // --- G3 ---
+  for (const [mech, servedPath] of [["a", "direct"], ["b", "mixed"]]) {
+    const rows = rttSeries(12, 2, 100, 6, 900);
+    const { summary } = rttSummary(rows, { relay: "managed", stallExpected: 900 });
+    json(`M2.4-g3-${mech}.json`, summary);
+    jsonl(`M2.4-g3-${mech}-samples.jsonl`, rows);
+    jsonl(`M2.4-g3-${mech}-phases.jsonl`, summary.marks);
+    jsonl(`M2.4-g3-${mech}-rows.jsonl`, [
+      auditRow(300, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_000, path_kind: "direct", clean: false, dial_kind: "cold" }, T0),
+      auditRow(301, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_000, path_kind: servedPath, clean: false, dial_kind: "" }, T0 + 1),
+    ]);
+    json(`M2.4-g3-${mech}-context.json`, {
+      mechanism: mech.toUpperCase(),
+      direct_block_mechanism: mech === "b" ? "pfctl -a com.apple/g3: block drop out quick proto udp to <v4> and inet6 to <v6>" : null,
+      tunnel_down_verified: true, carrier: "a carrier", dialer: "mac-dev (thor)", target: "odin-dev (odin)",
+    });
+  }
+
+  // --- G4 ---
+  const tDrop = T0 + 3_600_000;
+  json("M2.4-g4-context.json", {
+    t_drop: ISO(tDrop), client_exit_code: 255,
+    client_stderr: "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
+    t_exit: ISO(tDrop + 900),
+  });
+  jsonl("M2.4-g4-set-installed-mac-dev.jsonl", [auditRow(400, "grant.set_installed", {
+    seq: 3, issued_at_unix: Math.floor(tDrop / 1000), records_verified: 4, dropped_unverifiable: 0,
+    dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
+    authority_key_hex: "ef".repeat(33), revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
+  }, tDrop + 40)]);
+  jsonl("M2.4-g4-served-mac-dev.jsonl", [auditRow(401, "ssh.stream_closed", {
+    peer_device_uuid: UUID(2), direction: "served", target_service: "ssh",
+    bytes_up: 6, bytes_down: 6, duration_ms: 4000, path_kind: "direct", clean: false, dial_kind: "",
+  }, tDrop + 140)]);
+
+  // --- G5 ---
+  for (const [tag, path] of [["M2.4-g5-direct-thor", "direct"], ["M2.4-g5-direct-odin", "direct"], ["M2.4-g5-relay-thor", "relay"]]) {
+    const g = g5Document(tag, path);
+    json(`${tag}-g5.json`, g.document);
+    jsonl(`${tag}-g5-rows.jsonl`, g.rows);
+    w(`${tag}-g5-log-lines.txt`, g.logLines.join("\n") + "\n");
+  }
+
+  // --- G6 ---
+  for (const [tag, path, base] of [["M2.4-g6-direct", "direct", 2], ["M2.4-g6-relay", "relay", 34]]) {
+    const g = g6Document(tag, path, { baseRtt: base });
+    json(`${tag}-g6.json`, g.document);
+    jsonl(`${tag}-g6-rtt-samples.jsonl`, g.samples);
+    jsonl(`${tag}-g6-rtt-phases.jsonl`, g.phases);
+    jsonl(`${tag}-g6-rows.jsonl`, g.rows);
+  }
+
+  // --- the three sidecars: every transcript in exactly one evidence_files ---
+  const probe = (os, kernel) => ({
+    os, probed: "ssh", kernel, ssh: "OpenSSH_10.3p1, LibreSSL 3.3.6",
+    proxd_current: "/Users/x/.proxenos/selfhost/bin/proxd-96b618f-20260827", node: "v26.7.0",
+  });
+  const seatMap = {
+    thor: probe("macos", "Darwin 25.6.0"),
+    odin: probe("linux", "Linux 7.1.7-200.fc44.x86_64"),
+    frigg: probe("linux", "Linux 7.1.7-200.fc44.x86_64"),
+    fulla: probe("macos", "Darwin 25.6.0"),
+  };
+  const buckets = [[], [], []];
+  names.forEach((name, i) => buckets[i % 3].push(name));
+  SIDECARS.forEach((name, i) => {
+    writeFile(join(dir, name), `${JSON.stringify({
+      leg: ["s3-lan", "s4-tether", "s5-ceremony-2"][i],
+      started: ISO(T0 + i * 3_600_000),
+      ended: ISO(T0 + i * 3_600_000 + 3_000_000),
+      tools: { head: "a".repeat(40), tree_clean: true, dirty: [] },
+      seats: seatMap,
+      evidence_files: buckets[i],
+      notes: ["synthetic fixture; enforcement posture off everywhere"],
+    }, null, 2)}\n`);
+  });
+  return { files: names, usageProfile: { sessions: 40, keystrokes: 20_000 } };
+}

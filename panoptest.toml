@@ -118,6 +118,29 @@ expect = "all-caught"
 timeout = "2h"
 description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
 
+# --- evidence records -------------------------------------------------------
+# The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose
+# ABOUT measurements, so nothing in `cargo nextest` can check them. Their
+# validators re-derive every number from the committed transcripts and refuse
+# a record that no longer says what the files say. They are deliberately NOT
+# in scripts/gate.sh or CI — node is not a gate prerequisite — so registering
+# them here is what makes "did it run, and what did it say" a recorded fact
+# rather than a claim in a commit body.
+
+[suite.m23-evidence]
+cmd = ["node", "tools/gortyn-m23/validate-m23-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M2.3 baselines still recompute from their transcripts (11 criteria; re-run after each 2.4 flip of a deferred row, which also re-counts the validator's DEFERRED)"
+
+[suite.m24-evidence]
+cmd = ["node", "tools/gortyn-m24/validate-m24-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M2.4 real-fleet record re-derives byte-equal from its transcripts. VIOLATED until docs/prds/gortyn/results/M2.4.jsonl exists — it is written at the 2.4 collection (PR-4b), and the refusal names that"
+
 # --- gates ------------------------------------------------------------------
 # Scope-specific rather than one catch-all: a gate's parameters are the union
 # of its members' parameters and members run sequentially, so a single
@@ -138,3 +161,11 @@ description = "workspace tests followed by a diff-scoped mutation sweep"
 [gate.integrity-crate]
 suites = ["warm-macos", "workspace-tests", "mutants-crate"]
 description = "workspace tests followed by a package mutation sweep"
+
+[gate.evidence]
+# m24-evidence joins this gate in PR-4b, WITH the record it checks. Bundling
+# it now would make the aggregate red by construction for the whole
+# PR-4a -> PR-4b window (the absent record exits 1, like a real mismatch),
+# and a genuine m23 regression would hide behind the known red.
+suites = ["m23-evidence"]
+description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"

@@ -708,9 +708,10 @@ pub(super) async fn spawn_live_sshd(dir: &Path) -> Result<LiveSshd> {
 /// The include the REAL `proxenos-ssh enable` writes, never a hand copy
 /// (a hand-copied block drifted three times in one PR): HOME is a
 /// directory under `dir` (never the real one), so `enable` lands
-/// `<home>/.ssh/config.d/proxenos`; the ONE rewrite is the dialer's
-/// `--state-dir`, inserted after the quoted executable on both hook
-/// lines, and that result is what `-F` includes. The caller's own lines —
+/// `<home>/.ssh/config.d/proxenos`. `enable` is invoked with the dialer's
+/// `--state-dir`, which it writes into both hook lines (gortyn/2.4 C2 —
+/// what the 2.2 rig used to splice in by string rewrite), and that file
+/// is what `-F` includes byte for byte. The caller's own lines —
 /// identity, the throwaway known_hosts files, batch mode — live in the
 /// `target` alias stanza; the include supplies the hooks and the host-key
 /// policy. Returns the `-F` config path.
@@ -725,6 +726,8 @@ pub(super) async fn enable_derived_ssh_config(
     let enable = tokio::time::timeout(
         PATIENCE,
         tokio::process::Command::new(&pair.client)
+            .arg("--state-dir")
+            .arg(&pair.dialer_state)
             .arg("enable")
             .env("HOME", &home)
             .stdin(Stdio::null())
@@ -738,31 +741,29 @@ pub(super) async fn enable_derived_ssh_config(
         String::from_utf8_lossy(&enable.stderr)
     );
     let generated = std::fs::read_to_string(home.join(".ssh/config.d/proxenos"))?;
-    // `enable` names the canonical executable; the rewrite must too.
+    // `enable` names the canonical executable and the dialer's state dir on
+    // both hook lines — that is the contract this rig depends on.
     let exe = pair.client.canonicalize()?;
-    let mut rewritten = generated.clone();
     for hook in ["dial", "known-hosts"] {
-        let from = format!("\"{}\" {hook} ", exe.display());
-        let to = format!(
-            "\"{}\" --state-dir \"{}\" {hook} ",
+        let line = format!(
+            "\"{}\" --state-dir \"{}\" {hook} \"%h\"",
             exe.display(),
             pair.dialer_state.display()
         );
         ensure!(
-            generated.matches(&from).count() == 2,
-            "both blocks carry the {hook} hook: {generated}"
+            generated.matches(&line).count() == 2,
+            "both blocks carry the {hook} hook with the dialer's --state-dir: {generated}"
         );
-        rewritten = rewritten.replace(&from, &to);
     }
     ensure!(
-        rewritten.lines().any(|l| l.starts_with("Match host \""))
-            && rewritten
+        generated.lines().any(|l| l.starts_with("Match host \""))
+            && generated
                 .lines()
                 .any(|l| l.starts_with("Match final host \"")),
-        "the rewritten include keeps both Match blocks: {rewritten}"
+        "the include keeps both Match blocks: {generated}"
     );
     let include = dir.join("proxenos-include");
-    std::fs::write(&include, &rewritten)?;
+    std::fs::write(&include, &generated)?;
     let config = dir.join("ssh_config");
     std::fs::write(
         &config,

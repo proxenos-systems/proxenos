@@ -153,8 +153,8 @@ tools/fleet/scan-ssh-exposure.sh --self-test        # hermetic; touches no fleet
 ```
 
 Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
-`name os ssh-target` triple per line; see `fleet.env.example`) or from
-repeated `--seat 'name os target'` flags.
+`name os ssh-target [local] [via=<ssh-target>]` line per seat; see
+`fleet.env.example`) or from repeated `--seat '…'` flags.
 
 - **Two legs.** *External:* the seat's ssh target is resolved through
   `ssh -G` first — it may carry `user@`, and it is usually a `~/.ssh/config`
@@ -174,10 +174,18 @@ repeated `--seat 'name os target'` flags.
   launchd holds for sshd — the first real scan had fulla answering `open`
   from off the box while its on-node leg saw nothing; `netstat` shows the
   `*.22` binding to any user.
-- **A seat marked `local`** (a fourth field; the operator's own box) runs the
-  on-node leg **in place** — no ssh to self, so a Mac with Remote Login off
-  still classifies, and an empty table there is a definite `none`. The
-  external leg still probes the seat's address like any other.
+- **A seat marked `local`** (the operator's own box) runs the on-node leg
+  **in place** — no ssh to self, so a Mac with Remote Login off still
+  classifies, and an empty table there is a definite `none`. The external
+  leg still probes the seat's address like any other.
+- **A seat marked `via=<ssh-target>`** (gortyn/2.4 P2-16) keeps its LAN
+  target for the external leg — that is the `:22` the flip must close —
+  and rides the `via` target (a mesh alias, `Host odin-dev` /
+  `HostName <uuid>.mesh`) for the on-node leg, because a loopback-only
+  sshd cannot be reached over the LAN any more. One target cannot serve
+  both legs after a flip: a `<uuid>.mesh` target has no DNS and reads
+  `unresolved` (the gate fails closed), a LAN target reads `error`. The
+  via target never reaches the report; `local` and `via=` are exclusive.
 - **Names and classes only leave the tool.** The raw `ss`/`netstat`/`nmap` lines
   carry addresses, so they stay in a `mktemp` staging dir that the exit trap
   deletes; the table and `--json` carry the seat NAME, its os, the per-family
@@ -206,11 +214,17 @@ repeated `--seat 'name os target'` flags.
   `PATH` by a stub — as `error`), the seat driver end to end with a canned
   on-node command (a failing canned command as `error`, a positive AND a
   negative `--expect-loopback` control, an inconclusive probe failing the
-  gate), the `--fleet-env` seam (a comment-only seat file refused, a one-seat
-  file read), and input validation (`--port` outside 1..65535 or non-numeric
-  refused; a seat name outside `[A-Za-z0-9._-]` refused — the port reaches a
-  remote shell and the name reaches the report). It prints its own check
-  count and how many checks it skipped on this box.
+  gate, a `<uuid>.mesh` target without `via=` failing it), the `via=` marker
+  (a fake `ssh` on `PATH` records that the on-node leg dialed the via target
+  while the external leg probed the LAN target and the gate passed; the via
+  target absent from the report; an unreachable via target failing the
+  gate), the `--fleet-env` seam (a comment-only seat file refused, a
+  one-seat file read), and input validation (`--port` outside 1..65535 or
+  non-numeric refused; a seat name outside `[A-Za-z0-9._-]` refused — the
+  port reaches a remote shell and the name reaches the report; `local` with
+  `via=`, an empty or shell-active via value, and an unknown marker
+  refused). It prints its own check count and how many checks it skipped on
+  this box.
 
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 
