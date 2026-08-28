@@ -240,16 +240,28 @@ Two preconditions the scanner cannot fix for you:
   A seat whose `target` is a `<uuid>.mesh` alias with no `via=` reads
   `unresolved` and fails the gate closed — by design.
 
-  **The seat NAME must be the box's short hostname.** `via=` is an
-  operator-supplied alias with nothing else tying it to the seat the row is
-  about, so the on-node session identifies itself (`hostname`) and a mismatch
-  classifies `error`. Without that, a `fleet.env` slip (`frigg … via=fulla-mesh`)
-  or an alias whose uuid went stale after a re-enrollment would commit
-  another box's listening table under this seat's name — and if that box is
-  loopback-only, the gate would stay green. The external leg cannot catch it:
-  it probes the real target, so it sees an open-to-LAN port but not a
-  wildcard bind behind a closed firewall, which is exactly what the on-node
-  leg exists for.
+  **The seat NAME must be the box's short hostname — for every remote seat,
+  not only a `via` one.** Each on-node session identifies itself
+  (`hostname`) and a mismatch classifies `error`, failing the gate closed.
+  Two reasons, and both bite:
+
+  - `via=` is an operator-supplied alias with nothing else tying it to the
+    seat the row is about, so a `fleet.env` slip (`frigg … via=fulla-mesh`)
+    or an alias whose uuid went stale after a re-enrollment would commit
+    another box's listening table under this seat's name. The external leg
+    cannot catch that: it probes the real target, so it sees an open-to-LAN
+    port but not a wildcard bind behind a closed firewall — which is exactly
+    what the on-node leg is for.
+  - The scanner runs ONE remote ladder for both paths, so every remote leg
+    consumes a leading line. On a box that prints no hostname, an
+    unvalidated first line would eat the first `ss` row instead — and since
+    `ss` does not sort by class, a wildcard bind on that row would simply
+    disappear, leaving a later loopback row to classify the seat
+    `loopback`. Behind a firewall that reads `closed`, that is a GREEN gate
+    on an exposed seat.
+
+  A seat whose box cannot print its own name is therefore inconclusive by
+  construction, and reads `error`.
 
 ## §7 Rollback
 

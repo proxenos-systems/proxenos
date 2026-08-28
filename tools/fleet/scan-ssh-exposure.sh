@@ -253,17 +253,26 @@ scan_seat() {
     # stays green. The external leg cannot catch it: it probes the real
     # target, so it sees an open-to-LAN port but not a wildcard bind behind a
     # closed firewall, which is exactly what this leg is for. The seat NAME
-    # is the box's short hostname on this fleet.
+    # is the box's short hostname on this fleet — for EVERY remote seat, not
+    # only a `via` one, since the merged ladder consumes a first line either
+    # way and an unvalidated one would be an eaten `ss` row.
     if ssh -o BatchMode=yes "${via:-$target}" "hostname; $(on_node_cmd_for "$os")" \
       >"$stage/on-node.remote" 2>>"$stage/errors"; then
       via_host="$(head -1 "$stage/on-node.remote")"
       via_host="${via_host%%.*}"
-      if [[ -n "$via" ]] &&
-         [[ "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
-        echo "error: seat '$name' via '$via' answered as '$via_host' — the on-node leg reached a different box" >>"$stage/errors"
+      # ALWAYS compared, `via` or not. Unifying the two ladders made every
+      # remote leg consume a first line, so leaving the plain-target arm
+      # unvalidated would silently EAT its first `ss` row: a single wildcard
+      # row would vanish into a confident `none`, and where the first row is
+      # the wildcard bind and a later row is loopback (ss does not sort by
+      # class) the survivors classify `loopback` and, behind a firewall that
+      # reads `closed`, the gate goes GREEN on a wildcard-bound seat. The
+      # answer is already fetched; throwing it away bought nothing.
+      if [[ "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
+        echo "error: seat '$name'${via:+ via '$via'} answered as '$via_host' — the on-node leg reached a different box, or the box printed no hostname" >>"$stage/errors"
         on_node_status=1
       else
-        # The command ran on the box, so an empty table below means nothing
+        # The session NAMED this seat, so an empty table below means nothing
         # is listening — not "unreachable" (a failed ssh is the branch above).
         definite=1
         tail -n +2 "$stage/on-node.remote" >"$stage/on-node.unfiltered"
@@ -281,8 +290,8 @@ scan_seat() {
   if [[ "$on_node_status" -ne 0 ]]; then
     SEAT_CLASS="error"
   elif [[ -z "$raw" && ( "$marker" == "local" || "$definite" == 1 ) ]]; then
-    # The command provably ran ON the box (in place, or over a session that
-    # named it): an empty table is a definite answer — nothing listens.
+    # The command provably ran ON this seat (in place, or over a session
+    # that NAMED it): an empty table is a definite answer — nothing listens.
     SEAT_CLASS="none"
   elif [[ -z "$raw" ]]; then
     # No listener AND an unreachable box look the same from here; the
@@ -527,6 +536,40 @@ EOS
     chk 'via=: an FQDN answer matches on the short name' ok ok
   else
     chk 'via=: an FQDN answer matches on the short name' failed passed
+  fi
+
+  # The PLAIN-target remote ladder (no `via`, no `--on-node-cmd`, not
+  # `local`) — otherwise entirely unexercised, and the arm the merged ladder
+  # newly made depend on a leading hostname line.
+  mkdir -p "$stage/fake-ssh-plain"
+  cat >"$stage/fake-ssh-plain/ssh" <<'EOSP'
+#!/usr/bin/env bash
+if [[ "$1" == "-G" ]]; then printf 'hostname %s\n' "$2"; exit 0; fi
+[[ -n "${FAKE_SSH_NO_HOSTNAME:-}" ]] || printf '%s\n' "seat-p"
+printf 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n'
+printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n'
+EOSP
+  chmod +x "$stage/fake-ssh-plain/ssh"
+  plain_json="$(PATH="$stage/fake-ssh-plain:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-p linux 127.0.0.1' --json)"
+  case "$plain_json" in
+    *'"on_node_class":"wildcard"'*) chk 'plain target: the hostname line is stripped, the table classifies' ok ok ;;
+    *) chk 'plain target: the hostname line is stripped, the table classifies' "$plain_json" '…"on_node_class":"wildcard"…' ;;
+  esac
+  # No hostname line: line 1 is a DATA row. Eating it would drop the
+  # wildcard bind and leave the loopback row classifying `loopback` — a
+  # GREEN gate on an exposed seat. The comparison must catch it.
+  nohost_json="$(FAKE_SSH_NO_HOSTNAME=1 PATH="$stage/fake-ssh-plain:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-p linux 127.0.0.1' --json)"
+  case "$nohost_json" in
+    *'"on_node_class":"error"'*) chk 'plain target: a box that printed no hostname is inconclusive, never loopback' ok ok ;;
+    *) chk 'plain target: a box that printed no hostname is inconclusive, never loopback' "$nohost_json" '…"on_node_class":"error"…' ;;
+  esac
+  if FAKE_SSH_NO_HOSTNAME=1 PATH="$stage/fake-ssh-plain:$PATH" "$0" --port "$closed_port" \
+      --seat 'seat-p linux 127.0.0.1' --expect-loopback >/dev/null 2>&1; then
+    chk 'plain target: a missing hostname fails the gate' passed failed
+  else
+    chk 'plain target: a missing hostname fails the gate' ok ok
   fi
 
   # A via session that NAMED this seat and found nothing listening is a
