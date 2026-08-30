@@ -141,6 +141,13 @@ expect = "pass"
 timeout = "5m"
 description = "the committed M2.4 real-fleet record re-derives byte-equal from its transcripts. VIOLATED until docs/prds/gortyn/results/M2.4.jsonl exists — it is written at the 2.4 collection (PR-4b), and the refusal names that"
 
+[suite.m24-selftests]
+cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "the gortyn/2.4 collectors' hermetic self-tests (shimmed clients, canned rows, a fake log; no fleet, no root) — incl. the settle predicate's negative case: a peer tag 98 does not report `up` never settles. Nothing in CI runs these (node is not a gate prerequisite), so this suite is the recorded 'did it run'"
+
 # --- gates ------------------------------------------------------------------
 # Scope-specific rather than one catch-all: a gate's parameters are the union
 # of its members' parameters and members run sequentially, so a single

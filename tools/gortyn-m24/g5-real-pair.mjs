@@ -193,7 +193,7 @@ function sshTrue(cfg) {
   };
 }
 
-/** After a restart: tag 98 enabled with an epoch AND the peer `connected`. */
+/** After a restart: tag 98 enabled with an epoch AND the peer `up`. */
 const settle = (cfg) =>
   settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
 
@@ -404,7 +404,7 @@ append_row() { # bytes_up bytes_down
   shim(
     "fake-test-client",
     `case "$*" in
-  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"connected"}],"coordinator":null}\\n' "$PEER" ;;
+  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"%s"}],"coordinator":null}\\n' "$PEER" "\${SIM_PRESENCE:-up}" ;;
   *query-audit*)
     since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
@@ -493,6 +493,20 @@ async function runSelfTest() {
       await assert.rejects(collect(parseConfig({ ...base, tag: "sim6" })), /log line disagrees with the row/);
       delete process.env.SIM_LOG_LIE;
       checks++;
+
+      // tag 98 renders `up | degraded | gone`. A peer stuck on any other word
+      // — the pre-2.4 `connected` these shims used to fake, or a real
+      // `degraded` — must never settle, and the timeout names what it saw.
+      for (const word of ["connected", "degraded"]) {
+        process.env.SIM_PRESENCE = word;
+        await assert.rejects(
+          collect(parseConfig({ ...base, tag: `sim-${word}`, "settle-timeout-s": "1" })),
+          new RegExp(`did not settle within 1 s .*last seen "${word}" on tag 98`),
+        );
+        delete process.env.SIM_PRESENCE;
+        rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
+        checks++;
+      }
 
       // Option validation.
       assert.throws(() => parseConfig({ ...base, "expect-path": "mixed" }), /direct\|relay/);

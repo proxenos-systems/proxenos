@@ -284,7 +284,7 @@ esac
   shim(
     "fake-test-client",
     `case "$*" in
-  *"fleet status"*) printf '{"enabled":true,"installed_epoch":20,"peers":[{"device_uuid":"%s","presence":"connected"}]}\\n' "$PEER" ;;
+  *"fleet status"*) printf '{"enabled":true,"installed_epoch":20,"peers":[{"device_uuid":"%s","presence":"%s"}]}\\n' "$PEER" "\${SIM_PRESENCE:-up}" ;;
   *query-audit*)
     since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
@@ -353,6 +353,17 @@ async function runSelfTest() {
     process.env.SIM_UP_SKEW = "1";
     await assert.rejects(collect(parseConfig({ ...base, tag: "sim3" })), /two ends disagree on the byte tallies/);
     delete process.env.SIM_UP_SKEW;
+    checks++;
+
+    // tag 98 renders `up | degraded | gone`; the pre-2.4 `connected` this shim
+    // used to fake must never settle, and the timeout names what it saw.
+    process.env.SIM_PRESENCE = "connected";
+    await assert.rejects(
+      collect(parseConfig({ ...base, tag: "sim-connected", "settle-timeout-s": "1" })),
+      /did not settle within 1 s .*last seen "connected" on tag 98/,
+    );
+    delete process.env.SIM_PRESENCE;
+    rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
     checks++;
 
     // Without a restart the control is whatever the cache gives — recorded, not asserted.
