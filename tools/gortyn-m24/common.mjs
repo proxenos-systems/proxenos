@@ -205,7 +205,14 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Wait until this seat's tag-98 read says the mesh is up, a snapshot is
- * installed, and `peer` is `connected`; returns the settle time in ms.
+ * installed, and `peer` is `up`; returns the settle time in ms.
+ *
+ * `presence` on tag 98 is `up | degraded | gone` (proto/ipc.proto, an
+ * append-only vocabulary) — never `connected`, which is a field of
+ * `coordinator.connections[]`. Only `up` is ready: `degraded` means no Up
+ * connection is left, so a cold/warm cohort collected under it would measure
+ * a path in trouble; the wait keeps going and the timeout names the word it
+ * last saw, so a stuck fleet reads as itself and not as a slow settle.
  *
  * Both real-pair collectors restart the dialer's proxd and must agree on what
  * "ready" means — g5 required an installed epoch and g6 did not, so the same
@@ -214,6 +221,7 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
   const t0 = performance.now();
+  let seen = "absent";
   for (;;) {
     let status = null;
     const r = runArgv([testClient, "--state-dir", stateDir, "fleet", "status"], { timeoutMs: 15_000 });
@@ -224,15 +232,17 @@ export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
         status = null;
       }
     }
+    const match = (status?.peers ?? []).find((p) => p.device_uuid === peer);
+    seen = match == null ? "absent" : String(match.presence);
     const ready =
       status != null &&
       status.enabled === true &&
       Number.isInteger(status.installed_epoch) &&
       status.installed_epoch > 0 &&
-      (status.peers ?? []).some((p) => p.device_uuid === peer && p.presence === "connected");
+      seen === "up";
     if (ready) return r3(performance.now() - t0);
     if (performance.now() - t0 > timeoutS * 1000) {
-      throw new Error(`the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} not connected on tag 98)`);
+      throw new Error(`the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} last seen "${seen}" on tag 98; ready means "up")`);
     }
     await sleep(500);
   }
