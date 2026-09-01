@@ -52,6 +52,21 @@ scanner reports them `n/a-windows`.
 - The seat has host keys. A box that has never run sshd has none, and every
   dialer refuses pre-splice on an empty `.pub` set — `arm` runs `ssh-keygen
   -A` for exactly this reason (thor's case).
+- Every intended dialer's public key is in the TARGET's `authorized_keys`.
+  The phase mediates transport, never credentials (decision 1; phase 3 owns
+  keys): a stream the grant admits still faces OpenSSH's publickey layer, and
+  at gortyn/2.4 S5 fulla and frigg carried only thor's key, so odin-dev's
+  dial was admitted by the bridge and refused by sshd. On an Ignition-managed
+  box (frigg) the file is `~/.ssh/authorized_keys.d/ignition`, not
+  `~/.ssh/authorized_keys` — check which one sshd reads before adding a key.
+- `PerSourcePenaltyExemptList 127.0.0.0/8,::1` in an `sshd_config.d` drop-in.
+  The splice collapses every mesh peer onto loopback, so OpenSSH ≥ 9.8's
+  default per-source penalties count all of them as ONE source: ~20 rapid
+  no-auth dials (the pre-flip proof's banner probes) tripped the penalty and
+  blocked the whole bridge on odin at dial #24. A persistent `sshd -D`
+  listener (thor's launchd-run loopback listener) re-reads its config only on
+  `kill -HUP`; a socket-activated or `systemctl restart`ed one picks the
+  drop-in up on restart.
 - An out-of-band path to the box is OPEN and TESTED, not merely believed to
   exist: odin's KVM console logged in, fulla's Screen Sharing connected,
   frigg physically reachable. "I can ssh in" is not an out-of-band path.
@@ -79,6 +94,8 @@ Failure map (the exit is 255 in every case; the reason is in stderr):
 | `no_grant_set` / not admitted | the grant set did not install on the TARGET |
 | "no pins" | `ssh_host_keys_dir` is empty — §1's host keys |
 | `unavailable` | socket discovery: `enable` was run without `--state-dir` on a selfhost seat |
+| `Permission denied (publickey)` AFTER the bridge line | the grant admitted the stream; the dialer's key is not in the target's `authorized_keys` (§1) — a credential gap, not a grant gap |
+| no banner, after ~20 rapid dials that did get one | OpenSSH per-source penalties on the collapsed loopback source — the `PerSourcePenaltyExemptList` drop-in (§1), then `kill -HUP` a persistent `-D` listener |
 
 Only after this passes on that seat does anything below run.
 
