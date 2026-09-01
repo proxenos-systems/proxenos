@@ -1173,7 +1173,7 @@ async fn present_expired(
         envelope: Some(envelope),
         op: Some(a2a_request::Op::QueryAudit(
             proxenos_proto::ipc::QueryAuditLogRequest {
-                since_sequence: 0,
+                since_sequence: Some(0),
                 limit: 10,
                 event_kind_filter: "mesh.snapshot_installed".to_string(),
             },

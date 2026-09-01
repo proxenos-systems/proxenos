@@ -407,9 +407,9 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
             .filter(|row| installed_records.iter().any(|p| p.grant_id == row.grant_id))
             .count();
         println!(
-            "grants: replace — {} record(s), installed_seq floor {installed_seq}, {} in-place \
-             narrowing(s) checked through mint_compare; revocation is by omission ({} installed \
-             id(s) not carried forward)",
+            "grants: replace — {} record(s), installed_seq floor {installed_seq}, {} carried \
+             id(s) checked narrow-only through mint_compare (an unchanged record passes); \
+             revocation is by omission ({} installed id(s) not carried forward)",
             manifest.records.len(),
             edited_in_place,
             installed_records
