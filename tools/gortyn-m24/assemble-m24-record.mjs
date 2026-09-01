@@ -21,7 +21,7 @@
 //     --usage-profile sessions=40,keystrokes=20000
 //   node tools/gortyn-m24/assemble-m24-record.mjs --digest        # print only
 //   node tools/gortyn-m24/assemble-m24-record.mjs --self-test     # hermetic
-//     [--transcripts DIR] [--out FILE] [--allow-dirty]
+//     [--transcripts DIR] [--out FILE] [--allow-dirty] [--registry FILE]
 //     [--defer 'ID=reason']... [--defer-gate LABEL]
 //     [--g3-target-s N] [--g4-target-ms N] [--g5-cold-target-ms N]
 //     [--g5-warm-target-us N] [--allowance-tb N]
@@ -88,7 +88,7 @@ export function parseConfig(options) {
     options,
     [],
     [
-      "transcripts", "out", "digest", "allow-dirty", "usage-profile", "defer", "defer-gate",
+      "transcripts", "out", "digest", "allow-dirty", "registry", "usage-profile", "defer", "defer-gate",
       "g3-target-s", "g4-target-ms", "g5-cold-target-ms", "g5-warm-target-us", "allowance-tb",
       "e20-seats", "e21-seats", "g5-hosts", "self-test",
     ],
@@ -99,6 +99,9 @@ export function parseConfig(options) {
     transcripts: options.transcripts ?? COMMITTED_TRANSCRIPTS,
     out: options.out ?? COMMITTED_RECORD,
     digestOnly: options.digest === true,
+    // A dev seam for the self-test only: the panoptest registry the gate
+    // check reads (the committed one lists m24-evidence since PR-4b).
+    registry: options.registry ?? PANOPTEST,
     derive: {
       allowDirty: options["allow-dirty"] === true,
       defer: parseDefer(options.defer),
@@ -184,6 +187,30 @@ function runSelfTest() {
     assert.deepEqual(reread, record);
     checks++;
 
+    // The verdict is three-valued and the classification structural: a
+    // PROPOSED bracket unmet alone is FINDINGS (the row stays red, the id is
+    // named in derivation.bracket_unmet); a hard gate unmet is FAIL.
+    const findings = deriveRecord(transcripts, { usageProfile, g5ColdTargetMs: 0.001 }).record;
+    assert.equal(findings.verdict, "FINDINGS");
+    assert.deepEqual(findings.derivation.bracket_unmet, ["G5.cold_dial_direct_real_pair"]);
+    assert.equal(findings.criteria.find((c) => c.id === "G5.cold_dial_direct_real_pair").pass, false);
+    assert(findings.notes.at(-1).includes("here G5.cold_dial_direct_real_pair"), "the note names the bracket finding");
+    const g1Path = join(transcripts, "M2.4-g1-lan-g1.json");
+    const g1Text = readFileSync(g1Path, "utf8");
+    const g1 = JSON.parse(g1Text);
+    // A leg that failed, consistently (all_passed recomputes from the legs —
+    // flipping the flag alone is a shape refusal, not a failed criterion).
+    g1.legs[0].status = "fail";
+    g1.legs[0].exit_code = 255;
+    g1.all_passed = false;
+    writeFileSync(g1Path, `${JSON.stringify(g1)}\n`);
+    const hard = deriveRecord(transcripts, { usageProfile, g5ColdTargetMs: 0.001 }).record;
+    assert.equal(hard.verdict, "FAIL", "an unmet hard gate is FAIL even beside a bracket finding");
+    assert.deepEqual(hard.derivation.bracket_unmet, ["G5.cold_dial_direct_real_pair"]);
+    writeFileSync(g1Path, g1Text);
+    assert.equal(deriveRecord(transcripts, { usageProfile }).record.verdict, "PASS");
+    checks++;
+
     // A deferred criterion reads none of its files: the whole G6 relay leg
     // is removed and the derivation still succeeds when it is deferred.
     for (const name of ["M2.4-g6-relay-g6.json", "M2.4-g6-relay-g6-rtt-samples.jsonl"]) {
@@ -231,12 +258,24 @@ function runSelfTest() {
     // the gate BEFORE it reads a transcript. Run with a --transcripts path
     // that does not exist, so the two failures are distinguishable and
     // nothing can be written either way.
+    writeFileSync(registry, "schema = 1\n[gate.evidence]\nsuites = [\"m23-evidence\"]\n");
+    // The committed record exists since PR-4b; a refused run must leave it
+    // byte-identical (before that it had to stay absent).
+    const committedBefore = existsSync(COMMITTED_RECORD) ? readFileSync(COMMITTED_RECORD) : null;
     const cli = runArgv([process.execPath, fileURLToPath(import.meta.url),
-      "--transcripts", join(dir, "no-such-dir"), "--out", COMMITTED_RECORD,
+      "--transcripts", join(dir, "no-such-dir"), "--out", COMMITTED_RECORD, "--registry", registry,
       "--usage-profile", "sessions=1,keystrokes=1"]);
     assert.equal(cli.status, 2);
     assert.match(cli.stderr, /does not list "m24-evidence"/, `main must check the gate first: ${cli.stderr}`);
-    assert.equal(existsSync(COMMITTED_RECORD), false, "nothing was written");
+    // …and with the committed registry (which lists m24-evidence since
+    // PR-4b) the gate passes and the derivation is what refuses next.
+    const past = runArgv([process.execPath, fileURLToPath(import.meta.url),
+      "--transcripts", join(dir, "no-such-dir"), "--out", COMMITTED_RECORD,
+      "--usage-profile", "sessions=1,keystrokes=1"]);
+    assert.equal(past.status, 2);
+    assert.match(past.stderr, /missing run sidecar/, `the committed registry must let the gate pass: ${past.stderr}`);
+    if (committedBefore == null) assert.equal(existsSync(COMMITTED_RECORD), false, "nothing was written");
+    else assert(committedBefore.equals(readFileSync(COMMITTED_RECORD)), "the committed record must be untouched by a refused run");
     checks++;
 
     // Without a declared usage profile the monthly figure refuses to exist.
@@ -263,15 +302,17 @@ function main() {
   // BEFORE the derivation: a collection that would land the record while the
   // evidence gate does not check it should refuse at once, not after minutes
   // of reading transcripts.
-  if (!cfg.digestOnly) assertGateChecksTheRecord(cfg.out);
+  if (!cfg.digestOnly) assertGateChecksTheRecord(cfg.out, cfg.registry);
   const { record, digest } = deriveRecord(cfg.transcripts, cfg.derive);
   process.stdout.write(digest);
   if (cfg.digestOnly) return;
   writeFileSync(cfg.out, `${JSON.stringify(record)}\n`);
   const deferred = record.criteria.filter((c) => c.pass == null).length;
-  const failed = record.criteria.filter((c) => c.pass === false).length;
+  const unmet = record.criteria.filter((c) => c.pass === false).length;
+  const bracketUnmet = record.derivation.bracket_unmet.length;
   process.stdout.write(
-    `wrote ${cfg.out}: ${record.criteria.length} criteria (${deferred} deferred, ${failed} failed), ` +
+    `wrote ${cfg.out}: ${record.criteria.length} criteria (${deferred} deferred, ${unmet} unmet: ` +
+      `${bracketUnmet} proposed bracket(s) retained as findings, ${unmet - bracketUnmet} hard), ` +
       `${record.notes.length} notes, verdict ${record.verdict}\n`,
   );
 }

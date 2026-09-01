@@ -410,7 +410,11 @@ function deriveG3(ctx, o, mech) {
   if (mech === "b" && !["mixed", "relay"].includes(servedRow.payload.path_kind)) {
     reasons.push(`the TARGET's served row records path_kind ${JSON.stringify(servedRow.payload.path_kind)} — the block did not force the migration`);
   }
-  return { tag, summary, context, servedRow, dialedRow: dialed[dialed.length - 1], restore, restoreOk, gapMs, reasons };
+  // The stall bracket is a PROPOSED number ("[target N] s"); survival, the
+  // paired restore and the migration proof are hard. A leg unmet on the
+  // bracket alone is a finding, not a failed gate.
+  const overBracketOnly = reasons.length === 1 && gapMs > o.g3TargetS * 1000;
+  return { tag, summary, context, servedRow, dialedRow: dialed[dialed.length - 1], restore, restoreOk, gapMs, reasons, overBracketOnly };
 }
 
 function g3Sentence(leg, o) {
@@ -719,6 +723,7 @@ export function deriveRecord(dir, options = {}) {
       return {
         actual: g3Sentence(leg, o),
         pass: leg.reasons.length === 0,
+        bracketOnly: leg.overBracketOnly,
       };
     },
     "G3.flip_stall_mechanism_b": () => {
@@ -726,6 +731,7 @@ export function deriveRecord(dir, options = {}) {
       return {
         actual: g3Sentence(leg, o),
         pass: leg.reasons.length === 0,
+        bracketOnly: leg.overBracketOnly,
       };
     },
     "E21.seq3_ceremony_wall_clock": () => {
@@ -753,6 +759,7 @@ export function deriveRecord(dir, options = {}) {
           `N = 1: a single real-fleet sample ratifies the bracket if it sits inside, and MOVES it otherwise — never a re-collection trigger` +
           `${g.installToTeardownMs > o.g4TargetMs ? `. FINDING: ${ms(g.installToTeardownMs)} ms exceeds the [target ${o.g4TargetMs}] ms bracket` : ""}`,
         pass: g.installToTeardownMs <= o.g4TargetMs,
+        bracketOnly: g.installToTeardownMs > o.g4TargetMs,
       };
     },
     "G5.cold_dial_direct_real_pair": () => {
@@ -767,6 +774,7 @@ export function deriveRecord(dir, options = {}) {
           `The M2.3 loopback FLOOR was 14.8 / 9.33 ms p95; this number carries discovery and path setup` +
           `${over.length ? `. FINDING: ${over.map((l) => `${l.tag} p95 ${ms(l.coldFirstByte.p95)} ms`).join("; ")} outside the bracket` : ""}`,
         pass: over.length === 0,
+        bracketOnly: over.length > 0,
       };
     },
     "G5.warm_stream_open_real_pair": () => {
@@ -779,6 +787,7 @@ export function deriveRecord(dir, options = {}) {
           `${legs.map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${ms(l.coldFirstByte.p50 - l.warmFirstByte.p50)} ms`).join("; ")}` +
           `${over.length ? `. FINDING: ${over.map((l) => `${l.tag} dial_us p95 ${us(l.warmDialUs.p95)} µs`).join("; ")} outside the bracket` : ""}`,
         pass: over.length === 0,
+        bracketOnly: over.length > 0,
       };
     },
     "G5.idle_close_edge": () => {
@@ -855,6 +864,11 @@ export function deriveRecord(dir, options = {}) {
     },
   };
 
+  // Which unmet rows are unmet on a PROPOSED bracket alone (the PRD's
+  // "[target N]" numbers, ratified or retained at the close) — the record's
+  // third verdict value lives on this distinction, so it is structural here
+  // and round-tripped through the derivation block, never inferred from prose.
+  const bracketOnlyById = new Map();
   const criteria = CRITERIA_IDS.map((id) => {
     const expected = EXPECTED[id];
     assert(typeof expected === "string" && expected !== "", `${id}: expected prose`);
@@ -865,14 +879,25 @@ export function deriveRecord(dir, options = {}) {
     }
     const build = builders[id];
     assert(build != null, `no builder for criterion ${id}`);
-    const { actual, pass } = build();
+    const { actual, pass, bracketOnly = false } = build();
     assert(typeof actual === "string" && actual !== "", `${id}: actual prose`);
     assert(typeof pass === "boolean", `${id}: pass must be a boolean on an evaluated row`);
+    assert(typeof bracketOnly === "boolean", `${id}: bracketOnly must be a boolean`);
+    assert(!(bracketOnly && pass), `${id}: a row cannot be unmet on its bracket and pass`);
+    bracketOnlyById.set(id, bracketOnly);
     return { id, expected, actual, pass, status: "evaluated" };
   });
 
   const deferredCount = criteria.filter((c) => c.pass == null).length;
   const failed = criteria.filter((c) => c.pass === false).map((c) => c.id);
+  const bracketUnmet = failed.filter((id) => bracketOnlyById.get(id) === true);
+  const hardFailed = failed.filter((id) => bracketOnlyById.get(id) !== true);
+  // PASS: every evaluated row met. FINDINGS: every unmet row is a proposed
+  // bracket, carried as a finding in its row (the number is still the
+  // number; the bracket is ratified or retained by hand at the close). FAIL:
+  // a hard gate is unmet — a client leg, the loopback scan, a ceremony, a
+  // non-survival, a restore that failed, a migration the block did not force.
+  const verdict = hardFailed.length ? "FAIL" : bracketUnmet.length ? "FINDINGS" : "PASS";
   const head = Object.values(sidecars)[0].tools.head;
   const started = [...Object.values(sidecars)].map((s) => s.started).sort()[0];
   const seatNames = Object.keys(seats).sort();
@@ -898,9 +923,10 @@ export function deriveRecord(dir, options = {}) {
       g5_hosts: o.g5Hosts,
       deferred,
       defer_gate: o.deferGate,
+      bracket_unmet: bracketUnmet,
     },
     criteria,
-    verdict: failed.length === 0 ? "PASS" : "FAIL",
+    verdict,
     notes: [
       "Box ↔ seat, stated once: thor = the seat `mac-dev`, odin = `odin-dev`; frigg and fulla name both. The scanner's BEFORE/AFTER tables key on the BOX name (its LAN identity), the audit rows and grant records on the seat's device uuid.",
       "Enforcement posture is `off` on every seat throughout — ssh admission enforces at `off` by construction (the poller installs in every posture and the sweep is grant-gated); `audit` would make every gate meaningless because retention never tears down. Arming is post-close, per the arming runbook.",
@@ -909,7 +935,7 @@ export function deriveRecord(dir, options = {}) {
       "p50 / p95 / max are nearest-rank over each series, recomputed here from the retained raw rows; at N = 30 p95 is the 2nd-largest sample, at N = 5 it is the max. Nothing is asserted about a latency — the brackets are ratified or moved by hand at the close, from these numbers (the house rule).",
       "The tunnel-down rule (byzantion/1 M1.4): the Mac's proxd never runs with the homelab WireGuard tunnel up inside a measured window — a LAN route masks the CGNAT leg entirely. Every G3 context records `tunnel_down_verified`, and the derivation refuses a run without it.",
       "G3's flip mark is the flip COMMAND's exit, so every flip command blocks until its own effect is observable (`until ! ifconfig … status: active`, `pfctl -a com.apple/g3 -sr | grep -q`); a mark stamped early reads `first_echo_after_flip_ms` LOW, in the gate's favour. After any run the restoration signal is the summary's `actions[]` entry with `code: 0`, never the printed summary line.",
-      `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically, deferred-aware (${deferredCount} deferred row(s)): jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl${failed.length ? ` — FAILS on ${failed.join(", ")}, recorded as findings` : " — PASSES at assembly"}. A hand edit to any row must leave this predicate's result unchanged and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
+      `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically over the partition (${deferredCount} deferred row(s)): PASS = every evaluated row met; FINDINGS = every unmet row is a PROPOSED bracket (a "[target N]" the close ratifies or retains), carried as a finding in its row${bracketUnmet.length ? ` — here ${bracketUnmet.join(", ")}` : ""}; FAIL = a hard gate unmet${hardFailed.length ? ` — here ${hardFailed.join(", ")}` : ""}. The all-rows predicate jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl ${failed.length ? `FAILS on ${failed.join(", ")} — a finding is not a pass, and the rows say so` : "PASSES at assembly"}; the verdict's classification is derivation.bracket_unmet, round-tripped by the validator. A hand edit to any row must leave the verdict unchanged and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
     ],
   };
   return { record, digest: digestOf(record, sidecars, seats), files: [...ctx.files].sort(), sidecars };

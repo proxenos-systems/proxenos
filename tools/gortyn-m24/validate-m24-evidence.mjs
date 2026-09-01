@@ -91,7 +91,7 @@ export function optionsFromRecord(committed, allowDirty) {
   );
   for (const field of [
     "g3_target_s", "g4_target_ms", "g5_cold_target_ms", "g5_warm_target_us", "allowance_tb",
-    "cert_not_after", "e20_seats", "e21_seats", "g5_hosts", "defer_gate",
+    "cert_not_after", "e20_seats", "e21_seats", "g5_hosts", "defer_gate", "bracket_unmet",
   ]) {
     assert(
       d[field] != null,
@@ -159,12 +159,23 @@ export function checkPartition(record) {
   assert.equal(new Set(record.criteria.map((c) => c.id)).size, record.criteria.length, "duplicate criterion ids");
   assert.deepEqual(record.criteria.map((c) => c.id), CRITERIA_IDS, "the record's criteria are not the M2.4 set");
   const failed = evaluated.filter((c) => c.pass === false).map((c) => c.id);
+  // The third verdict value rides derivation.bracket_unmet — the rows unmet
+  // on a PROPOSED bracket alone. It must name failed rows only (a hand edit
+  // that "reclassifies" a passing or a hard-failed row is refused here, and
+  // its content is round-tripped against the re-derivation by compareRecords).
+  const bracketUnmet = record.derivation?.bracket_unmet ?? [];
+  assert(Array.isArray(bracketUnmet), "derivation.bracket_unmet is not a list");
+  assert(
+    bracketUnmet.every((id) => failed.includes(id)),
+    `derivation.bracket_unmet names a row that did not fail (${bracketUnmet.filter((id) => !failed.includes(id)).join(", ")})`,
+  );
+  const hard = failed.filter((id) => !bracketUnmet.includes(id));
   assert.equal(
     record.verdict,
-    failed.length === 0 ? "PASS" : "FAIL",
-    `the verdict contradicts the rows (${failed.length ? `failed: ${failed.join(", ")}` : "none failed"})`,
+    hard.length ? "FAIL" : failed.length ? "FINDINGS" : "PASS",
+    `the verdict contradicts the rows (${failed.length ? `unmet: ${failed.join(", ")}; bracket-only: ${bracketUnmet.join(", ") || "none"}` : "none unmet"})`,
   );
-  return { evaluated: evaluated.length, deferred: deferred.length, failed };
+  return { evaluated: evaluated.length, deferred: deferred.length, failed, bracketUnmet, hard };
 }
 
 /**
@@ -202,7 +213,8 @@ export function runValidation(cfg) {
   assert(narrative.includes("M2.4.jsonl"), "the narrative points at the record");
   return (
     `M2.4 evidence validation: ${committed.criteria.length} criteria ` +
-    `(${partition.evaluated} evaluated, ${partition.deferred} deferred, ${partition.failed.length} failed), ` +
+    `(${partition.evaluated} evaluated, ${partition.deferred} deferred, ${partition.failed.length} unmet: ` +
+    `${partition.bracketUnmet.length} proposed bracket(s) retained as findings, ${partition.hard.length} hard; verdict ${committed.verdict}), ` +
     `${files.length} transcript(s) across ${Object.keys(sidecars).length} sidecars on ${head.slice(0, 7)}, ` +
     `re-derived and byte-equal to the committed record\n`
   );
@@ -213,12 +225,12 @@ function runSelfTest() {
   const root = mkdtempSync(join(tmpdir(), "validate-m24-self-test."));
   let checks = 0;
   try {
-    const build = () => {
+    const build = (extra = {}) => {
       const dir = mkdtempSync(join(root, "case."));
       const transcripts = join(dir, "transcripts");
       mkdirSync(transcripts);
       const { usageProfile } = writeSyntheticFixture(transcripts, writeFileSync);
-      const { record } = deriveRecord(transcripts, { usageProfile });
+      const { record } = deriveRecord(transcripts, { usageProfile, ...extra });
       const recordPath = join(dir, "M2.4.jsonl");
       const narrativePath = join(dir, "M2.4-real-fleet.md");
       writeFileSync(recordPath, `${JSON.stringify(record)}\n`);
@@ -243,10 +255,44 @@ function runSelfTest() {
     assert.throws(() => runValidation(late.cfg), /a mark other than the paired restore follows the end mark \(.*flip-start\)/);
     checks++;
 
+    // The third verdict value: a proposed bracket unmet alone is FINDINGS and
+    // validates green, naming the row; a hand edit that promotes the verdict
+    // to PASS, or that lists a passing row as bracket-only, is refused.
+    const findings = build({ g5ColdTargetMs: 0.001 });
+    const findingsRecord = readOneJsonLine(findings.cfg.record);
+    assert.equal(findingsRecord.verdict, "FINDINGS");
+    assert.deepEqual(findingsRecord.derivation.bracket_unmet, ["G5.cold_dial_direct_real_pair"]);
+    assert.match(runValidation(findings.cfg), /1 unmet: 1 proposed bracket\(s\) retained as findings, 0 hard; verdict FINDINGS/);
+    // …promoted by hand: the round-trip refuses first (record.verdict), and
+    // the partition rule refuses on its own when asked directly.
+    const promoted = build({ g5ColdTargetMs: 0.001 });
+    const promotedRecord = readOneJsonLine(promoted.cfg.record);
+    promotedRecord.verdict = "PASS";
+    writeFileSync(promoted.cfg.record, `${JSON.stringify(promotedRecord)}\n`);
+    assert.throws(() => runValidation(promoted.cfg), /record\.verdict does not match the re-derivation/);
+    assert.throws(
+      () => checkPartition(promotedRecord),
+      /the verdict contradicts the rows \(unmet: G5\.cold_dial_direct_real_pair; bracket-only: G5\.cold_dial_direct_real_pair\)/,
+    );
+    // …reclassified by hand: a passing row listed as bracket-only.
+    const reclassified = build();
+    const reclassifiedRecord = readOneJsonLine(reclassified.cfg.record);
+    reclassifiedRecord.derivation.bracket_unmet = ["G4.revocation_teardown_real_fleet"];
+    writeFileSync(reclassified.cfg.record, `${JSON.stringify(reclassifiedRecord)}\n`);
+    assert.throws(() => runValidation(reclassified.cfg), /record\.derivation does not round-trip/);
+    assert.throws(() => checkPartition(reclassifiedRecord), /bracket_unmet names a row that did not fail \(G4\.revocation_teardown_real_fleet\)/);
+    // …and a hard failure beside a bracket finding is FAIL, not FINDINGS.
+    const hardRecord = readOneJsonLine(build({ g5ColdTargetMs: 0.001 }).cfg.record);
+    hardRecord.criteria.find((c) => c.id === "G2.loopback_only_fleet_gate").pass = false;
+    assert.throws(() => checkPartition(hardRecord), /the verdict contradicts the rows \(unmet: G2\.loopback_only_fleet_gate, G5\.cold_dial_direct_real_pair; bracket-only: G5\.cold_dial_direct_real_pair\)/);
+    hardRecord.verdict = "FAIL";
+    assert.deepEqual(checkPartition(hardRecord).hard, ["G2.loopback_only_fleet_gate"]);
+    checks++;
+
     // The positive control: an untouched fixture validates.
     const clean = build();
     const line = runValidation(clean.cfg);
-    assert.match(line, /16 criteria \(16 evaluated, 0 deferred, 0 failed\)/);
+    assert.match(line, /16 criteria \(16 evaluated, 0 deferred, 0 unmet: 0 proposed bracket\(s\) retained as findings, 0 hard; verdict PASS\)/);
     assert.match(line, /byte-equal to the committed record/);
     checks++;
 
