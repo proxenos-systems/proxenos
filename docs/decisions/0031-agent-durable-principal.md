@@ -122,6 +122,23 @@ both, differently:
    is each class's own decision — gortyn/2 should consider being born at v2
    rather than adopting later.
 
+     *Answered at the gortyn/2 close (2026-09-01, `0.25.0`): in the negative
+     — the phase consumed admission-v1. Born-at-v2 was foreclosed twice over:
+     the gortyn/1.1 freeze had cut the v1 profile's golden vectors before
+     this ADR was drafted, and decision 2's gate (the typed agent requestor)
+     is unbuilt, so a v2 binding would have named a dimension nothing could
+     evaluate. The v2 path stays exactly as cheap as this decision says — a
+     new `(class, format_version)` profile with its own domain label,
+     appended beside v1, never an in-place field. The attachment points
+     already exist: the engine-plane `SshDial` grant (oneof tag 27, minted
+     per dial) for a recipe-declared, pre-issued agent dial authority, and
+     the target-side dial door, caller-agnostic by construction, whose splice
+     destination dispatches on `target_service` so a devcontainer target is a
+     new match arm on the same seam. Demand evidence at close: the two
+     consumers the operator named at planning — a particular agent sandbox
+     granted SSH to a specific mesh device (a test machine), and an agent
+     granted a devcontainer target — neither of which has a live caller yet.*
+
 5. **An agent belongs to exactly one seat-user and is created locally.** The
    owning `UserId` is fixed at creation and immutable; there is no transfer.
    Creation is an ordinary local operation on the owning seat, requiring no
