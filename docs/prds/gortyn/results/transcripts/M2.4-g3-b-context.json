@@ -1,0 +1,18 @@
+{
+ "carrier": "T-Mobile",
+ "dialer": "mac-dev (thor)",
+ "target": "odin-dev (odin)",
+ "tether": "iPhone USB (en9), Personal Hotspot; dialing seat thor",
+ "tunnel_down_verified": true,
+ "tunnel_note": "WireGuard (Heimdall-WireGuard-Aurvandil) auto-connected via on-demand at the first Wi-Fi drop (pre-T1); its network service was DISABLED for the whole window (networksetup -setnetworkserviceenabled off, re-enable at T6) and verified absent from every measured run's route table",
+ "d2_negative_control": "M2.4-g3-d2-control.txt (com.apple/g3 anchor bite proven 2026-08-31T20:24:00Z: dig timed out under the block, answered after flush)",
+ "mechanism": "B",
+ "direct_block_mechanism": "pf anchor com.apple/g3, v4 AND v6 (M1.4 both-families rule): 'block drop out quick proto udp from any to 192.168.1.107' + inet6 twins for fd52:6197:d085:445d:49af:bb52:a9f8:655a and fe80::4407:fad:8232:fd12; installed at flip (60 s), held past session close (--restore-at 190, teardown-flushed, restore code 0)",
+ "max_inter_echo_gap_ms": 15631.553,
+ "first_echo_after_flip_ms": 15591.003,
+ "survived": true,
+ "finding": "the keystroke stall on the forced direct->relay migration is 15.6 s - over the [target 5 s] bracket (mechanism A: 1.49 s); zero echoes lost, the session survived; bracket ruling is the 2.4 close's",
+ "rows_file": "M2.4-g3-b-rows.jsonl",
+ "rows_note": "the TARGET's served row reads path_kind mixed (opened direct, closed on relay) - the migration proof; the dialed row's 'direct' is the expected open-time observation; byte tallies agree (95498/88466)",
+ "relay_geography_note": "all relay-path numbers in S4 ride fsn1 (Hetzner Falkenstein, eu-fsn1) dialed from a US fleet - the steady-state relay column (warm ~342 ms, RTT p50 ~327 ms) is geography-dominated and expected to drop with US relays planned before a bigger preview; the 15.6 s mechanism-B stall is NOT geography-dominated (relay transit ~0.33 s of it) - it is path-failure detection/fallback time"
+}

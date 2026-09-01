@@ -1,0 +1,7 @@
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=closed v6=absent]  on-node[loopback]
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]
+frigg          linux    external[v4=closed v6=absent]  on-node[loopback]
+fulla          macos    external[v4=closed v6=absent]  on-node[loopback]
+mjolnir        windows  external[v4=open v6=absent]  on-node[n/a-windows]
+baldur         windows  external[v4=open v6=absent]  on-node[n/a-windows]

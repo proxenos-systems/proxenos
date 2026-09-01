@@ -1,0 +1,8 @@
+{"mark":"start","unix":1788209091.046,"iso":"2026-08-31T20:44:51.046Z","mono_ms":1.756,"note":"ssh odin-dev cat"}
+{"mark":"flip-start","unix":1788209151.048,"iso":"2026-08-31T20:45:51.048Z","mono_ms":60003.043,"note":"sudo -n pfctl -a com.apple/g3 -f /tmp/g3-block.pf && sudo -n pfctl -e; sudo -n pfctl -a com.apple/g3 -sr | grep -q \"proto udp\""}
+{"mark":"flip","unix":1788209151.103,"iso":"2026-08-31T20:45:51.103Z","mono_ms":60057.244,"note":"sudo -n pfctl -a com.apple/g3 -f /tmp/g3-block.pf && sudo -n pfctl -e; sudo -n pfctl -a com.apple/g3 -sr | grep -q \"proto udp\""}
+{"mark":"flip-done","unix":1788209151.103,"iso":"2026-08-31T20:45:51.103Z","mono_ms":60057.244,"note":"exit 0"}
+{"mark":"end","unix":1788209271.644,"iso":"2026-08-31T20:47:51.644Z","mono_ms":180597.503,"note":"keystrokes 1783 echoed 1783"}
+{"mark":"restore-start","unix":1788209271.645,"iso":"2026-08-31T20:47:51.645Z","mono_ms":180598.07,"note":"sudo -n pfctl -a com.apple/g3 -F all; ! sudo -n pfctl -a com.apple/g3 -sr | grep -q \"proto udp\""}
+{"mark":"restore","unix":1788209271.699,"iso":"2026-08-31T20:47:51.699Z","mono_ms":180652.968,"note":"sudo -n pfctl -a com.apple/g3 -F all; ! sudo -n pfctl -a com.apple/g3 -sr | grep -q \"proto udp\""}
+{"mark":"restore-done","unix":1788209271.7,"iso":"2026-08-31T20:47:51.700Z","mono_ms":180652.968,"note":"exit 0"}

@@ -1,0 +1,16 @@
+{
+ "carrier": "T-Mobile",
+ "dialer": "mac-dev (thor)",
+ "target": "odin-dev (odin)",
+ "tether": "iPhone USB (en9), Personal Hotspot; dialing seat thor",
+ "tunnel_down_verified": true,
+ "tunnel_note": "WireGuard (Heimdall-WireGuard-Aurvandil) auto-connected via on-demand at the first Wi-Fi drop (pre-T1); its network service was DISABLED for the whole window (networksetup -setnetworkserviceenabled off, re-enable at T6) and verified absent from every measured run's route table",
+ "d2_negative_control": "M2.4-g3-d2-control.txt (com.apple/g3 anchor bite proven 2026-08-31T20:24:00Z: dig timed out under the block, answered after flush)",
+ "mechanism": "A",
+ "flip": "interface flip Wi-Fi->tether: networksetup -setairportpower en0 off, effect-checked by the blocking until-loop on 'status: active'; restore at 120 s symmetric",
+ "max_inter_echo_gap_ms": 1485.371,
+ "first_echo_after_flip_ms": 1320.295,
+ "survived": true,
+ "rows_file": "M2.4-g3-a-rows.jsonl",
+ "rows_note": "both ends direct with agreeing byte tallies (95462/90950); path_kind is the open-time observation - mechanism A's evidence is survival + the gap, not the row"
+}

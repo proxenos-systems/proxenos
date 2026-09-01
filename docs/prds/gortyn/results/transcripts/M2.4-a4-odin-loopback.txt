@@ -1,0 +1,19 @@
+# A4 — the odin flip to loopback-only sshd (2026-08-31; runbook §3+§5; operator at the physical console)
+self-test: ran pre-arm in the operator block (unarmed path; same tree as the green panoptest 20260830 run). A post-arm
+  re-run surfaces finding 4 (operator file a4-selftest-skipped-unbound.txt): the linux script lacks the macos
+  twin's skipped=0 init, so check 6b aborts "unbound variable" on an ARMED box only; PR-4b fixes it.
+status BEFORE arm: bind owner service (socket=none service=sshd.service); drop-in absent; verified no; on-node class wildcard
+linger: enable-linger run; Linger=yes
+dead-man: armed 15 min (transient timer + boot unit + durable copy at /usr/local/sbin) BEFORE arm
+arm: wrote .loopback-state + 10-proxenos-loopback.conf; ARMED (service owns the bind)
+listener after arm (ss -ltnH 'sport = :22'):
+LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
+LISTEN 0 128 [::1]:22 [::]:*
+off-box proof: the LAN ssh port was probed from the dialing seat and REFUSED (a refusal, not a timeout).
+mesh dial from the dialing seat: ssh odin-dev true -> exit 0
+verify: on-node class loopback; marker written; dead-man cancelled (one cosmetic line: reset-failed on the
+  transient timer unit "not loaded" -- the timer never fired, so the unit never existed; the Linux analog of
+  the macOS "Boot-out failed: 3: No such process" from Part 1 finding 2; the cancel completed).
+status AFTER verify: drop-in present; verified yes; boot dead-man absent; on-node class loopback
+NOTE: a staged rpm-ostree deployment (20260831, 333 upgrades) remains default for odin's NEXT boot,
+  deliberately not applied during S3; the boot dead-man was already removed by verify before any reboot.

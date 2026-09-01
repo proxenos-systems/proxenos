@@ -1,0 +1,137 @@
+# M2.4-e21 — the epoch-21 / grant-seq-3 ceremony (the S5 steady-state set; ONE omission = the G4 revocation)
+# 2026-09-01 UTC · operator: Dustin Douglas · driver: Claude Fable 5.1 session (gortyn/2.4 fleet session S5)
+# Runbook: docs/prds/gortyn/phase-1-grant-ceremony-runbook.md (NORMATIVE); deltas: the S5 runsheet (plan please-develop-a-plan-dynamic-snowflake)
+# Tools: tools/gortyn-m24 @ e02e0a54560f… (HEAD_S3, main, clean on thor AND odin); every live seat on the attested d2c3fd9 bundle (no seat refresh this session)
+t0=2026-09-01T18:48:04Z
+
+## §1 Preconditions
+- Pins: thor + odin checkouts at e02e0a5, porcelain clean. Vault unlocked (fsn1 answered). Tag 98 before: epoch 20, 9 members,
+  odin-dev/frigg/fulla `up`, ALL `direct` (fulla direct too — the S2 finding-4 relay concern did not materialise); relay tier_expiry
+  2026-09-07T20:51:33Z (M2.4-e21-tag98-before-mac-dev.json).
+- Archives == live: cmp snapshot-20.bin / grant-set-2.bin against mac-dev's mesh/ (SAME). Bookmarks taken per seat BEFORE anything
+  (bookmarks-e21.txt): set_installed mac-dev 66032 · odin-dev 16480 · frigg 2136 · fulla 113; mac-dev ssh.stream_closed 68769.
+- Phone deploy (S2 finding 8): Proxenos Root rebuilt from main @ e02e0a5 (253f2c0 loss-path hardening). ERRATUM: the first Xcode
+  build FAILED — ios/mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework was the Aug-10 build (pre-gortyn/1 grant FFI; 17 missing
+  pxm_* grant symbols). Fixed by ios/mesh-cert-ffi/build-ios.sh (gitignored artifact); the build dirtied ios/mesh-cert-ffi/Cargo.lock
+  (path-dep stamps 0.24.0→0.24.1) — restored, queued for C14. Launch: baseline epoch 20 / seq 2, root fingerprint 9ed016bec53df028
+  matched, no loss-path prompt.
+- PerSourcePenaltyExemptList drop-ins: frigg installed + reloaded 18:44Z (sha 374a8920… == odin's); fulla staged as
+  ~/fulla-preflight-sudo.sh for the Screen-Sharing terminal (no passwordless sudo for user proxenos).
+- odin: `rpm-ostree cleanup -p` needs a sudo password (rpmostreed AccessDenied for the user) — deferred to the operator (see §8).
+
+## §2 Manifest (grants-seq3.json — the S2 draft + the 5th record; make-grants.sh NOT re-run)
+- Carried byte-identical from seq 2 (jq -S per id): ssh-odin-dev-from-mac-dev, ssh-frigg-from-mac-dev, offload-hosted-fallback-mac-dev-2.
+- OMITTED (revocation by omission — THE G4 authorization): ssh-mac-dev-from-odin-dev.
+- ADDED: ssh-fulla-from-mac-dev-odin-dev (drafted at S2: seat fulla 9b412944…, dialers mac-dev + odin-dev, subject 4c637342…) and
+  ssh-frigg-from-odin-dev (operator decision 2026-08-31: seat frigg 6060a0f4…, dialer odin-dev c41d6486…, subject 423fc371… — frigg's
+  existing seat subject). Both keep the E20 window stamps (not_before 1788045563 / expires 1793229563 — 60 d, fleet-wide expiry
+  2026-10-28 23:19Z, one re-ceremony clock), target_services ["ssh"], human_in_loop false, unbounded.
+
+## §3 Compose (mesh-root = spikes/iroh-mesh/target/debug/mesh-root, the Aug-29 v5 build; the release/ binary is the Jul-26 v3 composer — do not use)
+- Command: mesh-root compose-request --installed ~/m24-artifacts/snapshot-20.bin --existing ×9 (aliases-epoch20.sh: MAC ODIN AGORA PUB
+  MJOLNIR MAC_DEV ODIN_DEV FRIGG FULLA) --artifacts ~/m24-artifacts --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1'
+  --grants grants-seq3.json --installed-grants ~/m24-artifacts/grant-set-2.bin --out request-21.json. t0 = the compose timestamp.
+- Composer output (compose-21.txt): epoch 20, 9 installed members; 9 × "existing … (keys verbatim from the installed cert)"; 0 new; 0
+  "(generated)"; grants: replace — 5 records, installed_seq floor 2, "3 in-place narrowing(s) checked through mint_compare" (= the 3
+  carried ids; equal passes the narrow-only check — the runsheet's "0" was wrong wording), 1 installed id not carried forward;
+  wrote version 5, installed_epoch 20, 9 existing, 0 new, 1 relays, replace(5), fresh ceremony_id. request-21.json sha256 3a549f92…
+  (artifact-hashes-21.txt).
+- Errata / refusals: none from the composer. The relay ceiling is RE-STATED every ceremony (not preserved from the snapshot) — E20's
+  "--relay fsn1" prose was abbreviated.
+
+## §4 Phone: approve + sign
+- AirDrop request-21.json → phone. Rendered (M2.4-e21-phone-approval-{1,2}.png, reviewed by the driver against EXPECT/ABORT before
+  the operator signed): Baseline: epoch 20, 9 members — will sign epoch 21; Membership and relay ceiling unchanged — a re-mint
+  refreshing validity windows; 9 unchanged; Grant set: seq 2 → 3; No declared refresh cadence; Complete for: the whole fleet;
+  No longer authorized — revoked by this ceremony (1): ssh-mac-dev-from-odin-dev (seat mac-dev …028ea98c47c9, subject 656beaca…,
+  dialer odin-dev …357baef8e1da, target ssh); Newly authorized (2): ssh-frigg-from-odin-dev (seat frigg …0258acbb48f4 ·
+  venus-white-robin-seven, subject 423fc371… with NO new-user badge, dialer odin-dev) and ssh-fulla-from-mac-dev-odin-dev (seat
+  fulla …9da529b81d41 · india-queen-paris-summer, subject 4c637342… — "NEW user identifier — first appearance on this phone",
+  expected: fulla's first record; dialers mac-dev + odin-dev); 3 grants unchanged; no CHANGED rows; no revoke-everything toggle;
+  button "Approve & sign epoch 21 · grant set seq 3 — 2 added, 1 REVOKED".
+- Restore/loss-path gate: did not fire.
+- Face ID sign → exported snapshot-21.bin + grant-set-3.bin (+ root-pub.sec1, byte-identical to the seat's) → AirDrop to ~/Downloads.
+  issued_at_unix 1788290771 (2026-09-01T19:26:11Z).
+
+## §5 Offline verify (before ANY install; spikes/iroh-mesh/target/debug/examples/{verify_snapshot,verify_grant_set,dump_members})
+- verify_snapshot snapshot-21.bin <seat root-pub> production: verified true, epoch 21, member_count 9, 9 admitted
+  (M2.4-e21-verify-snapshot-21.txt).
+- verify_grant_set grant-set-3.bin <seat root-pub> 47a22b92…: verified true, seq 3, scope_device_uuid null (fleet-wide), record_count 5,
+  dropped_unverifiable 0, dropped_duplicate_ids [], refresh_interval_secs null, windows 5,184,000 s ×5, use_count 500 only on the
+  egress record; ids == the manifest (M2.4-e21-verify-set-3.json).
+- dump_members join (M2.4-e20-dump-epoch20.json × M2.4-e21-dump-epoch21.json on endpoint_id): 9 carried with identical endpoint_id,
+  capability_pubkey AND device_uuid; 0 new; 0 dropped; revoked_device_uuids []; format_version 3 (members-join-21.json).
+- sha256: snapshot-21.bin 5866381e… · grant-set-3.bin 75cf4507… (artifact-hashes-21.txt). Both archived to ~/m24-artifacts/.
+
+## §6 Per-seat install + read-back (cp-beside + mv; snapshot first, then the set; NO restarts anywhere)
+- C7 (the G4 held session), opened AFTER §5 and before this step (runsheet order swapped to shorten the hold): odin tmux `g4` running
+  ~/m24-out/g4-hold.sh = `ssh -o BatchMode=yes mac-dev cat` from 19:27:23.401Z (odin clock); mac-dev admitted it — grant.allowed
+  @ 19:27:23.381Z (seq 69036). No ControlMaster odin→mac-dev (controlmaster false). Tag 98 with it held: M2.4-g4-tag98-held.json.
+- mac-dev (compose host; the ONE clock): snapshot mv'd, t_drop 19:28:35.221Z (t-drop-21.txt), set mv'd immediately. Rows within one
+  poll tick: mesh.snapshot_installed epoch=21 members=9 source=file @ 19:28:38.609917Z (69132); grant.set_installed seq=3
+  records_verified=5 dropped_unverifiable=0 revoked_grant_ids=[ssh-mac-dev-from-odin-dev] source=file @ 19:28:38.640574Z (69133)
+  ← t_install AND the E21 wall-clock t_end; ssh.stream_closed direction=served clean=false peer=c41d6486… duration_ms=75252 @
+  19:28:38.641101Z (69134) ← t_close. install→teardown 0.527 ms (≤ 250 ms bracket: RATIFY); drop→teardown 3.420 s (one poll tick).
+  Harvested at once by bookmark (M2.4-e21-{set,snapshot}-installed-mac-dev.jsonl, M2.4-g4-set-installed-mac-dev.jsonl,
+  M2.4-g4-served-mac-dev.jsonl — the latter carries 4 rows since bookmark 68769, newest = the served teardown).
+- G4 client (odin, recorded never differenced): G4_EXIT rc=255 t_exit=19:28:38.732Z; stderr THREE lines — "proxenos-ssh: relay closed:
+  error (3610 B up, 4294 B down)" (the bridge's line → M2.4-g4-context.json client_stderr), then OpenSSH's "Connection to
+  47a22b92….mesh closed by remote host." and "client_loop: send disconnect: Broken pipe" (cat held the pane's pty stdin). Pane in
+  g4-odin-client.txt. M2.4-g4-context.json = {t_drop, client_exit_code 255, client_stderr (the one bridge line), t_exit}.
+- COORDINATOR PROPAGATION (the E19/E20 pattern): mac-dev's install re-fed the agora; odin-dev, frigg, fulla each logged
+  mesh.snapshot_installed epoch=21 source=coordinator at 19:28:41.69/.70/.77Z — ~3 s after mac-dev — BEFORE their file drops. Their
+  later snapshot file drops were install-iff-greater no-ops (no second row); the SET file drop is the durable half everywhere.
+- odin-dev (over the mesh; CONTROL: `ssh odin-dev cat` held from thor across the drop — SURVIVED; fresh `ssh odin-dev true` after — OK;
+  ssh-odin-dev-from-mac-dev is carried): drop 19:29:43.804Z; grant.set_installed seq=3 verified=5 dropped=0
+  revoked=[ssh-mac-dev-from-odin-dev] source=file @ 19:29:44.685687867Z (17862). Harvested via odin-harvest
+  (M2.4-e21-set-installed-odin-dev.jsonl; snapshot row 17853 = the coordinator one).
+- frigg (LAN): drop 19:30:28.658Z; set seq=3 @ 19:30:33.367164026Z (2250); coordinator snapshot row 2249.
+- fulla (LAN): drop 19:30:41Z; set seq=3 @ 19:30:45.657816Z (218); coordinator snapshot row 217.
+- Stopped seats (files only, hashes equal 5866381e…/75cf4507…, read-back deferred): thor ~/m24-fleet/mac/state/mesh/, odin
+  ~/m24/state/mesh/, mjolnir C:\Users\dustin\m74\state\mesh\ (reached over LAN ssh; PowerShell Get-FileHash).
+- fsn1: install -m 0600 proxenos:proxenos /etc/proxenos-agora/snapshot.bin + systemctl reload 19:31:01Z; journal "SIGHUP: boot snapshot
+  already current epoch=21" (the push had already converged it) + "epoch floors cleared forgotten=1".
+- Tag 98 after (M2.4-e21-tag98-after-mac-dev.json): installed_epoch 21, 9 members, EVERY not_after 2026-10-01T19:26:11Z (= signing
+  + 30 d exactly), coordinator served_epoch 21, odin-dev/frigg/fulla up + direct.
+
+## §7 Bridge proof under seq 3 (F1 — fulla's flip precondition; the frigg-odin G1 matrix)
+- thor → fulla-mesh ×2: rc 0, 0.25 s wall each; rows cold 202 ms / warm 214 ms, direct, clean=false (69806/69861 @ 19:31:57Z).
+  Pins: 3 host keys for 9b412944….mesh on BOTH dialers.
+- odin → fulla-mesh: FIRST pair refused "Permission denied (publickey…)" — the bridge admitted (odin-dev dialed rows 17972/18027, 83/92 ms
+  direct), OpenSSH refused odin-dev's fleet-dialer key: fulla's authorized_keys carried only thor's. FINDING (s5-notes.txt). Key
+  appended over LAN 19:32Z; then ×2 rc 0 (warm 137/141 ms direct, 18414/18469 @ 19:33:01Z).
+- odin → frigg-mesh: same key gap (frigg: authorized_keys.d/ignition = thor's key only); ~core/.ssh/authorized_keys created 0600 +
+  restorecon 19:33Z; then `ssh frigg-mesh hostname` → frigg. g1-client-matrix --alias frigg-mesh from odin's e02e0a5 checkout:
+  ssh-true 218.8 ms · ssh-cat-roundtrip 218.2 · scp-up-down 644.7 · sftp-put-get 371.8 · rsync-up-down 625.0 · cleanup — all pass,
+  0 skipped → M2.4-g1-frigg-odin-g1.json (all_passed true). With S3's M2.4-g1-frigg-g1.json, G1.frigg_target_smoke derives.
+  Erratum: on the refused-key run the tool printed only "ssh: spawnSync ssh EPIPE" — PR-4b item.
+- fulla promote: current == lkg == proxd-d2c3fd9 already (S2 promoted) — no-op, nothing changed.
+- Rows: M2.4-f1-fulla-rows-{mac-dev,odin-dev,fulla}.jsonl (operator evidence, sidecar-claimable, not validator-read).
+
+## §8 Operator items + wall clock
+- M8 wall clock: t0 2026-09-01T18:48:04Z → t_end (mac-dev's set row) 19:28:38.640574Z = 40 min 34.6 s, of which ~35 min was the stale
+  xcframework rebuild + phone deploy; sign→mac-dev install 2 min 27 s; mac-dev install → last live seat (fulla) 2 min 7 s.
+- Next validity refresh: 30 d after signing = 2026-10-01T19:26:11Z (cert not_after); the grant windows run to 2026-10-28 23:19Z.
+
+## §9 Post-ceremony flips + the G2 gate (S5 Phases 5–7; runbook docs/prds/gortyn/phase-2-loopback-sshd-runbook.md)
+- F2 fulla (Screen-Sharing terminal, ONE run; M2.4-f2-fulla-flip-output.txt): preflight sudo script (penalties drop-in sha 374a8920…,
+  Remote Login: On, stealth off) → deadman 15 min → arm ("Remote Login was on"; bootout com.openssh.sshd; loopback -D plist) → verify
+  ("on-node class: loopback", marker written, dead-man cancelled; cosmetic "Boot-out failed: 3: No such process"). From thor:
+  nc fulla:22 refused; ssh fulla-mesh OK; netstat LISTEN 127.0.0.1.22 + ::1.22 only; com.openssh.sshd absent from the system domain;
+  per-seat gate `--seat 'fulla macos fulla via=fulla-mesh' --expect-loopback` → external[v4=closed v6=absent] on-node[loopback].
+- F3 frigg (LAST; driven detached in tmux `f3` over the LAN session, read back over frigg-mesh; M2.4-f3-frigg-flip-output.txt):
+  19:53:50Z deadman (systemd-run timer + boot unit) → arm (service owns the bind; 10-proxenos-loopback.conf + .loopback-state) →
+  ss: 127.0.0.1:22 + [::1]:22 only → verify ("on-node class: loopback", marker, dead-man cancelled; cosmetic "reset failed state …
+  not loaded") → status: drop-in present, verified yes, boot dead-man absent, class loopback; 19:53:56Z. From thor: nc frigg:22
+  refused; ssh frigg-mesh OK. KillMode=process kept the LAN session alive across the restart (belt: tmux).
+- F4 G2 gate (fleet.env: thor target 192.168.1.33 local, odin via=odin-dev, frigg via=frigg-mesh, fulla via=fulla-mesh; stealth off on
+  thor + fulla): two gate-mode runs, JSON (M2.4-g2-scan-gate.json) then text (M2.4-g2-scan-gate.txt), BOTH exit 0 and agree:
+  thor/odin/frigg/fulla external[v4=closed v6=absent] on-node[loopback]; mjolnir/baldur external[v4=open] on-node[n/a-windows]
+  (Windows seats are outside the gate by design).
+- Phone backup taken at epoch 21 / seq 3 (after full convergence; operator, ~2026-09-01T20:00Z local 13:00 PDT). Grants pane
+  (tag 99) read-back at seq 3 → M2.4-e21-grants-pane-seq3.png (operator evidence; dropped after the s5 sidecar was written, so it is
+  referenced here rather than claimed there). odin `rpm-ostree cleanup -p` run by the operator; thor /etc/sudoers.d/g3-window removed.
+  Pane read-back checked by the driver: Sequence 3, Signed 9/1/2026 12:26:11 PM, scope fleet-wide, 5 records in signed order, four
+  ssh-admission cards with the expected dialer bindings. The Grant column truncates ids to 8 chars, so `ssh-frigg-from-mac-dev` and
+  `ssh-frigg-from-odin-dev` both render `ssh-frig` and are told apart only by their binding cards — the queued PR-4b pane
+  id-truncation erratum, now with a concrete collision.

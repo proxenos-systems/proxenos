@@ -1,0 +1,44 @@
+# A2 — bridge proofs (gortyn/2.4 S3) — completed 2026-08-30T03:46:38Z
+Grant set seq 2, enforcement off. Targets' LAN sshd still wildcard on odin/frigg (the splice always
+hits 127.0.0.1:22); thor's sshd is the loopback-only instance A3 created.
+
+## proofs (ssh -o BatchMode=yes <alias> true; cold then warm)
+thor (mac-dev) -> odin-dev   : exit 0, exit 0
+thor (mac-dev) -> frigg      : exit 0, exit 0
+odin-dev -> mac-dev          : exit 0, exit 0   (via the ed25519 dialer key authorized from="127.0.0.1,::1")
+
+## paired rows
+### mac-dev (6 rows)
+{"direction":"dialed","peer":"c41d6486","target_service":"ssh","path_kind":"direct","dial_kind":"cold","clean":false,"bytes_up":2962,"bytes_down":3394,"duration_ms":499}
+{"direction":"dialed","peer":"c41d6486","target_service":"ssh","path_kind":"direct","dial_kind":"warm","clean":false,"bytes_up":2962,"bytes_down":3342,"duration_ms":484}
+{"direction":"dialed","peer":"6060a0f4","target_service":"ssh","path_kind":"direct","dial_kind":"cold","clean":false,"bytes_up":2962,"bytes_down":3374,"duration_ms":578}
+{"direction":"dialed","peer":"6060a0f4","target_service":"ssh","path_kind":"direct","dial_kind":"warm","clean":false,"bytes_up":2962,"bytes_down":3374,"duration_ms":578}
+{"direction":"served","peer":"c41d6486","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":3682,"bytes_down":4470,"duration_ms":529}
+{"direction":"served","peer":"c41d6486","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":3682,"bytes_down":4470,"duration_ms":487}
+### odin-dev (4 rows)
+{"direction":"served","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":2962,"bytes_down":3394,"duration_ms":552}
+{"direction":"served","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":2962,"bytes_down":3342,"duration_ms":533}
+{"direction":"dialed","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"cold","clean":false,"bytes_up":3682,"bytes_down":4470,"duration_ms":474}
+{"direction":"dialed","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"warm","clean":false,"bytes_up":3682,"bytes_down":4470,"duration_ms":426}
+### frigg (2 rows)
+{"direction":"served","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":2962,"bytes_down":3374,"duration_ms":628}
+{"direction":"served","peer":"47a22b92","target_service":"ssh","path_kind":"direct","dial_kind":"","clean":true,"bytes_up":2962,"bytes_down":3374,"duration_ms":620}
+
+## pairing check — every dialed row has a served twin with identical tallies
+mac-dev -> odin-dev : 2962/3394 and 2962/3342  == odin-dev's two served rows
+mac-dev -> frigg    : 2962/3374 twice          == frigg's two served rows
+odin-dev -> mac-dev : 3682/4470 twice          == mac-dev's two served rows
+The mac-dev-served tallies are larger because thor runs OpenSSH 10.3 to odin's 10.2 — a banner/kex
+size difference, not a transport one; both ends of each pair agree exactly.
+
+## observations
+- every row path_kind=direct; first dial per (dialer,target) pair cold, second warm.
+- DIALED rows carry clean=false, SERVED rows clean=true: the ssh client exits and tears the stream
+  down from the dialing end, so the dialer never observes a clean close. A finding, not a defect —
+  no gate reads clean, and pairing is proven by the byte tallies.
+- dial_us tracing lines: thor 4, odin 2 (the G5 log join reads these; both hosts confirmed).
+- pins recorded for all three targets, 3 key types each (M2.4-a2-pins.txt).
+
+## promote (after the proofs)
+thor / odin / frigg: promoted d2c3fd9 to last-known-good; all three now current = lkg = d2c3fd9.
+fulla stays unpromoted by design until its own bridge proof at S5 F1.

@@ -1,0 +1,23 @@
+# A3 — thor loopback-only sshd — 2026-08-30T03:38:28Z
+## self-test
+loopback-sshd-macos self-test: 40 checks (0 skipped), OK
+## listener BEFORE arm
+(no rows above = no sshd listener, as expected: Remote Login has never been on)
+## arm + verify (operator-typed sudo) — 2026-08-30T03:45:22Z
+deadman: WROTE /usr/local/sbin/proxenos-loopback-sshd, deadman.pid, ...-deadman.plist; revert in 15 min unless verified, and again at boot
+arm:     WROTE state.env, /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist; ARMED (Remote Login was off)
+verify:  on-node class: loopback; WROTE .loopback-verified; dead-man cancelled; VERIFIED loopback-only
+
+## listener AFTER arm
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+## banner
+SSH-2.0-OpenSSH_10.3
+## script status
+sudo: a password is required
+
+## finding — cosmetic 'Boot-out failed: 3: No such process' at cancel
+The boot dead-man plist was written into /Library/LaunchDaemons but was not loaded in the running
+boot, so cancel's launchctl bootout had nothing to unload. The boot path was never impaired: a
+RunAtLoad LaunchDaemon in that directory is loaded by launchd at the next boot regardless, which is
+the only moment the boot path exists for. Expect the same line on fulla's flip (S5 F2).

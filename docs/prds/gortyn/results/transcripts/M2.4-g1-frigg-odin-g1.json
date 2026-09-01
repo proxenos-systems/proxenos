@@ -1,0 +1,68 @@
+{
+  "leg": "g1-client-matrix",
+  "tag": "M2.4-g1-frigg-odin",
+  "alias": "frigg-mesh",
+  "ssh_config": "the operator's own ~/.ssh/config",
+  "size_bytes": 1048576,
+  "payload_sha256": "bd057b0733895c4373672b339d4cbe25449960372720522c87767302d973444d",
+  "clients": {
+    "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+    "rsync": "rsync  version 3.4.4  protocol version 32"
+  },
+  "started": "2026-09-01T19:33:08.855Z",
+  "ended": "2026-09-01T19:33:11.159Z",
+  "legs": [
+    {
+      "leg": "ssh-true",
+      "ms": 218.77,
+      "status": "pass",
+      "exit_code": 0,
+      "detail": ""
+    },
+    {
+      "leg": "ssh-cat-roundtrip",
+      "ms": 218.237,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "scp-up-down",
+      "ms": 644.714,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "sftp-put-get",
+      "ms": 371.777,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "rsync-up-down",
+      "ms": 625.038,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "cleanup",
+      "status": "pass",
+      "exit_code": 0,
+      "detail": ""
+    }
+  ],
+  "all_passed": true,
+  "skipped": [],
+  "audit": null,
+  "notes": [
+    "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
+    "a skipped leg is a client absent on this box, named — never a pass"
+  ]
+}

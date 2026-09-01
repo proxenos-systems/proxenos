@@ -1,0 +1,6 @@
+{
+  "t_drop": "2026-09-01T19:28:35.221Z",
+  "client_exit_code": 255,
+  "client_stderr": "proxenos-ssh: relay closed: error (3610 B up, 4294 B down)",
+  "t_exit": "2026-09-01T19:28:38.732Z"
+}

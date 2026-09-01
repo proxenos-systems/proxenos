@@ -1,0 +1,143 @@
+# VS Code Remote-SSH proof (2026-08-31, odin-dev -> mac-dev over the bridge; the target seat's
+# operator box (thor) on pure cellular / CGNAT via iPhone USB tether, Wi-Fi off, WireGuard
+# service disabled - all 8 T1 sessions rode the relay per the matrix audit read-back).
+# Remote-SSH elides ssh debug1 lines at Log Level 2 in the output CHANNEL, and the channel the
+# operator copied had rotated to a cached-connection resolver attempt (13:32) that reused the
+# 13:30 local server - so the handshake excerpt below is lifted from the extension's on-disk log
+# (odin: ~/.config/Code/logs/20260831T124033/window2/exthost/output_logging_20260831T133025/
+# "1-Remote - SSH.log"). "(via proxy)" is printed by ssh only when a ProxyCommand carried the
+# stream, and the authenticated peer is the seat's mesh uuid, never an address (S3/M2.2 precedent).
+# Additional live-session proof: the operator created echo-output.txt and remote-ssh-copy-paste.txt
+# in thor's ~/m24-out THROUGH the remote session itself (writes over the bridge); both appended.
+# --- on-disk log, initial connect (13:30) ---
+[13:30:25.533] Log Level: 2
+[13:30:25.541] SSH Resolver called for "ssh-remote+mac-dev", attempt 1
+[13:30:25.543] remote.SSH.useLocalServer = true
+[13:30:25.543] remote.SSH.useExecServer = true
+[13:30:25.543] remote.SSH.bindHost = {}
+[13:30:25.543] remote.SSH.path = 
+[13:30:25.543] remote.SSH.configFile = 
+[13:30:25.543] remote.SSH.useFlock = true
+[13:30:25.543] remote.SSH.lockfilesInTmp = false
+[13:30:25.543] remote.SSH.localServerDownload = auto
+[13:30:25.543] remote.SSH.remoteServerListenOnSocket = false
+[13:30:25.543] remote.SSH.defaultExtensions = []
+[13:30:25.543] remote.SSH.defaultExtensionsIfInstalledLocally = []
+[13:30:25.543] remote.SSH.loglevel = 2
+[13:30:25.543] remote.SSH.enableDynamicForwarding = true
+[13:30:25.543] remote.SSH.enableRemoteCommand = false
+[13:30:25.544] remote.SSH.serverPickPortsFromRange = {}
+[13:30:25.544] remote.SSH.serverInstallPath = {}
+[13:30:25.544] remote.SSH.permitPtyAllocation = false
+[13:30:25.544] remote.SSH.preferredLocalPortRange = undefined
+[13:30:25.544] remote.SSH.useCurlAndWgetConfigurationFiles = false
+[13:30:25.544] remote.SSH.experimental.chat = true
+[13:30:25.544] remote.SSH.experimental.enhancedSessionLogs = true
+[13:30:25.544] remote.SSH.httpProxy = {"*":""}
+[13:30:25.544] remote.SSH.httpsProxy = {"*":""}
+[13:30:25.549] VS Code version: 1.132.0
+[13:30:25.549] Remote-SSH version: remote-ssh@0.124.0
+[13:30:25.549] linux x64
+[13:30:25.555] SSH Resolver called for host: mac-dev
+[13:30:25.555] Setting up SSH remote "mac-dev"
+[13:30:25.558] Acquiring local install lock: /tmp/vscode-remote-ssh-5c54b44e-install.lock
+[13:30:25.558] Looking for existing server data file at /home/dustin/.config/Code/User/globalStorage/ms-vscode-remote.remote-ssh/vscode-ssh-host-5c54b44e-df53daabb18cd157bdb08c7f01c34df936cf12f4-0.124.0-es/data.json
+[13:30:25.558] No existing data file
+[13:30:25.559] Using commit id "df53daabb18cd157bdb08c7f01c34df936cf12f4" and quality "stable" for server
+[13:30:25.559] Extensions to install: 
+[13:30:25.561] Install and start server if needed
+[13:30:25.563] PATH: /home/dustin/.bun/bin:/var/home/dustin/.local/share/pi-node/node-v22.23.2-linux-x64/bin:/home/dustin/.bun/bin:/var/home/dustin/.local/share/pi-node/node-v22.23.2-linux-x64/bin:/home/dustin/.cargo/bin:/home/dustin/.local/bin:/home/dustin/bin:/usr/lib64/ccache:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/home/dustin/.lmstudio/bin:/var/home/dustin/.lmstudio/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/var/home/dustin/.lmstudio/bin:/var/home/dustin/.lmstudio/bin
+[13:30:25.563] Checking ssh with "ssh -V"
+[13:30:25.567] > OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026
+
+[13:30:25.569] askpass server listening on /run/user/1000/vscode-ssh-askpass-540b9c64fb8a026bce2760560c8d4483f1cd892e.sock
+[13:30:25.569] Spawning local server with {"serverId":1,"ipcHandlePath":"/run/user/1000/vscode-ssh-askpass-0cceef210605d667ad21317672248a4465b67840.sock","sshCommand":"ssh","sshArgs":["-v","-T","-D","35945","-o","ConnectTimeout=15","mac-dev"],"serverDataFolderName":".vscode-server","dataFilePath":"/home/dustin/.config/Code/User/globalStorage/ms-vscode-remote.remote-ssh/vscode-ssh-host-5c54b44e-df53daabb18cd157bdb08c7f01c34df936cf12f4-0.124.0-es/data.json"}
+[13:30:25.569] Local server env: {"SSH_AUTH_SOCK":"/run/user/1000/ssh-agent.socket","SHELL":"/bin/bash","DISPLAY":":0","ELECTRON_RUN_AS_NODE":"1","SSH_ASKPASS":"/var/home/dustin/.vscode/extensions/ms-vscode-remote.remote-ssh-0.124.0/out/local-server/askpass.sh","VSCODE_SSH_ASKPASS_NODE":"/usr/share/code/code","VSCODE_SSH_ASKPASS_EXTRA_ARGS":"","VSCODE_SSH_ASKPASS_MAIN":"/var/home/dustin/.vscode/extensions/ms-vscode-remote.remote-ssh-0.124.0/out/askpass-main.js","VSCODE_SSH_ASKPASS_HANDLE":"/run/user/1000/vscode-ssh-askpass-540b9c64fb8a026bce2760560c8d4483f1cd892e.sock"}
+[13:30:25.571] Spawned 200162
+[13:30:25.571] Using connect timeout of 17 seconds
+[13:30:25.621] > local-server-1> Running ssh connection command: ssh -v -T -D 35945 -o ConnectTimeout=15 mac-dev
+[13:30:25.624] > local-server-1> Spawned ssh, pid=200171
+[13:30:26.077] stderr> (node:200162) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+[13:30:26.077] stderr> (Use `code --trace-deprecation ...` to show where the warning was created)
+[13:30:26.789] stderr> debug1: Server host key: ssh-ed25519 SHA256:zvDqxA2e7JXlbJcAgwCn/VUAXOAB/Q1lFeSWIHEe8W8
+[13:30:28.208] stderr> Authenticated to 47a22b92-ecae-4dfc-8e0b-028ea98c47c9.mesh (via proxy) using "publickey".
+# --- integrated-terminal proof (written through the remote session) ---
+ 13:34:59 ❯ echo t1-vscode-ok && uname -a
+t1-vscode-ok
+Darwin thor 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:19:08 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T6050 arm64
+# --- operator-copied output channel (the 13:32 cached-connection resolver attempt) ---
+[13:32:54.515] Log Level: 2
+[13:32:54.529] SSH Resolver called for "ssh-remote+mac-dev", attempt 1
+[13:32:54.532] remote.SSH.useLocalServer = true
+[13:32:54.532] remote.SSH.useExecServer = true
+[13:32:54.532] remote.SSH.bindHost = {}
+[13:32:54.532] remote.SSH.path = 
+[13:32:54.532] remote.SSH.configFile = 
+[13:32:54.532] remote.SSH.useFlock = true
+[13:32:54.533] remote.SSH.lockfilesInTmp = false
+[13:32:54.533] remote.SSH.localServerDownload = auto
+[13:32:54.533] remote.SSH.remoteServerListenOnSocket = false
+[13:32:54.534] remote.SSH.defaultExtensions = []
+[13:32:54.534] remote.SSH.defaultExtensionsIfInstalledLocally = []
+[13:32:54.534] remote.SSH.loglevel = 2
+[13:32:54.534] remote.SSH.enableDynamicForwarding = true
+[13:32:54.534] remote.SSH.enableRemoteCommand = false
+[13:32:54.534] remote.SSH.serverPickPortsFromRange = {}
+[13:32:54.534] remote.SSH.serverInstallPath = {}
+[13:32:54.534] remote.SSH.permitPtyAllocation = false
+[13:32:54.534] remote.SSH.preferredLocalPortRange = undefined
+[13:32:54.534] remote.SSH.useCurlAndWgetConfigurationFiles = false
+[13:32:54.534] remote.SSH.experimental.chat = true
+[13:32:54.534] remote.SSH.experimental.enhancedSessionLogs = true
+[13:32:54.534] remote.SSH.httpProxy = {"*":""}
+[13:32:54.534] remote.SSH.httpsProxy = {"*":""}
+[13:32:54.538] VS Code version: 1.132.0
+[13:32:54.538] Remote-SSH version: remote-ssh@0.124.0
+[13:32:54.538] linux x64
+[13:32:54.544] SSH Resolver called for host: mac-dev
+[13:32:54.544] Setting up SSH remote "mac-dev"
+[13:32:54.547] Acquiring local install lock: /tmp/vscode-remote-ssh-5c54b44e-install.lock
+[13:32:54.547] Looking for existing server data file at /home/dustin/.config/Code/User/globalStorage/ms-vscode-remote.remote-ssh/vscode-ssh-host-5c54b44e-df53daabb18cd157bdb08c7f01c34df936cf12f4-0.124.0-es/data.json
+[13:32:54.547] Found existing data file
+[13:32:54.547] Found local server running: {"remoteListeningOn":{"port":65319},"osReleaseId":"Darwin","arch":"arm64","sshAuthSock":"","display":"","tmpDir":"/tmp","platform":"macOS","execServerToken":"606aad03-e89f-4e17-899d-3133a9845ef2","pid":200162,"ipcHandlePath":"/run/user/1000/vscode-ssh-askpass-0cceef210605d667ad21317672248a4465b67840.sock","socksPort":35945,"startupTime":1788208225571}
+[13:32:54.551] Found running server - short-circuiting install
+[13:32:54.552] Starting forwarding server. local port 36505 -> socksPort 35945 -> remotePort 65319
+[13:32:54.552] Forwarding server listening on port 36505
+[13:32:54.552] Waiting for ssh tunnel to be ready
+[13:32:54.553] [Forwarding server port 36505] Got connection 0
+[13:32:54.554] Tunneled port 65319 to local port 36505
+[13:32:54.554] Resolved "ssh-remote+mac-dev" to "port 36505"
+[13:32:54.556] Initizing new exec server for ssh-remote+mac-dev
+[13:32:54.556] Resolving exec server at port 36505
+[13:32:54.556] [Forwarding server port 36505] Got connection 1
+[13:32:55.593] Exec server for ssh-remote+mac-dev created and cached
+[13:32:55.593] Extensions to install: 
+[13:32:55.598] ------
+
+
+
+
+[13:32:55.598] No hints found in the recent session.
+[13:32:55.969] [server] Checking /Users/dustin/.vscode-server/cli/servers/Stable-df53daabb18cd157bdb08c7f01c34df936cf12f4/log.txt and /Users/dustin/.vscode-server/cli/servers/Stable-df53daabb18cd157bdb08c7f01c34df936cf12f4/pid.txt for a running server...
+[13:32:56.009] [server] Found running server (pid=60492)
+[13:33:06.386] Opening exec server for ssh-remote+mac-dev
+[13:33:09.397] Existing exec server for ssh-remote+mac-dev timed out
+[13:33:09.397] Initizing new exec server for ssh-remote+mac-dev
+[13:33:09.397] Acquiring local install lock: /tmp/vscode-remote-ssh-5c54b44e-install.lock
+[13:33:09.398] Looking for existing server data file at /home/dustin/.config/Code/User/globalStorage/ms-vscode-remote.remote-ssh/vscode-ssh-host-5c54b44e-df53daabb18cd157bdb08c7f01c34df936cf12f4-0.124.0-es/data.json
+[13:33:09.398] Found existing data file
+[13:33:09.398] Found local server running: {"remoteListeningOn":{"port":65319},"osReleaseId":"Darwin","arch":"arm64","sshAuthSock":"","display":"","tmpDir":"/tmp","platform":"macOS","execServerToken":"606aad03-e89f-4e17-899d-3133a9845ef2","pid":200162,"ipcHandlePath":"/run/user/1000/vscode-ssh-askpass-0cceef210605d667ad21317672248a4465b67840.sock","socksPort":35945,"startupTime":1788208225571}
+[13:33:09.400] Found running server - short-circuiting install
+[13:33:09.401] Starting forwarding server. local port 44983 -> socksPort 35945 -> remotePort 65319
+[13:33:09.401] Forwarding server listening on port 44983
+[13:33:09.401] Waiting for ssh tunnel to be ready
+[13:33:09.402] [Forwarding server port 44983] Got connection 0
+[13:33:09.402] Tunneled port 65319 to local port 44983
+[13:33:09.402] Resolved "ssh-remote+mac-dev" to "port 44983"
+[13:33:09.402] Resolving exec server at port 44983
+[13:33:09.402] [Forwarding server port 44983] Got connection 1
+[13:33:12.821] Exec server for ssh-remote+mac-dev created and cached
+[13:33:12.821] No hints found in the recent session.
+[13:33:13.624] Opening exec server for ssh-remote+mac-dev
+[13:33:13.943] Verified and reusing cached exec server for ssh-remote+mac-dev
+[13:33:13.943] No hints found in the recent session.

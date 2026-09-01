@@ -1,0 +1,8 @@
+# VS Code Remote-SSH output-channel excerpt (2026-08-31, mac-dev -> odin-dev over the bridge).
+# Remote-SSH v0.128.0 elides ssh debug1 lines at Log Level 2, so no literal "ProxyCommand"
+# echo appears in the channel; the surfaced lines prove the proxy path instead: "(via proxy)"
+# is printed by ssh only when a ProxyCommand carried the stream, and the authenticated peer
+# is the seat's mesh uuid, never an address. odin-dev is the seat alias (M2.2 precedent).
+[02:27:30.929] > local-server-2> Running ssh connection command: ssh -v -T -D 60926 -o ConnectTimeout=15 odin-dev
+[02:27:31.014] stderr> debug1: Server host key: ssh-ed25519 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+[02:27:31.077] stderr> Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".

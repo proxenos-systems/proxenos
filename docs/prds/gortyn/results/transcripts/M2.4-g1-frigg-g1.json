@@ -1,0 +1,255 @@
+{
+  "leg": "g1-client-matrix",
+  "tag": "M2.4-g1-frigg",
+  "alias": "frigg-mesh",
+  "ssh_config": "the operator's own ~/.ssh/config",
+  "size_bytes": 1048576,
+  "payload_sha256": "a71bc93cfc4ea25fc5a0ed59b97f09c4b8e6fc34f370d0722335e8f56f08af1c",
+  "clients": {
+    "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+    "rsync": "openrsync: protocol version 29"
+  },
+  "started": "2026-08-31T09:18:45.816Z",
+  "ended": "2026-08-31T09:18:49.488Z",
+  "legs": [
+    {
+      "leg": "ssh-true",
+      "ms": 329.624,
+      "status": "pass",
+      "exit_code": 0,
+      "detail": ""
+    },
+    {
+      "leg": "ssh-cat-roundtrip",
+      "ms": 375.88,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "scp-up-down",
+      "ms": 1005.178,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "sftp-put-get",
+      "ms": 693.164,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "rsync-up-down",
+      "ms": 952.571,
+      "status": "pass",
+      "exit_code": 0,
+      "bytes": 1048576,
+      "detail": ""
+    },
+    {
+      "leg": "cleanup",
+      "status": "pass",
+      "exit_code": 0,
+      "detail": ""
+    }
+  ],
+  "all_passed": true,
+  "skipped": [],
+  "audit": {
+    "dialed_rows": 8,
+    "path_kinds": {
+      "direct": 8
+    },
+    "dial_kinds": [
+      "cold",
+      "warm",
+      "warm",
+      "warm",
+      "warm",
+      "warm",
+      "warm",
+      "warm"
+    ],
+    "bytes_up_total": 4239304,
+    "bytes_down_total": 4232788,
+    "rows": [
+      {
+        "actor_sandbox": null,
+        "actor_session": "f7879664-32ee-4ef3-acf2-4dbb0c2540cd",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-3183-77d0-94f8-aab243b64e19",
+        "payload": {
+          "bytes_down": 3374,
+          "bytes_up": 2962,
+          "clean": false,
+          "dial_kind": "cold",
+          "direction": "dialed",
+          "duration_ms": 296,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35460,
+        "timestamp": "2026-08-31T09:18:46.147919Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "73a1ae6b-a505-46f0-9077-fe9bfd8a860a",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-32fa-7da2-b6dc-dbc38a7b2e02",
+        "payload": {
+          "bytes_down": 1053642,
+          "bytes_up": 1052942,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 343,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35515,
+        "timestamp": "2026-08-31T09:18:46.522828Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "c8c82387-00b8-40c1-a415-3af0f6c86934",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-34aa-76a3-bbb3-3077157757a0",
+        "payload": {
+          "bytes_down": 4662,
+          "bytes_up": 1055794,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 389,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35570,
+        "timestamp": "2026-08-31T09:18:46.954239Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "a6a1eedb-f680-4fc8-a201-47ca39ad1bd1",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-36e7-7ab2-8950-4d190b673b26",
+        "payload": {
+          "bytes_down": 1054014,
+          "bytes_up": 4242,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 508,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35625,
+        "timestamp": "2026-08-31T09:18:47.527617Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "d0cef052-3316-424d-834d-9a0c0cf0e396",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-399c-7142-87f4-615078a9f753",
+        "payload": {
+          "bytes_down": 1054894,
+          "bytes_up": 1057946,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 658,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35680,
+        "timestamp": "2026-08-31T09:18:48.22056Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "68362e7d-b484-47ae-bddc-175aca15fe74",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-3b80-7eb0-8718-a441885e8eb2",
+        "payload": {
+          "bytes_down": 4078,
+          "bytes_up": 1058474,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 414,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35735,
+        "timestamp": "2026-08-31T09:18:48.704873Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "00bda928-2cf4-4204-aae5-288b20eed3ef",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-3d5d-7470-b77a-ffedb2f23e0f",
+        "payload": {
+          "bytes_down": 1054750,
+          "bytes_up": 3870,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 376,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35790,
+        "timestamp": "2026-08-31T09:18:49.18127Z"
+      },
+      {
+        "actor_sandbox": null,
+        "actor_session": "7845d817-3637-41d5-9bef-9aca38bb4238",
+        "actor_task": null,
+        "actor_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "event_kind": "ssh.stream_closed",
+        "id": "01a0571d-3e90-72b3-a252-0ca38a855a95",
+        "payload": {
+          "bytes_down": 3374,
+          "bytes_up": 3074,
+          "clean": false,
+          "dial_kind": "warm",
+          "direction": "dialed",
+          "duration_ms": 281,
+          "path_kind": "direct",
+          "peer_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+          "target_service": "ssh"
+        },
+        "sequence": 35845,
+        "timestamp": "2026-08-31T09:18:49.488674Z"
+      }
+    ]
+  },
+  "notes": [
+    "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
+    "a skipped leg is a client absent on this box, named — never a pass"
+  ]
+}

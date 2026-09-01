@@ -1,0 +1,95 @@
+{
+  "leg": "s3-lan",
+  "started": "2026-08-29T23:19:23Z",
+  "ended": "2026-08-31T18:51:42Z",
+  "tools": {
+    "head": "e02e0a54560f768ecf6c9934ce644ac1184967a6",
+    "tree_clean": true,
+    "dirty": []
+  },
+  "seats": {
+    "thor": {
+      "os": "macos",
+      "probed": "local",
+      "kernel": "Darwin 25.6.0",
+      "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+      "proxd_current": "/Users/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v26.7.0"
+    },
+    "odin": {
+      "os": "linux",
+      "probed": "ssh",
+      "kernel": "Linux 7.1.7-200.fc44.x86_64",
+      "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+      "proxd_current": "/home/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v22.23.2"
+    },
+    "frigg": {
+      "os": "linux",
+      "probed": "ssh",
+      "kernel": "Linux 6.18.44-200.fc44.x86_64",
+      "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+      "proxd_current": "/var/home/core/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "none"
+    },
+    "fulla": {
+      "os": "macos",
+      "probed": "ssh",
+      "kernel": "Darwin 25.5.0",
+      "ssh": "OpenSSH_10.2p1, LibreSSL 3.3.6",
+      "proxd_current": "/Users/proxenos/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "none"
+    }
+  },
+  "evidence_files": [
+    "M2.4-e20-ceremony.txt",
+    "M2.4-e20-tag98-before-mac-dev.json",
+    "M2.4-e20-tag98-after-mac-dev.json",
+    "M2.4-e20-tag98-after-fulla.json",
+    "M2.4-e20-set-installed-mac-dev.jsonl",
+    "M2.4-e20-set-installed-odin-dev.jsonl",
+    "M2.4-e20-set-installed-frigg.jsonl",
+    "M2.4-e20-set-installed-fulla.jsonl",
+    "M2.4-e20-snapshot-installed-mac-dev.jsonl",
+    "M2.4-e20-snapshot-installed-odin-dev.jsonl",
+    "M2.4-e20-snapshot-installed-frigg.jsonl",
+    "M2.4-e20-snapshot-installed-fulla.jsonl",
+    "M2.4-e20-verify-set-2.json",
+    "M2.4-e20-verify-snapshot-20.txt",
+    "M2.4-e20-dump-epoch20.json",
+    "M2.4-e20-phone-approval-1.png",
+    "M2.4-e20-phone-approval-2.png",
+    "M2.4-e20-phone-approval-3.png",
+    "M2.4-e20-phone-approval-4.png",
+    "M2.4-e20-grants-pane-seq2.png",
+    "M2.4-g1-lan-g1.json",
+    "M2.4-g1-lan-vscode.txt",
+    "M2.4-g1-frigg-g1.json",
+    "M2.4-g1-lan-odin-g1.json",
+    "M2.4-g5-direct-thor-g5.json",
+    "M2.4-g5-direct-thor-g5-rows.jsonl",
+    "M2.4-g5-direct-thor-g5-log-lines.txt",
+    "M2.4-g5-direct-odin-g5.json",
+    "M2.4-g5-direct-odin-g5-rows.jsonl",
+    "M2.4-g5-direct-odin-g5-log-lines.txt",
+    "M2.4-g6-direct-g6.json",
+    "M2.4-g6-direct-g6-rtt-samples.jsonl",
+    "M2.4-g6-direct-g6-rtt-phases.jsonl",
+    "M2.4-g6-direct-g6-rows.jsonl",
+    "M2.4-a1-arming.txt",
+    "M2.4-a2-stream-closed-mac-dev.jsonl",
+    "M2.4-a2-stream-closed-odin-dev.jsonl",
+    "M2.4-a2-stream-closed-frigg.jsonl",
+    "M2.4-a2-pins.txt",
+    "M2.4-a2-proofs.txt",
+    "M2.4-a3-thor-loopback.txt",
+    "M2.4-a4-odin-loopback.txt"
+  ],
+  "notes": [
+    "ceremony 1 (epoch 20 / seq 2) was captured in S2, 2026-08-29T23:19:23Z → 23:31:49Z, under d2c3fd9; the eight E20 JSONL files were re-harvested by bookmark under this HEAD and are byte-identical",
+    "thor loopback sshd CREATED before odin flipped (runbook §0 rule 1 deviation: thor had no listener to lose; the odin→mac-dev proof needed one)",
+    "odin flipped loopback-only at the end of S3, after L2; its probe target is the mesh alias from here on",
+    "sshd PerSourcePenaltyExemptList 127.0.0.0/8,::1 drop-ins were added on both G5 target seats mid-L2: the splice collapses every mesh peer onto loopback and the collectors no-auth banner probes tripped OpenSSH default per-source penalties; the committed G5 legs were collected entirely after the exemption",
+    "the G5/G6 restart-cmd wraps each seat restart verb in a wait for tag-98 \"up direct\" (the settle predicate is presence-only and a direct cohort can otherwise dial while the fresh path is still relay); settle_ms in the G5 files therefore measures only the residual presence check"
+  ]
+}

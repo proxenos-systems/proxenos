@@ -1,0 +1,8 @@
+{"mark":"start","unix":1788208871.233,"iso":"2026-08-31T20:41:11.233Z","mono_ms":6.068,"note":"ssh odin-dev cat"}
+{"mark":"flip-start","unix":1788208931.234,"iso":"2026-08-31T20:42:11.234Z","mono_ms":60006.627,"note":"networksetup -setairportpower en0 off && until ! ifconfig en0 | grep -q \"status: active\"; do sleep 0.1; done"}
+{"mark":"flip","unix":1788208931.394,"iso":"2026-08-31T20:42:11.394Z","mono_ms":60166.709,"note":"networksetup -setairportpower en0 off && until ! ifconfig en0 | grep -q \"status: active\"; do sleep 0.1; done"}
+{"mark":"flip-done","unix":1788208931.394,"iso":"2026-08-31T20:42:11.394Z","mono_ms":60166.709,"note":"exit 0"}
+{"mark":"restore-start","unix":1788208991.235,"iso":"2026-08-31T20:43:11.235Z","mono_ms":120007.216,"note":"networksetup -setairportpower en0 on && until ifconfig en0 | grep -q \"status: active\"; do sleep 0.1; done"}
+{"mark":"restore","unix":1788208992.562,"iso":"2026-08-31T20:43:12.562Z","mono_ms":121333.759,"note":"networksetup -setairportpower en0 on && until ifconfig en0 | grep -q \"status: active\"; do sleep 0.1; done"}
+{"mark":"restore-done","unix":1788208992.562,"iso":"2026-08-31T20:43:12.562Z","mono_ms":121333.759,"note":"exit 0"}
+{"mark":"end","unix":1788209051.296,"iso":"2026-08-31T20:44:11.296Z","mono_ms":180067.649,"note":"keystrokes 1783 echoed 1783"}

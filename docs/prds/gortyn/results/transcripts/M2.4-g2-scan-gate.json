@@ -1,0 +1,8 @@
+{"probe":"ssh-exposure","port":22,"mode":"gate","seats":[
+  {"name":"thor","os":"macos","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"odin","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"frigg","os":"linux","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"fulla","os":"macos","external_v4":"closed","external_v6":"absent","on_node_class":"loopback"},
+  {"name":"mjolnir","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"n/a-windows"},
+  {"name":"baldur","os":"windows","external_v4":"open","external_v6":"absent","on_node_class":"n/a-windows"}
+]}

@@ -1,0 +1,84 @@
+{
+  "leg": "s5-ceremony2-flips",
+  "started": "2026-09-01T18:46:06Z",
+  "ended": "2026-09-01T19:56:22Z",
+  "tools": {
+    "head": "e02e0a54560f768ecf6c9934ce644ac1184967a6",
+    "tree_clean": true,
+    "dirty": []
+  },
+  "seats": {
+    "thor": {
+      "os": "macos",
+      "probed": "local",
+      "kernel": "Darwin 25.6.0",
+      "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+      "proxd_current": "/Users/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v26.7.0"
+    },
+    "odin": {
+      "os": "linux",
+      "probed": "ssh",
+      "kernel": "Linux 7.1.7-200.fc44.x86_64",
+      "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+      "proxd_current": "/home/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v22.23.2"
+    },
+    "frigg": {
+      "os": "linux",
+      "probed": "ssh",
+      "kernel": "Linux 6.18.44-200.fc44.x86_64",
+      "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+      "proxd_current": "/var/home/core/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "none"
+    },
+    "fulla": {
+      "os": "macos",
+      "probed": "ssh",
+      "kernel": "Darwin 25.5.0",
+      "ssh": "OpenSSH_10.2p1, LibreSSL 3.3.6",
+      "proxd_current": "/Users/proxenos/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "none"
+    }
+  },
+  "evidence_files": [
+    "M2.4-e21-ceremony.txt",
+    "M2.4-e21-tag98-before-mac-dev.json",
+    "M2.4-e21-tag98-after-mac-dev.json",
+    "M2.4-e21-set-installed-mac-dev.jsonl",
+    "M2.4-e21-set-installed-odin-dev.jsonl",
+    "M2.4-e21-set-installed-frigg.jsonl",
+    "M2.4-e21-set-installed-fulla.jsonl",
+    "M2.4-e21-snapshot-installed-mac-dev.jsonl",
+    "M2.4-e21-snapshot-installed-odin-dev.jsonl",
+    "M2.4-e21-snapshot-installed-frigg.jsonl",
+    "M2.4-e21-snapshot-installed-fulla.jsonl",
+    "M2.4-e21-verify-snapshot-21.txt",
+    "M2.4-e21-verify-set-3.json",
+    "M2.4-e21-dump-epoch21.json",
+    "M2.4-e21-phone-approval-1.png",
+    "M2.4-e21-phone-approval-2.png",
+    "M2.4-g4-context.json",
+    "M2.4-g4-set-installed-mac-dev.jsonl",
+    "M2.4-g4-served-mac-dev.jsonl",
+    "M2.4-g4-tag98-held.json",
+    "M2.4-g1-frigg-odin-g1.json",
+    "M2.4-g2-scan-gate.json",
+    "M2.4-g2-scan-gate.txt",
+    "M2.4-f1-fulla-rows-mac-dev.jsonl",
+    "M2.4-f1-fulla-rows-odin-dev.jsonl",
+    "M2.4-f1-fulla-rows-fulla.jsonl",
+    "M2.4-f2-fulla-flip-output.txt",
+    "M2.4-f3-frigg-flip-output.txt",
+    "M2.4-e21-grants-pane-seq3.png"
+  ],
+  "notes": [
+    "E21 manifest = 5 records: 3 carried byte-identical from seq 2 + ssh-fulla-from-mac-dev-odin-dev + ssh-frigg-from-odin-dev (operator decision 2026-08-31); ssh-mac-dev-from-odin-dev omitted = the G4 revocation. The composer prints \"3 in-place narrowing(s) checked\" for the carried ids (equal passes mint_compare).",
+    "G4: install->teardown 0.527 ms on mac-dev rows (19:28:38.640574Z -> .641101Z), drop->teardown 3.42 s (one poll tick); held client rc=255; stderr was 3 lines (bridge relay-closed line + two OpenSSH follow-ups) - context.json carries the bridge line.",
+    "fulla path_kind direct on every read (S2 finding 4 did not materialise). Coordinator push converged epoch 21 on odin-dev/frigg/fulla ~3 s after mac-dev; the set is a file drop everywhere; fsn1 reload found its boot snapshot already at 21.",
+    "FINDING: fulla and frigg carried only thor key in authorized_keys; odin-dev fleet-dialer key refused at the OpenSSH layer after the grant admitted the stream; added over LAN 19:32-19:33Z before F1/G1. g1-client-matrix reports only \"spawnSync ssh EPIPE\" on a key refusal (PR-4b).",
+    "Phone deploy: the iOS xcframework was stale (Aug 10, pre-gortyn/1 grant FFI); rebuilt via ios/mesh-cert-ffi/build-ios.sh; its Cargo.lock path-dep stamps lag 0.24.1 (restored; C14). C7 opened after the offline verify, not before compose (shorter hold). odin rpm-ostree cleanup -p deferred (needs a sudo password).",
+    "Flips: fulla F2 from Screen Sharing (Remote Login was on), frigg F3 last via detached tmux; both verify loopback, dead-man cancelled. G2 gate: two runs exit 0, thor/odin/frigg/fulla loopback, mjolnir/baldur n/a-windows. fleet.env (untracked): thor 192.168.1.33 local, frigg via=frigg-mesh, fulla via=fulla-mesh.",
+    "S6 (2026-09-01, the close): M2.4-e21-grants-pane-seq3.png appended to evidence_files by hand — the tag-99 read-back was captured after this sidecar was written (M2.4-e21-ceremony.txt §8); every other field is as fleet-sidecar.mjs wrote it."
+  ]
+}
