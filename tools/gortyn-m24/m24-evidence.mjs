@@ -376,8 +376,20 @@ function deriveG3(ctx, o, mech) {
   );
   const marks = phases.map((p) => p.mark);
   assert(marks.includes("flip"), `${tag}: no flip mark was stamped — the flip command never exited successfully`);
-  assert(marks.at(-1) === "end", `${tag}: the phase file does not end with the end mark`);
-  const endMark = phases.find((p) => p.mark === "end");
+  // The probe stamps `end` once its child can echo no more, and THEN runs
+  // the paired restoration if `--restore-at` had not fired inside the window
+  // (rtt-probe.mjs: "always run its paired restoration before returning").
+  // Mechanism B holds its block past the session on purpose, so the served
+  // row closes on the relay — its restore triple legitimately follows `end`.
+  // Anything else after `end` would be an observation outside the window.
+  const endIndex = marks.indexOf("end");
+  assert(endIndex >= 0, `${tag}: no end mark was stamped`);
+  const afterEnd = marks.slice(endIndex + 1);
+  assert(
+    afterEnd.every((m) => ["restore-start", "restore", "restore-done"].includes(m)),
+    `${tag}: a mark other than the paired restore follows the end mark (${afterEnd.join(", ")})`,
+  );
+  const endMark = phases[endIndex];
   assert(
     echoed.every((r) => r.mono_ms <= endMark.mono_ms),
     `${tag}: a recorded echo falls after the end mark`,
@@ -509,8 +521,12 @@ function deriveG6(ctx, tag, expectPath) {
     const control = g6[`zero_input_control_bytes_${dir}`];
     const sampled = g6[`sampled_session_bytes_${dir}`];
     assert(Number.isInteger(control) && Number.isInteger(sampled) && control < sampled, `${tag}: control ${dir} < sampled`);
+    // The collector records the coefficient at three decimals
+    // (g6-real-pair.mjs `marginal` → `r3`), so the recomputation compares at
+    // that resolution — 29,668 B over 600 keystrokes is 49.446…, and the
+    // file says 49.447.
     assert(
-      Math.abs((sampled - control) / g6.keystrokes - g6[`marginal_bytes_per_keystroke_${dir}`]) < 1e-6,
+      Math.abs((sampled - control) / g6.keystrokes - g6[`marginal_bytes_per_keystroke_${dir}`]) < 5e-4,
       `${tag}: the marginal ${dir} coefficient does not recompute from the byte tallies`,
     );
   }
@@ -893,7 +909,7 @@ export function deriveRecord(dir, options = {}) {
       "p50 / p95 / max are nearest-rank over each series, recomputed here from the retained raw rows; at N = 30 p95 is the 2nd-largest sample, at N = 5 it is the max. Nothing is asserted about a latency — the brackets are ratified or moved by hand at the close, from these numbers (the house rule).",
       "The tunnel-down rule (byzantion/1 M1.4): the Mac's proxd never runs with the homelab WireGuard tunnel up inside a measured window — a LAN route masks the CGNAT leg entirely. Every G3 context records `tunnel_down_verified`, and the derivation refuses a run without it.",
       "G3's flip mark is the flip COMMAND's exit, so every flip command blocks until its own effect is observable (`until ! ifconfig … status: active`, `pfctl -a com.apple/g3 -sr | grep -q`); a mark stamped early reads `first_echo_after_flip_ms` LOW, in the gate's favour. After any run the restoration signal is the summary's `actions[]` entry with `code: 0`, never the printed summary line.",
-      `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically, deferred-aware (${deferredCount} deferred row(s)): jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl${failed.length ? ` — FAILS on ${failed.join(", ")}, recorded as findings` : " — PASSES at assembly"}. A hand edit to any row must keep this predicate true and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
+      `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically, deferred-aware (${deferredCount} deferred row(s)): jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl${failed.length ? ` — FAILS on ${failed.join(", ")}, recorded as findings` : " — PASSES at assembly"}. A hand edit to any row must leave this predicate's result unchanged and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
     ],
   };
   return { record, digest: digestOf(record, sidecars, seats), files: [...ctx.files].sort(), sidecars };
@@ -966,7 +982,7 @@ function rttSeries(n, baseMs, intervalMs, stallAt, stallMs) {
   return rows;
 }
 
-function rttSummary(rows, { relay, stallExpected }) {
+function rttSummary(rows, { relay, stallExpected, restoreAfterEnd = false }) {
   const echoed = rows.filter((r) => r.rtt_ms != null);
   const s = stats(echoed.map((r) => r.rtt_ms));
   let gap = 0;
@@ -979,6 +995,13 @@ function rttSummary(rows, { relay, stallExpected }) {
     { mark: "flip-done", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[3].mono_ms },
     { mark: "end", unix: T0 / 1000, iso: ISO(T0), mono_ms: end },
   ];
+  if (restoreAfterEnd) {
+    // `--restore-at` past the session: the probe's teardown restore stamps
+    // after `end` (the real mechanism-B shape).
+    for (const mark of ["restore-start", "restore", "restore-done"]) {
+      marks.push({ mark, unix: T0 / 1000, iso: ISO(T0), mono_ms: end + 1 });
+    }
+  }
   return {
     summary: {
       probe: "rtt",
@@ -1083,13 +1106,17 @@ function g5Document(tag, expectPath, { boots = 2, warm = 3, clientWarm = 2 } = {
   };
 }
 
-function g6Document(tag, expectPath, { keystrokes = 10, baseRtt = 2 } = {}) {
+function g6Document(tag, expectPath, { keystrokes = 10, baseRtt = 2, fractional = false } = {}) {
   const samples = rttSeries(keystrokes, baseRtt, 100, -1, 0);
   const s = stats(samples.map((r) => r.rtt_ms));
   const controlUp = 3770, controlDown = 3866;
-  const marginalUp = 44, marginalDown = 43;
-  const sampledUp = controlUp + keystrokes * marginalUp;
-  const sampledDown = controlDown + keystrokes * marginalDown;
+  // `fractional` makes the quotient non-terminating at three decimals, the
+  // real relay leg's shape (the collector records `r3` of it).
+  const sampledUp = controlUp + keystrokes * 44 + (fractional ? 1 : 0);
+  const sampledDown = controlDown + keystrokes * 43 + (fractional ? 2 : 0);
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const marginalUp = r3((sampledUp - controlUp) / keystrokes);
+  const marginalDown = r3((sampledDown - controlDown) / keystrokes);
   const rows = [
     auditRow(900, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 900, path_kind: expectPath, clean: true, dial_kind: "cold" }, T0),
     auditRow(901, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: 1500, path_kind: expectPath, clean: true, dial_kind: "warm" }, T0 + 1000),
@@ -1204,7 +1231,7 @@ export function writeSyntheticFixture(dir, writeFile) {
   // --- G3 ---
   for (const [mech, servedPath] of [["a", "direct"], ["b", "mixed"]]) {
     const rows = rttSeries(12, 2, 100, 6, 900);
-    const { summary } = rttSummary(rows, { relay: "managed", stallExpected: 900 });
+    const { summary } = rttSummary(rows, { relay: "managed", stallExpected: 900, restoreAfterEnd: mech === "b" });
     json(`M2.4-g3-${mech}.json`, summary);
     jsonl(`M2.4-g3-${mech}-samples.jsonl`, rows);
     jsonl(`M2.4-g3-${mech}-phases.jsonl`, summary.marks);
@@ -1246,7 +1273,7 @@ export function writeSyntheticFixture(dir, writeFile) {
 
   // --- G6 ---
   for (const [tag, path, base] of [["M2.4-g6-direct", "direct", 2], ["M2.4-g6-relay", "relay", 34]]) {
-    const g = g6Document(tag, path, { baseRtt: base });
+    const g = g6Document(tag, path, { baseRtt: base, keystrokes: path === "relay" ? 12 : 10, fractional: path === "relay" });
     json(`${tag}-g6.json`, g.document);
     jsonl(`${tag}-g6-rtt-samples.jsonl`, g.samples);
     jsonl(`${tag}-g6-rtt-phases.jsonl`, g.phases);

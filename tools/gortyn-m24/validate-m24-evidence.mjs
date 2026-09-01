@@ -37,7 +37,7 @@
 // Zero-dependency; node >= 18.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -234,6 +234,14 @@ function runSelfTest() {
       fn(value);
       writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
     };
+
+    // A mark that is not the paired restore after `end` is an observation
+    // outside the window and refuses; the restore triple itself (the
+    // mechanism-B fixture) does not.
+    const late = build();
+    appendFileSync(join(late.cfg.transcripts, "M2.4-g3-b-phases.jsonl"), `${JSON.stringify({ mark: "flip-start", unix: 0, iso: "1970-01-01T00:00:00.000Z", mono_ms: 999_999 })}\n`);
+    assert.throws(() => runValidation(late.cfg), /a mark other than the paired restore follows the end mark \(.*flip-start\)/);
+    checks++;
 
     // The positive control: an untouched fixture validates.
     const clean = build();
