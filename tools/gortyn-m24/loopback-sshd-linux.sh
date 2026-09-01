@@ -337,13 +337,25 @@ do_status() {
 if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
+  skipped=0
   chk() {
     checks=$((checks + 1))
     if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
     else printf 'FAIL  %s: got %q, want %q\n' "$1" "$2" "$3" >&2; fail=1; fi
   }
   stage="$(mktemp -d "${TMPDIR:-/tmp}/loopback-linux-self-test.XXXXXX")"
-  trap 'rm -rf "$stage"' EXIT
+  # bash 3.2 (macOS) reports a `set -u` abort as exit 0 once an EXIT trap
+  # has run, so an aborted self-test would read as passed; the summary
+  # line is the sentinel and its absence is exit 70 on every bash.
+  self_test_done=0
+  self_test_exit() {
+    rm -rf "$stage"
+    if [[ $self_test_done != 1 ]]; then
+      printf 'loopback-sshd-linux self-test ABORTED before its summary\n' >&2
+      exit 70
+    fi
+  }
+  trap self_test_exit EXIT
   me="$0"
   base=("$me" --prefix "$stage" --dry-run)
 
@@ -441,11 +453,16 @@ if [[ "$self_test" == 1 ]]; then
   # (6b) a BARE --dry-run is a true preview: it must write NOTHING. Run
   # without --prefix, unprivileged, so a broken guard cannot plant a file —
   # it can only fail loudly on /etc (EACCES), which is what this asserts.
-  real_dropin=/etc/ssh/sshd_config.d/10-proxenos-loopback.conf
-  if [[ -e "$real_dropin" ]]; then
-    skipped=$((skipped + 1))
-    printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_dropin"
-  else
+  # The decision and the post-run check are in-process; the child runs bare
+  # on purpose, so the path it would write is a parameter here rather than
+  # something the child could be told to reroute.
+  bare_dry_run_case() { # real_dropin
+    local real_dropin="$1"
+    if [[ -e "$real_dropin" ]]; then
+      skipped=$((skipped + 1))
+      printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_dropin"
+      return 0
+    fi
     if "$0" --dry-run --unit-state-cmd 'echo inactive' arm >"$stage/preview.out" 2>&1; then
       chk 'a bare --dry-run arm succeeds without writing' \
         "$([[ -e "$real_dropin" ]] && echo wrote || echo clean)" clean
@@ -456,7 +473,15 @@ if [[ "$self_test" == 1 ]]; then
     else
       chk 'a bare --dry-run arm succeeds without writing' "aborted: $(tail -1 "$stage/preview.out")" clean
     fi
-  fi
+  }
+  bare_dry_run_case /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+  # An ARMED box takes the skip branch, which no unarmed box ever reaches —
+  # and which aborted under `set -u` on odin after its flip (M2.4 finding 9):
+  # a planted drop-in simulates one, outside the $stage/etc that (6) counts.
+  mkdir -p "$stage/armed-box" && : >"$stage/armed-box/10-proxenos-loopback.conf"
+  before=$skipped
+  bare_dry_run_case "$stage/armed-box/10-proxenos-loopback.conf"
+  chk 'an already-armed box skips the bare dry-run, counted' "$((skipped - before))" 1
 
   # (7) input validation: what reaches a config file and a unit is a number.
   for bad in '22;true' 70000 0 abc; do
@@ -472,7 +497,8 @@ if [[ "$self_test" == 1 ]]; then
     chk 'two verbs are refused' ok ok
   fi
 
-  printf '\nloopback-sshd-linux self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  printf '\nloopback-sshd-linux self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  self_test_done=1
   exit "$fail"
 fi
 

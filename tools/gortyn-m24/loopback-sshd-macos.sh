@@ -339,7 +339,18 @@ if [[ "$self_test" == 1 ]]; then
     else printf 'FAIL  %s: got %q, want %q\n' "$1" "$2" "$3" >&2; fail=1; fi
   }
   stage="$(mktemp -d "${TMPDIR:-/tmp}/loopback-macos-self-test.XXXXXX")"
-  trap 'rm -rf "$stage"' EXIT
+  # bash 3.2 (macOS) reports a `set -u` abort as exit 0 once an EXIT trap
+  # has run, so an aborted self-test would read as passed; the summary
+  # line is the sentinel and its absence is exit 70 on every bash.
+  self_test_done=0
+  self_test_exit() {
+    rm -rf "$stage"
+    if [[ $self_test_done != 1 ]]; then
+      printf 'loopback-sshd-macos self-test ABORTED before its summary\n' >&2
+      exit 70
+    fi
+  }
+  trap self_test_exit EXIT
   base=("$0" --prefix "$stage" --dry-run)
   on='echo "Remote Login: On"'
   off='echo "Remote Login: Off"'
@@ -492,6 +503,7 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   fi
 
   printf '\nloopback-sshd-macos self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  self_test_done=1
   exit "$fail"
 fi
 
