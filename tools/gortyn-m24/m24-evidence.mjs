@@ -41,7 +41,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { assertIso, readJson, readJsonl, stats } from "./common.mjs";
+import { assertIso, parseTracingFields, readJson, readJsonl, stats } from "./common.mjs";
 
 /** The criterion ids, in record order. Fixed so collector, assembler and validator agree. */
 export const CRITERIA_IDS = [
@@ -468,35 +468,140 @@ function deriveG4(ctx, o) {
 }
 
 // ---- G5: cold and warm dials on the real pair ----
+function traceBoolean(value, label) {
+  assert(["true", "false"].includes(value), `${label}: expected true|false, got ${JSON.stringify(value)}`);
+  return value === "true";
+}
+
+function joinG5Evidence(g5, rows, logText, tag, expectPath) {
+  assert(Array.isArray(g5.samples), `${tag}: samples is not an array`);
+  const lines = logText.endsWith("\n") ? logText.slice(0, -1).split("\n") : logText.split("\n");
+  assert(!lines.some((line) => line === ""), `${tag}: the matched tracing file contains a blank line`);
+  assert.equal(rows.length, g5.samples.length, `${tag}: the harvested rows do not pair 1:1 with the samples`);
+  assert.equal(lines.length, g5.samples.length, `${tag}: the matched tracing lines do not pair 1:1 with the samples`);
+  assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, `${tag}: duplicate raw row id`);
+
+  const joined = [];
+  let priorSequence = null;
+  let priorLogMs = null;
+  for (let i = 0; i < g5.samples.length; i++) {
+    const sample = g5.samples[i];
+    const row = rows[i];
+    const line = lines[i];
+    const where = `${tag}: sample #${i + 1}`;
+    assert(Number.isInteger(row.sequence), `${where}: raw row sequence is not an integer`);
+    if (priorSequence != null) assert(row.sequence > priorSequence, `${where}: raw rows are not in ascending sequence order`);
+    priorSequence = row.sequence;
+    assertIso(row.timestamp, `${where}: raw row timestamp`);
+    assert.equal(row.event_kind, "ssh.stream_closed", `${where}: raw row event_kind`);
+    assert.equal(row.payload?.peer_device_uuid, g5.peer_device_uuid, `${where}: raw row peer`);
+    assert.equal(row.payload?.direction, "dialed", `${where}: raw row direction`);
+    assert.equal(row.payload?.target_service, "ssh", `${where}: raw row target_service`);
+    assert.equal(row.payload?.path_kind, expectPath, `${where}: raw row path_kind`);
+    assert.equal(row.payload?.clean, false, `${where}: measured G5 rows close by collector teardown`);
+
+    const logTimestamp = line.split(/\s+/, 1)[0];
+    const logMs = Date.parse(assertIso(logTimestamp, `${where}: tracing timestamp`));
+    if (priorLogMs != null) assert(logMs >= priorLogMs, `${where}: tracing lines are not in timestamp order`);
+    priorLogMs = logMs;
+    const fields = parseTracingFields(line);
+    assert.equal(fields.peer_device_uuid, g5.peer_device_uuid, `${where}: tracing peer`);
+    assert.equal(fields.target_service, "ssh", `${where}: tracing target_service`);
+    assert.equal(Number(fields.bytes_up), row.payload.bytes_up, `${where}: tracing/raw bytes_up`);
+    assert.equal(Number(fields.bytes_down), row.payload.bytes_down, `${where}: tracing/raw bytes_down`);
+    assert.equal(Number(fields.duration_ms), row.payload.duration_ms, `${where}: tracing/raw duration_ms`);
+    assert.equal(fields.path_kind, row.payload.path_kind, `${where}: tracing/raw path_kind`);
+    assert.equal(fields.dial_kind, row.payload.dial_kind, `${where}: tracing/raw dial_kind`);
+    assert.equal(traceBoolean(fields.clean, `${where}: tracing clean`), row.payload.clean, `${where}: tracing/raw clean`);
+    const dialUs = Number(fields.dial_us);
+    assert(Number.isFinite(dialUs) && dialUs >= 0, `${where}: tracing dial_us is not a non-negative number`);
+
+    const {
+      row_seq: _rowSeq,
+      row_timestamp: _rowTimestamp,
+      dial_kind: _dialKind,
+      path_kind: _pathKind,
+      bytes_up: _bytesUp,
+      bytes_down: _bytesDown,
+      duration_ms: _durationMs,
+      clean: _clean,
+      dial_us: _dialUs,
+      log_line: _logLine,
+      ...measurement
+    } = sample;
+    const derived = {
+      ...measurement,
+      row_seq: row.sequence,
+      row_timestamp: row.timestamp,
+      dial_kind: row.payload.dial_kind,
+      path_kind: row.payload.path_kind,
+      bytes_up: row.payload.bytes_up,
+      bytes_down: row.payload.bytes_down,
+      duration_ms: row.payload.duration_ms,
+      clean: row.payload.clean,
+      dial_us: dialUs,
+      log_line: line,
+    };
+    assert.deepEqual(sample, derived, `${where}: summary sample does not rejoin from its raw row and tracing line`);
+
+    if (sample.kind === "ssh") {
+      assert.equal(sample.exit_code, 0, `${where}: ssh client exit`);
+      assert(row.payload.bytes_up > 0, `${where}: ssh client row sent no bytes`);
+    } else {
+      assert(["dial", "gap"].includes(sample.kind), `${where}: unknown sample kind ${JSON.stringify(sample.kind)}`);
+      assert.equal(sample.banner, true, `${where}: dial saw no SSH banner`);
+      assert.equal(sample.timed_out, false, `${where}: dial timed out`);
+      assert.equal(row.payload.bytes_up, 0, `${where}: dial-only row sent payload bytes`);
+    }
+    joined.push(derived);
+  }
+  return joined;
+}
+
 function deriveG5(ctx, tag, expectPath) {
   const g5 = ctx.json(`${tag}-g5.json`);
   const rows = ctx.jsonl(`${tag}-g5-rows.jsonl`);
   const logLines = ctx.text(`${tag}-g5-log-lines.txt`);
   assert.equal(g5.leg, "g5-real-pair", `${tag}: leg`);
   assert.equal(g5.expect_path, expectPath, `${tag}: expect_path`);
-  assert.equal(rows.length, g5.samples.length, `${tag}: the harvested rows do not pair 1:1 with the samples`);
-  assert(
-    logLines.trim().split("\n").length === g5.samples.length,
-    `${tag}: the matched tracing lines do not pair 1:1 with the samples`,
-  );
-  assert(
-    g5.samples.every((s) => s.path_kind === expectPath),
-    `${tag}: a sample's row records a path other than ${expectPath}`,
-  );
-  const cold = g5.samples.filter((s) => s.kind === "dial" && s.expected_dial_kind === "cold");
-  const warm = g5.samples.filter((s) => s.kind === "dial" && s.expected_dial_kind === "warm");
-  const client = g5.samples.filter((s) => s.kind === "ssh");
+  assert(Number.isInteger(g5.boots) && g5.boots > 0, `${tag}: boots`);
+  assert(Number.isInteger(g5.warm_per_boot) && g5.warm_per_boot >= 0, `${tag}: warm_per_boot`);
+  assert(Number.isInteger(g5.client_warm_per_boot) && g5.client_warm_per_boot >= 0, `${tag}: client_warm_per_boot`);
+  assert(Array.isArray(g5.settle_ms) && g5.settle_ms.length === g5.boots, `${tag}: one settle time per boot`);
+  assert(g5.settle_ms.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0), `${tag}: settle times`);
+  const joined = joinG5Evidence(g5, rows, logLines, tag, expectPath);
+  const cold = joined.filter((s) => s.kind === "dial" && s.expected_dial_kind === "cold");
+  const warm = joined.filter((s) => s.kind === "dial" && s.expected_dial_kind === "warm");
+  const client = joined.filter((s) => s.kind === "ssh");
+  const gaps = joined.filter((s) => s.kind === "gap");
   assert.equal(cold.length, g5.boots, `${tag}: one cold dial per boot`);
   assert(cold.every((s) => s.dial_kind === "cold"), `${tag}: a first-after-restart dial is not cold`);
   assert(warm.every((s) => s.dial_kind === "warm"), `${tag}: a later dial is not warm`);
+  for (let boot = 1; boot <= g5.boots; boot++) {
+    const dials = joined.filter((s) => s.boot === boot && s.kind === "dial");
+    const ssh = joined.filter((s) => s.boot === boot && s.kind === "ssh");
+    assert.deepEqual(dials.map((s) => s.i), Array.from({ length: g5.warm_per_boot + 1 }, (_, i) => i + 1), `${tag}: boot ${boot} dial indices`);
+    assert.deepEqual(dials.map((s) => s.expected_dial_kind), ["cold", ...Array(g5.warm_per_boot).fill("warm")], `${tag}: boot ${boot} cold/warm cohort`);
+    assert.deepEqual(ssh.map((s) => s.i), Array.from({ length: g5.client_warm_per_boot }, (_, i) => i + 1), `${tag}: boot ${boot} ssh indices`);
+    assert(ssh.every((s) => s.expected_dial_kind === "warm"), `${tag}: boot ${boot} ssh sample is not warm`);
+  }
+  assert(gaps.every((s) => s.boot === g5.boots && s.i == null && s.expected_dial_kind == null), `${tag}: gap samples belong after the final boot`);
   const coldFirstByte = assertStats(g5.cold.spawn_to_first_byte_ms, cold.map((s) => s.spawn_to_first_byte_ms), `${tag}.cold.spawn_to_first_byte_ms`);
   const coldDialUs = assertStats(g5.cold.dial_us, cold.map((s) => s.dial_us), `${tag}.cold.dial_us`);
   const warmFirstByte = assertStats(g5.warm.spawn_to_first_byte_ms, warm.map((s) => s.spawn_to_first_byte_ms), `${tag}.warm.spawn_to_first_byte_ms`);
   const warmDialUs = assertStats(g5.warm.dial_us, warm.map((s) => s.dial_us), `${tag}.warm.dial_us`);
   if (client.length > 0) {
     assertStats(g5.client_warm.spawn_to_exit_ms, client.map((s) => s.spawn_to_exit_ms), `${tag}.client_warm.spawn_to_exit_ms`);
+    assertStats(g5.client_warm.dial_us, client.map((s) => s.dial_us), `${tag}.client_warm.dial_us`);
   }
-  return { tag, g5, coldFirstByte, coldDialUs, warmFirstByte, warmDialUs, clientWarm: g5.client_warm, gaps: g5.gaps };
+  const derivedGaps = gaps.map((s) => ({
+    gap_s: s.gap_s,
+    dial_kind: s.dial_kind,
+    dial_us: s.dial_us,
+    spawn_to_first_byte_ms: s.spawn_to_first_byte_ms,
+  }));
+  assert.deepEqual(g5.gaps, derivedGaps, `${tag}: gap summary does not derive from the joined samples`);
+  return { tag, g5, coldFirstByte, coldDialUs, warmFirstByte, warmDialUs, clientWarm: g5.client_warm, gaps: derivedGaps };
 }
 
 // ---- G6: RTT + the byte model on the real pair ----
@@ -1097,6 +1202,13 @@ function g5Document(tag, expectPath, { boots = 2, warm = 3, clientWarm = 2 } = {
     bytes_up: 0, bytes_down: 14, duration_ms: 5, clean: false, dial_us: 3_100,
     log_line: `ssh_stream_closed_dialed seq=${seq}`,
   });
+  for (const sample of samples) {
+    sample.log_line =
+      `${sample.row_timestamp}  INFO grants: ssh_stream_closed_dialed ` +
+      `peer_device_uuid=${UUID(2)} target_service=ssh bytes_up=${sample.bytes_up} bytes_down=${sample.bytes_down} ` +
+      `duration_ms=${sample.duration_ms} path_kind=${sample.path_kind} dial_kind="${sample.dial_kind}" ` +
+      `dial_us=${sample.dial_us} clean=${sample.clean}`;
+  }
   const pick = (f, p) => stats(samples.filter(f).map(p));
   const isDial = (k) => (s) => s.kind === "dial" && s.expected_dial_kind === k;
   const isSsh = (s) => s.kind === "ssh";
@@ -1104,7 +1216,7 @@ function g5Document(tag, expectPath, { boots = 2, warm = 3, clientWarm = 2 } = {
     document: {
       leg: "g5-real-pair", tag, peer_device_uuid: UUID(2), alias: "peer-alias", expect_path: expectPath,
       started: ISO(T0), ended: ISO(T0 + 600_000), boots, warm_per_boot: warm, client_warm_per_boot: clientWarm,
-      settle_ms: [1200, 1300],
+      settle_ms: Array.from({ length: boots }, (_, i) => 1200 + i * 100),
       cold: {
         spawn_to_first_byte_ms: pick(isDial("cold"), (s) => s.spawn_to_first_byte_ms),
         dial_us: pick(isDial("cold"), (s) => s.dial_us),

@@ -246,6 +246,12 @@ function runSelfTest() {
       fn(value);
       writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
     };
+    const editJsonl = (cfg, name, fn) => {
+      const path = join(cfg.transcripts, name);
+      const rows = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      fn(rows);
+      writeFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+    };
 
     // A mark that is not the paired restore after `end` is an observation
     // outside the window and refuses; the restore triple itself (the
@@ -302,12 +308,23 @@ function runSelfTest() {
     assert.throws(() => runValidation(gone.cfg), /missing transcript: M2\.4-g6-direct-g6-rtt-samples\.jsonl/);
     checks++;
 
-    // (2) a stored p95 moved — the recomputation from the raw rows refuses.
+    // (2) a stored p95, a raw row, or a retained tracing line moved — each
+    // layer is independently joined, so leaving the other two untouched is
+    // not enough to make a hand edit self-consistent.
     const p95 = build();
     edit(p95.cfg, "M2.4-g5-direct-thor-g5.json", (g5) => {
       g5.cold.spawn_to_first_byte_ms.p95 = 1;
     });
     assert.throws(() => runValidation(p95.cfg), /cold\.spawn_to_first_byte_ms\.p95: 1 != recomputed/);
+    const rawG5 = build();
+    editJsonl(rawG5.cfg, "M2.4-g5-direct-thor-g5-rows.jsonl", (rows) => {
+      rows[0].payload.bytes_down++;
+    });
+    assert.throws(() => runValidation(rawG5.cfg), /tracing\/raw bytes_down/);
+    const traceG5 = build();
+    const tracePath = join(traceG5.cfg.transcripts, "M2.4-g5-direct-thor-g5-log-lines.txt");
+    writeFileSync(tracePath, readFileSync(tracePath, "utf8").replace("dial_us=90001", "dial_us=999999"));
+    assert.throws(() => runValidation(traceG5.cfg), /summary sample does not rejoin from its raw row and tracing line/);
     checks++;
 
     // (3) a served path_kind flipped — the migration proof no longer holds,
