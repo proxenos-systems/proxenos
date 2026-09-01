@@ -75,6 +75,7 @@ import {
   shellWord,
   sleep,
   stats,
+  stripAnsi,
   withinMs,
 
 } from "./common.mjs";
@@ -219,10 +220,15 @@ function logText(cfg) {
   return r.stdout;
 }
 
-/** The tracing lines for this peer, oldest first, parsed. */
+/**
+ * The tracing lines for this peer, oldest first, parsed. Stripped of ANSI
+ * BEFORE the filter and kept stripped: `log_line` lands in the committed
+ * `<tag>-g5-log-lines.txt`, which must never carry escape bytes.
+ */
 export function dialedLogLines(text, peer) {
   return text
     .split("\n")
+    .map(stripAnsi)
     .filter((line) => line.includes("ssh_stream_closed_dialed"))
     .map((line) => ({ line, fields: parseTracingFields(line) }))
     .filter(({ fields }) => fields.peer_device_uuid === peer);
@@ -381,6 +387,11 @@ function writeSim(dir, peer) {
   const lib = `
 STATE="${state}"
 PEER="${peer}"
+kv() { # key value — one log-field template, painted or plain
+  if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[3m%s\\033[0m\\033[2m=\\033[0m%s' "$1" "$2"; else printf '%s=%s' "$1" "$2"; fi
+}
+kv_ts() { if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[2m%s\\033[0m' "$1"; else printf '%s' "$1"; fi; }
+kv_lvl() { if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[32m INFO\\033[0m \\033[2mgrants\\033[0m\\033[2m:\\033[0m'; else printf ' INFO grants:'; fi; }
 append_row() { # bytes_up bytes_down
   local seq kind path
   seq=$(( $(cat "$STATE/seq") + 1 )); printf '%s\\n' "$seq" >"$STATE/seq"
@@ -389,8 +400,11 @@ append_row() { # bytes_up bytes_down
   printf '{"id":"r%s","sequence":%s,"timestamp":"%s","event_kind":"ssh.stream_closed","actor_user":null,"payload":{"peer_device_uuid":"%s","direction":"dialed","target_service":"ssh","bytes_up":%s,"bytes_down":%s,"duration_ms":5,"path_kind":"%s","clean":false,"dial_kind":"%s"}}\\n' \\
     "$seq" "$seq" "$(date -u +%FT%TZ)" "$PEER" "$1" "$2" "$path" "$kind" >>"$STATE/rows.jsonl"
   logdown="$2"; if [ "\${SIM_LOG_LIE:-}" = 1 ]; then logdown=$(( $2 + 1 )); fi
-  printf '%s  INFO grants: ssh_stream_closed_dialed peer_device_uuid=%s target_service=ssh bytes_up=%s bytes_down=%s duration_ms=5 path_kind=%s dial_kind="%s" dial_us=%s clean=false\\n' \\
-    "$(date -u +%FT%TZ)" "$PEER" "$1" "$logdown" "$path" "$kind" "$(( 1000 + seq ))" >>"$STATE/log.txt"
+  # SIM_LOG_ANSI=1 paints the line the way tracing_subscriber's fmt does:
+  # italic key, dimmed equals sign, coloured level: a real proxd log's shape.
+  printf '%s %s ssh_stream_closed_dialed %s %s %s %s %s %s %s %s\\n' \\
+    "$(kv_ts "$(date -u +%FT%TZ)")" "$(kv_lvl)" "$(kv peer_device_uuid "$PEER")" "$(kv target_service ssh)" "$(kv bytes_up "$1")" "$(kv bytes_down "$logdown")" \\
+    "$(kv duration_ms 5)" "$(kv path_kind "$path")" "$(kv dial_kind "\\"$kind\\"")" "$(kv dial_us "$(( 1000 + seq ))")" >>"$STATE/log.txt"
   # A served row for a DIFFERENT peer, interleaved, must be ignored by the harvest filter.
   seq=$(( seq + 1 )); printf '%s\\n' "$seq" >"$STATE/seq"
   printf '{"id":"s%s","sequence":%s,"timestamp":"%s","event_kind":"ssh.stream_closed","actor_user":null,"payload":{"peer_device_uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","direction":"served","target_service":"ssh","bytes_up":1,"bytes_down":1,"duration_ms":1,"path_kind":"direct","clean":true,"dial_kind":""}}\\n' \\
@@ -487,6 +501,25 @@ async function runSelfTest() {
       delete process.env.SIM_PATH_KIND;
       delete process.env.SIM_PEER_PATH;
       checks++;
+
+      // proxd paints its log sinks (finding 7): a coloured log parses to the
+      // same fields, a coloured run joins, and the stored lines are clean.
+      {
+        const plain = `2026-09-01T00:00:00Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=${peer} target_service=ssh bytes_up=1200 bytes_down=1500 duration_ms=5 path_kind=direct dial_kind="cold" dial_us=17129 clean=false`;
+        const paint = (k, v) => `\x1b[3m${k}\x1b[0m\x1b[2m=\x1b[0m${v}`;
+        const coloured = `\x1b[2m2026-09-01T00:00:00Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mgrants\x1b[0m\x1b[2m:\x1b[0m ssh_stream_closed_dialed ${paint("peer_device_uuid", peer)} ${paint("target_service", "ssh")} ${paint("bytes_up", 1200)} ${paint("bytes_down", 1500)} ${paint("duration_ms", 5)} ${paint("path_kind", "direct")} ${paint("dial_kind", '"cold"')} ${paint("dial_us", 17129)} ${paint("clean", "false")}`;
+        assert.deepEqual(parseTracingFields(coloured), parseTracingFields(plain));
+        assert.equal(parseTracingFields(coloured).peer_device_uuid, peer);
+        assert.equal(parseTracingFields(coloured).dial_kind, "cold");
+        process.env.SIM_LOG_ANSI = "1";
+        const ansi = await collect(parseConfig({ ...base, tag: "sim-ansi" }));
+        delete process.env.SIM_LOG_ANSI;
+        assert.equal(ansi.samples.length, 13);
+        assert.ok(ansi.samples.every((s) => Number.isFinite(s.dial_us)), "every joined sample carries dial_us");
+        assert.ok(readFileSync(join(state, "log.txt"), "utf8").includes("\x1b[3m"), "the fixture log actually carried ANSI");
+        assert.ok(!readFileSync(join(out, "sim-ansi-g5-log-lines.txt"), "utf8").includes("\x1b"), "the stored log lines are clean");
+        checks++;
+      }
 
       // A log with no lines for the peer is a refusal (wrong path or level).
       writeFileSync(join(state, "empty.txt"), "nothing here\n");

@@ -135,11 +135,25 @@ export function shellWord(value, name) {
 }
 
 /**
+ * Strip CSI escape sequences (`ESC [ … <letter>`). proxd's
+ * `tracing_subscriber::fmt()` sinks are coloured whether or not the sink
+ * is a tty: a field renders as `ESC[3m<key>ESC[0mESC[2m=ESC[0m<value>`,
+ * so an unstripped line has no `key=` for the field regex to find. The S3
+ * and S4 sessions stripped through `--log-cmd` wrappers; the parser now
+ * strips itself (M2.4 finding 7 — the daemon-side fix is a follow-up).
+ */
+export function stripAnsi(s) {
+  return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+}
+
+/**
  * The `key=value` fields of a tracing line. `%`-formatted fields print
  * bare (`path_kind=direct`), str fields print Debug-quoted
  * (`dial_kind="cold"`); both forms are accepted and the quotes stripped.
+ * ANSI paint is stripped first (see `stripAnsi`).
  */
 export function parseTracingFields(line) {
+  line = stripAnsi(line);
   const fields = {};
   const re = /([A-Za-z_][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|\S+)/g;
   let m;
