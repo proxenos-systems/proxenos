@@ -1,15 +1,33 @@
 # PRD: gortyn/phase-2 — SSH stream bridge over mesh
 
-> **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
-> landed 2026-08-08; re-vetted against the tree and amended 2026-08-23
-> (planning session: phase-1 as-built corrections, resolved open decisions,
-> threat-model-review debts N5/N10/N12, ADR 0031 forward alignment) and
-> 2026-08-25 (PR #288 review: decision 3's match-pass annotation, the
-> OpenSSH version floor) and 2026-08-26 (gortyn/2.3: the first baselines,
-> re-collected after two review rounds —
-> the G4 bracket split + the G3/G5/G6 annotations under §Increments and
-> gates).
-> Owner: DD. Peer deliverable to
+> **Status: CLOSED (2026-09-01 — gortyn/2.4, the real-fleet gates; workspace
+> `0.25.0`).** Scope authored 2026-07-29, vetted against the tree and landed
+> 2026-08-08; re-vetted and amended 2026-08-23 (planning session: phase-1
+> as-built corrections, resolved open decisions, threat-model-review debts
+> N5/N10/N12, ADR 0031 forward alignment), 2026-08-25 (PR #288 review:
+> decision 3's match-pass annotation, the OpenSSH version floor) and
+> 2026-08-26 (gortyn/2.3: the first baselines, re-collected after two review
+> rounds — the G4 bracket split + the G3/G5/G6 annotations under §Increments
+> and gates). Built as gortyn/2.1 (the stream bridge, PR #286), 2.2 (the
+> dial door + the `proxenos-ssh` client, PR #288), 2.3 (gate instrumentation
+> + local baselines, PR #289) and 2.4 (the real-fleet evaluation: the fleet
+> tooling PR #291, the settle fix PR #292, then the close PR); phase-closed
+> at `0.25.0` on the real fleet — sixteen criteria evaluated, thirteen met,
+> three proposed brackets retained unmet as findings — verdict FINDINGS
+> (`results/M2.4.jsonl`, `results/M2.4-real-fleet.md`,
+> `results/transcripts/M2.4-*`). Per-gate rulings: the dated "Close
+> annotations (gortyn/2.4)" list under §Increments and gates; per-item close
+> texts P2-15 … P2-18a: `results/M2.4-real-fleet.md` §Close texts. Deferred,
+> named (honest-close): the Windows TARGET (mjolnir, baldur — until OV
+> signing) and the Windows CLIENT (untested live); baldur's enrollment;
+> counted budgets on ssh-admission and the tag-99 spent-count read (carried
+> from phase 1); coordinator carriage of grant sets (`future/0102` — the one
+> thing that moves G4's delivery phase); the `ssh` directory-service string
+> (answered: none needed); VS Code Remote-SSH on the directions not run
+> (frigg as target); the joint demo (Increment 2 — phase 3's); `dial_us` off
+> the audit row (tracing-only, recorded); the self-run sshd TCC limitation on
+> the macOS seats; `future/0076`; proxd's coloured log sinks (the collectors
+> strip; the daemon-side fix is a follow-up). Owner: DD. Peer deliverable to
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
 > consumes the `ssh-admission` grant class from
 > [gortyn/phase-1](phase-1-capability-grant-model.md).
@@ -165,16 +183,25 @@ CGNAT-bound seat (concrete seats picked at the build session). **G2**
 fleet-wide external scan shows no listening 22 on any **Linux/macOS** seat;
 loopback-only sshd verified per node. (Windows-target carve-out: the Windows
 seat keeps its existing SSH flow until the deferred Windows target lands —
-see below.) **G3** mid-session network flip survives with stall ≤ [target 5]
-s via QUIC migration. **G4** revocation terminates a live session ≤ [target
-2] s via the install-triggered sweep. **G5** warm stream-open overhead ≤
-[target 10] ms p95; cold dial ≤ [target 300] ms p95 direct, [measure] relay.
+see below.) **G3** mid-session network flip survives with stall ≤ 5 s via
+QUIC migration — RATIFIED on mechanism A (an interface flip, 1.49 s);
+RETAINED unmet on mechanism B (a forced direct→relay migration, 15.6 s —
+path-failure detection, carried as a finding). **G4** revocation terminates
+a live session — SPLIT at 2.3: install → teardown ≤ 250 ms p95 via the
+install-triggered sweep, RATIFIED at 0.527 ms on the real fleet (N = 1);
+delivery → teardown is poll-bound, RECORDED at one poll tick (3.42 s), not
+gated. **G5** warm stream-open overhead ≤ 10 ms p95 and cold dial ≤ 300 ms
+p95 on the DIRECT path — RATIFIED on thor (5.99 ms / 37.4 ms), RETAINED
+unmet on odin (26.6 ms / 775 ms, single-outlier p95s, carried as findings);
+the cold bracket is QUALIFIED to the direct path and the relay cold dial is
+RECORDED (716 / 750 ms p95).
 **G6** relay-path interactive RTT overhead measured and recorded (JSONL)
 against direct — this gate exists to feed the relay cost model (its
 measurements publish into the relay cost model directly), because the CGNAT
 users who most need this feature are exactly the ones whose keystrokes
-transit paid relay egress. Latency targets finalize after first baselines
-(house rule).
+transit paid relay egress. Latency targets were proposed from the 2.3
+baselines and ratified or retained at the 2.4 close (house rule) — the two
+dated annotation blocks below.
 
 - *Baseline annotations (2026-08-26, gortyn/2.3 C11 — re-collected on
   `2cd3dcc` after the second review round; evidence `results/M2.3.jsonl` +
@@ -219,6 +246,36 @@ transit paid relay egress. Latency targets finalize after first baselines
     up + 43.6 down / 44.1 up + 43.6 down B per keystroke at the transport
     layer (the cost-model input; the earlier whole-session quotient is
     withdrawn); the relay column is 2.4's on the real pair.
+- *Close annotations (2026-09-01, gortyn/2.4 — the real fleet: thor as
+  `mac-dev`, odin as `odin-dev`, frigg, fulla, at epoch 21 / grant seq 3;
+  evidence `results/M2.4.jsonl` + `results/M2.4-real-fleet.md`, re-derived
+  from `results/transcripts/M2.4-*` by `tools/gortyn-m24/`; sixteen criteria
+  evaluated, thirteen met, three proposed brackets retained unmet as
+  findings — verdict FINDINGS. Brackets RETAINED, no number moved: operator
+  ruling 2026-09-01):*
+  - **E20 / E21** — RECORDED: the seq-2 ceremony (fulla's join, the validity
+    refresh) 7.3 min compose → install; the seq-3 ceremony (the steady-state
+    set) 40.6 min, 35 of them the stale-xcframework detour.
+  - **G1** — RATIFIED three times: LAN mac-dev → odin-dev; CGNAT odin-dev →
+    mac-dev (all eight sessions rode fsn1 — no hole punch through the
+    carrier's CGNAT, recorded); frigg as target from both dialers. VS Code
+    Remote-SSH proven on the first two directions.
+  - **G2** — RATIFIED: the gate scan exit 0 twice; every non-Windows seat
+    loopback-only and closed externally (BEFORE: three wildcard, five open);
+    the Windows seats carved out.
+  - **G3** — ≤ 5 s RATIFIED on mechanism A (1,485 ms); RETAINED unmet on B
+    (15,632 ms; the target's served row reads `mixed` — the migration proof).
+  - **G4** — (a) ≤ 250 ms RATIFIED at 0.527 ms (1.00 ms at the audit row's
+    millisecond resolution), the held client exiting 255 on odin's own clock;
+    (b) delivery → teardown RECORDED at 3.42 s, one poll tick.
+  - **G5** — warm ≤ 10 ms and cold ≤ 300 ms direct: RATIFIED on thor
+    (5.99 / 37.4 ms p95), RETAINED unmet on odin (26.6 / 775 ms p95); relay
+    cold RECORDED 716 / 750 ms; the idle-close edge RECORDED — every post-gap
+    dial is warm, `cold` follows a dialer restart and nothing else.
+  - **G6** — RECORDED: direct RTT 4.04 / 5.61 ms (p50 / p95), relay 304 /
+    552 ms through fsn1; fixed 6,304 B + 97.7 B per keystroke; under the
+    declared profile (200 sessions, 400k keystrokes a month) 40.3 MB per
+    seat per month, 0.0002 % of the fsn1 allowance.
 
 **Increment 2 — joint demo with the agent phase.** From a remote seat:
 `ssh <target>.mesh`, the signature approved per phase-3 policy, session
@@ -245,7 +302,11 @@ anything else. A compromised *granted* peer still faces userauth: agent
 signing policy plus `authorized_keys`. A compromised target-side proxd is
 equivalent to a local attacker at loopback — no worse than baseline. MITM is
 foreclosed by mutual transport auth; host-key substitution by the pin store;
-downgrade paths don't exist (decision 8).
+downgrade paths don't exist (decision 8). The pinning dividend is qualified
+(threat-model review N8, recorded at the 2.4 close): it holds against a
+compromised proxd — our own component — not against a target compromised at
+root, which reads its own sshd host key and passes the pin; the one-pager
+states the qualification in our own words.
 
 Traffic analysis (threat-model review N10, amended 2026-08-23): splicing
 bytes end to end means an interactive session's one-packet-per-keystroke
@@ -418,10 +479,15 @@ sshd keeps them; user keys stay in the operator's agent (phase-3's
 subject); the bridge carries ciphertext it cannot read (decision 1). The pin
 store holds public fingerprints only.
 
-**Disclosure:** no runtime change at landing (docs only). At ship: the
-`proxenos-ssh enable` flow discloses exactly what it writes
-(`~/.ssh/config.d/proxenos`) and the phase close text + release notes carry
-the loopback-sshd migration guidance.
+**Disclosure:** as-built at the close — the `proxenos-ssh enable` flow
+discloses exactly what it writes (`~/.ssh/config.d/proxenos`); the
+loopback-sshd migration guidance is the runbook
+([phase-2-loopback-sshd-runbook.md](phase-2-loopback-sshd-runbook.md), §1's
+preconditions including the dialer-key and per-source-penalty ones learned
+on the fleet); the phase close text is this header plus
+`results/M2.4-real-fleet.md`; the Windows asymmetry (the Windows seats stay
+outside the G2 gate and the client is untested live) is in the header's
+honest-close list. No runtime behaviour changed in the closing PR.
 
 ## Non-goals
 
@@ -435,12 +501,16 @@ document, don't build).
 
 Client binary name — RESOLVED (2026-08-23): `proxenos-ssh` (decision 2).
 Dial-door grant shape — RESOLVED (2026-08-23): `CapabilityGrant::SshDial`, tag
-27, mint-per-dial (decision 2). Final latency targets — after first baselines:
-the first baselines are RECORDED (2026-08-26, gortyn/2.3,
-`results/M2.3.jsonl`) and the proposals sit in the §Increments and gates
-annotation, ratified or moved at the 2.4 close. ControlMaster guidance —
-resolved: recommend in docs (it amortizes dial + stream-open overhead); write
-with the enable-flow docs. Service/port dimension — CORRECTED (2026-08-23):
+27, mint-per-dial (decision 2). Final latency targets — RESOLVED
+(2026-09-01, gortyn/2.4): the 2.3 proposals were ratified or retained in
+place on the real fleet (the close annotations under §Increments and gates;
+`results/M2.3.jsonl` → `results/M2.4.jsonl`); no bracket moved, the three
+unmet ones carried as findings. ControlMaster guidance — RESOLVED: recommend
+it; the shape is the ControlPersist harvest alias the 2.4 collection used
+(`results/M2.4-real-fleet.md`, the instrument section — the relay G6 control
+dial rode it, recorded as warm), and the `enable`-flow client docs carry it
+when they are written with phase 3's joint demo. Service/port dimension —
+CORRECTED (2026-08-23):
 the phase-1 as-built already carries `target_services` (required, closed
 vocabulary `["ssh"]`); a second service is an `admission-v2` profile + domain
 label, never an in-place field (the canonical-bytes re-encode refuses
@@ -457,7 +527,16 @@ whether the session reused a connection — `dial_kind`); latency/relay
 measurement JSONL and report feeding the relay cost model (2.3's local
 baselines: `results/M2.3.jsonl` + `results/M2.3-baselines.md`); joint demo
 script (shared with phase-3); the competitive section above extracted as a
-standalone one-pager for design-partner conversations.
+standalone one-pager for design-partner conversations. As-built at the
+close: the loopback-sshd runbook
+([phase-2-loopback-sshd-runbook.md](phase-2-loopback-sshd-runbook.md)); the
+real-fleet record (`results/M2.4.jsonl` + `results/M2.4-real-fleet.md` +
+`results/transcripts/M2.4-*`, ninety-eight files); the one-pager
+([phase-2-ssh-competitive-one-pager.md](phase-2-ssh-competitive-one-pager.md));
+the collectors, the one derivation, the assembler and the standing validator
+under `tools/gortyn-m24/` (their hermetic self-tests registered as panoptest
+`m24-selftests`, the record's re-derivation as the `evidence` gate). The
+joint demo script is phase 3's.
 
 ## References
 

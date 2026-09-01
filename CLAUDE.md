@@ -65,11 +65,15 @@ deep-dives named per entry live in `docs/architecture/`):
 - **1 — grant model** (`0.24.0`; ADRs 0029/0030) — chunks A–E, zero
   descopes; the real-fleet ceremony installed grant seq 1 at epoch 19,
   G6 evaluated (`results/M1.1-d.jsonl` + `transcripts/M1.1-e-*`).
+- **2 — ssh-stream-bridge** (`0.25.0`) — the real-fleet gates: sixteen
+  evaluated, thirteen met, three proposed brackets retained unmet as
+  findings — verdict FINDINGS (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
 
-**Open: gortyn phases 2–3** (generation Γ — grant plane + fleet SSH;
-open-ended; PRDs in `docs/prds/gortyn/`). Next: 2 — ssh-stream-bridge.
-Fleet at epoch 19 under UUIDs, grant set seq 1 installed, enforcement
-off everywhere (arming is post-close, per the arming runbook).
+**Open: gortyn phase 3** (generation Γ — grant plane + fleet SSH;
+open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering.
+Fleet at epoch 21 / grant seq 3 / 9 members, every proxd seat loopback-only
+behind the mesh, enforcement off everywhere (arming is post-close, per the
+arming runbook).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -77,9 +81,8 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **58**; workspace version **0.24.1** (the
-repo-correctness hardening batch — eight PRs, one patch; the `0.18.1`
-precedent). The full version history — every phase close and
+Registered audit kinds total **58**; workspace version **0.25.0** (the
+gortyn/phase-2 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -91,19 +94,11 @@ operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release; detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 [`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-is **CLOSED at `0.24.1`**: all 40 audited findings plus six the re-verification
-sweep added (N1–N6) are fixed or explicitly deferred with reasoning, across
-eight PRs. Re-verification against this tree moved the severity totals the
-audit recorded — **1 critical + 11 high**, not 1 + 6 (R39, R23 and R-M4-subset
-came in higher). The critical, the fail-open landlock gate in the Firecracker
-9p share server, is FIXED: the create-time predicate now asks the LSM rather
-than parsing a kernel version, and the serving thread closes the connection
-instead of serving unconfined. Two items stay open by decision, not oversight
-— R23's durable half (an `unsafe` ObjC rewrite in a vendored crate, severable
-by design; the reachable defect is closed by the shipped mitigation) and N6
-(a registered-but-never-emitted audit kind, a governance question against the
-append-only-kinds invariant). Both are recorded in the PRD's deferred
-section.
+is **CLOSED at `0.24.1`**: 40 audited findings plus six from the
+re-verification sweep (N1–N6) fixed or explicitly deferred across eight PRs;
+the critical (the fail-open landlock gate in the Firecracker 9p share server)
+is FIXED. Two items stay open by decision — R23's durable half and N6 —
+recorded in the PRD's deferred section.
 
 ## Naming conventions
 
@@ -132,7 +127,7 @@ Multiple phase tracks share the low phase numbers, so **never write a bare
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
 | `byzantion/phase-N` | mesh product — generation Β (`docs/prds/byzantion/`) | 1 mesh-transport · 2 coordination · 3 identity · 4 routing · 5 discovery · 6 UI · 7 windows-seat · 8 firecracker · 9 writable-workspace · 10 billing (all closed) |
-| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering (all open; later phases append) |
+| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering (1–2 closed; 3 open; later phases append) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own
   phase doc: `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used
