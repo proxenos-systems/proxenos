@@ -25,8 +25,8 @@
 // connection, so "wait N seconds" NEVER yields `cold`; only the dialer's
 // proxd restarting drops the cache. `--restart-cmd` is the operator's
 // verb for THIS seat (`launchctl kickstart -k …` / `systemctl --user
-// restart …`); the settle time (tag 98: enabled, the peer `connected`) is
-// recorded per boot, separately from the dial. The gap series (a dial
+// restart …`); the settle time (tag 98: enabled, the peer `up` on the
+// cohort's path) is recorded per boot, separately from the dial. The gap series (a dial
 // after N idle seconds) is RECORDED, not asserted — it documents the
 // always-warm cache.
 //
@@ -193,9 +193,15 @@ function sshTrue(cfg) {
   };
 }
 
-/** After a restart: tag 98 enabled with an epoch AND the peer `up`. */
+/** After a restart: tag 98 enabled with an epoch AND the peer `up` on the cohort's path. */
 const settle = (cfg) =>
-  settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
+  settleOnTag98({
+    testClient: cfg.testClient,
+    stateDir: cfg.stateDir,
+    peer: cfg.peer,
+    timeoutS: cfg.settleTimeoutS,
+    expectPath: cfg.expectPath,
+  });
 
 const lastSequence = (cfg) =>
   latestSequence({ testClient: cfg.testClient, stateDir: cfg.stateDir, kind: KIND, limit: 10000 });
@@ -404,7 +410,7 @@ append_row() { # bytes_up bytes_down
   shim(
     "fake-test-client",
     `case "$*" in
-  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"%s"}],"coordinator":null}\\n' "$PEER" "\${SIM_PRESENCE:-up}" ;;
+  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"%s","path_kind":"%s"}],"coordinator":null}\\n' "$PEER" "\${SIM_PRESENCE:-up}" "\${SIM_PEER_PATH:-direct}" ;;
   *query-audit*)
     since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
@@ -471,10 +477,15 @@ async function runSelfTest() {
       await assert.rejects(collect(parseConfig({ ...base, "restart-cmd": "true", tag: "sim2" })), /cohort rule violated .*expected "cold"/);
       checks++;
 
-      // The path expectation: rows that say direct under --expect-path relay refuse.
+      // The path expectation: rows that say direct under --expect-path relay
+      // refuse. Tag 98 (advisory, last-sampled) says relay so the settle
+      // passes; the door's own row says direct — the disagreement the row
+      // check exists for.
       process.env.SIM_PATH_KIND = "direct";
+      process.env.SIM_PEER_PATH = "relay";
       await assert.rejects(collect(parseConfig({ ...base, "expect-path": "relay", tag: "sim3" })), /path_kind is "direct", expected "relay"/);
       delete process.env.SIM_PATH_KIND;
+      delete process.env.SIM_PEER_PATH;
       checks++;
 
       // A log with no lines for the peer is a refusal (wrong path or level).
@@ -507,6 +518,28 @@ async function runSelfTest() {
         rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
         checks++;
       }
+
+      // Presence alone is not ready (the S3 race): the peer is `up` but tag 98
+      // still reads `relay` for a direct cohort, and the settle must keep
+      // waiting — the timeout names both the presence and the path it saw.
+      process.env.SIM_PEER_PATH = "relay";
+      await assert.rejects(
+        collect(parseConfig({ ...base, tag: "sim-relay-path", "settle-timeout-s": "1" })),
+        /did not settle within 1 s .*last seen "up" on tag 98 with path "relay"; ready means "up" on "direct"/,
+      );
+      delete process.env.SIM_PEER_PATH;
+      rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
+      checks++;
+
+      // The settle takes only the two path words a cohort can expect — no
+      // presence-only fallback for a caller that forgets the argument.
+      for (const bad of ["mixed", undefined]) {
+        await assert.rejects(
+          settleOnTag98({ testClient: base["test-client"], stateDir: base["state-dir"], peer, timeoutS: 1, expectPath: bad }),
+          /expectPath must be direct\|relay/,
+        );
+      }
+      checks++;
 
       // Option validation.
       assert.throws(() => parseConfig({ ...base, "expect-path": "mixed" }), /direct\|relay/);

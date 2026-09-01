@@ -103,7 +103,13 @@ async function restartAndSettle(cfg) {
   if (restart.status !== 0) throw new Error(`--restart-cmd failed (status ${restart.status}): ${restart.stderr.trim()}`);
   // The SAME readiness predicate g5 uses: two collectors writing into one
   // record must not disagree about what a ready fleet is.
-  return settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
+  return settleOnTag98({
+    testClient: cfg.testClient,
+    stateDir: cfg.stateDir,
+    peer: cfg.peer,
+    timeoutS: cfg.settleTimeoutS,
+    expectPath: cfg.expectPath,
+  });
 }
 
 /** The zero-input control: `ssh <alias> cat` with stdin at EOF exits 0 and prints nothing. */
@@ -284,7 +290,7 @@ esac
   shim(
     "fake-test-client",
     `case "$*" in
-  *"fleet status"*) printf '{"enabled":true,"installed_epoch":20,"peers":[{"device_uuid":"%s","presence":"%s"}]}\\n' "$PEER" "\${SIM_PRESENCE:-up}" ;;
+  *"fleet status"*) printf '{"enabled":true,"installed_epoch":20,"peers":[{"device_uuid":"%s","presence":"%s","path_kind":"%s"}]}\\n' "$PEER" "\${SIM_PRESENCE:-up}" "\${SIM_PEER_PATH:-direct}" ;;
   *query-audit*)
     since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
@@ -345,8 +351,11 @@ async function runSelfTest() {
     assert.equal(readFileSync(join(dir, "out", "sim-g6-rows.jsonl"), "utf8").trim().split("\n").length, 4);
     checks++;
 
-    // The served rows are the path proof: rows that say direct refuse a relay expectation.
+    // The served rows are the path proof: rows that say direct refuse a relay
+    // expectation. Tag 98 says relay so the settle passes; the rows disagree.
+    process.env.SIM_PEER_PATH = "relay";
     await assert.rejects(collect(parseConfig({ ...base, "expect-path": "relay", tag: "sim2" })), /dialed control row: path_kind "direct", expected "relay"/);
+    delete process.env.SIM_PEER_PATH;
     checks++;
 
     // The two ends must agree on the tallies (the join is by bytes, not by faith).
@@ -363,6 +372,17 @@ async function runSelfTest() {
       /did not settle within 1 s .*last seen "connected" on tag 98/,
     );
     delete process.env.SIM_PRESENCE;
+    rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
+    checks++;
+
+    // Presence alone is not ready: `up` on a relay path never settles a direct
+    // cohort (the S3 race), and the timeout names the path it saw.
+    process.env.SIM_PEER_PATH = "relay";
+    await assert.rejects(
+      collect(parseConfig({ ...base, tag: "sim-relay-path", "settle-timeout-s": "1" })),
+      /did not settle within 1 s .*last seen "up" on tag 98 with path "relay"; ready means "up" on "direct"/,
+    );
+    delete process.env.SIM_PEER_PATH;
     rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
     checks++;
 

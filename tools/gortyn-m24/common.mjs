@@ -205,7 +205,8 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Wait until this seat's tag-98 read says the mesh is up, a snapshot is
- * installed, and `peer` is `up`; returns the settle time in ms.
+ * installed, and `peer` is `up` on `expectPath`; returns the settle time in
+ * ms.
  *
  * `presence` on tag 98 is `up | degraded | gone` (proto/ipc.proto, an
  * append-only vocabulary) — never `connected`, which is a field of
@@ -214,14 +215,27 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * a path in trouble; the wait keeps going and the timeout names the word it
  * last saw, so a stuck fleet reads as itself and not as a slow settle.
  *
+ * Presence alone is not ready. After a restart the mesh re-establishes
+ * through the relay and upgrades to direct some 11–15 s later (the S3
+ * fleet sessions), so a direct cohort that dialed on `up` alone measured a
+ * relay path and refused the join at the row check. `expectPath` is the
+ * cohort's `--expect-path` and is REQUIRED — a caller that forgets it goes
+ * red on its own happy path rather than silently settling on presence.
+ * Tag 98's `path_kind` is `direct | relay | mixed | unknown` or null when
+ * never sampled; only an exact match is ready.
+ *
  * Both real-pair collectors restart the dialer's proxd and must agree on what
  * "ready" means — g5 required an installed epoch and g6 did not, so the same
  * fleet could settle under one and not the other and the committed evidence
  * would carry two definitions of a ready fleet.
  */
-export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
+export async function settleOnTag98({ testClient, stateDir, peer, timeoutS, expectPath }) {
+  if (!["direct", "relay"].includes(expectPath)) {
+    throw new Error(`settleOnTag98: expectPath must be direct|relay (got ${JSON.stringify(expectPath)})`);
+  }
   const t0 = performance.now();
   let seen = "absent";
+  let seenPath = "absent";
   for (;;) {
     let status = null;
     const r = runArgv([testClient, "--state-dir", stateDir, "fleet", "status"], { timeoutMs: 15_000 });
@@ -234,15 +248,19 @@ export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
     }
     const match = (status?.peers ?? []).find((p) => p.device_uuid === peer);
     seen = match == null ? "absent" : String(match.presence);
+    seenPath = match == null ? "absent" : String(match.path_kind ?? "unsampled");
     const ready =
       status != null &&
       status.enabled === true &&
       Number.isInteger(status.installed_epoch) &&
       status.installed_epoch > 0 &&
-      seen === "up";
+      seen === "up" &&
+      match.path_kind === expectPath;
     if (ready) return r3(performance.now() - t0);
     if (performance.now() - t0 > timeoutS * 1000) {
-      throw new Error(`the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} last seen "${seen}" on tag 98; ready means "up")`);
+      throw new Error(
+        `the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} last seen "${seen}" on tag 98 with path "${seenPath}"; ready means "up" on "${expectPath}")`,
+      );
     }
     await sleep(500);
   }

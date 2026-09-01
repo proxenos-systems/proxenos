@@ -82,6 +82,12 @@ run out of order measures a fleet that is not the one the record describes.
   verb (`launchctl kickstart -k gui/$(id -u)/systems.proxenos.dogfood` /
   `systemctl --user restart proxenos-dogfood`). The gap series is recorded to
   document exactly that.
+- **The settle after a restart waits for the cohort's path, not just
+  presence.** Tag 98 reports the peer `up` while the fresh connection is still
+  on the relay and upgrades to direct some 11–15 s later; `settleOnTag98`
+  keeps waiting until `path_kind` equals `--expect-path`, so the recorded
+  `settle_ms` includes that upgrade (the S3 sessions wrapped every restart in
+  an external `up direct` wait instead, and their `settle_ms` is the residual).
 - **VS Code Remote-SSH is a manual step**, not a leg: open a folder on the
   target, run a terminal, then copy the Remote-SSH output channel's
   **ProxyCommand lines only** into `<tag>-vscode.txt` — no addresses, no
