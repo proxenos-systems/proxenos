@@ -413,10 +413,14 @@
 </div>
 
 <!-- Always mounted, never conditional: gating it on a loaded frame would
-     shift everything below it the moment the first read lands. -->
+     shift everything below it the moment the first read lands. The copy
+     names the two live enforcement points and what each posture does at
+     them (ssh admission has no posture-off collapse: serving ssh is the
+     opt-in, the grant is the gate); it replaced the pre-enforcement
+     caveat that was actively wrong on the gortyn/2.4 fleet. -->
 <p class="note caveat">
   {daemon.status.connected && frame
-    ? "No enforcement point is wired in this build yet, so whatever the setting above says, nothing is refused on account of a grant today. Delivering a set and reading it back here is what makes arming safe when the first gate lands."
+    ? "Two enforcement points are live: inference egress (its verdict is honoured only at posture on; audit records and serves) and ssh admission on a serving seat (a stream without a covering grant is refused at off and on; audit records and admits). Delivering a set and reading it back here is what those seats enforce."
     : ""}
 </p>
 
@@ -568,7 +572,9 @@
           {#each visibleRecords as r (r.grant_id)}
             <tr>
               <td>
-                <span class="mono" title={r.grant_id}>{shortId(r.grant_id)}</span>
+                <!-- Whole, never shortened: two ids sharing an 8-char prefix
+                     rendered identically on the real fleet (M2.4 finding 10). -->
+                <span class="mono id-whole" title={r.grant_id}>{r.grant_id}</span>
               </td>
               <td>
                 {#if r.grant_class}
@@ -672,7 +678,7 @@
       {#each shownCards as r (r.grant_id)}
         <div class="binding-card">
           <h3>
-            <span class="mono" title={r.grant_id}>{shortId(r.grant_id)}</span>
+            <span class="mono id-whole" title={r.grant_id}>{r.grant_id}</span>
             <span class="muted">{r.grant_class ?? `class ${r.class_discriminant}`}</span>
             <!-- Inertness is marked ON the card, not only in the table's
                  hover text: a decoded card under a heading about what a
@@ -875,6 +881,12 @@
   .stale-slot {
     min-height: 3em;
     margin: 0 0 4px;
+  }
+
+  /* A grant id renders whole; it breaks inside the word rather than
+     widening its cell, so a long id never shifts the columns beside it. */
+  .id-whole {
+    overflow-wrap: anywhere;
   }
 
   /* Always mounted; reserved at four lines because it wraps to three or
