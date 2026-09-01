@@ -235,8 +235,25 @@ export function dialedLogLines(text, peer) {
 }
 
 /**
- * The join: samples in dial order ↔ rows in sequence order ↔ the last N
- * log lines. Every disagreement is a refusal — a cohort that is not
+ * Return only lines appended after the pre-run snapshot. A rotation,
+ * truncation, or rewritten prefix makes order attribution ambiguous, so the
+ * collection refuses instead of substituting an indistinguishable old tail.
+ */
+export function appendedDialedLogLines(before, after) {
+  if (after.length < before.length) {
+    throw new Error(`the dialing-seat log shrank during collection (${before.length} matching line(s) before, ${after.length} after)`);
+  }
+  for (let i = 0; i < before.length; i++) {
+    if (after[i].line !== before[i].line) {
+      throw new Error(`the dialing-seat log prefix changed during collection at matching line ${i + 1}`);
+    }
+  }
+  return after.slice(before.length);
+}
+
+/**
+ * The join: samples in dial order ↔ rows in sequence order ↔ the lines
+ * appended after the pre-run snapshot. Every disagreement is a refusal — a cohort that is not
  * cold-then-warm, a row whose bytes do not match its sample's shape, a
  * path that is not the expected one, a log line whose bytes differ.
  */
@@ -247,15 +264,14 @@ export function joinEvidence(samples, rows, lines, expectPath) {
         "another session to that seat ran during the collection (a ControlMaster, an open shell?)",
     );
   }
-  if (lines.length < rows.length) {
-    throw new Error(`${lines.length} ssh_stream_closed_dialed line(s) for the peer in the log, need ${rows.length}`);
+  if (lines.length !== rows.length) {
+    throw new Error(`${lines.length} new ssh_stream_closed_dialed line(s) for the peer but ${rows.length} row(s) were harvested`);
   }
-  const tail = lines.slice(lines.length - rows.length);
   const joined = [];
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const p = rows[i].payload;
-    const f = tail[i].fields;
+    const f = lines[i].fields;
     const where = `sample #${i + 1} (boot ${s.boot}, ${s.kind}) vs row seq ${rows[i].sequence}`;
     if (s.kind === "ssh") {
       if (!(p.bytes_up > 0)) throw new Error(`${where}: an ssh session sent nothing (bytes_up ${p.bytes_up}) — the order join is off`);
@@ -287,7 +303,7 @@ export function joinEvidence(samples, rows, lines, expectPath) {
       duration_ms: p.duration_ms,
       clean: p.clean,
       dial_us: dialUs,
-      log_line: tail[i].line,
+      log_line: lines[i].line,
     });
   }
   return joined;
@@ -330,6 +346,7 @@ export async function collect(cfg) {
   mkdirSync(cfg.outDir, { recursive: true });
   const started = nowIso();
   const seq0 = lastSequence(cfg);
+  const logBefore = dialedLogLines(logText(cfg), cfg.peer);
   const samples = [];
   const settleMs = [];
   for (let boot = 1; boot <= cfg.boots; boot++) {
@@ -362,7 +379,8 @@ export async function collect(cfg) {
   // give the daemon a moment before reading the chain.
   await sleep(1000);
   const rows = harvestDialed(cfg, seq0);
-  const lines = dialedLogLines(logText(cfg), cfg.peer);
+  const logAfter = dialedLogLines(logText(cfg), cfg.peer);
+  const lines = appendedDialedLogLines(logBefore, logAfter);
   if (lines.length === 0) {
     throw new Error(`no ssh_stream_closed_dialed lines for the peer in ${cfg.log ?? "the --log-cmd output"}: is the daemon logging at info and is this the dialing seat's log?`);
   }
@@ -400,6 +418,11 @@ append_row() { # bytes_up bytes_down
   printf '{"id":"r%s","sequence":%s,"timestamp":"%s","event_kind":"ssh.stream_closed","actor_user":null,"payload":{"peer_device_uuid":"%s","direction":"dialed","target_service":"ssh","bytes_up":%s,"bytes_down":%s,"duration_ms":5,"path_kind":"%s","clean":false,"dial_kind":"%s"}}\\n' \\
     "$seq" "$seq" "$(date -u +%FT%TZ)" "$PEER" "$1" "$2" "$path" "$kind" >>"$STATE/rows.jsonl"
   logdown="$2"; if [ "\${SIM_LOG_LIE:-}" = 1 ]; then logdown=$(( $2 + 1 )); fi
+  if [ "\${SIM_REWRITE_LOG:-}" = 1 ] && [ ! -e "$STATE/log-rewritten" ]; then
+    sed '1s/bytes_down=[0-9][0-9]*/bytes_down=999/' "$STATE/log.txt" >"$STATE/log.tmp"
+    mv "$STATE/log.tmp" "$STATE/log.txt"
+    : >"$STATE/log-rewritten"
+  fi
   # SIM_LOG_ANSI=1 paints the line the way tracing_subscriber's fmt does:
   # italic key, dimmed equals sign, coloured level: a real proxd log's shape.
   printf '%s %s ssh_stream_closed_dialed %s %s %s %s %s %s %s %s\\n' \\
@@ -520,6 +543,15 @@ async function runSelfTest() {
         assert.ok(!readFileSync(join(out, "sim-ansi-g5-log-lines.txt"), "utf8").includes("\x1b"), "the stored log lines are clean");
         checks++;
       }
+
+      // Rewriting an old matching line during the run must refuse. The old
+      // tail join ignored the changed prefix and consumed only the new tail,
+      // allowing an indistinguishable stale line to remain attributable.
+      process.env.SIM_REWRITE_LOG = "1";
+      await assert.rejects(collect(parseConfig({ ...base, tag: "sim-prefix-changed" })), /log prefix changed during collection/);
+      delete process.env.SIM_REWRITE_LOG;
+      rmSync(join(state, "log-rewritten"), { force: true });
+      checks++;
 
       // A log with no lines for the peer is a refusal (wrong path or level).
       writeFileSync(join(state, "empty.txt"), "nothing here\n");
