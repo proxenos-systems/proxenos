@@ -21,8 +21,10 @@
 // over the committed evidence.
 //
 // Exit 0 on success, 1 on a failed check, 2 on a usage error. Nothing in CI
-// or the gate runs this; it is the re-assembly step's check, and the 2.4
-// flips (one criterion each) re-run it after editing the deferred count.
+// or scripts/gate.sh runs this (node is not a gate prerequisite); panoptest's
+// `evidence` gate does, beside M2.4's validator. The 2.4 close flipped the
+// three deferred rows in place (one criterion each) and re-counted DEFERRED
+// to zero — `gate` keys are gone, and the partition must cover every row.
 // Zero-dependency; node >= 18 (`Array.prototype.at`), the rtt-probe floor.
 
 import assert from "node:assert/strict";
@@ -53,7 +55,7 @@ const EVIDENCE_FILES = [
   "g6-rtt-phases.jsonl",
 ];
 const CRITERIA = 11;
-const DEFERRED = 3;
+const DEFERRED = 0;
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
 // G5's per-session byte signature: line k of a boot is 5 + k bytes up
 // (crates/proxenos-daemon/tests/integration/ssh_e2e/baselines.rs `g5_line`)
@@ -351,7 +353,14 @@ function validateRecord(record) {
   assert(evaluated.every((criterion) => criterion.pass === true));
   const deferred = record.criteria.filter((criterion) => criterion.pass == null);
   assert.equal(deferred.length, DEFERRED);
+  // Vacuous at DEFERRED = 0 — kept so a row that regresses to `pass: null`
+  // is still held to the deferred shape.
   assert(deferred.every((criterion) => criterion.status.startsWith("deferred") && criterion.gate === "2.4"));
+  // The two halves cover the whole record: a status like "evaluated (2.4)"
+  // would fall out of BOTH filters and be counted by neither.
+  assert.equal(evaluated.length + deferred.length, CRITERIA, "every criterion is either evaluated or deferred");
+  // A flipped row sheds its `gate` key; none is left to point at a milestone.
+  assert(record.criteria.every((criterion) => !Object.hasOwn(criterion, "gate")), "no criterion carries a gate key after the 2.4 flips");
   return record;
 }
 

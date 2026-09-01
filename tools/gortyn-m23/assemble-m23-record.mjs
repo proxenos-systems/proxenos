@@ -15,7 +15,10 @@
 // This is a COLLECTION-TIME generator, not a byte-equality claim: once the
 // record is committed it is the hand-edited artifact — a 2.4 flip of a
 // deferred criterion edits that ONE criterion (the 171a3c8 discipline) and
-// re-counts, and this script is not re-run over it. Nothing here asserts a
+// re-counts, and this script is not re-run over it. (Done at the 2.4 close:
+// G2.loopback_only_per_node, G3.flip_stall and G6.relay_rtt were hand-flipped
+// in results/M2.3.jsonl; the template below still renders them deferred.)
+// Nothing here asserts a
 // latency; the asserts are the same causal ones the rigs make.
 //
 //   node tools/gortyn-m23/assemble-m23-record.mjs            # write M2.3.jsonl + print the digest
