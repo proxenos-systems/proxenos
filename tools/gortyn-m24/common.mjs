@@ -100,8 +100,16 @@ export const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
 
 /**
  * A finished `argv[0] argv[1..]` run: `{status, stdout, stderr}`; a spawn
- * failure (binary missing) throws. Callers decide what a nonzero status
- * means — for a probe it is a refusal, for `ssh … true` it is the sample.
+ * failure (binary missing, a timeout) throws. Callers decide what a nonzero
+ * status means — for a probe it is a refusal, for `ssh … true` it is the
+ * sample.
+ *
+ * A child that exits while its stdin is still being written surfaces as
+ * EPIPE with the exit status and both output pipes intact: that is the
+ * child's own outcome, not a spawn failure, and it is returned. An OpenSSH
+ * refusal against a 1 MiB `input` is exactly this shape, and throwing it
+ * away as `spawnSync ssh EPIPE` lost the refusal's stderr and the whole
+ * client matrix with it (M2.4 finding 6).
  */
 export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input, encoding = "utf8" } = {}) {
   const r = spawnSync(argv[0], argv.slice(1), {
@@ -112,7 +120,8 @@ export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input, encoding =
     input,
     maxBuffer: 64 * 1024 * 1024,
   });
-  if (r.error != null) throw new Error(`${argv[0]}: ${r.error.message}`);
+  const diedMidWrite = r.error?.code === "EPIPE" && (r.status != null || r.signal != null);
+  if (r.error != null && !diedMidWrite) throw new Error(`${argv[0]}: ${r.error.message}`);
   const empty = encoding === "buffer" ? Buffer.alloc(0) : "";
   return { status: r.status, signal: r.signal, stdout: r.stdout ?? empty, stderr: r.stderr ?? empty };
 }

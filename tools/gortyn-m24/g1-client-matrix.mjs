@@ -158,7 +158,9 @@ export function runLegs(cfg, work) {
           status: same ? "pass" : "fail",
           exit_code: r.status,
           bytes: payload.length,
-          detail: same ? "" : `got ${back.length} bytes back (sha ${sha256(back) === digest ? "equal" : "differs"}): ${r.stderr.toString().trim().split("\n")[0] ?? ""}`,
+          // The FULL stderr, one line: OpenSSH's refusal comes after its
+          // known-hosts chatter, and the first line alone hid it.
+          detail: same ? "" : `got ${back.length} bytes back (sha ${sha256(back) === digest ? "equal" : "differs"}): ${r.stderr.toString().trim().split("\n").join(" | ")}`,
         };
       }),
     ),
@@ -188,7 +190,7 @@ export function runLegs(cfg, work) {
       timed(() => {
         const batch = `put ${local} ${remoteBase}.sftp\nget ${remoteBase}.sftp ${got}\n`;
         const r = runArgv(["sftp", ...flags(cfg), "-b", "-", cfg.alias], { input: batch });
-        if (r.status !== 0) return { status: "fail", exit_code: r.status, detail: r.stderr.trim().split("\n")[0] ?? "" };
+        if (r.status !== 0) return { status: "fail", exit_code: r.status, detail: r.stderr.trim().split("\n").join(" | ") };
         let ok = false;
         try {
           ok = sha256(readFileSync(got)) === digest;
@@ -317,6 +319,9 @@ function writeShims(dir) {
     `while [ $# -gt 0 ]; do case "$1" in -F|-o) shift 2 ;; -*) shift ;; *) break ;; esac; done
 alias="$1"; shift
 [ "$alias" = "sim-target" ] || { echo "unknown alias $alias" >&2; exit 255; }
+# A key refusal, in OpenSSH's two-line shape, BEFORE stdin is read: against a
+# 1 MiB payload the parent's stdin write outlives the child (a real EPIPE).
+if [ "\${SIM_DENY:-}" = 1 ]; then printf "Warning: Permanently added '%s.mesh' (ED25519) to the list of known hosts.\\ndustin@sim-target: Permission denied (publickey).\\n" "$alias" >&2; exit 255; fi
 # Corruption keeps the LENGTH: one byte flipped in place, so only the sha can tell.
 if [ "$*" = cat ] && [ "\${SIM_CORRUPT:-}" = 1 ]; then python3 -c 'import sys; b = bytearray(sys.stdin.buffer.read()); b[10] ^= 0xff; sys.stdout.buffer.write(bytes(b))'; exit 0; fi
 exec /bin/sh -c "$*"
@@ -382,6 +387,18 @@ function runSelfTest() {
     assert.equal(fail.legs[0].status, "fail");
     assert.equal(fail.legs[0].exit_code, 255);
     assert.equal(fail.all_passed, false);
+    checks++;
+
+    // A key refusal against the real payload size (finding 6): the child
+    // exits before reading stdin, the 1 MiB write hits EPIPE, and the leg
+    // must render `fail` carrying OpenSSH's full stderr — not throw
+    // `spawnSync ssh EPIPE` and lose the matrix.
+    process.env.SIM_DENY = "1";
+    const denied = collect(parseConfig({ ...base, tag: "sim-denied", "size-bytes": "1048576" }));
+    delete process.env.SIM_DENY;
+    assert.equal(denied.all_passed, false);
+    assert.deepEqual(denied.legs.slice(0, 2).map((l) => [l.leg, l.status, l.exit_code]), [["ssh-true", "fail", 255], ["ssh-cat-roundtrip", "fail", 255]]);
+    assert.match(denied.legs[1].detail, /Permission denied \(publickey\)/, JSON.stringify(denied.legs[1]));
     checks++;
 
     // An --ssh-config path with a SPACE (the macOS app-bundle shape) must
