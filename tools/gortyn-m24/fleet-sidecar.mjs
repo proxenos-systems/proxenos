@@ -16,15 +16,16 @@
 //   fleet-sidecar.mjs --leg NAME --out FILE --tree-identity FILE
 //                     --started ISO --ended ISO --evidence-files 'a b'
 //                     --seat 'name os target|local' [--seat ...]
-//                     [--note TEXT]... [--probe-cmd CMD]
+//                     [--note TEXT]...
 //   fleet-sidecar.mjs --self-test
 //
-// `--probe-cmd CMD` is the self-test seam: `/bin/sh -c CMD -- name os probe`
-// answers instead of the real probe. Targets never reach the sidecar —
-// a seat records only whether it was probed in place or over ssh.
+// Tests inject a canned probe through the exported build function; there is no
+// collection-time CLI seam that can replace a real seat observation. Targets
+// never reach the sidecar — a seat records only whether it was probed in place
+// or over ssh.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,8 +80,13 @@ export function compareIso(left, right) {
 export const PROBES = {
   kernel: "uname -sr",
   ssh: "ssh -V 2>&1",
-  proxd_current: "readlink ~/.proxenos/selfhost/bin/current 2>/dev/null || echo NONE",
-  node: "node --version 2>/dev/null || echo none",
+  // Missing is an honest answer; a regular file where `current` must be a
+  // symlink, or a readlink failure, is inconclusive and must fail the sidecar.
+  proxd_current:
+    'current="$HOME/.proxenos/selfhost/bin/current"; if [ -L "$current" ]; then readlink "$current"; elif [ -e "$current" ]; then echo "current exists but is not a symlink" >&2; exit 1; else echo NONE; fi',
+  // `command -v` distinguishes an absent runtime from an executable that was
+  // found but failed. `node --version || echo none` laundered the latter.
+  node: "if command -v node >/dev/null 2>&1; then node --version; else echo none; fi",
 };
 
 export function parseSeat(spec) {
@@ -194,7 +200,7 @@ export function buildSidecar(options, { probeCmd = null } = {}) {
   requireOptions(
     options,
     ["leg", "out", "tree-identity", "started", "ended", "evidence-files", "seat"],
-    ["note", "probe-cmd"],
+    ["note"],
   );
   const leg = oneLine(options.leg, "--leg");
   if (!/^[A-Za-z0-9._-]+$/.test(leg)) throw new Error("--leg must match [A-Za-z0-9._-]+");
@@ -208,7 +214,7 @@ export function buildSidecar(options, { probeCmd = null } = {}) {
     seats[seat.name] = {
       os: seat.os,
       probed: seat.target == null ? "local" : "ssh",
-      ...probeSeat(seat, probeCmd ?? options["probe-cmd"] ?? null),
+      ...probeSeat(seat, probeCmd),
     };
   }
   const sidecar = {
@@ -256,6 +262,32 @@ function runSelfTest() {
     assert.deepEqual(sidecar.evidence_files, ["M2.4-thor-g5.json", "M2.4-thor-g5-rows.jsonl"]);
     assert.deepEqual(sidecar.notes, ["posture off everywhere"]);
     assert.equal(JSON.stringify(sidecar).includes("dustin@odin"), false, "targets never reach the sidecar");
+    checks++;
+
+    // A collection has no public canned-probe option. The injectable
+    // argument above is an in-process test affordance, not parsed CLI state.
+    // On the pre-fix code this builds a completely fabricated sidecar.
+    assert.throws(
+      () => buildSidecar({ ...base, "probe-cmd": canned }),
+      /unknown option: --probe-cmd/,
+    );
+    checks++;
+
+    // `none`/`NONE` means the program or symlink is genuinely absent. A
+    // present executable that fails, or a non-symlink `current`, is a failed
+    // probe and must not be normalized into absence.
+    const failBin = join(dir, "fail-bin");
+    const fakeHome = join(dir, "fake-home");
+    const currentDir = join(fakeHome, ".proxenos", "selfhost", "bin");
+    mkdirSync(failBin, { recursive: true });
+    mkdirSync(currentDir, { recursive: true });
+    const failedNode = join(failBin, "node");
+    writeFileSync(failedNode, "#!/bin/sh\nexit 7\n");
+    chmodSync(failedNode, 0o755);
+    writeFileSync(join(currentDir, "current"), "not a symlink\n");
+    const probeEnv = { ...process.env, HOME: fakeHome, PATH: `${failBin}:/usr/bin:/bin` };
+    assert.equal(runShell(PROBES.node, { env: probeEnv }).status, 7);
+    assert.equal(runShell(PROBES.proxd_current, { env: probeEnv }).status, 1);
     checks++;
 
     // A probe that fails, wraps, or answers nothing is refused, never recorded.
