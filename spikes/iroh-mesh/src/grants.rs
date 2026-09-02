@@ -26,8 +26,8 @@ use proxenos_grants::{
     encode_binding, mint_compare,
 };
 use proxenos_mesh_cert::{
-    GRANT_SET_MAX_RECORDS, GrantRecordPayload, GrantSet, GrantSetPayload, resolve_grant_profile,
-    resolve_mint_current_grant_profile,
+    GRANT_SET_MAX_RECORDS, GrantRecordPayload, GrantSet, GrantSetPayload, VerifiedGrantRecord,
+    resolve_grant_profile, resolve_mint_current_grant_profile,
 };
 
 /// The rail-wide integer ceiling: every integer in a ceremony request must be
@@ -150,6 +150,37 @@ impl GrantRecordRow {
             human_in_loop: self.human_in_loop,
         })
     }
+}
+
+/// Render one signature-verified record for the ceremony's offline semantic
+/// read-back. The record's lower bound is a guaranteed-live instant for every
+/// verified non-empty window; entering through that instant preserves the
+/// [`VerifiedGrantRecord::valid_at`] gate without pretending that read-back is
+/// an authorization decision at the operator's current wall clock.
+///
+/// The opaque binding is decoded through the production class/profile codec.
+/// A binding that the codec refuses makes the whole record unrenderable: a
+/// partial record would hide an authorization dimension from the operator.
+pub fn verified_record_to_json(record: &VerifiedGrantRecord) -> anyhow::Result<serde_json::Value> {
+    let current = record
+        .valid_at(record.not_before_unix())
+        .ok_or_else(|| anyhow!("verified grant {:?} has no live instant", record.grant_id()))?;
+    let class = GrantClass::from_discriminant(current.class())
+        .map_err(|e| anyhow!("grant {:?}: class: {e}", current.grant_id()))?;
+    let binding = decode_binding(current.profile(), current.binding())
+        .map_err(|e| anyhow!("grant {:?}: binding: {e}", current.grant_id()))?;
+
+    Ok(serde_json::json!({
+        "grant_id": current.grant_id(),
+        "subject_user": current.subject_user(),
+        "seat_device_uuid": current.seat_device_uuid(),
+        "class": class.as_str(),
+        "binding": binding_to_v5_json(&binding),
+        "not_before_unix": current.not_before_unix(),
+        "expires_at_unix": current.expires_at_unix(),
+        "use_count": current.use_count(),
+        "human_in_loop": current.human_in_loop(),
+    }))
 }
 
 fn binding_to_v5_json(binding: &Binding) -> serde_json::Value {
@@ -1015,5 +1046,216 @@ mod tests {
         assert_eq!(rendered.as_object().unwrap().len(), 9);
         assert_eq!(rendered["use_count"], json!(500));
         assert_eq!(rendered["human_in_loop"], json!(true));
+    }
+
+    #[test]
+    fn verified_readback_renders_the_closed_schema_for_all_three_bindings() {
+        let rows = [
+            GrantRecordRow {
+                grant_id: "admit-peer".into(),
+                subject_user: USER.into(),
+                seat_device_uuid: SEAT.into(),
+                class: GrantClass::SshAdmission,
+                binding: Binding::SshAdmissionV1(SshAdmissionBindingV1 {
+                    dialer_device_uuids: vec![PEER.into()],
+                    target_services: vec!["ssh".into()],
+                }),
+                not_before_unix: NOW,
+                expires_at_unix: NOW + DAY,
+                use_count: None,
+                human_in_loop: false,
+            },
+            GrantRecordRow {
+                grant_id: "sign-for-peer".into(),
+                subject_user: USER.into(),
+                seat_device_uuid: SEAT.into(),
+                class: GrantClass::SshSigning,
+                binding: Binding::SshSigningV1(SshSigningBindingV1 {
+                    allow_self_requester: true,
+                    requester_device_uuids: vec![PEER.into()],
+                    key_fingerprints: vec![KEY_FP.into()],
+                    kinds: vec!["sshsig".into(), "userauth".into()],
+                    any_user: false,
+                    users: vec!["alice".into()],
+                    any_destination: false,
+                    dest_hostkey_fingerprints: vec![KEY_FP.into()],
+                    allow_unbound_destination: true,
+                    sshsig_namespaces: vec!["git".into()],
+                }),
+                not_before_unix: NOW,
+                expires_at_unix: NOW + DAY,
+                use_count: Some(23),
+                human_in_loop: true,
+            },
+            GrantRecordRow {
+                grant_id: "egress-model".into(),
+                subject_user: USER.into(),
+                seat_device_uuid: SEAT.into(),
+                class: GrantClass::InferenceEgress,
+                binding: Binding::InferenceEgressV1(InferenceEgressBindingV1 {
+                    provider_scopes: vec![ProviderScopeV1 {
+                        provider: "openai_compatible".into(),
+                        any_endpoint_host: false,
+                        endpoint_host: "api.groq.com".into(),
+                        any_model: false,
+                        models: vec!["alpha".into(), "zeta".into()],
+                    }],
+                    any_request_class: false,
+                    request_classes: vec!["frontier".into(), "small".into()],
+                }),
+                not_before_unix: NOW,
+                expires_at_unix: NOW + DAY,
+                use_count: Some(7),
+                human_in_loop: false,
+            },
+        ];
+
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let records = rows
+            .iter()
+            .map(|row| {
+                let profile = resolve_mint_current_grant_profile(row.class.discriminant())
+                    .expect("class has a mint-current profile");
+                root.mint_grant_record(profile, row.to_payload().expect("payload"))
+                    .expect("mint record")
+            })
+            .collect();
+        let set = root
+            .sign_grant_set(
+                proxenos_mesh_cert::GRANT_SET_PROFILE_V1,
+                8,
+                NOW,
+                None,
+                Some(3600),
+                records,
+            )
+            .expect("sign set");
+        let verified = proxenos_mesh_cert::verify_grant_set(&set, &root.root_public_sec1(), SEAT)
+            .expect("verify set");
+        let rendered = verified
+            .records()
+            .iter()
+            .map(verified_record_to_json)
+            .collect::<anyhow::Result<Vec<_>>>()
+            .expect("render every verified record");
+
+        assert_eq!(
+            rendered,
+            vec![
+                json!({
+                    "grant_id": "admit-peer",
+                    "subject_user": USER,
+                    "seat_device_uuid": SEAT,
+                    "class": "ssh-admission",
+                    "binding": {
+                        "dialer_device_uuids": [PEER],
+                        "target_services": ["ssh"],
+                    },
+                    "not_before_unix": NOW,
+                    "expires_at_unix": NOW + DAY,
+                    "use_count": null,
+                    "human_in_loop": false,
+                }),
+                json!({
+                    "grant_id": "sign-for-peer",
+                    "subject_user": USER,
+                    "seat_device_uuid": SEAT,
+                    "class": "ssh-signing",
+                    "binding": {
+                        "allow_self_requester": true,
+                        "requester_device_uuids": [PEER],
+                        "key_fingerprints": [KEY_FP],
+                        "kinds": ["sshsig", "userauth"],
+                        "any_user": false,
+                        "users": ["alice"],
+                        "any_destination": false,
+                        "dest_hostkey_fingerprints": [KEY_FP],
+                        "allow_unbound_destination": true,
+                        "sshsig_namespaces": ["git"],
+                    },
+                    "not_before_unix": NOW,
+                    "expires_at_unix": NOW + DAY,
+                    "use_count": 23,
+                    "human_in_loop": true,
+                }),
+                json!({
+                    "grant_id": "egress-model",
+                    "subject_user": USER,
+                    "seat_device_uuid": SEAT,
+                    "class": "inference-egress",
+                    "binding": {
+                        "provider_scopes": [{
+                            "provider": "openai_compatible",
+                            "any_endpoint_host": false,
+                            "endpoint_host": "api.groq.com",
+                            "any_model": false,
+                            "models": ["alpha", "zeta"],
+                        }],
+                        "any_request_class": false,
+                        "request_classes": ["frontier", "small"],
+                    },
+                    "not_before_unix": NOW,
+                    "expires_at_unix": NOW + DAY,
+                    "use_count": 7,
+                    "human_in_loop": false,
+                }),
+            ]
+        );
+        assert_eq!(rendered[0]["binding"].as_object().unwrap().len(), 2);
+        assert_eq!(rendered[1]["binding"].as_object().unwrap().len(), 10);
+        assert_eq!(rendered[2]["binding"].as_object().unwrap().len(), 3);
+        assert_eq!(
+            rendered[2]["binding"]["provider_scopes"][0]
+                .as_object()
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    #[test]
+    fn verified_readback_refuses_a_binding_rejected_by_the_production_codec() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let profile = resolve_mint_current_grant_profile(GrantClass::SshAdmission.discriminant())
+            .expect("mint-current admission profile");
+        let record = root
+            .mint_grant_record(
+                profile,
+                GrantRecordPayload {
+                    format_version: profile.format_version(),
+                    grant_id: "malformed-binding".into(),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::SshAdmission.discriminant(),
+                    // An incomplete length-delimited protobuf field: accepted
+                    // as opaque bytes by mesh-cert, refused by the production
+                    // class binding codec during semantic read-back.
+                    binding: vec![0x0a],
+                    not_before_unix: NOW,
+                    expires_at_unix: NOW + DAY,
+                    use_count: None,
+                    human_in_loop: false,
+                },
+            )
+            .expect("mesh-cert deliberately treats the binding as opaque");
+        let set = root
+            .sign_grant_set(
+                proxenos_mesh_cert::GRANT_SET_PROFILE_V1,
+                9,
+                NOW,
+                None,
+                None,
+                vec![record],
+            )
+            .expect("sign set");
+        let verified = proxenos_mesh_cert::verify_grant_set(&set, &root.root_public_sec1(), SEAT)
+            .expect("opaque binding does not invalidate the mesh-cert record");
+        assert_eq!(verified.records().len(), 1);
+
+        let err = verified_record_to_json(&verified.records()[0])
+            .expect_err("production binding decode must refuse semantic read-back")
+            .to_string();
+        assert!(err.contains("malformed grant binding"), "{err}");
+        assert!(err.contains("malformed-binding"), "{err}");
     }
 }
