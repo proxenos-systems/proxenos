@@ -42,6 +42,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { assertIso, parseTracingFields, readJson, readJsonl, stats } from "./common.mjs";
+import { compareIso, validateSidecar } from "./fleet-sidecar.mjs";
 
 /** The criterion ids, in record order. Fixed so collector, assembler and validator agree. */
 export const CRITERIA_IDS = [
@@ -1095,31 +1096,29 @@ function deriveG6(ctx, tag, expectPath) {
 // ---- provenance: the per-fleet-session sidecars ----
 function readSidecars(dir, o) {
   const sidecars = {};
+  const legs = new Set();
   for (const name of o.sidecars) {
     const path = join(dir, name);
     assert(existsSync(path), `missing run sidecar: ${name}`);
-    const s = readJson(path);
-    assert(typeof s.leg === "string" && s.leg !== "", `${name}: leg`);
-    assertIso(s.started, `${name}.started`);
-    assertIso(s.ended, `${name}.ended`);
-    assert(/^[0-9a-f]{7,40}$/.test(s.tools?.head ?? ""), `${name}: tools.head is a git sha`);
-    assert(Array.isArray(s.tools.dirty), `${name}: tools.dirty`);
-    assert(
-      typeof s.tools.tree_clean === "boolean" || s.tools.tree_clean === "unknown",
-      `${name}: tools.tree_clean`,
-    );
-    if (typeof s.tools.tree_clean === "boolean") {
-      assert.equal(s.tools.tree_clean, s.tools.dirty.length === 0, `${name}: tree_clean contradicts the dirty paths`);
-    }
+    const s = validateSidecar(readJson(path));
+    assert(!legs.has(s.leg), `${name}: duplicate sidecar leg ${s.leg}`);
+    legs.add(s.leg);
     if (!o.allowDirty) {
       // This record's standard: the numbers were collected on a committed tree.
       assert.equal(s.tools.tree_clean, true, `${name}: the collection tree must be clean`);
     }
-    assert(Object.keys(s.seats ?? {}).length >= 1, `${name}: no seats probed`);
-    assert(Array.isArray(s.evidence_files) && s.evidence_files.length >= 1, `${name}: evidence_files`);
     sidecars[name] = s;
   }
   same(Object.values(sidecars).map((s) => s.tools.head), "the tools HEAD across the fleet sessions");
+  const chronological = Object.entries(sidecars).sort(([, a], [, b]) => compareIso(a.started, b.started));
+  for (let i = 1; i < chronological.length; i++) {
+    const [previousName, previous] = chronological[i - 1];
+    const [name, current] = chronological[i];
+    assert(
+      compareIso(previous.ended, current.started) <= 0,
+      `${name}: session starts before ${previousName} ended`,
+    );
+  }
   return sidecars;
 }
 
@@ -1128,6 +1127,7 @@ function provenance(sidecars) {
   for (const s of Object.values(sidecars)) {
     for (const [name, seat] of Object.entries(s.seats)) {
       const entry = (seats[name] ??= { os: seat.os, kernel: new Set(), ssh: new Set(), proxd: new Set(), node: new Set() });
+      assert.equal(entry.os, seat.os, `${name}: os changes across fleet sidecars`);
       entry.kernel.add(seat.kernel);
       entry.ssh.add(seat.ssh);
       // A basename: the state dir's absolute path is operator-local, the

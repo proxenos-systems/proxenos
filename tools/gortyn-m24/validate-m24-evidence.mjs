@@ -37,9 +37,21 @@
 // Zero-dependency; node >= 18.
 
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseOptions, readJson, requireOptions, stats } from "./common.mjs";
@@ -52,6 +64,47 @@ const RESULTS = join(HERE, "..", "..", "docs", "prds", "gortyn", "results");
 const COMMITTED_TRANSCRIPTS = join(RESULTS, "transcripts");
 const COMMITTED_RECORD = join(RESULTS, "M2.4.jsonl");
 const COMMITTED_NARRATIVE = join(RESULTS, "M2.4-real-fleet.md");
+const COMMITTED_EVIDENCE_ROOT = "ab1d95103a428cf2910877d0da5b974db04ce5c0395a3c960208778aabf03c65";
+const COLLECTION_HEAD = "e02e0a54560f768ecf6c9934ce644ac1184967a6";
+const STANDING_SIDECAR_MANIFEST = {
+  "M2.4-s3-run.json": {
+    leg: "s3-lan",
+    started: "2026-08-29T23:19:23Z",
+    ended: "2026-08-31T18:51:42Z",
+    head: COLLECTION_HEAD,
+    evidence_count: 42,
+    seats: {
+      thor: { os: "macos", probed: "local" },
+      odin: { os: "linux", probed: "ssh" },
+      frigg: { os: "linux", probed: "ssh" },
+      fulla: { os: "macos", probed: "ssh" },
+    },
+  },
+  "M2.4-s4-run.json": {
+    leg: "s4-tethered",
+    started: "2026-08-31T20:24:00Z",
+    ended: "2026-08-31T21:06:54Z",
+    head: COLLECTION_HEAD,
+    evidence_count: 24,
+    seats: {
+      thor: { os: "macos", probed: "local" },
+      odin: { os: "linux", probed: "ssh" },
+    },
+  },
+  "M2.4-s5-run.json": {
+    leg: "s5-ceremony2-flips",
+    started: "2026-09-01T18:46:06Z",
+    ended: "2026-09-01T19:56:22Z",
+    head: COLLECTION_HEAD,
+    evidence_count: 29,
+    seats: {
+      thor: { os: "macos", probed: "local" },
+      odin: { os: "linux", probed: "ssh" },
+      frigg: { os: "linux", probed: "ssh" },
+      fulla: { os: "macos", probed: "ssh" },
+    },
+  },
+};
 
 class UsageError extends Error {}
 
@@ -178,14 +231,75 @@ export function checkPartition(record) {
   return { evaluated: evaluated.length, deferred: deferred.length, failed, bracketUnmet, hard };
 }
 
+/** Every M2.4 directory entry is a regular file, with exactly three sidecars. */
+export function inspectEvidenceDirectory(dir) {
+  const names = readdirSync(dir).filter((name) => name.startsWith("M2.4-")).sort();
+  assert(names.length > 0, `${dir}: no M2.4 evidence files`);
+  for (const name of names) {
+    const stat = lstatSync(join(dir, name));
+    assert(stat.isFile() && !stat.isSymbolicLink(), `${name}: M2.4 evidence must be a regular file, never a symlink`);
+  }
+  const sidecarSet = new Set(SIDECARS);
+  const diskSidecars = names.filter((name) => /^M2\.4-s[0-9]+-run\.json$/.test(name));
+  assert.deepEqual(diskSidecars, [...SIDECARS].sort(), "the on-disk M2.4 sidecars are not the exact three-session set");
+  return {
+    names,
+    payloads: names.filter((name) => !sidecarSet.has(name)),
+  };
+}
+
 /**
- * Every transcript the derivation read is claimed by exactly ONE sidecar, and
- * every file a sidecar claims is on disk. A session legitimately produces
- * evidence the derivation does not parse — the phone screenshots, the offline
- * verify JSON — so a claimed-but-unread file is not an error; a claimed-but-
- * ABSENT one is a provenance claim with nothing behind it.
+ * One root over the exact file set. Hashing each file before framing its
+ * basename makes the boundary unambiguous without loading all 98 files into
+ * one buffer; sorted names make it platform-independent.
  */
-export function checkEvidencePartition(files, sidecars, dir) {
+export function evidenceContentRoot(dir, names) {
+  const root = createHash("sha256");
+  for (const name of [...names].sort()) {
+    const fileHash = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
+    root.update(name);
+    root.update("\0");
+    root.update(fileHash);
+    root.update("\n");
+  }
+  return root.digest("hex");
+}
+
+export function checkEvidenceContentRoot(dir, names, expected) {
+  const actual = evidenceContentRoot(dir, names);
+  assert.equal(actual, expected, "the canonical M2.4 evidence content root changed");
+  return actual;
+}
+
+function sidecarManifest(sidecars) {
+  return Object.fromEntries(SIDECARS.map((name) => {
+    const sidecar = sidecars[name];
+    assert(sidecar != null, `missing standing sidecar ${name}`);
+    return [name, {
+      leg: sidecar.leg,
+      started: sidecar.started,
+      ended: sidecar.ended,
+      head: sidecar.tools.head,
+      evidence_count: sidecar.evidence_files.length,
+      seats: Object.fromEntries(Object.entries(sidecar.seats).map(([seat, value]) => [
+        seat,
+        { os: value.os, probed: value.probed },
+      ])),
+    }];
+  }));
+}
+
+export function checkSidecarManifest(sidecars, expected = STANDING_SIDECAR_MANIFEST) {
+  assert.deepEqual(sidecarManifest(sidecars), expected, "the standing fleet-session manifest changed");
+}
+
+/**
+ * Every payload on disk is claimed by exactly ONE sidecar. A session
+ * legitimately produces evidence the derivation does not parse — the phone
+ * screenshots and offline verify JSON — but it is still part of the exact
+ * disk/claim partition and the independent content root.
+ */
+export function checkEvidencePartition(files, sidecars, dir, inventory = inspectEvidenceDirectory(dir)) {
   const owners = new Map();
   for (const [name, sidecar] of Object.entries(sidecars)) {
     for (const file of sidecar.evidence_files) {
@@ -197,17 +311,33 @@ export function checkEvidencePartition(files, sidecars, dir) {
   }
   const unlisted = files.filter((f) => !owners.has(f));
   assert.equal(unlisted.length, 0, `read but listed in no sidecar's evidence_files: ${unlisted.join(", ")}`);
+  const unclaimed = inventory.payloads.filter((file) => !owners.has(file));
+  assert.equal(unclaimed.length, 0, `M2.4 payload on disk but claimed by no sidecar: ${unclaimed.join(", ")}`);
+  const notPayload = [...owners.keys()].filter((file) => !inventory.payloads.includes(file));
+  assert.equal(notPayload.length, 0, `sidecar claim is not an on-disk M2.4 payload: ${notPayload.join(", ")}`);
+  assert.equal(owners.size, inventory.payloads.length, "the M2.4 disk/sidecar payload partition is not exact");
+  return owners.size;
 }
 
 export function runValidation(cfg) {
+  const inventory = inspectEvidenceDirectory(cfg.transcripts);
   const committed = readOneJsonLine(cfg.record);
   const options = optionsFromRecord(committed, cfg.allowDirty);
   const { record, files, sidecars } = deriveRecord(cfg.transcripts, options);
   compareRecords(record, committed);
   const partition = checkPartition(committed);
-  checkEvidencePartition(files, sidecars, cfg.transcripts);
+  const claimedPayloads = checkEvidencePartition(files, sidecars, cfg.transcripts, inventory);
   const head = Object.values(sidecars)[0].tools.head;
   assert(committed.pin.includes(head), "the record's pin does not name the collection HEAD");
+  let contentRoot = evidenceContentRoot(cfg.transcripts, inventory.names);
+  if (resolve(cfg.transcripts) === resolve(COMMITTED_TRANSCRIPTS)) {
+    checkSidecarManifest(sidecars);
+    contentRoot = checkEvidenceContentRoot(
+      cfg.transcripts,
+      inventory.names,
+      COMMITTED_EVIDENCE_ROOT,
+    );
+  }
   const narrative = readFileSync(cfg.narrative, "utf8");
   assert(narrative.includes("assemble-m24-record.mjs"), "the narrative names the assembler (assembly provenance)");
   assert(narrative.includes("M2.4.jsonl"), "the narrative points at the record");
@@ -215,7 +345,8 @@ export function runValidation(cfg) {
     `M2.4 evidence validation: ${committed.criteria.length} criteria ` +
     `(${partition.evaluated} evaluated, ${partition.deferred} deferred, ${partition.failed.length} unmet: ` +
     `${partition.bracketUnmet.length} proposed bracket(s) retained as findings, ${partition.hard.length} hard; verdict ${committed.verdict}), ` +
-    `${files.length} transcript(s) across ${Object.keys(sidecars).length} sidecars on ${head.slice(0, 7)}, ` +
+    `${files.length} derived transcript(s) from ${claimedPayloads} payload(s) across ` +
+    `${Object.keys(sidecars).length} sidecars on ${head.slice(0, 7)}, content root ${contentRoot.slice(0, 12)}, ` +
     `re-derived and byte-equal to the committed record\n`
   );
 }
@@ -830,6 +961,24 @@ function runSelfTest() {
     assert.throws(() => runValidation(twice.cfg), /belongs to ONE fleet session/);
     checks++;
 
+    // The partition is two-sided and path-safe: an orphan on disk, a path
+    // escape in a sidecar, or a symlink masquerading as evidence all refuse
+    // before a convenient subset can be re-derived.
+    const orphan = build();
+    writeFileSync(join(orphan.cfg.transcripts, "M2.4-orphan.json"), "{}\n");
+    assert.throws(() => runValidation(orphan.cfg), /payload on disk but claimed by no sidecar: M2\.4-orphan\.json/);
+    const escaped = build();
+    const escapedSidecar = readJson(join(escaped.cfg.transcripts, SIDECARS[0]));
+    escapedSidecar.evidence_files[0] = "../M2.4.jsonl";
+    writeFileSync(join(escaped.cfg.transcripts, SIDECARS[0]), `${JSON.stringify(escapedSidecar, null, 2)}\n`);
+    assert.throws(() => runValidation(escaped.cfg), /safe M2\.4 basename/);
+    const linked = build();
+    const linkedName = "M2.4-g2-scan-gate.txt";
+    rmSync(join(linked.cfg.transcripts, linkedName));
+    symlinkSync(linked.cfg.record, join(linked.cfg.transcripts, linkedName));
+    assert.throws(() => runValidation(linked.cfg), /must be a regular file, never a symlink/);
+    checks++;
+
     // A sidecar claiming a file nobody committed: a provenance claim with
     // nothing behind it. (Claimed-but-UNREAD is fine — the phone screenshots
     // and the offline verify JSON are evidence the derivation never parses.)
@@ -840,6 +989,30 @@ function runSelfTest() {
     assert.throws(() => runValidation(phantom.cfg), /lists M2\.4-e20-phone-approval\.png in evidence_files, but no such file is committed/);
     writeFileSync(join(phantom.cfg.transcripts, "M2.4-e20-phone-approval.png"), "not really a png\n");
     assert.match(runValidation(phantom.cfg), /byte-equal to the committed record/, "a committed but unparsed artifact is legitimate evidence");
+    const phantomInventory = inspectEvidenceDirectory(phantom.cfg.transcripts);
+    const phantomRoot = evidenceContentRoot(phantom.cfg.transcripts, phantomInventory.names);
+    appendFileSync(join(phantom.cfg.transcripts, "M2.4-e20-phone-approval.png"), "changed underneath the record\n");
+    assert.throws(
+      () => checkEvidenceContentRoot(phantom.cfg.transcripts, phantomInventory.names, phantomRoot),
+      /canonical M2\.4 evidence content root changed/,
+    );
+    checks++;
+
+    // The standing manifest is independent of whatever internally coherent
+    // values a sidecar presents. Swapping a session identity cannot rewrite
+    // the expected leg/window/seat assignment along with itself.
+    const manifestFixture = build();
+    const manifestSidecars = Object.fromEntries(SIDECARS.map((name) => [
+      name,
+      readJson(join(manifestFixture.cfg.transcripts, name)),
+    ]));
+    const expectedManifest = sidecarManifest(manifestSidecars);
+    checkSidecarManifest(manifestSidecars, expectedManifest);
+    manifestSidecars[SIDECARS[0]].leg = manifestSidecars[SIDECARS[1]].leg;
+    assert.throws(
+      () => checkSidecarManifest(manifestSidecars, expectedManifest),
+      /standing fleet-session manifest changed/,
+    );
     checks++;
 
     // A derivation parameter missing: the re-derivation would silently fall
