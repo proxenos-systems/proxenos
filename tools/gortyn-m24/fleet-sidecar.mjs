@@ -179,6 +179,8 @@ function runSelfTest() {
     assert.throws(() => buildSidecar({ ...base, seat: ["thor macos local", "thor macos local"] }, { probeCmd: canned }), /listed twice/);
     assert.throws(() => buildSidecar({ ...base, seat: ["odin linux 'a b'"] }, { probeCmd: canned }), /want 'name os target\|local'|must match/);
     assert.throws(() => buildSidecar({ ...base, ended: "2026-08-27T09:00:00Z" }, { probeCmd: canned }), /precedes/);
+    assert.throws(() => buildSidecar({ ...base, started: "2026-02-29T10:00:00Z" }, { probeCmd: canned }), /not a real timestamp/);
+    assert.throws(() => buildSidecar({ ...base, ended: "2026-08-27T24:00:00Z" }, { probeCmd: canned }), /not a real timestamp/);
     assert.throws(() => buildSidecar({ ...base, "evidence-files": "../x" }, { probeCmd: canned }), /must match/);
     writeFileSync(tree, JSON.stringify({ head: 1 }));
     assert.throws(() => buildSidecar(base, { probeCmd: canned }), /wrong shape/);

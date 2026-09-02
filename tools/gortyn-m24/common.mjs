@@ -77,10 +77,29 @@ export function positiveInteger(value, minimum, name) {
 
 /** RFC 3339 with the `Z` suffix — the audit chain's own timestamp shape. */
 export function assertIso(value, name) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) {
+  const match = typeof value === "string"
+    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/.exec(value)
+    : null;
+  if (match == null) {
     throw new Error(`${name} must be an RFC 3339 UTC timestamp ending in Z (got ${JSON.stringify(value)})`);
   }
-  if (Number.isNaN(Date.parse(value))) throw new Error(`${name} is not a real timestamp: ${value}`);
+  const millis = Date.parse(value);
+  if (Number.isNaN(millis)) throw new Error(`${name} is not a real timestamp: ${value}`);
+  const parsed = new Date(millis);
+  const parsedComponents = [
+    parsed.getUTCFullYear(),
+    parsed.getUTCMonth() + 1,
+    parsed.getUTCDate(),
+    parsed.getUTCHours(),
+    parsed.getUTCMinutes(),
+    parsed.getUTCSeconds(),
+  ];
+  // V8 normalizes some impossible calendar text (February 31 and hour 24)
+  // instead of rejecting it. Compare only calendar components so valid RFC
+  // 3339 fractional precision beyond JavaScript's milliseconds stays intact.
+  if (parsedComponents.some((component, i) => component !== Number(match[i + 1]))) {
+    throw new Error(`${name} is not a real timestamp: ${value}`);
+  }
   return value;
 }
 

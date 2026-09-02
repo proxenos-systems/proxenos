@@ -286,6 +286,20 @@ process.stdout.write(JSON.stringify(rows.filter(r => r.sequence > since).slice(0
       () => selectRows(canned, { kind: "ssh.stream_closed", sinceIso: "yesterday", testClient: fake }),
       /--since-iso must be an RFC 3339 UTC timestamp ending in Z/,
     );
+    assert.throws(
+      () => selectRows([{ ...canned[0], timestamp: "2026-02-31T10:00:00Z" }], {
+        kind: "ssh.stream_closed", testClient: fake,
+      }),
+      /entry 10 timestamp is not a real timestamp/,
+    );
+    const highPrecision = "2024-02-29T10:00:00.123456789Z";
+    assert.equal(
+      selectRows([{ ...canned[0], timestamp: highPrecision }], {
+        kind: "ssh.stream_closed", testClient: fake,
+      })[0].timestamp,
+      highPrecision,
+      "valid leap days and sub-millisecond precision remain intact",
+    );
     checks++;
 
     // The remote path: a fake `ssh` on PATH records the target + the one-word command.
