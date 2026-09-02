@@ -294,6 +294,7 @@ const G1_REQUIRED_LEGS = [
 const G1_TIMED_LEGS = new Set(G1_REQUIRED_LEGS.slice(0, -1));
 const G1_TRANSFER_LEGS = new Set(["ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down"]);
 const G1_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const G1_NULL_AUDIT_TAG = "M2.4-g1-frigg-odin";
 const G1_SPECS = {
   "M2.4-g1-lan": { alias: "odin-dev", vscodeRequired: true },
   "M2.4-g1-cgnat": { alias: "mac-dev", vscodeRequired: true },
@@ -301,17 +302,72 @@ const G1_SPECS = {
   "M2.4-g1-frigg-odin": { alias: "frigg-mesh", vscodeRequired: false },
 };
 
-function g1AuditPeer(g1, tag) {
-  assert(g1.audit != null && typeof g1.audit === "object", `${tag}: VS Code proof has no matrix audit read-back`);
-  assert(Array.isArray(g1.audit.rows) && g1.audit.rows.length > 0, `${tag}: VS Code proof has no matrix audit rows`);
+function deriveG1Audit(g1, tag, started, ended, failed, skipped) {
+  if (g1.audit == null) {
+    assert.equal(
+      tag,
+      G1_NULL_AUDIT_TAG,
+      `${tag}: audit read-back is required; only the immutable ${G1_NULL_AUDIT_TAG} artifact may carry audit:null`,
+    );
+    return { present: false, peer: null };
+  }
+  assert(typeof g1.audit === "object" && !Array.isArray(g1.audit), `${tag}: audit read-back must be an object`);
+  assert(Array.isArray(g1.audit.rows) && g1.audit.rows.length > 0, `${tag}: audit read-back has no matrix rows`);
   const peers = new Set();
+  const pathKinds = {};
+  const dialKinds = [];
+  let bytesUpTotal = 0;
+  let bytesDownTotal = 0;
+  let previousSequence = null;
+  let previousTimestamp = null;
   for (const [i, row] of g1.audit.rows.entries()) {
-    const peer = row?.payload?.peer_device_uuid;
+    assert(row != null && typeof row === "object" && !Array.isArray(row), `${tag}: audit row ${i + 1} is not an object`);
+    assert(typeof row.id === "string" && row.id !== "", `${tag}: audit row ${i + 1} has no id`);
+    assert(Number.isSafeInteger(row.sequence) && row.sequence >= 0, `${tag}: audit row ${i + 1} has no safe sequence`);
+    if (previousSequence != null) {
+      assert(row.sequence > previousSequence, `${tag}: audit rows do not advance at sequence ${previousSequence} -> ${row.sequence}`);
+    }
+    previousSequence = row.sequence;
+    const timestamp = unixMs(row.timestamp, `${tag}: audit row ${i + 1} timestamp`);
+    assert(timestamp >= started && timestamp <= ended, `${tag}: audit row ${i + 1} timestamp is outside the matrix window`);
+    if (previousTimestamp != null) {
+      assert(timestamp >= previousTimestamp, `${tag}: audit row timestamps go backwards at row ${i + 1}`);
+    }
+    previousTimestamp = timestamp;
+    assert.equal(row.event_kind, "ssh.stream_closed", `${tag}: audit row ${i + 1} event kind`);
+    const payload = row.payload;
+    assert(payload != null && typeof payload === "object" && !Array.isArray(payload), `${tag}: audit row ${i + 1} has no payload`);
+    assert.equal(payload.direction, "dialed", `${tag}: audit row ${i + 1} direction`);
+    assert.equal(payload.target_service, "ssh", `${tag}: audit row ${i + 1} target service`);
+    const peer = payload.peer_device_uuid;
     assert(G1_UUID_RE.test(peer ?? ""), `${tag}: audit row ${i + 1} has no canonical peer uuid`);
+    assert(Number.isSafeInteger(payload.bytes_up) && payload.bytes_up >= 0, `${tag}: audit row ${i + 1} bytes_up`);
+    assert(Number.isSafeInteger(payload.bytes_down) && payload.bytes_down >= 0, `${tag}: audit row ${i + 1} bytes_down`);
+    assert(Number.isSafeInteger(payload.duration_ms) && payload.duration_ms >= 0, `${tag}: audit row ${i + 1} duration_ms`);
+    assert(["direct", "relay", "mixed"].includes(payload.path_kind), `${tag}: audit row ${i + 1} path_kind`);
+    assert(["cold", "warm"].includes(payload.dial_kind), `${tag}: audit row ${i + 1} dial_kind`);
+    assert.equal(typeof payload.clean, "boolean", `${tag}: audit row ${i + 1} clean`);
     peers.add(peer);
+    pathKinds[payload.path_kind] = (pathKinds[payload.path_kind] ?? 0) + 1;
+    dialKinds.push(payload.dial_kind);
+    bytesUpTotal += payload.bytes_up;
+    bytesDownTotal += payload.bytes_down;
   }
   assert.equal(peers.size, 1, `${tag}: matrix audit rows name more than one peer (${[...peers].join(", ")})`);
-  return [...peers][0];
+  assert(Number.isSafeInteger(bytesUpTotal), `${tag}: audit bytes_up_total exceeds the safe integer range`);
+  assert(Number.isSafeInteger(bytesDownTotal), `${tag}: audit bytes_down_total exceeds the safe integer range`);
+  if (failed.length === 0) {
+    // A completed matrix creates six sessions without rsync and eight with
+    // it: ssh true, cat, two scp, one sftp, two rsync, and cleanup.
+    const expectedRows = skipped.length === 0 ? 8 : 6;
+    assert.equal(g1.audit.rows.length, expectedRows, `${tag}: completed matrix audit row count`);
+  }
+  assert.equal(g1.audit.dialed_rows, g1.audit.rows.length, `${tag}: audit dialed_rows does not match rows`);
+  assert.deepEqual(g1.audit.path_kinds, pathKinds, `${tag}: audit path_kinds does not recompute from rows`);
+  assert.deepEqual(g1.audit.dial_kinds, dialKinds, `${tag}: audit dial_kinds does not recompute from rows`);
+  assert.equal(g1.audit.bytes_up_total, bytesUpTotal, `${tag}: audit bytes_up_total does not recompute from rows`);
+  assert.equal(g1.audit.bytes_down_total, bytesDownTotal, `${tag}: audit bytes_down_total does not recompute from rows`);
+  return { present: true, peer: [...peers][0] };
 }
 
 function vscodePeer(text, tag) {
@@ -375,14 +431,16 @@ function deriveG1(ctx, tag) {
   assert.deepEqual(g1.skipped, skipped, `${tag}: the skipped list does not match the leg statuses`);
   if (skipped.length > 0) assert.equal(g1.clients.rsync, null, `${tag}: skipped rsync must be absent from clients`);
   else assert(typeof g1.clients.rsync === "string" && g1.clients.rsync.trim() !== "", `${tag}: exercised rsync has no client version`);
+  const audit = deriveG1Audit(g1, tag, started, ended, failed, skipped);
 
   const vscode = spec.vscodeRequired ? ctx.text(`${tag}-vscode.txt`) : ctx.optionalText(`${tag}-vscode.txt`);
   let authenticatedPeer = null;
   if (vscode != null) {
     authenticatedPeer = vscodePeer(vscode, tag);
-    assert.equal(authenticatedPeer, g1AuditPeer(g1, tag), `${tag}: VS Code authenticated peer does not match the matrix audit peer`);
+    assert(audit.present, `${tag}: VS Code proof has no matrix audit read-back`);
+    assert.equal(authenticatedPeer, audit.peer, `${tag}: VS Code authenticated peer does not match the matrix audit peer`);
   }
-  return { g1, failed, skipped, passed, vscode, authenticatedPeer };
+  return { g1, failed, skipped, passed, audit, vscode, authenticatedPeer };
 }
 
 function g1Sentence(tag, leg) {
@@ -394,7 +452,11 @@ function g1Sentence(tag, leg) {
     `${int(leg.g1.size_bytes)} B payload, sha256 both ends): ${passes.length} leg(s) passed (${passes.join(", ") || "none"})` +
     `${skipped.length ? `, ${skipped.length} skipped and NAMED (${skipped.join(", ")}) — a skipped leg is a client absent on that box, never a pass` : ""}` +
     `${leg.failed.length ? `, FAILED: ${leg.failed.join(", ")}` : ""}. ` +
-    `VS Code Remote-SSH: ${leg.vscode == null ? "not run" : `run, its authenticated-via-proxy line in transcripts/${tag}-vscode.txt is bound to audit peer ${leg.authenticatedPeer}`}`
+    `VS Code Remote-SSH: ${leg.vscode == null ? "not run" : `run, its authenticated-via-proxy line in transcripts/${tag}-vscode.txt is bound to audit peer ${leg.authenticatedPeer}`}` +
+    (leg.audit.present ? "" :
+      "; audit read-back absent — M2.4-only ratification item: the derivation accepted a null without a deferral; " +
+      "the six client outcomes remain ratified smoke, but lack matrix-scoped hash-chain target/path binding, a limitation " +
+      "that does not invalidate the observed client behavior; future G1 collections require the three audit arguments")
   );
 }
 
@@ -1180,8 +1242,8 @@ function auditRow(sequence, kind, payload, atMs) {
   return { id: `e${sequence}`, sequence, timestamp: ISO(atMs), event_kind: kind, actor_user: null, payload };
 }
 
-function g1Audit(peer, path, sequenceBase) {
-  const rows = Array.from({ length: 8 }, (_, i) => auditRow(sequenceBase + i, "ssh.stream_closed", {
+function g1Audit(peer, path, sequenceBase, rowCount = 8) {
+  const rows = Array.from({ length: rowCount }, (_, i) => auditRow(sequenceBase + i, "ssh.stream_closed", {
     peer_device_uuid: peer,
     direction: "dialed",
     target_service: "ssh",
@@ -1223,7 +1285,7 @@ function g1Document(tag, alias, { rsync = true, failLeg = null, auditPeer = null
     legs,
     all_passed: legs.every((l) => l.status === "pass"),
     skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-    audit: auditPeer == null ? null : g1Audit(auditPeer, auditPath, auditSequence),
+    audit: auditPeer == null ? null : g1Audit(auditPeer, auditPath, auditSequence, rsync ? 8 : 6),
     notes: ["synthetic fixture"],
   };
 }

@@ -386,6 +386,12 @@ function runSelfTest() {
       g1.clients.rsync = null;
       g1.skipped = ["rsync-up-down"];
       g1.all_passed = false;
+      g1.audit.rows = g1.audit.rows.slice(0, 6);
+      g1.audit.dialed_rows = g1.audit.rows.length;
+      g1.audit.path_kinds = { direct: g1.audit.rows.length };
+      g1.audit.dial_kinds = g1.audit.rows.map((row) => row.payload.dial_kind);
+      g1.audit.bytes_up_total = g1.audit.rows.reduce((sum, row) => sum + row.payload.bytes_up, 0);
+      g1.audit.bytes_down_total = g1.audit.rows.reduce((sum, row) => sum + row.payload.bytes_down, 0);
     });
     const skippedRecord = deriveOnly(skippedRsync.cfg).record;
     const skippedRow = skippedRecord.criteria.find((c) => c.id === "G1.client_matrix_mac_dev_to_odin_dev");
@@ -409,6 +415,41 @@ function runSelfTest() {
       readFileSync(vscodePath, "utf8").replace("00000001-0000-4000-8000-000000000001", "00000002-0000-4000-8000-000000000002"),
     );
     assert.throws(() => deriveOnly(wrongVscode.cfg), /VS Code authenticated peer does not match the matrix audit peer/);
+    checks++;
+
+    // Every future G1 matrix requires a matrix-scoped audit read-back. The
+    // one immutable null in M2.4 is named exactly and disclosed in derived
+    // prose; making any other tag null is a refusal.
+    const missingAudit = g1Case((g1) => { g1.audit = null; }, "M2.4-g1-frigg");
+    assert.throws(() => deriveOnly(missingAudit.cfg), /audit read-back is required; only the immutable M2\.4-g1-frigg-odin artifact/);
+    const grandfathered = deriveOnly(build().cfg).record.criteria.find((c) => c.id === "G1.frigg_target_smoke");
+    assert.match(grandfathered.actual, /M2\.4-only ratification item: the derivation accepted a null without a deferral/);
+    assert.match(grandfathered.actual, /lack matrix-scoped hash-chain target\/path binding/);
+    checks++;
+
+    // Present audit summaries are recomputed from fully checked raw rows,
+    // including the run window, peer, path, byte totals and completed-run
+    // count. These mutations target each layer directly.
+    for (const [mutate, error] of [
+      [(g1) => { g1.audit.dialed_rows--; }, /audit dialed_rows does not match rows/],
+      [(g1) => { g1.audit.path_kinds.direct--; }, /audit path_kinds does not recompute from rows/],
+      [(g1) => { g1.audit.dial_kinds[0] = "warm"; }, /audit dial_kinds does not recompute from rows/],
+      [(g1) => { g1.audit.bytes_up_total++; }, /audit bytes_up_total does not recompute from rows/],
+      [(g1) => { g1.audit.rows[0].payload.direction = "served"; }, /audit row 1 direction/],
+      [(g1) => { g1.audit.rows[0].timestamp = "2020-01-01T00:00:00Z"; }, /audit row 1 timestamp is outside the matrix window/],
+      [(g1) => { g1.audit.rows[0].payload.bytes_down = -1; }, /audit row 1 bytes_down/],
+      [(g1) => { g1.audit.rows[1].payload.peer_device_uuid = "00000009-0000-4000-8000-000000000009"; }, /matrix audit rows name more than one peer/],
+      [(g1) => {
+        const row = g1.audit.rows.pop();
+        g1.audit.dialed_rows--;
+        g1.audit.path_kinds[row.payload.path_kind]--;
+        g1.audit.dial_kinds.pop();
+        g1.audit.bytes_up_total -= row.payload.bytes_up;
+        g1.audit.bytes_down_total -= row.payload.bytes_down;
+      }, /completed matrix audit row count/],
+    ]) {
+      assert.throws(() => deriveOnly(g1Case(mutate).cfg), error);
+    }
     checks++;
 
     // (1) a raw file deleted — the derivation refuses by name.

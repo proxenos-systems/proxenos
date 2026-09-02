@@ -14,10 +14,10 @@ self-test on the seat before pointing a collector at the fleet.**
 | script | what it does |
 |---|---|
 | `common.mjs` | option parsing, one-line probes, nearest-rank stats, `runArgv` — shared by the five below |
-| `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub (a pre-C1 test-client cannot read this evidence) |
+| `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub, malformed timestamp or non-advancing page (a pre-C1 test-client cannot read this evidence) |
 | `fleet-sidecar.mjs` | one fleet session's provenance: each seat's kernel / OpenSSH / `proxd` build / node, PROBED not typed, plus the tools' tree identity |
 | `g5-real-pair.mjs` | G5 — cold and warm dials on the real pair, per proxd boot; joins each sample to its audit row AND its `dial_us` tracing line |
-| `g1-client-matrix.mjs` | G1 — `ssh true`, `ssh cat`, `scp`, `sftp`, `rsync`, then cleanup through the bridge; transfer bytes checked by sha256 at both ends |
+| `g1-client-matrix.mjs` | G1 — `ssh true`, `ssh cat`, `scp`, `sftp`, `rsync`, then cleanup through the bridge; transfer bytes checked by sha256 at both ends and the matrix's dial-side audit rows required |
 | `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof |
 | `m24-evidence.mjs` | the ONE derivation: reads the transcripts, recomputes every number, builds the record |
 | `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
@@ -94,6 +94,14 @@ run out of order measures a fleet that is not the one the record describes.
   size; every exercised step must exit zero. An absent rsync is retained as
   `skipped`, but the evaluated G1 row is unmet and the collector exits 1 — a
   missing required client is not a successful matrix.
+- **Every new G1 collection requires its audit read-back:** `--test-client`,
+  `--state-dir` and the target's canonical `--peer-uuid`. An empty matching
+  harvest is a refusal. The derivation validates every retained raw row and
+  recomputes the count, path/dial-kind summaries and byte totals; a completed
+  passing matrix has exactly eight dialed rows. The immutable
+  `M2.4-g1-frigg-odin` artifact is the sole M2.4-only `audit: null`
+  grandfather and is disclosed as such in the record and narrative; it is
+  not a permitted shape for a future run.
 - **VS Code Remote-SSH is the manual fifth client**, not a collector leg.
   The LAN and CGNAT directions require `<tag>-vscode.txt` to contain
   `Authenticated to <uuid>.mesh (via proxy)`: OpenSSH prints that only when

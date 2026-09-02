@@ -18,12 +18,12 @@
 //   g1-client-matrix.mjs --alias SSH_ALIAS --out-dir DIR --tag NAME
 //                        [--ssh-config FILE] [--size-bytes N=1048576]
 //                        [--remote-dir DIR=/tmp]
-//                        [--test-client PATH --state-dir DIR --peer-uuid UUID]
+//                        --test-client PATH --state-dir DIR --peer-uuid UUID
 //   g1-client-matrix.mjs --self-test
 //
-// With the three optional test-client flags the dialed `ssh.stream_closed`
-// rows the run produced are harvested and summarised (count, path kinds,
-// byte totals) — the audit chain's own account of the same sessions.
+// The three audit flags are required: the dialed `ssh.stream_closed` rows
+// the run produced are harvested and summarised (count, path kinds, byte
+// totals) — the audit chain's own account of the same sessions.
 
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
@@ -51,15 +51,11 @@ const REQUIRED_LEGS = [
 export function parseConfig(options) {
   requireOptions(
     options,
-    ["alias", "out-dir", "tag"],
-    ["ssh-config", "size-bytes", "remote-dir", "test-client", "state-dir", "peer-uuid"],
+    ["alias", "out-dir", "tag", "test-client", "state-dir", "peer-uuid"],
+    ["ssh-config", "size-bytes", "remote-dir"],
   );
   if (!/^[A-Za-z0-9._-]+$/.test(options.tag)) throw new Error("--tag must match [A-Za-z0-9._-]+");
-  const audit = ["test-client", "state-dir", "peer-uuid"].filter((k) => Object.hasOwn(options, k));
-  if (audit.length !== 0 && audit.length !== 3) {
-    throw new Error("--test-client, --state-dir and --peer-uuid go together (the audit read-back)");
-  }
-  if (audit.length === 3 && !UUID_RE.test(options["peer-uuid"])) throw new Error("--peer-uuid must be a canonical lowercase uuid");
+  if (!UUID_RE.test(options["peer-uuid"])) throw new Error("--peer-uuid must be a canonical lowercase uuid");
   return {
     alias: shellWord(options.alias, "--alias"),
     outDir: options["out-dir"],
@@ -67,14 +63,11 @@ export function parseConfig(options) {
     sshConfig: options["ssh-config"] ?? null,
     sizeBytes: positiveInteger(options["size-bytes"] ?? "1048576", 1, "--size-bytes"),
     remoteDir: shellWord(options["remote-dir"] ?? "/tmp", "--remote-dir"),
-    audit:
-      audit.length === 3
-        ? {
-            testClient: shellWord(options["test-client"], "--test-client"),
-            stateDir: shellWord(options["state-dir"], "--state-dir"),
-            peer: options["peer-uuid"],
-          }
-        : null,
+    audit: {
+      testClient: shellWord(options["test-client"], "--test-client"),
+      stateDir: shellWord(options["state-dir"], "--state-dir"),
+      peer: options["peer-uuid"],
+    },
   };
 }
 
@@ -262,6 +255,9 @@ export function auditSummary(audit, sinceSeq, sinceIso) {
   const rows = selectRows(entries, { kind: KIND, minRows: 0, sinceIso, testClient: audit.testClient }).filter(
     (r) => r.payload.direction === "dialed" && r.payload.peer_device_uuid === audit.peer,
   );
+  if (rows.length === 0) {
+    throw new Error(`no dialed ${KIND} rows for peer ${audit.peer} after the matrix bookmark`);
+  }
   const kinds = {};
   for (const r of rows) kinds[r.payload.path_kind] = (kinds[r.payload.path_kind] ?? 0) + 1;
   return {
@@ -278,7 +274,7 @@ export function collect(cfg) {
   mkdirSync(cfg.outDir, { recursive: true });
   const work = mkdtempSync(join(tmpdir(), `g1-${cfg.tag}.`));
   try {
-    const sinceSeq = cfg.audit == null ? null : latestSequence({
+    const sinceSeq = latestSequence({
       testClient: cfg.audit.testClient, stateDir: cfg.audit.stateDir, kind: KIND, limit: 10000,
     });
     const started = nowIso();
@@ -299,7 +295,7 @@ export function collect(cfg) {
       // named observation, but it is not evidence that the matrix passed.
       all_passed: legs.every((l) => l.status === "pass"),
       skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-      audit: cfg.audit == null ? null : auditSummary(cfg.audit, sinceSeq, started),
+      audit: auditSummary(cfg.audit, sinceSeq, started),
       notes: [
         "VS Code Remote-SSH is the fifth client: a manual step, its authenticated-via-proxy output-channel excerpt lands beside this file",
         "a skipped leg is a client absent on this box, named — never a pass",
@@ -356,7 +352,35 @@ function runSelfTest() {
   try {
     const bin = writeShims(dir);
     process.env.PATH = `${bin}:${previousPath}`;
-    const base = { alias: "sim-target", "out-dir": join(dir, "out"), tag: "sim", "size-bytes": "4096", "remote-dir": join(dir, "remote") };
+    const peer = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+    const liveAuditClient = join(bin, "live-audit-test-client");
+    // A bookmark query sees no history; the post-run `--since 0` query sees
+    // eight matrix-scoped rows. The collector contract now requires this
+    // read-back for every new G1 run, including negative client outcomes.
+    writeFileSync(
+      liveAuditClient,
+      `#!/bin/bash
+set -eu
+since=""
+while [[ $# -gt 0 ]]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
+if [ -z "$since" ]; then printf '%s\\n' '[]'; exit 0; fi
+"${process.execPath}" -e '
+const peer = "${peer}";
+const timestamp = new Date().toISOString();
+const rows = Array.from({ length: Number(process.env.SIM_AUDIT_ROWS ?? 8) }, (_, i) => ({
+  id: "a" + (i + 1), sequence: i + 1, timestamp, event_kind: "ssh.stream_closed", actor_user: null,
+  payload: { peer_device_uuid: peer, direction: "dialed", target_service: "ssh", bytes_up: 10 + i, bytes_down: 20 + i, duration_ms: 1, path_kind: "direct", clean: false, dial_kind: i === 0 ? "cold" : "warm" },
+}));
+process.stdout.write(JSON.stringify(rows));
+'
+`,
+    );
+    chmodSync(liveAuditClient, 0o755);
+    const base = {
+      alias: "sim-target", "out-dir": join(dir, "out"), tag: "sim", "size-bytes": "4096",
+      "remote-dir": join(dir, "remote"), "test-client": liveAuditClient, "state-dir": "/tmp/state",
+      "peer-uuid": peer,
+    };
     mkdirSync(join(dir, "remote"));
     const s = collect(parseConfig(base));
     assert.equal(s.all_passed, true, JSON.stringify(s.legs));
@@ -364,6 +388,7 @@ function runSelfTest() {
     assert.ok(s.legs.every((l) => l.status === "pass"));
     assert.ok(s.legs.slice(1, 5).every((l) => l.bytes === 4096));
     assert.equal(s.skipped.length, 0);
+    assert.equal(s.audit.dialed_rows, 8);
     checks++;
 
     // Corrupted bytes fail the round trip — the sha compare is the check.
@@ -378,12 +403,15 @@ function runSelfTest() {
     // alone on PATH, its rsync shim removed, hides the real rsync too.
     rmSync(join(bin, "rsync"));
     process.env.PATH = bin;
+    process.env.SIM_AUDIT_ROWS = "6";
     const norsync = collect(parseConfig({ ...base, tag: "sim-norsync" }));
+    delete process.env.SIM_AUDIT_ROWS;
     process.env.PATH = `${bin}:${previousPath}`;
     assert.equal(norsync.legs.find((l) => l.leg === "rsync-up-down").status, "skipped");
     assert.deepEqual(norsync.skipped, ["rsync-up-down"]);
     assert.equal(norsync.all_passed, false);
     assert.equal(norsync.clients.rsync, null);
+    assert.equal(norsync.audit.dialed_rows, 6);
     checks++;
 
     // A client exiting nonzero fails its leg with the exit code.
@@ -435,7 +463,6 @@ function runSelfTest() {
     // the OLDEST rows and the summary comes back silently empty for a run
     // that demonstrably dialed. Driven at `auditSummary` directly so the two
     // bookmark shapes are the only difference.
-    const peer = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
     const rowsFile = join(dir, "audit-rows.jsonl");
     const auditRow = (seq, ts, bytes) => ({
       id: `a${seq}`, sequence: seq, timestamp: ts, event_kind: "ssh.stream_closed", actor_user: null,
@@ -473,17 +500,23 @@ process.stdout.write(JSON.stringify(rows.filter(r => r.sequence > since).slice(0
     assert.equal(fromBookmark.bytes_up_total, 27, JSON.stringify(fromBookmark));
     // The shape this replaced: one capped fetch from the beginning of the
     // chain answers 5 rows of ANCIENT history, every one filtered out by the
-    // start-ISO bound — an empty summary for a run that dialed three times.
-    const unbounded = auditSummary(auditCfg, null, started);
-    assert.equal(unbounded.dialed_rows, 0, JSON.stringify(unbounded));
+    // start-ISO bound. An empty summary for a run that dialed is a refusal.
+    assert.throws(() => auditSummary(auditCfg, null, started), /no dialed ssh\.stream_closed rows/);
     checks++;
 
-    assert.throws(() => parseConfig({ ...base, "test-client": "/x" }), /go together/);
+    const noAudit = {
+      alias: "sim-target", "out-dir": join(dir, "out"), tag: "sim", "size-bytes": "4096",
+      "remote-dir": join(dir, "remote"),
+    };
+    assert.throws(() => parseConfig(noAudit), /--test-client is required/);
+    assert.throws(() => parseConfig({ ...noAudit, "test-client": "/x" }), /--state-dir is required/);
+    assert.throws(() => parseConfig({ ...noAudit, "test-client": "/x", "state-dir": "/state" }), /--peer-uuid is required/);
     assert.throws(() => parseConfig({ ...base, alias: "a b" }), /--alias must match/);
     checks++;
 
     process.stdout.write(`${NAME} self-test: ${checks} checks, OK\n`);
   } finally {
+    delete process.env.SIM_AUDIT_ROWS;
     process.env.PATH = previousPath;
     rmSync(dir, { recursive: true, force: true });
   }
