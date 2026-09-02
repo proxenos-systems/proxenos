@@ -182,7 +182,7 @@ ssh/scp/sftp/rsync/VS Code Remote-SSH work unmodified from a remote seat to a
 CGNAT-bound seat (concrete seats picked at the build session). **G2**
 fleet-wide external scan shows no listening 22 on any **Linux/macOS** seat;
 loopback-only sshd verified per node. (Windows-target carve-out: the Windows
-seat keeps its existing SSH flow until the deferred Windows target lands —
+seats keep their existing SSH flows until the deferred Windows target lands —
 see below.) **G3** mid-session network flip survives with stall ≤ 5 s via
 QUIC migration — RATIFIED on mechanism A (an interface flip, 1.49 s);
 RETAINED unmet on mechanism B (a forced direct→relay migration, 15.6 s —
@@ -432,14 +432,15 @@ which forwards requests to OpenAI/Anthropic/Google and self-hosted models,
 with per-request telemetry (identity, model, provider, timestamp, token
 count), agent support via base-URL replacement (Claude Code, Codex, Gemini
 CLI), MCP server proxying with automatically injected auth, and self-serve
-alpha open since March 2026. Read structurally, Aperture is the inverted
+access since March 2026; Tailscale made it generally available on
+2026-08-26. Read structurally, Aperture is the inverted
 thesis wearing our use case: key custody centralized at a gateway that
 necessarily sees every prompt and response in plaintext; revocation means
 removing a user from the tailnet. Proxenos: keys brokered locally under
 phone-rooted attenuation, coordinator blind, revocation is device detach —
 no party exists that can read the traffic. Aperture is simultaneously the
 strongest demand validation we could ask for (key sprawl, agent credentials,
-MCP auth injection — an entire funded alpha proving the pain) and the
+MCP auth injection — a now-GA product proving the pain) and the
 architecture our PBC charter exists to oppose. Expect enterprise collisions
 where both objection scripts run: theirs against us is "who manages policy
 centrally?" (answer today: per-node grants; answer tomorrow: `future/0038`,

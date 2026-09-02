@@ -71,9 +71,10 @@ deep-dives named per entry live in `docs/architecture/`):
 
 **Open: gortyn phase 3** (generation Γ — grant plane + fleet SSH;
 open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering.
-Fleet at epoch 21 / grant seq 3 / 9 members, every proxd seat loopback-only
-behind the mesh, enforcement off everywhere (arming is post-close, per the
-arming runbook).
+Fleet at epoch 21 / grant seq 3 / 9 members; the four Linux/macOS proxd seats
+are loopback-only behind the mesh, while the carved-out Windows seats
+(Mjolnir and Baldur) still answer externally on port 22. Enforcement is off
+everywhere (arming is post-close, per the arming runbook).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to

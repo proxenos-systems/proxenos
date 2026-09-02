@@ -74,9 +74,10 @@ revocation means removing a user from the tailnet. Proxenos brokers keys
 locally under phone-rooted attenuation with a blind coordinator; revocation is
 device detach; no party exists that can read the traffic. Aperture is the
 strongest demand validation we could ask for (key sprawl, agent credentials,
-MCP auth injection — a funded alpha proving the pain) and the architecture our
-PBC charter exists to oppose. Expect both objection scripts: theirs, "who
-manages policy centrally?" (today per-node grants; tomorrow `future/0038`);
+MCP auth injection — a product generally available since 2026-08-26, proving
+the pain) and the architecture our PBC charter exists to oppose. Expect both
+objection scripts: theirs, "who manages policy centrally?" (today per-node
+grants; tomorrow `future/0038`);
 ours, "name the box where your prompts transit in plaintext, and who holds its
 keys."
 
