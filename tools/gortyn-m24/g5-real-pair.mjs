@@ -355,8 +355,8 @@ export async function collect(cfg) {
     settleMs.push(await settle(cfg));
     for (let i = 0; i <= cfg.warm; i++) {
       const d = await dialOnce(cfg);
-      if (!d.banner) {
-        throw new Error(`boot ${boot} dial #${i + 1}: no sshd banner from the proxy (${d.timed_out ? "timed out" : `exit ${d.exit_code ?? d.exit_signal}`}: ${d.stderr})`);
+      if (d.timed_out || !d.banner) {
+        throw new Error(`boot ${boot} dial #${i + 1}: no sshd banner before the deadline (${d.timed_out ? "timed out" : `exit ${d.exit_code ?? d.exit_signal}`}: ${d.stderr})`);
       }
       samples.push({ boot, i: i + 1, kind: "dial", expected_dial_kind: i === 0 ? "cold" : "warm", ...d });
     }
@@ -369,7 +369,9 @@ export async function collect(cfg) {
       for (const gap of cfg.gaps) {
         await sleep(gap * 1000);
         const d = await dialOnce(cfg);
-        if (!d.banner) throw new Error(`gap ${gap} s dial: no sshd banner from the proxy (${d.stderr})`);
+        if (d.timed_out || !d.banner) {
+          throw new Error(`gap ${gap} s dial: no sshd banner before the deadline (${d.timed_out ? "timed out" : d.stderr})`);
+        }
         samples.push({ boot, i: null, kind: "gap", gap_s: gap, expected_dial_kind: null, ...d });
       }
     }
@@ -400,6 +402,7 @@ function writeSim(dir, peer) {
   mkdirSync(bin);
   mkdirSync(state);
   writeFileSync(join(state, "seq"), "100\n");
+  writeFileSync(join(state, "client-calls"), "0\n");
   writeFileSync(join(state, "rows.jsonl"), "");
   writeFileSync(join(state, "log.txt"), "");
   const lib = `
@@ -439,8 +442,9 @@ append_row() { # bytes_up bytes_down
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nset -eu\n. "${join(bin, "lib.sh")}"\n${body}`);
     chmodSync(join(bin, name), 0o755);
   };
-  // The client: the banner, a row, then block until stdin closes.
-  shim("fake-proxenos-ssh", `printf 'SSH-2.0-sim\\r\\n'\nappend_row 0 14\nif [ "\${SIM_EXTRA_ROW:-}" = 1 ]; then append_row 0 14; fi\ncat >/dev/null\nexit 0\n`);
+  // The client normally prints its banner before blocking. A selected call
+  // blocks first so EOF at the timeout releases a deterministic late banner.
+  shim("fake-proxenos-ssh", `calls=0\n[ ! -e "$STATE/client-calls" ] || calls=$(cat "$STATE/client-calls")\ncalls=$((calls + 1)); printf '%s\\n' "$calls" >"$STATE/client-calls"\nlate=0; [ "\${SIM_LATE_BANNER_CALL:-0}" = "$calls" ] && late=1\n[ "$late" = 0 ] || cat >/dev/null\nprintf 'SSH-2.0-sim\\r\\n'\nappend_row 0 14\nif [ "\${SIM_EXTRA_ROW:-}" = 1 ]; then append_row 0 14; fi\n[ "$late" = 1 ] || cat >/dev/null\nexit 0\n`);
   // ssh <alias> true: a whole session's worth of bytes.
   shim("ssh", `append_row 1200 1500\nexit 0\n`);
   // The test-client: tag 98, and query-audit over the rows file.
@@ -507,6 +511,44 @@ async function runSelfTest() {
       const rows = readFileSync(join(out, "sim-g5-rows.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       assert.equal(rows.length, 13, "only the peer's dialed rows are harvested");
       assert.equal(readJson(join(out, "sim-g5.json")).leg, "g5-real-pair");
+      checks++;
+
+      // The deadline, not the later teardown grace, decides whether a boot
+      // dial produced a banner. EOF releases this one during the grace.
+      writeFileSync(join(state, "client-calls"), "0\n");
+      process.env.SIM_LATE_BANNER_CALL = "1";
+      await assert.rejects(
+        collect(parseConfig({
+          ...base,
+          tag: "sim-late-boot",
+          boots: "1",
+          warm: "0",
+          "client-warm": "0",
+          gaps: "",
+          "dial-timeout-s": "1",
+        })),
+        /boot 1 dial #1:.*timed out/,
+      );
+      delete process.env.SIM_LATE_BANNER_CALL;
+      checks++;
+
+      // Pin the separate post-idle-gap acceptance branch with the same seam:
+      // call one is the valid cold boot and call two is late after the gap.
+      writeFileSync(join(state, "client-calls"), "0\n");
+      process.env.SIM_LATE_BANNER_CALL = "2";
+      await assert.rejects(
+        collect(parseConfig({
+          ...base,
+          tag: "sim-late-gap",
+          boots: "1",
+          warm: "0",
+          "client-warm": "0",
+          gaps: "1",
+          "dial-timeout-s": "1",
+        })),
+        /gap 1 s dial:.*timed out/,
+      );
+      delete process.env.SIM_LATE_BANNER_CALL;
       checks++;
 
       // The cohort rule: a restart that does not drop the cache leaves the
