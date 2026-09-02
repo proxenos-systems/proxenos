@@ -29,6 +29,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -56,6 +57,29 @@ const EVIDENCE_FILES = [
 ];
 const CRITERIA = 11;
 const DEFERRED = 0;
+const CRITERIA_IDS = [
+  "G2.external_scan_before",
+  "G2.loopback_only_per_node",
+  "G3.flip_stall",
+  "G4.install_wake_teardown",
+  "G4.tick_backstop_teardown",
+  "G4.delivery_to_teardown_real_pair",
+  "G5.cold_dial_direct",
+  "G5.warm_stream_open",
+  "G5.door_overhead_ipc",
+  "G6.direct_rtt_local",
+  "G6.relay_rtt",
+];
+// M2.3 is normally generated, but the 2.4 close deliberately hand-edited
+// exactly these three rows under the single-criterion-edit discipline. Their
+// literal row hashes are the independent standing lock: re-counting `null`
+// rows alone would accept arbitrary replacement prose while still reporting
+// that all 11 criteria pass.
+const CLOSE_FLIP_SHA256 = new Map([
+  ["G2.loopback_only_per_node", "5e89cdbc9a6bc85a9dbcc637325eaa03f6ce494451607546ce08dc99732cfa01"],
+  ["G3.flip_stall", "363a09dbe6047cee414c1016c2d48fe36a8d4be6bee2d155ef08169bf997e68e"],
+  ["G6.relay_rtt", "cc27059f8d22ea4a80b7a72d06969a8316a378b50b69a533703c88004b6e4780"],
+]);
 const G5_IPC_SERIES = ["dial_us", "mint_us", "first_output_us", "echo_us", "session_us", "total_us"];
 // G5's per-session byte signature: line k of a boot is 5 + k bytes up
 // (crates/proxenos-daemon/tests/integration/ssh_e2e/baselines.rs `g5_line`)
@@ -349,6 +373,23 @@ function validateRecord(record) {
   const ids = record.criteria.map((criterion) => criterion.id);
   assert.equal(new Set(ids).size, ids.length, "criterion ids must be unique");
   assert.equal(ids.length, CRITERIA, "M2.3 criterion count");
+  assert.deepEqual(ids, CRITERIA_IDS, "M2.3 criterion roster and order");
+  for (const criterion of record.criteria) {
+    assert.deepEqual(
+      Object.keys(criterion),
+      ["id", "expected", "actual", "pass", "status"],
+      `${criterion.id}: exact closed-row schema`,
+    );
+    const expectedHash = CLOSE_FLIP_SHA256.get(criterion.id);
+    if (expectedHash != null) {
+      const actualHash = createHash("sha256").update(JSON.stringify(criterion)).digest("hex");
+      assert.equal(
+        actualHash,
+        expectedHash,
+        `${criterion.id}: the literal 2.4 close flip changed; update the independent lock only after reviewing that one row`,
+      );
+    }
+  }
   const evaluated = record.criteria.filter((criterion) => criterion.status === "evaluated");
   assert(evaluated.every((criterion) => criterion.pass === true));
   const deferred = record.criteria.filter((criterion) => criterion.pass == null);
@@ -442,6 +483,16 @@ function runSelfTest() {
   let checks = 0;
   const skipped = [];
   assert.throws(() => parseArgs(["--hosts", ""]), UsageError);
+  checks++;
+  const closedRecord = readOneJsonLine(COMMITTED_RECORD);
+  validateRecord(closedRecord);
+  const changedFlip = structuredClone(closedRecord);
+  changedFlip.criteria.find((criterion) => criterion.id === "G3.flip_stall").actual = "replacement prose";
+  assert.throws(() => validateRecord(changedFlip), /literal 2\.4 close flip changed/);
+  checks++;
+  const changedRoster = structuredClone(closedRecord);
+  changedRoster.criteria.reverse();
+  assert.throws(() => validateRecord(changedRoster), /criterion roster and order/);
   checks++;
   assert.throws(() => parseArgs(["--allow-dirty"]), /outside every git work tree for --transcripts, --record, --narrative/);
   checks++;
