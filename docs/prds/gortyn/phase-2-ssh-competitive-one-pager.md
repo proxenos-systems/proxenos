@@ -144,8 +144,10 @@ carrier CGNAT — and to frigg from both dialers. VS Code Remote-SSH ran on the
 two mac-dev/odin-dev directions; fulla had paired SSH bridge proofs. Every
 Linux/macOS seat in the six-seat fleet had sshd bound to loopback only and was
 reachable off-box only over the mesh. A live session survived a Wi-Fi-to-
-cellular flip. In the revocation run, target-side install and served-close
-audit appends were 0.527 ms apart while the held client separately exited with
-rc 255 on the dialer; the cross-seat clocks are not differenced, and the append
-stamps do not timestamp actual teardown. Numbers and the three retained
-findings: `results/M2.4-real-fleet.md`.
+cellular flip. In the revocation run the target's install and served-close
+audit appends were 0.527 ms apart on one hash chain — the install row lands
+after the sweep wake and the close row after the teardown, so that spacing
+bounds revoke → teardown (RATIFIED ≤ 250 ms; the instrument qualification is
+in the narrative); the held client separately exited rc 255 on the dialer,
+whose clock is never differenced against the target's. Numbers and the three
+retained findings: `results/M2.4-real-fleet.md`.
