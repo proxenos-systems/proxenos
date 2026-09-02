@@ -913,19 +913,177 @@ function runSelfTest() {
     assert.throws(() => deriveOnly(relayClient.cfg), /G5 relay client dials per boot across configured hosts/);
     checks++;
 
-    // (3) a served path_kind flipped — the migration proof no longer holds,
-    // and the re-derivation no longer matches the committed record.
-    const path = build();
-    edit(path.cfg, "M2.4-g6-relay-g6.json", (g6) => {
-      g6.served_path_kinds = ["relay", "direct"];
+    // (3) G6's TARGET path proof comes from raw served rows. A raw-only edit
+    // refuses at the summary join; a coherent non-relay observation remains a
+    // valid hard red rather than being laundered into the summary's claim.
+    const rawPath = build();
+    editJsonl(rawPath.cfg, "M2.4-g6-relay-g6-rows.jsonl", (rows) => {
+      rows[3].payload.path_kind = "direct";
     });
-    assert.throws(() => runValidation(path.cfg), /criterion G6\.relay_rtt_real_pair: actual does not match/);
-    // …and the flip is a semantic red, not merely different prose: re-derived
-    // on its own, the row's pass is false because the served rows no longer
-    // prove the migration.
-    const flipped = deriveRecord(path.cfg.transcripts, optionsFromRecord(readOneJsonLine(path.cfg.record), false));
+    assert.throws(() => deriveOnly(rawPath.cfg), /served_path_kinds do not join the raw rows/);
+    const path = build();
+    editJsonl(path.cfg, "M2.4-g6-relay-g6-rows.jsonl", (rows) => {
+      for (const row of rows) row.payload.path_kind = "direct";
+    });
+    edit(path.cfg, "M2.4-g6-relay-g6.json", (g6) => {
+      g6.path_kind = "direct";
+      g6.served_path_kinds = ["direct", "direct"];
+    });
+    const flipped = deriveOnly(path.cfg);
     assert.equal(flipped.record.criteria.find((c) => c.id === "G6.relay_rtt_real_pair").pass, false);
     assert.equal(flipped.record.verdict, "FAIL");
+    checks++;
+
+    // G6 retains one exact row per attempted keystroke. Loss is a semantic
+    // hard red only when the null row, the summary counts/stats and phase note
+    // all agree; a false zero-loss summary is malformed evidence.
+    const loseLastG6Sample = (cfg, reportedLost) => {
+      let rawStats;
+      editJsonl(cfg, "M2.4-g6-direct-g6-rtt-samples.jsonl", (rows) => {
+        const last = rows.at(-1);
+        last.unix_ms = null;
+        last.mono_ms = null;
+        last.rtt_ms = null;
+        rawStats = stats(rows.filter((row) => row.rtt_ms != null).map((row) => row.rtt_ms));
+      });
+      let endNote;
+      edit(cfg, "M2.4-g6-direct-g6.json", (g6) => {
+        g6.echoed--;
+        g6.echoes_lost = reportedLost;
+        g6.rtt = { median_ms: rawStats.p50, p95_ms: rawStats.p95, max_ms: rawStats.max, n: rawStats.n };
+        endNote = `keystrokes ${g6.keystrokes} echoed ${g6.echoed}`;
+      });
+      editJsonl(cfg, "M2.4-g6-direct-g6-rtt-phases.jsonl", (phases) => {
+        phases[1].note = endNote;
+      });
+    };
+    const falseLoss = build();
+    loseLastG6Sample(falseLoss.cfg, 0);
+    assert.throws(() => deriveOnly(falseLoss.cfg), /lost rows/);
+    const honestLoss = build();
+    loseLastG6Sample(honestLoss.cfg, 1);
+    const lost = deriveOnly(honestLoss.cfg);
+    assert.equal(lost.record.criteria.find((c) => c.id === "G6.direct_rtt_real_pair").pass, false);
+    assert.equal(lost.record.verdict, "FAIL");
+    checks++;
+
+    // Sample/phase/audit layers have closed schemas and clocks. These direct
+    // raw mutations used to survive because deriveG6 only counted the rows.
+    for (const [name, mutate, error] of [
+      ["summary-field", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.invented = true; }), /summary: fields/],
+      ["summary-stat", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.rtt.p95_ms++; }), /rtt\.p95/],
+      ["summary-gap", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.max_inter_echo_gap_ms++; }), /max_inter_echo_gap_ms .* != recomputed/],
+      ["summary-raw-name", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.raw_samples_file = "some-other-file.jsonl"; }), /raw_samples_file/],
+      ["summary-row-seq", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.control_row_seq++; }), /control_row_seq does not join/],
+      ["summary-duration", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.stream_duration_ms++; }), /stream_duration_ms does not join/],
+      ["summary-marginal", (cfg) => edit(cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.marginal_bytes_per_keystroke_up++; }), /marginal up coefficient/],
+      ["sample-index", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-samples.jsonl", (rows) => { rows[0].i = 99; }), /sample indices are contiguous/],
+      ["sample-field", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-samples.jsonl", (rows) => { rows[0].invented = true; }), /sample 0: fields/],
+      ["sample-negative", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-samples.jsonl", (rows) => { rows[0].rtt_ms = -1; }), /sample 0 rtt_ms/],
+      ["sample-cadence", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-samples.jsonl", (rows) => { rows[5].mono_ms += 50; rows[5].unix_ms += 50; }), /sample 5 send cadence/],
+      ["phase-clock", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-phases.jsonl", (phases) => { phases[0].unix += 10; }), /phase 0 unix and iso disagree/],
+      ["phase-field", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-phases.jsonl", (phases) => { phases[0].invented = true; }), /phase 0: fields/],
+      ["phase-note", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rtt-phases.jsonl", (phases) => { phases[0].note = "ssh other cat"; }), /start phase does not name the collector's sampled command/],
+      ["audit-byte", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[3].payload.bytes_up++; }), /sampled up bytes disagree between the two ends/],
+      ["audit-field", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[0].invented = true; }), /audit row 1: fields/],
+      ["audit-direction", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[0].payload.direction = "served"; }), /audit row 1 direction\/order/],
+      ["audit-peer", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[0].payload.peer_device_uuid = "00000009-0000-4000-8000-000000000009"; }), /audit row 1 peer uuid/],
+      ["audit-sequence", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[1].sequence = rows[0].sequence - 1; }), /dialed sequences do not advance/],
+      ["audit-user", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[1].actor_user = "00000007-0000-4000-8000-000000000007"; }), /dialed control and sampled rows have different actor_user/],
+      ["audit-session", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[1].actor_session = rows[0].actor_session; }), /dialed control and sampled rows reuse one actor_session/],
+      ["audit-time", (cfg) => editJsonl(cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[3].timestamp = "2026-09-05T10:30:00Z"; }), /audit row 4 closes outside the collector window/],
+    ]) {
+      const invalid = build();
+      mutate(invalid.cfg);
+      assert.throws(() => deriveOnly(invalid.cfg), error, name);
+    }
+    checks++;
+
+    // The collector optionally renders one shell-quoted `-F` token. Preserve
+    // that future path without accepting a changed alias/command, and compare
+    // the exact rendered command across the direct/relay twins.
+    const sshConfig = build();
+    for (const tag of ["M2.4-g6-direct", "M2.4-g6-relay"]) {
+      editJsonl(sshConfig.cfg, `${tag}-g6-rtt-phases.jsonl`, (phases) => {
+        phases[0].note = "ssh -F '/tmp/ssh config' -o BatchMode=yes peer-alias cat";
+      });
+    }
+    assert.equal(deriveOnly(sshConfig.cfg).record.criteria.find((c) => c.id === "G6.relay_rtt_real_pair").pass, true);
+    checks++;
+
+    // Restart is an instrument choice, not a path property: either path can
+    // omit it, while a non-null settle stamp requires the resulting control
+    // row to be cold.
+    const restartShapes = build();
+    edit(restartShapes.cfg, "M2.4-g6-direct-g6.json", (g6) => {
+      g6.restart_settle_ms = null;
+      g6.control_dial_kind = "warm";
+    });
+    editJsonl(restartShapes.cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => { rows[0].payload.dial_kind = "warm"; });
+    edit(restartShapes.cfg, "M2.4-g6-relay-g6.json", (g6) => {
+      g6.restart_settle_ms = 1200;
+      g6.control_dial_kind = "cold";
+    });
+    editJsonl(restartShapes.cfg, "M2.4-g6-relay-g6-rows.jsonl", (rows) => { rows[0].payload.dial_kind = "cold"; });
+    const flexibleRestart = deriveOnly(restartShapes.cfg).record.criteria.filter((c) => c.id.startsWith("G6.") && c.id.endsWith("rtt_real_pair"));
+    assert(flexibleRestart.every((criterion) => criterion.pass === true));
+    const warmRestart = build();
+    edit(warmRestart.cfg, "M2.4-g6-relay-g6.json", (g6) => { g6.restart_settle_ms = 1200; });
+    assert.throws(() => deriveOnly(warmRestart.cfg), /a post-restart control must be the cold dial/);
+    checks++;
+
+    // target_audit_transport is mandatory for every new collection. Only the
+    // two fixed tags under the immutable e02e0a5 session may use the old
+    // absent-field schema; peer audit additionally binds every served row's
+    // origin to the target UUID.
+    const noTransport = build();
+    edit(noTransport.cfg, "M2.4-g6-direct-g6.json", (g6) => { delete g6.target_audit_transport; });
+    assert.throws(() => deriveOnly(noTransport.cfg), /target_audit_transport is required outside the exact immutable legacy collection/);
+    const legacy = build();
+    for (const sidecar of SIDECARS) edit(legacy.cfg, sidecar, (run) => { run.tools.head = COLLECTION_HEAD; });
+    edit(legacy.cfg, "M2.4-g6-direct-g6.json", (g6) => { delete g6.target_audit_transport; });
+    assert.equal(deriveOnly(legacy.cfg).record.criteria.find((c) => c.id === "G6.direct_rtt_real_pair").pass, true);
+    const peerOrigin = build();
+    edit(peerOrigin.cfg, "M2.4-g6-direct-g6.json", (g6) => { g6.target_audit_transport = "peer-audit"; });
+    editJsonl(peerOrigin.cfg, "M2.4-g6-direct-g6-rows.jsonl", (rows) => {
+      for (const row of rows.slice(2)) row.origin_device_uuid = "00000002-0000-4000-8000-000000000002";
+      rows[3].origin_device_uuid = "00000001-0000-4000-8000-000000000001";
+    });
+    assert.throws(() => deriveOnly(peerOrigin.cfg), /audit row 4 peer-audit origin/);
+    checks++;
+
+    // The relay prose says twin because pair, command, cadence/count and fixed
+    // control really are shared. Mutations stay internally coherent so only
+    // the cross-leg contract can reject them.
+    const wrongTwin = build();
+    edit(wrongTwin.cfg, "M2.4-g6-relay-g6.json", (g6) => { g6.alias = "different-peer"; });
+    editJsonl(wrongTwin.cfg, "M2.4-g6-relay-g6-rtt-phases.jsonl", (phases) => {
+      phases[0].note = "ssh -o BatchMode=yes different-peer cat";
+    });
+    assert.throws(() => deriveOnly(wrongTwin.cfg), /G6 direct\/relay alias: the twin runs disagree/);
+    const wrongFixed = build();
+    edit(wrongFixed.cfg, "M2.4-g6-relay-g6.json", (g6) => {
+      g6.zero_input_control_bytes_up++;
+      g6.marginal_bytes_per_keystroke_up = Math.round(((g6.sampled_session_bytes_up - g6.zero_input_control_bytes_up) / g6.keystrokes) * 1000) / 1000;
+    });
+    editJsonl(wrongFixed.cfg, "M2.4-g6-relay-g6-rows.jsonl", (rows) => {
+      rows[0].payload.bytes_up++;
+      rows[2].payload.bytes_up++;
+    });
+    assert.throws(() => deriveOnly(wrongFixed.cfg), /G6 direct\/relay fixed control up: the twin runs disagree/);
+    checks++;
+
+    // All four causal layers belong to one fleet session. Moving one claim to
+    // another otherwise-valid sidecar must refuse before it can borrow that
+    // session's provenance or clock window.
+    const splitG6 = build();
+    edit(splitG6.cfg, "M2.4-s3-run.json", (run) => {
+      run.evidence_files = run.evidence_files.filter((name) => name !== "M2.4-g6-direct-g6-rows.jsonl");
+    });
+    edit(splitG6.cfg, "M2.4-s4-run.json", (run) => {
+      run.evidence_files.push("M2.4-g6-direct-g6-rows.jsonl");
+    });
+    assert.throws(() => deriveOnly(splitG6.cfg), /one G6 run is split across fleet sidecars/);
     checks++;
 
     // (4) a scan seat relabelled in the table alone — the text/JSON join refuses.
@@ -950,7 +1108,8 @@ function runSelfTest() {
     // and so is one two sidecars claim.
     const unlisted = build();
     const drop = readJson(join(unlisted.cfg.transcripts, SIDECARS[1]));
-    const dropped = drop.evidence_files.pop();
+    const dropIndex = drop.evidence_files.findIndex((name) => !name.startsWith("M2.4-g6-"));
+    const [dropped] = drop.evidence_files.splice(dropIndex, 1);
     writeFileSync(join(unlisted.cfg.transcripts, SIDECARS[1]), `${JSON.stringify(drop, null, 2)}\n`);
     assert.throws(() => runValidation(unlisted.cfg), new RegExp(`listed in no sidecar's evidence_files: ${dropped.replace(/\./g, "\\.")}`));
     const twice = build();

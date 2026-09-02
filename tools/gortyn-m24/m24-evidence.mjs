@@ -1053,44 +1053,326 @@ function deriveG5(ctx, tag, expectPath) {
 }
 
 // ---- G6: RTT + the byte model on the real pair ----
-function deriveG6(ctx, tag, expectPath) {
-  const g6 = ctx.json(`${tag}-g6.json`);
-  const samples = ctx.jsonl(`${tag}-g6-rtt-samples.jsonl`);
-  const phases = ctx.jsonl(`${tag}-g6-rtt-phases.jsonl`);
-  const rows = ctx.jsonl(`${tag}-g6-rows.jsonl`);
-  assert.equal(g6.leg, `g6-real-pair-${expectPath}`, `${tag}: leg`);
-  assert.equal(g6.expect_path, expectPath, `${tag}: expect_path`);
-  assert.equal(rows.length, 4, `${tag}: the four paired rows (dialed control + sampled, served control + sampled)`);
+const G6_LEGACY_COLLECTION_HEAD = "e02e0a54560f768ecf6c9934ce644ac1184967a6";
+const G6_LEGACY_TAGS = new Set(["M2.4-g6-direct", "M2.4-g6-relay"]);
+const G6_SUMMARY_FIELDS = [
+  "alias", "clean", "control_clean", "control_dial_kind", "control_row_seq", "cost_model", "dial_kind",
+  "echoed", "echoes_lost", "ended", "expect_path", "gate", "interval_ms", "keystrokes", "leg",
+  "marginal_bytes_per_keystroke_down", "marginal_bytes_per_keystroke_up", "max_inter_echo_gap_ms", "notes",
+  "own_device_uuid", "path_kind", "peer_device_uuid", "probe_runtime", "raw_phases_file", "raw_rows_file",
+  "raw_samples_file", "relay", "restart_settle_ms", "rtt", "sampled_row_seq", "sampled_session_bytes_down",
+  "sampled_session_bytes_up", "served_clean", "served_path_kinds", "served_row_seqs", "started",
+  "stream_duration_ms", "tag", "zero_input_control_bytes_down", "zero_input_control_bytes_up",
+];
+const G6_AUDIT_FIELDS = [
+  "actor_sandbox", "actor_session", "actor_task", "actor_user", "event_kind", "id", "payload", "sequence", "timestamp",
+];
+const G6_AUDIT_PAYLOAD_FIELDS = [
+  "bytes_down", "bytes_up", "clean", "dial_kind", "direction", "duration_ms", "path_kind", "peer_device_uuid",
+  "target_service",
+];
+const G6_CLOSE_TOLERANCE_MS = 2_000;
+const G6_UNQUOTED_SHELL_TOKEN = /^[A-Za-z0-9._@:=/-]+$/;
+
+const renderG6ShellToken = (value) =>
+  G6_UNQUOTED_SHELL_TOKEN.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+
+function assertG6SampleCommand(command, alias, tag) {
+  const suffix = ` -o BatchMode=yes ${renderG6ShellToken(alias)} cat`;
+  const plain = `ssh${suffix}`;
+  if (command === plain) return command;
+  const prefix = "ssh -F ";
+  assert(command.startsWith(prefix) && command.endsWith(suffix), `${tag}: start phase does not name the collector's sampled command`);
+  const token = command.slice(prefix.length, -suffix.length);
+  const safe = G6_UNQUOTED_SHELL_TOKEN.test(token);
+  let quoted = false;
+  if (token.startsWith("'") && token.endsWith("'")) {
+    const raw = token.slice(1, -1).replaceAll("'\\''", "'");
+    quoted = raw !== "" && `'${raw.replace(/'/g, "'\\''")}'` === token;
+  }
+  assert(safe || quoted, `${tag}: -F value in the sampled command is not one collector-rendered shell token`);
+  return command;
+}
+
+function deriveG6Phases(g6, phases, tag, startedMs, endedMs) {
+  assert.equal(phases.length, 2, `${tag}: exactly one start and one end phase`);
+  assert.deepEqual(phases.map((phase) => phase.mark), ["start", "end"], `${tag}: an unflipped G6 run has no flip marks`);
+  const phaseUnixMs = [];
+  let clockOrigin = null;
+  for (let i = 0; i < phases.length; i++) {
+    const phase = phases[i];
+    assertExactFields(phase, ["iso", "mark", "mono_ms", "note", "unix"], `${tag}: phase ${i}`);
+    assert(typeof phase.note === "string" && phase.note !== "", `${tag}: phase ${i} note`);
+    assert(typeof phase.mono_ms === "number" && Number.isFinite(phase.mono_ms) && phase.mono_ms >= 0, `${tag}: phase ${i} mono_ms`);
+    assert(typeof phase.unix === "number" && Number.isFinite(phase.unix), `${tag}: phase ${i} unix`);
+    const wallMs = unixMs(phase.iso, `${tag}: phase ${i} iso`);
+    assert(Math.abs(wallMs - phase.unix * 1000) <= 1, `${tag}: phase ${i} unix and iso disagree`);
+    clockOrigin ??= wallMs - phase.mono_ms;
+    assert(Math.abs(wallMs - phase.mono_ms - clockOrigin) <= 10, `${tag}: phase ${i} wall and monotonic clocks do not share one origin`);
+    phaseUnixMs.push(wallMs);
+  }
+  const [start, end] = phases;
+  assert(end.mono_ms > start.mono_ms, `${tag}: end phase does not follow start on the monotonic clock`);
+  assert(phaseUnixMs[1] >= phaseUnixMs[0], `${tag}: end phase precedes start on the wall clock`);
+  assertG6SampleCommand(start.note, g6.alias, tag);
+  assert.equal(end.note, `keystrokes ${g6.keystrokes} echoed ${g6.echoed}`, `${tag}: end phase counts`);
+  assert(phaseUnixMs[0] >= startedMs && phaseUnixMs[0] <= endedMs, `${tag}: start phase is outside the collector window`);
+  assert(phaseUnixMs[1] >= startedMs && phaseUnixMs[1] <= endedMs, `${tag}: end phase is outside the collector window`);
+  return { start, end, startUnixMs: phaseUnixMs[0], endUnixMs: phaseUnixMs[1], clockOrigin };
+}
+
+function deriveG6Samples(g6, samples, phase, tag) {
   assert.equal(samples.length, g6.keystrokes, `${tag}: one raw row per keystroke`);
-  const echoed = samples.filter((r) => r.rtt_ms != null);
+  const echoed = [];
+  const lost = [];
+  let priorMono = null;
+  let priorUnix = null;
+  let priorSendMono = null;
+  let priorSendIndex = null;
+  for (let i = 0; i < samples.length; i++) {
+    const row = samples[i];
+    assertExactFields(row, ["i", "mono_ms", "rtt_ms", "unix_ms"], `${tag}: sample ${i}`);
+    assert.equal(row.i, i, `${tag}: sample indices are contiguous from zero`);
+    if (row.rtt_ms == null) {
+      assert.equal(row.unix_ms, null, `${tag}: lost sample ${i} unix_ms`);
+      assert.equal(row.mono_ms, null, `${tag}: lost sample ${i} mono_ms`);
+      lost.push(row);
+      continue;
+    }
+    assert(typeof row.rtt_ms === "number" && Number.isFinite(row.rtt_ms) && row.rtt_ms >= 0, `${tag}: sample ${i} rtt_ms`);
+    assert(Number.isSafeInteger(row.unix_ms) && row.unix_ms >= 0, `${tag}: sample ${i} unix_ms`);
+    assert(typeof row.mono_ms === "number" && Number.isFinite(row.mono_ms) && row.mono_ms >= 0, `${tag}: sample ${i} mono_ms`);
+    assert(Math.abs(row.unix_ms - row.mono_ms - phase.clockOrigin) <= 10, `${tag}: sample ${i} wall and monotonic clocks do not share the phase origin`);
+    assert(row.mono_ms >= phase.start.mono_ms && row.mono_ms <= phase.end.mono_ms, `${tag}: sample ${i} falls outside the phase window`);
+    assert(row.unix_ms >= phase.startUnixMs - 1 && row.unix_ms <= phase.endUnixMs + 1, `${tag}: sample ${i} wall clock falls outside the phase window`);
+    if (priorMono != null) assert(row.mono_ms >= priorMono, `${tag}: echoed sample mono_ms is not ordered`);
+    if (priorUnix != null) assert(row.unix_ms >= priorUnix, `${tag}: echoed sample unix_ms is not ordered`);
+    const sendMono = row.mono_ms - row.rtt_ms;
+    assert(sendMono >= phase.start.mono_ms - 10, `${tag}: sample ${i} was sent before the sampled command started`);
+    if (priorSendMono != null) {
+      const expected = (i - priorSendIndex) * g6.interval_ms;
+      assert(
+        Math.abs(sendMono - priorSendMono - expected) <= Math.max(10, (i - priorSendIndex) * 10),
+        `${tag}: sample ${i} send cadence does not match interval_ms`,
+      );
+    }
+    priorMono = row.mono_ms;
+    priorUnix = row.unix_ms;
+    priorSendMono = sendMono;
+    priorSendIndex = i;
+    echoed.push(row);
+  }
   assert.equal(echoed.length, g6.echoed, `${tag}: echoed rows`);
-  assertStats(
+  assert.equal(lost.length, g6.echoes_lost, `${tag}: lost rows`);
+  assert.equal(g6.echoed + g6.echoes_lost, g6.keystrokes, `${tag}: echoed + lost does not equal keystrokes`);
+  assert(echoed.length > 0, `${tag}: no keystroke echoed`);
+  const firstSendMono = echoed[0].mono_ms - echoed[0].rtt_ms;
+  assert(firstSendMono - phase.start.mono_ms <= G6_CLOSE_TOLERANCE_MS, `${tag}: first send is not adjacent to the sampled phase start`);
+  assert(phase.end.mono_ms - echoed.at(-1).mono_ms <= G6_CLOSE_TOLERANCE_MS, `${tag}: final echo is not adjacent to the sampled phase end`);
+  const rtt = assertStats(
     { p50: g6.rtt.median_ms, p95: g6.rtt.p95_ms, max: g6.rtt.max_ms, n: g6.rtt.n },
-    echoed.map((r) => r.rtt_ms),
+    echoed.map((row) => row.rtt_ms),
     `${tag}.rtt`,
   );
-  assert.deepEqual(phases.map((p) => p.mark), ["start", "end"], `${tag}: an unflipped G6 run has no flip marks`);
+  let maxGap = 0;
+  for (let i = 1; i < echoed.length; i++) maxGap = Math.max(maxGap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
   assert(
-    phases[0].mono_ms <= samples[0].mono_ms && samples.at(-1).mono_ms <= phases[1].mono_ms,
-    `${tag}: the raw rows do not fall inside the phase marks`,
+    Math.abs(maxGap - g6.max_inter_echo_gap_ms) < GAP_TOLERANCE_MS,
+    `${tag}: max_inter_echo_gap_ms ${g6.max_inter_echo_gap_ms} != recomputed ${maxGap} from the raw samples`,
   );
+  return { echoed, lost, rtt, maxGap };
+}
+
+function deriveG6Rows(g6, rows, phase, tag, expectPath, targetAuditTransport, startedMs, endedMs) {
+  assert.equal(rows.length, 4, `${tag}: the four paired rows (dialed control + sampled, served control + sampled)`);
+  const directions = ["dialed", "dialed", "served", "served"];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const peerOrigin = targetAuditTransport === "peer-audit" && i >= 2;
+    assertExactFields(row, [...G6_AUDIT_FIELDS, ...(peerOrigin ? ["origin_device_uuid"] : [])], `${tag}: audit row ${i + 1}`);
+    assertExactFields(row.payload, G6_AUDIT_PAYLOAD_FIELDS, `${tag}: audit row ${i + 1} payload`);
+    assert(G1_UUID_RE.test(row.id ?? ""), `${tag}: audit row ${i + 1} id`);
+    assert(Number.isSafeInteger(row.sequence) && row.sequence >= 0, `${tag}: audit row ${i + 1} sequence`);
+    const closeMs = unixMs(row.timestamp, `${tag}: audit row ${i + 1} timestamp`);
+    assert(closeMs >= startedMs && closeMs <= endedMs + G6_CLOSE_TOLERANCE_MS, `${tag}: audit row ${i + 1} closes outside the collector window`);
+    assert.equal(row.event_kind, "ssh.stream_closed", `${tag}: audit row ${i + 1} event_kind`);
+    assert.equal(row.actor_sandbox, null, `${tag}: audit row ${i + 1} actor_sandbox`);
+    assert.equal(row.actor_task, null, `${tag}: audit row ${i + 1} actor_task`);
+    assert.equal(row.payload.direction, directions[i], `${tag}: audit row ${i + 1} direction/order`);
+    assert.equal(row.payload.target_service, "ssh", `${tag}: audit row ${i + 1} target_service`);
+    assert.equal(row.payload.peer_device_uuid, i < 2 ? g6.peer_device_uuid : g6.own_device_uuid, `${tag}: audit row ${i + 1} peer uuid`);
+    for (const field of ["bytes_up", "bytes_down", "duration_ms"]) {
+      assert(Number.isSafeInteger(row.payload[field]) && row.payload[field] > 0, `${tag}: audit row ${i + 1} ${field}`);
+    }
+    assert(["direct", "relay", "mixed"].includes(row.payload.path_kind), `${tag}: audit row ${i + 1} path_kind`);
+    assert.equal(typeof row.payload.clean, "boolean", `${tag}: audit row ${i + 1} clean`);
+    assert.equal(row.payload.dial_kind === "cold" || row.payload.dial_kind === "warm", i < 2, `${tag}: audit row ${i + 1} dial_kind`);
+    if (i < 2) {
+      assert(G1_UUID_RE.test(row.actor_session ?? ""), `${tag}: audit row ${i + 1} actor_session`);
+      assert(G1_UUID_RE.test(row.actor_user ?? ""), `${tag}: audit row ${i + 1} actor_user`);
+    } else {
+      assert.equal(row.actor_session, null, `${tag}: audit row ${i + 1} actor_session`);
+      assert.equal(row.actor_user, null, `${tag}: audit row ${i + 1} actor_user`);
+      assert.equal(row.payload.dial_kind, "", `${tag}: audit row ${i + 1} served dial_kind`);
+      if (peerOrigin) assert.equal(row.origin_device_uuid, g6.peer_device_uuid, `${tag}: audit row ${i + 1} peer-audit origin`);
+    }
+  }
+  assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, `${tag}: duplicate audit row id`);
+  for (const [side, pair] of [["dialed", rows.slice(0, 2)], ["served", rows.slice(2)]]) {
+    assert(pair[1].sequence > pair[0].sequence, `${tag}: ${side} sequences do not advance control → sampled`);
+    assert(compareIso(pair[0].timestamp, pair[1].timestamp) < 0, `${tag}: ${side} close timestamps do not advance control → sampled`);
+  }
+  const [dcRow, dsRow, scRow, ssRow] = rows;
+  const [dc, ds, sc, ss] = rows.map((row) => row.payload);
+  assert.equal(dsRow.actor_user, dcRow.actor_user, `${tag}: dialed control and sampled rows have different actor_user values`);
+  assert.notEqual(dsRow.actor_session, dcRow.actor_session, `${tag}: dialed control and sampled rows reuse one actor_session`);
+  assert.equal(g6.control_row_seq, dcRow.sequence, `${tag}: control_row_seq does not join the raw row`);
+  assert.equal(g6.sampled_row_seq, dsRow.sequence, `${tag}: sampled_row_seq does not join the raw row`);
+  assert.deepEqual(g6.served_row_seqs, [scRow.sequence, ssRow.sequence], `${tag}: served_row_seqs do not join the raw rows`);
+  assert.equal(g6.path_kind, ds.path_kind, `${tag}: path_kind does not join the sampled dialed row`);
+  assert.deepEqual(g6.served_path_kinds, [sc.path_kind, ss.path_kind], `${tag}: served_path_kinds do not join the raw rows`);
+  assert.equal(g6.control_dial_kind, dc.dial_kind, `${tag}: control_dial_kind does not join the raw row`);
+  assert.equal(g6.dial_kind, ds.dial_kind, `${tag}: dial_kind does not join the raw row`);
+  assert.equal(g6.control_clean, dc.clean, `${tag}: control_clean does not join the raw row`);
+  assert.equal(g6.clean, ds.clean, `${tag}: clean does not join the raw row`);
+  assert.deepEqual(g6.served_clean, [sc.clean, ss.clean], `${tag}: served_clean does not join the raw rows`);
   for (const dir of ["up", "down"]) {
-    const control = g6[`zero_input_control_bytes_${dir}`];
-    const sampled = g6[`sampled_session_bytes_${dir}`];
-    assert(Number.isInteger(control) && Number.isInteger(sampled) && control < sampled, `${tag}: control ${dir} < sampled`);
+    assert.equal(g6[`zero_input_control_bytes_${dir}`], dc[`bytes_${dir}`], `${tag}: control ${dir} bytes do not join the raw row`);
+    assert.equal(g6[`sampled_session_bytes_${dir}`], ds[`bytes_${dir}`], `${tag}: sampled ${dir} bytes do not join the raw row`);
+    assert.equal(dc[`bytes_${dir}`], sc[`bytes_${dir}`], `${tag}: control ${dir} bytes disagree between the two ends`);
+    assert.equal(ds[`bytes_${dir}`], ss[`bytes_${dir}`], `${tag}: sampled ${dir} bytes disagree between the two ends`);
+  }
+  assert.equal(g6.stream_duration_ms, ds.duration_ms, `${tag}: stream_duration_ms does not join the sampled raw row`);
+  assert(Math.abs(dc.duration_ms - sc.duration_ms) <= G6_CLOSE_TOLERANCE_MS, `${tag}: control durations do not describe one stream`);
+  assert(Math.abs(ds.duration_ms - ss.duration_ms) <= G6_CLOSE_TOLERANCE_MS, `${tag}: sampled durations do not describe one stream`);
+  for (const [name, row] of [["dialed control", dcRow], ["served control", scRow]]) {
+    assert(Math.abs(unixMs(row.timestamp, `${tag}: ${name} close`) - phase.startUnixMs) <= G6_CLOSE_TOLERANCE_MS, `${tag}: ${name} close is not adjacent to the sampled phase start`);
+  }
+  for (const [name, row] of [["dialed sampled", dsRow], ["served sampled", ssRow]]) {
+    const closeMs = unixMs(row.timestamp, `${tag}: ${name} close`);
+    assert(Math.abs(closeMs - phase.endUnixMs) <= G6_CLOSE_TOLERANCE_MS, `${tag}: ${name} close is not adjacent to the sampled phase end`);
+    assert(Math.abs(closeMs - row.payload.duration_ms - phase.startUnixMs) <= G6_CLOSE_TOLERANCE_MS, `${tag}: ${name} duration does not reach the sampled phase start`);
+  }
+  const pathKinds = rows.map((row) => row.payload.path_kind);
+  return { dc, ds, sc, ss, pathKinds, pathsOk: pathKinds.every((path) => path === expectPath) };
+}
+
+function g6OwningSidecar(sidecars, names, tag) {
+  const owners = names.map((name) => {
+    const matches = Object.entries(sidecars).filter(([, sidecar]) => sidecar.evidence_files.includes(name));
+    assert.equal(matches.length, 1, `${tag}: ${name} must belong to exactly one sidecar`);
+    return matches[0];
+  });
+  assert.equal(new Set(owners.map(([name]) => name)).size, 1, `${tag}: one G6 run is split across fleet sidecars`);
+  return owners[0];
+}
+
+function deriveG6(ctx, tag, expectPath, collectionHead, sidecars) {
+  const names = {
+    summary: `${tag}-g6.json`,
+    samples: `${tag}-g6-rtt-samples.jsonl`,
+    phases: `${tag}-g6-rtt-phases.jsonl`,
+    rows: `${tag}-g6-rows.jsonl`,
+  };
+  const g6 = ctx.json(names.summary);
+  const samples = ctx.jsonl(names.samples);
+  const phases = ctx.jsonl(names.phases);
+  const rows = ctx.jsonl(names.rows);
+  const hasTransport = Object.hasOwn(g6, "target_audit_transport");
+  const legacyTransport = !hasTransport && collectionHead === G6_LEGACY_COLLECTION_HEAD && G6_LEGACY_TAGS.has(tag);
+  assert(hasTransport || legacyTransport, `${tag}: target_audit_transport is required outside the exact immutable legacy collection`);
+  assertExactFields(g6, [...G6_SUMMARY_FIELDS, ...(hasTransport ? ["target_audit_transport"] : [])], `${tag}: summary`);
+  const targetAuditTransport = hasTransport ? g6.target_audit_transport : "ssh";
+  assert(["ssh", "peer-audit"].includes(targetAuditTransport), `${tag}: target_audit_transport must be ssh|peer-audit`);
+  assert.equal(g6.leg, `g6-real-pair-${expectPath}`, `${tag}: leg`);
+  assert.equal(g6.tag, tag, `${tag}: tag`);
+  assert.equal(g6.gate, "G6, the real pair: RTT + the fixed/marginal byte model, both ends' rows", `${tag}: gate`);
+  assert(typeof g6.alias === "string" && /^[A-Za-z0-9._~/@:=+-]+$/.test(g6.alias), `${tag}: alias`);
+  assert(G1_UUID_RE.test(g6.peer_device_uuid ?? ""), `${tag}: peer_device_uuid`);
+  assert(G1_UUID_RE.test(g6.own_device_uuid ?? ""), `${tag}: own_device_uuid`);
+  assert.notEqual(g6.peer_device_uuid, g6.own_device_uuid, `${tag}: the pair uses one device uuid twice`);
+  assert.equal(g6.expect_path, expectPath, `${tag}: expect_path`);
+  assert(["direct", "relay", "mixed"].includes(g6.path_kind), `${tag}: path_kind`);
+  assert.equal(g6.relay, expectPath === "relay" ? "managed" : "none", `${tag}: relay declaration`);
+  const startedMs = unixMs(g6.started, `${tag}: started`);
+  const endedMs = unixMs(g6.ended, `${tag}: ended`);
+  assert(endedMs >= startedMs, `${tag}: ended precedes started`);
+  assert(Number.isSafeInteger(g6.interval_ms) && g6.interval_ms >= 1, `${tag}: interval_ms`);
+  assert(Number.isSafeInteger(g6.keystrokes) && g6.keystrokes >= 10, `${tag}: keystrokes`);
+  for (const field of ["echoed", "echoes_lost", "control_row_seq", "sampled_row_seq", "stream_duration_ms", "zero_input_control_bytes_up", "zero_input_control_bytes_down", "sampled_session_bytes_up", "sampled_session_bytes_down"]) {
+    assert(Number.isSafeInteger(g6[field]) && g6[field] >= 0, `${tag}: ${field}`);
+  }
+  assertExactFields(g6.rtt, ["max_ms", "median_ms", "n", "p95_ms"], `${tag}: rtt`);
+  for (const field of ["median_ms", "p95_ms", "max_ms"]) finite(g6.rtt[field], `${tag}: rtt.${field}`);
+  assert(Number.isSafeInteger(g6.rtt.n) && g6.rtt.n > 0, `${tag}: rtt.n`);
+  finite(g6.max_inter_echo_gap_ms, `${tag}: max_inter_echo_gap_ms`);
+  assert(g6.max_inter_echo_gap_ms >= 0, `${tag}: max_inter_echo_gap_ms`);
+  for (const field of ["marginal_bytes_per_keystroke_up", "marginal_bytes_per_keystroke_down"]) {
+    assert(finite(g6[field], `${tag}: ${field}`) >= 0, `${tag}: ${field}`);
+  }
+  assert(["cold", "warm"].includes(g6.control_dial_kind), `${tag}: control_dial_kind`);
+  assert(["cold", "warm"].includes(g6.dial_kind), `${tag}: dial_kind`);
+  assert.equal(typeof g6.control_clean, "boolean", `${tag}: control_clean`);
+  assert.equal(typeof g6.clean, "boolean", `${tag}: clean`);
+  assert(Array.isArray(g6.served_clean) && g6.served_clean.length === 2 && g6.served_clean.every((v) => typeof v === "boolean"), `${tag}: served_clean`);
+  assert(Array.isArray(g6.served_path_kinds) && g6.served_path_kinds.length === 2, `${tag}: served_path_kinds`);
+  assert(Array.isArray(g6.served_row_seqs) && g6.served_row_seqs.length === 2 && g6.served_row_seqs.every((v) => Number.isSafeInteger(v) && v >= 0), `${tag}: served_row_seqs`);
+  assert(typeof g6.probe_runtime === "string" && g6.probe_runtime !== "", `${tag}: probe_runtime`);
+  assert.equal(g6.raw_samples_file, names.samples, `${tag}: raw_samples_file`);
+  assert.equal(g6.raw_phases_file, names.phases, `${tag}: raw_phases_file`);
+  assert.equal(g6.raw_rows_file, names.rows, `${tag}: raw_rows_file`);
+  assertExactFields(g6.cost_model, ["formula"], `${tag}: cost_model`);
+  assert(typeof g6.cost_model.formula === "string" && g6.cost_model.formula !== "", `${tag}: cost_model.formula`);
+  assert(Array.isArray(g6.notes) && g6.notes.length === 4 && g6.notes.every((note) => typeof note === "string" && note !== ""), `${tag}: notes`);
+  if (g6.restart_settle_ms != null) {
+    assert(finite(g6.restart_settle_ms, `${tag}: restart_settle_ms`) >= 0, `${tag}: restart_settle_ms`);
+    assert.equal(g6.control_dial_kind, "cold", `${tag}: a post-restart control must be the cold dial`);
+  }
+  assert.equal(g6.dial_kind, "warm", `${tag}: sampled session uses the live cached connection`);
+
+  const [sidecarName, owner] = g6OwningSidecar(sidecars, Object.values(names), tag);
+  assert(compareIso(owner.started, g6.started) <= 0 && compareIso(g6.ended, owner.ended) <= 0, `${tag}: collector window falls outside owning sidecar ${sidecarName}`);
+  const phase = deriveG6Phases(g6, phases, tag, startedMs, endedMs);
+  const sample = deriveG6Samples(g6, samples, phase, tag);
+  const pair = deriveG6Rows(g6, rows, phase, tag, expectPath, targetAuditTransport, startedMs, endedMs);
+  for (const [i, row] of rows.entries()) {
+    assert(
+      compareIso(owner.started, row.timestamp) <= 0 && compareIso(row.timestamp, owner.ended) <= 0,
+      `${tag}: audit row ${i + 1} timestamp falls outside owning sidecar ${sidecarName}`,
+    );
+  }
+  for (const dir of ["up", "down"]) {
+    const control = pair.dc[`bytes_${dir}`];
+    const sampled = pair.ds[`bytes_${dir}`];
+    assert(control < sampled, `${tag}: control ${dir} < sampled`);
     // The collector records the coefficient at three decimals
     // (g6-real-pair.mjs `marginal` → `r3`), so the recomputation compares at
     // that resolution — 29,668 B over 600 keystrokes is 49.446…, and the
     // file says 49.447.
     assert(
       Math.abs((sampled - control) / g6.keystrokes - g6[`marginal_bytes_per_keystroke_${dir}`]) < 5e-4,
-      `${tag}: the marginal ${dir} coefficient does not recompute from the byte tallies`,
+      `${tag}: the marginal ${dir} coefficient does not recompute from the raw byte tallies`,
     );
   }
-  const fixed = g6.zero_input_control_bytes_up + g6.zero_input_control_bytes_down;
+  const fixed = pair.dc.bytes_up + pair.dc.bytes_down;
   const marginal = g6.marginal_bytes_per_keystroke_up + g6.marginal_bytes_per_keystroke_down;
-  const pathsOk = g6.served_path_kinds.every((k) => k === expectPath) && g6.echoes_lost === 0;
-  return { tag, g6, fixed, marginal, pathsOk };
+  const pathsOk = pair.pathsOk && sample.lost.length === 0;
+  return { tag, g6, fixed, marginal, pathsOk, command: phase.start.note, targetAuditTransport };
+}
+
+function assertG6TwinContract(direct, relay) {
+  for (const field of ["alias", "peer_device_uuid", "own_device_uuid", "interval_ms", "keystrokes"]) {
+    assert.equal(relay.g6[field], direct.g6[field], `G6 direct/relay ${field}: the twin runs disagree`);
+  }
+  assert.equal(relay.command, direct.command, "G6 direct/relay sampled command: the twin runs disagree");
+  for (const dir of ["up", "down"]) {
+    assert.equal(
+      relay.g6[`zero_input_control_bytes_${dir}`],
+      direct.g6[`zero_input_control_bytes_${dir}`],
+      `G6 direct/relay fixed control ${dir}: the twin runs disagree`,
+    );
+  }
+  return relay;
 }
 
 // ---- provenance: the per-fleet-session sidecars ----
@@ -1177,7 +1459,12 @@ export function deriveRecord(dir, options = {}) {
   const g5 = (tag, path) => once(`g5-${tag}`, () => deriveG5(ctx, tag, path));
   const g5direct = () => o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
   const g5relay = () => o.g5Hosts.map((h) => g5(`M2.4-g5-relay-${h}`, "relay"));
-  const g6 = (tag, path) => once(`g6-${tag}`, () => deriveG6(ctx, tag, path));
+  const collectionHead = Object.values(sidecars)[0].tools.head;
+  const g6 = (tag, path) => once(`g6-${tag}`, () => deriveG6(ctx, tag, path, collectionHead, sidecars));
+  const g6Twins = () => once(
+    "g6-twins",
+    () => assertG6TwinContract(g6("M2.4-g6-direct", "direct"), g6("M2.4-g6-relay", "relay")),
+  );
 
   // The gate prose, hoisted out of the builders: a DEFERRED criterion
   // still carries its real expected text, and reads none of its files.
@@ -1396,7 +1683,7 @@ export function deriveRecord(dir, options = {}) {
     },
     "G6.relay_rtt_real_pair": () => {
       const d = g6("M2.4-g6-direct", "direct");
-      const r = g6("M2.4-g6-relay", "relay");
+      const r = g6Twins();
       const overhead = r.g6.rtt.median_ms - d.g6.rtt.median_ms;
       return {
         actual:
@@ -1599,13 +1886,13 @@ function g1Document(tag, alias, { rsync = true, failLeg = null, auditPeer = null
   };
 }
 
-function rttSeries(n, baseMs, intervalMs, stallAt, stallMs) {
+function rttSeries(n, baseMs, intervalMs, stallAt, stallMs, startedAt = T0, initialMono = 10) {
   const rows = [];
-  let mono = 10;
+  let mono = initialMono;
   for (let i = 0; i < n; i++) {
     if (i === stallAt) mono += stallMs;
     else if (i > 0) mono += intervalMs;
-    rows.push({ i, unix_ms: T0 + Math.round(mono), mono_ms: Math.round(mono * 1000) / 1000, rtt_ms: baseMs + (i % 3) * 0.25 });
+    rows.push({ i, unix_ms: startedAt + Math.round(mono), mono_ms: Math.round(mono * 1000) / 1000, rtt_ms: baseMs + (i % 3) * 0.25 });
   }
   return rows;
 }
@@ -1759,8 +2046,8 @@ function g5Document(tag, expectPath, { boots = 2, warm = 3, clientWarm = 2 } = {
   };
 }
 
-function g6Document(tag, expectPath, { keystrokes = 10, baseRtt = 2, fractional = false } = {}) {
-  const samples = rttSeries(keystrokes, baseRtt, 100, -1, 0);
+function g6Document(tag, expectPath, { keystrokes = 12, baseRtt = 2, fractional = false, startedAt = T0 } = {}) {
+  const samples = rttSeries(keystrokes, baseRtt, 100, -1, 0, startedAt, Math.max(10, baseRtt + 5));
   const s = stats(samples.map((r) => r.rtt_ms));
   const controlUp = 3770, controlDown = 3866;
   // `fractional` makes the quotient non-terminating at three decimals, the
@@ -1770,39 +2057,47 @@ function g6Document(tag, expectPath, { keystrokes = 10, baseRtt = 2, fractional 
   const r3 = (x) => Math.round(x * 1000) / 1000;
   const marginalUp = r3((sampledUp - controlUp) / keystrokes);
   const marginalDown = r3((sampledDown - controlDown) / keystrokes);
+  const endMono = samples.at(-1).mono_ms + 5;
+  const endAt = startedAt + endMono;
+  const sampleDuration = Math.round(endMono + 10);
+  let maxGap = 0;
+  for (let i = 1; i < samples.length; i++) maxGap = Math.max(maxGap, samples[i].mono_ms - samples[i - 1].mono_ms);
+  const controlDialKind = expectPath === "relay" ? "warm" : "cold";
   const rows = [
-    auditRow(900, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 900, path_kind: expectPath, clean: true, dial_kind: "cold" }, T0),
-    auditRow(901, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: 1500, path_kind: expectPath, clean: true, dial_kind: "warm" }, T0 + 1000),
-    auditRow(902, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 900, path_kind: expectPath, clean: true, dial_kind: "" }, T0 + 2000),
-    auditRow(903, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: 1500, path_kind: expectPath, clean: true, dial_kind: "" }, T0 + 3000),
+    auditRow(900, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 5, path_kind: expectPath, clean: true, dial_kind: controlDialKind }, startedAt + 5),
+    auditRow(901, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: sampleDuration, path_kind: expectPath, clean: true, dial_kind: "warm" }, endAt + 10),
+    auditRow(902, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: controlUp, bytes_down: controlDown, duration_ms: 6, path_kind: expectPath, clean: true, dial_kind: "" }, startedAt + 6),
+    auditRow(903, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: sampledUp, bytes_down: sampledDown, duration_ms: sampleDuration, path_kind: expectPath, clean: true, dial_kind: "" }, endAt + 11),
   ];
+  rows[1].actor_session = UUID(7);
   return {
     document: {
       leg: `g6-real-pair-${expectPath}`, tag,
       gate: "G6, the real pair: RTT + the fixed/marginal byte model, both ends' rows",
       alias: "peer-alias", peer_device_uuid: UUID(2), own_device_uuid: UUID(1),
+      target_audit_transport: "ssh",
       expect_path: expectPath, path_kind: expectPath, served_path_kinds: [expectPath, expectPath],
       relay: expectPath === "relay" ? "managed" : "none",
-      started: ISO(T0), ended: ISO(T0 + 60_000), restart_settle_ms: 1200,
+      started: ISO(startedAt), ended: ISO(endAt + 1000), restart_settle_ms: expectPath === "relay" ? null : 1200,
       interval_ms: 100, keystrokes, echoed: keystrokes, echoes_lost: 0,
       rtt: { median_ms: s.p50, p95_ms: s.p95, max_ms: s.max, n: s.n },
-      max_inter_echo_gap_ms: 100,
-      control_dial_kind: "cold", dial_kind: "warm", control_clean: true, clean: true, served_clean: [true, true],
+      max_inter_echo_gap_ms: maxGap,
+      control_dial_kind: controlDialKind, dial_kind: "warm", control_clean: true, clean: true, served_clean: [true, true],
       zero_input_control_bytes_up: controlUp, zero_input_control_bytes_down: controlDown,
       sampled_session_bytes_up: sampledUp, sampled_session_bytes_down: sampledDown,
       marginal_bytes_per_keystroke_up: marginalUp, marginal_bytes_per_keystroke_down: marginalDown,
-      stream_duration_ms: 1500, control_row_seq: 900, sampled_row_seq: 901, served_row_seqs: [902, 903],
+      stream_duration_ms: sampleDuration, control_row_seq: 900, sampled_row_seq: 901, served_row_seqs: [902, 903],
       probe_runtime: "node v26.7.0",
       raw_samples_file: `${tag}-g6-rtt-samples.jsonl`,
       raw_phases_file: `${tag}-g6-rtt-phases.jsonl`,
       raw_rows_file: `${tag}-g6-rows.jsonl`,
       cost_model: { formula: "synthetic fixture" },
-      notes: ["synthetic fixture"],
+      notes: ["synthetic fixture", "target rows prove the path", "paired byte tallies agree", "no RTT bracket is asserted"],
     },
     samples,
     phases: [
-      { mark: "start", unix: T0 / 1000, iso: ISO(T0), mono_ms: 0 },
-      { mark: "end", unix: T0 / 1000, iso: ISO(T0), mono_ms: samples.at(-1).mono_ms + 5 },
+      { mark: "start", unix: startedAt / 1000, iso: ISO(startedAt), mono_ms: 0, note: "ssh -o BatchMode=yes peer-alias cat" },
+      { mark: "end", unix: endAt / 1000, iso: ISO(endAt), mono_ms: endMono, note: `keystrokes ${keystrokes} echoed ${keystrokes}` },
     ],
     rows,
   };
@@ -1954,7 +2249,12 @@ export function writeSyntheticFixture(dir, writeFile) {
 
   // --- G6 ---
   for (const [tag, path, base] of [["M2.4-g6-direct", "direct", 2], ["M2.4-g6-relay", "relay", 34]]) {
-    const g = g6Document(tag, path, { baseRtt: base, keystrokes: path === "relay" ? 12 : 10, fractional: path === "relay" });
+    const g = g6Document(tag, path, {
+      baseRtt: base,
+      keystrokes: 12,
+      fractional: path === "relay",
+      startedAt: T0 + (path === "relay" ? 3_660_000 : 60_000),
+    });
     json(`${tag}-g6.json`, g.document);
     jsonl(`${tag}-g6-rtt-samples.jsonl`, g.samples);
     jsonl(`${tag}-g6-rtt-phases.jsonl`, g.phases);
@@ -1974,6 +2274,14 @@ export function writeSyntheticFixture(dir, writeFile) {
   };
   const buckets = [[], [], []];
   names.forEach((name, i) => buckets[i % 3].push(name));
+  // One run is one provenance owner. The round-robin default keeps the rest
+  // of this broad fixture varied; G6's four causal layers deliberately stay
+  // together so the derivation can refuse a split collection.
+  for (const [bucketIndex, prefix] of [[0, "M2.4-g6-direct-"], [1, "M2.4-g6-relay-"]]) {
+    const group = names.filter((name) => name.startsWith(prefix));
+    for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !group.includes(name));
+    buckets[bucketIndex].push(...group);
+  }
   SIDECARS.forEach((name, i) => {
     writeFile(join(dir, name), `${JSON.stringify({
       leg: ["s3-lan", "s4-tether", "s5-ceremony-2"][i],
