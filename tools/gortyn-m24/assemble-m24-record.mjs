@@ -179,6 +179,7 @@ function runSelfTest() {
     assert.equal(record.verdict, "PASS");
     assert(record.criteria.every((c) => c.status === "evaluated" && c.pass === true));
     assert(digest.includes("G4.revocation_teardown_real_fleet"));
+    assert(/G4 raw append spacing\s+install append → served-close append \d+\.\d{3} ms/.test(digest), "the digest reproduces G4's raw append figures");
     assert(record.pin.includes("a".repeat(40)), "the pin names the collection HEAD");
     checks++;
 

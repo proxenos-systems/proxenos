@@ -2619,11 +2619,25 @@ export function deriveRecord(dir, options = {}) {
       `Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically over the partition (${deferredCount} deferred row(s)): PASS = every evaluated row met; FINDINGS = every unmet row is a PROPOSED bracket (a "[target N]" the close ratifies or retains), carried as a finding in its row${bracketUnmet.length ? ` — here ${bracketUnmet.join(", ")}` : ""}; FAIL = a hard gate unmet${hardFailed.length ? ` — here ${hardFailed.join(", ")}` : ""}. The all-rows predicate jq -e '([.criteria[] | select(.status == "evaluated") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith("deferred")] | all) and ([.criteria[] | select(.pass == null)] | length == ${deferredCount})' M2.4.jsonl ${failed.length ? `FAILS on ${failed.join(", ")} — a finding is not a pass, and the rows say so` : "PASSES at assembly"}; the verdict's classification is derivation.bracket_unmet, round-tripped by the validator. A hand edit to any row must leave the verdict unchanged and re-run the validator (the 171a3c8 single-criterion-edit discipline).`,
     ],
   };
-  return { record, digest: digestOf(record, sidecars, seats), files: [...ctx.files].sort(), sidecars };
+  // The narrative's raw G4 figures (0.527 / 3,419.574 / 3,420.101 ms) are
+  // the derivation's, so the digest prints them: the record keeps its
+  // millisecond rendering and the raw stamps stay reproducible by tool.
+  const g4Row = criteria.find((c) => c.id === "G4.revocation_teardown_real_fleet");
+  const extra = [];
+  if (g4Row?.status === "evaluated") {
+    const g = g4();
+    extra.push([
+      "G4 raw append spacing",
+      `install append → served-close append ${g.rawAppendSpacingMs.toFixed(3)} ms (${g.installToCloseAppendMs.toFixed(2)} ms at the row's ms resolution); ` +
+        `t_drop → install append ${g.deliveryToInstallAppendExactMs.toFixed(3)} ms; t_drop → served-close append ${g.deliveryToCloseAppendExactMs.toFixed(3)} ms ` +
+        "— audit-append stamps on one chain, never a teardown timer",
+    ]);
+  }
+  return { record, digest: digestOf(record, sidecars, seats, extra), files: [...ctx.files].sort(), sidecars };
 }
 
 
-function digestOf(record, sidecars, seats) {
+function digestOf(record, sidecars, seats, extra = []) {
   const lines = [];
   const L = (k, v) => lines.push(`${k.padEnd(48)} ${v}`);
   L("record", `${record.hypothesis} ${record.run_id} verdict ${record.verdict}`);
@@ -2636,6 +2650,7 @@ function digestOf(record, sidecars, seats) {
   for (const c of record.criteria) {
     L(c.id, `${c.status} pass=${c.pass}`);
   }
+  for (const [k, v] of extra) L(k, v);
   return lines.join("\n") + "\n";
 }
 
