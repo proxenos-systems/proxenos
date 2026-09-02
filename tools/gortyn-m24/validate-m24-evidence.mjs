@@ -388,13 +388,16 @@ export function checkStandingRecord(record) {
 
 /**
  * Parsed-object equality cannot see duplicate JSON keys because JSON.parse
- * keeps only the last value. The standing record therefore also pins its raw
- * one-line serialization; scratch records deliberately retain format freedom.
+ * keeps only the last value, and a comparison against the file's OWN parse
+ * cannot see a reordered nested object either (deepEqual is order-blind
+ * inside objects). The standing record therefore pins its raw one-line
+ * serialization against the independent literal; scratch records
+ * deliberately retain format freedom.
  */
-export function checkStandingRecordSerialization(path, record) {
+export function checkStandingRecordSerialization(path) {
   assert.equal(
     readFileSync(path, "utf8"),
-    `${JSON.stringify(record)}\n`,
+    `${JSON.stringify(STANDING_RECORD)}\n`,
     "standing record must use canonical one-line JSON (duplicate keys, whitespace, and alternate escaping are forbidden)",
   );
 }
@@ -686,7 +689,7 @@ export function runValidation(cfg) {
   const standing = standingPathIdentity(cfg);
   if (standing.record || standing.transcripts) {
     checkStandingRecord(committed);
-    checkStandingRecordSerialization(cfg.record, committed);
+    checkStandingRecordSerialization(cfg.record);
   }
   checkRecordSchema(committed);
   const inventory = inspectEvidenceDirectory(cfg.transcripts);
@@ -2046,6 +2049,18 @@ function runSelfTest() {
       () => runValidation(standingCandidate(standingRecord, duplicateKeySource)),
       /standing record must use canonical one-line JSON/,
       "a duplicate key whose last value matches the literal must still refuse",
+    );
+    // A reordered nested object parses to the same values, so a comparison
+    // against the file's own parse read it as byte-equal; the literal does not.
+    const swappedKeysSource = `${JSON.stringify(standingRecord).replace(
+      '"usage_profile":{"sessions":200,"keystrokes":400000}',
+      '"usage_profile":{"keystrokes":400000,"sessions":200}',
+    )}\n`;
+    assert.notEqual(swappedKeysSource, `${JSON.stringify(standingRecord)}\n`, "the swapped-key fixture must differ in bytes");
+    assert.throws(
+      () => runValidation(standingCandidate(standingRecord, swappedKeysSource)),
+      /standing record must use canonical one-line JSON/,
+      "a reordered nested object that parses equal must still refuse",
     );
     const orderedRefusal = structuredClone(standingRecord);
     orderedRefusal.host += " (edited)";

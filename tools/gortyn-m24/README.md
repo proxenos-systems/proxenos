@@ -142,8 +142,10 @@ The assembler prints a digest (one line per number) — the narrative
 hand from it. The record carries a `derivation` block naming the ratified
 brackets, the declared usage profile and any deferrals, so the validator
 re-derives under exactly the parameters the record was written with. Moving a
-bracket is a visible edit to that block **and** to the criterion's `expected`
-prose — a human ratification at the close, never a silent rerun.
+bracket is a visible edit to that block, to the criterion's `expected` prose
+**and** to the standing literal in `validate-m24-evidence.mjs`
+(`STANDING_RECORD`, which wins on disagreement) — three edits, a human
+ratification at the close, never a silent rerun.
 
 `--defer 'ID=reason'` is the honest escape for a criterion the milestone did
 not evaluate: its reader is not invoked, the row keeps its real `expected`
