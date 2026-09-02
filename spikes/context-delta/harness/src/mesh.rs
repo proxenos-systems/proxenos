@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Spike mesh plumbing (milestone 3): endpoint bind/dial on the spike ALPN
 //! with software-root admission, and the provision-artifacts loader.
 //!

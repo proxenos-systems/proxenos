@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Evidence discipline: every run writes machine-checkable pass/fail-vs-criteria
 //! to append-only JSONL under `results/`. `pass` is computed at runtime from the
 //! observed value — a criterion cannot be green without the run producing it.

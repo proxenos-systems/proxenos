@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! H5 — proxd's frame model, riding an arbitrary stream.
 //!
 //! `build_codec` + `MAX_FRAME_BYTES` are **vendored verbatim** from

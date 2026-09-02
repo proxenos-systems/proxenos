@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The ceremony-request composers. [`ceremony_request_v5`] (gortyn/1.1
 //! Chunk E, ADR 0029 decision 5's rail) is the LIVE contract: v4 plus the
 //! REQUIRED `grants` block — a closed `op` discriminant (`none` /

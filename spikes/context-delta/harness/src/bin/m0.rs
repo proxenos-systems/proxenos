@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! M0 — the first-hour verifies (PRD build order, milestone 0).
 //!
 //! 1. LM Studio per-request stats: nothing in the repo captures the native

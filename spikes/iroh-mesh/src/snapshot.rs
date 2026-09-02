@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Membership-snapshot file I/O — how `AuthorizedSet` updates reach the
 //! relay (and the probe peers) before the coordinator exists.
 //!

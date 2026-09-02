@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! SSE assembly, shared by the capture tap (milestone 1) and the delta
 //! protocol's node/initiator (milestone 3): reconstruct the full assistant
 //! message from a buffered `text/event-stream` body.

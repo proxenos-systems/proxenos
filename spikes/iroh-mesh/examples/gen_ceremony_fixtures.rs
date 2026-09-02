@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Regenerate the composer-parity fixtures from the REFERENCE
 //! implementation (`ceremony::ceremony_request_v5` — gortyn/1.1 Chunk E:
 //! the grant block on ADR 0030's v4 rail). The app core's composer

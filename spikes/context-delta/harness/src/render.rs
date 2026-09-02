@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Canonical form ⇄ wire (milestone 3).
 //!
 //! Three jobs, all harness-side (the canon crate stays frozen — it defines

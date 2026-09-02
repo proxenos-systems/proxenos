@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m14 — the byzantion/1.4 recorded fleet run: **four Unix seats, real NAT
 //! classes, the shipped production knobs, offline aggregation**.
 //!

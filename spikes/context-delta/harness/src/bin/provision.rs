@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! provision — mint the spike's software mesh root + member artifacts
 //! (milestone 3), the `mesh-root provision` shape from the iroh spike.
 //!

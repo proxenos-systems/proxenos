@@ -1332,7 +1332,7 @@ jobs:
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
-          missing=$(find crates app/src-tauri ios -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi
@@ -1347,7 +1347,7 @@ jobs:
         # the same file set (would have caught the one drifted header). The
         # year-range alternation admits future "2026-20NN" headers.
         run: |
-          holder_missing=$(find crates app/src-tauri ios -name '*.rs' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          holder_missing=$(find crates app/src-tauri ios spikes -name '*.rs' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
           if [ -n "$holder_missing" ]; then
             echo "::error::Rust sources missing the Proxenos Systems PBC holder line:"; echo "$holder_missing"; exit 1
           fi

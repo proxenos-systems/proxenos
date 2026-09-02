@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! coord-publish — the Mac-side publisher over `proxenos/coord/1`
 //! (byzantion/2.2): the ceremony's distribution leg.
 //!

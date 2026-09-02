@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! mesh-root — the phone-root stand-in (P-256 CA), byzantion/1.2 shape.
 //!
 //! `provision` emits a complete artifacts directory in ONE invocation —

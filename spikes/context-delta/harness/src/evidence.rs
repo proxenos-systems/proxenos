@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Typed JSONL evidence records — the four schemas pinned in the PRD
 //! (`docs/spikes/context-delta-transport.md` → "Instrumentation and evidence
 //! discipline"). One record per line, append-only. The PRD's field sets are

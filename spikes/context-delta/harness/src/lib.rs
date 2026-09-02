@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Spike harness library: the evidence discipline (results), the typed
 //! JSONL evidence records (evidence), and — from milestone 3 — the delta
 //! protocol's frame layer (frame), canonical⇄wire plumbing (render), SSE

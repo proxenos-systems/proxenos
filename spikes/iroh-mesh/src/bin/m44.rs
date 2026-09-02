@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m44 — the byzantion/4.4 recorded run: **the fleet serves the flagship**
 //! (PRD §4.4; the capstone — its close IS the phase close at `0.16.0`).
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! iroh mesh transport evaluation spike — see docs/spikes/iroh-mesh-transport.md.
 //!
 //! Throwaway/quarantined: its own workspace root, `publish = false`, outside

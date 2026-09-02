@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m14 — byzantion/1.4 fleet validation: the offline aggregation library.
 //!
 //! The `m14` bin's `aggregate` subcommand parses the per-box proxd logs

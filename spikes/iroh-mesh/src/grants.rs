@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Compose-side grant machinery for ceremony-request v5 (gortyn/1.1 Chunk E).
 //!
 //! The composer is untrusted by design — the phone's baseline diff is the

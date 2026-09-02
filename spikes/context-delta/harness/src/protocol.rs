@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The delta protocol's typed frames + the initiator-side state and retry
 //! ladder (milestone 3). Pure logic — no I/O — so the ladder and split
 //! computations unit-test without a mesh.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The corpus capture tap (milestone 1) — an OpenAI-compatible reverse proxy
 //! that records EXACTLY the bytes each client sends, for offline
 //! canonicalization analysis (milestone 2).

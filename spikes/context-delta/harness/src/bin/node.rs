@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! node — the serving side of the spike delta protocol (milestone 3).
 //!
 //! Spike-ALPN handler → RAM transcript/blob stores → reconstruct → render →

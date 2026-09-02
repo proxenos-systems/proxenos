@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m24 — the byzantion/2.4 recorded run: **the durable-root graduation**
 //! (PRD §2.4; the capstone — its close IS the phase close).
 //!

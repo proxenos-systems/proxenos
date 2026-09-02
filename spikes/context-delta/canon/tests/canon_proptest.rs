@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Property tests for the canonical form's invariances (table-test siblings
 //! in `canon_table.rs`). Case count follows the house convention
 //! (`ProptestConfig::cases` in code; `PROPTEST_CASES` overrides).

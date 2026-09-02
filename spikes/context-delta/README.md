@@ -22,8 +22,9 @@ and the spike deps (blake3, serde_jcs; iroh + `unstable-custom-transports` and
 zstd, in since milestone 3) stay out of the root dependency graph unless the
 canon crate graduates on a keep decision. The spike path-deps INTO
 `crates/proxenos-ipc` (feature `mesh`) + `crates/proxenos-mesh-cert` — the
-iroh-spike precedent — never edit them. The CI `license` sweep (`find crates
-app/src-tauri`) never sees it. Build explicitly:
+iroh-spike precedent — never edit them. The CI `license` sweep does walk
+`spikes/` (since the gortyn/2.4 close): every `.rs` here carries the SPDX + PBC
+header. Build explicitly:
 
 ```sh
 cd spikes/context-delta && cargo build && cargo test

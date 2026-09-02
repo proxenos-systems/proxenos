@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m15 — the byzantion/1.5 recorded live run: **the iOS Secure-Enclave root
 //! becomes real hardware — the FIRST run recorded under `Production`**
 //! (every earlier milestone stated `AllowDevSoftware`).
