@@ -519,8 +519,11 @@ claim_decision() {
   local generation="$1" wanted="$2" path tmp outcome
   path="$(decision_path "$generation")"
   wait_for_arming "$generation" "$wanted" || return 4
-  decision_barrier || return 4
   if [[ ! -e "$path" ]]; then
+    # The race seam sits AFTER the existence check so the self-test races
+    # the hard link itself, not the check: a check-then-write here must
+    # turn its contention cases red (re-review C1-3).
+    decision_barrier || return 4
     mkdir -p "$DECISION_DIR"
     tmp="$(mktemp "$DECISION_DIR/.claim.XXXXXX")"
     printf 'generation=%s\noutcome=%s\nat=%s\nport=%s\n' \
@@ -1074,6 +1077,10 @@ do_status() {
 if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
+  # The self-test runs from mesh sessions too (odin, 2026-09-02): a
+  # caller's loopback SSH_CONNECTION let the direct-local verify case pass
+  # for the wrong reason. Every case sets the value it needs; none inherits.
+  unset SSH_CONNECTION
   skipped=0
   chk() {
     checks=$((checks + 1))
