@@ -14,8 +14,7 @@
 // egress budget is the provider allowance). The probe never reads audit
 // rows; the two seats' `ssh.stream_closed` rows supply every byte tally.
 //
-// What 2.4 adds: the SERVED rows on the target (harvested over the mesh
-// alias with the target's test-client) are the migration proof — their
+// What 2.4 adds: the SERVED rows on the target are the migration proof — their
 // `path_kind` must be `--expect-path` (`relay` under the pf block, `direct`
 // on the LAN). A row that disagrees, a control that did not exit cleanly, a
 // sampled session with fewer bytes than the control, a lost echo, or a
@@ -26,10 +25,12 @@
 //
 //   g6-real-pair.mjs --alias SSH_ALIAS --peer-uuid UUID --own-uuid UUID
 //                    --test-client PATH --state-dir DIR
-//                    --target-ssh TARGET --target-test-client PATH --target-state-dir DIR
+//                    --target-peer-audit
 //                    --expect-path direct|relay --relay managed|none
 //                    --out-dir DIR --tag NAME [--samples N=600] [--interval-ms 100]
 //                    [--ssh-config FILE] [--restart-cmd CMD] [--settle-timeout-s 90]
+//   # Fallback until --target-peer-audit has run successfully on the fleet:
+//                    --target-ssh TARGET --target-test-client PATH --target-state-dir DIR
 //   g6-real-pair.mjs --self-test
 //
 // Writes `<tag>-g6.json` (the M2.3 g6 field names + the served rows),
@@ -48,14 +49,17 @@ import { fetchRows, latestSequence, selectRows } from "./harvest-audit-rows.mjs"
 
 const NAME = "g6-real-pair";
 const KIND = "ssh.stream_closed";
+const AUDIT_LIMIT = 10000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PROBE = fileURLToPath(new URL("../gortyn-m23/rtt-probe.mjs", import.meta.url));
+
+const parseCliOptions = (argv) => parseOptions(argv, { flags: ["target-peer-audit"] });
 
 export function parseConfig(options) {
   requireOptions(
     options,
-    ["alias", "peer-uuid", "own-uuid", "test-client", "state-dir", "target-ssh", "target-test-client", "target-state-dir", "expect-path", "relay", "out-dir", "tag"],
-    ["samples", "interval-ms", "ssh-config", "restart-cmd", "settle-timeout-s"],
+    ["alias", "peer-uuid", "own-uuid", "test-client", "state-dir", "expect-path", "relay", "out-dir", "tag"],
+    ["target-peer-audit", "target-ssh", "target-test-client", "target-state-dir", "samples", "interval-ms", "ssh-config", "restart-cmd", "settle-timeout-s"],
   );
   for (const k of ["peer-uuid", "own-uuid"]) {
     if (!UUID_RE.test(options[k])) throw new Error(`--${k} must be a canonical lowercase uuid`);
@@ -63,15 +67,25 @@ export function parseConfig(options) {
   if (!["direct", "relay"].includes(options["expect-path"])) throw new Error("--expect-path is direct|relay");
   if (!["managed", "none"].includes(options.relay)) throw new Error("--relay is managed|none (never a URL)");
   if (!/^[A-Za-z0-9._-]+$/.test(options.tag)) throw new Error("--tag must match [A-Za-z0-9._-]+");
+  const targetPeerAudit = options["target-peer-audit"] === true;
+  const targetSshOptions = ["target-ssh", "target-test-client", "target-state-dir"];
+  const suppliedTargetSshOptions = targetSshOptions.filter((name) => Object.hasOwn(options, name));
+  if (targetPeerAudit && suppliedTargetSshOptions.length > 0) {
+    throw new Error("--target-peer-audit is exclusive with --target-ssh, --target-test-client and --target-state-dir");
+  }
+  if (!targetPeerAudit && suppliedTargetSshOptions.length !== targetSshOptions.length) {
+    throw new Error("without --target-peer-audit, --target-ssh, --target-test-client and --target-state-dir are all required");
+  }
   return {
     alias: shellWord(options.alias, "--alias"),
     peer: options["peer-uuid"],
     own: options["own-uuid"],
     testClient: shellWord(options["test-client"], "--test-client"),
     stateDir: shellWord(options["state-dir"], "--state-dir"),
-    targetSsh: shellWord(options["target-ssh"], "--target-ssh"),
-    targetTestClient: shellWord(options["target-test-client"], "--target-test-client"),
-    targetStateDir: shellWord(options["target-state-dir"], "--target-state-dir"),
+    targetAuditTransport: targetPeerAudit ? "peer-audit" : "ssh",
+    targetSsh: targetPeerAudit ? null : shellWord(options["target-ssh"], "--target-ssh"),
+    targetTestClient: targetPeerAudit ? null : shellWord(options["target-test-client"], "--target-test-client"),
+    targetStateDir: targetPeerAudit ? null : shellWord(options["target-state-dir"], "--target-state-dir"),
     expectPath: options["expect-path"],
     relay: options.relay,
     outDir: options["out-dir"],
@@ -88,11 +102,100 @@ function sshArgv(cfg, remote) {
   return ["ssh", ...(cfg.sshConfig ? ["-F", cfg.sshConfig] : []), "-o", "BatchMode=yes", cfg.alias, remote];
 }
 
-const lastSequence = (spec) =>
-  latestSequence({ ...spec, kind: KIND, limit: 10000 }, { ssh: spec.ssh ?? null });
+/**
+ * Read the target's audit through the a2a peer-audit lane. Unlike an SSH
+ * harvest this cannot create another `ssh.stream_closed` row in the window.
+ */
+function fetchPeerAuditRows(spec, sinceSeq) {
+  const argv = [
+    spec.testClient,
+    "--state-dir", spec.stateDir,
+    "peer", "audit",
+    "--device", spec.peerDeviceUuid,
+    "--kind", KIND,
+    "--limit", String(spec.limit),
+  ];
+  if (sinceSeq != null) argv.push("--since", String(sinceSeq));
+  const result = runArgv(argv);
+  if (result.status !== 0) {
+    throw new Error(
+      `peer audit of ${spec.peerDeviceUuid} failed (status ${result.status}): ${result.stderr.trim()}`,
+    );
+  }
+  let response;
+  try {
+    response = JSON.parse(result.stdout);
+  } catch (error) {
+    throw new Error(`peer audit of ${spec.peerDeviceUuid} did not print JSON: ${error.message}`);
+  }
+  if (response == null || typeof response !== "object" || Array.isArray(response)) {
+    throw new Error(`peer audit of ${spec.peerDeviceUuid} did not print an origin-tagged object`);
+  }
+  if (response.origin_device_uuid !== spec.peerDeviceUuid) {
+    throw new Error(
+      `peer audit origin ${JSON.stringify(response.origin_device_uuid)}, expected target ${JSON.stringify(spec.peerDeviceUuid)}`,
+    );
+  }
+  if (!Array.isArray(response.entries)) {
+    throw new Error(`peer audit of ${spec.peerDeviceUuid} did not print an entries array`);
+  }
+  for (const [i, entry] of response.entries.entries()) {
+    if (entry?.origin_device_uuid !== spec.peerDeviceUuid) {
+      throw new Error(
+        `peer audit entry ${i + 1} origin ${JSON.stringify(entry?.origin_device_uuid)}, expected target ${JSON.stringify(spec.peerDeviceUuid)}`,
+      );
+    }
+  }
+  return response.entries;
+}
+
+function auditEntries(spec, sinceSeq) {
+  if (spec.peerDeviceUuid != null) return fetchPeerAuditRows(spec, sinceSeq);
+  return fetchRows(
+    { ...spec, kind: KIND, limit: spec.limit ?? AUDIT_LIMIT, sinceSeq },
+    { ssh: spec.ssh ?? null },
+  );
+}
+
+function lastSequence(spec) {
+  if (spec.peerDeviceUuid == null) {
+    return latestSequence(
+      { ...spec, kind: KIND, limit: spec.limit ?? AUDIT_LIMIT },
+      { ssh: spec.ssh ?? null },
+    );
+  }
+  let since = null;
+  let last = 0;
+  for (;;) {
+    const entries = selectRows(auditEntries(spec, since), {
+      kind: KIND,
+      minRows: 0,
+      testClient: spec.testClient,
+    });
+    assert(entries.length <= spec.limit, `peer audit returned more than its requested --limit ${spec.limit}`);
+    if (entries.length === 0) return last;
+    if (since != null && entries[0].sequence <= since) {
+      throw new Error(`peer audit pagination did not advance past --since ${since}`);
+    }
+    last = entries.at(-1).sequence;
+    if (entries.length < spec.limit) return last;
+    since = last;
+  }
+}
 
 function rowsSince(spec, sinceSeq, direction, peer) {
-  const entries = fetchRows({ ...spec, kind: KIND, limit: 10000, sinceSeq }, { ssh: spec.ssh ?? null });
+  const entries = auditEntries(spec, sinceSeq);
+  // A full page does not prove that the run produced no later row. Unlike
+  // the pre-run bookmark, the SSH fallback cannot safely page here: opening
+  // another harvest connection can itself add a stream-close row. Refuse
+  // the ambiguous collection; peer audit normally returns exactly two rows
+  // and is subject to the same conservative bound.
+  const limit = spec.limit ?? AUDIT_LIMIT;
+  if (entries.length >= limit) {
+    throw new Error(
+      `post-run audit returned the full ${limit}-row page; completeness is unknown`,
+    );
+  }
   return selectRows(entries, { kind: KIND, minRows: 0, testClient: spec.testClient }).filter(
     (r) => r.payload.direction === direction && r.payload.peer_device_uuid === peer,
   );
@@ -179,7 +282,9 @@ export function joinRows(dialed, served, expectPath) {
 export async function collect(cfg) {
   mkdirSync(cfg.outDir, { recursive: true });
   const local = { testClient: cfg.testClient, stateDir: cfg.stateDir };
-  const remote = { testClient: cfg.targetTestClient, stateDir: cfg.targetStateDir, ssh: cfg.targetSsh };
+  const remote = cfg.targetAuditTransport === "peer-audit"
+    ? { testClient: cfg.testClient, stateDir: cfg.stateDir, peerDeviceUuid: cfg.peer, limit: AUDIT_LIMIT }
+    : { testClient: cfg.targetTestClient, stateDir: cfg.targetStateDir, ssh: cfg.targetSsh };
   const started = nowIso();
   const seqLocal = lastSequence(local);
   const seqRemote = lastSequence(remote);
@@ -200,6 +305,7 @@ export async function collect(cfg) {
     alias: cfg.alias,
     peer_device_uuid: cfg.peer,
     own_device_uuid: cfg.own,
+    target_audit_transport: cfg.targetAuditTransport,
     expect_path: cfg.expectPath,
     path_kind: ds.path_kind,
     served_path_kinds: [sc.path_kind, ss.path_kind],
@@ -291,14 +397,39 @@ esac
     "fake-test-client",
     `case "$*" in
   *"fleet status"*) printf '{"enabled":true,"installed_epoch":20,"peers":[{"device_uuid":"%s","presence":"%s","path_kind":"%s"}]}\\n' "$PEER" "\${SIM_PRESENCE:-up}" "\${SIM_PEER_PATH:-direct}" ;;
-  *query-audit*)
-    since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
+  *"peer audit"*)
+    if [ "\${SIM_PEER_FAIL:-0}" = 1 ]; then echo "no capability key at simulated/key" >&2; exit 1; fi
+    since=""; device=""
+    while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; --device) device="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
 const fs = require("node:fs");
 const rows = fs.readFileSync(process.argv[1], "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l));
 const since = process.argv[2] === "" ? -1 : Number(process.argv[2]);
+const origin = process.env.SIM_PEER_ORIGIN || process.argv[3];
+const entryOrigin = process.env.SIM_ENTRY_ORIGIN || origin;
+process.stdout.write(JSON.stringify({
+  origin_device_uuid: origin,
+  entries: rows.filter((r) => r.sequence > since).map((r) => ({ ...r, origin_device_uuid: entryOrigin })),
+}));
+' "$STATE/rows.jsonl" "$since" "$device" ;;
+  *query-audit*)
+    since=""; limit=10000
+    while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; --limit) limit="$2"; shift 2 ;; *) shift ;; esac; done
+    node -e '
+const fs = require("node:fs");
+const rows = fs.readFileSync(process.argv[1], "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l));
+const since = process.argv[2] === "" ? -1 : Number(process.argv[2]);
+if (process.env.SIM_FULL_PAGE === "1") {
+  const row = rows.at(-1);
+  process.stdout.write(JSON.stringify(Array.from({ length: Number(process.argv[3]) }, (_, i) => ({
+    ...row,
+    id: "full-page-" + i,
+    sequence: since + i + 1,
+  }))));
+  process.exit(0);
+}
 process.stdout.write(JSON.stringify(rows.filter((r) => r.sequence > since)));
-' "$STATE/rows.jsonl" "$since" ;;
+' "$STATE/rows.jsonl" "$since" "$limit" ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `,
@@ -334,6 +465,7 @@ async function runSelfTest() {
       "settle-timeout-s": "5",
     };
     const rec = await collect(parseConfig(base));
+    assert.equal(rec.target_audit_transport, "ssh", "the old target SSH arguments remain the fallback");
     assert.equal(rec.keystrokes, 20);
     assert.equal(rec.echoes_lost, 0);
     assert.equal(rec.control_dial_kind, "cold", "the restart makes the control the cold dial");
@@ -349,6 +481,77 @@ async function runSelfTest() {
       assert.ok(existsSync(join(dir, "out", f)), f);
     }
     assert.equal(readFileSync(join(dir, "out", "sim-g6-rows.jsonl"), "utf8").trim().split("\n").length, 4);
+    checks++;
+
+    // Peer audit is the preferred target read: it uses the dialer's local
+    // client, binds both origin surfaces, and records the transport used.
+    const { "target-ssh": _targetSsh, "target-test-client": _targetClient, "target-state-dir": _targetState, ...peerBase } = base;
+    const peerRec = await collect(parseConfig({ ...peerBase, "target-peer-audit": true, tag: "sim-peer" }));
+    assert.equal(peerRec.target_audit_transport, "peer-audit");
+    const peerRows = readFileSync(join(dir, "out", "sim-peer-g6-rows.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert(peerRows.slice(2).every((row) => row.origin_device_uuid === peer));
+    checks++;
+
+    // A2a is fail-closed: a missing capability key/nonzero response, the
+    // wrong top-level origin, or one wrongly attributed row refuses before
+    // any result can masquerade as target evidence.
+    process.env.SIM_PEER_FAIL = "1";
+    await assert.rejects(
+      collect(parseConfig({ ...peerBase, "target-peer-audit": true, tag: "sim-peer-keyless" })),
+      /peer audit .* failed .*no capability key/,
+    );
+    delete process.env.SIM_PEER_FAIL;
+    process.env.SIM_PEER_ORIGIN = own;
+    await assert.rejects(
+      collect(parseConfig({ ...peerBase, "target-peer-audit": true, tag: "sim-peer-origin" })),
+      /peer audit origin .* expected target/,
+    );
+    delete process.env.SIM_PEER_ORIGIN;
+    process.env.SIM_ENTRY_ORIGIN = own;
+    await assert.rejects(
+      collect(parseConfig({ ...peerBase, "target-peer-audit": true, tag: "sim-peer-entry-origin" })),
+      /peer audit entry 1 origin .* expected target/,
+    );
+    delete process.env.SIM_ENTRY_ORIGIN;
+    checks++;
+
+    assert.throws(
+      () => parseConfig({ ...base, "target-peer-audit": true }),
+      /--target-peer-audit is exclusive/,
+    );
+    assert.throws(
+      () => parseConfig(peerBase),
+      /without --target-peer-audit.*all required/,
+    );
+    const parsedPeerFlag = parseCliOptions([
+      "--alias", peerBase.alias,
+      "--peer-uuid", peerBase["peer-uuid"],
+      "--own-uuid", peerBase["own-uuid"],
+      "--test-client", peerBase["test-client"],
+      "--state-dir", peerBase["state-dir"],
+      "--target-peer-audit",
+      "--expect-path", peerBase["expect-path"],
+      "--relay", peerBase.relay,
+      "--out-dir", peerBase["out-dir"],
+      "--tag", peerBase.tag,
+    ]);
+    assert.equal(parseConfig(parsedPeerFlag).targetAuditTransport, "peer-audit");
+    checks++;
+
+    // A capped post-run page cannot establish that the expected pair is the
+    // whole run. It must refuse instead of filtering a convenient pair out
+    // of an incomplete prefix.
+    process.env.SIM_FULL_PAGE = "1";
+    assert.throws(
+      () => rowsSince(
+        { testClient: join(bin, "fake-test-client"), stateDir: "/tmp/sim-state", limit: 2 },
+        500,
+        "dialed",
+        peer,
+      ),
+      /full 2-row page; completeness is unknown/,
+    );
+    delete process.env.SIM_FULL_PAGE;
     checks++;
 
     // The served rows are the path proof: rows that say direct refuse a relay
@@ -406,7 +609,7 @@ async function runSelfTest() {
 }
 
 async function main() {
-  const options = parseOptions(process.argv.slice(2));
+  const options = parseCliOptions(process.argv.slice(2));
   if (options["self-test"]) {
     requireOptions(options, ["self-test"]);
     await runSelfTest();

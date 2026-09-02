@@ -18,7 +18,7 @@ self-test on the seat before pointing a collector at the fleet.**
 | `fleet-sidecar.mjs` | one fleet session's provenance: each seat's kernel / OpenSSH / `proxd` build / node, PROBED not typed, plus the tools' tree identity |
 | `g5-real-pair.mjs` | G5 — cold and warm dials on the real pair, per proxd boot; joins each sample to its audit row AND its `dial_us` tracing line |
 | `g1-client-matrix.mjs` | G1 — `ssh true`, `ssh cat`, `scp`, `sftp`, `rsync`, then cleanup through the bridge; transfer bytes checked by sha256 at both ends and the matrix's dial-side audit rows required |
-| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof |
+| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof; target audit prefers the origin-bound a2a read and retains SSH as a fallback |
 | `m24-evidence.mjs` | the ONE derivation: reads the transcripts, recomputes every number, builds the record |
 | `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
 | `validate-m24-evidence.mjs` | standing — re-derives and compares to the committed record, field by field |
@@ -68,6 +68,23 @@ run out of order measures a fleet that is not the one the record describes.
   join samples to audit rows by ORDER; an open shell or a ControlMaster adds
   a row and the join refuses the run rather than shifting it. Check
   `ssh -O check <alias>` and close anything held.
+- **G6 target audit prefers `--target-peer-audit`.** It runs `peer audit
+  --device <peer-uuid>` through the dialing seat's local test client and
+  refuses unless both the response and every row name that target as their
+  origin. This path does not create an SSH stream merely to read the target's
+  SSH rows. It is hermetically covered but **unexecuted on the fleet** in this
+  round: outbound peer audit refuses `NoCapabilityKey` unless the dialing
+  daemon loaded its private capability key (and the local session must hold
+  `SystemMetadata`), and the committed G6 sessions did not prove that key
+  prerequisite. The fleet-proven fallback remains
+  `--target-ssh TARGET --target-test-client PATH --target-state-dir DIR`.
+  When that alias itself uses the bridge, it must be an already-held
+  ControlPersist master kept open through the final harvest (or be an
+  out-of-band path); otherwise the pre-run audit read creates a third
+  `ssh.stream_closed` row and the exact-two join refuses. Both committed G6
+  legs used this older path, now retired as the primary transport but retained
+  as the fallback. The relay leg's held harvest master warmed the SSH cache,
+  which is why its control row is `warm`.
 - **The dialing seat's log must carry the tracing line.** `dial_us` rides
   `ssh_stream_closed_dialed` on stdout, never the audit row:
   - macOS (`tracing_subscriber::fmt()` writes stdout, the LaunchAgent
