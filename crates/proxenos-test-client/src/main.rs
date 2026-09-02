@@ -3639,10 +3639,10 @@ mod audit_payload_tests {
             seq: 2,
             issued_at_unix: 1_789_000_000,
             records_verified: 4,
-            dropped_unverifiable: 0,
-            dropped_duplicate_ids: vec![],
-            refresh_interval_secs: 0,
-            scope_device_uuid: String::new(),
+            dropped_unverifiable: 3,
+            dropped_duplicate_ids: vec!["duplicate-a".into(), "duplicate-b".into()],
+            refresh_interval_secs: 60,
+            scope_device_uuid: "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".into(),
             seat_device_uuid: "47a22b92-ecae-4dfc-8e0b-028ea98c47c9".into(),
             authority_key_hex: "04ab".into(),
             revoked_grant_ids: vec!["offload-hosted-fallback-mac-dev".into()],
@@ -3650,12 +3650,23 @@ mod audit_payload_tests {
         };
         let v = decode_payload("grant.set_installed", &installed.encode_to_vec());
         assert_eq!(v["seq"], 2);
+        assert_eq!(v["issued_at_unix"], 1_789_000_000);
         assert_eq!(v["records_verified"], 4);
-        assert_eq!(v["dropped_unverifiable"], 0);
+        assert_eq!(v["dropped_unverifiable"], 3);
+        assert_eq!(
+            v["dropped_duplicate_ids"],
+            json!(["duplicate-a", "duplicate-b"])
+        );
+        assert_eq!(v["refresh_interval_secs"], 60);
+        assert_eq!(
+            v["scope_device_uuid"],
+            "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b"
+        );
         assert_eq!(
             v["seat_device_uuid"],
             "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
         );
+        assert_eq!(v["authority_key_hex"], "04ab");
         assert_eq!(
             v["revoked_grant_ids"],
             json!(["offload-hosted-fallback-mac-dev"])
@@ -3671,6 +3682,7 @@ mod audit_payload_tests {
         };
         let v = decode_payload("grant.set_rejected", &rejected.encode_to_vec());
         assert_eq!(v["reason"], "rollback_refused");
+        assert_eq!(v["source"], "file");
         assert_eq!(v["current_seq"], 2);
         assert_eq!(v["candidate_seq"], 1);
 
@@ -3683,6 +3695,7 @@ mod audit_payload_tests {
         let v = decode_payload("mesh.snapshot_installed", &snapshot.encode_to_vec());
         assert_eq!(v["epoch"], 20);
         assert_eq!(v["members"], 9);
+        assert_eq!(v["authority_key_hex"], "04ab");
         assert_eq!(v["source"], "coordinator");
     }
 

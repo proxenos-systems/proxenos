@@ -10,17 +10,30 @@
 //! `tests/cli_help.rs` precedent) — without this file that e2e would
 //! self-skip under the workspace gate.
 
+use std::path::Path;
 use std::process::Command;
 
 fn run(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_proxenos-ssh"))
-        .args(args)
-        .output()
-        .expect("spawn proxenos-ssh");
+    output(Command::new(env!("CARGO_BIN_EXE_proxenos-ssh")).args(args))
+}
+
+fn output(command: &mut Command) -> (i32, String, String) {
+    let out = command.output().expect("spawn proxenos-ssh");
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn run_with_home(home: &Path, args: &[&str]) -> (i32, String, String) {
+    output(
+        Command::new(env!("CARGO_BIN_EXE_proxenos-ssh"))
+            .args(args)
+            // Both variables are set because ssh_dir deliberately supports
+            // Unix HOME and the Windows USERPROFILE fallback.
+            .env("HOME", home)
+            .env("USERPROFILE", home),
     )
 }
 
@@ -89,4 +102,24 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
         assert!(stderr.starts_with("proxenos-ssh: "), "{sub}: {stderr}");
         assert!(stderr.contains(&needle), "{sub}: {stderr}");
     }
+}
+
+#[test]
+fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("selfhost-state");
+    let state = state.to_str().unwrap();
+
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable"]);
+    assert_eq!(code, 0, "initial enable: {stderr}");
+    assert!(stderr.is_empty(), "initial enable: {stderr}");
+
+    let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "forced enable: {stderr}");
+    assert!(
+        stderr.contains("regenerated with DIFFERENT daemon flags"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--state-dir"), "{stderr}");
+    assert!(stderr.contains(state), "{stderr}");
 }

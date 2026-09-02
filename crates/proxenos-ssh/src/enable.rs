@@ -687,7 +687,8 @@ mod tests {
     /// unexpanded tilde would make the include resolve differently per
     /// directory — dials succeeding from one cwd and refusing `unavailable`
     /// from every other. Both are refused before anything is written; an
-    /// absolute path that exists is canonicalized, like `client_exe`.
+    /// absolute path is preserved exactly so rendering is independent of
+    /// whether it exists yet.
     #[test]
     fn a_path_flag_that_would_make_the_include_cwd_dependent_is_refused() {
         for (value, needle) in [
