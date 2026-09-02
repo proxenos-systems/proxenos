@@ -1351,6 +1351,20 @@ if [[ "$self_test" == 1 ]]; then
     fi
   }
   trap self_test_exit EXIT
+  # A private child deliberately exits after installing the sentinel. The
+  # parent below proves that an early abort cannot be mistaken for success.
+  if [[ "${PROXENOS_LOOPBACK_SELF_TEST_ABORT:-0}" == 1 ]]; then
+    exit 71
+  fi
+  abort_out="$stage/abort.out"
+  if PROXENOS_LOOPBACK_SELF_TEST_ABORT=1 "$0" --self-test >"$abort_out" 2>&1; then
+    abort_status=0
+  else
+    abort_status=$?
+  fi
+  chk 'an aborted self-test exits through the sentinel' "$abort_status" 70
+  chk 'an aborted self-test prints the sentinel line' \
+    "$(grep -Fxc 'loopback-sshd-macos self-test ABORTED before its summary' "$abort_out" || true)" 1
   identity_args=(--boot-id-cmd 'echo fixture-boot' --process-start-cmd 'printf "start-%s\n" "$1"')
   base=("$0" --prefix "$stage" --dry-run "${identity_args[@]}")
   on='echo "Remote Login: On"'

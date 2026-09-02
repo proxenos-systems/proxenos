@@ -53,10 +53,12 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -125,9 +127,9 @@ export function parseConfig(options) {
 }
 
 /** One `proxenos-ssh dial`, timed spawn → first stdout byte, then torn down. */
-async function dialOnce(cfg) {
+async function dialOnce(cfg, spawnChild = spawn) {
   const t0 = performance.now();
-  const child = spawn(cfg.client, ["--state-dir", cfg.stateDir, "dial", `${cfg.peer}.mesh`], {
+  const child = spawnChild(cfg.client, ["--state-dir", cfg.stateDir, "dial", `${cfg.peer}.mesh`], {
     stdio: ["pipe", "pipe", "pipe"],
   });
   let firstByteMs = null;
@@ -512,6 +514,42 @@ async function runSelfTest() {
       assert.equal(rows.length, 13, "only the peer's dialed rows are harvested");
       assert.equal(readJson(join(out, "sim-g5.json")).leg, "g5-real-pair");
       checks++;
+
+      // Pin the post-exit macrotask drain directly. Some child-process
+      // schedules deliver `exit` first and the already-read banner in the
+      // next event-loop turn; a shell fixture cannot order those two Node
+      // events deterministically.
+      {
+        const spawnExitBeforeBanner = () => {
+          const child = new EventEmitter();
+          child.stdin = new PassThrough();
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.exitCode = null;
+          child.signalCode = null;
+          child.kill = () => {
+            throw new Error("the exited fixture child must not be killed");
+          };
+          setImmediate(() => {
+            child.exitCode = 0;
+            child.emit("exit", 0, null);
+            setImmediate(() => child.stdout.write("SSH-2.0-late-event\r\n"));
+          });
+          return child;
+        };
+        const lateEvent = await dialOnce(
+          {
+            client: "unused-fixture-client",
+            stateDir: "/tmp/unused-fixture-state",
+            peer,
+            dialTimeoutS: 1,
+          },
+          spawnExitBeforeBanner,
+        );
+        assert.equal(lateEvent.banner, true, "the banner delivered after exit is retained");
+        assert.ok(Number.isFinite(lateEvent.spawn_to_first_byte_ms), "the late first-byte time is retained");
+        checks++;
+      }
 
       // The deadline, not the later teardown grace, decides whether a boot
       // dial produced a banner. EOF releases this one during the grace.
