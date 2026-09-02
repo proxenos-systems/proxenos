@@ -512,6 +512,305 @@ function deriveG2(ctx) {
 }
 
 // ---- G3: the flip ----
+const G3_DIALER_UUID = "47a22b92-ecae-4dfc-8e0b-028ea98c47c9";
+const G3_TARGET_UUID = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+const G3_SUMMARY_FIELDS = [
+  "actions", "cmd", "echoed", "echoes_lost", "ended_iso", "exit", "first_echo_after_flip_ms",
+  "host", "interval_ms", "interrupted_signal", "keystrokes", "marks", "max_inter_echo_gap_ms",
+  "max_sample_rtt_ms", "platform", "probe", "relay", "rows_recorded", "rows_truncated", "rtt_ms",
+  "runtime", "started_iso", "survived",
+];
+const G3_CONTEXT_FIELDS = {
+  a: [
+    "carrier", "d2_negative_control", "dialer", "first_echo_after_flip_ms", "flip", "max_inter_echo_gap_ms",
+    "mechanism", "rows_file", "rows_note", "survived", "target", "tether", "tunnel_down_verified", "tunnel_note",
+  ],
+  b: [
+    "carrier", "d2_negative_control", "dialer", "direct_block_mechanism", "finding",
+    "first_echo_after_flip_ms", "max_inter_echo_gap_ms", "mechanism", "relay_geography_note", "rows_file",
+    "rows_note", "survived", "target", "tether", "tunnel_down_verified", "tunnel_note",
+  ],
+};
+const G3_AUDIT_FIELDS = [
+  "actor_sandbox", "actor_session", "actor_task", "actor_user", "event_kind", "id", "payload", "sequence", "timestamp",
+];
+const G3_AUDIT_PAYLOAD_FIELDS = [
+  "bytes_down", "bytes_up", "clean", "dial_kind", "direction", "duration_ms", "path_kind", "peer_device_uuid",
+  "target_service",
+];
+
+function assertExactFields(value, fields, label) {
+  assert(value != null && typeof value === "object" && !Array.isArray(value), `${label}: expected an object`);
+  assert.deepEqual(Object.keys(value).sort(), [...fields].sort(), `${label}: fields`);
+}
+
+function deriveG3Rtt(summary, samples, phases, tag, mech) {
+  assertExactFields(summary, G3_SUMMARY_FIELDS, `${tag}: summary`);
+  assert.equal(summary.probe, "rtt", `${tag}: not an rtt-probe summary`);
+  assert.equal(summary.cmd, "ssh odin-dev cat", `${tag}: sampled command`);
+  assert.equal(summary.interval_ms, 100, `${tag}: the G3 cadence is 100 ms`);
+  assert.equal(summary.relay, "managed", `${tag}: the flip runs declare relay: managed`);
+  assert.equal(summary.host, "thor", `${tag}: the probe ran on the dialing seat thor`);
+  assert.equal(summary.platform, "darwin", `${tag}: the dialing seat platform`);
+  assert(typeof summary.runtime === "string" && summary.runtime.trim() !== "", `${tag}: runtime`);
+  const startedMs = unixMs(summary.started_iso, `${tag}: started_iso`);
+  const endedMs = unixMs(summary.ended_iso, `${tag}: ended_iso`);
+  assert(endedMs >= startedMs, `${tag}: ended_iso precedes started_iso`);
+  assert.equal(typeof summary.survived, "boolean", `${tag}: survived is boolean`);
+  assert(
+    summary.interrupted_signal == null || ["SIGINT", "SIGTERM", "SIGHUP"].includes(summary.interrupted_signal),
+    `${tag}: interrupted_signal`,
+  );
+  assertExactFields(summary.rtt_ms, ["max", "n", "p50", "p95"], `${tag}: rtt_ms`);
+  assert(summary.exit != null && typeof summary.exit === "object" && !Array.isArray(summary.exit), `${tag}: exit`);
+  assertExactFields(
+    summary.exit,
+    ["code", "signal", ...(Object.hasOwn(summary.exit, "error") ? ["error"] : [])],
+    `${tag}: exit`,
+  );
+  assert(summary.exit.code == null || Number.isInteger(summary.exit.code), `${tag}: exit code`);
+  assert(summary.exit.signal == null || typeof summary.exit.signal === "string", `${tag}: exit signal`);
+  if (Object.hasOwn(summary.exit, "error")) {
+    assert(typeof summary.exit.error === "string" && summary.exit.error !== "", `${tag}: exit error`);
+  }
+  assert.equal(
+    [summary.exit.code != null, summary.exit.signal != null, Object.hasOwn(summary.exit, "error")].filter(Boolean).length,
+    1,
+    `${tag}: exit must record exactly one of code, signal or error`,
+  );
+
+  assert.equal(summary.rows_truncated, 0, `${tag}: --max-rows truncated the sample file; the recomputation cannot be complete`);
+  assert.equal(samples.length, summary.rows_recorded, `${tag}: sample rows`);
+  assert.equal(samples.length, summary.keystrokes, `${tag}: one raw row per attempted keystroke`);
+  const echoed = [];
+  const lost = [];
+  let priorMono = null;
+  let priorUnix = null;
+  for (let i = 0; i < samples.length; i++) {
+    const row = samples[i];
+    assertExactFields(row, ["i", "mono_ms", "rtt_ms", "unix_ms"], `${tag}: sample ${i}`);
+    assert.equal(row.i, i, `${tag}: sample indices are contiguous from zero`);
+    if (row.rtt_ms == null) {
+      assert.equal(row.unix_ms, null, `${tag}: lost sample ${i} unix_ms`);
+      assert.equal(row.mono_ms, null, `${tag}: lost sample ${i} mono_ms`);
+      lost.push(row);
+      continue;
+    }
+    assert(typeof row.rtt_ms === "number" && Number.isFinite(row.rtt_ms) && row.rtt_ms >= 0, `${tag}: sample ${i} rtt_ms`);
+    assert(Number.isSafeInteger(row.unix_ms) && row.unix_ms >= 0, `${tag}: sample ${i} unix_ms`);
+    assert(typeof row.mono_ms === "number" && Number.isFinite(row.mono_ms) && row.mono_ms >= 0, `${tag}: sample ${i} mono_ms`);
+    assert(
+      Math.abs(row.unix_ms - startedMs - row.mono_ms) <= 10,
+      `${tag}: sample ${i} wall and monotonic timestamps do not share the summary's origin`,
+    );
+    if (priorMono != null) assert(row.mono_ms >= priorMono, `${tag}: echoed sample mono_ms is not ordered`);
+    if (priorUnix != null) assert(row.unix_ms >= priorUnix, `${tag}: echoed sample unix_ms is not ordered`);
+    priorMono = row.mono_ms;
+    priorUnix = row.unix_ms;
+    echoed.push(row);
+  }
+  assert.equal(echoed.length, summary.echoed, `${tag}: echoed rows`);
+  assert.equal(lost.length, summary.echoes_lost, `${tag}: lost rows`);
+  assert.equal(summary.echoed + summary.echoes_lost, summary.keystrokes, `${tag}: echoed + lost does not equal keystrokes`);
+  const rtt = assertStats(summary.rtt_ms, echoed.map((row) => row.rtt_ms), `${tag}.rtt_ms`);
+  assert(
+    Math.abs(finite(summary.max_sample_rtt_ms, `${tag}: max_sample_rtt_ms`) - rtt.max) < EXACT,
+    `${tag}: max_sample_rtt_ms does not recompute from the raw samples`,
+  );
+  let maxGap = 0;
+  for (let i = 1; i < echoed.length; i++) maxGap = Math.max(maxGap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
+  assert(
+    Math.abs(maxGap - finite(summary.max_inter_echo_gap_ms, `${tag}: max_inter_echo_gap_ms`)) < GAP_TOLERANCE_MS,
+    `${tag}: max_inter_echo_gap_ms ${summary.max_inter_echo_gap_ms} != recomputed ${maxGap} from the raw samples`,
+  );
+
+  assert(Array.isArray(phases) && phases.length >= 1, `${tag}: no phase rows`);
+  let priorPhaseMono = null;
+  let priorPhaseUnix = null;
+  for (let i = 0; i < phases.length; i++) {
+    const phase = phases[i];
+    assertExactFields(phase, ["iso", "mark", "mono_ms", "note", "unix"], `${tag}: phase ${i}`);
+    assert(typeof phase.mark === "string" && phase.mark !== "", `${tag}: phase ${i} mark`);
+    assert(typeof phase.note === "string" && phase.note !== "", `${tag}: phase ${i} note`);
+    assert(typeof phase.mono_ms === "number" && Number.isFinite(phase.mono_ms) && phase.mono_ms >= 0, `${tag}: phase ${i} mono_ms`);
+    assert(typeof phase.unix === "number" && Number.isFinite(phase.unix), `${tag}: phase ${i} unix`);
+    const phaseUnixMs = unixMs(phase.iso, `${tag}: phase ${i} iso`);
+    assert(Math.abs(phaseUnixMs - phase.unix * 1000) <= 1, `${tag}: phase ${i} unix and iso disagree`);
+    assert(
+      Math.abs(phaseUnixMs - startedMs - phase.mono_ms) <= 10,
+      `${tag}: phase ${i} wall and monotonic timestamps do not share the summary's origin`,
+    );
+    if (priorPhaseMono != null) assert(phase.mono_ms >= priorPhaseMono, `${tag}: phase mono_ms is not ordered`);
+    if (priorPhaseUnix != null) assert(phase.unix >= priorPhaseUnix, `${tag}: phase unix is not ordered`);
+    priorPhaseMono = phase.mono_ms;
+    priorPhaseUnix = phase.unix;
+  }
+  assert.deepEqual(summary.marks, phases, `${tag}: summary marks do not match the raw phase rows`);
+
+  assert(Array.isArray(summary.actions), `${tag}: actions is not a list`);
+  assert.deepEqual(summary.actions.map((action) => action?.mark), ["flip", "restore"], `${tag}: one flip and one paired restore action`);
+  const actionParts = new Map();
+  for (const action of summary.actions) {
+    assert(action != null && typeof action === "object" && !Array.isArray(action), `${tag}: ${action?.mark} action`);
+    assertExactFields(
+      action,
+      [
+        "code", "mark", "signal", "started_mono_ms",
+        ...(Object.hasOwn(action, "effect_mono_ms") ? ["effect_mono_ms"] : []),
+        ...(Object.hasOwn(action, "error") ? ["error"] : []),
+      ],
+      `${tag}: ${action.mark} action`,
+    );
+    assert(typeof action.started_mono_ms === "number" && Number.isFinite(action.started_mono_ms), `${tag}: ${action.mark} action start`);
+    assert(action.code == null || Number.isInteger(action.code), `${tag}: ${action.mark} action code`);
+    assert(action.signal == null || typeof action.signal === "string", `${tag}: ${action.mark} action signal`);
+    if (Object.hasOwn(action, "error")) {
+      assert(typeof action.error === "string" && action.error !== "", `${tag}: ${action.mark} action error`);
+    }
+    assert.equal(
+      [action.code != null, action.signal != null, Object.hasOwn(action, "error")].filter(Boolean).length,
+      1,
+      `${tag}: ${action.mark} action must record exactly one of code, signal or error`,
+    );
+    const startRows = phases.filter((phase) => phase.mark === `${action.mark}-start`);
+    const effectRows = phases.filter((phase) => phase.mark === action.mark);
+    const doneRows = phases.filter((phase) => phase.mark === `${action.mark}-done`);
+    assert.equal(startRows.length, 1, `${tag}: ${action.mark} has exactly one start phase`);
+    assert.equal(doneRows.length, 1, `${tag}: ${action.mark} has exactly one done phase`);
+    assert.equal(action.started_mono_ms, startRows[0].mono_ms, `${tag}: ${action.mark} action start does not join its phase`);
+    const succeeded = action.code === 0 && action.signal == null && !Object.hasOwn(action, "error");
+    if (succeeded) {
+      assert.equal(effectRows.length, 1, `${tag}: successful ${action.mark} has exactly one effect phase`);
+      assert(
+        typeof action.effect_mono_ms === "number" && Number.isFinite(action.effect_mono_ms),
+        `${tag}: ${action.mark} action effect`,
+      );
+      assert.equal(action.effect_mono_ms, effectRows[0].mono_ms, `${tag}: ${action.mark} action effect does not join its phase`);
+      assert.equal(doneRows[0].mono_ms, effectRows[0].mono_ms, `${tag}: ${action.mark} done does not join its effect phase`);
+      assert.equal(doneRows[0].note, "exit 0", `${tag}: ${action.mark} done note`);
+      assert.equal(startRows[0].note, effectRows[0].note, `${tag}: ${action.mark} command changed between start and effect`);
+    } else {
+      assert.equal(effectRows.length, 0, `${tag}: failed ${action.mark} still has an effect phase`);
+      assert(!Object.hasOwn(action, "effect_mono_ms"), `${tag}: failed ${action.mark} has an effect time`);
+      const doneNote = Object.hasOwn(action, "error") ? action.error : `exit ${action.code}`;
+      assert.equal(doneRows[0].note, doneNote, `${tag}: ${action.mark} done note does not record its outcome`);
+    }
+    assert(doneRows[0].mono_ms >= startRows[0].mono_ms, `${tag}: ${action.mark} completed before it started`);
+    actionParts.set(action.mark, { action, start: startRows[0], effect: effectRows[0] ?? null, done: doneRows[0], succeeded });
+  }
+  const flip = actionParts.get("flip");
+  const restore = actionParts.get("restore");
+  const actionMarks = ({ succeeded, action }) => [`${action.mark}-start`, ...(succeeded ? [action.mark] : []), `${action.mark}-done`];
+  const expectedMarks = mech === "a"
+    ? ["start", ...actionMarks(flip), ...actionMarks(restore), "end"]
+    : ["start", ...actionMarks(flip), "end", ...actionMarks(restore)];
+  assert.deepEqual(phases.map((phase) => phase.mark), expectedMarks, `${tag}: phase order for mechanism ${mech.toUpperCase()}`);
+  const startPhase = phases[0];
+  const endPhase = phases.find((phase) => phase.mark === "end");
+  assert(endPhase != null, `${tag}: no end mark was stamped`);
+  assert.equal(startPhase.note, summary.cmd, `${tag}: start phase does not name the sampled command`);
+  assert.equal(endPhase.note, `keystrokes ${summary.keystrokes} echoed ${summary.echoed}`, `${tag}: end phase counts`);
+  assert(Math.abs(unixMs(startPhase.iso, `${tag}: start phase`) - startedMs) <= 2_000, `${tag}: start phase is not in the summary window`);
+  assert(Math.abs(unixMs(endPhase.iso, `${tag}: end phase`) - endedMs) <= 2_000, `${tag}: end phase is not in the summary window`);
+  assert(echoed.every((row) => row.mono_ms >= startPhase.mono_ms && row.mono_ms <= endPhase.mono_ms), `${tag}: an echo falls outside the phase window`);
+
+  let firstAfterFlipMs = null;
+  if (flip.succeeded) {
+    const before = echoed.filter((row) => row.mono_ms <= flip.effect.mono_ms).at(-1);
+    const after = echoed.find((row) => row.mono_ms > flip.effect.mono_ms);
+    assert(before != null && after != null, `${tag}: successful flip is not bracketed by echoes`);
+    firstAfterFlipMs = after.mono_ms - flip.effect.mono_ms;
+    assert(
+      Math.abs(firstAfterFlipMs - finite(summary.first_echo_after_flip_ms, `${tag}: first_echo_after_flip_ms`)) < GAP_TOLERANCE_MS,
+      `${tag}: first_echo_after_flip_ms ${summary.first_echo_after_flip_ms} != recomputed ${firstAfterFlipMs}`,
+    );
+    assert(
+      Math.abs((after.mono_ms - before.mono_ms) - maxGap) < GAP_TOLERANCE_MS,
+      `${tag}: the maximum inter-echo gap does not straddle the flip effect`,
+    );
+  } else {
+    assert.equal(summary.first_echo_after_flip_ms, null, `${tag}: failed flip has a first echo after its nonexistent effect`);
+  }
+  // The phase rows are the retained clock for the measured window. The
+  // summary wall stamps only corroborate that clock; they cannot lengthen a
+  // short run by themselves.
+  const ranFullWindow = endPhase.mono_ms - startPhase.mono_ms >= 180_000;
+  // Mirror rtt-probe's visible survival inputs. A SIGTERM after stdin closed
+  // is its bounded teardown, not an early child death; whether the required
+  // 180 s criterion window ran is a separate hard-gate reason below.
+  const exitOk =
+    !Object.hasOwn(summary.exit, "error") &&
+    (summary.exit.code === 0 || summary.exit.signal === "SIGTERM");
+  const survived =
+    summary.interrupted_signal == null &&
+    summary.echoed > 0 &&
+    summary.echoes_lost === 0 &&
+    flip.succeeded &&
+    restore.succeeded &&
+    firstAfterFlipMs != null &&
+    exitOk;
+  assert.equal(summary.survived, survived, `${tag}: survived does not recompute from the raw run outcome`);
+  return { echoed, lost, maxGap, firstAfterFlipMs, flip, restore, startPhase, endPhase, ranFullWindow };
+}
+
+function deriveG3Rows(rows, rtt, summary, tag) {
+  assert.equal(rows.length, 2, `${tag}: exactly one dialed and one served row`);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    assertExactFields(row, G3_AUDIT_FIELDS, `${tag}: audit row ${i + 1}`);
+    assertExactFields(row.payload, G3_AUDIT_PAYLOAD_FIELDS, `${tag}: audit row ${i + 1} payload`);
+    assert(G1_UUID_RE.test(row.id ?? ""), `${tag}: audit row ${i + 1} id`);
+    assert(Number.isSafeInteger(row.sequence) && row.sequence >= 0, `${tag}: audit row ${i + 1} sequence`);
+    assertIso(row.timestamp, `${tag}: audit row ${i + 1} timestamp`);
+    assert.equal(row.event_kind, "ssh.stream_closed", `${tag}: audit row ${i + 1} event_kind`);
+    assert.equal(row.actor_sandbox, null, `${tag}: audit row ${i + 1} actor_sandbox`);
+    assert.equal(row.actor_task, null, `${tag}: audit row ${i + 1} actor_task`);
+    assert(["dialed", "served"].includes(row.payload.direction), `${tag}: audit row ${i + 1} direction`);
+    assert.equal(row.payload.target_service, "ssh", `${tag}: audit row ${i + 1} target_service`);
+    assert(G1_UUID_RE.test(row.payload.peer_device_uuid ?? ""), `${tag}: audit row ${i + 1} peer uuid`);
+    for (const field of ["bytes_up", "bytes_down"]) {
+      assert(Number.isSafeInteger(row.payload[field]) && row.payload[field] > 0, `${tag}: audit row ${i + 1} ${field}`);
+    }
+    assert(Number.isSafeInteger(row.payload.duration_ms) && row.payload.duration_ms > 0, `${tag}: audit row ${i + 1} duration_ms`);
+    assert(["direct", "relay", "mixed"].includes(row.payload.path_kind), `${tag}: audit row ${i + 1} path_kind`);
+    assert.equal(typeof row.payload.clean, "boolean", `${tag}: audit row ${i + 1} clean`);
+  }
+  assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, `${tag}: duplicate audit row id`);
+  const dialedRows = rows.filter((row) => row.payload.direction === "dialed");
+  const servedRows = rows.filter((row) => row.payload.direction === "served");
+  assert.equal(dialedRows.length, 1, `${tag}: exactly one dialed row`);
+  assert.equal(servedRows.length, 1, `${tag}: exactly one served row`);
+  const dialed = dialedRows[0];
+  const served = servedRows[0];
+  assert(G1_UUID_RE.test(dialed.actor_session ?? ""), `${tag}: dialed actor_session`);
+  assert(G1_UUID_RE.test(dialed.actor_user ?? ""), `${tag}: dialed actor_user`);
+  assert.equal(served.actor_session, null, `${tag}: served actor_session`);
+  assert.equal(served.actor_user, null, `${tag}: served actor_user`);
+  assert.equal(dialed.payload.peer_device_uuid, G3_TARGET_UUID, `${tag}: dialed peer is odin-dev`);
+  assert.equal(served.payload.peer_device_uuid, G3_DIALER_UUID, `${tag}: served peer is mac-dev`);
+  assert.equal(dialed.payload.path_kind, "direct", `${tag}: the measured stream opened direct`);
+  assert.equal(dialed.payload.dial_kind, "warm", `${tag}: dialed row is the warmed measured session`);
+  assert.equal(served.payload.dial_kind, "", `${tag}: served row has no dial classification`);
+  assert.equal(dialed.payload.clean, false, `${tag}: collector teardown closes the dialed wrapper non-cleanly`);
+  if (summary.survived) assert.equal(served.payload.clean, true, `${tag}: a survived session closes cleanly at the target`);
+  for (const field of ["bytes_up", "bytes_down"]) {
+    assert.equal(served.payload[field], dialed.payload[field], `${tag}: the two ends disagree on ${field}`);
+  }
+  assert(
+    Math.abs(served.payload.duration_ms - dialed.payload.duration_ms) <= 2_000,
+    `${tag}: the two ends' durations do not describe one stream`,
+  );
+  const startMs = unixMs(rtt.startPhase.iso, `${tag}: start phase`);
+  const endMs = unixMs(rtt.endPhase.iso, `${tag}: end phase`);
+  for (const [side, row] of [["dialed", dialed], ["served", served]]) {
+    const closeMs = unixMs(row.timestamp, `${tag}: ${side} close timestamp`);
+    const openMs = closeMs - row.payload.duration_ms;
+    assert(closeMs >= endMs && closeMs - endMs <= 2_000, `${tag}: ${side} close is not the measured phase-window close`);
+    assert(Math.abs(openMs - startMs) <= 2_000, `${tag}: ${side} duration does not reach the measured phase-window start`);
+  }
+  return { dialed, served };
+}
+
 function deriveG3(ctx, o, mech) {
   const tag = `M2.4-g3-${mech}`;
   const summary = ctx.json(`${tag}.json`);
@@ -520,73 +819,45 @@ function deriveG3(ctx, o, mech) {
   const rows = ctx.jsonl(`${tag}-rows.jsonl`);
   const context = ctx.json(`${tag}-context.json`);
 
-  assert.equal(summary.probe, "rtt", `${tag}: not an rtt-probe summary`);
-  assert.equal(summary.relay, "managed", `${tag}: the flip runs declare relay: managed`);
-  assert.equal(summary.rows_truncated, 0, `${tag}: --max-rows truncated the sample file; the recomputation cannot be complete`);
-  assert.equal(samples.length, summary.rows_recorded, `${tag}: sample rows`);
+  const rtt = deriveG3Rtt(summary, samples, phases, tag, mech);
+  assertExactFields(context, G3_CONTEXT_FIELDS[mech], `${tag}: context`);
   assert.equal(context.mechanism, mech.toUpperCase(), `${tag}: context mechanism`);
   assert.equal(context.tunnel_down_verified, true, `${tag}: the M1.4 rule — a measured window with the homelab tunnel up measures nothing`);
-  for (const field of ["carrier", "dialer", "target"]) {
+  for (const field of ["carrier", "d2_negative_control", "dialer", "rows_note", "target", "tether", "tunnel_note"]) {
     assert(typeof context[field] === "string" && context[field].trim() !== "", `${tag}: context.${field}`);
   }
+  assert.equal(context.dialer, "mac-dev (thor)", `${tag}: context dialer`);
+  assert.equal(context.target, "odin-dev (odin)", `${tag}: context target`);
+  assert.equal(context.rows_file, `${tag}-rows.jsonl`, `${tag}: context rows_file`);
+  assert.equal(context.max_inter_echo_gap_ms, summary.max_inter_echo_gap_ms, `${tag}: context max_inter_echo_gap_ms`);
+  assert.equal(context.first_echo_after_flip_ms, summary.first_echo_after_flip_ms, `${tag}: context first_echo_after_flip_ms`);
+  assert.equal(context.survived, summary.survived, `${tag}: context survived`);
   if (mech === "b") {
-    assert(
-      typeof context.direct_block_mechanism === "string" && context.direct_block_mechanism.trim() !== "",
-      `${tag}: mechanism B records its exact block rule text as direct_block_mechanism`,
-    );
+    for (const field of ["direct_block_mechanism", "finding", "relay_geography_note"]) {
+      assert(typeof context[field] === "string" && context[field].trim() !== "", `${tag}: context.${field}`);
+    }
+  } else {
+    assert(typeof context.flip === "string" && context.flip.trim() !== "", `${tag}: context.flip`);
   }
-
-  const echoed = samples.filter((r) => r.rtt_ms != null);
-  assert.equal(echoed.length, summary.echoed, `${tag}: echoed rows`);
-  assert.equal(samples.length - echoed.length, summary.echoes_lost, `${tag}: lost rows`);
-  assertStats(summary.rtt_ms, echoed.map((r) => r.rtt_ms), `${tag}.rtt_ms`);
-  let maxGap = 0;
-  for (let i = 1; i < echoed.length; i++) maxGap = Math.max(maxGap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
-  assert(
-    Math.abs(maxGap - finite(summary.max_inter_echo_gap_ms, `${tag}: max_inter_echo_gap_ms`)) < GAP_TOLERANCE_MS,
-    `${tag}: max_inter_echo_gap_ms ${summary.max_inter_echo_gap_ms} != recomputed ${maxGap} from the raw samples`,
-  );
-  const marks = phases.map((p) => p.mark);
-  assert(marks.includes("flip"), `${tag}: no flip mark was stamped — the flip command never exited successfully`);
-  // The probe stamps `end` once its child can echo no more, and THEN runs
-  // the paired restoration if `--restore-at` had not fired inside the window
-  // (rtt-probe.mjs: "always run its paired restoration before returning").
-  // Mechanism B holds its block past the session on purpose, so the served
-  // row closes on the relay — its restore triple legitimately follows `end`.
-  // Anything else after `end` would be an observation outside the window.
-  const endIndex = marks.indexOf("end");
-  assert(endIndex >= 0, `${tag}: no end mark was stamped`);
-  const afterEnd = marks.slice(endIndex + 1);
-  assert(
-    afterEnd.every((m) => ["restore-start", "restore", "restore-done"].includes(m)),
-    `${tag}: a mark other than the paired restore follows the end mark (${afterEnd.join(", ")})`,
-  );
-  const endMark = phases[endIndex];
-  assert(
-    echoed.every((r) => r.mono_ms <= endMark.mono_ms),
-    `${tag}: a recorded echo falls after the end mark`,
-  );
-
-  const dialed = rows.filter((r) => r.payload.direction === "dialed");
-  const served = rows.filter((r) => r.payload.direction === "served");
-  assert(dialed.length >= 1 && served.length >= 1, `${tag}: the rows file needs both ends (dialed + served)`);
-  const servedRow = served[served.length - 1];
-  const restore = (summary.actions ?? []).find((a) => a.mark === "restore");
-  const restoreOk = restore == null ? null : restore.code === 0;
+  const pair = deriveG3Rows(rows, rtt, summary, tag);
+  const restore = rtt.restore.action;
+  const restoreOk = rtt.restore.succeeded;
 
   const gapMs = summary.max_inter_echo_gap_ms;
   const reasons = [];
   if (summary.survived !== true) reasons.push(`survived=false (interrupted ${summary.interrupted_signal ?? "no"}, ${summary.echoes_lost} echo(es) lost)`);
+  if (!rtt.flip.succeeded) reasons.push(`the flip action exited ${rtt.flip.action.code}${rtt.flip.action.signal ? ` on ${rtt.flip.action.signal}` : ""}`);
   if (restoreOk === false) reasons.push(`the paired restore exited ${restore.code}${restore.signal ? ` on ${restore.signal}` : ""} — the host was left in the measurement state`);
-  if (gapMs > o.g3TargetS * 1000) reasons.push(`the stall ${ms(gapMs)} ms exceeds the [target ${o.g3TargetS}] s bracket`);
-  if (mech === "b" && !["mixed", "relay"].includes(servedRow.payload.path_kind)) {
-    reasons.push(`the TARGET's served row records path_kind ${JSON.stringify(servedRow.payload.path_kind)} — the block did not force the migration`);
+  if (!rtt.ranFullWindow) reasons.push("the probe ended before the required 180 s measurement window");
+  if (mech === "b" && !["mixed", "relay"].includes(pair.served.payload.path_kind)) {
+    reasons.push(`the target's served row stayed ${pair.served.payload.path_kind} — the direct-path block did not prove migration`);
   }
+  if (gapMs > o.g3TargetS * 1000) reasons.push(`the stall ${ms(gapMs)} ms exceeds the [target ${o.g3TargetS}] s bracket`);
   // The stall bracket is a PROPOSED number ("[target N] s"); survival, the
   // paired restore and the migration proof are hard. A leg unmet on the
   // bracket alone is a finding, not a failed gate.
   const overBracketOnly = reasons.length === 1 && gapMs > o.g3TargetS * 1000;
-  return { tag, summary, context, servedRow, dialedRow: dialed[dialed.length - 1], restore, restoreOk, gapMs, reasons, overBracketOnly };
+  return { tag, summary, context, servedRow: pair.served, dialedRow: pair.dialed, restore, restoreOk, gapMs, reasons, overBracketOnly };
 }
 
 function g3Sentence(leg, o) {
@@ -1266,7 +1537,18 @@ const T0 = Date.parse("2026-09-05T10:00:00.000Z");
 const UUID = (n) => `0000000${n}-0000-4000-8000-00000000000${n}`;
 
 function auditRow(sequence, kind, payload, atMs) {
-  return { id: `e${sequence}`, sequence, timestamp: ISO(atMs), event_kind: kind, actor_user: null, payload };
+  const dialed = kind === "ssh.stream_closed" && payload.direction === "dialed";
+  return {
+    actor_sandbox: null,
+    actor_session: dialed ? UUID(9) : null,
+    actor_task: null,
+    actor_user: dialed ? UUID(8) : null,
+    event_kind: kind,
+    id: `00000000-0000-7000-8000-${String(sequence).padStart(12, "0")}`,
+    payload,
+    sequence,
+    timestamp: ISO(atMs),
+  };
 }
 
 function g1Audit(peer, path, sequenceBase, rowCount = 8) {
@@ -1328,30 +1610,48 @@ function rttSeries(n, baseMs, intervalMs, stallAt, stallMs) {
   return rows;
 }
 
-function rttSummary(rows, { relay, stallExpected, restoreAfterEnd = false }) {
+function rttSummary(rows, { relay, mechanism, restoreAfterEnd = false }) {
   const echoed = rows.filter((r) => r.rtt_ms != null);
   const s = stats(echoed.map((r) => r.rtt_ms));
-  let gap = 0;
-  for (let i = 1; i < echoed.length; i++) gap = Math.max(gap, echoed[i].mono_ms - echoed[i - 1].mono_ms);
-  const end = rows.at(-1).mono_ms + 5;
-  const marks = [
-    { mark: "start", unix: T0 / 1000, iso: ISO(T0), mono_ms: 0 },
-    { mark: "flip-start", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[2].mono_ms },
-    { mark: "flip", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[3].mono_ms },
-    { mark: "flip-done", unix: T0 / 1000, iso: ISO(T0), mono_ms: rows[3].mono_ms },
-    { mark: "end", unix: T0 / 1000, iso: ISO(T0), mono_ms: end },
-  ];
-  if (restoreAfterEnd) {
-    // `--restore-at` past the session: the probe's teardown restore stamps
-    // after `end` (the real mechanism-B shape).
-    for (const mark of ["restore-start", "restore", "restore-done"]) {
-      marks.push({ mark, unix: T0 / 1000, iso: ISO(T0), mono_ms: end + 1 });
+  let gap = -Infinity;
+  let gapIndex = null;
+  for (let i = 1; i < echoed.length; i++) {
+    const candidate = echoed[i].mono_ms - echoed[i - 1].mono_ms;
+    if (candidate > gap) {
+      gap = candidate;
+      gapIndex = i;
     }
   }
+  const flipEffect = echoed[gapIndex - 1].mono_ms;
+  const flipStart = flipEffect - 10;
+  const end = 180_000;
+  const restoreStart = restoreAfterEnd ? end + 1 : 120_000;
+  const restoreEffect = restoreStart + 1;
+  const flipCommand = mechanism === "A" ? "synthetic interface flip" : "synthetic direct-to-relay block";
+  const restoreCommand = mechanism === "A" ? "synthetic interface restore" : "synthetic block restore";
+  const phase = (mark, monoMs, note) => {
+    const atMs = T0 + monoMs;
+    return { mark, unix: atMs / 1000, iso: ISO(atMs), mono_ms: monoMs, note };
+  };
+  const flipMarks = [
+    phase("flip-start", flipStart, flipCommand),
+    phase("flip", flipEffect, flipCommand),
+    phase("flip-done", flipEffect, "exit 0"),
+  ];
+  const restoreMarks = [
+    phase("restore-start", restoreStart, restoreCommand),
+    phase("restore", restoreEffect, restoreCommand),
+    phase("restore-done", restoreEffect, "exit 0"),
+  ];
+  const startMark = phase("start", 0, "ssh odin-dev cat");
+  const endMark = phase("end", end, `keystrokes ${rows.length} echoed ${echoed.length}`);
+  const marks = restoreAfterEnd
+    ? [startMark, ...flipMarks, endMark, ...restoreMarks]
+    : [startMark, ...flipMarks, ...restoreMarks, endMark];
   return {
     summary: {
       probe: "rtt",
-      cmd: "ssh -F cfg target cat",
+      cmd: "ssh odin-dev cat",
       interval_ms: 100,
       keystrokes: rows.length,
       echoed: echoed.length,
@@ -1359,15 +1659,15 @@ function rttSummary(rows, { relay, stallExpected, restoreAfterEnd = false }) {
       rtt_ms: { p50: s.p50, p95: s.p95, max: s.max, n: s.n },
       max_inter_echo_gap_ms: Math.round(gap * 1000) / 1000,
       max_sample_rtt_ms: s.max,
-      first_echo_after_flip_ms: stallExpected,
+      first_echo_after_flip_ms: Math.round((echoed[gapIndex].mono_ms - flipEffect) * 1000) / 1000,
       survived: true,
       interrupted_signal: null,
       rows_recorded: rows.length,
       rows_truncated: 0,
       marks,
       actions: [
-        { mark: "flip", code: 0, signal: null, started_mono_ms: rows[2].mono_ms, effect_mono_ms: rows[3].mono_ms },
-        { mark: "restore", code: 0, signal: null, started_mono_ms: rows.at(-2).mono_ms, effect_mono_ms: rows.at(-1).mono_ms },
+        { mark: "flip", code: 0, signal: null, started_mono_ms: flipStart, effect_mono_ms: flipEffect },
+        { mark: "restore", code: 0, signal: null, started_mono_ms: restoreStart, effect_mono_ms: restoreEffect },
       ],
       relay,
       host: "thor",
@@ -1593,19 +1893,38 @@ export function writeSyntheticFixture(dir, writeFile) {
   // --- G3 ---
   for (const [mech, servedPath] of [["a", "direct"], ["b", "mixed"]]) {
     const rows = rttSeries(12, 2, 100, 6, 900);
-    const { summary } = rttSummary(rows, { relay: "managed", stallExpected: 900, restoreAfterEnd: mech === "b" });
+    const mechanism = mech.toUpperCase();
+    const { summary } = rttSummary(rows, { relay: "managed", mechanism, restoreAfterEnd: mech === "b" });
     json(`M2.4-g3-${mech}.json`, summary);
     jsonl(`M2.4-g3-${mech}-samples.jsonl`, rows);
     jsonl(`M2.4-g3-${mech}-phases.jsonl`, summary.marks);
     jsonl(`M2.4-g3-${mech}-rows.jsonl`, [
-      auditRow(300, "ssh.stream_closed", { peer_device_uuid: UUID(2), direction: "dialed", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_000, path_kind: "direct", clean: false, dial_kind: "cold" }, T0),
-      auditRow(301, "ssh.stream_closed", { peer_device_uuid: UUID(1), direction: "served", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_000, path_kind: servedPath, clean: false, dial_kind: "" }, T0 + 1),
+      auditRow(300, "ssh.stream_closed", { peer_device_uuid: G3_TARGET_UUID, direction: "dialed", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_000, path_kind: "direct", clean: false, dial_kind: "warm" }, T0 + 180_010),
+      auditRow(301, "ssh.stream_closed", { peer_device_uuid: G3_DIALER_UUID, direction: "served", target_service: "ssh", bytes_up: 5000, bytes_down: 5000, duration_ms: 180_010, path_kind: servedPath, clean: true, dial_kind: "" }, T0 + 180_020),
     ]);
-    json(`M2.4-g3-${mech}-context.json`, {
-      mechanism: mech.toUpperCase(),
-      direct_block_mechanism: mech === "b" ? "pfctl -a com.apple/g3: block drop out quick proto udp to <v4> and inet6 to <v6>" : null,
-      tunnel_down_verified: true, carrier: "a carrier", dialer: "mac-dev (thor)", target: "odin-dev (odin)",
-    });
+    const context = {
+      carrier: "a carrier",
+      d2_negative_control: "M2.4-g3-d2-control.txt: synthetic control passed",
+      dialer: "mac-dev (thor)",
+      first_echo_after_flip_ms: summary.first_echo_after_flip_ms,
+      max_inter_echo_gap_ms: summary.max_inter_echo_gap_ms,
+      mechanism,
+      rows_file: `M2.4-g3-${mech}-rows.jsonl`,
+      rows_note: "synthetic reciprocal audit pair with agreeing byte tallies",
+      survived: summary.survived,
+      target: "odin-dev (odin)",
+      tether: "synthetic tether",
+      tunnel_down_verified: true,
+      tunnel_note: "synthetic tunnel-down verification",
+    };
+    if (mech === "a") {
+      context.flip = "synthetic interface flip and restore";
+    } else {
+      context.direct_block_mechanism = "synthetic v4 and v6 direct-path block";
+      context.finding = "synthetic bracket finding context";
+      context.relay_geography_note = "synthetic relay geography context";
+    }
+    json(`M2.4-g3-${mech}-context.json`, context);
   }
 
   // --- G4 ---

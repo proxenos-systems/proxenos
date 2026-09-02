@@ -271,6 +271,37 @@ function runSelfTest() {
       writeFileSync(join(fixture.cfg.transcripts, "M2.4-g2-scan-gate.txt"), expectedScanText(scan));
       return fixture;
     };
+    const g3Case = (mutate) => {
+      const fixture = build();
+      mutate(fixture.cfg);
+      return fixture;
+    };
+    const loseLastG3Sample = (cfg, clearTimestamps) => {
+      let rawStats;
+      editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => {
+        const last = rows.at(-1);
+        last.rtt_ms = null;
+        if (clearTimestamps) {
+          last.unix_ms = null;
+          last.mono_ms = null;
+        }
+        rawStats = stats(rows.filter((row) => row.rtt_ms != null).map((row) => row.rtt_ms));
+      });
+      let endNote;
+      edit(cfg, "M2.4-g3-a.json", (summary) => {
+        summary.echoed--;
+        summary.echoes_lost++;
+        summary.rtt_ms = rawStats;
+        summary.max_sample_rtt_ms = rawStats.max;
+        summary.survived = false;
+        endNote = `keystrokes ${summary.keystrokes} echoed ${summary.echoed}`;
+        summary.marks.find((phase) => phase.mark === "end").note = endNote;
+      });
+      editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => {
+        phases.find((phase) => phase.mark === "end").note = endNote;
+      });
+      edit(cfg, "M2.4-g3-a-context.json", (context) => { context.survived = false; });
+    };
     const relayShapeCase = (mutate) => {
       const fixture = build();
       let retainedSeqs;
@@ -310,8 +341,16 @@ function runSelfTest() {
     // outside the window and refuses; the restore triple itself (the
     // mechanism-B fixture) does not.
     const late = build();
-    appendFileSync(join(late.cfg.transcripts, "M2.4-g3-b-phases.jsonl"), `${JSON.stringify({ mark: "flip-start", unix: 0, iso: "1970-01-01T00:00:00.000Z", mono_ms: 999_999 })}\n`);
-    assert.throws(() => runValidation(late.cfg), /a mark other than the paired restore follows the end mark \(.*flip-start\)/);
+    const latePhase = {
+      mark: "flip-start",
+      unix: Date.parse("2026-09-05T10:04:00.000Z") / 1000,
+      iso: "2026-09-05T10:04:00.000Z",
+      mono_ms: 240_000,
+      note: "a second flip outside the measured window",
+    };
+    edit(late.cfg, "M2.4-g3-b.json", (summary) => { summary.marks.push(latePhase); });
+    appendFileSync(join(late.cfg.transcripts, "M2.4-g3-b-phases.jsonl"), `${JSON.stringify(latePhase)}\n`);
+    assert.throws(() => runValidation(late.cfg), /flip has exactly one start phase/);
     checks++;
 
     // The third verdict value: a proposed bracket unmet alone is FINDINGS and
@@ -369,6 +408,140 @@ function runSelfTest() {
       [(scan) => { scan.seats.find((seat) => seat.name === "mjolnir").on_node_class = "loopback"; }, /mjolnir is the Windows carve-out/],
     ]) {
       assert.throws(() => deriveOnly(g2Case(mutate).cfg), error);
+    }
+    checks++;
+
+    // Every G3 layer has a closed collector schema. Extra fields cannot hide
+    // an alternate value beside the one the derivation reads.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.alternate_survived = true; }), /M2\.4-g3-a: summary: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => { rows[0].alternate_rtt_ms = 0; }), /M2\.4-g3-a: sample 0: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => { phases[0].alternate_mark = "start"; }), /M2\.4-g3-a: phase 0: fields/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.actions[0].alternate_code = 0; }), /M2\.4-g3-a: flip action: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[0].alternate_id = rows[0].id; }), /M2\.4-g3-a: audit row 1: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[0].payload.alternate_path_kind = "direct"; }), /M2\.4-g3-a: audit row 1 payload: fields/],
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.alternate_mechanism = "A"; }), /M2\.4-g3-a: context: fields/],
+    ]) {
+      assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
+    }
+    checks++;
+
+    // The sample summary is recomputed from indexed, clock-bound raw rows.
+    // Each mutation leaves the old percentile/gap-only checks green.
+    for (const [mutate, error] of [
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => { rows[0].i = 7; }), /sample indices are contiguous from zero/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => { rows[0].unix_ms += 100; }), /wall and monotonic timestamps do not share the summary's origin/],
+      [(cfg) => {
+        let rawStats;
+        editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => {
+          rows[0].rtt_ms = -1;
+          rawStats = stats(rows.map((row) => row.rtt_ms));
+        });
+        edit(cfg, "M2.4-g3-a.json", (summary) => {
+          summary.rtt_ms = rawStats;
+          summary.max_sample_rtt_ms = rawStats.max;
+        });
+      }, /sample 0 rtt_ms/],
+      [(cfg) => loseLastG3Sample(cfg, false), /lost sample 11 unix_ms/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.keystrokes++; }), /one raw row per attempted keystroke/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.rtt_ms.p95 = 1; }), /rtt_ms\.p95: 1 != recomputed/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => { summary.max_inter_echo_gap_ms = 1; });
+        edit(cfg, "M2.4-g3-a-context.json", (context) => { context.max_inter_echo_gap_ms = 1; });
+      }, /max_inter_echo_gap_ms 1 != recomputed/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.max_sample_rtt_ms = 1; }), /max_sample_rtt_ms does not recompute/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => { summary.first_echo_after_flip_ms = 1; });
+        edit(cfg, "M2.4-g3-a-context.json", (context) => { context.first_echo_after_flip_ms = 1; });
+      }, /first_echo_after_flip_ms 1 != recomputed/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.exit.code = 1; }), /survived does not recompute from the raw run outcome/],
+    ]) {
+      assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
+    }
+    // A well-shaped lost row remains a derivable hard failure; stricter
+    // evidence validation must not turn an honestly failed run into a parse
+    // refusal.
+    const validLoss = g3Case((cfg) => loseLastG3Sample(cfg, true));
+    const validLossRecord = deriveOnly(validLoss.cfg).record;
+    assert.equal(validLossRecord.criteria.find((c) => c.id === "G3.flip_stall_mechanism_a").pass, false);
+    assert.equal(validLossRecord.verdict, "FAIL");
+    checks++;
+
+    // Phase rows, action results and the sampled window are one causal
+    // timeline, not three independently editable descriptions.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.actions[0].effect_mono_ms++; }), /flip action effect does not join its phase/],
+      [(cfg) => edit(cfg, "M2.4-g3-a.json", (summary) => { summary.actions.push({ ...summary.actions[1] }); }), /one flip and one paired restore action/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => { summary.marks[1].note = "a different flip command"; });
+      }, /summary marks do not match the raw phase rows/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => {
+          [summary.marks[1], summary.marks[2]] = [summary.marks[2], summary.marks[1]];
+        });
+        editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => {
+          [phases[1], phases[2]] = [phases[2], phases[1]];
+        });
+      }, /phase mono_ms is not ordered|phase order for mechanism A/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => { summary.marks[0].unix++; });
+        editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => { phases[0].unix++; });
+      }, /phase 0 unix and iso disagree/],
+      [(cfg) => {
+        edit(cfg, "M2.4-g3-a.json", (summary) => { summary.marks.at(-1).note = "different counts"; });
+        editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => { phases.at(-1).note = "different counts"; });
+      }, /end phase counts/],
+    ]) {
+      assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
+    }
+    const shortWindow = g3Case((cfg) => {
+      edit(cfg, "M2.4-g3-a.json", (summary) => { summary.marks.at(-1).mono_ms = 179_999; });
+      editJsonl(cfg, "M2.4-g3-a-phases.jsonl", (phases) => { phases.at(-1).mono_ms = 179_999; });
+    });
+    const shortWindowRecord = deriveOnly(shortWindow.cfg).record;
+    assert.equal(shortWindowRecord.criteria.find((c) => c.id === "G3.flip_stall_mechanism_a").pass, false);
+    assert.equal(shortWindowRecord.verdict, "FAIL");
+    checks++;
+
+    // The two audit rows are the reciprocal close of this exact measured
+    // stream. Unrelated, duplicated, relabelled or time-shifted rows cannot
+    // supply the migration proof.
+    for (const [mutate, error] of [
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => {
+        rows.push({ ...rows[1], id: "00000000-0000-7000-8000-000000999999", sequence: 999 });
+      }), /exactly one dialed and one served row/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[1].payload.bytes_down++; }), /two ends disagree on bytes_down/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[0].payload.target_service = "other"; }), /audit row 1 target_service/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[1].payload.peer_device_uuid = rows[0].payload.peer_device_uuid; }), /served peer is mac-dev/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[1].timestamp = "2027-01-01T00:00:00.000Z"; }), /served close is not the measured phase-window close/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[1].payload.clean = false; }), /survived session closes cleanly at the target/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[0].id = "not-an-audit-id"; }), /audit row 1 id/],
+      [(cfg) => editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => { rows[1].actor_session = rows[0].actor_session; }), /served actor_session/],
+    ]) {
+      assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
+    }
+    // A coherent mechanism-B target row that stayed direct is evidence of a
+    // hard gate failure, not malformed evidence and never a bracket finding.
+    const noMigration = g3Case((cfg) => {
+      editJsonl(cfg, "M2.4-g3-b-rows.jsonl", (rows) => { rows[1].payload.path_kind = "direct"; });
+    });
+    const noMigrationRecord = deriveOnly(noMigration.cfg).record;
+    const noMigrationRow = noMigrationRecord.criteria.find((c) => c.id === "G3.flip_stall_mechanism_b");
+    assert.equal(noMigrationRow.pass, false);
+    assert.match(noMigrationRow.actual, /direct-path block did not prove migration/);
+    assert.equal(noMigrationRecord.verdict, "FAIL");
+    checks++;
+
+    // Operator context duplicates are consistency locks only. They must name
+    // this pair and these files and repeat, rather than replace, raw results.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.max_inter_echo_gap_ms++; }), /context max_inter_echo_gap_ms/],
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.survived = false; }), /context survived/],
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.rows_file = "some-other-rows.jsonl"; }), /context rows_file/],
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.dialer = "some other seat"; }), /context dialer/],
+      [(cfg) => edit(cfg, "M2.4-g3-a-context.json", (context) => { context.target = "some other seat"; }), /context target/],
+    ]) {
+      assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
     }
     checks++;
 
