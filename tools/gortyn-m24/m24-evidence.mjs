@@ -166,20 +166,17 @@ function same(values, label) {
   return values[0];
 }
 
-/** The newest row of an ascending-sequence harvest. */
-function newestRow(rows, label) {
-  assert(Array.isArray(rows) && rows.length >= 1, `${label}: no rows harvested`);
-  for (let i = 1; i < rows.length; i++) {
-    assert(rows[i].sequence > rows[i - 1].sequence, `${label}: rows are not in ascending sequence order`);
-  }
-  return rows[rows.length - 1];
-}
-
-/** `t0=<ISO>` — the ceremony transcript's compose stamp. */
-function parseT0(text, name) {
-  const m = /^t0=(\S+)\s*$/m.exec(text);
-  assert(m != null, `${name}: no 't0=<ISO>' line (the compose stamp the wall clock is measured from)`);
-  return assertIso(m[1], `${name} t0`);
+/** The ceremony transcript has one unambiguous `t0=<ISO>` compose stamp. */
+function parseT0(text, name, expected) {
+  assert.equal(typeof text, "string", `${name}: ceremony transcript is text`);
+  assert(!text.includes("\0"), `${name}: ceremony transcript contains a NUL byte`);
+  const stamps = text.split(/\r?\n/).filter((line) => line.startsWith("t0="));
+  assert.equal(stamps.length, 1, `${name}: expected exactly one 't0=<ISO>' line, got ${stamps.length}`);
+  const match = /^t0=(\S+)$/.exec(stamps[0]);
+  assert(match != null, `${name}: malformed 't0=<ISO>' line`);
+  const t0 = assertIso(match[1], `${name} t0`);
+  assert.equal(t0, expected, `${name}: standing compose stamp`);
+  return t0;
 }
 
 const unixMs = (iso, label) => {
@@ -220,81 +217,600 @@ function makeCtx(dir) {
 }
 
 // ---- E20 / E21: the two ceremonies ----
-function deriveCeremony(ctx, o, { epoch, seq, seats, prefix, tag98After, revokedExpected, revokedIncludes, records }) {
-  const ceremonyFile = `${prefix}-ceremony.txt`;
-  const t0 = parseT0(ctx.text(ceremonyFile), ceremonyFile);
-  const after = ctx.json(tag98After);
-  assert.equal(after.enabled, true, `${tag98After}: the mesh is enabled`);
-  assert.equal(after.installed_epoch, epoch, `${tag98After}: installed epoch`);
-  assert.equal(after.members.length, o.membersAfter, `${tag98After}: membership size`);
-  for (const m of after.members) {
-    assert(
-      unixMs(m.not_after, `${tag98After} member ${m.device_uuid} not_after`) > unixMs(o.certNotAfter, "certNotAfter"),
-      `${tag98After}: member ${m.device_uuid} not_after ${m.not_after} does not outlive the epoch-19 expiry ${o.certNotAfter}`,
-    );
-  }
-  const perSeat = {};
-  for (const seat of seats) {
-    const grant = newestRow(ctx.jsonl(`${prefix}-set-installed-${seat}.jsonl`), `${prefix} ${seat} grant.set_installed`);
-    assert.equal(grant.event_kind, "grant.set_installed", `${prefix} ${seat}: harvested kind`);
-    assert.equal(grant.payload.seq, seq, `${prefix} ${seat}: installed grant seq`);
-    if (records != null) {
-      assert.equal(grant.payload.records_verified, records, `${prefix} ${seat}: records_verified`);
-    }
-    assert.equal(grant.payload.dropped_unverifiable, 0, `${prefix} ${seat}: dropped_unverifiable`);
-    if (revokedExpected != null) {
-      assert.deepEqual(grant.payload.revoked_grant_ids, revokedExpected, `${prefix} ${seat}: revoked grant ids`);
-    }
-    if (revokedIncludes != null) {
-      assert(
-        grant.payload.revoked_grant_ids.includes(revokedIncludes),
-        `${prefix} ${seat}: revoked ids ${JSON.stringify(grant.payload.revoked_grant_ids)} omit ${revokedIncludes}`,
-      );
-    }
-    perSeat[seat] = { grant };
-  }
-  return { t0, after, perSeat };
-}
+const CEREMONY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CEREMONY_HEX64_RE = /^[0-9a-f]{64}$/;
+const CEREMONY_AUTHORITY_KEY_HEX =
+  "04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae";
+const CEREMONY_COORDINATOR_UUID = "23ce9d5d-e370-4b66-94c0-76ee83475710";
+const CEREMONY_SEAT_UUIDS = {
+  "mac-dev": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "odin-dev": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  frigg: "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+  fulla: "9b412944-0cff-47cc-a1d8-9da529b81d41",
+};
+const CEREMONY_SEATS = Object.keys(CEREMONY_SEAT_UUIDS);
+const CEREMONY_E20_NOT_AFTER = "2026-09-28T23:25:08Z";
+const CEREMONY_E21_NOT_AFTER = "2026-10-01T19:26:11Z";
+const CEREMONY_MEMBERS = [
+  ["cf1ebff8-bbb2-4092-9e15-757a3ee240bf", "8d2be721ea431cc469dbf31810cb015d2b34f0251188dbe400611e1074b34159", "05006be0281ab1a8b032799532d37f4ce9e27e9a9cb3eb186c028328691aa364", "oregon-foxtrot-eighteen-red-pizza-grey-august-robin", "edward-mississippi-kitten-wolfram"],
+  ["7498fc38-675a-44c5-855a-3bfe6c8f5291", "876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14eeaa9ff241d", "fe7cf6001fd1ead7c8e8234fc80102abc2a0e0ed0a8b6df6a9d413e79e6c4b3a", "seven-stairway-muppet-romeo-whiskey-network-nine-violet", "bulldog-network-seven-robert"],
+  ["23ce9d5d-e370-4b66-94c0-76ee83475710", "9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119", "69f25035764e71d2651bebaa373150c09e916d7a193c1def918c6112ce1cd43d", "king-florida-moon-white-network-pip-aspen-wolfram", "bulldog-oranges-vermont-oregon"],
+  ["e1f22cd0-d1a9-400d-96c3-15a3c756f2bf", "89398046409a957ad1acb2042a9118c38157a14882d066eb4116949f3336a899", "d8f83264b60e9c8a87f4d1b81b617d1ac15dd781f697785fc4d1f56d1cb68d83", "maine-queen-don-north-minnesota-zulu-twenty-snake", "cola-twenty-tango-bulldog"],
+  ["605462cd-ae0f-474f-8e31-a2f4e9b9c8c2", "dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10", "96c45af0bd08eb3b71d82ad30bec4f3f6e4b48a2f6b9775df234eeda07301c09", "ink-alanine-nineteen-angel-hamper-earth-hawaii-eighteen", "sweet-delaware-hot-earth"],
+  ["47a22b92-ecae-4dfc-8e0b-028ea98c47c9", "7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32", "d73949d2fee023c706dc4be4767e53419912d51a9c535a007a488f70bd27a9ac", "mockingbird-arkansas-xray-december-carpet-friend-arizona-whiskey", "jersey-stairway-georgia-oregon"],
+  ["c41d6486-5f89-4b3e-9e51-357baef8e1da", "718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8", "77817fbe99aba803d734ac5ae0cca8ae28b129e6d6c12e0eaf6cb1d5ad8e3954", "early-oklahoma-orange-december-butter-bakerloo-east-high", "georgia-high-cola-sweet"],
+  ["6060a0f4-f377-446e-bf5f-0258acbb48f4", "ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611", "ea1fe9ce5dba8dfd28d9f3200d0d45be5ccbbe307b60ba8e5413d96d5d24f276", "bravo-shade-alabama-eighteen-may-georgia-football-ohio", "venus-white-robin-seven"],
+  ["9b412944-0cff-47cc-a1d8-9da529b81d41", "74f0eaf5be7a7d32e514e41f30497ab56b3539f5117c6c483fce67a38f8729b7", "4795435b2686bcc848c91530871b7115795ccdd73a2c0074f58e1b421fca5af8", "lima-eleven-east-yellow-river-india-fourteen-maine", "india-queen-paris-summer"],
+].map(([device_uuid, endpoint_id, capability_pubkey, key_binding_words, confirmation_words]) => ({
+  device_uuid,
+  endpoint_id,
+  capability_pubkey,
+  key_binding_words,
+  confirmation_words,
+}));
+const CEREMONY_MEMBER_UUIDS = CEREMONY_MEMBERS.map((member) => member.device_uuid);
 
-function deriveE20(ctx, o) {
-  const before = ctx.json("M2.4-e20-tag98-before-mac-dev.json");
-  assert.equal(before.members.length, o.membersBefore, "M2.4-e20-tag98-before-mac-dev.json: pre-ceremony membership");
-  const c = deriveCeremony(ctx, o, {
+// These are verifier-emitted record headers only. The immutable verifier
+// output did not include binding dimensions, so this derivation deliberately
+// does not infer dialers or target_services from ids or ceremony prose.
+const CEREMONY_E20_GRANT_HEADERS = [
+  { class: "inference-egress", expires_at_unix: 1793229563, grant_id: "offload-hosted-fallback-mac-dev-2", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS["mac-dev"], subject_user: "656beaca-4a21-4808-9da1-ead65b06bdec", use_count: 500 },
+  { class: "ssh-admission", expires_at_unix: 1793229563, grant_id: "ssh-frigg-from-mac-dev", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS.frigg, subject_user: "423fc371-d92a-4403-907d-e4a02d2050b1", use_count: null },
+  { class: "ssh-admission", expires_at_unix: 1793229563, grant_id: "ssh-mac-dev-from-odin-dev", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS["mac-dev"], subject_user: "656beaca-4a21-4808-9da1-ead65b06bdec", use_count: null },
+  { class: "ssh-admission", expires_at_unix: 1793229563, grant_id: "ssh-odin-dev-from-mac-dev", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS["odin-dev"], subject_user: "6cf85aeb-3efc-4d99-abde-856d3fdbe4de", use_count: null },
+];
+const CEREMONY_E21_ADDED_HEADERS = [
+  { class: "ssh-admission", expires_at_unix: 1793229563, grant_id: "ssh-frigg-from-odin-dev", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS.frigg, subject_user: "423fc371-d92a-4403-907d-e4a02d2050b1", use_count: null },
+  { class: "ssh-admission", expires_at_unix: 1793229563, grant_id: "ssh-fulla-from-mac-dev-odin-dev", human_in_loop: false, not_before_unix: 1788045563, seat_device_uuid: CEREMONY_SEAT_UUIDS.fulla, subject_user: "4c637342-4c06-443f-a73c-6dae1b89ad93", use_count: null },
+];
+const CEREMONY_E21_GRANT_HEADERS = [
+  CEREMONY_E20_GRANT_HEADERS[0],
+  CEREMONY_E20_GRANT_HEADERS[1],
+  ...CEREMONY_E21_ADDED_HEADERS,
+  CEREMONY_E20_GRANT_HEADERS[3],
+];
+const CEREMONY_AUDIT_ROW_FIELDS = [
+  "actor_sandbox", "actor_session", "actor_task", "actor_user", "event_kind", "id", "payload", "sequence",
+  "timestamp",
+];
+const CEREMONY_SET_PAYLOAD_FIELDS = [
+  "authority_key_hex", "dropped_duplicate_ids", "dropped_unverifiable", "issued_at_unix", "records_verified",
+  "refresh_interval_secs", "revoked_grant_ids", "scope_device_uuid", "seat_device_uuid", "seq", "source",
+];
+const CEREMONY_SNAPSHOT_PAYLOAD_FIELDS = ["authority_key_hex", "epoch", "members", "source"];
+const CEREMONY_DUMP_FIELDS = ["epoch", "format_version", "member_count", "members", "revoked_device_uuids"];
+const CEREMONY_DUMP_MEMBER_FIELDS = ["capability_pubkey", "device_uuid", "endpoint_id"];
+const CEREMONY_VERIFY_SNAPSHOT_FIELDS = ["admitted", "epoch", "member_count", "policy", "verified"];
+const CEREMONY_ADMITTED_FIELDS = ["confirmation_words", "device_uuid"];
+const CEREMONY_VERIFY_SET_FIELDS = [
+  "dropped_duplicate_ids", "dropped_unverifiable", "issued_at_unix", "record_count", "records",
+  "refresh_interval_secs", "scope_device_uuid", "seq", "verified",
+];
+const CEREMONY_GRANT_HEADER_FIELDS = [
+  "class", "expires_at_unix", "grant_id", "human_in_loop", "not_before_unix", "seat_device_uuid",
+  "subject_user", "use_count",
+];
+const CEREMONY_TAG98_FIELDS = [
+  "coordinator", "device_uuid", "enabled", "endpoint_id", "installed_epoch", "key_binding", "members", "peers",
+  "relays",
+];
+const CEREMONY_TAG98_COORDINATOR_FIELDS = ["connections", "served_epoch", "serving"];
+const CEREMONY_TAG98_CONNECTION_FIELDS = ["connected", "endpoint_id", "origin"];
+const CEREMONY_TAG98_KEY_BINDING_FIELDS = ["installed_words", "live_words", "rotation_pending"];
+const CEREMONY_TAG98_MEMBER_FIELDS = [
+  "capability_pubkey", "device_uuid", "endpoint_id", "key_binding_words", "not_after", "user_id",
+];
+const CEREMONY_TAG98_PEER_FIELDS = [
+  "advertises_inference", "device_uuid", "endpoint_id", "gone_reason", "last_transition_at", "path_kind", "presence",
+  "relay_url", "rtt_ms",
+];
+const CEREMONY_TAG98_RELAYS_FIELDS = [
+  "authorized", "bootstrap", "bootstrap_active", "effective", "selection", "staged_rebind",
+];
+const CEREMONY_TAG98_AUTHORIZED_FIELDS = ["name", "region", "roles", "url"];
+const CEREMONY_TAG98_EFFECTIVE_FIELDS = ["gate_reason", "gated", "name", "tier", "tier_expiry", "url"];
+
+const CEREMONY_SPECS = {
+  e20: {
+    label: "E20",
+    prefix: "M2.4-e20",
+    sidecar: "M2.4-s3-run.json",
+    t0: "2026-08-29T23:19:23Z",
     epoch: 20,
     seq: 2,
-    seats: o.e20Seats,
-    prefix: "M2.4-e20",
-    tag98After: "M2.4-e20-tag98-after-mac-dev.json",
-    revokedExpected: o.revokedAtSeq2,
-    records: 4,
+    issuedAt: 1788045908,
+    records: CEREMONY_E20_GRANT_HEADERS,
+    revoked: ["offload-hosted-fallback-mac-dev"],
+    snapshotSources: { "mac-dev": "file", "odin-dev": "coordinator", frigg: "coordinator", fulla: "coordinator" },
+    setRows: {
+      "mac-dev": [{ id: "01a04fd8-c1ba-7650-ab17-7b4f7a4dacc1", sequence: 34340, timestamp: "2026-08-29T23:26:40.570587Z" }],
+      "odin-dev": [{ id: "01a04fd9-9f26-7da1-8558-222070e76e19", sequence: 1833, timestamp: "2026-08-29T23:27:37.25445853Z" }],
+      frigg: [{ id: "01a04fd9-e9e0-7f42-affc-764f6146de40", sequence: 2081, timestamp: "2026-08-29T23:27:56.384723136Z" }],
+      fulla: [
+        { id: "01a04fdb-4550-7d20-9f63-482ca5d831e4", sequence: 74, timestamp: "2026-08-29T23:29:25.328997Z", legacySeq1: true },
+        { id: "01a04fdb-6c63-73a2-91e4-cd6e6b2bbd9e", sequence: 75, timestamp: "2026-08-29T23:29:35.331744Z" },
+      ],
+    },
+    snapshotRows: {
+      "mac-dev": { id: "01a04fd8-c1bc-7f31-b168-69385abf7045", sequence: 34342, timestamp: "2026-08-29T23:26:40.572312Z" },
+      "odin-dev": { id: "01a04fd8-cb1e-7770-b8e7-9b3e2be0622b", sequence: 1832, timestamp: "2026-08-29T23:26:42.974384765Z" },
+      frigg: { id: "01a04fd8-cb23-7a52-a4a3-d7be01386ec3", sequence: 2080, timestamp: "2026-08-29T23:26:42.979996486Z" },
+      fulla: { id: "01a04fd9-49eb-7f11-8f5c-5fb0b7126dc6", sequence: 73, timestamp: "2026-08-29T23:27:15.435596Z" },
+    },
+    tagFiles: {
+      before: "M2.4-e20-tag98-before-mac-dev.json",
+      after: "M2.4-e20-tag98-after-mac-dev.json",
+      afterFulla: "M2.4-e20-tag98-after-fulla.json",
+    },
+    dumpFile: "M2.4-e20-dump-epoch20.json",
+    verifySnapshotFile: "M2.4-e20-verify-snapshot-20.txt",
+    verifySetFile: "M2.4-e20-verify-set-2.json",
+  },
+  e21: {
+    label: "E21",
+    prefix: "M2.4-e21",
+    sidecar: "M2.4-s5-run.json",
+    t0: "2026-09-01T18:48:04Z",
+    epoch: 21,
+    seq: 3,
+    issuedAt: 1788290771,
+    records: CEREMONY_E21_GRANT_HEADERS,
+    revoked: ["ssh-mac-dev-from-odin-dev"],
+    snapshotSources: { "mac-dev": "file", "odin-dev": "coordinator", frigg: "coordinator", fulla: "coordinator" },
+    setRows: {
+      "mac-dev": [{ id: "01a05e71-e8f0-7682-bc90-54d8196e71ad", sequence: 69133, timestamp: "2026-09-01T19:28:38.640574Z" }],
+      "odin-dev": [{ id: "01a05e72-eaed-73c1-a43b-6018571f0d20", sequence: 17862, timestamp: "2026-09-01T19:29:44.685687867Z" }],
+      frigg: [{ id: "01a05e73-a917-7493-b259-17ec7d12e999", sequence: 2250, timestamp: "2026-09-01T19:30:33.367164026Z" }],
+      fulla: [{ id: "01a05e73-d919-7362-be66-99b08e9fd82e", sequence: 218, timestamp: "2026-09-01T19:30:45.657816Z" }],
+    },
+    snapshotRows: {
+      "mac-dev": { id: "01a05e71-e8d1-7a60-ba08-1db5469623df", sequence: 69132, timestamp: "2026-09-01T19:28:38.609917Z" },
+      "odin-dev": { id: "01a05e71-f4da-7ba2-ae9c-1f0f54ffcb5d", sequence: 17853, timestamp: "2026-09-01T19:28:41.690004655Z" },
+      frigg: { id: "01a05e71-f4e1-7f11-93cd-97ebeae682b0", sequence: 2249, timestamp: "2026-09-01T19:28:41.697091246Z" },
+      fulla: { id: "01a05e71-f52e-7253-94a9-01cc4e7802bf", sequence: 217, timestamp: "2026-09-01T19:28:41.774008Z" },
+    },
+    tagFiles: {
+      before: "M2.4-e21-tag98-before-mac-dev.json",
+      after: "M2.4-e21-tag98-after-mac-dev.json",
+    },
+    dumpFile: "M2.4-e21-dump-epoch21.json",
+    verifySnapshotFile: "M2.4-e21-verify-snapshot-21.txt",
+    verifySetFile: "M2.4-e21-verify-set-3.json",
+  },
+};
+
+const ceremonyFiles = (spec, seats = CEREMONY_SEATS) => [
+  `${spec.prefix}-ceremony.txt`,
+  ...Object.values(spec.tagFiles),
+  spec.dumpFile,
+  spec.verifySnapshotFile,
+  spec.verifySetFile,
+  ...seats.flatMap((seat) => [
+    `${spec.prefix}-set-installed-${seat}.jsonl`,
+    `${spec.prefix}-snapshot-installed-${seat}.jsonl`,
+  ]),
+];
+
+function ceremonyOwner(sidecars, spec, seats) {
+  const owners = ceremonyFiles(spec, seats).map((file) => {
+    const matches = Object.entries(sidecars).filter(([, sidecar]) => sidecar.evidence_files.includes(file));
+    assert.equal(matches.length, 1, `${spec.label}: ${file} must have exactly one fleet-sidecar owner`);
+    return matches[0];
   });
-  for (const seat of o.e20Seats) {
-    const snap = newestRow(ctx.jsonl(`M2.4-e20-snapshot-installed-${seat}.jsonl`), `E20 ${seat} mesh.snapshot_installed`);
-    assert.equal(snap.event_kind, "mesh.snapshot_installed", `E20 ${seat}: harvested kind`);
-    assert.equal(snap.payload.epoch, 20, `E20 ${seat}: installed snapshot epoch`);
-    assert.equal(snap.payload.members, o.membersAfter, `E20 ${seat}: snapshot membership`);
+  assert.equal(new Set(owners.map(([name]) => name)).size, 1, `${spec.label}: ceremony bundle is split across fleet sidecars`);
+  assert.equal(owners[0][0], spec.sidecar, `${spec.label}: standing ceremony sidecar owner`);
+  return owners[0];
+}
+
+function memberIdentity(member) {
+  return {
+    device_uuid: member.device_uuid,
+    endpoint_id: member.endpoint_id,
+    capability_pubkey: member.capability_pubkey,
+  };
+}
+
+function stableTagMember(member) {
+  return {
+    ...memberIdentity(member),
+    key_binding_words: member.key_binding_words,
+    user_id: member.user_id,
+  };
+}
+
+function assertCeremonyTag98(tag, label, { epoch, localUuid, expectedUuids, dump = null }) {
+  assertExactFields(tag, CEREMONY_TAG98_FIELDS, `${label}: tag98`);
+  assert.equal(tag.enabled, true, `${label}: mesh enabled`);
+  assert.equal(tag.installed_epoch, epoch, `${label}: installed epoch`);
+  assert.equal(tag.device_uuid, localUuid, `${label}: local seat identity`);
+  assert(CEREMONY_UUID_RE.test(tag.device_uuid ?? ""), `${label}: device_uuid`);
+  assert(CEREMONY_HEX64_RE.test(tag.endpoint_id ?? ""), `${label}: endpoint_id`);
+
+  assertExactFields(tag.key_binding, CEREMONY_TAG98_KEY_BINDING_FIELDS, `${label}: key_binding`);
+  assert.equal(tag.key_binding.rotation_pending, false, `${label}: rotation_pending`);
+  assert.equal(tag.key_binding.installed_words, tag.key_binding.live_words, `${label}: installed/live key binding`);
+
+  assert(Array.isArray(tag.members), `${label}: members`);
+  assert.equal(tag.members.length, expectedUuids.length, `${label}: member cardinality`);
+  assert.deepEqual(tag.members.map((member) => member.device_uuid), expectedUuids, `${label}: standing member identities/order`);
+  for (const [i, member] of tag.members.entries()) {
+    assertExactFields(member, CEREMONY_TAG98_MEMBER_FIELDS, `${label}: member ${i + 1}`);
+    assert(CEREMONY_UUID_RE.test(member.device_uuid ?? ""), `${label}: member ${i + 1} device_uuid`);
+    assert(CEREMONY_HEX64_RE.test(member.endpoint_id ?? ""), `${label}: member ${i + 1} endpoint_id`);
+    assert(CEREMONY_HEX64_RE.test(member.capability_pubkey ?? ""), `${label}: member ${i + 1} capability_pubkey`);
+    assert.equal(member.user_id, "operator", `${label}: member ${i + 1} user_id`);
+    assert(typeof member.key_binding_words === "string" && member.key_binding_words !== "", `${label}: member ${i + 1} key binding`);
+    assertIso(member.not_after, `${label}: member ${i + 1} not_after`);
   }
+  assert.equal(new Set(tag.members.map((member) => member.device_uuid)).size, tag.members.length, `${label}: duplicate member`);
+  assert.equal(new Set(tag.members.map((member) => member.endpoint_id)).size, tag.members.length, `${label}: duplicate member endpoint`);
+  assert.equal(new Set(tag.members.map((member) => member.capability_pubkey)).size, tag.members.length, `${label}: duplicate member capability key`);
+  const own = tag.members.filter((member) => member.device_uuid === localUuid);
+  assert.equal(own.length, 1, `${label}: local membership`);
+  assert.equal(own[0].endpoint_id, tag.endpoint_id, `${label}: local endpoint joins membership`);
+  assert.equal(own[0].key_binding_words, tag.key_binding.live_words, `${label}: local key binding joins membership`);
+  if (dump != null) {
+    assert.deepEqual(tag.members.map(memberIdentity), dump.members, `${label}: tag membership does not join the offline dump`);
+  }
+
+  assertExactFields(tag.coordinator, CEREMONY_TAG98_COORDINATOR_FIELDS, `${label}: coordinator`);
+  assert.equal(tag.coordinator.served_epoch, epoch, `${label}: coordinator served_epoch`);
+  assert.equal(tag.coordinator.serving, false, `${label}: coordinator serving`);
+  assert(Array.isArray(tag.coordinator.connections), `${label}: coordinator connections`);
+  assert.equal(tag.coordinator.connections.length, 1, `${label}: coordinator connection cardinality`);
+  const connection = tag.coordinator.connections[0];
+  assertExactFields(connection, CEREMONY_TAG98_CONNECTION_FIELDS, `${label}: coordinator connection`);
+  assert.equal(connection.connected, true, `${label}: coordinator connection state`);
+  assert.equal(connection.origin, "static", `${label}: coordinator connection origin`);
+  const coordinatorMember = tag.members.find((member) => member.device_uuid === CEREMONY_COORDINATOR_UUID);
+  assert(coordinatorMember != null, `${label}: coordinator is not a member`);
+  assert.equal(connection.endpoint_id, coordinatorMember.endpoint_id, `${label}: coordinator endpoint identity`);
+
+  assert(Array.isArray(tag.peers), `${label}: peers`);
+  assert.equal(tag.peers.length, tag.members.length - 1, `${label}: peer cardinality`);
+  for (const [i, peer] of tag.peers.entries()) {
+    assertExactFields(peer, CEREMONY_TAG98_PEER_FIELDS, `${label}: peer ${i + 1}`);
+    assert(CEREMONY_UUID_RE.test(peer.device_uuid ?? ""), `${label}: peer ${i + 1} device_uuid`);
+    assert(CEREMONY_HEX64_RE.test(peer.endpoint_id ?? ""), `${label}: peer ${i + 1} endpoint_id`);
+    assert.equal(typeof peer.advertises_inference, "boolean", `${label}: peer ${i + 1} advertises_inference`);
+    assert(peer.gone_reason == null || typeof peer.gone_reason === "string", `${label}: peer ${i + 1} gone_reason`);
+    if (peer.last_transition_at != null) assertIso(peer.last_transition_at, `${label}: peer ${i + 1} last_transition_at`);
+    assert(peer.path_kind == null || ["direct", "relay", "mixed"].includes(peer.path_kind), `${label}: peer ${i + 1} path_kind`);
+    assert(["up", "gone"].includes(peer.presence), `${label}: peer ${i + 1} presence`);
+    assert(peer.relay_url == null || typeof peer.relay_url === "string", `${label}: peer ${i + 1} relay_url`);
+    assert(peer.rtt_ms == null || (typeof peer.rtt_ms === "number" && Number.isFinite(peer.rtt_ms) && peer.rtt_ms >= 0), `${label}: peer ${i + 1} rtt_ms`);
+    const member = tag.members.find((candidate) => candidate.device_uuid === peer.device_uuid);
+    assert(member != null && member.device_uuid !== localUuid, `${label}: peer ${i + 1} is not a remote member`);
+    assert.equal(peer.endpoint_id, member.endpoint_id, `${label}: peer ${i + 1} endpoint identity`);
+  }
+  assert.deepEqual(
+    tag.peers.map((peer) => peer.device_uuid).sort(),
+    tag.members.filter((member) => member.device_uuid !== localUuid).map((member) => member.device_uuid).sort(),
+    `${label}: peers are not exactly the remote members`,
+  );
+
+  assertExactFields(tag.relays, CEREMONY_TAG98_RELAYS_FIELDS, `${label}: relays`);
+  assert(Array.isArray(tag.relays.authorized), `${label}: authorized relays`);
+  assert.equal(tag.relays.authorized.length, 1, `${label}: authorized relay cardinality`);
+  const authorized = tag.relays.authorized[0];
+  assertExactFields(authorized, CEREMONY_TAG98_AUTHORIZED_FIELDS, `${label}: authorized relay`);
+  assert(typeof authorized.name === "string" && authorized.name !== "", `${label}: authorized relay name`);
+  assert(typeof authorized.region === "string" && authorized.region !== "", `${label}: authorized relay region`);
+  assert(Number.isSafeInteger(authorized.roles) && authorized.roles >= 0, `${label}: authorized relay roles`);
+  assert(typeof authorized.url === "string" && authorized.url !== "", `${label}: authorized relay url`);
+  assert.deepEqual(tag.relays.bootstrap, [], `${label}: bootstrap relays`);
+  assert.equal(tag.relays.bootstrap_active, false, `${label}: bootstrap_active`);
+  assert(Array.isArray(tag.relays.effective), `${label}: effective relays`);
+  assert.equal(tag.relays.effective.length, 1, `${label}: effective relay cardinality`);
+  const effective = tag.relays.effective[0];
+  assertExactFields(effective, CEREMONY_TAG98_EFFECTIVE_FIELDS, `${label}: effective relay`);
+  assert(effective.gate_reason == null || typeof effective.gate_reason === "string", `${label}: relay gate_reason`);
+  assert.equal(typeof effective.gated, "boolean", `${label}: relay gated`);
+  assert.equal(effective.name, authorized.name, `${label}: authorized/effective relay name`);
+  assert.equal(effective.url, authorized.url, `${label}: authorized/effective relay url`);
+  assert(Number.isSafeInteger(effective.tier) && effective.tier >= 0, `${label}: relay tier`);
+  assertIso(effective.tier_expiry, `${label}: relay tier_expiry`);
+  assert.equal(tag.relays.selection, null, `${label}: relay selection`);
+  assert.equal(tag.relays.staged_rebind, false, `${label}: staged_rebind`);
+  return tag;
+}
+
+function readCeremonyDump(ctx, spec) {
+  const dump = ctx.json(spec.dumpFile);
+  assertExactFields(dump, CEREMONY_DUMP_FIELDS, `${spec.label}: offline dump`);
+  assert.equal(dump.epoch, spec.epoch, `${spec.label}: dump epoch`);
+  assert.equal(dump.format_version, 3, `${spec.label}: dump format_version`);
+  assert.equal(dump.member_count, CEREMONY_MEMBER_UUIDS.length, `${spec.label}: dump member_count`);
+  assert.deepEqual(dump.revoked_device_uuids, [], `${spec.label}: dump revoked_device_uuids`);
+  assert(Array.isArray(dump.members), `${spec.label}: dump members`);
+  assert.equal(dump.members.length, dump.member_count, `${spec.label}: dump member cardinality`);
+  for (const [i, member] of dump.members.entries()) {
+    assertExactFields(member, CEREMONY_DUMP_MEMBER_FIELDS, `${spec.label}: dump member ${i + 1}`);
+    assert(CEREMONY_UUID_RE.test(member.device_uuid ?? ""), `${spec.label}: dump member ${i + 1} device_uuid`);
+    assert(CEREMONY_HEX64_RE.test(member.endpoint_id ?? ""), `${spec.label}: dump member ${i + 1} endpoint_id`);
+    assert(CEREMONY_HEX64_RE.test(member.capability_pubkey ?? ""), `${spec.label}: dump member ${i + 1} capability_pubkey`);
+  }
+  assert.equal(new Set(dump.members.map((member) => member.device_uuid)).size, dump.members.length, `${spec.label}: duplicate dump member`);
+  assert.equal(new Set(dump.members.map((member) => member.endpoint_id)).size, dump.members.length, `${spec.label}: duplicate dump endpoint`);
+  assert.equal(new Set(dump.members.map((member) => member.capability_pubkey)).size, dump.members.length, `${spec.label}: duplicate dump capability key`);
+  assert.deepEqual(dump.members.map((member) => member.device_uuid), CEREMONY_MEMBER_UUIDS, `${spec.label}: standing dump identities/order`);
+  assert.deepEqual(
+    dump.members,
+    CEREMONY_MEMBERS.map(({ capability_pubkey, device_uuid, endpoint_id }) => ({ capability_pubkey, device_uuid, endpoint_id })),
+    `${spec.label}: standing dump membership/key identities`,
+  );
+  return dump;
+}
+
+function readCeremonySnapshotVerification(ctx, spec, dump) {
+  const text = ctx.text(spec.verifySnapshotFile);
+  let verified;
+  try {
+    verified = JSON.parse(text);
+  } catch (error) {
+    assert.fail(`${spec.label}: verify-snapshot text is not one JSON value: ${error.message}`);
+  }
+  assertExactFields(verified, CEREMONY_VERIFY_SNAPSHOT_FIELDS, `${spec.label}: verify-snapshot`);
+  assert.equal(verified.verified, true, `${spec.label}: snapshot verified`);
+  assert.equal(verified.policy, "production", `${spec.label}: snapshot verifier policy`);
+  assert.equal(verified.epoch, spec.epoch, `${spec.label}: verified snapshot epoch`);
+  assert.equal(verified.member_count, dump.member_count, `${spec.label}: verified snapshot member_count`);
+  assert(Array.isArray(verified.admitted), `${spec.label}: admitted members`);
+  assert.equal(verified.admitted.length, verified.member_count, `${spec.label}: admitted cardinality`);
+  for (const [i, admitted] of verified.admitted.entries()) {
+    assertExactFields(admitted, CEREMONY_ADMITTED_FIELDS, `${spec.label}: admitted member ${i + 1}`);
+    assert(CEREMONY_UUID_RE.test(admitted.device_uuid ?? ""), `${spec.label}: admitted member ${i + 1} device_uuid`);
+    assert(/^[a-z]+(?:-[a-z]+){3}$/.test(admitted.confirmation_words ?? ""), `${spec.label}: admitted member ${i + 1} confirmation_words`);
+  }
+  assert.equal(new Set(verified.admitted.map((member) => member.device_uuid)).size, verified.admitted.length, `${spec.label}: duplicate admitted member`);
+  assert.equal(new Set(verified.admitted.map((member) => member.confirmation_words)).size, verified.admitted.length, `${spec.label}: duplicate confirmation words`);
+  const expectedAdmitted = CEREMONY_MEMBERS
+    .map(({ device_uuid, confirmation_words }) => ({ confirmation_words, device_uuid }))
+    .sort((a, b) => a.device_uuid.localeCompare(b.device_uuid));
+  assert.deepEqual(verified.admitted, expectedAdmitted, `${spec.label}: admitted identities/confirmation words`);
+  assert.deepEqual(
+    verified.admitted.map((member) => member.device_uuid).sort(),
+    dump.members.map((member) => member.device_uuid).sort(),
+    `${spec.label}: verifier admission does not join the dump membership`,
+  );
+  return verified;
+}
+
+function readCeremonySetVerification(ctx, spec) {
+  const verified = ctx.json(spec.verifySetFile);
+  assertExactFields(verified, CEREMONY_VERIFY_SET_FIELDS, `${spec.label}: verify-set`);
+  assert.equal(verified.verified, true, `${spec.label}: grant set verified`);
+  assert.equal(verified.seq, spec.seq, `${spec.label}: verified grant seq`);
+  assert.equal(verified.issued_at_unix, spec.issuedAt, `${spec.label}: grant-set issued_at_unix`);
+  assert.equal(verified.record_count, spec.records.length, `${spec.label}: grant record_count`);
+  assert.deepEqual(verified.dropped_duplicate_ids, [], `${spec.label}: verifier dropped_duplicate_ids`);
+  assert.equal(verified.dropped_unverifiable, 0, `${spec.label}: verifier dropped_unverifiable`);
+  assert.equal(verified.refresh_interval_secs, null, `${spec.label}: verifier refresh_interval_secs`);
+  assert.equal(verified.scope_device_uuid, null, `${spec.label}: verifier scope_device_uuid`);
+  assert(Array.isArray(verified.records), `${spec.label}: verifier records`);
+  assert.equal(verified.records.length, verified.record_count, `${spec.label}: verifier record cardinality`);
+  for (const [i, record] of verified.records.entries()) {
+    assertExactFields(record, CEREMONY_GRANT_HEADER_FIELDS, `${spec.label}: grant header ${i + 1}`);
+    assert(["inference-egress", "ssh-admission"].includes(record.class), `${spec.label}: grant header ${i + 1} class`);
+    assert(Number.isSafeInteger(record.not_before_unix) && record.not_before_unix > 0, `${spec.label}: grant header ${i + 1} not_before_unix`);
+    assert(Number.isSafeInteger(record.expires_at_unix) && record.expires_at_unix > record.not_before_unix, `${spec.label}: grant header ${i + 1} expires_at_unix`);
+    assert(typeof record.grant_id === "string" && record.grant_id !== "", `${spec.label}: grant header ${i + 1} grant_id`);
+    assert.equal(record.human_in_loop, false, `${spec.label}: grant header ${i + 1} human_in_loop`);
+    assert(CEREMONY_UUID_RE.test(record.seat_device_uuid ?? ""), `${spec.label}: grant header ${i + 1} seat_device_uuid`);
+    assert(CEREMONY_UUID_RE.test(record.subject_user ?? ""), `${spec.label}: grant header ${i + 1} subject_user`);
+    assert(record.use_count == null || (Number.isSafeInteger(record.use_count) && record.use_count > 0), `${spec.label}: grant header ${i + 1} use_count`);
+  }
+  assert.equal(new Set(verified.records.map((record) => record.grant_id)).size, verified.records.length, `${spec.label}: duplicate grant id`);
+  assert.deepEqual(verified.records, spec.records, `${spec.label}: exact verifier-emitted grant headers/order`);
+  return verified;
+}
+
+function assertCeremonyAuditRow(row, expected, eventKind, payloadFields, label) {
+  assertExactFields(row, CEREMONY_AUDIT_ROW_FIELDS, label);
+  assert.equal(row.id, expected.id, `${label}: standing audit id`);
+  assert.equal(row.sequence, expected.sequence, `${label}: standing audit sequence`);
+  assert.equal(row.timestamp, expected.timestamp, `${label}: standing audit timestamp`);
+  assertIso(row.timestamp, `${label}: timestamp`);
+  assert.equal(row.event_kind, eventKind, `${label}: event_kind`);
+  for (const actor of ["actor_sandbox", "actor_session", "actor_task", "actor_user"]) {
+    assert.equal(row[actor], null, `${label}: ${actor}`);
+  }
+  assertExactFields(row.payload, payloadFields, `${label}: payload`);
+}
+
+function readCeremonyAudit(ctx, spec, verifySnapshot, verifySet, seats) {
+  const perSeat = {};
+  const timestamps = [];
+  const ids = [];
+  for (const seat of seats) {
+    const setFile = `${spec.prefix}-set-installed-${seat}.jsonl`;
+    const setRows = ctx.jsonl(setFile);
+    const expectedSetRows = spec.setRows[seat];
+    assert.equal(setRows.length, expectedSetRows.length, `${spec.label} ${seat}: exact set harvest cardinality`);
+    for (const [i, row] of setRows.entries()) {
+      const expected = expectedSetRows[i];
+      const label = `${spec.label} ${seat}: set row ${i + 1}`;
+      assertCeremonyAuditRow(row, expected, "grant.set_installed", CEREMONY_SET_PAYLOAD_FIELDS, label);
+      assert.equal(row.payload.authority_key_hex, CEREMONY_AUTHORITY_KEY_HEX, `${label}: authority root`);
+      assert.equal(row.payload.seat_device_uuid, CEREMONY_SEAT_UUIDS[seat], `${label}: seat identity`);
+      assert.equal(row.payload.source, "file", `${label}: source`);
+      if (expected.legacySeq1 === true) {
+        assert.deepEqual(row.payload, {
+          authority_key_hex: CEREMONY_AUTHORITY_KEY_HEX,
+          dropped_duplicate_ids: [],
+          dropped_unverifiable: 0,
+          issued_at_unix: 1787096972,
+          records_verified: 1,
+          refresh_interval_secs: 2592000,
+          revoked_grant_ids: [],
+          scope_device_uuid: "",
+          seat_device_uuid: CEREMONY_SEAT_UUIDS.fulla,
+          seq: 1,
+          source: "file",
+        }, `${label}: exact pre-existing fulla seq-1 install`);
+      } else {
+        assert.equal(row.payload.seq, verifySet.seq, `${label}: seq joins verifier header`);
+        assert.equal(row.payload.issued_at_unix, verifySet.issued_at_unix, `${label}: issued_at joins verifier header`);
+        assert.equal(row.payload.records_verified, verifySet.record_count, `${label}: record count joins verifier header`);
+        assert.deepEqual(row.payload.dropped_duplicate_ids, verifySet.dropped_duplicate_ids, `${label}: duplicate drops join verifier header`);
+        assert.equal(row.payload.dropped_unverifiable, verifySet.dropped_unverifiable, `${label}: unverifiable drops join verifier header`);
+        // The watcher encodes an absent fleet-wide scope/refresh as ""/0;
+        // the offline verifier emits null. Pin both emitted forms.
+        assert.equal(row.payload.refresh_interval_secs, verifySet.refresh_interval_secs ?? 0, `${label}: refresh normalization`);
+        assert.equal(row.payload.scope_device_uuid, verifySet.scope_device_uuid ?? "", `${label}: scope normalization`);
+        assert.deepEqual(row.payload.revoked_grant_ids, spec.revoked, `${label}: exact revoked grant ids`);
+      }
+      ids.push(row.id);
+      timestamps.push(row.timestamp);
+    }
+    for (let i = 1; i < setRows.length; i++) {
+      assert(setRows[i].sequence > setRows[i - 1].sequence, `${spec.label} ${seat}: set sequence order`);
+      assert(compareIso(setRows[i].timestamp, setRows[i - 1].timestamp) > 0, `${spec.label} ${seat}: set timestamp order`);
+    }
+
+    const snapshotFile = `${spec.prefix}-snapshot-installed-${seat}.jsonl`;
+    const snapshotRows = ctx.jsonl(snapshotFile);
+    assert.equal(snapshotRows.length, 1, `${spec.label} ${seat}: exact snapshot harvest cardinality`);
+    const snapshot = snapshotRows[0];
+    const label = `${spec.label} ${seat}: snapshot row`;
+    assertCeremonyAuditRow(snapshot, spec.snapshotRows[seat], "mesh.snapshot_installed", CEREMONY_SNAPSHOT_PAYLOAD_FIELDS, label);
+    assert.equal(snapshot.payload.authority_key_hex, CEREMONY_AUTHORITY_KEY_HEX, `${label}: authority root`);
+    assert.equal(snapshot.payload.epoch, verifySnapshot.epoch, `${label}: epoch joins snapshot verifier`);
+    assert.equal(snapshot.payload.members, verifySnapshot.member_count, `${label}: membership joins snapshot verifier`);
+    assert.equal(snapshot.payload.source, spec.snapshotSources[seat], `${label}: source`);
+    ids.push(snapshot.id);
+    timestamps.push(snapshot.timestamp);
+    perSeat[seat] = { grant: setRows.at(-1), grantRows: setRows, snapshot };
+  }
+  assert.equal(new Set(ids).size, ids.length, `${spec.label}: duplicate per-seat audit id`);
+  return { perSeat, timestamps };
+}
+
+function readCeremony(ctx, o, sidecars, spec) {
+  const seats = spec.label === "E20" ? o.e20Seats : o.e21Seats;
+  assert(Array.isArray(seats) && seats.length > 0, `${spec.label}: no configured install seats`);
+  assert.equal(new Set(seats).size, seats.length, `${spec.label}: duplicate configured install seat`);
+  for (const seat of seats) {
+    assert(Object.hasOwn(CEREMONY_SEAT_UUIDS, seat), `${spec.label}: unknown standing install seat ${seat}`);
+  }
+  assert(seats.includes("mac-dev"), `${spec.label}: mac-dev is required for the one-clock wall-clock observation`);
+  const ceremonyFile = `${spec.prefix}-ceremony.txt`;
+  const t0 = parseT0(ctx.text(ceremonyFile), ceremonyFile, spec.t0);
+  const dump = readCeremonyDump(ctx, spec);
+  const verifySnapshot = readCeremonySnapshotVerification(ctx, spec, dump);
+  const verifySet = readCeremonySetVerification(ctx, spec);
+  const audit = readCeremonyAudit(ctx, spec, verifySnapshot, verifySet, seats);
+  const [sidecarName, owner] = ceremonyOwner(sidecars, spec, seats);
+  const issuedAt = new Date(verifySet.issued_at_unix * 1000).toISOString();
+  assert(compareIso(issuedAt, t0) >= 0, `${spec.label}: signing precedes its compose stamp`);
+  assert(compareIso(issuedAt, audit.perSeat["mac-dev"].grant.timestamp) <= 0, `${spec.label}: mac-dev install precedes signing`);
+  const windowStamps = [t0, issuedAt, ...audit.timestamps];
+  for (const [i, stamp] of windowStamps.entries()) {
+    assert(
+      compareIso(stamp, owner.started) >= 0 && compareIso(stamp, owner.ended) <= 0,
+      `${spec.label}: timestamp ${i + 1} is outside owning sidecar ${sidecarName}'s window`,
+    );
+  }
+  // Tag/dump/verifier files have no capture stamp. Sidecar ownership proves
+  // provenance, but it cannot manufacture an intra-run observation time.
+  return { t0, dump, verifySnapshot, verifySet, seats, ...audit };
+}
+
+function deriveE20(ctx, o, sidecars) {
+  assert.equal(o.membersBefore, 8, "E20: exact pre-ceremony member count");
+  assert.equal(o.membersAfter, 9, "E20: exact post-ceremony member count");
+  const spec = CEREMONY_SPECS.e20;
+  const c = readCeremony(ctx, o, sidecars, spec);
+  const before = assertCeremonyTag98(ctx.json(spec.tagFiles.before), spec.tagFiles.before, {
+    epoch: 19,
+    localUuid: CEREMONY_SEAT_UUIDS["mac-dev"],
+    expectedUuids: CEREMONY_MEMBER_UUIDS.slice(0, -1),
+  });
+  const after = assertCeremonyTag98(ctx.json(spec.tagFiles.after), spec.tagFiles.after, {
+    epoch: 20,
+    localUuid: CEREMONY_SEAT_UUIDS["mac-dev"],
+    expectedUuids: CEREMONY_MEMBER_UUIDS,
+    dump: c.dump,
+  });
+  const afterFulla = assertCeremonyTag98(ctx.json(spec.tagFiles.afterFulla), spec.tagFiles.afterFulla, {
+    epoch: 20,
+    localUuid: CEREMONY_SEAT_UUIDS.fulla,
+    expectedUuids: CEREMONY_MEMBER_UUIDS,
+    dump: c.dump,
+  });
+  assert.deepEqual(afterFulla.members, after.members, "E20: mac-dev/fulla tag membership agrees");
+  assert(before.members.every((member) => member.not_after === o.certNotAfter), "E20: epoch-19 expiry baseline");
+  assert(after.members.every((member) => member.not_after === CEREMONY_E20_NOT_AFTER), "E20: exact refreshed expiry");
+  assert.equal(
+    unixMs(CEREMONY_E20_NOT_AFTER, "E20 refreshed expiry"),
+    (CEREMONY_SPECS.e20.issuedAt + 30 * 24 * 60 * 60) * 1000,
+    "E20: refreshed expiry is not exactly 30 days after signing",
+  );
+  assert(unixMs(CEREMONY_E20_NOT_AFTER, "E20 refreshed expiry") > unixMs(o.certNotAfter, "E20 expiry cutoff"), "E20: refreshed expiry does not outlive epoch 19");
+  assert.deepEqual(
+    before.members.map(stableTagMember),
+    after.members.slice(0, -1).map(stableTagMember),
+    "E20: carried membership/key identities changed during refresh",
+  );
+  const joined = after.members.filter((member) => !before.members.some((old) => old.device_uuid === member.device_uuid));
+  assert.deepEqual(joined.map((member) => member.device_uuid), [CEREMONY_SEAT_UUIDS.fulla], "E20: exact one-member fulla addition");
+  assert.deepEqual(c.verifySet.records, CEREMONY_E20_GRANT_HEADERS, "E20: exact seq-2 four-record headers");
+  assert.deepEqual(spec.revoked, o.revokedAtSeq2, "E20: exact seq-2 revocation setting");
   const installedAt = unixMs(c.perSeat["mac-dev"].grant.timestamp, "E20 mac-dev set_installed timestamp");
   const t0Ms = unixMs(c.t0, "E20 t0");
   assert(installedAt >= t0Ms, "E20: the install precedes its own compose stamp");
-  const joined = c.after.members.filter((m) => !before.members.some((b) => b.device_uuid === m.device_uuid));
-  assert.equal(joined.length, 1, `E20: expected exactly one NEW member, got ${joined.length}`);
-  return { ...c, before, wallClockMs: installedAt - t0Ms, joinedUuid: joined[0].device_uuid };
+  return { ...c, before, after, afterFulla, wallClockMs: installedAt - t0Ms, joinedUuid: joined[0].device_uuid };
 }
 
-function deriveE21(ctx, o) {
-  const c = deriveCeremony(ctx, o, {
-    epoch: 21,
-    seq: 3,
-    seats: o.e21Seats,
-    prefix: "M2.4-e21",
-    tag98After: "M2.4-e21-tag98-after-mac-dev.json",
-    revokedIncludes: o.revokedAtSeq3,
+function deriveE21(ctx, o, sidecars, e20) {
+  const spec = CEREMONY_SPECS.e21;
+  const c = readCeremony(ctx, o, sidecars, spec);
+  const before = assertCeremonyTag98(ctx.json(spec.tagFiles.before), spec.tagFiles.before, {
+    epoch: 20,
+    localUuid: CEREMONY_SEAT_UUIDS["mac-dev"],
+    expectedUuids: CEREMONY_MEMBER_UUIDS,
+    dump: e20.dump,
   });
+  const after = assertCeremonyTag98(ctx.json(spec.tagFiles.after), spec.tagFiles.after, {
+    epoch: 21,
+    localUuid: CEREMONY_SEAT_UUIDS["mac-dev"],
+    expectedUuids: CEREMONY_MEMBER_UUIDS,
+    dump: c.dump,
+  });
+  assert.deepEqual(before.members, e20.after.members, "E21: pre-ceremony tag does not continue E20 membership/keys");
+  assert.deepEqual(c.dump.members, e20.dump.members, "E21: dump membership/keys do not continue E20");
+  assert.deepEqual(c.verifySnapshot.admitted, e20.verifySnapshot.admitted, "E21: verifier admission identities changed from E20");
+  assert.deepEqual(before.members.map(stableTagMember), after.members.map(stableTagMember), "E21: membership/key identity changed during refresh");
+  assert(before.members.every((member) => member.not_after === CEREMONY_E20_NOT_AFTER), "E21: exact epoch-20 expiry baseline");
+  assert(after.members.every((member) => member.not_after === CEREMONY_E21_NOT_AFTER), "E21: exact refreshed expiry");
+  assert.equal(
+    unixMs(CEREMONY_E21_NOT_AFTER, "E21 refreshed expiry"),
+    (CEREMONY_SPECS.e21.issuedAt + 30 * 24 * 60 * 60) * 1000,
+    "E21: refreshed expiry is not exactly 30 days after signing",
+  );
+  assert(unixMs(CEREMONY_E21_NOT_AFTER, "E21 refreshed expiry") > unixMs(CEREMONY_E20_NOT_AFTER, "E21 expiry baseline"), "E21: validity window was not refreshed");
+
+  const oldById = new Map(e20.verifySet.records.map((record) => [record.grant_id, record]));
+  const nextById = new Map(c.verifySet.records.map((record) => [record.grant_id, record]));
+  const removed = [...oldById.keys()].filter((id) => !nextById.has(id));
+  const added = [...nextById.keys()].filter((id) => !oldById.has(id));
+  const carried = [...oldById.keys()].filter((id) => nextById.has(id));
+  assert.deepEqual(removed, [o.revokedAtSeq3], "E21: exact removed verifier header");
+  assert.deepEqual(added, CEREMONY_E21_ADDED_HEADERS.map((record) => record.grant_id), "E21: exact added verifier headers");
+  assert.deepEqual(carried, [
+    "offload-hosted-fallback-mac-dev-2",
+    "ssh-frigg-from-mac-dev",
+    "ssh-odin-dev-from-mac-dev",
+  ], "E21: exact carried verifier headers");
+  for (const id of carried) {
+    assert.deepEqual(nextById.get(id), oldById.get(id), `E21: carried verifier header ${id} changed`);
+  }
+  assert.deepEqual(c.verifySet.records, CEREMONY_E21_GRANT_HEADERS, "E21: exact seq-3 five-record headers");
+  assert.deepEqual(spec.revoked, [o.revokedAtSeq3], "E21: exact seq-3 audit revocation");
   const installedAt = unixMs(c.perSeat["mac-dev"].grant.timestamp, "E21 mac-dev set_installed timestamp");
   const t0Ms = unixMs(c.t0, "E21 t0");
   assert(installedAt >= t0Ms, "E21: the install precedes its own compose stamp");
-  return { ...c, wallClockMs: installedAt - t0Ms };
+  return { ...c, before, after, wallClockMs: installedAt - t0Ms };
 }
 
 // ---- G1: the stock-client matrix ----
@@ -1715,23 +2231,31 @@ export function resolveOptions(overrides = {}) {
  */
 export function deriveRecord(dir, options = {}) {
   const o = resolveOptions(options);
-  const ctx = makeCtx(dir);
-  const sidecars = readSidecars(dir, o);
-  const seats = provenance(sidecars);
   const deferred = o.defer;
   for (const id of Object.keys(deferred)) {
     assert(CRITERIA_IDS.includes(id), `--defer names ${id}, which is not an M2.4 criterion`);
   }
+  const e20Deferred = Object.hasOwn(deferred, "E20.validity_refresh_fulla_join_seq2");
+  const e21Deferred = Object.hasOwn(deferred, "E21.seq3_ceremony_wall_clock");
+  assert(
+    !(e20Deferred && !e21Deferred),
+    "E21 depends on E20's raw member/grant continuity; defer both E20 and E21",
+  );
+  const ctx = makeCtx(dir);
+  const sidecars = readSidecars(dir, o);
+  const seats = provenance(sidecars);
 
-  // Lazy per-leg readers: a deferred criterion never reads its files (they
-  // may not exist), and a file shared by several criteria is read once.
+  // Lazy per-leg readers: a deferred criterion does not invoke its reader,
+  // and a file shared by several criteria is read once if any evaluated row
+  // needs it. E21's reader intentionally consumes E20 for raw continuity;
+  // the dependency guard above therefore requires their deferral as a pair.
   const memo = new Map();
   const once = (key, fn) => {
     if (!memo.has(key)) memo.set(key, fn());
     return memo.get(key);
   };
-  const e20 = () => once("e20", () => deriveE20(ctx, o));
-  const e21 = () => once("e21", () => deriveE21(ctx, o));
+  const e20 = () => once("e20", () => deriveE20(ctx, o, sidecars));
+  const e21 = () => once("e21", () => deriveE21(ctx, o, sidecars, e20()));
   const g2 = () => once("g2", () => deriveG2(ctx));
   const g3 = (m) => once(`g3-${m}`, () => deriveG3(ctx, o, m));
   const g4 = () => once("g4", () => deriveG4(ctx, o, sidecars));
@@ -1792,7 +2316,7 @@ export function deriveRecord(dir, options = {}) {
           `phone-rooted ceremony (v5 request; runbook §1–§7): membership ${e.before.members.length} → ${e.after.members.length}, ` +
           `the NEW member ${e.joinedUuid} (fulla); every epoch-20 member's not_after outlives the epoch-19 expiry ${o.certNotAfter} — ` +
           `the refresh, read back over tag 98 (transcripts/M2.4-e20-tag98-{before,after}-mac-dev.json). ` +
-          `grant.set_installed seq 2 on ${o.e20Seats.length} seats (${o.e20Seats.join(", ")}), records_verified 4, dropped_unverifiable 0, ` +
+          `grant.set_installed seq 2 on ${e.seats.length} seats (${e.seats.join(", ")}), records_verified 4, dropped_unverifiable 0, ` +
           `revoked ${JSON.stringify(o.revokedAtSeq2)} (a widening in time is omit + a new id under mint_compare, never an edit); ` +
           `mesh.snapshot_installed epoch 20 / members ${o.membersAfter} on each. ` +
           `Wall clock t0 (compose) → mac-dev's own set_installed row = ${minutes.toFixed(1)} min on ONE clock ` +
@@ -1859,7 +2383,7 @@ export function deriveRecord(dir, options = {}) {
       const minutes = e.wallClockMs / 60_000;
       return {
         actual:
-          `phone-rooted, 9 existing / 0 new: grant.set_installed seq 3 on ${o.e21Seats.length} seats (${o.e21Seats.join(", ")}), ` +
+          `phone-rooted, 9 existing / 0 new: grant.set_installed seq 3 on ${e.seats.length} seats (${e.seats.join(", ")}), ` +
           `revoking ${o.revokedAtSeq3}; tag 98 after the install reads epoch 21 with ${e.after.members.length} members ` +
           `(transcripts/M2.4-e21-tag98-after-mac-dev.json). Wall clock t0 → mac-dev's set_installed row = ${minutes.toFixed(1)} min, ONE clock. ` +
           `The fleet's next validity refresh is due 30 d after this signing`,
@@ -2007,7 +2531,8 @@ export function deriveRecord(dir, options = {}) {
     const expected = EXPECTED[id];
     assert(typeof expected === "string" && expected !== "", `${id}: expected prose`);
     if (Object.hasOwn(deferred, id)) {
-      // The honest escape: a deferred criterion's files are never read.
+      // The honest escape: this criterion does not invoke its reader. An
+      // evaluated criterion may still consume an explicitly shared file.
       const reason = deferred[id];
       return { id, expected, actual: `not evaluated in gortyn/2.4: ${reason}`, pass: null, status: `deferred (${reason})`, gate: o.deferGate };
     }
@@ -2399,49 +2924,212 @@ export function writeSyntheticFixture(dir, writeFile) {
   const seats = DEFAULTS.e20Seats;
 
   // --- E20 / E21 ---
-  const member = (n, notAfter) => ({
-    device_uuid: UUID(n), endpoint_id: "ab".repeat(32), capability_pubkey: "cd".repeat(32),
-    key_binding_words: "alpha bravo charlie", user_id: `u${n}`, not_after: notAfter,
+  const fixtureMembers = (notAfter, count = CEREMONY_MEMBERS.length) => CEREMONY_MEMBERS.slice(0, count).map((member) => ({
+    capability_pubkey: member.capability_pubkey,
+    device_uuid: member.device_uuid,
+    endpoint_id: member.endpoint_id,
+    key_binding_words: member.key_binding_words,
+    not_after: notAfter,
+    user_id: "operator",
+  }));
+  const tag98 = (epoch, members, localUuid = CEREMONY_SEAT_UUIDS["mac-dev"]) => {
+    const local = members.find((member) => member.device_uuid === localUuid);
+    assert(local != null, `synthetic tag98 local member ${localUuid}`);
+    const coordinator = members.find((member) => member.device_uuid === CEREMONY_COORDINATOR_UUID);
+    assert(coordinator != null, "synthetic tag98 coordinator member");
+    return {
+      coordinator: {
+        connections: [{ connected: true, endpoint_id: coordinator.endpoint_id, origin: "static" }],
+        served_epoch: epoch,
+        serving: false,
+      },
+      device_uuid: localUuid,
+      enabled: true,
+      endpoint_id: local.endpoint_id,
+      installed_epoch: epoch,
+      key_binding: {
+        installed_words: local.key_binding_words,
+        live_words: local.key_binding_words,
+        rotation_pending: false,
+      },
+      members,
+      peers: members.filter((member) => member.device_uuid !== localUuid).map((member) => ({
+        advertises_inference: false,
+        device_uuid: member.device_uuid,
+        endpoint_id: member.endpoint_id,
+        gone_reason: null,
+        last_transition_at: null,
+        path_kind: null,
+        presence: "gone",
+        relay_url: null,
+        rtt_ms: null,
+      })),
+      relays: {
+        authorized: [{ name: "fixture", region: "fixture", roles: 1, url: "https://relay.example.invalid" }],
+        bootstrap: [],
+        bootstrap_active: false,
+        effective: [{
+          gate_reason: null,
+          gated: false,
+          name: "fixture",
+          tier: 1,
+          tier_expiry: "2026-10-10T00:00:00Z",
+          url: "https://relay.example.invalid",
+        }],
+        selection: null,
+        staged_rebind: false,
+      },
+    };
+  };
+  const fixedAuditRow = (expected, eventKind, payload) => ({
+    actor_sandbox: null,
+    actor_session: null,
+    actor_task: null,
+    actor_user: null,
+    event_kind: eventKind,
+    id: expected.id,
+    payload,
+    sequence: expected.sequence,
+    timestamp: expected.timestamp,
   });
-  const oldNotAfter = DEFAULTS.certNotAfter;
-  const newNotAfter = "2026-10-05T10:00:00Z";
-  const tag98 = (epoch, members) => ({
-    enabled: true, device_uuid: UUID(1), endpoint_id: "ab".repeat(32), installed_epoch: epoch,
-    key_binding: { live_words: "alpha bravo charlie", installed_words: "alpha bravo charlie", rotation_pending: false },
-    members, relays: null, peers: [], coordinator: null,
-  });
-  const before8 = Array.from({ length: 8 }, (_, i) => member(i + 1, oldNotAfter));
-  const after9 = [...Array.from({ length: 8 }, (_, i) => member(i + 1, newNotAfter)), member(9, newNotAfter)];
-  w("M2.4-e20-ceremony.txt", `epoch-20 ceremony (synthetic)\nt0=${ISO(T0)}\ncomposed, signed, verified\n`);
-  json("M2.4-e20-tag98-before-mac-dev.json", tag98(19, before8));
-  json("M2.4-e20-tag98-after-mac-dev.json", tag98(20, after9));
-  seats.forEach((seat, i) => {
-    jsonl(`M2.4-e20-set-installed-${seat}.jsonl`, [auditRow(100 + i, "grant.set_installed", {
-      seq: 2, issued_at_unix: Math.floor(T0 / 1000), records_verified: 4, dropped_unverifiable: 0,
-      dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
-      authority_key_hex: "ef".repeat(33), revoked_grant_ids: DEFAULTS.revokedAtSeq2, source: "file",
-    }, T0 + 18 * 60_000 + i)]);
-    jsonl(`M2.4-e20-snapshot-installed-${seat}.jsonl`, [auditRow(110 + i, "mesh.snapshot_installed", {
-      epoch: 20, members: 9, authority_key_hex: "ef".repeat(33), source: "file",
-    }, T0 + 17 * 60_000 + i)]);
-  });
-  const t021 = T0 + 2 * 3_600_000 + 10 * 60_000;
-  w("M2.4-e21-ceremony.txt", `epoch-21 ceremony (synthetic)\nt0=${ISO(t021)}\n`);
-  json("M2.4-e21-tag98-after-mac-dev.json", tag98(21, after9));
-  let e21MacInstall;
-  seats.forEach((seat, i) => {
-    const row = auditRow(seat === "mac-dev" ? 400 : 200 + i, "grant.set_installed", {
-      seq: 3, issued_at_unix: Math.floor(t021 / 1000), records_verified: 5, dropped_unverifiable: 0,
-      dropped_duplicate_ids: [], refresh_interval_secs: 0, scope_device_uuid: "",
-      seat_device_uuid: seat === "mac-dev" ? G4_TARGET_UUID : UUID(1),
-      authority_key_hex: `04${"ef".repeat(64)}`, revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
-    }, t021 + 15 * 60_000 + i);
-    if (seat === "mac-dev") {
-      row.timestamp = `${ISO(t021 + 15 * 60_000).slice(0, -1)}574Z`;
-      e21MacInstall = row;
+  const dumpMembers = CEREMONY_MEMBERS.map(({ capability_pubkey, device_uuid, endpoint_id }) => ({
+    capability_pubkey,
+    device_uuid,
+    endpoint_id,
+  }));
+  const admitted = CEREMONY_MEMBERS
+    .map(({ confirmation_words, device_uuid }) => ({ confirmation_words, device_uuid }))
+    .sort((a, b) => a.device_uuid.localeCompare(b.device_uuid));
+  const writeCeremonyAudit = (spec, verifySet) => {
+    for (const seat of seats) {
+      const setRows = spec.setRows[seat].map((expected) => {
+        const payload = expected.legacySeq1 === true
+          ? {
+              authority_key_hex: CEREMONY_AUTHORITY_KEY_HEX,
+              dropped_duplicate_ids: [],
+              dropped_unverifiable: 0,
+              issued_at_unix: 1787096972,
+              records_verified: 1,
+              refresh_interval_secs: 2592000,
+              revoked_grant_ids: [],
+              scope_device_uuid: "",
+              seat_device_uuid: CEREMONY_SEAT_UUIDS.fulla,
+              seq: 1,
+              source: "file",
+            }
+          : {
+              authority_key_hex: CEREMONY_AUTHORITY_KEY_HEX,
+              dropped_duplicate_ids: [...verifySet.dropped_duplicate_ids],
+              dropped_unverifiable: verifySet.dropped_unverifiable,
+              issued_at_unix: verifySet.issued_at_unix,
+              records_verified: verifySet.record_count,
+              refresh_interval_secs: verifySet.refresh_interval_secs ?? 0,
+              revoked_grant_ids: [...spec.revoked],
+              scope_device_uuid: verifySet.scope_device_uuid ?? "",
+              seat_device_uuid: CEREMONY_SEAT_UUIDS[seat],
+              seq: verifySet.seq,
+              source: "file",
+            };
+        return fixedAuditRow(expected, "grant.set_installed", payload);
+      });
+      jsonl(`${spec.prefix}-set-installed-${seat}.jsonl`, setRows);
+      jsonl(`${spec.prefix}-snapshot-installed-${seat}.jsonl`, [fixedAuditRow(
+        spec.snapshotRows[seat],
+        "mesh.snapshot_installed",
+        {
+          authority_key_hex: CEREMONY_AUTHORITY_KEY_HEX,
+          epoch: spec.epoch,
+          members: CEREMONY_MEMBER_UUIDS.length,
+          source: spec.snapshotSources[seat],
+        },
+      )]);
     }
-    jsonl(`M2.4-e21-set-installed-${seat}.jsonl`, [row]);
+  };
+
+  const before8 = fixtureMembers(DEFAULTS.certNotAfter, 8);
+  const after9 = fixtureMembers(CEREMONY_E20_NOT_AFTER);
+  const e20Spec = CEREMONY_SPECS.e20;
+  const e20VerifySet = {
+    dropped_duplicate_ids: [],
+    dropped_unverifiable: 0,
+    issued_at_unix: e20Spec.issuedAt,
+    record_count: e20Spec.records.length,
+    records: e20Spec.records,
+    refresh_interval_secs: null,
+    scope_device_uuid: null,
+    seq: e20Spec.seq,
+    verified: true,
+  };
+  w("M2.4-e20-ceremony.txt", `epoch-20 ceremony (synthetic)\nt0=${e20Spec.t0}\ncomposed, signed, verified\n`);
+  json(e20Spec.tagFiles.before, tag98(19, before8));
+  json(e20Spec.tagFiles.after, tag98(20, after9));
+  json(e20Spec.tagFiles.afterFulla, tag98(20, after9, CEREMONY_SEAT_UUIDS.fulla));
+  json(e20Spec.dumpFile, {
+    epoch: 20,
+    format_version: 3,
+    member_count: dumpMembers.length,
+    members: dumpMembers,
+    revoked_device_uuids: [],
   });
+  json(e20Spec.verifySnapshotFile, {
+    admitted,
+    epoch: 20,
+    member_count: admitted.length,
+    policy: "production",
+    verified: true,
+  });
+  json(e20Spec.verifySetFile, e20VerifySet);
+  writeCeremonyAudit(e20Spec, e20VerifySet);
+
+  const e21Spec = CEREMONY_SPECS.e21;
+  const e21Members = fixtureMembers(CEREMONY_E21_NOT_AFTER);
+  const e21VerifySet = {
+    dropped_duplicate_ids: [],
+    dropped_unverifiable: 0,
+    issued_at_unix: e21Spec.issuedAt,
+    record_count: e21Spec.records.length,
+    records: e21Spec.records,
+    refresh_interval_secs: null,
+    scope_device_uuid: null,
+    seq: e21Spec.seq,
+    verified: true,
+  };
+  w("M2.4-e21-ceremony.txt", `epoch-21 ceremony (synthetic)\nt0=${e21Spec.t0}\n`);
+  json(e21Spec.tagFiles.before, tag98(20, after9));
+  json(e21Spec.tagFiles.after, tag98(21, e21Members));
+  json(e21Spec.dumpFile, {
+    epoch: 21,
+    format_version: 3,
+    member_count: dumpMembers.length,
+    members: dumpMembers,
+    revoked_device_uuids: [],
+  });
+  json(e21Spec.verifySnapshotFile, {
+    admitted,
+    epoch: 21,
+    member_count: admitted.length,
+    policy: "production",
+    verified: true,
+  });
+  json(e21Spec.verifySetFile, e21VerifySet);
+  writeCeremonyAudit(e21Spec, e21VerifySet);
+  const e21MacInstall = fixedAuditRow(
+    e21Spec.setRows["mac-dev"][0],
+    "grant.set_installed",
+    {
+      authority_key_hex: CEREMONY_AUTHORITY_KEY_HEX,
+      dropped_duplicate_ids: [],
+      dropped_unverifiable: 0,
+      issued_at_unix: e21Spec.issuedAt,
+      records_verified: e21Spec.records.length,
+      refresh_interval_secs: 0,
+      revoked_grant_ids: [...e21Spec.revoked],
+      scope_device_uuid: "",
+      seat_device_uuid: CEREMONY_SEAT_UUIDS["mac-dev"],
+      seq: e21Spec.seq,
+      source: "file",
+    },
+  );
 
   // --- G1 ---
   json("M2.4-g1-lan-g1.json", g1Document("M2.4-g1-lan", "odin-dev", {
@@ -2531,7 +3219,7 @@ export function writeSyntheticFixture(dir, writeFile) {
       peer_device_uuid: G4_CLIENT_UUID, direction: "dialed", target_service: "ssh",
       bytes_up: 32, bytes_down: 42, duration_ms: 22, path_kind: "direct", clean: false, dial_kind: "warm",
     }, tDrop - 10_000),
-    auditRow(401, "ssh.stream_closed", {
+    auditRow(e21MacInstall.sequence + 1, "ssh.stream_closed", {
       peer_device_uuid: G4_CLIENT_UUID, direction: "served", target_service: "ssh",
       bytes_up: 6, bytes_down: 6, duration_ms: 4000, path_kind: "direct", clean: false, dial_kind: "",
     }, tInstallMs + 1),
@@ -2540,8 +3228,6 @@ export function writeSyntheticFixture(dir, writeFile) {
   g4CloseRows[3].timestamp = `${ISO(tInstallMs + 1).slice(0, -1)}101Z`;
   jsonl("M2.4-g4-served-mac-dev.jsonl", g4CloseRows);
   const g4Members = after9.map((member) => ({ ...member }));
-  g4Members[0] = { ...g4Members[0], device_uuid: G4_TARGET_UUID, endpoint_id: "11".repeat(32) };
-  g4Members[1] = { ...g4Members[1], device_uuid: G4_CLIENT_UUID, endpoint_id: "22".repeat(32) };
   const g4Peers = g4Members.filter((member) => member.device_uuid !== G4_TARGET_UUID).map((member) => {
     const held = member.device_uuid === G4_CLIENT_UUID;
     return {
@@ -2557,14 +3243,7 @@ export function writeSyntheticFixture(dir, writeFile) {
     };
   });
   json("M2.4-g4-tag98-held.json", {
-    ...tag98(20, g4Members),
-    device_uuid: G4_TARGET_UUID,
-    endpoint_id: "11".repeat(32),
-    coordinator: {
-      connections: [{ connected: true, endpoint_id: "ab".repeat(32), origin: "static" }],
-      served_epoch: 20,
-      serving: false,
-    },
+    ...tag98(20, g4Members, G4_TARGET_UUID),
     peers: g4Peers,
     relays: {
       authorized: [{ name: "fixture", region: "fixture", roles: 1, url: "https://relay.example.invalid" }],
@@ -2621,19 +3300,29 @@ export function writeSyntheticFixture(dir, writeFile) {
   // One run is one provenance owner. The round-robin default keeps the rest
   // of this broad fixture varied; G6's four causal layers deliberately stay
   // together so the derivation can refuse a split collection.
-  for (const [bucketIndex, prefix] of [[0, "M2.4-g6-direct-"], [1, "M2.4-g6-relay-"]]) {
+  for (const [bucketIndex, prefix] of [[2, "M2.4-g6-direct-"], [2, "M2.4-g6-relay-"]]) {
     const group = names.filter((name) => name.startsWith(prefix));
+    for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !group.includes(name));
+    buckets[bucketIndex].push(...group);
+  }
+  for (const [bucketIndex, spec] of [[0, CEREMONY_SPECS.e20], [2, CEREMONY_SPECS.e21]]) {
+    const group = ceremonyFiles(spec);
     for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !group.includes(name));
     buckets[bucketIndex].push(...group);
   }
   const g4Group = Object.values(G4_FILES);
   for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !g4Group.includes(name));
   buckets[2].push(...g4Group);
+  const syntheticWindows = [
+    ["2026-08-29T23:00:00.000Z", "2026-08-31T18:59:59.000Z"],
+    ["2026-08-31T19:00:00.000Z", "2026-09-01T17:59:59.000Z"],
+    ["2026-09-01T18:00:00.000Z", "2026-09-06T00:00:00.000Z"],
+  ];
   SIDECARS.forEach((name, i) => {
     writeFile(join(dir, name), `${JSON.stringify({
       leg: ["s3-lan", "s4-tether", "s5-ceremony-2"][i],
-      started: ISO(T0 + i * 3_600_000),
-      ended: ISO(T0 + i * 3_600_000 + 3_000_000),
+      started: syntheticWindows[i][0],
+      ended: syntheticWindows[i][1],
       tools: { head: "a".repeat(40), tree_clean: true, dirty: [] },
       seats: seatMap,
       evidence_files: buckets[i],

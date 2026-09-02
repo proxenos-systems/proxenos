@@ -146,9 +146,14 @@ bracket is a visible edit to that block **and** to the criterion's `expected`
 prose — a human ratification at the close, never a silent rerun.
 
 `--defer 'ID=reason'` is the honest escape for a criterion the milestone did
-not evaluate: its files are never read, the row keeps its real `expected`
-text, and `pass` is `null` with `status: "deferred (reason)"`. The close
-expects **zero** deferred rows.
+not evaluate: its reader is not invoked, the row keeps its real `expected`
+text, and `pass` is `null` with `status: "deferred (reason)"`. A file shared
+with an evaluated criterion can still be read. The close expects **zero**
+deferred rows. E21's raw member and grant-header continuity depends on E20,
+so deferring E20 also requires deferring E21; the derivation refuses an
+E20-only deferral before reading evidence. G4 separately shares E21's
+mac-dev `grant.set_installed` row, so excluding every E20/E21-prefixed file
+also requires deferring G4.
 
 An **assert** and a **failed criterion** are different things:
 

@@ -535,6 +535,197 @@ function runSelfTest() {
     assert.match(line, /byte-equal to the committed record/);
     checks++;
 
+    // The two ceremonies are closed structured bundles. These mutations
+    // reach deriveRecord directly: record comparison and the standing
+    // content root cannot be the accidental reason they turn red.
+    for (const [mutate, error] of [
+      [(cfg) => {
+        const path = join(cfg.transcripts, "M2.4-e20-ceremony.txt");
+        appendFileSync(path, "t0=2026-08-29T23:19:23Z\n");
+      }, /expected exactly one 't0=<ISO>' line, got 2/],
+      [(cfg) => edit(cfg, "M2.4-e20-tag98-after-fulla.json", (tag98) => { tag98.alternate_epoch = 20; }), /tag98: fields/],
+      [(cfg) => edit(cfg, "M2.4-e21-dump-epoch21.json", (dump) => { dump.alternate_count = dump.member_count; }), /offline dump: fields/],
+      [(cfg) => edit(cfg, "M2.4-e20-verify-snapshot-20.txt", (verified) => { verified.alternate_policy = verified.policy; }), /verify-snapshot: fields/],
+      [(cfg) => edit(cfg, "M2.4-e21-verify-set-3.json", (verified) => { verified.records[0].alternate_class = verified.records[0].class; }), /grant header 1: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-set-installed-mac-dev.jsonl", (rows) => {
+        const older = structuredClone(rows[0]);
+        older.id = "00000000-0000-7000-8000-000000034339";
+        older.sequence--;
+        older.timestamp = new Date(Date.parse(older.timestamp) - 1).toISOString();
+        rows.unshift(older);
+      }), /mac-dev: exact set harvest cardinality/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-snapshot-installed-odin-dev.jsonl", (rows) => {
+        const older = structuredClone(rows[0]);
+        older.id = "00000000-0000-7000-8000-000000001831";
+        older.sequence--;
+        older.timestamp = new Date(Date.parse(older.timestamp) - 1).toISOString();
+        rows.unshift(older);
+      }), /odin-dev: exact snapshot harvest cardinality/],
+    ]) {
+      const fixture = build();
+      mutate(fixture.cfg);
+      assert.throws(() => deriveOnly(fixture.cfg), error);
+    }
+    checks++;
+
+    // Offline dump, verifier admission and tag-98 read-backs must describe
+    // the same membership; dump and tag also agree on key identities. A
+    // later syntactically valid expiry is still not this ceremony's 30-day
+    // refresh (the verifier emits no member key).
+    for (const [mutate, error] of [
+      [(cfg) => {
+        const replacement = "aa".repeat(32);
+        for (const name of [
+          "M2.4-e20-tag98-before-mac-dev.json",
+          "M2.4-e20-tag98-after-mac-dev.json",
+          "M2.4-e20-tag98-after-fulla.json",
+          "M2.4-e21-tag98-before-mac-dev.json",
+          "M2.4-e21-tag98-after-mac-dev.json",
+        ]) {
+          edit(cfg, name, (tag98) => { tag98.members[0].capability_pubkey = replacement; });
+        }
+        for (const name of ["M2.4-e20-dump-epoch20.json", "M2.4-e21-dump-epoch21.json"]) {
+          edit(cfg, name, (dump) => { dump.members[0].capability_pubkey = replacement; });
+        }
+      }, /standing dump membership\/key identities/],
+      [(cfg) => edit(cfg, "M2.4-e20-dump-epoch20.json", (dump) => { dump.members[0].endpoint_id = "aa".repeat(32); }), /standing dump membership\/key identities/],
+      [(cfg) => edit(cfg, "M2.4-e20-verify-snapshot-20.txt", (verified) => { verified.admitted[0].device_uuid = verified.admitted[1].device_uuid; }), /duplicate admitted member/],
+      [(cfg) => edit(cfg, "M2.4-e20-tag98-after-fulla.json", (tag98) => { tag98.members[0].capability_pubkey = "aa".repeat(32); }), /tag membership does not join the offline dump/],
+      [(cfg) => edit(cfg, "M2.4-e21-tag98-before-mac-dev.json", (tag98) => { tag98.members[0].endpoint_id = "aa".repeat(32); }), /tag membership does not join the offline dump/],
+      [(cfg) => edit(cfg, "M2.4-e21-tag98-after-mac-dev.json", (tag98) => {
+        for (const member of tag98.members) member.not_after = "2026-10-02T19:26:11Z";
+      }), /exact refreshed expiry/],
+    ]) {
+      const fixture = build();
+      mutate(fixture.cfg);
+      assert.throws(() => deriveOnly(fixture.cfg), error);
+    }
+    checks++;
+
+    // The fixed per-seat audit provenance and root are evidence, not filename
+    // inference. Every install header is also joined to the offline verifier's
+    // emitted header, including its null -> watcher normalization.
+    for (const [mutate, error] of [
+      [(cfg) => editJsonl(cfg, "M2.4-e20-set-installed-mac-dev.jsonl", (rows) => { rows[0].id = "00000000-0000-7000-8000-000000000001"; }), /standing audit id/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-snapshot-installed-frigg.jsonl", (rows) => { rows[0].timestamp = "2026-09-01T19:28:42Z"; }), /standing audit timestamp/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-set-installed-odin-dev.jsonl", (rows) => { rows[0].actor_user = "00000000-0000-4000-8000-000000000001"; }), /actor_user/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-set-installed-fulla.jsonl", (rows) => { rows[0].payload.seat_device_uuid = rows[0].payload.seat_device_uuid.replace(/^./, "a"); }), /seat identity/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-snapshot-installed-frigg.jsonl", (rows) => { rows[0].payload.source = "file"; }), /source/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-snapshot-installed-odin-dev.jsonl", (rows) => { rows[0].payload.authority_key_hex = `04${"aa".repeat(64)}`; }), /authority root/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-set-installed-frigg.jsonl", (rows) => { rows[0].payload.records_verified = 4; }), /record count joins verifier header/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-set-installed-mac-dev.jsonl", (rows) => { rows[0].payload.refresh_interval_secs = null; }), /refresh normalization/],
+      [(cfg) => editJsonl(cfg, "M2.4-e20-set-installed-fulla.jsonl", (rows) => { rows[0].payload.issued_at_unix++; }), /exact pre-existing fulla seq-1 install/],
+    ]) {
+      const fixture = build();
+      mutate(fixture.cfg);
+      assert.throws(() => deriveOnly(fixture.cfg), error);
+    }
+    checks++;
+
+    // Seq 3 is a precise set transition over fields the verifier actually
+    // emits: three carried headers, one removal, and two additions. No test
+    // pretends that the absent dialer/target-service binding was decoded.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-e20-verify-set-2.json", (verified) => { verified.records[0].subject_user = "00000000-0000-4000-8000-000000000001"; }), /exact verifier-emitted grant headers\/order/],
+      [(cfg) => edit(cfg, "M2.4-e21-verify-set-3.json", (verified) => { verified.records[1].expires_at_unix++; }), /exact verifier-emitted grant headers\/order/],
+      [(cfg) => edit(cfg, "M2.4-e21-verify-set-3.json", (verified) => { verified.records[2].grant_id = "another-added-id"; }), /exact verifier-emitted grant headers\/order/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-set-installed-odin-dev.jsonl", (rows) => { rows[0].payload.revoked_grant_ids.push("another-id"); }), /exact revoked grant ids/],
+      [(cfg) => edit(cfg, "M2.4-e21-verify-set-3.json", (verified) => {
+        verified.record_count--;
+        verified.records.splice(2, 1);
+      }), /grant record_count/],
+    ]) {
+      const fixture = build();
+      mutate(fixture.cfg);
+      assert.throws(() => deriveOnly(fixture.cfg), error);
+    }
+    checks++;
+
+    // One run owns each structured ceremony bundle, and every emitted stamp
+    // must fall in that run's window. Untimestamped tag/dump/verifier files
+    // receive provenance from ownership only, never an invented capture time.
+    const splitCeremony = build();
+    edit(splitCeremony.cfg, "M2.4-s3-run.json", (sidecar) => {
+      sidecar.evidence_files = sidecar.evidence_files.filter((name) => name !== "M2.4-e20-tag98-after-fulla.json");
+    });
+    edit(splitCeremony.cfg, "M2.4-s4-run.json", (sidecar) => { sidecar.evidence_files.push("M2.4-e20-tag98-after-fulla.json"); });
+    assert.throws(() => deriveOnly(splitCeremony.cfg), /E20: ceremony bundle is split across fleet sidecars/);
+    const outsideCeremony = build();
+    edit(outsideCeremony.cfg, "M2.4-s3-run.json", (sidecar) => { sidecar.started = "2026-08-29T23:20:00.000Z"; });
+    assert.throws(() => deriveOnly(outsideCeremony.cfg), /E20: timestamp 1 is outside owning sidecar M2\.4-s3-run\.json's window/);
+    checks++;
+
+    // Record-declared roster/cutoff inputs remain assembler parameters. The
+    // standing validator pins their committed values separately; the generic
+    // derivation reads exactly the configured seat rows and renders that set.
+    const subsetCeremony = build();
+    const subsetRecord = readOneJsonLine(subsetCeremony.cfg.record);
+    subsetRecord.derivation.e20_seats = ["mac-dev"];
+    writeFileSync(subsetCeremony.cfg.record, `${JSON.stringify(subsetRecord)}\n`);
+    const subsetE20 = deriveOnly(subsetCeremony.cfg).record.criteria.find((criterion) => criterion.id === "E20.validity_refresh_fulla_join_seq2");
+    assert.match(subsetE20.actual, /seq 2 on 1 seats \(mac-dev\)/);
+    const changedCutoff = build();
+    const cutoffRecord = readOneJsonLine(changedCutoff.cfg.record);
+    cutoffRecord.derivation.cert_not_after = "2026-09-16T23:49:32Z";
+    writeFileSync(changedCutoff.cfg.record, `${JSON.stringify(cutoffRecord)}\n`);
+    edit(changedCutoff.cfg, "M2.4-e20-tag98-before-mac-dev.json", (tag98) => {
+      for (const member of tag98.members) member.not_after = cutoffRecord.derivation.cert_not_after;
+    });
+    assert.equal(deriveOnly(changedCutoff.cfg).record.criteria.find((criterion) => criterion.id === "E20.validity_refresh_fulla_join_seq2").pass, true);
+    checks++;
+
+    // E21's continuity proof reads E20's raw dump/tag/verifier headers. A
+    // deferral must declare that dependency instead of silently reading a
+    // deferred row's bundle. G4 independently shares the E21 mac install,
+    // so full prefix exclusion honestly requires deferring that row too.
+    const e20Id = "E20.validity_refresh_fulla_join_seq2";
+    const e21Id = "E21.seq3_ceremony_wall_clock";
+    const g4Id = "G4.revocation_teardown_real_fleet";
+    const e20OnlyDeferred = build();
+    const e20OnlyRecord = readOneJsonLine(e20OnlyDeferred.cfg.record);
+    e20OnlyRecord.derivation.deferred = { [e20Id]: "synthetic dependency check" };
+    writeFileSync(e20OnlyDeferred.cfg.record, `${JSON.stringify(e20OnlyRecord)}\n`);
+    assert.throws(
+      () => deriveOnly(e20OnlyDeferred.cfg),
+      /E21 depends on E20's raw member\/grant continuity; defer both E20 and E21/,
+    );
+
+    const e21OnlyDeferred = build({ defer: { [e21Id]: "synthetic E21-only deferral" } });
+    const e21OnlyDerived = deriveOnly(e21OnlyDeferred.cfg);
+    assert.equal(e21OnlyDerived.record.criteria.find((criterion) => criterion.id === e20Id).status, "evaluated");
+    assert.match(e21OnlyDerived.record.criteria.find((criterion) => criterion.id === e21Id).status, /^deferred/);
+    assert(e21OnlyDerived.files.includes("M2.4-e20-dump-epoch20.json"));
+
+    const bothCeremoniesDeferred = build({
+      defer: { [e20Id]: "synthetic paired deferral", [e21Id]: "synthetic paired deferral" },
+    });
+    const bothCeremoniesDerived = deriveOnly(bothCeremoniesDeferred.cfg);
+    assert.deepEqual(
+      bothCeremoniesDerived.files.filter((name) => name.startsWith("M2.4-e20-") || name.startsWith("M2.4-e21-")),
+      ["M2.4-e21-set-installed-mac-dev.jsonl"],
+      "only G4's explicitly shared E21 install remains when both ceremony rows are deferred",
+    );
+
+    const allDependentsDeferred = build({
+      defer: {
+        [e20Id]: "synthetic dependency closure",
+        [e21Id]: "synthetic dependency closure",
+        [g4Id]: "synthetic dependency closure",
+      },
+    });
+    for (const name of readdirSync(allDependentsDeferred.cfg.transcripts).filter(
+      (name) => name.startsWith("M2.4-e20-") || name.startsWith("M2.4-e21-"),
+    )) {
+      rmSync(join(allDependentsDeferred.cfg.transcripts, name));
+    }
+    const allDependentsDerived = deriveOnly(allDependentsDeferred.cfg);
+    assert.equal(
+      allDependentsDerived.files.some((name) => name.startsWith("M2.4-e20-") || name.startsWith("M2.4-e21-")),
+      false,
+      "the dependency-closed deferral reads no ceremony file",
+    );
+    checks++;
+
     // G2 is the standing port-22 gate over a fixed fleet, not an arbitrary
     // internally consistent scan. Rewrite both JSON and its rendered text so
     // each refusal is driven by the fleet contract itself.
@@ -705,8 +896,8 @@ function runSelfTest() {
     // discriminates it.
     for (const [mutate, error] of [
       [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.alternate_t_drop = context.t_drop; }), /G4: context: fields/],
-      [(cfg) => editG4InstallPair(cfg, (row) => { row.alternate_id = row.id; }), /G4: install row: fields/],
-      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.alternate_seq = row.payload.seq; }), /G4: install payload: fields/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.alternate_id = row.id; }), /E21 mac-dev: set row 1: fields/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.alternate_seq = row.payload.seq; }), /E21 mac-dev: set row 1: payload: fields/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].alternate_id = rows[3].id; }), /G4: close row 4: fields/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.alternate_clean = false; }), /G4: close row 4 payload: fields/],
       [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => { tag98.alternate_epoch = tag98.installed_epoch; }), /tag98: fields/],
@@ -716,7 +907,7 @@ function runSelfTest() {
         const duplicate = { ...rows[0], sequence: rows[0].sequence + 1, id: "00000000-0000-7000-8000-000000000401" };
         duplicate.timestamp = new Date(Date.parse(rows[0].timestamp) + 1).toISOString();
         rows.push(duplicate);
-      }), /E21 mac-dev set harvest contains exactly one row/],
+      }), /E21 mac-dev: exact set harvest cardinality/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-set-installed-mac-dev.jsonl", (rows) => { rows[0].payload.issued_at_unix++; }), /not field-for-field the E21 mac-dev install row/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows.pop(); }), /close harvest contains exactly three dialed rows and one served row/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows.push({ ...rows[3] }); }), /close harvest contains exactly three dialed rows and one served row/],
@@ -730,9 +921,9 @@ function runSelfTest() {
     // field needed to identify this exact held odin→mac stream. A coherent
     // peer/topology relabel is still the wrong pair and must refuse.
     for (const [mutate, error] of [
-      [(cfg) => editG4InstallPair(cfg, (row) => { row.id = "not-an-audit-id"; }), /install id/],
-      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.seat_device_uuid = "00000003-0000-4000-8000-000000000003"; }), /install target identity is mac-dev/],
-      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.records_verified = 4; }), /exact five-record set/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.id = "not-an-audit-id"; }), /standing audit id/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.seat_device_uuid = "00000003-0000-4000-8000-000000000003"; }), /seat identity/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.records_verified = 4; }), /record count joins verifier header/],
       [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.revoked_grant_ids.push("other"); }), /exact revoked grant ids/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[1].payload.direction = "served"; }), /close row directions\/order/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[0].actor_user = "00000007-0000-4000-8000-000000000007"; }), /three dialed rows have different actor_user/],
@@ -743,16 +934,16 @@ function runSelfTest() {
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.clean = true; }), /close row 4 clean/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.bytes_up++; }), /context bytes_up does not join the served row/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.duration_ms = 1; }), /duration does not reach before t_drop/],
-      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[2].sequence = 400; }), /prior close sequence does not precede the install append/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[2].sequence = 69133; }), /prior close sequence does not precede the install append/],
       [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].sequence++; }), /not sequence-adjacent/],
-      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].id = "00000000-0000-7000-8000-000000000400"; }), /install and close rows reuse an audit id/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].id = "01a05e71-e8f0-7682-bc90-54d8196e71ad"; }), /install and close rows reuse an audit id/],
       [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.client_exit_code = 256; }), /exit code is an integer in 1\.\.255/],
       [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.client_stderr = "not the bridge close line"; }), /client_stderr is not the bridge close line/],
     ]) {
       assert.throws(() => deriveOnly(g4Case(mutate).cfg), error);
     }
     const relabelledPeer = g4Case((cfg) => {
-      const replacement = "00000003-0000-4000-8000-000000000003";
+      const replacement = "9b412944-0cff-47cc-a1d8-9da529b81d41";
       editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => {
         for (const row of rows) row.payload.peer_device_uuid = replacement;
       });
@@ -778,9 +969,8 @@ function runSelfTest() {
     // observation; the standing content root pins this record's raw 0.527 ms
     // while its generated row retains the historical 1.00-ms rendering.
     const reversedFraction = g4Case((cfg) => {
-      editG4InstallPair(cfg, (row) => { row.timestamp = "2026-09-05T12:25:00.000900Z"; });
       editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => {
-        rows[3].timestamp = "2026-09-05T12:25:00.000800Z";
+        rows[3].timestamp = "2026-09-01T19:28:38.640500Z";
       });
     });
     assert.throws(
@@ -844,10 +1034,8 @@ function runSelfTest() {
       "G4 causal files have one fleet-sidecar owner",
     );
     const outsideWindow = g4Case((cfg) => {
-      const context = readJson(join(cfg.transcripts, "M2.4-g4-context.json"));
-      edit(cfg, "M2.4-s5-run.json", (sidecar) => {
-        sidecar.started = new Date(Date.parse(context.t_drop) + 1).toISOString();
-      });
+      edit(cfg, "M2.4-g4-context.json", (context) => { context.t_drop = "2026-09-01T17:59:59.000Z"; });
+      editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.duration_ms = 6_000_000; });
     });
     assert.throws(() => deriveOnly(outsideWindow.cfg), /timestamp 1 is outside owning sidecar M2\.4-s5-run\.json's window/);
     checks++;
@@ -1253,7 +1441,7 @@ function runSelfTest() {
     // another otherwise-valid sidecar must refuse before it can borrow that
     // session's provenance or clock window.
     const splitG6 = build();
-    edit(splitG6.cfg, "M2.4-s3-run.json", (run) => {
+    edit(splitG6.cfg, "M2.4-s5-run.json", (run) => {
       run.evidence_files = run.evidence_files.filter((name) => name !== "M2.4-g6-direct-g6-rows.jsonl");
     });
     edit(splitG6.cfg, "M2.4-s4-run.json", (run) => {
