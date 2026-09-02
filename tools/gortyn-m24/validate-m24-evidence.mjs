@@ -19,12 +19,11 @@
 // HEAD, every transcript the derivation read listed in EXACTLY one sidecar's
 // `evidence_files`, and the narrative naming the assembler.
 //
-// What it does NOT do: bless a bracket. The derivation parameters (the
-// ratified targets, the declared usage profile, any deferrals) are read from
-// the record's own `derivation` block, so this proves the record is what the
-// transcripts derive UNDER ITS DECLARED PARAMETERS. Moving a bracket is a
-// visible change to that block and to the criterion's `expected` prose in the
-// committed diff — a human ratification at the close, never a rerun.
+// The standing close does not get to bless its own bracket by changing the
+// parameters it asks the derivation to use. When either the record or the
+// transcript directory resolves to the committed M2.4 artifact, an
+// independent literal pins the complete record before any record-supplied
+// options are read. Custom fixtures remain parameterized for future rounds.
 //
 //   node tools/gortyn-m24/validate-m24-evidence.mjs                # the repo's evidence
 //   node tools/gortyn-m24/validate-m24-evidence.mjs --self-test    # hermetic
@@ -45,16 +44,17 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseOptions, readJson, requireOptions, stats } from "./common.mjs";
+import { assertIso, parseOptions, readJson, requireOptions, stats } from "./common.mjs";
 import { CRITERIA_IDS, SIDECARS, deriveRecord, expectedScanText, writeSyntheticFixture } from "./m24-evidence.mjs";
 import { workTreePaths } from "../gortyn-m23/evidence-boundary.mjs";
 
@@ -66,6 +66,191 @@ const COMMITTED_RECORD = join(RESULTS, "M2.4.jsonl");
 const COMMITTED_NARRATIVE = join(RESULTS, "M2.4-real-fleet.md");
 const COMMITTED_EVIDENCE_ROOT = "ab1d95103a428cf2910877d0da5b974db04ce5c0395a3c960208778aabf03c65";
 const COLLECTION_HEAD = "e02e0a54560f768ecf6c9934ce644ac1184967a6";
+const RECORD_FIELDS = ["hypothesis", "run_id", "host", "pin", "derivation", "criteria", "verdict", "notes"];
+const DERIVATION_FIELDS = [
+  "module", "assembler", "validator", "g3_target_s", "g4_target_ms", "g5_cold_target_ms",
+  "g5_warm_target_us", "allowance_tb", "usage_profile", "cert_not_after", "e20_seats", "e21_seats",
+  "g5_hosts", "deferred", "defer_gate", "bracket_unmet",
+];
+const EVALUATED_CRITERION_FIELDS = ["id", "expected", "actual", "pass", "status"];
+const DEFERRED_CRITERION_FIELDS = [...EVALUATED_CRITERION_FIELDS, "gate"];
+const USAGE_PROFILE_FIELDS = ["sessions", "keystrokes"];
+
+// The committed close is not allowed to authorize changes to its own brackets,
+// deferrals, prose, or verdict. This literal is intentionally independent of
+// the record and derivation code; disagreement refuses before record-supplied
+// options are read. Custom/scratch records retain their declared parameters.
+const STANDING_DERIVATION = Object.freeze({
+  "module": "tools/gortyn-m24/m24-evidence.mjs (deriveRecord)",
+  "assembler": "tools/gortyn-m24/assemble-m24-record.mjs",
+  "validator": "tools/gortyn-m24/validate-m24-evidence.mjs",
+  "g3_target_s": 5,
+  "g4_target_ms": 250,
+  "g5_cold_target_ms": 300,
+  "g5_warm_target_us": 10000,
+  "allowance_tb": 20,
+  "usage_profile": {
+    "sessions": 200,
+    "keystrokes": 400000
+  },
+  "cert_not_after": "2026-09-17T23:49:32Z",
+  "e20_seats": [
+    "mac-dev",
+    "odin-dev",
+    "frigg",
+    "fulla"
+  ],
+  "e21_seats": [
+    "mac-dev",
+    "odin-dev",
+    "frigg",
+    "fulla"
+  ],
+  "g5_hosts": [
+    "thor",
+    "odin"
+  ],
+  "deferred": {},
+  "defer_gate": "2.5",
+  "bracket_unmet": [
+    "G3.flip_stall_mechanism_b",
+    "G5.cold_dial_direct_real_pair",
+    "G5.warm_stream_open_real_pair"
+  ]
+});
+const STANDING_RECORD = Object.freeze({
+  "hypothesis": "M2.4",
+  "run_id": "20260829-real-fleet",
+  "host": "frigg (linux, Linux 6.18.44-200.fc44.x86_64, OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026); fulla (macos, Darwin 25.5.0, OpenSSH_10.2p1, LibreSSL 3.3.6); odin (linux, Linux 7.1.7-200.fc44.x86_64, OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026); thor (macos, Darwin 25.6.0, OpenSSH_10.3p1, LibreSSL 3.3.6) — the live gortyn fleet, epoch 21 / grant seq 3 at the close",
+  "pin": "tools/gortyn-m24 + tools/gortyn-m23 at e02e0a54560f768ecf6c9934ce644ac1184967a6 (clean trees on every fleet session); per-seat proxd frigg=proxd-d2c3fd9, fulla=proxd-d2c3fd9, odin=proxd-d2c3fd9, thor=proxd-d2c3fd9; node frigg=none, fulla=none, odin=v22.23.2, thor=v26.7.0; sidecars M2.4-s3-run.json, M2.4-s4-run.json, M2.4-s5-run.json; transcripts/M2.4-*",
+  derivation: STANDING_DERIVATION,
+  criteria: [
+    {
+      "id": "E20.validity_refresh_fulla_join_seq2",
+      "expected": "the epoch-20 ceremony on the real fleet: every cert re-minted past the epoch-19 expiry, fulla joins as the ninth member, and grant seq 2 installs on every live seat (3 ssh-admission records + the re-carried inference-egress grant, the seq-1 id revoked by omission); the compose → mac-dev-install wall clock recorded as the M8 metric",
+      "actual": "phone-rooted ceremony (v5 request; runbook §1–§7): membership 8 → 9, the NEW member 9b412944-0cff-47cc-a1d8-9da529b81d41 (fulla); every epoch-20 member's not_after outlives the epoch-19 expiry 2026-09-17T23:49:32Z — the refresh, read back over tag 98 (transcripts/M2.4-e20-tag98-{before,after}-mac-dev.json). grant.set_installed seq 2 on 4 seats (mac-dev, odin-dev, frigg, fulla), records_verified 4, dropped_unverifiable 0, revoked [\"offload-hosted-fallback-mac-dev\"] (a widening in time is omit + a new id under mint_compare, never an edit); mesh.snapshot_installed epoch 20 / members 9 on each. Wall clock t0 (compose) → mac-dev's own set_installed row = 7.3 min on ONE clock (the M1.1-d baseline was 17.3 min without a join) — recorded, never gated",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G1.client_matrix_mac_dev_to_odin_dev",
+      "expected": "unmodified ssh, scp, sftp and rsync reach odin-dev from mac-dev over the LAN through `ProxyCommand proxenos-ssh dial`, each leg moving real bytes checked by sha256 at both ends; VS Code Remote-SSH recorded as the fifth, manual client",
+      "actual": "LAN, mac-dev → odin-dev: transcripts/M2.4-g1-lan-g1.json (OpenSSH_10.3p1, LibreSSL 3.3.6, openrsync: protocol version 29, 1,048,576 B payload, sha256 both ends): 6 leg(s) passed (ssh-true, ssh-cat-roundtrip, scp-up-down, sftp-put-get, rsync-up-down, cleanup). VS Code Remote-SSH: run, its authenticated-via-proxy line in transcripts/M2.4-g1-lan-vscode.txt is bound to audit peer c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G1.client_matrix_odin_dev_to_mac_dev_cgnat",
+      "expected": "the same matrix in the reverse direction while the dialing seat is behind CGNAT (mac-dev on the iPhone tether): the bridge does not depend on a routable address on either side",
+      "actual": "CGNAT, odin-dev → mac-dev (mac-dev on pure cellular, Wi-Fi off): transcripts/M2.4-g1-cgnat-g1.json (OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026, rsync  version 3.4.4  protocol version 32, 1,048,576 B payload, sha256 both ends): 6 leg(s) passed (ssh-true, ssh-cat-roundtrip, scp-up-down, sftp-put-get, rsync-up-down, cleanup). VS Code Remote-SSH: run, its authenticated-via-proxy line in transcripts/M2.4-g1-cgnat-vscode.txt is bound to audit peer 47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G1.frigg_target_smoke",
+      "expected": "frigg answers as a TARGET from both dialers (mac-dev and odin-dev) — the third seat, admitted by its own seq-2 record",
+      "actual": "from mac-dev: transcripts/M2.4-g1-frigg-g1.json (OpenSSH_10.3p1, LibreSSL 3.3.6, openrsync: protocol version 29, 1,048,576 B payload, sha256 both ends): 6 leg(s) passed (ssh-true, ssh-cat-roundtrip, scp-up-down, sftp-put-get, rsync-up-down, cleanup). VS Code Remote-SSH: not run. From odin-dev: transcripts/M2.4-g1-frigg-odin-g1.json (OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026, rsync  version 3.4.4  protocol version 32, 1,048,576 B payload, sha256 both ends): 6 leg(s) passed (ssh-true, ssh-cat-roundtrip, scp-up-down, sftp-put-get, rsync-up-down, cleanup). VS Code Remote-SSH: not run; audit read-back absent — M2.4-only ratification item: the derivation accepted a null without a deferral; the six client outcomes remain ratified smoke, but lack matrix-scoped hash-chain target/path binding, a limitation that does not invalidate the observed client behavior; future G1 collections require the three audit arguments",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G2.loopback_only_fleet_gate",
+      "expected": "after the per-seat P2-16 flips, no Linux/macOS seat's sshd answers on port 22 from off the box and every one binds loopback only — the SAME scanner as the BEFORE picture, in --expect-loopback gate mode, where an inconclusive leg (unresolved/error) FAILS rather than reading as not-exposed",
+      "actual": "tools/fleet/scan-ssh-exposure.sh --expect-loopback (port 22, mode \"gate\"; transcripts/M2.4-g2-scan-gate.{json,txt}, the text rendered from the JSON): 4 non-Windows seat(s) — thor external[v4=closed v6=absent] on-node[loopback]; odin external[v4=closed v6=absent] on-node[loopback]; frigg external[v4=closed v6=absent] on-node[loopback]; fulla external[v4=closed v6=absent] on-node[loopback]; 2 Windows seat(s) carve out (mjolnir, baldur). The BEFORE picture (M2.3, transcripts/M2.3-g2-scan-before.*) had 3 seats binding wildcard and 5 answering externally — the gate run exits 0",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G3.flip_stall_mechanism_a",
+      "expected": "a live ssh session through the ProxyCommand survives an INTERFACE flip on the dialing seat (Wi-Fi dropped, traffic moves to the iPhone tether) with a keystroke stall ≤ [target 5] s, the flip executed and stamped by the probe at its command's EXIT",
+      "actual": "mechanism A (mac-dev (thor) → odin-dev (odin), carrier T-Mobile, tunnel_down_verified true): max_inter_echo_gap_ms 1485 against the [target 5] s bracket, first_echo_after_flip_ms 1320, survived true, 1783/1783 echoed (0 lost), RTT p50 13.6 / p95 351 / max 1388 ms recomputed from transcripts/M2.4-g3-a-samples.jsonl; the paired restore exited 0 — the actions[] entry, not the printed summary line, is the restoration signal. The TARGET's served row records path_kind \"direct\" (the migration proof; the dialed row's \"direct\" records open time only)",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G3.flip_stall_mechanism_b",
+      "expected": "the same survival under a forced direct→relay migration (UDP to the target blocked on BOTH families), stall ≤ [target 5] s; the migration proved by the TARGET's served row, never the dialer's",
+      "actual": "mechanism B (mac-dev (thor) → odin-dev (odin), carrier T-Mobile, tunnel_down_verified true; block `pf anchor com.apple/g3, v4 AND v6 (M1.4 both-families rule): 'block drop out quick proto udp from any to 192.168.1.107' + inet6 twins for fd52:6197:d085:445d:49af:bb52:a9f8:655a and fe80::4407:fad:8232:fd12; installed at flip (60 s), held past session close (--restore-at 190, teardown-flushed, restore code 0)`): max_inter_echo_gap_ms 15632 against the [target 5] s bracket, first_echo_after_flip_ms 15591, survived true, 1783/1783 echoed (0 lost), RTT p50 328 / p95 6642 / max 15535 ms recomputed from transcripts/M2.4-g3-b-samples.jsonl; the paired restore exited 0 — the actions[] entry, not the printed summary line, is the restoration signal. The TARGET's served row records path_kind \"mixed\" (the migration proof; the dialed row's \"direct\" records open time only). FINDING: the stall 15632 ms exceeds the [target 5] s bracket",
+      "pass": false,
+      "status": "evaluated"
+    },
+    {
+      "id": "E21.seq3_ceremony_wall_clock",
+      "expected": "the epoch-21 ceremony: 9 existing members unchanged, grant seq 3 the steady-state set — `ssh-mac-dev-from-odin-dev` REVOKED by omission (that revocation IS G4) and fulla's record added; the compose → install wall clock recorded",
+      "actual": "phone-rooted, 9 existing / 0 new: grant.set_installed seq 3 on 4 seats (mac-dev, odin-dev, frigg, fulla), revoking ssh-mac-dev-from-odin-dev; tag 98 after the install reads epoch 21 with 9 members (transcripts/M2.4-e21-tag98-after-mac-dev.json). Wall clock t0 → mac-dev's set_installed row = 40.6 min, ONE clock. The fleet's next validity refresh is due 30 d after this signing",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G4.revocation_teardown_real_fleet",
+      "expected": "the M2.3 in-process bracket on the REAL fleet at N = 1: the seq-3 install revokes a HELD cross-seat session and the target's sweep closes it — install → teardown ≤ [target 250] ms, both stamps on the target's own clock; delivery → teardown recorded beside it",
+      "actual": "the held odin-dev → mac-dev session, torn down by the epoch-21 install (mac-dev is compose host, target and the one clock): install → teardown 1.00 ms (mac-dev's grant.set_installed seq 3 row → its served ssh.stream_closed row, clean=false; both from mac-dev's hash chain, so ONE clock at the audit timestamp's millisecond resolution). delivery → teardown 3420 ms from t_drop (the file drop, also stamped on mac-dev). The held client exited 255 with one stderr line `proxenos-ssh: relay closed: error (3610 B up, 4294 B down)` at 2026-09-01T19:28:38.732Z — stamped on ODIN's clock and therefore recorded, never differenced against a mac-dev stamp (cross-seat). N = 1: a single real-fleet sample ratifies the bracket if it sits inside, and MOVES it otherwise — never a re-collection trigger",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G5.cold_dial_direct_real_pair",
+      "expected": "the real-pair cold dial 2.3 left bracketed: the first dial after the DIALER's proxd restarts (the only event that drops the cached QUIC connection — iroh keep-alives mean no idle gap ever yields one), client spawn → sshd's banner byte, direct path, ≤ [target 300] ms p95 on both directions",
+      "actual": "g5-real-pair.mjs, 5 boots × (1 cold + 30 warm dials + 5 `ssh <alias> true`) per direction, every row `direct` and every cohort cold-first/warm-rest BY the audit row (a reconnect fails the run instead of relabelling): thor p50 28.2 / p95 37.4 / max 37.4 ms; odin p50 48.2 / p95 775 / max 775 ms spawn → first byte (door-side dial_us thor p50 13333 / p95 22433 / max 22433 µs; odin p50 15471 / p95 743039 / max 743039 µs, off the dialing seat's tracing line — never the audit row). The M2.3 loopback FLOOR was 14.8 / 9.33 ms p95; this number carries discovery and path setup. FINDING: M2.4-g5-direct-odin p95 775 ms outside the bracket",
+      "pass": false,
+      "status": "evaluated"
+    },
+    {
+      "id": "G5.warm_stream_open_real_pair",
+      "expected": "a stream opened on the already-live cached connection: the door's own dial_us ≤ [target 10] ms p95 on the real pair, labelled warm BY the audit row and required to be so",
+      "actual": "thor dial_us p50 3594 / p95 5993 / max 19972 µs (n=150), client spawn → first byte p50 23.9 / p95 62.4 / max 123 ms; odin dial_us p50 5122 / p95 26645 / max 1065384 µs (n=150), client spawn → first byte p50 40.3 / p95 130 / max 1091 ms. The cold − warm p50 delta is the dial's own cost on the real path: thor 4.29 ms; odin 7.94 ms. FINDING: M2.4-g5-direct-odin dial_us p95 26645 µs outside the bracket",
+      "pass": false,
+      "status": "evaluated"
+    },
+    {
+      "id": "G5.idle_close_edge",
+      "expected": "the edge 2.3 could not measure: does an idle gap ever drop the cached ssh connection? Recorded, not gated — a dial after each of several idle gaps, labelled by the audit row",
+      "actual": "the gap series thor 5s→warm, 15s→warm, 30s→warm, 60s→warm, 120s→warm; odin 5s→warm, 15s→warm, 30s→warm, 60s→warm, 120s→warm: every post-gap dial is WARM, which is the documented consequence of iroh heartbeating each cached QUIC connection while the supervisor never idle-closes the ssh conn — `cold` on this fleet follows a dialer proxd RESTART and nothing else. Recorded; the 2.3 note \"the cache's idle-close edge is unmeasured\" is discharged",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G5.cold_dial_relay_real_pair",
+      "expected": "the same cold dial with the direct path blocked, so every dial rides fsn1: RECORDED as the relay bound, not gated (the direct bracket does not carry the relay's RTT)",
+      "actual": "under the mechanism-B block, 5 boots: cold spawn → first byte p50 679 / p95 716 / max 716 ms, door dial_us p50 661916 / p95 701234 / max 701234 µs; warm p50 342 / p95 432 / max 533 ms / dial_us p50 305053 / p95 394730 / max 498572 µs. Every row's path_kind is `relay` and every first-after-restart row `cold`. Recorded as the relay bound — the [target 300] ms p95 bracket is ratified QUALIFIED to the direct path",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G6.direct_rtt_real_pair",
+      "expected": "keystroke RTT and the fixed + marginal SSH byte model on the REAL pair over the direct path, both ends' rows agreeing on every tally; the raw per-keystroke samples retained",
+      "actual": "rtt-probe over `ssh <alias> cat` through the real ProxyCommand, 600 keystrokes at 100 ms, after a zero-input control session with the same command: RTT median 4.04 / p95 5.61 / max 244 ms recomputed from transcripts/M2.4-g6-direct-g6-rtt-samples.jsonl (600 rows), 600/600 echoed, 0 lost. Bytes at the door: control 2,962 up / 3,342 down B (fixed KEX + session setup), MARGINAL 51.7 / 51.7 B per keystroke; the served rows on the TARGET record path_kind [\"direct\",\"direct\"] and pair the dialer's tallies exactly. The M2.3 local twin read ≈ 87 / 88 B marginal (thor / odin)",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G6.relay_rtt_real_pair",
+      "expected": "the relay column M2.3 could not fill: the same probe through fsn1, against the direct twin — RECORDED, not gated (the PRD's G6 wording)",
+      "actual": "same pair, same command, the direct path blocked so every byte rides fsn1 (relay: managed — never a URL): RTT median 304 / p95 552 / max 3455 ms over 600 keystrokes, 600 echoed / 0 lost; the relay's interactive OVERHEAD against the direct twin is 300 ms at the median. Bytes: control 2,962 up / 3,342 down B, marginal 49.4 / 48.2 B per keystroke; the target's served rows record [\"relay\",\"relay\"] — the migration proof",
+      "pass": true,
+      "status": "evaluated"
+    },
+    {
+      "id": "G6.relay_cost_model_monthly",
+      "expected": "the per-seat monthly relay figure published from the measured fixed + marginal model against the provider allowance (ADR 0028's H3c rule: the relay's budget is the allowance), under a DECLARED usage profile",
+      "actual": "from the relay leg: fixed 6,304 B per session (up+down) + 97.7 B per keystroke (up+down). Under the DECLARED profile 200 sessions/month × 400,000 keystrokes/month: 40,332,800 B ≈ 40.3 MB per seat per month, 0.000202 % of the 20 TB fsn1 allowance (≈ €4/mo, ADR 0028). An EXTRAPOLATION, stated as one: no metering exists, the profile is declared rather than measured, and SSH keystroke traffic is the only stream modelled — recorded, never gated",
+      "pass": true,
+      "status": "evaluated"
+    }
+  ],
+  verdict: "FINDINGS",
+  notes: [
+    "Box ↔ seat, stated once: thor = the seat `mac-dev`, odin = `odin-dev`; frigg and fulla name both. The scanner's BEFORE/AFTER tables key on the BOX name (its LAN identity), the audit rows and grant records on the seat's device uuid.",
+    "Enforcement posture is `off` on every seat throughout — ssh admission enforces at `off` by construction (the poller installs in every posture and the sweep is grant-gated); `audit` would make every gate meaningless because retention never tears down. Arming is post-close, per the arming runbook.",
+    "Clocks: every latency here is a difference between two stamps from ONE seat's hash chain (G4's install → teardown and delivery → teardown are both mac-dev's; the ceremony wall clocks are the compose host's t0 → its own row). The one cross-seat observation — the held client's exit on odin — is RECORDED with its seat named and never differenced against a mac-dev stamp. Audit timestamps are RFC 3339 with the Z suffix; the derivation reads them at millisecond resolution.",
+    "Assert vs. pass: a shape that does not recompute from its raw rows, a run whose homelab tunnel was up, or a held client that exited cleanly REFUSES the derivation — there is no evidence to record. A gate's own predicate over the measured number is `pass`, and a red is a FINDING carried in the row (g3-flip.md: a red number is still the number). `survived` and `echoes_lost` ride the pass predicate for that reason: a flip command that failed leaves a small inter-echo gap, which a gap-only predicate would read as a pass.",
+    "p50 / p95 / max are nearest-rank over each series, recomputed here from the retained raw rows; at N = 30 p95 is the 2nd-largest sample, at N = 5 it is the max. Nothing is asserted about a latency — the brackets are ratified or moved by hand at the close, from these numbers (the house rule).",
+    "The tunnel-down rule (byzantion/1 M1.4): the Mac's proxd never runs with the homelab WireGuard tunnel up inside a measured window — a LAN route masks the CGNAT leg entirely. Every G3 context records `tunnel_down_verified`, and the derivation refuses a run without it.",
+    "G3's flip mark is the flip COMMAND's exit, so every flip command blocks until its own effect is observable (`until ! ifconfig … status: active`, `pfctl -a com.apple/g3 -sr | grep -q`); a mark stamped early reads `first_echo_after_flip_ms` LOW, in the gate's favour. After any run the restoration signal is the summary's `actions[]` entry with `code: 0`, never the printed summary line.",
+    "Assembled by tools/gortyn-m24/assemble-m24-record.mjs from the transcripts through the ONE derivation in m24-evidence.mjs; tools/gortyn-m24/validate-m24-evidence.mjs RE-DERIVES from the same committed files and compares this record field by field. Verdict computed mechanically over the partition (0 deferred row(s)): PASS = every evaluated row met; FINDINGS = every unmet row is a PROPOSED bracket (a \"[target N]\" the close ratifies or retains), carried as a finding in its row — here G3.flip_stall_mechanism_b, G5.cold_dial_direct_real_pair, G5.warm_stream_open_real_pair; FAIL = a hard gate unmet. The all-rows predicate jq -e '([.criteria[] | select(.status == \"evaluated\") | .pass] | all) and ([.criteria[] | select(.pass == null) | .status | startswith(\"deferred\")] | all) and ([.criteria[] | select(.pass == null)] | length == 0)' M2.4.jsonl FAILS on G3.flip_stall_mechanism_b, G5.cold_dial_direct_real_pair, G5.warm_stream_open_real_pair — a finding is not a pass, and the rows say so; the verdict's classification is derivation.bracket_unmet, round-tripped by the validator. A hand edit to any row must leave the verdict unchanged and re-run the validator (the 171a3c8 single-criterion-edit discipline)."
+  ],
+});
+
 const STANDING_SIDECAR_MANIFEST = {
   "M2.4-s3-run.json": {
     leg: "s3-lan",
@@ -133,6 +318,167 @@ function readOneJsonLine(path) {
   const lines = readFileSync(path, "utf8").split(/\r?\n/).filter((l) => l.trim() !== "");
   assert.equal(lines.length, 1, `${path} must contain exactly one JSONL record`);
   return JSON.parse(lines[0]);
+}
+
+/** Canonical identity closes symlink aliases around the standing boundary. */
+export function standingPathIdentity(cfg) {
+  return {
+    record: realpathSync(cfg.record) === realpathSync(COMMITTED_RECORD),
+    transcripts: realpathSync(cfg.transcripts) === realpathSync(COMMITTED_TRANSCRIPTS),
+  };
+}
+
+/**
+ * Refuse a standing-record disagreement before its self-declared derivation
+ * options can authorize the changed value. Scratch records never call this.
+ */
+export function checkStandingRecord(record) {
+  assert(record != null && typeof record === "object" && !Array.isArray(record), "the standing record is not an object");
+  assert.deepEqual(
+    Object.keys(record),
+    Object.keys(STANDING_RECORD),
+    "standing record: top-level fields/order disagree with the independent literal",
+  );
+  for (const field of ["hypothesis", "run_id", "host", "pin", "verdict"]) {
+    assert.deepEqual(record[field], STANDING_RECORD[field], `standing record.${field} disagrees with the independent literal`);
+  }
+
+  assert(
+    record.derivation != null && typeof record.derivation === "object" && !Array.isArray(record.derivation),
+    "standing record.derivation is not an object",
+  );
+  assert.deepEqual(
+    Object.keys(record.derivation),
+    Object.keys(STANDING_DERIVATION),
+    "standing record.derivation fields/order disagree with the independent literal",
+  );
+  for (const [field, expected] of Object.entries(STANDING_DERIVATION)) {
+    assert.deepEqual(
+      record.derivation[field],
+      expected,
+      `standing record.derivation.${field} disagrees with the independent literal`,
+    );
+  }
+
+  assert(Array.isArray(record.criteria), "standing record.criteria is not a list");
+  assert.equal(record.criteria.length, STANDING_RECORD.criteria.length, "standing record.criteria length disagrees with the independent literal");
+  for (const [index, expected] of STANDING_RECORD.criteria.entries()) {
+    const criterion = record.criteria[index];
+    assert(criterion != null && typeof criterion === "object" && !Array.isArray(criterion), `standing criterion ${index + 1} is not an object`);
+    assert.deepEqual(
+      Object.keys(criterion),
+      Object.keys(expected),
+      `standing criterion ${index + 1} fields/order disagree with the independent literal`,
+    );
+    for (const [field, value] of Object.entries(expected)) {
+      assert.deepEqual(
+        criterion[field],
+        value,
+        `standing criterion ${expected.id}: ${field} disagrees with the independent literal`,
+      );
+    }
+  }
+
+  assert(Array.isArray(record.notes), "standing record.notes is not a list");
+  assert.equal(record.notes.length, STANDING_RECORD.notes.length, "standing record.notes length disagrees with the independent literal");
+  for (const [index, expected] of STANDING_RECORD.notes.entries()) {
+    assert.equal(record.notes[index], expected, `standing record.notes[${index}] disagrees with the independent literal`);
+  }
+}
+
+/**
+ * Parsed-object equality cannot see duplicate JSON keys because JSON.parse
+ * keeps only the last value. The standing record therefore also pins its raw
+ * one-line serialization; scratch records deliberately retain format freedom.
+ */
+export function checkStandingRecordSerialization(path, record) {
+  assert.equal(
+    readFileSync(path, "utf8"),
+    `${JSON.stringify(record)}\n`,
+    "standing record must use canonical one-line JSON (duplicate keys, whitespace, and alternate escaping are forbidden)",
+  );
+}
+
+function assertClosedObject(value, fields, label) {
+  assert(value != null && typeof value === "object" && !Array.isArray(value), `${label} must be an object`);
+  assert.deepEqual(Object.keys(value).sort(), [...fields].sort(), `${label}: fields`);
+}
+
+function assertNonemptyString(value, label) {
+  assert(typeof value === "string" && value.trim() !== "", `${label} must be a non-empty string`);
+}
+
+function assertStringList(value, label, allowEmpty = false) {
+  assert(Array.isArray(value), `${label} must be a list`);
+  assert(allowEmpty || value.length > 0, `${label} must not be empty`);
+  for (const [index, item] of value.entries()) assertNonemptyString(item, `${label}[${index}]`);
+  assert.equal(new Set(value).size, value.length, `${label} must not contain duplicates`);
+}
+
+/** Values remain parameterized for scratch rounds, but their record shape and types do not. */
+export function checkRecordSchema(record) {
+  assertClosedObject(record, RECORD_FIELDS, "record");
+  for (const field of ["hypothesis", "run_id", "host", "pin"]) {
+    assertNonemptyString(record[field], `record.${field}`);
+  }
+  assert(["PASS", "FINDINGS", "FAIL"].includes(record.verdict), "record.verdict must be PASS, FINDINGS, or FAIL");
+
+  const d = record.derivation;
+  assertClosedObject(d, DERIVATION_FIELDS, "record.derivation");
+  for (const field of ["module", "assembler", "validator", "defer_gate"]) {
+    assertNonemptyString(d[field], `record.derivation.${field}`);
+  }
+  for (const field of ["g3_target_s", "g4_target_ms", "g5_cold_target_ms", "g5_warm_target_us", "allowance_tb"]) {
+    assert(
+      typeof d[field] === "number" && Number.isFinite(d[field]) && d[field] > 0,
+      `record.derivation.${field} must be a positive finite number`,
+    );
+  }
+  assertIso(d.cert_not_after, "record.derivation.cert_not_after");
+  assertStringList(d.e20_seats, "record.derivation.e20_seats");
+  assertStringList(d.e21_seats, "record.derivation.e21_seats");
+  assertStringList(d.g5_hosts, "record.derivation.g5_hosts");
+  assertStringList(d.bracket_unmet, "record.derivation.bracket_unmet", true);
+  for (const id of d.bracket_unmet) {
+    assert(CRITERIA_IDS.includes(id), `record.derivation.bracket_unmet names unknown criterion ${id}`);
+  }
+  assert(d.deferred != null && typeof d.deferred === "object" && !Array.isArray(d.deferred), "record.derivation.deferred must be an object");
+  for (const [id, reason] of Object.entries(d.deferred)) {
+    assert(CRITERIA_IDS.includes(id), `record.derivation.deferred names unknown criterion ${id}`);
+    assertNonemptyString(reason, `record.derivation.deferred.${id}`);
+  }
+  assertClosedObject(d.usage_profile, USAGE_PROFILE_FIELDS, "record.derivation.usage_profile");
+  for (const field of USAGE_PROFILE_FIELDS) {
+    assert(
+      Number.isSafeInteger(d.usage_profile[field]) && d.usage_profile[field] > 0,
+      `record.derivation.usage_profile.${field} must be a positive safe integer`,
+    );
+  }
+
+  assert(Array.isArray(record.criteria), "record.criteria must be a list");
+  assert.equal(record.criteria.length, CRITERIA_IDS.length, "record.criteria must contain the exact M2.4 criterion count");
+  for (const [index, criterion] of record.criteria.entries()) {
+    const label = `record.criteria[${index}]`;
+    const deferred = criterion != null && criterion.pass === null;
+    assertClosedObject(criterion, deferred ? DEFERRED_CRITERION_FIELDS : EVALUATED_CRITERION_FIELDS, label);
+    for (const field of ["id", "expected", "actual", "status"]) {
+      assertNonemptyString(criterion[field], `${label}.${field}`);
+    }
+    if (deferred) {
+      assert(
+        criterion.status.startsWith("deferred (") && criterion.status.endsWith(")"),
+        `${label}.status must be deferred (<reason>) when pass is null`,
+      );
+      assertNonemptyString(criterion.gate, `${label}.gate`);
+    } else {
+      assert.equal(typeof criterion.pass, "boolean", `${label}.pass must be boolean when evaluated`);
+      assert.equal(criterion.status, "evaluated", `${label}.status must be evaluated when pass is boolean`);
+    }
+  }
+
+  assert(Array.isArray(record.notes), "record.notes must be a list");
+  assert(record.notes.length > 0, "record.notes must not be empty");
+  for (const [index, note] of record.notes.entries()) assertNonemptyString(note, `record.notes[${index}]`);
 }
 
 /** The derivation parameters the record was written with, read off the record. */
@@ -293,6 +639,22 @@ export function checkSidecarManifest(sidecars, expected = STANDING_SIDECAR_MANIF
   assert.deepEqual(sidecarManifest(sidecars), expected, "the standing fleet-session manifest changed");
 }
 
+/** Apply the immutable manifest/root only to the canonical transcript set. */
+export function evidenceRootForValidation(
+  dir,
+  inventory,
+  sidecars,
+  standingTranscripts,
+  expectedRoot = COMMITTED_EVIDENCE_ROOT,
+) {
+  let contentRoot = evidenceContentRoot(dir, inventory.names);
+  if (standingTranscripts) {
+    checkSidecarManifest(sidecars);
+    contentRoot = checkEvidenceContentRoot(dir, inventory.names, expectedRoot);
+  }
+  return contentRoot;
+}
+
 /**
  * Every payload on disk is claimed by exactly ONE sidecar. A session
  * legitimately produces evidence the derivation does not parse — the phone
@@ -320,8 +682,14 @@ export function checkEvidencePartition(files, sidecars, dir, inventory = inspect
 }
 
 export function runValidation(cfg) {
-  const inventory = inspectEvidenceDirectory(cfg.transcripts);
   const committed = readOneJsonLine(cfg.record);
+  const standing = standingPathIdentity(cfg);
+  if (standing.record || standing.transcripts) {
+    checkStandingRecord(committed);
+    checkStandingRecordSerialization(cfg.record, committed);
+  }
+  checkRecordSchema(committed);
+  const inventory = inspectEvidenceDirectory(cfg.transcripts);
   const options = optionsFromRecord(committed, cfg.allowDirty);
   const { record, files, sidecars } = deriveRecord(cfg.transcripts, options);
   compareRecords(record, committed);
@@ -329,15 +697,12 @@ export function runValidation(cfg) {
   const claimedPayloads = checkEvidencePartition(files, sidecars, cfg.transcripts, inventory);
   const head = Object.values(sidecars)[0].tools.head;
   assert(committed.pin.includes(head), "the record's pin does not name the collection HEAD");
-  let contentRoot = evidenceContentRoot(cfg.transcripts, inventory.names);
-  if (resolve(cfg.transcripts) === resolve(COMMITTED_TRANSCRIPTS)) {
-    checkSidecarManifest(sidecars);
-    contentRoot = checkEvidenceContentRoot(
-      cfg.transcripts,
-      inventory.names,
-      COMMITTED_EVIDENCE_ROOT,
-    );
-  }
+  const contentRoot = evidenceRootForValidation(
+    cfg.transcripts,
+    inventory,
+    sidecars,
+    standing.transcripts,
+  );
   const narrative = readFileSync(cfg.narrative, "utf8");
   assert(narrative.includes("assemble-m24-record.mjs"), "the narrative names the assembler (assembly provenance)");
   assert(narrative.includes("M2.4.jsonl"), "the narrative points at the record");
@@ -1538,13 +1903,217 @@ function runSelfTest() {
     );
     checks++;
 
+    // The standing record is an independent literal, not a set of parameters
+    // the record can change coherently with its derived prose. Pin both its
+    // full value surface and the object/row field order emitted by assembly.
+    const standingRecord = readOneJsonLine(COMMITTED_RECORD);
+    checkStandingRecord(standingRecord);
+    const standingMutations = [
+      [(record) => { record.host += " (edited)"; }, /standing record\.host/],
+      [(record) => { record.pin += " (edited)"; }, /standing record\.pin/],
+      [(record) => { record.derivation.cert_not_after = "2026-09-18T23:49:32Z"; }, /derivation\.cert_not_after/],
+      [(record) => { record.derivation.bracket_unmet.pop(); }, /derivation\.bracket_unmet/],
+      [(record) => { record.criteria[0].expected += " (edited)"; }, /validity_refresh_fulla_join_seq2: expected/],
+      [(record) => { record.criteria[0].actual += " (edited)"; }, /validity_refresh_fulla_join_seq2: actual/],
+      [(record) => { record.criteria[0].pass = false; }, /validity_refresh_fulla_join_seq2: pass/],
+      [(record) => { record.notes[0] += " (edited)"; }, /standing record\.notes\[0\]/],
+      [(record) => { record.unratified = true; }, /top-level fields\/order/],
+      [(record) => { [record.criteria[0], record.criteria[1]] = [record.criteria[1], record.criteria[0]]; }, /standing criterion E20\.validity_refresh_fulla_join_seq2: id/],
+      [(record) => {
+        const { id, expected, actual, pass, status } = record.criteria[0];
+        record.criteria[0] = { expected, id, actual, pass, status };
+      }, /standing criterion 1 fields\/order/],
+    ];
+    for (const [mutate, message] of standingMutations) {
+      const changed = structuredClone(standingRecord);
+      mutate(changed);
+      assert.throws(() => checkStandingRecord(changed), message);
+    }
+    const reorderedStanding = {
+      run_id: standingRecord.run_id,
+      hypothesis: standingRecord.hypothesis,
+      ...Object.fromEntries(Object.entries(standingRecord).filter(([key]) => !["run_id", "hypothesis"].includes(key))),
+    };
+    assert.throws(() => checkStandingRecord(reorderedStanding), /top-level fields\/order/);
+    checks++;
+
+    // These are internally coherent candidate records: the old validator
+    // re-read their own target/deferral and then derived the same object. A
+    // canonical transcript path now makes the independent literal win first.
+    const standingCandidate = (record, source = `${JSON.stringify(record)}\n`) => {
+      const dir = mkdtempSync(join(root, "standing."));
+      const recordPath = join(dir, "M2.4.jsonl");
+      const narrativePath = join(dir, "M2.4-real-fleet.md");
+      writeFileSync(recordPath, source);
+      writeFileSync(
+        narrativePath,
+        "# M2.4\n\nAssembled by tools/gortyn-m24/assemble-m24-record.mjs into M2.4.jsonl.\n",
+      );
+      return { transcripts: COMMITTED_TRANSCRIPTS, record: recordPath, narrative: narrativePath, allowDirty: false };
+    };
+    const standingOptions = optionsFromRecord(standingRecord, false);
+    const retargeted = deriveRecord(COMMITTED_TRANSCRIPTS, { ...standingOptions, g3TargetS: 6 });
+    compareRecords(retargeted.record, retargeted.record);
+    checkPartition(retargeted.record);
+    assert.throws(
+      () => runValidation(standingCandidate(retargeted.record)),
+      /standing record\.derivation\.g3_target_s/,
+    );
+    const redeferred = deriveRecord(COMMITTED_TRANSCRIPTS, {
+      ...standingOptions,
+      defer: { "G1.frigg_target_smoke": "standing-lock self-test" },
+    });
+    compareRecords(redeferred.record, redeferred.record);
+    checkPartition(redeferred.record);
+    assert.throws(
+      () => runValidation(standingCandidate(redeferred.record)),
+      /standing record\.derivation\.deferred/,
+    );
+    const duplicateKeySource = `${JSON.stringify(standingRecord).replace(
+      '{"hypothesis":"M2.4",',
+      '{"hypothesis":"not-M2.4","hypothesis":"M2.4",',
+    )}\n`;
+    assert.throws(
+      () => runValidation(standingCandidate(standingRecord, duplicateKeySource)),
+      /standing record must use canonical one-line JSON/,
+      "a duplicate key whose last value matches the literal must still refuse",
+    );
+    const orderedRefusal = structuredClone(standingRecord);
+    orderedRefusal.host += " (edited)";
+    delete orderedRefusal.derivation.g5_hosts;
+    assert.throws(
+      () => runValidation(standingCandidate(orderedRefusal)),
+      /standing record\.host/,
+      "the standing literal must refuse before optionsFromRecord sees a missing parameter",
+    );
+    checks++;
+
+    // Canonical identity is OR, not AND: either standing path closes the
+    // boundary. realpath also recognizes both a final-component alias and an
+    // alias to the parent directory.
+    const identityScratch = build();
+    assert.deepEqual(
+      standingPathIdentity(identityScratch.cfg),
+      { record: false, transcripts: false },
+    );
+    assert.deepEqual(
+      standingPathIdentity({ record: COMMITTED_RECORD, transcripts: identityScratch.cfg.transcripts }),
+      { record: true, transcripts: false },
+    );
+    assert.deepEqual(
+      standingPathIdentity({ record: identityScratch.cfg.record, transcripts: COMMITTED_TRANSCRIPTS }),
+      { record: false, transcripts: true },
+    );
+    assert.deepEqual(
+      standingPathIdentity({ record: COMMITTED_RECORD, transcripts: COMMITTED_TRANSCRIPTS }),
+      { record: true, transcripts: true },
+    );
+    const aliasDir = mkdtempSync(join(root, "aliases."));
+    const recordAlias = join(aliasDir, "record.jsonl");
+    const transcriptsAlias = join(aliasDir, "transcripts");
+    symlinkSync(COMMITTED_RECORD, recordAlias);
+    symlinkSync(COMMITTED_TRANSCRIPTS, transcriptsAlias);
+    assert.deepEqual(
+      standingPathIdentity({ record: recordAlias, transcripts: transcriptsAlias }),
+      { record: true, transcripts: true },
+    );
+    const resultsAlias = join(aliasDir, "results");
+    symlinkSync(RESULTS, resultsAlias);
+    assert.deepEqual(
+      standingPathIdentity({
+        record: join(resultsAlias, "M2.4.jsonl"),
+        transcripts: join(resultsAlias, "transcripts"),
+      }),
+      { record: true, transcripts: true },
+    );
+    checks++;
+
+    // The content-root/manifest boundary follows the canonical transcript
+    // identity too. A lexical-path comparison would skip this deliberate red.
+    const aliasInventory = inspectEvidenceDirectory(transcriptsAlias);
+    const aliasSidecars = Object.fromEntries(SIDECARS.map((name) => [
+      name,
+      readJson(join(transcriptsAlias, name)),
+    ]));
+    assert.throws(
+      () => evidenceRootForValidation(
+        transcriptsAlias,
+        aliasInventory,
+        aliasSidecars,
+        standingPathIdentity({ record: identityScratch.cfg.record, transcripts: transcriptsAlias }).transcripts,
+        "0".repeat(64),
+      ),
+      /canonical M2\.4 evidence content root changed/,
+    );
+    checks++;
+
+    // Parameterized scratch records stay parameterized. In particular, the
+    // standing integer bracket and empty deferral map are not global rules.
+    const flexibleScratch = build({
+      g3TargetS: 5.5,
+      defer: { "G1.frigg_target_smoke": "scratch fixture" },
+      deferGate: "future-gate",
+    });
+    assert.match(runValidation(flexibleScratch.cfg), /15 evaluated, 1 deferred/);
+    checks++;
+
+    // Scratch values remain parameterized, but a coherent record cannot add
+    // an unvalidated field or use JavaScript coercion to launder the wrong
+    // type. Prove each candidate still round-trips through the legacy checks
+    // before asking the closed schema to refuse it.
+    const coherentSchemaCandidate = (mutate, extra = {}) => {
+      const fixture = build(extra);
+      const candidate = readOneJsonLine(fixture.cfg.record);
+      mutate(candidate);
+      writeFileSync(fixture.cfg.record, `${JSON.stringify(candidate)}\n`);
+      const { record: rederived } = deriveOnly(fixture.cfg);
+      compareRecords(rederived, candidate);
+      checkPartition(candidate);
+      return fixture;
+    };
+    for (const [mutate, error, extra] of [
+      [(record) => { record.unvalidated = "coherent"; }, /record: fields/],
+      [(record) => { record.criteria[0].unvalidated = "coherent"; }, /record\.criteria\[0\]: fields/],
+      [(record) => { record.derivation.usage_profile.unvalidated = 1; }, /record\.derivation\.usage_profile: fields/],
+      [(record) => { record.derivation.g3_target_s = "5"; }, /g3_target_s must be a positive finite number/],
+      [(record) => { record.derivation.defer_gate = 25; }, /defer_gate must be a non-empty string/],
+      [() => {}, /cert_not_after must be an RFC 3339 UTC timestamp/, {
+        certNotAfter: "not-a-timestamp",
+        defer: {
+          "E20.validity_refresh_fulla_join_seq2": "scratch fixture",
+          "E21.seq3_ceremony_wall_clock": "scratch fixture",
+        },
+      }],
+      [() => {}, /record\.derivation\.deferred\.G1\.frigg_target_smoke must be a non-empty string/, {
+        defer: { "G1.frigg_target_smoke": "" },
+      }],
+      [() => {}, /usage_profile\.sessions must be a positive safe integer/, {
+        usageProfile: { sessions: 40.5, keystrokes: 20_000 },
+      }],
+      [() => {}, /usage_profile must be an object/, {
+        usageProfile: null,
+        defer: { "G6.relay_cost_model_monthly": "scratch fixture without a usage profile" },
+      }],
+      [(record) => {
+        record.criteria.find((criterion) => criterion.pass === null).unvalidated = "coherent";
+      }, /record\.criteria\[[0-9]+\]: fields/, {
+        defer: { "G1.frigg_target_smoke": "scratch fixture" },
+      }],
+    ]) {
+      const fixture = coherentSchemaCandidate(mutate, extra);
+      assert.throws(() => runValidation(fixture.cfg), error);
+    }
+    checks++;
+
     // A derivation parameter missing: the re-derivation would silently fall
-    // back to a default, so it is refused instead.
+    // back to a default. The closed schema now refuses it before options are
+    // read; the option reader retains its specific diagnostic when isolated.
     const noParam = build();
     const rec0 = readOneJsonLine(noParam.cfg.record);
     delete rec0.derivation.g5_hosts;
     writeFileSync(noParam.cfg.record, `${JSON.stringify(rec0)}\n`);
-    assert.throws(() => runValidation(noParam.cfg), /derivation block has no g5_hosts/);
+    assert.throws(() => runValidation(noParam.cfg), /record\.derivation: fields/);
+    assert.throws(() => optionsFromRecord(rec0, false), /derivation block has no g5_hosts/);
     checks++;
 
     // A hand edit to the committed record: the exact 2.4-flip mistakes the
@@ -1558,7 +2127,7 @@ function runSelfTest() {
     const rec2 = readOneJsonLine(statusEdited.cfg.record);
     rec2.criteria[1].status = "evaluated (2.4)";
     writeFileSync(statusEdited.cfg.record, `${JSON.stringify(rec2)}\n`);
-    assert.throws(() => runValidation(statusEdited.cfg), /status does not match/);
+    assert.throws(() => runValidation(statusEdited.cfg), /status must be evaluated/);
     checks++;
 
     // A record with no derivation block cannot be checked at all, and says so.
@@ -1566,7 +2135,8 @@ function runSelfTest() {
     const rec3 = readOneJsonLine(bare.cfg.record);
     delete rec3.derivation;
     writeFileSync(bare.cfg.record, `${JSON.stringify(rec3)}\n`);
-    assert.throws(() => runValidation(bare.cfg), /no `derivation` block/);
+    assert.throws(() => runValidation(bare.cfg), /record: fields/);
+    assert.throws(() => optionsFromRecord(rec3, false), /no `derivation` block/);
     checks++;
 
     // The partition and verdict guards, over hand-built rows.
