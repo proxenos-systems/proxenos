@@ -213,12 +213,12 @@
   });
 
   /** What a posture MEANS, kept short enough that the facts grid stays one
-   * line per row. The caveat that no gate is wired yet is stated once,
-   * below the grid, rather than repeated into all three glosses. */
+   * line per row. SSH admission's deliberately different off behavior is
+   * stated here and expanded once below the grid. */
   function postureGloss(posture: string): string {
     switch (posture) {
       case "off":
-        return "verdicts are never computed";
+        return "inference verdicts are not computed; serving SSH still requires a covering grant";
       case "audit":
         return "verdicts are computed and recorded — evaluation may consume a use when a counted grant supplies the verdict, but nothing is refused";
       case "on":
