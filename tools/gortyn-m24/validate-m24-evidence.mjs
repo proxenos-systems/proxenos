@@ -256,6 +256,11 @@ function runSelfTest() {
       cfg.transcripts,
       optionsFromRecord(readOneJsonLine(cfg.record), false),
     );
+    const g1Case = (mutate, tag = "M2.4-g1-lan") => {
+      const fixture = build();
+      edit(fixture.cfg, `${tag}-g1.json`, mutate);
+      return fixture;
+    };
     const relayShapeCase = (mutate) => {
       const fixture = build();
       let retainedSeqs;
@@ -338,6 +343,72 @@ function runSelfTest() {
     const line = runValidation(clean.cfg);
     assert.match(line, /16 criteria \(16 evaluated, 0 deferred, 0 unmet: 0 proposed bracket\(s\) retained as findings, 0 hard; verdict PASS\)/);
     assert.match(line, /byte-equal to the committed record/);
+    checks++;
+
+    // G1 is exactly six ordered steps with closed evidence fields. These are
+    // driven at the derivation so a changed generated sentence cannot be the
+    // accidental reason a validator case goes red.
+    for (const [mutate, error] of [
+      [(g1) => g1.legs.pop(), /the six required legs, in collection order/],
+      [(g1) => { g1.legs.at(-1).leg = "ssh-true"; }, /the six required legs, in collection order/],
+      [(g1) => { g1.legs[0].status = "mystery"; }, /status must be pass\|fail\|skipped/],
+      [(g1) => { g1.legs[0].exit_code = 7; }, /a passing leg exits 0/],
+      [(g1) => { g1.legs[0].status = "fail"; }, /a failed leg has a nonzero integer exit code/],
+      [(g1) => { g1.legs[0].status = "skipped"; g1.legs[0].exit_code = null; delete g1.legs[0].ms; }, /only rsync may be skipped/],
+      [(g1) => { g1.legs[4].status = "skipped"; g1.legs[4].exit_code = null; delete g1.legs[4].bytes; }, /this outcome has no elapsed-time field/],
+      [(g1) => { g1.legs[1].bytes = 0; }, /successful bytes must equal size_bytes/],
+      [(g1) => { g1.legs[0].bytes = g1.size_bytes; }, /bytes, when present, must be the transferred size_bytes/],
+      [(g1) => { g1.legs[0].ms = -1; }, /ms must be finite and nonnegative/],
+      [(g1) => { g1.legs[0].detail = null; }, /detail must be a string/],
+      [(g1) => { g1.size_bytes = 0; }, /size_bytes must be a positive safe integer/],
+      [(g1) => { g1.payload_sha256 = "NOT-A-DIGEST"; }, /payload_sha256 must be lowercase sha256 hex/],
+      [(g1) => { g1.ended = "2020-01-01T00:00:00Z"; }, /ended precedes started/],
+      [(g1) => { g1.tag = "some-other-tag"; }, /M2\.4-g1-lan: tag/],
+      [(g1) => { g1.alias = "some-other-seat"; }, /M2\.4-g1-lan: alias/],
+      [(g1) => { g1.clients.ssh = ""; }, /ssh client version/],
+      [(g1) => { g1.clients.rsync = null; }, /exercised rsync has no client version/],
+      [(g1) => { g1.all_passed = false; }, /all_passed false contradicts/],
+      [(g1) => { g1.skipped = ["rsync-up-down"]; }, /skipped list does not match/],
+    ]) {
+      assert.throws(() => deriveOnly(g1Case(mutate).cfg), error);
+    }
+    checks++;
+
+    // A missing required client is a valid observation but an unmet hard
+    // gate, not a malformed transcript and never a pass.
+    const skippedRsync = g1Case((g1) => {
+      const rsync = g1.legs.find((leg) => leg.leg === "rsync-up-down");
+      rsync.status = "skipped";
+      rsync.exit_code = null;
+      rsync.detail = "rsync not installed on this client";
+      delete rsync.ms;
+      delete rsync.bytes;
+      g1.clients.rsync = null;
+      g1.skipped = ["rsync-up-down"];
+      g1.all_passed = false;
+    });
+    const skippedRecord = deriveOnly(skippedRsync.cfg).record;
+    const skippedRow = skippedRecord.criteria.find((c) => c.id === "G1.client_matrix_mac_dev_to_odin_dev");
+    assert.equal(skippedRow.pass, false);
+    assert.match(skippedRow.actual, /1 skipped and NAMED \(rsync-up-down\).*never a pass/);
+    assert.equal(skippedRecord.verdict, "FAIL");
+    checks++;
+
+    // LAN and CGNAT require the authenticated-via-proxy line, and its UUID
+    // is joined to the same run's audit peer rather than accepted as prose.
+    const noVscode = build();
+    rmSync(join(noVscode.cfg.transcripts, "M2.4-g1-lan-vscode.txt"));
+    assert.throws(() => deriveOnly(noVscode.cfg), /missing transcript: M2\.4-g1-lan-vscode\.txt/);
+    const noProof = build();
+    writeFileSync(join(noProof.cfg.transcripts, "M2.4-g1-lan-vscode.txt"), "a successful-looking editor transcript without an authenticated proxy line\n");
+    assert.throws(() => deriveOnly(noProof.cfg), /no 'Authenticated to <uuid>\.mesh \(via proxy\)' proof line/);
+    const wrongVscode = build();
+    const vscodePath = join(wrongVscode.cfg.transcripts, "M2.4-g1-cgnat-vscode.txt");
+    writeFileSync(
+      vscodePath,
+      readFileSync(vscodePath, "utf8").replace("00000001-0000-4000-8000-000000000001", "00000002-0000-4000-8000-000000000002"),
+    );
+    assert.throws(() => deriveOnly(wrongVscode.cfg), /VS Code authenticated peer does not match the matrix audit peer/);
     checks++;
 
     // (1) a raw file deleted — the derivation refuses by name.

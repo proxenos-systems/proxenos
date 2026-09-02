@@ -6,8 +6,8 @@
 //
 // G1's claim is that unmodified ssh, scp, sftp and rsync reach a seat
 // through `ProxyCommand proxenos-ssh dial` (the operator's real include —
-// no `-F` unless asked). Each leg moves real bytes and checks them by
-// sha256 on both ends: `ssh <alias> true`, `ssh <alias> cat` round-trip,
+// no `-F` unless asked). The four transfer legs move real bytes and check
+// them by sha256 on both ends: `ssh <alias> true`, `ssh <alias> cat` round-trip,
 // `scp` up + down, `sftp -b -` put + get, `rsync -a --checksum` up + down.
 // A client that is not installed makes its leg `skipped` — named, never
 // `pass` — and a leg whose bytes do not match, or whose client exits
@@ -39,6 +39,14 @@ import { fetchRows, latestSequence, selectRows } from "./harvest-audit-rows.mjs"
 const NAME = "g1-client-matrix";
 const KIND = "ssh.stream_closed";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REQUIRED_LEGS = [
+  "ssh-true",
+  "ssh-cat-roundtrip",
+  "scp-up-down",
+  "sftp-put-get",
+  "rsync-up-down",
+  "cleanup",
+];
 
 export function parseConfig(options) {
   requireOptions(
@@ -287,11 +295,13 @@ export function collect(cfg) {
       started,
       ended,
       legs,
-      all_passed: legs.every((l) => l.status !== "fail"),
+      // G1 requires every stock client. A missing rsync is retained as a
+      // named observation, but it is not evidence that the matrix passed.
+      all_passed: legs.every((l) => l.status === "pass"),
       skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
       audit: cfg.audit == null ? null : auditSummary(cfg.audit, sinceSeq, started),
       notes: [
-        "VS Code Remote-SSH is the fifth client: a manual step, its Remote-SSH output-channel excerpt (ProxyCommand lines only) lands beside this file",
+        "VS Code Remote-SSH is the fifth client: a manual step, its authenticated-via-proxy output-channel excerpt lands beside this file",
         "a skipped leg is a client absent on this box, named — never a pass",
       ],
     };
@@ -350,14 +360,8 @@ function runSelfTest() {
     mkdirSync(join(dir, "remote"));
     const s = collect(parseConfig(base));
     assert.equal(s.all_passed, true, JSON.stringify(s.legs));
-    assert.deepEqual(s.legs.map((l) => [l.leg, l.status]), [
-      ["ssh-true", "pass"],
-      ["ssh-cat-roundtrip", "pass"],
-      ["scp-up-down", "pass"],
-      ["sftp-put-get", "pass"],
-      ["rsync-up-down", "pass"],
-      ["cleanup", "pass"],
-    ]);
+    assert.deepEqual(s.legs.map((l) => l.leg), REQUIRED_LEGS);
+    assert.ok(s.legs.every((l) => l.status === "pass"));
     assert.ok(s.legs.slice(1, 5).every((l) => l.bytes === 4096));
     assert.equal(s.skipped.length, 0);
     checks++;
@@ -378,7 +382,7 @@ function runSelfTest() {
     process.env.PATH = `${bin}:${previousPath}`;
     assert.equal(norsync.legs.find((l) => l.leg === "rsync-up-down").status, "skipped");
     assert.deepEqual(norsync.skipped, ["rsync-up-down"]);
-    assert.equal(norsync.all_passed, true);
+    assert.equal(norsync.all_passed, false);
     assert.equal(norsync.clients.rsync, null);
     checks++;
 

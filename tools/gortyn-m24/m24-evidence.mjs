@@ -283,23 +283,106 @@ function deriveE21(ctx, o) {
 }
 
 // ---- G1: the stock-client matrix ----
+const G1_REQUIRED_LEGS = [
+  "ssh-true",
+  "ssh-cat-roundtrip",
+  "scp-up-down",
+  "sftp-put-get",
+  "rsync-up-down",
+  "cleanup",
+];
+const G1_TIMED_LEGS = new Set(G1_REQUIRED_LEGS.slice(0, -1));
+const G1_TRANSFER_LEGS = new Set(["ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down"]);
+const G1_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const G1_SPECS = {
+  "M2.4-g1-lan": { alias: "odin-dev", vscodeRequired: true },
+  "M2.4-g1-cgnat": { alias: "mac-dev", vscodeRequired: true },
+  "M2.4-g1-frigg": { alias: "frigg-mesh", vscodeRequired: false },
+  "M2.4-g1-frigg-odin": { alias: "frigg-mesh", vscodeRequired: false },
+};
+
+function g1AuditPeer(g1, tag) {
+  assert(g1.audit != null && typeof g1.audit === "object", `${tag}: VS Code proof has no matrix audit read-back`);
+  assert(Array.isArray(g1.audit.rows) && g1.audit.rows.length > 0, `${tag}: VS Code proof has no matrix audit rows`);
+  const peers = new Set();
+  for (const [i, row] of g1.audit.rows.entries()) {
+    const peer = row?.payload?.peer_device_uuid;
+    assert(G1_UUID_RE.test(peer ?? ""), `${tag}: audit row ${i + 1} has no canonical peer uuid`);
+    peers.add(peer);
+  }
+  assert.equal(peers.size, 1, `${tag}: matrix audit rows name more than one peer (${[...peers].join(", ")})`);
+  return [...peers][0];
+}
+
+function vscodePeer(text, tag) {
+  const peers = new Set();
+  const re = /Authenticated to ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.mesh \(via proxy\)/g;
+  for (const match of text.matchAll(re)) peers.add(match[1]);
+  assert(peers.size > 0, `${tag}-vscode.txt: no 'Authenticated to <uuid>.mesh (via proxy)' proof line`);
+  assert.equal(peers.size, 1, `${tag}-vscode.txt: proof lines name more than one peer (${[...peers].join(", ")})`);
+  return [...peers][0];
+}
+
 function deriveG1(ctx, tag) {
+  const spec = G1_SPECS[tag];
+  assert(spec != null, `${tag}: no G1 tag contract`);
   const g1 = ctx.json(`${tag}-g1.json`);
   assert.equal(g1.leg, "g1-client-matrix", `${tag}: leg`);
-  assert(Array.isArray(g1.legs) && g1.legs.length > 0, `${tag}: no legs`);
+  assert.equal(g1.tag, tag, `${tag}: tag`);
+  assert.equal(g1.alias, spec.alias, `${tag}: alias`);
+  assert(Number.isSafeInteger(g1.size_bytes) && g1.size_bytes > 0, `${tag}: size_bytes must be a positive safe integer`);
+  assert(/^[0-9a-f]{64}$/.test(g1.payload_sha256 ?? ""), `${tag}: payload_sha256 must be lowercase sha256 hex`);
+  const started = unixMs(g1.started, `${tag}.started`);
+  const ended = unixMs(g1.ended, `${tag}.ended`);
+  assert(ended >= started, `${tag}: ended precedes started`);
+  assert(g1.clients != null && typeof g1.clients === "object", `${tag}: clients`);
+  assert(typeof g1.clients.ssh === "string" && g1.clients.ssh.trim() !== "", `${tag}: ssh client version`);
+  assert(Array.isArray(g1.legs), `${tag}: legs must be a list`);
+  assert.deepEqual(g1.legs.map((l) => l?.leg), G1_REQUIRED_LEGS, `${tag}: the six required legs, in collection order`);
+  for (const leg of g1.legs) {
+    assert(["pass", "fail", "skipped"].includes(leg.status), `${tag} ${leg.leg}: status must be pass|fail|skipped`);
+    assert(typeof leg.detail === "string", `${tag} ${leg.leg}: detail must be a string`);
+    if (leg.status === "pass") {
+      assert.equal(leg.exit_code, 0, `${tag} ${leg.leg}: a passing leg exits 0`);
+    } else if (leg.status === "fail") {
+      assert(Number.isSafeInteger(leg.exit_code) && leg.exit_code !== 0, `${tag} ${leg.leg}: a failed leg has a nonzero integer exit code`);
+    } else {
+      assert.equal(leg.leg, "rsync-up-down", `${tag}: only rsync may be skipped`);
+      assert.equal(leg.exit_code, null, `${tag} rsync-up-down: a skipped leg has a null exit code`);
+    }
+    if (G1_TIMED_LEGS.has(leg.leg) && leg.status !== "skipped") {
+      assert(typeof leg.ms === "number" && Number.isFinite(leg.ms) && leg.ms >= 0, `${tag} ${leg.leg}: ms must be finite and nonnegative`);
+    } else {
+      assert(!Object.hasOwn(leg, "ms"), `${tag} ${leg.leg}: this outcome has no elapsed-time field`);
+    }
+    if (G1_TRANSFER_LEGS.has(leg.leg) && leg.status === "pass") {
+      assert.equal(leg.bytes, g1.size_bytes, `${tag} ${leg.leg}: successful bytes must equal size_bytes`);
+    } else if (Object.hasOwn(leg, "bytes")) {
+      assert(
+        G1_TRANSFER_LEGS.has(leg.leg) && Number.isSafeInteger(leg.bytes) && leg.bytes === g1.size_bytes,
+        `${tag} ${leg.leg}: bytes, when present, must be the transferred size_bytes`,
+      );
+    }
+  }
   const failed = g1.legs.filter((l) => l.status === "fail").map((l) => l.leg);
+  const skipped = g1.legs.filter((l) => l.status === "skipped").map((l) => l.leg);
+  const passed = g1.legs.every((l) => l.status === "pass");
   assert.equal(
     g1.all_passed,
-    failed.length === 0,
-    `${tag}: all_passed ${g1.all_passed} contradicts the leg statuses (${failed.join(", ") || "none failed"})`,
+    passed,
+    `${tag}: all_passed ${g1.all_passed} contradicts the required leg statuses`,
   );
-  assert.deepEqual(
-    g1.skipped,
-    g1.legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-    `${tag}: the skipped list does not match the leg statuses`,
-  );
-  const vscode = ctx.optionalText(`${tag}-vscode.txt`);
-  return { g1, failed, vscode };
+  assert.deepEqual(g1.skipped, skipped, `${tag}: the skipped list does not match the leg statuses`);
+  if (skipped.length > 0) assert.equal(g1.clients.rsync, null, `${tag}: skipped rsync must be absent from clients`);
+  else assert(typeof g1.clients.rsync === "string" && g1.clients.rsync.trim() !== "", `${tag}: exercised rsync has no client version`);
+
+  const vscode = spec.vscodeRequired ? ctx.text(`${tag}-vscode.txt`) : ctx.optionalText(`${tag}-vscode.txt`);
+  let authenticatedPeer = null;
+  if (vscode != null) {
+    authenticatedPeer = vscodePeer(vscode, tag);
+    assert.equal(authenticatedPeer, g1AuditPeer(g1, tag), `${tag}: VS Code authenticated peer does not match the matrix audit peer`);
+  }
+  return { g1, failed, skipped, passed, vscode, authenticatedPeer };
 }
 
 function g1Sentence(tag, leg) {
@@ -311,7 +394,7 @@ function g1Sentence(tag, leg) {
     `${int(leg.g1.size_bytes)} B payload, sha256 both ends): ${passes.length} leg(s) passed (${passes.join(", ") || "none"})` +
     `${skipped.length ? `, ${skipped.length} skipped and NAMED (${skipped.join(", ")}) — a skipped leg is a client absent on that box, never a pass` : ""}` +
     `${leg.failed.length ? `, FAILED: ${leg.failed.join(", ")}` : ""}. ` +
-    `VS Code Remote-SSH: ${leg.vscode == null ? "not run" : `run, its output-channel excerpt in transcripts/${tag}-vscode.txt (ProxyCommand lines only)`}`
+    `VS Code Remote-SSH: ${leg.vscode == null ? "not run" : `run, its authenticated-via-proxy line in transcripts/${tag}-vscode.txt is bound to audit peer ${leg.authenticatedPeer}`}`
   );
 }
 
@@ -794,14 +877,14 @@ export function deriveRecord(dir, options = {}) {
       const leg = g1("M2.4-g1-lan");
       return {
         actual: `LAN, mac-dev → odin-dev: ${g1Sentence("M2.4-g1-lan", leg)}`,
-        pass: leg.g1.all_passed,
+        pass: leg.passed,
       };
     },
     "G1.client_matrix_odin_dev_to_mac_dev_cgnat": () => {
       const leg = g1("M2.4-g1-cgnat");
       return {
         actual: `CGNAT, odin-dev → mac-dev (mac-dev on pure cellular, Wi-Fi off): ${g1Sentence("M2.4-g1-cgnat", leg)}`,
-        pass: leg.g1.all_passed,
+        pass: leg.passed,
       };
     },
     "G1.frigg_target_smoke": () => {
@@ -811,7 +894,7 @@ export function deriveRecord(dir, options = {}) {
         actual:
           `from mac-dev: ${g1Sentence("M2.4-g1-frigg", fromThor)}. ` +
           `From odin-dev: ${g1Sentence("M2.4-g1-frigg-odin", fromOdin)}`,
-        pass: fromThor.g1.all_passed && fromOdin.g1.all_passed,
+        pass: fromThor.passed && fromOdin.passed,
       };
     },
     "G2.loopback_only_fleet_gate": () => {
@@ -1097,11 +1180,35 @@ function auditRow(sequence, kind, payload, atMs) {
   return { id: `e${sequence}`, sequence, timestamp: ISO(atMs), event_kind: kind, actor_user: null, payload };
 }
 
-function g1Document(tag, alias, { rsync = true, failLeg = null } = {}) {
+function g1Audit(peer, path, sequenceBase) {
+  const rows = Array.from({ length: 8 }, (_, i) => auditRow(sequenceBase + i, "ssh.stream_closed", {
+    peer_device_uuid: peer,
+    direction: "dialed",
+    target_service: "ssh",
+    bytes_up: 100 + i,
+    bytes_down: 200 + i,
+    duration_ms: 10 + i,
+    path_kind: path,
+    clean: false,
+    dial_kind: i === 0 ? "cold" : "warm",
+  }, T0 + 1000 + i * 1000));
+  return {
+    dialed_rows: rows.length,
+    path_kinds: { [path]: rows.length },
+    dial_kinds: rows.map((r) => r.payload.dial_kind),
+    bytes_up_total: rows.reduce((sum, r) => sum + r.payload.bytes_up, 0),
+    bytes_down_total: rows.reduce((sum, r) => sum + r.payload.bytes_down, 0),
+    rows,
+  };
+}
+
+function g1Document(tag, alias, { rsync = true, failLeg = null, auditPeer = null, auditPath = "direct", auditSequence = 500 } = {}) {
   const legs = ["ssh-true", "ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down", "cleanup"].map((leg) => {
     if (leg === "rsync-up-down" && !rsync) return { leg, status: "skipped", exit_code: null, detail: "rsync not installed on this client" };
-    if (leg === failLeg) return { leg, status: "fail", exit_code: 1, ms: 12, detail: "sha mismatch after the round trip" };
-    return { leg, status: "pass", exit_code: 0, ms: 12, bytes: 1_048_576, detail: "" };
+    const timed = leg === "cleanup" ? {} : { ms: 12 };
+    if (leg === failLeg) return { leg, ...timed, status: "fail", exit_code: 1, detail: "sha mismatch after the round trip" };
+    const bytes = G1_TRANSFER_LEGS.has(leg) ? { bytes: 1_048_576 } : {};
+    return { leg, ...timed, status: "pass", exit_code: 0, ...bytes, detail: "" };
   });
   return {
     leg: "g1-client-matrix",
@@ -1114,9 +1221,9 @@ function g1Document(tag, alias, { rsync = true, failLeg = null } = {}) {
     started: ISO(T0),
     ended: ISO(T0 + 60_000),
     legs,
-    all_passed: legs.every((l) => l.status !== "fail"),
+    all_passed: legs.every((l) => l.status === "pass"),
     skipped: legs.filter((l) => l.status === "skipped").map((l) => l.leg),
-    audit: null,
+    audit: auditPeer == null ? null : g1Audit(auditPeer, auditPath, auditSequence),
     notes: ["synthetic fixture"],
   };
 }
@@ -1366,9 +1473,17 @@ export function writeSyntheticFixture(dir, writeFile) {
   });
 
   // --- G1 ---
-  json("M2.4-g1-lan-g1.json", g1Document("M2.4-g1-lan", "odin-dev"));
-  json("M2.4-g1-cgnat-g1.json", g1Document("M2.4-g1-cgnat", "mac-dev", { rsync: false }));
-  json("M2.4-g1-frigg-g1.json", g1Document("M2.4-g1-frigg", "frigg-mesh"));
+  json("M2.4-g1-lan-g1.json", g1Document("M2.4-g1-lan", "odin-dev", {
+    auditPeer: UUID(2), auditSequence: 500,
+  }));
+  w("M2.4-g1-lan-vscode.txt", `Authenticated to ${UUID(2)}.mesh (via proxy) using "publickey".\n`);
+  json("M2.4-g1-cgnat-g1.json", g1Document("M2.4-g1-cgnat", "mac-dev", {
+    auditPeer: UUID(1), auditPath: "relay", auditSequence: 600,
+  }));
+  w("M2.4-g1-cgnat-vscode.txt", `Authenticated to ${UUID(1)}.mesh (via proxy) using "publickey".\n`);
+  json("M2.4-g1-frigg-g1.json", g1Document("M2.4-g1-frigg", "frigg-mesh", {
+    auditPeer: UUID(3), auditSequence: 700,
+  }));
   json("M2.4-g1-frigg-odin-g1.json", g1Document("M2.4-g1-frigg-odin", "frigg-mesh"));
 
   // --- G2 ---

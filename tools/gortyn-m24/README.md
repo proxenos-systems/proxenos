@@ -17,7 +17,7 @@ self-test on the seat before pointing a collector at the fleet.**
 | `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub (a pre-C1 test-client cannot read this evidence) |
 | `fleet-sidecar.mjs` | one fleet session's provenance: each seat's kernel / OpenSSH / `proxd` build / node, PROBED not typed, plus the tools' tree identity |
 | `g5-real-pair.mjs` | G5 — cold and warm dials on the real pair, per proxd boot; joins each sample to its audit row AND its `dial_us` tracing line |
-| `g1-client-matrix.mjs` | G1 — `ssh` / `scp` / `sftp` / `rsync` through the bridge, sha256 both ends |
+| `g1-client-matrix.mjs` | G1 — `ssh true`, `ssh cat`, `scp`, `sftp`, `rsync`, then cleanup through the bridge; transfer bytes checked by sha256 at both ends |
 | `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof |
 | `m24-evidence.mjs` | the ONE derivation: reads the transcripts, recomputes every number, builds the record |
 | `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
@@ -88,11 +88,21 @@ run out of order measures a fleet that is not the one the record describes.
   keeps waiting until `path_kind` equals `--expect-path`, so the recorded
   `settle_ms` includes that upgrade (the S3 sessions wrapped every restart in
   an external `up direct` wait instead, and their `settle_ms` is the residual).
-- **VS Code Remote-SSH is a manual step**, not a leg: open a folder on the
-  target, run a terminal, then copy the Remote-SSH output channel's
-  **ProxyCommand lines only** into `<tag>-vscode.txt` — no addresses, no
-  hostnames (the M2.2 seat-name precedent). Its absence reads as "VS Code:
-  not run" in the record; it never reads as a pass.
+- **G1 is a closed six-step contract:** `ssh true`, the `ssh cat` byte round
+  trip, `scp` up/down, `sftp` put/get, `rsync` up/down, then remote cleanup,
+  in exactly that order. The four transfer steps move the declared payload
+  size; every exercised step must exit zero. An absent rsync is retained as
+  `skipped`, but the evaluated G1 row is unmet and the collector exits 1 — a
+  missing required client is not a successful matrix.
+- **VS Code Remote-SSH is the manual fifth client**, not a collector leg.
+  The LAN and CGNAT directions require `<tag>-vscode.txt` to contain
+  `Authenticated to <uuid>.mesh (via proxy)`: OpenSSH prints that only when
+  the ProxyCommand carried the authenticated connection. The derivation
+  requires one unique UUID in those proof lines and binds it to the unique
+  peer UUID in the matrix's audit rows. A literal `ProxyCommand` debug line
+  is not required (Remote-SSH may elide it). VS Code on the optional frigg
+  directions remains `not run` when no proof file exists; an optional file,
+  when present, must satisfy the same binding.
 
 ## Assembling and checking the record
 
