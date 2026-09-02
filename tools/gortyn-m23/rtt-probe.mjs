@@ -580,7 +580,9 @@ async function selfTest() {
   const earlyChildExit = await probe({
     ...parseArgs(["--self-test"]),
     cmd: "IFS= read -r line; printf '%s\\n' \"$line\"",
-    interval: 50,
+    // 200 ms, not 50: the fixture needs the child to exit inside one
+    // interval, and a loaded box misses 50 ms (fail-closed, never open).
+    interval: 200,
     samples: 8,
     graceMs: 200,
   });
