@@ -58,7 +58,7 @@ stronger and unrebuttable.
 - **Our shipped phase-2 inversion** is transport substitution strictly *below*
   SSH: plaintext visible to exactly the vanilla set `{client, sshd}`;
   signatures remain with stock SSH and its existing agent; host keys stay
-  meaningful. Phase 3 plans to mediate signing decisions without replacing
+  meaningful. gortyn/phase-3 plans to mediate signing decisions without replacing
   SSH's signatures.
 - **Blast radius.** Compromise of their control plane or IdP approximates
   fleet-wide SSH access (tailnet lock narrows rogue-node injection, but policy
@@ -98,7 +98,7 @@ keys."
 
 **Decision 7's sales line, with the shipped/planned boundary explicit:** if
 session *content* recording is a hard requirement, Proxenos is structurally the
-wrong product and Teleport is the right one. Phase 2 ships content-blind flow
+wrong product and Teleport is the right one. gortyn/phase-2 ships content-blind flow
 audit; per-signature authorization audit with hostname context belongs to the
 still-open phase-3 agent plane.
 

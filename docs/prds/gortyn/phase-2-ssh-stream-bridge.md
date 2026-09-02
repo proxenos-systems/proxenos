@@ -167,9 +167,9 @@
    append-only audit kinds with requestor attribution. Content is invisible
    by decision 1. Enterprise honesty line, verbatim for sales use: if session
    *content* recording is a hard requirement, Proxenos is structurally the
-   wrong product and Teleport is the right one. Phase 2 offers content-blind
-   flow audit; per-signature auth audit with hostname context is planned for
-   the still-open phase-3 agent plane.
+   wrong product and Teleport is the right one. gortyn/phase-2 offers
+   content-blind flow audit; per-signature auth audit with hostname context is
+   planned for the still-open gortyn/phase-3 agent plane.
 8. **No plain-TCP fallback.** This path is mesh or nothing; there is no
    downgrade to expose. (Non-collision note: `Protocol::Ssh` in the
    NetworkPolicy type lattice stays type-modeled and unwired — the CONNECT
@@ -413,7 +413,7 @@ knob that exists because termination exists. Our inversion is **transport
 substitution strictly below SSH**: stock ssh and stock sshd at both ends,
 plaintext visible to exactly the vanilla set, both trust anchors intact —
 real publickey auth against real authorized_keys, with phase-2 signatures
-remaining with stock SSH and its existing agent; phase 3 plans to mediate
+remaining with stock SSH and its existing agent; gortyn/phase-3 plans to mediate
 signing decisions without replacing SSH's signatures. Host keys remain
 meaningful and are pinned under channel auth. After an honest first pin, the
 pinning carries a non-obvious, scoped dividend against later compromise of our

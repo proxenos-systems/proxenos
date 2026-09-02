@@ -89,7 +89,11 @@ run out of order measures a fleet that is not the one the record describes.
   `ssh_stream_closed_dialed` on stdout, never the audit row:
   - macOS (`tracing_subscriber::fmt()` writes stdout, the LaunchAgent
     captures it): `--log ~/.proxenos/selfhost/logs/proxd.out.log`
-  - Linux: `--log-cmd 'journalctl --user -u proxenos-dogfood -o cat --since "1 hour ago"'`
+  - Linux: `--log-cmd 'journalctl --user -u proxenos-dogfood -o cat --since "2026-09-01T18:00:00Z"'`
+    — an ABSOLUTE stamp taken once before the run, never a relative window:
+    the collector snapshots the matching lines before each attempt and
+    requires that prefix unchanged afterwards, so a sliding `"1 hour ago"`
+    that ages an old line out mid-run refuses at matching line 1.
   Zero matching lines is a refusal — the path or the log level is wrong.
   Verify one line exists BEFORE the first cohort; a whole cohort collected
   against the wrong log is an hour lost.

@@ -138,8 +138,8 @@ sudo ./loopback-sshd-linux.sh arm
 `deadman` and `arm` are a transaction. `deadman` creates a fresh generation;
 `arm` copies it into `.loopback-state` before changing the listener. A second
 `deadman` or `arm` refuses while any earlier flip state remains — use `revert`
-first. A partially cleaned legacy boot unit, transient timer, PID file, or
-unsuffixed durable copy also blocks a new generation. This prevents an old
+first. A partially cleaned legacy boot unit, transient timer, or unsuffixed
+durable copy (on macOS also the fixed PID file) blocks a new generation. This prevents an old
 legacy marker, timer, or boot unit from authorizing or rolling back a later
 flip.
 
@@ -154,10 +154,14 @@ From ANOTHER box, in a NEW terminal (never the held LAN session), enter
 through the mesh alias and run `verify` inside that connection:
 
 ```sh
-ssh <seat-mesh-alias> \
+ssh -t <seat-mesh-alias> \
   'cd /absolute/path/to/proxenos && ss -ltnH "sport = :22"; sudo --preserve-env=SSH_CONNECTION tools/gortyn-m24/loopback-sshd-linux.sh verify'
 nc -z <seat-lan-addr> 22 && echo STILL OPEN || echo refused
 ```
+
+`-t` because odin's sudo prompts for a password (frigg's `core` is NOPASSWD);
+`sudo -n` cannot be used there. `--preserve-env` is permitted under `%wheel
+ALL=(ALL) ALL` (an `ALL` command implies SETENV).
 
 `verify` requires its `SSH_CONNECTION` server address to be loopback before
 it cancels the dead-man. That excludes cancellation from the still-held LAN
@@ -391,6 +395,18 @@ layout. Linux has `owner=`, `socket_unit=`, `service_unit=`, and `port=` in
 updating the script does not take rollback away from odin, frigg, thor, or
 fulla. New `arm`/`verify` operations require the generation layout.
 
+**Until the §10 rehearsal has run, an EMERGENCY revert on one of those four
+seats uses the pre-generation script that actually flipped them**, which
+reads their layout natively:
+
+```sh
+git show 1fa31ac:tools/gortyn-m24/loopback-sshd-linux.sh > /tmp/loopback-sshd-linux.sh   # or -macos.sh
+sudo bash /tmp/loopback-sshd-linux.sh revert
+```
+
+That copy is valid only while the seat still carries the legacy layout — once
+a generation has been armed there, only the current script understands it.
+
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
 both the old timer and an already-fired service as non-active; macOS stops
@@ -514,4 +530,8 @@ that review round.** Before the next flip, phase-3 kickoff must rehearse the
 modified scripts on fulla, including generation-bound `deadman` → `arm` →
 loopback-session `verify`, a stale-callback no-op, and rollback of fulla's
 legacy `remote_login_was=on` state. Keep Screen Sharing connected throughout;
-the rehearsal does not replace §6's off-box gate.
+the rehearsal does not replace §6's off-box gate. Rehearse odin too: the
+Linux callback path has never been observed firing on a Fedora seat (both
+real timers were cancelled within seconds and no boot unit ever ran, so the
+durable copy's execution under SELinux enforcing is untested); odin's KVM is
+the safety net. Until both rehearsals, §7's emergency-revert note applies.
