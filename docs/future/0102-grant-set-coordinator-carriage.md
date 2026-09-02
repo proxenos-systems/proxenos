@@ -3,14 +3,17 @@
 > **Status:** Open
 > **Kind:** deferred-feature
 > **Blocking:** Not blocking. The coordinator carries membership SNAPSHOTS,
-> not grant SETS: at the gortyn/2.4 seq-3 ceremony every seat logged
-> `mesh.snapshot_installed source=coordinator` about three seconds after the
-> compose host installed, BEFORE its own grant-set file drop — the set still
-> reaches every seat by hand-carried file (M2.4 finding 16). That is exactly
-> G4's delivery phase: install → teardown on the target is sub-millisecond
-> once the set arrives (RATIFIED at 0.527 ms), but delivery → teardown is
-> poll-bound (one poll tick, 3.4 s on the real fleet, recorded not gated) and
-> only carriage moves it — revocation today means a file on every seat. The
+> not grant SETS: at the gortyn/2.4 seq-3 ceremony the other three live seats
+> logged `mesh.snapshot_installed source=coordinator` about three seconds after
+> the compose host installed, BEFORE their own grant-set file drops — sets
+> still reach each grant-consuming seat by hand-carried file (M2.4 finding 16).
+> That is exactly
+> G4's delivery phase: the target's install and served-close audit appends were
+> 0.527 ms apart, but append serialization does not timestamp the actual
+> teardown; the pre-delivery drop stamp to the close append gives a conservative
+> 3.421 s upper bound, one poll tick. Carriage is the planned way to remove
+> hand-carried distribution; lowering the shared poll interval is also a latency
+> lever. Revocation today means a file on every enforcing seat. The
 > threat-model review settled the posture: a deployment config, default
 > OFF, file-only at launch, sanctioned ON for a SELF-HOSTED coordinator
 > (self-hosted, you run it, so the cost is near zero; hosted, the cost is the

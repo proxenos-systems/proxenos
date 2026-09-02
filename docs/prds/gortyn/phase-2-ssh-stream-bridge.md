@@ -21,8 +21,9 @@
 > named (honest-close): the Windows TARGET (mjolnir, baldur — until OV
 > signing) and the Windows CLIENT (untested live); baldur's enrollment;
 > counted budgets on ssh-admission and the tag-99 spent-count read (carried
-> from phase 1); coordinator carriage of grant sets (`future/0102` — the one
-> thing that moves G4's delivery phase); the `ssh` directory-service string
+> from phase 1); coordinator carriage of grant sets (`future/0102` — removes
+> hand-carried distribution; lowering the shared poll interval is a separate
+> latency lever); the `ssh` directory-service string
 > (answered: none needed); VS Code Remote-SSH on the directions not run
 > (frigg as target); the joint demo (Increment 2 — phase 3's); `dial_us` off
 > the audit row (tracing-only, recorded); the self-run sshd TCC limitation on
@@ -166,9 +167,9 @@
    append-only audit kinds with requestor attribution. Content is invisible
    by decision 1. Enterprise honesty line, verbatim for sales use: if session
    *content* recording is a hard requirement, Proxenos is structurally the
-   wrong product and Teleport is the right one; what we offer instead is
-   content-blind flow audit plus per-signature auth audit with hostname
-   context from the agent plane.
+   wrong product and Teleport is the right one. Phase 2 offers content-blind
+   flow audit; per-signature auth audit with hostname context is planned for
+   the still-open phase-3 agent plane.
 8. **No plain-TCP fallback.** This path is mesh or nothing; there is no
    downgrade to expose. (Non-collision note: `Protocol::Ssh` in the
    NetworkPolicy type lattice stays type-modeled and unwired — the CONNECT
@@ -303,10 +304,16 @@ signing policy plus `authorized_keys`. A compromised target-side proxd is
 equivalent to a local attacker at loopback — no worse than baseline. MITM is
 foreclosed by mutual transport auth; host-key substitution by the pin store;
 downgrade paths don't exist (decision 8). The pinning dividend is qualified
-(threat-model review N8, recorded at the 2.4 close): it holds against a
-compromised proxd — our own component — not against a target compromised at
-root, which reads its own sshd host key and passes the pin; the one-pager
-states the qualification in our own words.
+(threat-model review N8, corrected at the 2.4 close review): after an honest
+first pin, it holds against a later-compromised **target-side** proxd. First
+connection is trust on first use, so an already-compromised target-side daemon
+can supply and pin an impostor key. The dividend also does not hold against a
+target compromised at root, which reads its own sshd host key and passes the
+pin, or against a compromised **dialer-side** proxd: that daemon controls both
+the ProxyCommand byte stream and tag 103's `SshKnownHostsResponse`, so it can
+substitute an impostor stream and the key used to verify it. The dialer-side
+daemon is therefore an explicit local trust boundary; the one-pager states the
+qualification in our own words.
 
 Traffic analysis (threat-model review N10, amended 2026-08-23): splicing
 bytes end to end means an interactive session's one-packet-per-keystroke
@@ -405,16 +412,19 @@ policy — which arrives from the control plane — enables it. Recording is a
 knob that exists because termination exists. Our inversion is **transport
 substitution strictly below SSH**: stock ssh and stock sshd at both ends,
 plaintext visible to exactly the vanilla set, both trust anchors intact —
-real publickey auth against real authorized_keys with signatures mediated,
-not replaced, by the agent broker; host keys meaningful and pinned under
-channel auth. The pinning carries a non-obvious dividend: it survives
-compromise of our own component. A compromised target-side proxd can splice
-the stream to an impostor sshd, but the pinned host-key check fails at the
-client — SSH's own verification chain stands guard even when the adversary
-is us. In their model that sentence is unwritable, because compromising the
-node agent *is* owning the endpoint. Structural incapacity includes
-incapacity-when-compromised, and there is no recording knob because there is
-nowhere to attach one. Concede honestly: their ACL UX — one policy file,
+real publickey auth against real authorized_keys, with phase-2 signatures
+remaining with stock SSH and its existing agent; phase 3 plans to mediate
+signing decisions without replacing SSH's signatures. Host keys remain
+meaningful and are pinned under channel auth. After an honest first pin, the
+pinning carries a non-obvious, scoped dividend against later compromise of our
+**target-side** component: that proxd can splice the stream to an impostor sshd,
+but the dialer's pinned host-key check fails. An already-compromised target-side
+daemon can instead poison the first, trust-on-first-use pin. A compromised
+dialer-side proxd is different: it supplies both the byte stream and the pin
+response and is therefore a local trust boundary.
+In their model, compromising the terminating target agent owns the endpoint;
+our target-side component does not. There is no recording knob in the honest
+bridge because there is nowhere to attach one. Concede honestly: their ACL UX — one policy file,
 central push, instant everywhere — is genuinely better for org-scale
 management until `future/0038` (org key authority) exists; their session
 recording is a real enterprise feature we structurally refuse — different
@@ -422,23 +432,30 @@ buyer, and the sales script should sort buyers early with the decision-7
 honesty line. Blast-radius corollary for the one-pager: compromise of their
 control plane or IdP approximates fleet-wide SSH access (tailnet lock
 narrows rogue-node injection, but ACL policy and user identity still
-originate there); compromise of our coordinator approximates nothing — the
-structural-incapacity invariant doing its job.
+originate there); compromise of our coordinator confers no SSH mint or
+admission authority, because it never signs or enforces. It can still withhold
+membership state, impair availability and observe coordination metadata;
+optional future grant-set carriage would additionally disclose the joined
+access graph (`future/0102`).
 
 **Aperture.** Their AI gateway, and the sharpest collision course: a
 centralized gateway on the tailnet that authenticates by Tailscale identity
-so API keys never get distributed — credentials stay inside the gateway,
-which forwards requests to OpenAI/Anthropic/Google and self-hosted models,
-with per-request telemetry (identity, model, provider, timestamp, token
-count), agent support via base-URL replacement (Claude Code, Codex, Gemini
-CLI), MCP server proxying with automatically injected auth, and self-serve
-access since March 2026; Tailscale made it generally available on
-2026-08-26. Read structurally, Aperture is the inverted
-thesis wearing our use case: key custody centralized at a gateway that
-necessarily sees every prompt and response in plaintext; revocation means
-removing a user from the tailnet. Proxenos: keys brokered locally under
-phone-rooted attenuation, coordinator blind, revocation is device detach —
-no party exists that can read the traffic. Aperture is simultaneously the
+and forwards requests to OpenAI/Anthropic/Google and self-hosted models. In
+the default/override provider mode the gateway stores and injects a configured
+credential; [passthrough mode](https://tailscale.com/docs/aperture/how-to/use-passthrough-mode)
+instead forwards each client's credential (optionally falling back to a
+configured key). It provides per-request telemetry (identity, model, provider,
+timestamp, token count), agent support via base-URL replacement (Claude Code,
+Codex, Gemini CLI), MCP server proxying with automatically injected auth, and
+self-serve access since March 2026; Tailscale made it generally available on
+2026-08-26. Read structurally, Aperture is the inverted thesis wearing our use
+case: regardless of credential mode, the gateway necessarily sees every prompt
+and response in plaintext. Model and MCP access is deny-by-default and
+[revoked by narrowing or removing its grants](https://tailscale.com/docs/aperture/how-grants-work),
+not only by removing a user from the tailnet. Proxenos: keys brokered locally
+under phone-rooted attenuation, coordinator blind, revocation by phone-approved
+grant omission/narrowing or device detach, and no remote gateway in the traffic
+path. Aperture is simultaneously the
 strongest demand validation we could ask for (key sprawl, agent credentials,
 MCP auth injection — a now-GA product proving the pain) and the
 architecture our PBC charter exists to oppose. Expect enterprise collisions
@@ -458,8 +475,11 @@ guarantee of policy — nothing is seen unless configured. Ours is a guarantee
 of architecture — there is nothing that can be configured to see. Tagline
 form: "Their policy says won't. Our architecture says can't." Wedge question
 for prospects to ask any vendor: "Who in your architecture *could* read a
-session if policy allowed it?" Our answer is no one — including our own
-compromised component (the pinning dividend). Discipline: never claim
+session if policy allowed it?" In the honest architecture our answer is no
+terminating intermediary; after an honest first pin, the pin additionally
+survives later compromise of the target-side proxd. First-connect pinning is
+trust on first use. The dialer-side proxd remains a named local trust boundary
+because it supplies both stream and pin. Discipline: never claim
 Tailscale reads sessions (recording goes to customer recorder nodes); the
 claim is capability-existence, which is stronger and unrebuttable. Note the
 fractal property: this is the SSH-plane instance of structural incapacity —
@@ -481,14 +501,15 @@ subject); the bridge carries ciphertext it cannot read (decision 1). The pin
 store holds public fingerprints only.
 
 **Disclosure:** as-built at the close — the `proxenos-ssh enable` flow
-discloses exactly what it writes (`~/.ssh/config.d/proxenos`); the
+discloses exactly what it writes (`~/.ssh/config.d/proxenos` and, when needed,
+the global Include in `~/.ssh/config`); the
 loopback-sshd migration guidance is the runbook
 ([phase-2-loopback-sshd-runbook.md](phase-2-loopback-sshd-runbook.md), §1's
 preconditions including the dialer-key and per-source-penalty ones learned
 on the fleet); the phase close text is this header plus
 `results/M2.4-real-fleet.md`; the Windows asymmetry (the Windows seats stay
 outside the G2 gate and the client is untested live) is in the header's
-honest-close list. No runtime behaviour changed in the closing PR.
+honest-close list. The release-bump commit itself changed no runtime behaviour.
 
 ## Non-goals
 
