@@ -594,6 +594,10 @@ function deriveG5(ctx, tag, expectPath) {
     assertStats(g5.client_warm.spawn_to_exit_ms, client.map((s) => s.spawn_to_exit_ms), `${tag}.client_warm.spawn_to_exit_ms`);
     assertStats(g5.client_warm.dial_us, client.map((s) => s.dial_us), `${tag}.client_warm.dial_us`);
   }
+  for (const gap of gaps) {
+    assert(typeof gap.gap_s === "number" && Number.isFinite(gap.gap_s) && gap.gap_s > 0, `${tag}: gap_s must be a positive finite number`);
+    assert(["cold", "warm"].includes(gap.dial_kind), `${tag}: gap dial_kind must be "cold" or "warm", got ${JSON.stringify(gap.dial_kind)}`);
+  }
   const derivedGaps = gaps.map((s) => ({
     gap_s: s.gap_s,
     dial_kind: s.dial_kind,
@@ -729,6 +733,7 @@ export function deriveRecord(dir, options = {}) {
   const g1 = (tag) => once(`g1-${tag}`, () => deriveG1(ctx, tag));
   const g5 = (tag, path) => once(`g5-${tag}`, () => deriveG5(ctx, tag, path));
   const g5direct = () => o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
+  const g5relay = () => o.g5Hosts.map((h) => g5(`M2.4-g5-relay-${h}`, "relay"));
   const g6 = (tag, path) => once(`g6-${tag}`, () => deriveG6(ctx, tag, path));
 
   // The gate prose, hoisted out of the builders: a DEFERRED criterion
@@ -897,19 +902,33 @@ export function deriveRecord(dir, options = {}) {
     },
     "G5.idle_close_edge": () => {
       const legs = g5direct();
-      const withGaps = legs.filter((l) => l.gaps.length > 0);
-      const series = withGaps
+      assert(legs.length > 0, "G5 idle: no configured direct hosts");
+      const missing = legs.filter((l) => l.gaps.length === 0).map((l) => l.tag.replace("M2.4-g5-direct-", ""));
+      assert.equal(missing.length, 0, `G5 idle: missing gap series for configured host(s): ${missing.join(", ")}`);
+      const series = legs
         .map((l) => `${l.tag.replace("M2.4-g5-direct-", "")} ${l.gaps.map((g) => `${g.gap_s}s→${g.dial_kind}`).join(", ")}`)
         .join("; ");
+      const cold = legs.flatMap((l) => l.gaps
+        .filter((g) => g.dial_kind === "cold")
+        .map((g) => `${l.tag.replace("M2.4-g5-direct-", "")} ${g.gap_s}s`));
+      const conclusion = cold.length === 0
+        ? "every post-gap dial is WARM, which is the documented consequence of iroh heartbeating each cached QUIC connection while the supervisor never idle-closes the ssh conn — `cold` on this fleet follows a dialer proxd RESTART and nothing else"
+        : `${cold.length} post-gap dial(s) were COLD (${cold.join(", ")}); an idle gap therefore coincided with a cached-connection drop on this fleet, but the series does not locate the exact close edge`;
       return {
         actual:
-          `the gap series ${series || "(none recorded)"}: every post-gap dial is WARM, which is the documented consequence of iroh heartbeating each cached QUIC connection while the supervisor never idle-closes the ssh conn — ` +
-          `\`cold\` on this fleet follows a dialer proxd RESTART and nothing else. Recorded; the 2.3 note "the cache's idle-close edge is unmeasured" is discharged`,
-        pass: withGaps.length > 0,
+          `the gap series ${series}: ${conclusion}. Recorded; the 2.3 note "the cache's idle-close edge is unmeasured" is discharged`,
+        pass: true,
       };
     },
     "G5.cold_dial_relay_real_pair": () => {
-      const relay = g5("M2.4-g5-relay-thor", "relay");
+      const relays = g5relay();
+      assert(relays.length > 0, "G5 relay: no configured relay hosts");
+      same(relays.map((l) => l.g5.boots), "G5 relay boots across configured hosts");
+      same(relays.map((l) => l.g5.warm_per_boot), "G5 relay warm dials per boot across configured hosts");
+      same(relays.map((l) => l.g5.client_warm_per_boot), "G5 relay client dials per boot across configured hosts");
+      // The signed-off row historically renders the first configured host;
+      // both directions are published in the narrative and validated here.
+      const relay = relays[0];
       return {
         actual:
           `under the mechanism-B block, ${relay.g5.boots} boots: cold spawn → first byte ${tri(relay.coldFirstByte)}, door dial_us ${triUs(relay.coldDialUs)}; ` +
@@ -1402,7 +1421,7 @@ export function writeSyntheticFixture(dir, writeFile) {
   }, tDrop + 140)]);
 
   // --- G5 ---
-  for (const [tag, path] of [["M2.4-g5-direct-thor", "direct"], ["M2.4-g5-direct-odin", "direct"], ["M2.4-g5-relay-thor", "relay"]]) {
+  for (const [tag, path] of [["M2.4-g5-direct-thor", "direct"], ["M2.4-g5-direct-odin", "direct"], ["M2.4-g5-relay-thor", "relay"], ["M2.4-g5-relay-odin", "relay"]]) {
     const g = g5Document(tag, path);
     json(`${tag}-g5.json`, g.document);
     jsonl(`${tag}-g5-rows.jsonl`, g.rows);

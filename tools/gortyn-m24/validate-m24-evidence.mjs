@@ -42,7 +42,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseOptions, readJson, requireOptions } from "./common.mjs";
+import { parseOptions, readJson, requireOptions, stats } from "./common.mjs";
 import { CRITERIA_IDS, SIDECARS, deriveRecord, writeSyntheticFixture } from "./m24-evidence.mjs";
 import { workTreePaths } from "../gortyn-m23/evidence-boundary.mjs";
 
@@ -252,6 +252,44 @@ function runSelfTest() {
       fn(rows);
       writeFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
     };
+    const deriveOnly = (cfg) => deriveRecord(
+      cfg.transcripts,
+      optionsFromRecord(readOneJsonLine(cfg.record), false),
+    );
+    const relayShapeCase = (mutate) => {
+      const fixture = build();
+      let retainedSeqs;
+      let retainedIndices;
+      edit(fixture.cfg, "M2.4-g5-relay-odin-g5.json", (g5) => {
+        const original = [...g5.samples];
+        mutate(g5);
+        const cold = g5.samples.filter((sample) => sample.kind === "dial" && sample.expected_dial_kind === "cold");
+        const warm = g5.samples.filter((sample) => sample.kind === "dial" && sample.expected_dial_kind === "warm");
+        const client = g5.samples.filter((sample) => sample.kind === "ssh");
+        g5.cold.spawn_to_first_byte_ms = stats(cold.map((sample) => sample.spawn_to_first_byte_ms));
+        g5.cold.dial_us = stats(cold.map((sample) => sample.dial_us));
+        g5.warm.spawn_to_first_byte_ms = stats(warm.map((sample) => sample.spawn_to_first_byte_ms));
+        g5.warm.dial_us = stats(warm.map((sample) => sample.dial_us));
+        g5.client_warm.spawn_to_exit_ms = stats(client.map((sample) => sample.spawn_to_exit_ms));
+        g5.client_warm.dial_us = stats(client.map((sample) => sample.dial_us));
+        g5.gaps = g5.samples.filter((sample) => sample.kind === "gap").map((gap) => ({
+          gap_s: gap.gap_s,
+          dial_kind: gap.dial_kind,
+          dial_us: gap.dial_us,
+          spawn_to_first_byte_ms: gap.spawn_to_first_byte_ms,
+        }));
+        retainedSeqs = new Set(g5.samples.map((sample) => sample.row_seq));
+        retainedIndices = new Set(original.map((sample, i) => retainedSeqs.has(sample.row_seq) ? i : null).filter((i) => i != null));
+      });
+      editJsonl(fixture.cfg, "M2.4-g5-relay-odin-g5-rows.jsonl", (rows) => {
+        rows.splice(0, rows.length, ...rows.filter((row) => retainedSeqs.has(row.sequence)));
+      });
+      const path = join(fixture.cfg.transcripts, "M2.4-g5-relay-odin-g5-log-lines.txt");
+      const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+      const kept = lines.filter((_, i) => retainedIndices.has(i));
+      writeFileSync(path, `${kept.join("\n")}\n`);
+      return fixture;
+    };
 
     // A mark that is not the paired restore after `end` is an observation
     // outside the window and refuses; the restore triple itself (the
@@ -325,6 +363,111 @@ function runSelfTest() {
     const tracePath = join(traceG5.cfg.transcripts, "M2.4-g5-direct-thor-g5-log-lines.txt");
     writeFileSync(tracePath, readFileSync(tracePath, "utf8").replace("dial_us=90001", "dial_us=999999"));
     assert.throws(() => runValidation(traceG5.cfg), /summary sample does not rejoin from its raw row and tracing line/);
+    checks++;
+
+    // Every configured direct host must contribute an idle-gap series. Make
+    // Odin's document, raw rows, and log mutually consistent without one:
+    // the old builder silently used Thor alone and still returned a row.
+    const missingGap = build();
+    let missingGapSeq;
+    edit(missingGap.cfg, "M2.4-g5-direct-odin-g5.json", (g5) => {
+      const sample = g5.samples.at(-1);
+      assert.equal(sample.kind, "gap");
+      missingGapSeq = sample.row_seq;
+      g5.samples.pop();
+      g5.gaps.pop();
+    });
+    editJsonl(missingGap.cfg, "M2.4-g5-direct-odin-g5-rows.jsonl", (rows) => {
+      assert.equal(rows.at(-1).sequence, missingGapSeq);
+      rows.pop();
+    });
+    {
+      const path = join(missingGap.cfg.transcripts, "M2.4-g5-direct-odin-g5-log-lines.txt");
+      const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+      lines.pop();
+      writeFileSync(path, `${lines.join("\n")}\n`);
+    }
+    assert.throws(() => deriveOnly(missingGap.cfg), /G5 idle: missing gap series for configured host\(s\): odin/);
+    checks++;
+
+    // A cold post-gap row remains a recorded observation, but the conclusion
+    // must describe it instead of retaining the all-warm causal claim.
+    const coldGap = build();
+    edit(coldGap.cfg, "M2.4-g5-direct-thor-g5.json", (g5) => {
+      g5.samples.at(-1).dial_kind = "cold";
+      g5.samples.at(-1).log_line = g5.samples.at(-1).log_line.replace('dial_kind="warm"', 'dial_kind="cold"');
+      g5.gaps.at(-1).dial_kind = "cold";
+    });
+    editJsonl(coldGap.cfg, "M2.4-g5-direct-thor-g5-rows.jsonl", (rows) => {
+      rows.at(-1).payload.dial_kind = "cold";
+    });
+    {
+      const path = join(coldGap.cfg.transcripts, "M2.4-g5-direct-thor-g5-log-lines.txt");
+      const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+      lines[lines.length - 1] = lines.at(-1).replace('dial_kind="warm"', 'dial_kind="cold"');
+      writeFileSync(path, `${lines.join("\n")}\n`);
+    }
+    const coldGapRow = deriveOnly(coldGap.cfg).record.criteria.find((c) => c.id === "G5.idle_close_edge");
+    assert.equal(coldGapRow.pass, true);
+    assert.match(coldGapRow.actual, /1 post-gap dial\(s\) were COLD \(thor 5s\)/);
+    assert.doesNotMatch(coldGapRow.actual, /every post-gap dial is WARM|RESTART and nothing else/);
+    checks++;
+
+    // Gap duration and classification are closed evidence fields, not prose
+    // inputs that can take arbitrary values.
+    for (const [field, value, error] of [
+      ["gap_s", 0, /gap_s must be a positive finite number/],
+      ["dial_kind", "mystery", /gap dial_kind must be "cold" or "warm"/],
+    ]) {
+      const invalid = build();
+      edit(invalid.cfg, "M2.4-g5-direct-thor-g5.json", (g5) => {
+        g5.samples.at(-1)[field] = value;
+        g5.gaps.at(-1)[field] = value;
+        if (field === "dial_kind") {
+          g5.samples.at(-1).log_line = g5.samples.at(-1).log_line.replace('dial_kind="warm"', `dial_kind="${value}"`);
+        }
+      });
+      if (field === "dial_kind") {
+        editJsonl(invalid.cfg, "M2.4-g5-direct-thor-g5-rows.jsonl", (rows) => {
+          rows.at(-1).payload.dial_kind = value;
+        });
+        const path = join(invalid.cfg.transcripts, "M2.4-g5-direct-thor-g5-log-lines.txt");
+        const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+        lines[lines.length - 1] = lines.at(-1).replace('dial_kind="warm"', `dial_kind="${value}"`);
+        writeFileSync(path, `${lines.join("\n")}\n`);
+      }
+      assert.throws(() => deriveOnly(invalid.cfg), error);
+    }
+    checks++;
+
+    // The second relay direction is a required derivation input. A summary
+    // edit that leaves its raw inputs unchanged must now refuse.
+    const relayOdin = build();
+    edit(relayOdin.cfg, "M2.4-g5-relay-odin-g5.json", (g5) => {
+      g5.cold.spawn_to_first_byte_ms.p95++;
+    });
+    assert.throws(() => deriveOnly(relayOdin.cfg), /M2\.4-g5-relay-odin\.cold\.spawn_to_first_byte_ms\.p95: .* != recomputed/);
+
+    // Both relay directions must also describe every cohort count rendered
+    // by the canonical row. Each mutation is internally coherent, leaving
+    // only the cross-host shape assertion to reject it.
+    const relayBoots = relayShapeCase((g5) => {
+      g5.boots = 1;
+      g5.settle_ms = g5.settle_ms.slice(0, 1);
+      g5.samples = g5.samples.filter((sample) => sample.boot === 1 || sample.kind === "gap");
+      g5.samples.find((sample) => sample.kind === "gap").boot = 1;
+    });
+    assert.throws(() => deriveOnly(relayBoots.cfg), /G5 relay boots across configured hosts/);
+    const relayWarm = relayShapeCase((g5) => {
+      g5.warm_per_boot = 2;
+      g5.samples = g5.samples.filter((sample) => !(sample.kind === "dial" && sample.i === 4));
+    });
+    assert.throws(() => deriveOnly(relayWarm.cfg), /G5 relay warm dials per boot across configured hosts/);
+    const relayClient = relayShapeCase((g5) => {
+      g5.client_warm_per_boot = 1;
+      g5.samples = g5.samples.filter((sample) => !(sample.kind === "ssh" && sample.i === 2));
+    });
+    assert.throws(() => deriveOnly(relayClient.cfg), /G5 relay client dials per boot across configured hosts/);
     checks++;
 
     // (3) a served path_kind flipped — the migration proof no longer holds,
