@@ -808,11 +808,11 @@ function runSelfTest() {
       });
       edit(cfg, "M2.4-g3-a-context.json", (context) => { context.survived = false; });
     };
-    const relayShapeCase = (mutate) => {
+    const g5ShapeCase = (leg, mutate) => {
       const fixture = build();
       let retainedSeqs;
       let retainedIndices;
-      edit(fixture.cfg, "M2.4-g5-relay-odin-g5.json", (g5) => {
+      edit(fixture.cfg, `M2.4-g5-${leg}-g5.json`, (g5) => {
         const original = [...g5.samples];
         mutate(g5);
         const cold = g5.samples.filter((sample) => sample.kind === "dial" && sample.expected_dial_kind === "cold");
@@ -833,15 +833,16 @@ function runSelfTest() {
         retainedSeqs = new Set(g5.samples.map((sample) => sample.row_seq));
         retainedIndices = new Set(original.map((sample, i) => retainedSeqs.has(sample.row_seq) ? i : null).filter((i) => i != null));
       });
-      editJsonl(fixture.cfg, "M2.4-g5-relay-odin-g5-rows.jsonl", (rows) => {
+      editJsonl(fixture.cfg, `M2.4-g5-${leg}-g5-rows.jsonl`, (rows) => {
         rows.splice(0, rows.length, ...rows.filter((row) => retainedSeqs.has(row.sequence)));
       });
-      const path = join(fixture.cfg.transcripts, "M2.4-g5-relay-odin-g5-log-lines.txt");
+      const path = join(fixture.cfg.transcripts, `M2.4-g5-${leg}-g5-log-lines.txt`);
       const lines = readFileSync(path, "utf8").trimEnd().split("\n");
       const kept = lines.filter((_, i) => retainedIndices.has(i));
       writeFileSync(path, `${kept.join("\n")}\n`);
       return fixture;
     };
+    const relayShapeCase = (mutate) => g5ShapeCase("relay-odin", mutate);
 
     // A mark that is not the paired restore after `end` is an observation
     // outside the window and refuses; the restore triple itself (the
@@ -1119,6 +1120,37 @@ function runSelfTest() {
     const addresslessRecord = deriveOnly(addressless.cfg).record;
     assert.equal(addresslessRecord.criteria.find((c) => c.id === "G2.loopback_only_fleet_gate").pass, false);
     assert.equal(addresslessRecord.verdict, "FAIL");
+    checks++;
+
+    // The run's largest gap need not straddle the flip: a restore that
+    // stalls longer is an observation the sentence renders, never a refusal.
+    const restoreStall = g3Case((cfg) => {
+      let gap;
+      editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => {
+        for (const row of rows.slice(9)) {
+          row.mono_ms = Math.round((row.mono_ms + 1500) * 1000) / 1000;
+          row.unix_ms += 1500;
+        }
+        gap = Math.round((rows[9].mono_ms - rows[8].mono_ms) * 1000) / 1000;
+      });
+      edit(cfg, "M2.4-g3-a.json", (summary) => { summary.max_inter_echo_gap_ms = gap; });
+      edit(cfg, "M2.4-g3-a-context.json", (context) => { context.max_inter_echo_gap_ms = gap; });
+    });
+    deriveOnly(restoreStall.cfg);
+    checks++;
+
+    // The dialed close row is appended by the audit pump when the
+    // ProxyCommand stream drops, on either side of the probe's `end` stamp:
+    // a row 1 ms before `end` is that close, a row 3 s before is not.
+    const closeBeforeEnd = (deltaMs) => g3Case((cfg) => {
+      const phases = readFileSync(join(cfg.transcripts, "M2.4-g3-a-phases.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const target = Date.parse(phases.find((phase) => phase.mark === "end").iso) - deltaMs;
+      editJsonl(cfg, "M2.4-g3-a-rows.jsonl", (rows) => {
+        rows.find((row) => row.payload.direction === "dialed").timestamp = new Date(target).toISOString();
+      });
+    });
+    deriveOnly(closeBeforeEnd(1).cfg);
+    assert.throws(() => deriveOnly(closeBeforeEnd(3_000).cfg), /dialed close is not the measured phase-window close/);
     checks++;
 
     // Every G3 layer has a closed collector schema. Extra fields cannot hide
@@ -1658,6 +1690,15 @@ function runSelfTest() {
       g5.samples.find((sample) => sample.kind === "gap").boot = 1;
     });
     assert.throws(() => deriveOnly(relayBoots.cfg), /G5 relay boots across configured hosts/);
+    // The direct rows render the cohort shape from the first host too; the
+    // same coherent rewrite of the other host must refuse there as well.
+    const directBoots = g5ShapeCase("direct-odin", (g5) => {
+      g5.boots = 1;
+      g5.settle_ms = g5.settle_ms.slice(0, 1);
+      g5.samples = g5.samples.filter((sample) => sample.boot === 1 || sample.kind === "gap");
+      g5.samples.find((sample) => sample.kind === "gap").boot = 1;
+    });
+    assert.throws(() => deriveOnly(directBoots.cfg), /G5 direct boots across configured hosts/);
     const relayWarm = relayShapeCase((g5) => {
       g5.warm_per_boot = 2;
       g5.samples = g5.samples.filter((sample) => !(sample.kind === "dial" && sample.i === 4));

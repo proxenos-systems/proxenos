@@ -1273,10 +1273,9 @@ function deriveG3Rtt(summary, samples, phases, tag, mech) {
       Math.abs(firstAfterFlipMs - finite(summary.first_echo_after_flip_ms, `${tag}: first_echo_after_flip_ms`)) < GAP_TOLERANCE_MS,
       `${tag}: first_echo_after_flip_ms ${summary.first_echo_after_flip_ms} != recomputed ${firstAfterFlipMs}`,
     );
-    assert(
-      Math.abs((after.mono_ms - before.mono_ms) - maxGap) < GAP_TOLERANCE_MS,
-      `${tag}: the maximum inter-echo gap does not straddle the flip effect`,
-    );
+    // The run's largest gap is the stall the criterion measures wherever it
+    // falls (g3-flip.md): a restore that stalls longer than the flip is an
+    // observation the sentence renders, never a refusal.
   } else {
     assert.equal(summary.first_echo_after_flip_ms, null, `${tag}: failed flip has a first echo after its nonexistent effect`);
   }
@@ -1354,7 +1353,11 @@ function deriveG3Rows(rows, rtt, summary, tag) {
   for (const [side, row] of [["dialed", dialed], ["served", served]]) {
     const closeMs = unixMs(row.timestamp, `${tag}: ${side} close timestamp`);
     const openMs = closeMs - row.payload.duration_ms;
-    assert(closeMs >= endMs && closeMs - endMs <= 2_000, `${tag}: ${side} close is not the measured phase-window close`);
+    // The probe stamps `end` after the child's exit and pipe close, while
+    // the dialed close row is appended by the audit pump when the
+    // ProxyCommand stream drops: the two can land on either side of each
+    // other, so the bound is symmetric, as G6's twin check is.
+    assert(Math.abs(closeMs - endMs) <= 2_000, `${tag}: ${side} close is not the measured phase-window close`);
     assert(Math.abs(openMs - startMs) <= 2_000, `${tag}: ${side} duration does not reach the measured phase-window start`);
   }
   return { dialed, served };
@@ -2272,7 +2275,15 @@ export function deriveRecord(dir, options = {}) {
   const g4 = () => once("g4", () => deriveG4(ctx, o, sidecars));
   const g1 = (tag) => once(`g1-${tag}`, () => deriveG1(ctx, tag));
   const g5 = (tag, path) => once(`g5-${tag}`, () => deriveG5(ctx, tag, path));
-  const g5direct = () => o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
+  const g5direct = () => {
+    const legs = o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
+    // The direct rows render the cohort shape from the first host, so a
+    // coherent per-host rewrite must refuse here, as the relay row's does.
+    same(legs.map((l) => l.g5.boots), "G5 direct boots across configured hosts");
+    same(legs.map((l) => l.g5.warm_per_boot), "G5 direct warm dials per boot across configured hosts");
+    same(legs.map((l) => l.g5.client_warm_per_boot), "G5 direct client dials per boot across configured hosts");
+    return legs;
+  };
   const g5relay = () => o.g5Hosts.map((h) => g5(`M2.4-g5-relay-${h}`, "relay"));
   const collectionHead = Object.values(sidecars)[0].tools.head;
   const g6 = (tag, path) => once(`g6-${tag}`, () => deriveG6(ctx, tag, path, collectionHead, sidecars));
